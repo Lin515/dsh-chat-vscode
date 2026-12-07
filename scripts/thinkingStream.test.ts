@@ -1178,7 +1178,7 @@ console.log("thinkingStream: 中断不画成红色报错（与官方 tertiary �
   });
   adapter.applyEvent({
     type: "tool/result", seq: 3, time: t + 2,
-    data: { message: { source: { callId: "c1" }, content: [{ type: "tool-result", content: [{ type: "text", text: "文件内容" }] }] } },
+    data: { message: { source: { callId: "c1" }, content: [{ type: "text", text: "文件内容" }] } },
   });
   adapter.applyEvent({ type: "turn/end", seq: 4, time: t + 3, data: { turn: 1, reason: { kind: "aborted" } } });
 

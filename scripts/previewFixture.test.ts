@@ -722,11 +722,15 @@ for (const [label, check] of must) {
     none.workspace?.locked === false &&
     empty.agentPresets?.selectable === true &&
     (empty.agentPresets?.options?.length ?? 0) >= 5 &&
-    // 三条展示路径都要留样例：随产品交付的（走词典）、用户自己写的（用原文）、
-    // 没有名字的（退回 id）。少一条，预览页就看不出那条路径长什么样。
-    (empty.agentPresets?.options ?? []).some((o: { trust?: string }) => o.trust === "system") &&
-    (empty.agentPresets?.options ?? []).some((o: { trust?: string; name?: string }) => o.trust === "user" && o.name) &&
-    (empty.agentPresets?.options ?? []).some((o: { trust?: string; name?: string }) => o.trust === "user" && !o.name) &&
+    // 三条展示路径都要留样例：随产品交付的（不发布 name、走词典）、用户自己写的
+    // （用原文）、没有名字的（退回 id）。少一条，预览页就看不出那条路径长什么样。
+    (empty.agentPresets?.options ?? []).some(
+      (o) => ["standard", "ptc", "minimal", "cordis"].includes(o.id) && o.name === undefined,
+    ) &&
+    (empty.agentPresets?.options ?? []).some((o) => Boolean(o.name)) &&
+    (empty.agentPresets?.options ?? []).some(
+      (o) => !["standard", "ptc", "minimal", "cordis"].includes(o.id) && o.name === undefined,
+    ) &&
     empty.agentPreset === "ptc" &&
     // 空态**没有会话**（会话要等第一条消息才建，宿主侧的不变量见 scripts/invariants.test.ts）
     empty.session == null &&

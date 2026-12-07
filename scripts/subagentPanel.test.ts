@@ -424,19 +424,21 @@ console.log("subagentPanel: 一次性子代理只读 ✓");
     "父会话域不在时要用 session/projections 把父目录补进来（切换下拉才有兄弟行）",
   );
 
-  // 4) RPC 那一路带 `activity`，但**也是并入**（它不保证是超集：冷子代理身份读不出来
-  //    时服务端给的是被滤掉的诊断行，整表替换会把已有条目一起丢掉）；失败时保留现有列表
+  // 4) 目录快照那一路**也是并入**（投影按 asOfSeq 折叠，可能落后于本地刚发生的变化，
+  //    整表替换会把事件/状态中继刚拿到的条目一起丢掉）；失败时保留现有列表
   const refresh = controller.slice(controller.indexOf("private refreshSubagentCatalog"));
   const refreshBody = refresh.slice(0, refresh.indexOf("private async refreshSubagents"));
-  assert.ok(
-    /const entries = subagentsFromList\(result\.entries\);[\s\S]{0,400}?this\.mergeSubagentEntries\(scope, entries\)/.test(
-      refreshBody,
-    ),
-    "RPC 行要并入（并带上它给的 activity），不是整表替换",
-  );
+  const entriesAt = refreshBody.indexOf("subagentCatalogFromProjection(value?.values?.subagentCatalog)");
+  const mergeAt = refreshBody.indexOf("this.mergeSubagentEntries(scope, entries)");
+  assert.ok(entriesAt >= 0, "refreshSubagentCatalog 要读 `subagentCatalog` 投影快照");
+  assert.ok(mergeAt > entriesAt, "投影快照要并入，不是整表替换");
   assert.ok(
     !/entries: \[\]/.test(refreshBody),
-    "RPC 失败时不许发空列表——那会把一次瞬时故障说成「这个会话没有子代理」",
+    "快照失败时不许发空列表——那会把一次瞬时故障说成「这个会话没有子代理」",
+  );
+  assert.ok(
+    !/subagents\/list/.test(refreshBody),
+    "旧代的 subagents/list 端点已按兼容期限删除，不许复活",
   );
   assert.ok(
     /subagentRefreshes\.delete\(scope\.sessionId\)/.test(refreshBody),

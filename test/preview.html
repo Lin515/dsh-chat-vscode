@@ -1037,19 +1037,18 @@
           return Number.isInteger(value) && value >= 8 ? value : undefined;
         };
         // agent 预设目录（`agentPresets/list` 的 roster，形状照抄真实输出：随产品交付的四个
-        // 是 `trust: "system"`、**不带 name/description**——展示名由客户端按语言给，
-        // 见 src/webview/presetDisplay.ts；另加一条用户自己写的（带原文名字与描述）
-        // 与一条没名字的，把三条展示路径都留在预览页）。
+        // **不带 name/description**——展示名由客户端按语言给，见 src/webview/presetDisplay.ts；
+        // 另加一条用户自己写的（带原文名字与描述）与一条没名字的，把三条展示路径都留在预览页）。
         // 主故事（会话已开始 → 工具栏那枚只读预设标签）与空态页（可点的下拉框）共用这一份。
         const presetRoster = {
           selectable: true,
           options: [
-            { id: "standard", trust: "system", isDefault: true },
-            { id: "ptc", trust: "system" },
-            { id: "minimal", trust: "system" },
-            { id: "cordis", trust: "system" },
-            { id: "release-notes", trust: "user", name: "写发版说明", description: "只读仓库，产出 CHANGELOG 条目。" },
-            { id: "bare", trust: "user" }
+            { id: "standard", isDefault: true },
+            { id: "ptc" },
+            { id: "minimal" },
+            { id: "cordis" },
+            { id: "release-notes", name: "写发版说明", description: "只读仓库，产出 CHANGELOG 条目。" },
+            { id: "bare" }
           ]
         };
         const state = {

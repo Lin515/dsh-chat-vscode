@@ -129,7 +129,6 @@ export interface TrajectoryTexts {
 
   /** 来源 */
   sourceUser: string;
-  sourcePlugin: string;
   sourcePluginNamed: (plugin: string) => string;
   sourceGoal: string;
   sourceGoalRound: (round: number) => string;
@@ -383,7 +382,6 @@ const zh: TrajectoryTexts = {
   recordToolsMissing: "本次请求没有工具",
 
   sourceUser: "用户",
-  sourcePlugin: "插件",
   sourcePluginNamed: (plugin) => `插件 · ${plugin}`,
   sourceGoal: "目标",
   sourceGoalRound: (round) => `目标 · Round ${round}`,
@@ -569,7 +567,6 @@ const en: TrajectoryTexts = {
   recordToolsMissing: "No tools in this request",
 
   sourceUser: "User",
-  sourcePlugin: "Plugin",
   sourcePluginNamed: (plugin) => `Plugin · ${plugin}`,
   sourceGoal: "Goal",
   sourceGoalRound: (round) => `Goal · Round ${round}`,
@@ -737,9 +734,9 @@ export function formatStartedAt(time: number | null): string {
   );
 }
 
-/** 来源标签（官方 `messageSourceLabel` 的三条分支 + 生产者自有 kind 的两种形态）。 */
+/** 来源标签（官方 `messageSourceLabel` 的分支 + 生产者自有 kind）。 */
 export function sourceLabel(
-  source: { kind?: string; plugin?: string; round?: number } | undefined,
+  source: { kind?: string; round?: number } | undefined,
   texts: TrajectoryTexts,
 ): string {
   // 官方 `messageSourceLabel` 的两条「没法归人话」的分支：来源对象**不在** → 未记录来源；
@@ -748,14 +745,11 @@ export function sourceLabel(
   if (!source.kind) return texts.sourceUnknown;
   switch (source.kind) {
     case "user":
-    case "user-rpc":
       return texts.sourceUser;
-    case "plugin":
-      return source.plugin ? texts.sourcePluginNamed(source.plugin) : texts.sourcePlugin;
     case "goal":
       return typeof source.round === "number" ? texts.sourceGoalRound(source.round) : texts.sourceGoal;
     default:
-      // 0.1.7-alpha.1 起来源是**生产者自有**的 kind：第三方插件落成 `plugin:<包名>`
+      // 来源是**生产者自有**的 kind：第三方插件落成 `plugin:<包名>`
       // （官方 `rewritePluginSource` 的回退形态），显示包名；内置生产者
       // （`system-prompt` / `runtime-context` / `agent-instructions` / `skill-catalog`…）
       // 没有更短的人话标签，与官方轨迹一致地显示 kind 本身。

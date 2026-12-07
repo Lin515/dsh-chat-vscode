@@ -97,7 +97,6 @@ function fakeClient() {
         return { commandId: "cmd-1", result: { kind: "success", text: String(params?.line ?? "") } };
       }
       if (method === "agentPresets/list") return { presets: [] };
-      if (method === "subagents/list") return { entries: [] };
       if (method === "session/projections") return { values: {} };
       if (method === "skills/list") {
         const request = params?.request as { sessionId?: string } | undefined;

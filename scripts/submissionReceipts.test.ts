@@ -28,7 +28,7 @@ console.log("submissionReceipts: 收件箱回执（服务端受理但没落盘�
 
 /** 一条带提交身份的人发消息（`agent/inbox/spliced` 的 `inserted` 元素形状）。 */
 function userMessage(rpcId: string, text = "x") {
-  return { id: `m-${rpcId}`, source: { kind: "user-rpc", rpcId }, content: [{ type: "text", text }] };
+  return { id: `m-${rpcId}`, source: { kind: "user", rpcId }, content: [{ type: "text", text }] };
 }
 
 /** 一帧 splice → 走一遍两条推进（顺序与适配器一致：先平移、后记入队）。 */
@@ -44,15 +44,15 @@ function frame(
   return { canceled, splice };
 }
 
-// ---------- 一、形状：认人发消息的两种 source，别的都不认 ----------
+// ---------- 一、形状：只认人发消息的 source（`kind:'user'`），别的都不认 ----------
 {
-  assert.strictEqual(rpcIdOfMessage(userMessage("r1")), "r1", "user-rpc 带 rpcId");
+  assert.strictEqual(rpcIdOfMessage(userMessage("r1")), "r1", "提交消息带 rpcId");
   assert.strictEqual(
     rpcIdOfMessage({ source: { kind: "user", rpcId: "r2" } }),
     "r2",
-    "旧版 / 其它客户端的 user 也算",
+    "带 rpcId 的提交与其它客户端的 user 同一形状",
   );
-  assert.strictEqual(rpcIdOfMessage({ source: { kind: "user-rpc" } }), undefined, "没有 rpcId 不算");
+  assert.strictEqual(rpcIdOfMessage({ source: { kind: "user" } }), undefined, "没有 rpcId 不算");
   assert.strictEqual(rpcIdOfMessage({ source: { kind: "runtime-context", rpcId: "r3" } }), undefined, "注入类不算");
   assert.strictEqual(rpcIdOfMessage(null), undefined);
   assert.strictEqual(inboxSpliceOf({ target: "next-step", start: "0" }), undefined, "start 不是数就不猜");
@@ -357,7 +357,7 @@ function frame(
       id: `m-${rpcId}`,
       role: "user",
       content: [{ type: "text", text }],
-      source: { kind: "user-rpc", rpcId },
+      source: { kind: "user", rpcId },
       surfaceOp: "append",
     });
 
@@ -474,7 +474,7 @@ function frame(
             id: "m-admitted",
             role: "user",
             content: [{ type: "text", text: "承认那一句" }],
-            source: { kind: "user-rpc", rpcId: "admitted" },
+            source: { kind: "user", rpcId: "admitted" },
             surfaceOp: "append",
           }),
         ],
@@ -573,7 +573,7 @@ function frame(
         id: "m-wait",
         role: "user",
         content: [{ type: "text", text: "等水位那一句" }],
-        source: { kind: "user-rpc", rpcId: "wait" },
+        source: { kind: "user", rpcId: "wait" },
         surfaceOp: "append",
       }),
     );
@@ -601,7 +601,7 @@ function frame(
         id: "m-carried-wait",
         role: "user",
         content: [{ type: "text", text: "重连也要等" }],
-        source: { kind: "user-rpc", rpcId: "carried-wait" },
+        source: { kind: "user", rpcId: "carried-wait" },
         surfaceOp: "append",
       }),
     );

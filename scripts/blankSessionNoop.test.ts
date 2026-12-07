@@ -250,7 +250,6 @@ function fakeClient(
         workspaces.set(id, path);
         return { workspace: { workspaceId: id, path }, created: true };
       }
-      if (method === "subagents/list") return { entries: [] };
       if (method === "session/projections") return { values: {} };
       if (method === "commands/execute") {
         const agentId = String(params?.agentId ?? "");

@@ -35,7 +35,6 @@ import {
   sessionStatsFromProjection,
   subagentCatalogFromProjection,
   subagentFromCatalogEvent,
-  subagentsFromList,
   titleFromProjection,
   todosFromProjection,
   tokenUsageFromProjection,
@@ -831,10 +830,9 @@ console.log("projections: subagentCatalog 投影保留全部条目，不按 kind
 
 // ---------- 5. 注册语义：并入（不整表替换），activity 保留 ----------
 //
-// 2026-09-23 起目录有三种来源（`subagent/catalog` durable 事件、`subagentCatalog`
-// 投影、`subagents/list` RPC），**完整度不同**：进程外 provider 不写 catalog 事实，
-// 投影里就没有那些子代理。所以投影/事件那两路是**并入**，只有 RPC 整表替换
-// ——整表替换会让 RPC 刚拿到的行在每次投影刷新时丢掉一次。
+// 目录有两种来源（`subagent/catalog` durable 事件、`subagentCatalog` 投影），
+// **完整度不同**：进程外 provider 不写 catalog 事实，投影里就没有那些子代理，状态中继
+// 也会带来目录之外的行。所以两路都是**并入**——整表替换会让另一路刚拿到的行丢掉一次。
 {
   // 5.1 新 id 追加在末尾：顺序就是发现顺序（面板按它渲染）
   const base = [{ id: "s-1", label: "A", mode: "continuable" as const }];
@@ -934,37 +932,26 @@ console.log("projections: subagent/catalog 事件的形状与不猜口径 ✓");
 }
 console.log("projections: 状态中继只改匹配那一条，且按 changed 判据发帧 ✓");
 
-// ---------- 6. subagents/list RPC 行：kind 过滤在这里才是对的 ----------
+// ---------- 6. 子代理目录的两个来源：mode 取值必须同口径 ----------
 
 {
-  const wire = [
-    { kind: "child", id: "s-1", activity: "running", hasChildren: false, mode: "continuable", label: "A" },
-    { kind: "child", id: "s-2", activity: "inactive", hasChildren: true, mode: "one-shot" },
-    { kind: "diagnostic", id: "s-3", reason: "corrupt" },
-  ];
-  const list = subagentsFromList(wire);
-  assert.deepStrictEqual(
-    list.map((item) => [item.id, item.mode, item.activity]),
-    [
-      ["s-1", "continuable", "running"],
-      ["s-2", "one-shot", "inactive"],
-    ],
-    "诊断行要过滤掉，child 行要带上 activity/mode",
-  );
-  // 两个来源的 mode 取值必须一致：打开子代理时按它选 address.mode，
-  // 硬编码 continuable 会被宿主以 subagent/unauthorized 拒绝
+  // 打开子代理时按 mode 选 address.mode，硬编码 continuable 会被宿主以
+  // `subagent/unauthorized` 拒绝。旧 RPC 通道已删除后只剩投影与事件两路，两者
+  // 对同一个 mode 的折算必须一致。
   assert.deepStrictEqual(
     subagentCatalogFromProjection([{ id: "s-9", mode: "one-shot" }]).map((item) => item.mode),
-    subagentsFromList([{ kind: "child", id: "s-9", mode: "one-shot" }]).map((item) => item.mode),
-    "投影与 RPC 两条路解析出的 mode 必须相同",
+    ["one-shot"],
   );
   assert.deepStrictEqual(
     subagentFromCatalogEvent({ version: 0, childId: "s-9", mode: "one-shot" })?.mode,
     "one-shot",
-    "durable 事件那一路的 mode 也要同口径（三条来源必须一致）",
+    "durable 事件那一路的 mode 与投影同口径",
   );
+  // 投影没有 activity：不能从缺值猜「正在运行」
+  const [entry] = subagentCatalogFromProjection([{ id: "s-10", mode: "continuable" }]);
+  assert.strictEqual(entry?.activity, undefined, "投影不提供驻留状态");
 }
-console.log("projections: subagents/list RPC 行过滤诊断项并带上 mode ✓");
+console.log("projections: 投影与事件两路的 mode 同口径 ✓");
 
 // ---------- 7. 其余投影键的形状（2026-09-19 从 controller.applyProjection 搬进来） ----------
 //
@@ -1221,38 +1208,26 @@ console.log("projections: subagentCatalog 纯解析（无 activity）✓");
 
   // 7.13 agentPresets/list 的 roster：坏预设滤掉、未开放选择时给空目录
   //
-  // 契约逐字：`{presets:[{id,trust,isDefault,name?,description?,broken?}], authorable,
-  // modeSelectionEnabled}`；0.1.7-rc.2 起只剩 `{presets}`，可见性判据改由客户端偏好
-  // （第二个参数）给。两条判据都只有一处实现（`agentPresetsFromList`），界面不再自己判。
+  // 契约逐字（当前形态）：`{presets:[{id,isDefault,name?,description?,broken?}]}`；
+  // 选择可见性不在协议里，由客户端偏好（第二个参数）给。两条判据都只有一处实现
+  // （`agentPresetsFromList`），界面不再自己判。
   assert.deepStrictEqual(
     agentPresetsFromList({
       presets: [
-        { id: "standard", trust: "system", isDefault: true, name: "标准模式", description: "完整编码 agent" },
-        { id: "broken-one", trust: "user", isDefault: false, broken: "composition cannot be read" },
-        { id: "minimal", trust: "system", isDefault: false },
+        { id: "standard", isDefault: true, name: "标准模式", description: "完整编码 agent" },
+        { id: "broken-one", isDefault: false, broken: "composition cannot be read" },
+        { id: "minimal", isDefault: false },
       ],
-      authorable: true,
-      modeSelectionEnabled: true,
     }),
     {
       options: [
-        { id: "standard", trust: "system", name: "标准模式", description: "完整编码 agent", isDefault: true },
-        { id: "minimal", trust: "system" },
+        { id: "standard", name: "标准模式", description: "完整编码 agent", isDefault: true },
+        { id: "minimal" },
       ],
       selectable: true,
     },
     "坏掉的预设组装不出会话，列进选择器只会把发现推迟到一次失败的会话上",
   );
-  // 服务端没开放选择 = 目录给空表（界面据此什么都不渲染）
-  assert.deepStrictEqual(
-    agentPresetsFromList({
-      presets: [{ id: "standard", trust: "system", isDefault: true }],
-      authorable: false,
-      modeSelectionEnabled: false,
-    }),
-    { options: [], selectable: false },
-  );
-  // 0.1.7-rc.2 起 roster 里没有这个策略：客户端偏好说了算
   const newRoster = { presets: [{ id: "standard", isDefault: true }] };
   assert.deepStrictEqual(
     agentPresetsFromList(newRoster),
@@ -1268,35 +1243,25 @@ console.log("projections: subagentCatalog 纯解析（无 activity）✓");
     { options: [], selectable: false },
     "客户端关掉选择入口 = 目录给空表",
   );
-  // 老服务端的显式策略压过客户端偏好（两代都读，新对话不改变旧行为）
+  // 已删除的 roster 策略字段不再读：即便旧服务端还带着它，也听客户端偏好
   assert.deepStrictEqual(
     agentPresetsFromList({ presets: [{ id: "standard", isDefault: true }], modeSelectionEnabled: false }, true),
-    { options: [], selectable: false },
-    "服务端说不许选就不许选，客户端偏好改不了它",
-  );
-  assert.deepStrictEqual(
-    agentPresetsFromList({ presets: [{ id: "standard", isDefault: true }], modeSelectionEnabled: true }, false),
     { options: [{ id: "standard", isDefault: true }], selectable: true },
-  );
-  // 策略字段形状不对（不是布尔）按「服务端没表态」处理，落回客户端偏好
-  assert.deepStrictEqual(
-    agentPresetsFromList({ presets: [{ id: "standard" }], modeSelectionEnabled: "yes" }, false),
-    { options: [], selectable: false },
+    "modeSelectionEnabled 已随兼容期限删除，不再影响目录",
   );
   // id 是承重字段：没有它的行整条丢弃；其余字段类型不对按「没有」处理
   assert.deepStrictEqual(
     agentPresetsFromList({
-      presets: [{ name: "没有 id" }, { id: 7 }, { id: "ok", trust: "sideways", name: 42, description: null }],
-      modeSelectionEnabled: true,
+      presets: [{ name: "没有 id" }, { id: 7 }, { id: "ok", name: 42, description: null }],
     }),
     { options: [{ id: "ok" }], selectable: true },
-    "trust 只认 system / user 两个取值：别的值不猜（界面按原文展示）",
+    "其余字段类型不对按「没有」处理",
   );
   // 形状认不出（没给目录 / 坏值）一律按「没有」处理：谈不上允许不允许，不拿客户端偏好去猜
   assert.deepStrictEqual(agentPresetsFromList(undefined), { options: [], selectable: false });
   assert.deepStrictEqual(agentPresetsFromList({ presets: "坏了" }), { options: [], selectable: false });
   assert.deepStrictEqual(agentPresetsFromList(undefined, true), { options: [], selectable: false });
 }
-console.log("projections: agentPreset 投影 + roster 目录（坏预设与选择可见性两代判据）✓");
+console.log("projections: agentPreset 投影 + roster 目录（坏预设与选择可见性）✓");
 
 console.log("\nprojections: all assertions passed");

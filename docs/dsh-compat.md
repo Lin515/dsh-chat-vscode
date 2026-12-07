@@ -92,7 +92,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 
 1. **能同时兼容新旧就兼容**，不要为了跟进新版而把还在用旧版的用户抛下。两个模式：
    - **新名优先 + 记住可用名**（`runCommand` 的 `images` ↔ `submittedAttachments` 回退）；
-   - **双通道读、新通道权威**（`onControlFrame` 同时读 `queues` 帧与 `inbox` 投影）。
+   - **双通道读、新通道权威**（`ingestProjectionFrame` 同时认 `changes` 批量与旧的单键帧）。
 2. **每条兼容代码都要登记到「兼容层登记」一节**：兼容哪个 DSH 区间、落在哪个文件/函数、起算日、
    移除期限。写清「为什么留着」与「什么时候能删」——否则到期后没人敢删。
 3. **移除期限 = 起算日 + 两个月**（口径 2026-09-25 由半年缩短）：兼容旧版只保这么长的窗口，
@@ -149,15 +149,6 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 <!-- dsh-compat:layers:start -->
 | 兼容项 | 兼容的 DSH 区间 | 落点 | 起算日 | 移除期限 | 为什么留着 |
 | --- | --- | --- | --- | --- | --- |
-| `session/control` 的旧队列通道（`queues` / `queue` 帧） | ≤ 0.1.6-alpha.1 | `src/dsh/queueView.ts`、`src/dsh/controller.ts` 的 `onControlFrame` | 2026-09-23 | 2026-11-23 | 官方提交 `72f2e71070` 删掉旧通道改由 `inbox` 投影承载；旧帧在 0.1.6-alpha.2 被彻底删除。两条同源同值，双读是为兼容没升级的旧服务端 |
-| `session/control` 的 jobs 通道（baseline 的 `jobs` / `type:'jobs'` 帧） | ≤ 0.1.6-alpha.2 | `src/dsh/controller.ts` 的 `onControlFrame` 与 `applyJobs` | 2026-09-23 | 2026-11-23 | 0.1.7-alpha.1 把任务观察搬去 `job/list` 流（`SessionJob` 类型同去）；两条通道写同一个 `jobs` 字段，双读是为兼容没升级的旧服务端 |
-| 工具结果的旧信封（`message.content = [tool-result{content, isError}]`） | ≤ 0.1.6-alpha.2 | `src/dsh/adapter.ts` 的 `toolResultParts`、`src/dsh/trajectory.ts` 的 `resultText` / `resultIsError` | 2026-09-23 | 2026-11-23 | 0.1.7-alpha.1 起工具结果是一等 `role:'tool'` 消息（内容块直接挂 `message.content`、失败在 `message.isError`），旧块被删；V3→V4 迁移会抬升历史日志，所以旧信封只可能来自没升级的服务端 |
-| 消息来源的旧形态（`kind:'plugin'` + `source.plugin`）与 `user-rpc` 拼写 | ≤ 0.1.6-alpha.2 | `src/dsh/adapter.ts` 的 `pushInjected`、`src/dsh/trajectory.ts` 的 `sourcePluginName`、`src/webview/components/Rows.tsx`、`src/webview/trajectoryTexts.ts` | 2026-09-23 | 2026-11-23 | 0.1.7-alpha.1 起来源是生产者自有 kind（第三方插件落成 `plugin:<包名>`），通用 `plugin` 成员被删。读取端两形态都认：旧服务端照旧显示，新服务端从 `plugin:<包名>` 里取插件名 |
-| `subagents/list` 端点（目录 + `parentAvailable` + `activity`） | ≤ 0.1.6-alpha.2 | `src/dsh/controller.ts` 的 `refreshSubagentCatalog`、`src/dsh/client.ts` 的 `endpointAbsent` | 2026-09-23 | 2026-11-23 | 0.1.7-alpha.1 删掉该端点（`SubagentCatalog` / `SubagentListEntry` 同去）；新服务端的目录由 `subagentCatalog` 投影与 `subagent/catalog` 事件承载、状态由 `api-session/status` 中继补齐。端点回 404 时记住一次就不再请求 |
-| `commands/execute` 第三参数改名（`images` → `submittedAttachments`） | 0.1.5 前后两代 | `src/dsh/controller.ts` 的 `runCommand`（`attachmentsParam`） | 2026-09-23 | 2026-11-23 | 网关对参数名严格校验（多一个少一个都拒），改名即整条调用失败；协议无版本协商，只能试错回退 |
-| 预设 roster 的 `trust` 字段（内置预设的判据） | ≤ 0.1.6-alpha.2 | `src/dsh/projections.ts` 的 `agentPresetsFromList`、`src/webview/presetDisplay.ts` 的 `isBuiltInPresetOption` | 2026-09-23 | 2026-11-23 | 0.1.7-alpha.1 删掉了该字段，判定改用官方 `isBuiltInPreset`（不发布 `name` 的已知 id 即内置）。有 `trust` 时仍以它为准，否则用户自写的同名预设会被静默改名 |
-| 预设选择的可见性判据（roster 的 `modeSelectionEnabled`） | ≤ 0.1.7-rc.1 | `src/dsh/projections.ts` 的 `agentPresetsFromList`、`src/dsh/controller.ts` 的 `loadAgentPresets` / `publishAgentPresets` / `applyDeveloperTools` | 2026-09-24 | 2026-11-24 | 0.1.7-rc.2 起服务端不再有这个策略（官方 `a44534e274` 把选择可见性并进客户端的「代码工作工具」开关，宿主持久化在 `ui-settings`）；旧服务端仍以 roster 字段为准，两代都读 |
-| 审批原因的旧形态（只有 `reason`） | ≤ 0.1.7-rc.1 | `src/dsh/controller.ts` 的 `deliverEventToScope`、`src/webview/components/Rows.tsx` 的 `ApprovalCard` | 2026-09-24 | 2026-11-24 | 0.1.7-rc.2 起 asker 可附只用于展示的本地化 `displayReason`（官方界面优先用它）；没有它时仍显示审计用的 `reason` |
 | `session/attachment` 的旧请求体（`{sessionId, attachmentId}`） | ≤ 0.2.1-rc.3 | `src/dsh/controller.ts` 的 `fetchAttachmentBytes`（`attachmentReferencePayload`） | 2026-10-28 | 2026-12-28 | 0.2.2-alpha.2 把请求体改成完整 `ImageAttachmentRef`：服务端按引用自带的 `mediaType/bytes/width/height` 校验存储对象，不再扫会话历史授权。旧服务端仍只认 id，且收到新字段会因缺 `attachmentId` 报 `gateway/input-invalid`；首次优先新代，后续优先成功过的格式；只在这个错误上尝试另一代并更新记忆，同一客户端重连后的升级与回滚均可重新协商 |
 | 浏览器会话 cookie 的内部形状（名字前缀 `dsh-auth-`、v1 载荷、HMAC 口径、凭据记录键 `client-connection/browser-session`） | 依赖内部实现，非公开契约（0.2.1-rc.2 起，含桌面端内置宿主） | `src/dsh/browserSession.ts`、`src/dsh/desktopAttach.ts` | 2026-10-18 | 2026-12-18 | 桌面端不从命令行启动、启动令牌拿不到，扩展只能自铸等价凭据（见[桌面端接入](<design-desktop.md>)）。它是 `dsh-client-connection` 的内部实现，不在 `CONTRACT_PACKAGES` 里，所以每次推进基准要人工对拍这四个常量 |
 | `dsh-desktop-host` 的入口与 spawn 形态（命令行含该签名、loopback 端口随机、无票 `GET /` 回 401） | 依赖桌面端实现，非公开契约（0.2.1-rc.2 起） | `src/dsh/desktopSession.ts`、`src/dsh/processTable.ts`、`src/dsh/desktopAttach.ts` | 2026-10-18 | 2026-12-18 | 认人只能按命令行签名匹配、认领只能按"无票 401"判断（见[桌面端接入](<design-desktop.md>)「端点发现」）。官方改了入口路径、spawn 形态或那道 401 握手时这条支路会静默失效（表现为"找不到桌面端服务"），所以每次推进基准要人工对拍 |
@@ -168,10 +159,14 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 原生桌面打开端点名（`session/canOpenWorkspacePath` / `session/openWorkspacePath` → `desktopFiles/canOpen` / `desktopFiles/open`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `canOpenHostPath` / `openHostPath`（共用 `hostDesktop`） | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起原生文件操作归 `@deepseek-ai/dsh-api-workspace-files`，参数与结果不变。两个端点一起换代，共用一个代际记忆；回退判据同上（`endpointRemoved`） |
 <!-- dsh-compat:layers:end -->
 
-登记之外还有三条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
+登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
 
-- **预设选择的可见性刻意 fail-open**：新旧两代判据合成在 `agentPresetsFromList` 的第二个参数上，
-  但**开关值到达之前本扩展按 `true`、官方按 `false`**——否则连接初期那枚预设胶囊会闪一下。
+- **预设选择的可见性刻意 fail-open**：选择入口是否出现只由 `agentPresetsFromList` 的第二个
+  参数（客户端偏好）决定，但**开关值到达之前本扩展按 `true`、官方按 `false`**——否则连接初期
+  那枚预设胶囊会闪一下。
+- **审批原因 `displayReason` 缺席时退回 `reason`**：这不是版本兼容——`displayReason` 在当前
+  契约里仍是**可选**字段（asker 可以只给审计用的英文 `reason`），所以读取端永远按「有就用、
+  没有退回」处理，与官方 `ApprovalPanel` 同口径。它没有移除期限。
 - **权限目录的 Auto review 档刻意 fail-closed**：有没有那一档只认
   `permissionPresets/catalog` 的 `options`（`permissionCatalogHasAuto` 之外没有第二个判据）。
   那一档来自 `dsh-app-boot` 的 `OPTIONAL_BUNDLES`（随安装交付、**默认关着**，由用户在

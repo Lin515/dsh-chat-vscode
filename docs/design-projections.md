@@ -59,9 +59,9 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 |---|---|
 | subagentCatalog 投影 | id / createdAt / mode / label；没有 kind、activity |
 | subagent/catalog durable 事件 | 已知 version=0/1/2/3 / childId / childCreatedAt / mode / label；新版可带 name，当前不作显示身份；没有 activity |
-| 旧 subagents/list RPC | kind=child 才入表；带 mode、activity；该端点在 0.1.7-alpha.1 删除 |
-
 目录按 id 只增并入，缺失 activity / unread 不覆盖已知值；不同来源不是完整超集。运行状态来自 `api-session/status` 中继，宿主账本处理晚登记回填；unread 是本地已读账本，不是目录字段。继承前缀按 `session/end-seed` 的 inherited 位排除。
+
+`subagents/list` 这个旧 RPC 已在 0.1.7-alpha.1 删除，读取端对它兼容的分支也已按期限移除（见[兼容](<dsh-compat.md>)）；目录只剩投影快照与 durable 事件两路。
 
 打开、follow、page、prompt 与 stop 均按真实地址路由：continuable 可继续，one-shot 只读，unknown 模式不得猜成 continuable。
 
@@ -81,8 +81,8 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 ## jobs、inbox 与轮次大纲
 
-- jobs 名册来自 `job/list` 流的整表 rows，旧服务端兼读 control baseline / jobs 帧，不走投影。输出单独走 `job/follow`；五态为 running / stopping / completed / killed / failed。打开面板只重发宿主内存，不刷新服务端，不能把“点击后出现”直接归因为取数时机。
-- inbox 与旧 queue 帧经各自解析入口折算，context 不显示；queued / steering 的呈现与操作差异见[发送设计](<design-draft.md>)。
+- jobs 名册来自 `job/list` 流的整表 rows，旧 `session/control` 兼容通道已按期限删除，不走投影。输出单独走 `job/follow`；五态为 running / stopping / completed / killed / failed。打开面板只重发宿主内存，不刷新服务端，不能把“点击后出现”直接归因为取数时机。
+- inbox 投影经 `queueView.ts` 折算，context 不显示；queued / steering 的呈现与操作差异见[发送设计](<design-draft.md>)。
 - turnOutline 已登记消费，大纲独立于本地分页窗口，含未加载轮次的预览与跳转。
 - imageLimits 的已消费项和整批准入缺口见[附件设计](<design-attachments.md>)，不在这里维护第二份限额表。
 

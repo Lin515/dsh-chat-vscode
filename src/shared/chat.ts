@@ -450,9 +450,9 @@ export interface InjectedSourceView {
  * 只带语言中立字段，标签由界面按当前语言渲染。
  */
 export interface InjectedView {
-  /** 来源大类：`system`（系统提示词）/ `plugin` / `agent-instructions` / `skill-catalog` / 其它。 */
+  /** 来源大类：`system-prompt` / `runtime-context` / `plugin:<包名>` / `agent-instructions` / `skill-catalog` / 其它。 */
   sourceKind: string;
-  /** 具体插件名（`source.plugin`），如 `dsh-mcp-manager`。 */
+  /** 插件名（从 `plugin:<包名>` 的 kind 里取出），如 `dsh-mcp-manager`。 */
   plugin?: string;
   /** 注入形式（`source.form`）：`instructions` / `snapshot` / `catalog` / `recall` / `mcp-status`… */
   form?: string;
@@ -1484,15 +1484,12 @@ export interface AgentPresetOptionView {
   /** 预设 id，同时也是没有展示名时的标签。 */
   id: string;
   /**
-   * 预设来自随产品交付的根目录（`system`）还是用户自己写的（`user`）。
+   * 预设发布的展示名。
    *
-   * 界面靠它决定展示名**要不要走本地词典**：随产品交付的那几个（standard / ptc /
-   * minimal / cordis）的名字与描述由客户端按当前语言给（官方
-   * `dsh-agent-presets/display` 的 `presetDisplayText` 就是这条口径），
-   * 用户自己写的预设名**不翻译**（那是作者写下的字）。
+   * **随产品交付的预设不发布它**：`name` 缺席正是「内置」的判据（官方
+   * `isBuiltInPreset`），那四个（standard / ptc / minimal / cordis）的名字与描述由
+   * 客户端按当前语言给；用户自己写的预设一定有 `name`，作者写下的字不翻译。
    */
-  trust?: "system" | "user";
-  /** 预设发布的展示名。 */
   name?: string;
   /** 一句话说明这个预设是干什么的。 */
   description?: string;
@@ -1691,8 +1688,7 @@ export interface ChatState {
   /**
    * 排队中（尚未发送）的消息列表。
    *
-   * 来源有两条通道（扩展都读）：当前服务端的 `inbox` 投影，以及 2026-09-09 之前
-   * 服务端的 `session/control` 队列帧；折算见 `dsh/queueView.ts`。
+   * 来源是 `inbox` 投影（键 `'inbox'`）；折算见 `dsh/queueView.ts`。
    */
   queueItems: QueuedMessageView[];
   attachments: Attachment[];

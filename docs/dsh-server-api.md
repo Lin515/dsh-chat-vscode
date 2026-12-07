@@ -580,7 +580,7 @@ export type PromptContentPart = {
 语义要点：
 
 - `mode: 'queue'` 追加一轮；`mode: 'steer'` 打断当前轮并插话（`⟨P⟩\dsh-api-session-controller\lib\types\client\contract\session.d.ts` 的 `prompt(content, mode, signal, requestId)`）。
-- `requestId` 是**客户端铸造**的关联身份：Host 把它写进 durable `user/message` 的 `source.rpcId`（`MessageSourceMap['user-rpc']`，`⟨P⟩\dsh-api-session-controller\lib\types\types.d.ts:346-355`）。队列里的那一条也带它——当前版本是 `inbox` 投影消息的 `source.rpcId`，2026-09-09 之前是 `SessionQueuedItem.rpcId`。**重试同一个 `requestId` 不会重复插入消息**（README：「Prompt retries whose `requestId` is already queued or logged return the original acceptance without inserting another message」）。
+- `requestId` 是**客户端铸造**的关联身份：Host 把它写进 durable `user/message` 的 `source.rpcId`。生产者侧的来源声明名是 `MessageSourceMap['user-rpc']`（`⟨P⟩\dsh-api-session-controller\lib\types\types.d.ts:346-355`），但**落盘/过线的 `source.kind` 仍是 `'user'`**（该成员的值是 `{kind:'user', rpcId, clientTimeZone?}`）——读日志时按 `user` + `rpcId` 认，不存在 `kind:'user-rpc'`。队列里的那一条也带它（当前版本是 `inbox` 投影消息的 `source.rpcId`）。**重试同一个 `requestId` 不会重复插入消息**（README：「Prompt retries whose `requestId` is already queued or logged return the original acceptance without inserting another message」）。
 - 内容既无空白以外的文本也无附件 → 直接拒绝（不唤起 Agent）。
 - `clientTimeZone` 非法 → `session/invalid-time-zone`（details `{value}`）。
 - 端点有 `cancellation: {parameter:'signal'}`（`⟨P⟩\dsh-api-session-controller\lib\typert.host.js:1006`）——`signal` 是**描述符元数据，不是线上参数**，HTTP 客户端断连即取消。
@@ -712,7 +712,7 @@ yield entryFor(item.event);
 
 ```json
 {"type":"item","streamId":"7f3a...","value":{"type":"snapshot","header":{"version":3,"id":"01J...","createdAt":1757500000000,"cwd":"D:\\dev\\demo-app","isSeeded":false,"agentPreset":"standard"},"cursor":17,"hasMore":false,"records":[{"type":"event","event":{"type":"turn/start","seq":0,"time":1757500000100,"data":{"turn":0}}}],"projections":{"asOfSeq":17,"values":{"title":null,"plan":{"active":false,"pending":false}}}}}
-{"type":"item","streamId":"7f3a...","value":{"type":"event","event":{"type":"user/message","seq":18,"time":1757500000200,"data":{"id":"msg_...","role":"user","content":[{"type":"text","text":"你好"}],"source":{"kind":"user-rpc","rpcId":"<client-uuid>"}},"surfaceOp":"append"}}}
+{"type":"item","streamId":"7f3a...","value":{"type":"event","event":{"type":"user/message","seq":18,"time":1757500000200,"data":{"id":"msg_...","role":"user","content":[{"type":"text","text":"你好"}],"source":{"kind":"user","rpcId":"<client-uuid>"}},"surfaceOp":"append"}}}
 {"type":"item","streamId":"7f3a...","value":{"type":"assistant-stream","frame":{"type":"start","attemptId":"att_...","revision":1,"startedAfterSeq":18,"turn":0,"step":0}}}
 {"type":"item","streamId":"7f3a...","value":{"type":"assistant-stream","frame":{"type":"chunk","attemptId":"att_...","revision":1,"index":0,"time":1757500000300,"chunk":{"type":"text-delta","index":0,"text":"你"}}}}
 {"type":"item","streamId":"7f3a...","value":{"type":"assistant-stream","frame":{"type":"end","attemptId":"att_...","revision":1,"index":5,"outcome":{"kind":"committed","eventType":"assistant/message","seq":19}}}}
@@ -1194,7 +1194,6 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `workspace/follow` | `{}`（WS 流） | `WorkspaceFollowFrame` |
 | `workspaceFiles/list` | `{workspaceFileScopeId, path, ...}` | 目录列表 |
 | `workspaceFiles/read`/`readAll`/`stat`/`changes` | 见 §9.2 | 工作区文件读 / 监听 |
-| `subagents/list` | `{parentSessionId}` | 子代理目录 |
 | `subagents/prompt` | `{request:{...}}` | **0.1.5 起 `delivery` 必填** |
 | `subagents/interruptByParent` | `{childSessionId, parentSessionId, mode}` | |
 | `goals/create`/`edit`/`pause`/`resume`/`complete`/`clear`/`get` | `{agentId, ref, request?}` | |
@@ -1203,6 +1202,8 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `pluginInventory/list` | `{}` | 插件清单快照 |
 | `directoryPicker/list`/`pick`/`createDirectory` | 位置参数 | 目录选择器 |
 | `dynamicCordisRunner/*` | 见 §9.2 | 动态 Cordis 插件（一般客户端不需要） |
+
+> `subagents/list` 已在 0.1.7-alpha.1 删除：子代理目录改由 `subagentCatalog` 投影（`session/projections` 快照）与 `subagent/catalog` 事件提供，驻留状态由 `api-session/status` 中继补齐。
 
 ### 4.11 原生 GET 路由（不经 RPC 信封）
 
@@ -1644,7 +1645,7 @@ export interface SessionEventMap {
         turn: number;
         step: number;
         message: ToolResultMessage;
-        error?: { name: string; code: string };                   // 仅当 tool-result 块 isError:true
+        error?: { name: string; code: string };                   // 工具结果失败时的结构化原因（与 message.isError 同义）
         meta?: JsonValue;                                          // 工具私有的展示负载（如 fs 的 diff）
     };
     'request/header': { header: EpochHeader; reason: RequestHeaderReason; startsSeries?: true; };
@@ -1742,7 +1743,7 @@ Host 只在 Session 存活期间现算这份对比，Session 释放或 Host 重�
 
 ### 6.4 内容块（ContentBlock）
 
-**规范标签是 `text` / `reasoning` / `image` / `file` / `tool-call` / `tool-result`（带连字符）。**
+**规范标签是 `text` / `reasoning` / `image` / `file` / `tool-call`（带连字符）。**
 `⟨P⟩\dsh-llm\lib\types\types.d.ts:38-102`（逐字）：
 
 ```ts
@@ -1759,7 +1760,9 @@ export interface ContentBlockMap {
 export type ContentBlock = ContentBlockMap[keyof ContentBlockMap];
 ```
 
-> **不要写 `type:'thinking'`、`type:'tool_use'`、`toolUseId`、`type:'tool_result'`（下划线版）——这些在本协议里都不存在。** 思考块是 `reasoning`，工具调用是 `tool-call`，工具结果是 `tool-result`（连字符），工具调用 id 字段名是 `id`（在 `ToolCallBlock` 里）/`toolCallId`（在 `ToolResultBlock` 里）。
+> 上面是基准版（0.1.5-rc.1）的摘录。**`tool-result` 块在 0.1.7-alpha.1 已删除**：工具结果改成一等 `role:'tool'` 消息（`content` 直接挂内容块、失败在 `message.isError`，见「后续版本的契约变更」）。本扩展的兼容窗口已于 2026-11-23 到期，读取端不再认旧信封。
+
+> **不要写 `type:'thinking'`、`type:'tool_use'`、`toolUseId`、`type:'tool_result'`（下划线版）——这些在本协议里都不存在。** 思考块是 `reasoning`，工具调用是 `tool-call`，工具调用 id 字段名是 `id`（在 `ToolCallBlock` 里）；工具结果是一等消息，其 `toolCallId` 在消息上。
 
 ### 6.5 消息形状
 
@@ -1780,7 +1783,7 @@ export interface AssistantProvenance { provider: string; model: string; replaySt
 export interface ToolMessageSource { kind: 'tool'; callId: ToolCallId; }
 ```
 
-`MessageSource` 的 `kind` 取值：`'user' | 'plugin' | 'model' | 'tool'`（核心），加上插件合并的 `'user-rpc'`（`{kind:'user', rpcId, clientTimeZone?}`，**客户端发送的消息就带这个**）、`'agent-instructions'`、`'goal'`、`'skill-invocation'` 等。
+`MessageSource` 的 `kind` 取值：核心是 `'user' | 'model' | 'tool' | 'system-prompt'`，插件再合并自己的来源（`'agent-instructions'`、`'goal'`、`'skill-catalog'`、第三方插件的 `'plugin:<包名>'` 等）。**没有通用的 `'plugin'` 成员**（0.1.7-alpha.1 删除）。客户端发送的消息声明在 `MessageSourceMap['user-rpc']` 这个**生产者名**下，但落盘/过线的 `source.kind` 是 `'user'` 并带 `rpcId`——按 `kind` 读日志时只可能是 `user`。
 `plugin` 源还带 `form?: 'instructions'|'catalog'|'snapshot'|'notice'|'relay'|'recall'`（`ContextFormed`，`⟨P⟩\dsh-llm\lib\types\message.d.ts:42-89`）。
 
 ### 6.6 附件引用
@@ -2005,7 +2008,7 @@ export interface TokenUsageProjection {
 | 打开一个已有会话 | `session/follow`（拿 `snapshot` 开窗 + 实时增量）。仅当只需要静态历史且不想开流时，用 `session/page` + 先前的 `throughSeq` |
 | 往上翻更早的消息 | `session/page`，`beforeSeq = ` 当前最老记录的 seq，`throughSeq` 沿用开帧 cursor |
 | 渲染人类对话记录 | 只取 `surfaceOp === 'append'` 的 `user/message` / `assistant/message` / `tool/result` / `system/message`（**不要**用 surface 折叠） |
-| 渲染工具卡片 | `tool/call`（`name` + 原始 JSON `arguments`）+ `tool/result`（`message.content` 里的 `tool-result` 块，`isError`）+ 可选 `meta` |
+| 渲染工具卡片 | `tool/call`（`name` + 原始 JSON `arguments`）+ `tool/result`（`role:'tool'` 消息的内容块与 `isError`，或 `data.error`）+ 可选 `meta` |
 | 还原 PTC 嵌套调用 | `tool/ptc-dispatch-start` / `tool/ptc-dispatch`（`rootCallId`、`parentCallId`、`subCallId`、`name`、`arguments`、`content`、`meta`）。**`tool/call` 不带 `parentCallId`**：官方 `packages/core/agent-loop` 只写 `{turn, step, callId, name, arguments}`，嵌套关系只在上面两个事件上，官方 Web 端也按它们建调用树 |
 | 渲染思考 | `reasoning` 内容块（durable）或 `reasoning-delta`（实时） |
 | 显示上下文占用 / token | 投影 `tokenUsage` / `contextPressure` / `contextBreakdown` |
@@ -2094,15 +2097,15 @@ export interface TokenUsageProjection {
      （先展开紧凑 `stream` 取前 `nextIndex` 条，再接实时增量，§6.7）；
    - `event` → 按 `seq` 去重后应用；未知类型且无 `ignorable` 必须明确降级（§6.1）；
      人类对话记录只认 `surfaceOp === 'append'` 的表层事件（§6.11）；
-     `source.kind === 'user-rpc'` 时按 `rpcId` 回收本地乐观回显。
+     `source.kind === 'user'` 且带 `rpcId` 时按它回收本地乐观回显。
 7. **发消息**：`session/prompt`（`requestId` 供乐观回显配对、`mode:'queue'`、`content` 为
    ContentBlock 数组、`clientTimeZone`）；流式渲染走 `assistant-stream` 帧：`start` 起行、
    `chunk` 按 `index` 折块（稠密计数，出现断口 ⇒ 重开 follow）、`end` 的
    `abandoned` 丢弃瞬时行 / `committed` 暂存等 durable 结算（settle 规则见 §6.7）。
 8. **打断**：`session/cancel`。
 9. **策略操作**：`session/selectModel`（provider/model/reasoningEffort）；
-   `commands/execute`（`agentId` + `line` + `submittedAttachments`，0.1.2→0.1.5 参数改名
-   需双名回退，§7.2）发 `/permission …`、`/plan off` 这类斜杠命令。
+    `commands/execute`（`agentId` + `line` + `submittedAttachments`，0.1.2→0.1.5 的参数
+    改名已按兼容期限删除）发 `/permission …`、`/plan off` 这类斜杠命令。
 
 ---
 
@@ -2175,7 +2178,6 @@ export interface TokenUsageProjection {
 | `goals/create` | `agentId`, `request` |
 | `goals/edit` | `agentId`, `ref`, `request` |
 | `goals/get`/`pause`/`resume`/`complete`/`clear` | `agentId` (+ `ref`) |
-| `subagents/list` | `parentSessionId` |
 | `subagents/prompt` | `request` |
 | `subagents/interruptByParent` | `childSessionId`, `parentSessionId`, `mode` |
 | `workspace/create`/`rename`/`delete`/`insertBefore`/`insertSessionBefore`/`archiveSession` | `request` |

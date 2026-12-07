@@ -248,11 +248,9 @@ console.log("toolView: 半截 JSON 不崩 ✓");
 }
 console.log("toolView: 参数补全后刷新命令 ✓");
 
-// 7. 工具结果的**新形状**（0.1.7-alpha.1）：内容块直接挂在消息上，失败在 `message.isError`
+// 7. 工具结果：内容块直接挂在 `role:'tool'` 消息上，失败在 `message.isError` 或 `data.error`
 //
-// 旧形状（0.1.6-alpha.2 及更早）是 `content = [tool-result{content, isError}]`，新版把它
-// 抬升成一等 `role:'tool'` 消息并删掉了那个块。协议没有版本协商，所以两种信封都必须认，
-// 而且**新形状优先**——这一条断言就是钉住「不升级读取口径 = 工具行永远停在运行中」。
+// 0.1.6-alpha.2 及更早的嵌套 `tool-result` 信封已随兼容期限删除（见 `docs/dsh-compat.md`）。
 {
   /** 灌一条 tool/call + tool/result，取回结算后的工具视图。 */
   function settle(resultData: unknown, name = "bash"): ToolCallView {
@@ -292,18 +290,19 @@ console.log("toolView: 参数补全后刷新命令 ✓");
   });
   assert.strictEqual(failed.status, "error", "新形状的 isError:true = 失败");
 
-  // 旧信封（没升级的服务端）仍然认：内容与 isError 都在嵌套的 tool-result 块里
+  // 失败也可以只由 `data.error` 表达（没有 isError 标记时仍判错误）
   const legacy = settle({
     turn: 1, step: 1,
     message: {
-      id: "m3", role: "user",
-      content: [{ type: "tool-result", toolCallId: "c9", isError: true, content: [{ type: "text", text: "老信封" }] }],
+      id: "m3", role: "tool", toolCallId: "c9",
+      content: [{ type: "text", text: "老信封" }],
       source: { kind: "tool", callId: "c9" },
     },
+    error: { name: "ToolError", code: "E_FAIL" },
   });
-  assert.strictEqual(legacy.output, "老信封", "旧信封取里层内容");
-  assert.strictEqual(legacy.status, "error", "旧信封的块内 isError 仍生效");
-  console.log("toolView: 工具结果新旧两种信封都认，新形状优先 ✓");
+  assert.strictEqual(legacy.output, "老信封", "正文照旧取内容块");
+  assert.strictEqual(legacy.status, "error", "data.error 也是失败判据");
+  console.log("toolView: 工具结果按消息内容块读取，失败来自 isError 或 data.error ✓");
 }
 
 console.log("\ntoolView: all assertions passed");

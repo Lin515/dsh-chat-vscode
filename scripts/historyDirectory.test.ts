@@ -130,7 +130,6 @@ function fakeClient(seed: Row[]) {
     async request(method: string) {
       calls.push(method);
       if (method === "agentPresets/list") return { presets: [] };
-      if (method === "subagents/list") return { entries: [] };
       if (method === "session/projections") return { values: {} };
       if (method === "commands/list") return [];
       if (method === "fileReferences/list") return [];

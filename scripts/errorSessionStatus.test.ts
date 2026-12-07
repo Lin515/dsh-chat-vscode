@@ -233,7 +233,7 @@ function makeHarness(rows: Row[]): Harness {
     },
     async request(method: string) {
       if (method === "commands/list") return [];
-      if (method === "subagents/list") throw new Error("subagents/list 失败：HTTP 404");
+      if (method === "workspaceFiles/list") throw new Error("workspaceFiles/list 失败：HTTP 404");
       return undefined;
     },
     async sessionProjections() {

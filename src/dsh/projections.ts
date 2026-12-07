@@ -164,8 +164,7 @@ export function planModeFromProjection(value: unknown): boolean {
  * `subagentCatalog` 投影 → 子代理列表。
  *
  * 投影值是 `SubagentCatalogEntry[]` = `{id, createdAt, mode, label?}`——**没有**
- * `kind`/`activity`（那两个字段属于 `subagents/list` 的 RPC 行 `SubagentListEntry`）。
- * 把 RPC 行的 `kind === "child"` 过滤套在投影上会让目录恒为空。
+ * `kind`/`activity`（驻留状态由 `api-session/status` 中继补）。
  *
  * 本函数只读目录字段；驻留状态由后续合流保留，不能从投影缺值猜「正在运行」。
  * `createdAt` 照收（判定时间并列时的先后判据，见 `SubagentView.createdAt`）。
@@ -219,29 +218,6 @@ export function subagentIdentityFromProjection(
 }
 
 /**
- * `subagents/list` RPC 行 → 子代理列表（**旧服务端专用**：该端点在 0.1.7-alpha.1 被删除）。
- *
- * 这里是 `SubagentListEntry`：`kind:'child'` 才是可用子代理，`kind:'diagnostic'`
- * 是「有候选但读不出身份」的诊断行。与投影不同，这一路**带** `activity`/`mode`。
- * 新服务端上没有这个端点（`controller.endpointAbsent` 会把 404 记成「这一版没有」）。
- */
-export function subagentsFromList(value: unknown): SubagentView[] {
-  const entries = Array.isArray(value) ? value : [];
-  return entries
-    .filter((entry) => (entry as { kind?: unknown })?.kind === "child")
-    .map((entry) => {
-      const child = entry as { id?: unknown; activity?: unknown; label?: unknown; mode?: unknown };
-      const id = String(child.id ?? "");
-      return {
-        id,
-        label: typeof child.label === "string" && child.label ? child.label : id,
-        mode: child.mode === "continuable" ? ("continuable" as const) : ("one-shot" as const),
-        activity: child.activity === "running" ? ("running" as const) : ("inactive" as const),
-      };
-    });
-}
-
-/**
  * `subagent/catalog` **durable 事件** → 目录一条（子代理「注册」的形状读取）。
  *
  * 这是第三种形状，别和上面两种混：
@@ -249,11 +225,11 @@ export function subagentsFromList(value: unknown): SubagentView[] {
  * { version: 0, childId, childCreatedAt, mode, label? }   // SubagentCatalogEvent
  * ```
  * 父会话在子级建立成功时追加它（`dsh-subagent` 的 `establishCatalogChild`），
- * 所以**跟随流里就能拿到**——不必等 RPC，也不必等投影。
+ * 所以**跟随流里就能拿到**——不必等投影快照。
  *
  * 两条纪律：
- * - 版本不在已知的 0 / 1 / 2 / 3 内或 `childId` 空 → `undefined`（认不出的版本**不猜**，交给 RPC 那条完整路兜）；
- * - **不设 `activity`**：事件里没有这个字段，状态由 `api-session/status` 中继或 RPC 给。
+ * - 版本不在已知的 0 / 1 / 2 / 3 内或 `childId` 空 → `undefined`（认不出的版本**不猜**，留给投影与状态中继）；
+ * - **不设 `activity`**：事件里没有这个字段，状态由 `api-session/status` 中继给。
  *
  * `childCreatedAt` 照收成 `createdAt`（判定时间并列时的先后判据，见 `SubagentView.createdAt`）。
  */
@@ -275,15 +251,15 @@ export function subagentFromCatalogEvent(value: unknown): SubagentView | undefin
 /**
  * 把一条目录**并入**列表（注册语义：只增不删）。
  *
- * 三种来源（durable 事件 / 投影 / RPC）都走这里，区别只在 activity：
+ * 各来源（durable 事件 / 投影 / 状态中继）都走这里，区别只在 activity：
  * 同 id 时更新 `label`/`mode` 并**保留已知的 `activity`**（新来源没带状态时不能把
  * 已知结论抹成「不知道」）；新 id 追加到末尾，顺序就是发现顺序。
  * `unread`（宿主账本上的「用户已读」位）与 `createdAt` 同一条纪律——新来源没带就不覆盖
- * 已知值（RPC 行没有 `createdAt`，它并入时不该把事件给的创建时刻抹掉）。
+ * 已知值（状态中继与投影都没有 `createdAt`，并入时不该把事件给的创建时刻抹掉）。
  *
- * 为什么不是整表替换：子代理会话只增不删，而三种来源的**完整度不同**——进程外
- * provider 不写 `subagent/catalog`，投影里就没有它们；拿投影整表替换会把 RPC 刚拿到的
- * 那些行丢掉（每次投影刷新都丢，直到下一次 RPC）。
+ * 为什么不是整表替换：子代理会话只增不删，而各来源的**完整度不同**——进程外
+ * provider 不写 `subagent/catalog`，投影里就没有它们；拿投影整表替换会把状态中继
+ * 刚拿到的驻留行丢掉。
  */
 export function upsertSubagent(entries: readonly SubagentView[], entry: SubagentView): SubagentView[] {
   const index = entries.findIndex((item) => item.id === entry.id);
@@ -348,8 +324,8 @@ export function withSubagentActivity(
  * 与 `withSubagentActivity` 同形：就地覆盖一条、不碰 label/mode，找不到这个 id 就
  * 原样返回（登记时另有回填，见 `controller.decorateSubagent`）。
  *
- * 为什么要单独一条：`unread` 不像 `running` 那样有别的帧顺带带着它——目录的三条来源
- * （事件 / 投影 / RPC）都没有这一位，不看它的话界面上那句「已完成」永远不会变成
+ * 为什么要单独一条：`unread` 不像 `running` 那样有别的帧顺带带着它——目录的各来源
+ * （事件 / 投影 / 状态中继）都没有这一位，不看它的话界面上那句「已完成」永远不会变成
  * 「可继续 / 一次性」，直到下一次目录刷新。
  */
 export function withSubagentUnread(
@@ -433,22 +409,16 @@ export function agentPresetFromProjection(value: unknown): string | undefined {
 /**
  * `agentPresets/list` 的 roster → 界面要的那个目录（纯函数，离线可断言）。
  *
- * 契约（`AgentPresetRoster`）**三代不同**，包名也跟着改过：
+ * 契约（`AgentPresetRoster`，当前形态）：
  * ```
- * ≤ 0.1.6-alpha.2（`@deepseek-ai/dsh-agent-presets`）：
- *   { presets: { id, trust, isDefault, name?, description?, broken? }[],
- *     authorable: boolean, modeSelectionEnabled: boolean }
- * ≥ 0.1.7-alpha.1（`@deepseek-ai/dsh-agent-preset-registry`）：
- *   { presets: { id, isDefault, name?, description?, broken? }[],
- *     modeSelectionEnabled: boolean }
- * ≥ 0.1.7-rc.2：{ presets: { id, isDefault, name?, description?, broken? }[] }
+ * { presets: { id, isDefault, name?, description?, broken? }[] }
  * ```
- * 0.1.7-alpha.1 **删掉了 `trust`（与 `authorable`）**，所以「哪几个是随产品交付的内置预设」
- * 不再是服务端说了算的字段——判定挪到客户端（见 `webview/presetDisplay.ts` 的
- * `isBuiltInPresetOption`）。这两处的口径必须一起改，只改一处会让四个内置预设把
- * 服务端那份**不翻译**的名字显示出来（中文界面里显示英文）。
+ * 「哪几个是随产品交付的内置预设」不是服务端字段：内置预设**不发布 `name`**，判定在
+ * 客户端（见 `webview/presetDisplay.ts` 的 `isBuiltInPresetOption`，与官方
+ * `isBuiltInPreset` 同口径）。旧的 `trust` 与 roster 的 `modeSelectionEnabled` 都已按
+ * 兼容期限删除（见 `docs/dsh-compat.md`）。
  *
- * 0.1.7-rc.2 又把**选择可见性**这个策略整个搬出协议：服务端只回目录，客户端自己决定
+ * **选择可见性**不在协议里：服务端只回目录，客户端自己决定
  * 要不要显示选择入口（官方前端的判据是「代码工作工具」开关，宿主持久化在 `ui-settings`
  * 命名空间）。所以第二个参数就是客户端这一侧的许可，由调用方从设置命名空间读出来传进来
  * ——判据仍然只有这一处实现，界面不自己判第二次。
@@ -456,8 +426,7 @@ export function agentPresetFromProjection(value: unknown): string | undefined {
  * 三条口径：
  * - **坏掉的预设不进目录**（`broken` 非空）：它组装不出会话，列进去只会把
  *   「这个预设不可用」这件事推迟到一次失败的会话上（官方 `presetOptions` 同口径）；
- * - **服务端有显式策略就以它为准**（老服务端的 `modeSelectionEnabled`），
- *   **没有就看客户端偏好**（rc.2 起）；
+ * - **选择入口是否出现只看客户端偏好**（`ui-settings.enabled`）；
  * - 不允许选择时目录给空表——界面据此什么都不渲染（可选性与目录合成一件事）。
  *
  * 形状认不出（没给目录 / `presets` 不是数组）一律按「没有」处理，不猜，也不拿客户端
@@ -468,17 +437,15 @@ export function agentPresetsFromList(
   /** 客户端这一侧的许可（宿主 `ui-settings.enabled`）。缺省 / 读不到时按「允许」。 */
   hostSelectionEnabled = true,
 ): NonNullable<ChatState["agentPresets"]> {
-  const roster = (value ?? {}) as { presets?: unknown; modeSelectionEnabled?: unknown };
+  const roster = (value ?? {}) as { presets?: unknown };
   const rows = Array.isArray(roster.presets) ? roster.presets : [];
   const options: NonNullable<ChatState["agentPresets"]>["options"] = [];
   if (!Array.isArray(roster.presets)) return { options, selectable: false };
-  const selectable =
-    typeof roster.modeSelectionEnabled === "boolean" ? roster.modeSelectionEnabled : hostSelectionEnabled;
+  const selectable = hostSelectionEnabled;
   if (!selectable) return { options, selectable };
   for (const row of rows) {
     const preset = row as {
       id?: unknown;
-      trust?: unknown;
       isDefault?: unknown;
       name?: unknown;
       description?: unknown;
@@ -490,8 +457,6 @@ export function agentPresetsFromList(
     if (typeof preset.broken === "string" && preset.broken) continue;
     options.push({
       id,
-      // `trust` 只在新版之前存在；新版给不出，展示层按官方 `isBuiltInPreset` 兜
-      ...(preset.trust === "system" || preset.trust === "user" ? { trust: preset.trust } : {}),
       ...(typeof preset.name === "string" && preset.name ? { name: preset.name } : {}),
       ...(typeof preset.description === "string" && preset.description
         ? { description: preset.description }

@@ -156,12 +156,11 @@ import {
 import {
   appendRestoredAttachments,
   queueItemsFromInbox,
-  queueItemsFromWire,
   queueRestoreAttachments,
   type QueuedItemEntry,
   type QueueOrigin,
 } from "./queueView";
-import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, subagentsFromList, sameSubagentRow, upsertSubagent, withSubagentActivity, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
+import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, sameSubagentRow, upsertSubagent, withSubagentActivity, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
 import type { GoalActivationSnapshot, ModelSelectionDecoded, SubagentCatalogEntryView } from "./projections";
 import {
   ingestControlBaseline,
@@ -1026,14 +1025,6 @@ export class ChatController implements vscode.Disposable {
   private readonly jobWatches = new Map<string, JobWatch>();
   /** Result 页每视图唯一的实时观察；值不进 ChatState，也不作历史缓存。 */
   private readonly trajectoryResults = createTrajectoryResultWatchManager();
-  /**
-   * 这个服务端**没有** `subagents/list` 这个端点（0.1.7-alpha.1 起官方已删除它）。
-   *
-   * 判据是网关回 HTTP 404（路由不存在）——肯定证据，不是猜。记住之后目录只由
-   * `subagentCatalog` 投影与 `subagent/catalog` 事件两路承载，不再白发请求。
-   * 每次重建连接（`teardownStreams`）清零：换一个服务端就重新问一次。
-   */
-  private subagentListMissing = false;
   private controlHandle: { cancel(): void } | undefined;
   private eventsHandle: { cancel(): void } | undefined;
   private eventsClientId: string | undefined;
@@ -1298,8 +1289,8 @@ export class ChatController implements vscode.Disposable {
    *
    * - `session/list` 原始行 `origin === 'subagent'`（`refreshSessions` 打底，
    *   覆盖别的窗口/进程建出来的子代理）；
-   * - 子代理目录的并入点 `mergeSubagentEntries`（catalog durable 事件、
-   *   `subagents/list` RPC、`subagentCatalog` 投影都走它，实时补充）。
+   * - 子代理目录的并入点 `mergeSubagentEntries`（catalog durable 事件与
+   *   `subagentCatalog` 投影都走它，实时补充）。
    */
   private readonly subagentSessionIds = new Set<string>();
   /**
@@ -1310,7 +1301,7 @@ export class ChatController implements vscode.Disposable {
    * 跨域的血缘账本。写入口：
    * - `session/list` 原始行（`origin === 'subagent'` + `parentSessionId`）：跨进程 /
    *   跨窗口的权威血缘；
-   * - 每条目录的并入点（`mergeSubagentEntries`，含 durable 事件 / 投影 / 旧 RPC）：
+   * - 每条目录的并入点（`mergeSubagentEntries`，含 durable 事件 / 投影快照）：
    *   即时补齐 label / 模式 / 创建时刻；
    * - `ensureScope` / 进入子代理：恢复路径直接落到一条子代理时，它的地址就是血缘。
    *
@@ -2521,7 +2512,7 @@ export class ChatController implements vscode.Disposable {
           // 因为那时会话还不存在（见 `pendingViewFields`）
           scope ? undefined : this.pendingViewFields(viewId),
           this.subagentContextOf(scope),
-          // 目录的先后同样在这一层现算（`orderedCatalog`）：会话片段与 `subagents/list`
+          // 目录的先后同样在这一层现算（`orderedCatalog`）：会话片段与目录帧
           // 帧必须给同一个顺序，否则后到的那一帧会把界面上的先后改回去
           scope ? this.orderedCatalog(scope.subagentEntries) : undefined,
           this.subagentTreeOf(scope),
@@ -2664,7 +2655,7 @@ export class ChatController implements vscode.Disposable {
       if (scope.subagentAddress?.parentSessionId !== parentId) return;
       const entries = subagentCatalogFromProjection(value?.values?.subagentCatalog);
       if (!entries.length) return;
-      // **并入，不清表**（与目录三条来源同一条纪律）：本地已知的行（切换种子、
+      // **并入，不清表**（与目录各来源同一条纪律）：本地已知的行（切换种子、
       // status 中继带来的驻留状态、label 回填）投影里没有就不该丢——投影按
       // asOfSeq 折叠，可能落后于本地刚发生的变化。投影行优先（较新），本地
       // 多出来的行原样保留。
@@ -6800,7 +6791,7 @@ export class ChatController implements vscode.Disposable {
     this.openScopeFollow(scope);
     this.openScopeJobs(scope);
     // 子代理目录**打底**：投影与 durable 事件那两路只覆盖「跟随窗口里的记录」，
-    // 而 RPC 是服务端按会话语料做的完整检索（见 `refreshSubagentCatalog`）。
+    // 再补一次投影快照（见 `refreshSubagentCatalog`）。
     // 少了这一下，重载窗口/切会话回来必须点开面板才有列表（用户 2026-09-23 报的现场）。
     void this.refreshSubagentCatalog(scope);
     // 自动化任务也**预取**一次（用户 2026-10-15 口径）：抽屉入口的指示灯要在
@@ -7074,7 +7065,7 @@ export class ChatController implements vscode.Disposable {
    * **为什么单独一条流**：0.1.7-alpha.1 把 job 观察从 `session/control` 搬到了
    * `dsh-api-job-controller` 的 `job` 命名空间（`job/list` / `job/follow` / `job/kill`），
    * 控制流的 `jobs` 字段与 `type:'jobs'` 帧在那版消失（`SessionJob` 类型也没了）。
-   * 旧服务端没有这条流，`onControlFrame` 里的旧通道继续读——两条通道写同一个字段。
+   * 旧的 `session/control` 通道已按兼容期限删除，任务名册只剩这一条流。
    */
   private openScopeJobs(scope: SessionScope): void {
     if (!this.client) return;
@@ -7537,8 +7528,6 @@ export class ChatController implements vscode.Disposable {
     this.eventsHandle = undefined;
     this.workspaceHandle = undefined;
     this.eventsClientId = undefined;
-    // 换了连接（可能是另一个服务端）：端点可用性的结论作废，下次开域重新问
-    this.subagentListMissing = false;
     // 会话列表的权威账本同理作废：它记的是**上一个连接那台服务端**的 cwd，换连接后
     // 那批 id 的含义不再保证（下次 `refreshSessions` 到达时整份重建）。清掉只是让
     // 「拿不到 cwd」这一段回到**未分组**兜底（`visibleForView` 第 3 档），不会遗留错目录。
@@ -7734,57 +7723,30 @@ export class ChatController implements vscode.Disposable {
    * 比客户端自己重放日志省事得多。每次重连以一个 `baseline` 开场，其后是逐条
    * `projection` 增量。
    *
-   * **队列有两条通道，都认**（2026-09-18）：
-   * - `inbox` 投影（当前服务端）：baseline 的 `projections[sid].values.inbox`
-   *   与 `{type:'projection', key:'inbox'}` 增量，走 `applyProjection` 的
-   *   `case "inbox"`；
-   * - `queues` / `queue` 帧（2026-09-09 之前的服务端，提交 `72f2e71070` 删掉了它）：
-   *   baseline 的 `value.queues[sid]` 与 `{type:'queue', items}`，走下面两个
-   *   兼容分支与 `queueItemsFromWire`。
-   *
-   * 两条通道**各自只出现在对应版本上**，所以不需要探测版本；过渡版同时出现时两者
-   * 同源同值（旧帧当年就是由 `inbox` 投影派生的），因此「后到者覆盖」是安全的。
-   * baseline 里先套 `queues` 再套 `projections`：同时有两份时让新通道权威。
+   * 队列与后台任务名册都不在这条流上：队列走 `inbox` 投影（baseline 的
+   * `projections[sid].values.inbox` 与 `{type:'projection', key:'inbox'}` 增量，
+   * 见 `applyProjection` 的 `case "inbox"`），任务名册走 `job/list`。
+   * 0.1.7-alpha.1 之前的 `queues` / `queue` / `jobs` 帧已按兼容期限删除。
    */
   private onControlFrame(frame: SessionControlFrame): void {
     if (!frame || typeof frame !== "object") return;
 
     if (frame.type === "baseline") {
-      const value = (frame as { value?: { queues?: Record<string, unknown[]>; jobs?: Record<string, unknown[]>; projections?: Record<string, ProjectionBlockWire> } }).value;
+      const value = (frame as { value?: { projections?: Record<string, ProjectionBlockWire> } }).value;
       if (!value) return;
       // baseline 是**全量**集合（按会话分键）：逐个套用到已打开的域上。
       // 没打开的会话不建域——它们的状态等窗口打开时由新 snapshot/baseline 重建。
-      // 顺序有意为之：旧的 `queues` 在前、新的投影在后（同值时新通道胜）。
-      for (const [sessionId, queue] of Object.entries(value.queues ?? {})) {
-        const scope = this.scopes.get(sessionId);
-        if (scope) this.syncQueue(scope, queueItemsFromWire(queue, (rpcId) => this.originFor(rpcId)));
-      }
       for (const [sessionId, block] of Object.entries(value.projections ?? {})) {
         const scope = this.scopes.get(sessionId);
         // 替换型 baseline：内部是 `truncate(asOfSeq)` + `seed({asOfSeq, values})`，
         // 块里没带、且不新于该截止水位的键**清掉**（官方 ProjectionValueStore 的口径）。
         if (scope) ingestControlBaseline(this.projectionHandlers, scope, block);
       }
-      for (const [sessionId, jobs] of Object.entries(value.jobs ?? {})) {
-        const scope = this.scopes.get(sessionId);
-        if (scope) this.applyJobs(scope, jobs);
-      }
       return;
     }
 
     const scope = frame.sessionId ? this.scopes.get(frame.sessionId) : undefined;
     if (!scope) return;
-
-    if (frame.type === "queue") {
-      // 兼容 2026-09-09 之前的服务端：那条通道已被 `inbox` 投影取代。
-      this.syncQueue(scope, queueItemsFromWire(frame.items, (rpcId) => this.originFor(rpcId)));
-      return;
-    }
-
-    if (frame.type === "jobs") {
-      this.applyJobs(scope, frame.jobs);
-      return;
-    }
 
     if (frame.type === "projection") {
       // `frame.seq` 是官方投影单元送出这个值时的水位（`protocol.ts` 的
@@ -7795,11 +7757,10 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 队列（两条通道的任一条）→ 界面状态：同时重建「队列项 id → 原始输入 /
+   * 队列（`inbox` 投影）→ 界面状态：同时重建「队列项 id → 原始输入 /
    * 可重发内容」的索引，供「重新编辑」与「ESC 中止并把队首发出去」使用。
    *
-   * 传进来的是**已折好的条目**（`queueItemsFromInbox` / `queueItemsFromWire`）——
-   * 两条通道在这里合流，下游只认一个视图模型。
+   * 传进来的是**已折好的条目**（`queueItemsFromInbox`），下游只认一个视图模型。
    */
   private syncQueue(scope: SessionScope, entries: QueuedItemEntry[]): void {
     scope.queueOrigin.clear();
@@ -8144,11 +8105,11 @@ export class ChatController implements vscode.Disposable {
    * 子代理目录（投影那一路）。
    *
    * 投影里已经带着目录，界面无需再单独请求一次。投影**没有** `kind`/`activity`
-   * （那两个字段属于 `subagents/list` RPC 行），所以形状解析在 `projections.ts`。
+   * （`activity` 由宿主的运行状态账本另补），所以形状解析在 `projections.ts`。
    *
-   * **并入，不整表替换**（`upsertSubagent`）：投影的完整度不如 RPC——进程外 provider
-   * 不写 `subagent/catalog`，投影里就没有那些子代理；整表替换会把 RPC 刚拿到的行丢掉，
-   * 每次投影刷新丢一次。同 id 的 `activity` 原样保留（投影没有这个字段，不知道就不动手）。
+   * **并入，不整表替换**（`upsertSubagent`）：投影可能比本地账本旧，整表替换会把
+   * 事件/状态中继刚拿到的行丢掉。同 id 的 `activity` 原样保留（投影没有这个字段，
+   * 不知道就不动手）。
    * 键不存在时**也不清空**：子代理会话只增不删，清空只会让面板闪空。
    */
   private applySubagentCatalogProjection(
@@ -8200,7 +8161,7 @@ export class ChatController implements vscode.Disposable {
    * 目录行 → 补齐**只有宿主才知道**的两个字段：驻留状态与「用户已读」。
    *
    * 这两项都不在目录的来源里（`subagentCatalog` 投影与 `subagent/catalog` 事件都没有
-   * 它们，`subagents/list` 只在新版之前的服务端上存在），所以宿主各留了一本账：
+   * 它们），所以宿主各留了一本账：
    *
    * - `subagentRunning`：`session/list` 的原始行与 `api-session/status` 中继都往里写；
    * - `unreadSessionIds`：既有的「生成完毕未读」账本（离开正在生成的会话才记，打开即清）。
@@ -8209,7 +8170,7 @@ export class ChatController implements vscode.Disposable {
    * 找不到那一行，什么也改不了），若不在登记时补上，那次更新就永久丢了——用户报的
    * 「明明还在生成却显示可继续」正是这一条（诊断与回归见 `scripts/subagentRowState.test.ts`）。
    *
-   * 行自己带的 `activity` 优先（它可能来自更权威的一次 RPC）；账本读不到就**不下发**，
+   * 行自己带的 `activity` 优先（它可能来自更权威的一次状态中继）；账本读不到就**不下发**，
    * 不猜「正在跑」（见 `SubagentView.activity` 的注释）。
    */
   private decorateSubagent(entry: SubagentView): SubagentView {
@@ -8466,7 +8427,7 @@ export class ChatController implements vscode.Disposable {
    * 目录变了就下发（唯一的列表帧，见 `shared/ipc.ts`）。
    *
    * 同时把**父目录快照**同步进正在看这个会话子代理的窗口（子代理上下文的数据，
-   * 见 `syncSubagentContext`）——目录的三条来源（事件 / 投影 / RPC）都汇到
+   * 见 `syncSubagentContext`）——目录的各来源（事件 / 投影快照）都汇到
    * `deliverSubagentList`，这里就是唯一的扇出点。
    *
    * 下发的每一行都过一遍 `resolveSubagentDisplay`：目录里缺 label 的行在这一刻拿到
@@ -9013,7 +8974,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 后台任务名册 → 界面状态（**两条通道共用**：`job/list` 流与旧的 `session/control` 帧）。
+   * 后台任务名册 → 界面状态（`job/list` 流）。
    *
    * **只投递一条**：以前这里连着发两条（`jobs/list` 与 `patch.jobs`），同一次刷新的
    * 同一份数据走了两条路，而面板的键集合在 `snapshotFor` / 切会话帧 / 历史 patch
@@ -11703,17 +11664,22 @@ export class ChatController implements vscode.Disposable {
     return await this.executeCommandOn(sessionId, line);
   }
 
-  /** `commands/execute` 的实际调用（参数名回退见 `runCommand`）。 */
+  /**
+   * `commands/execute` 的实际调用。
+   *
+   * 第三参数是 `submittedAttachments`（0.1.5 起；更早的 `images` 拼写已按兼容期限
+   * 删除，见 `docs/dsh-compat.md`）。
+   */
   private async executeCommandOn(
     agentId: string,
     line: string,
   ): Promise<{ ok: boolean; text?: string; unhandled?: boolean } | undefined> {
     if (!this.client) return undefined;
-    const attempt = (attachmentsKey: "submittedAttachments" | "images") =>
+    const attempt = () =>
       this.client!.request<{ result?: { kind?: string; text?: string } } | undefined>("commands/execute", {
         agentId,
         line,
-        [attachmentsKey]: [],
+        submittedAttachments: [],
       });
 
     const interpret = (value: { result?: { kind?: string; text?: string } } | undefined) => {
@@ -11725,23 +11691,10 @@ export class ChatController implements vscode.Disposable {
     };
 
     try {
-      return interpret(await attempt(this.attachmentsParam));
+      return interpret(await attempt());
     } catch (error) {
-      const isArgumentMismatch = error instanceof DshApiError && error.code === "gateway/arguments-invalid";
-      if (!isArgumentMismatch) {
-        this.reportError(vscode.l10n.t("Failed to run {0}", line), error);
-        return undefined;
-      }
-      const fallback = this.attachmentsParam === "submittedAttachments" ? "images" : "submittedAttachments";
-      this.log(`[commands] 参数名不被接受，回退为 ${fallback}`);
-      try {
-        const value = await attempt(fallback);
-        this.attachmentsParam = fallback;
-        return interpret(value);
-      } catch (retryError) {
-        this.reportError(vscode.l10n.t("Failed to run {0}", line), retryError);
-        return undefined;
-      }
+      this.reportError(vscode.l10n.t("Failed to run {0}", line), error);
+      return undefined;
     }
   }
 
@@ -11766,9 +11719,6 @@ export class ChatController implements vscode.Disposable {
     if (rest.trim() && !known.hint) return undefined;
     return { name, line };
   }
-
-  /** 记下 0.1.5 起的参数名，回退成功后更新（服务端行为，全局一份）。 */
-  private attachmentsParam: "submittedAttachments" | "images" = "submittedAttachments";
 
   /**
    * 通用「添加文件」：一个入口收下任意**文件**，按内容分派。
@@ -14041,63 +13991,41 @@ export class ChatController implements vscode.Disposable {
   // ---------- 子代理 ----------
 
   /**
-   * 拉取子代理目录（旧服务端的 RPC 那一路：带 `activity` 的**权威状态**）。
+   * 拉取子代理目录：`session/projections` 的 `subagentCatalog` 快照。
    *
-   * **0.1.7-alpha.1 起官方已删除 `subagents/list`**，这条 RPC 只在旧服务端上存在；
-   * 新服务端的目录完全由 `subagentCatalog` 投影与 `subagent/catalog` 事件承载
-   * （两条路都已在用），活动状态由 `api-session/status` 中继补齐。端点不存在时
-   * 记住一次（`subagentListMissing`）就不再请求——见 `endpointAbsent`。
+   * 目录的权威来路是 `subagentCatalog` 投影与 `subagent/catalog` 事件，活动状态由
+   * `api-session/status` 中继补齐。这里单发一次投影快照，把「窗口之外建立、跟随流
+   * 没覆盖到」的子代理补进目录——旧代的 `subagents/list` 端点已按兼容期限删除
+   * （见 `docs/dsh-compat.md`）。
    *
    * 三个入口共用它：域创建时打底（重载窗口/切会话后**不用点开面板**就有列表）、
    * socket 重连后重拉、面板打开时按需刷新。**单飞**：同一会话同时只发一次请求
    * （重连与域创建常常挨着发生），`finally` 里删表——它是「按会话为键的 Map」，
    * 必须有自己的清理路径。
    *
-   * 服务端这一路是按**会话语料**做的完整检索（`dsh-subagent` 的 `listChildren`，
-   * 不加载也不唤醒任何 Agent），但返回行**不保证是超集**（见下面的并入注释），
-   * 所以结果是并入而不是替换。
+   * 投影按 asOfSeq 折叠，可能落后于本地刚发生的变化（切换种子、status 中继来的
+   * 驻留状态），所以结果是并入而不是替换。
    */
   private refreshSubagentCatalog(scope: SessionScope): Promise<void> {
     const client = this.client;
     if (!client) return Promise.resolve();
     const generation = this.subagentOrderGeneration;
-    // 这一版服务端**没有**这个端点（见字段注释）：不再重复请求，目录由投影与
-    // durable 事件两路承载——每次开域/重连都白发一次 404 只会刷日志。
-    if (this.subagentListMissing) return Promise.resolve();
     const inflight = this.subagentRefreshes.get(scope.sessionId);
     if (inflight) return inflight;
     const task = (async () => {
       try {
-        const result = await client.request<{ entries?: unknown[] }>(
-          "subagents/list",
-          { parentSessionId: scope.sessionId },
-        );
+        const value = await client.sessionProjections(scope.sessionId);
         // 迟到的旧连接 / 旧域结果不许写目录，也不许经 `mergeSubagentEntries` 把
         // 已清理的血缘索引重新登记回来。
         if (this.client !== client || generation !== this.subagentOrderGeneration) return;
         if (this.scopes.get(scope.sessionId) !== scope) return;
-        // `subagents/list` 返回的是 RPC 行 `SubagentListEntry`：`kind:'child'` 才是
-        // 可用子代理，`kind:'diagnostic'` 是「有候选但读不出身份」的诊断行——这里
-        // 过滤掉是对的（**投影**那边没有这个字段，别把这段照搬过去）。
-        //
-        // **也是并入，不整表替换**：这一路是唯一带 `activity` 的权威值，但它**不保证
-        // 是超集**——服务端对冷子代理逐个解析身份，读不出来（暂时失败 / 身份坏了）时
-        // 给的是我们要滤掉的诊断行（dsh-subagent 的 `listChildren` → `resolveColdIdentity`）。
-        // 整表替换会把这类行连同事件/投影那两路已有的条目一起丢掉，重载后列表又空了。
-        const entries = subagentsFromList(result.entries);
+        const entries = subagentCatalogFromProjection(value?.values?.subagentCatalog);
+        if (!entries.length) return;
         const listChanged = this.mergeSubagentEntries(scope, entries);
         if (listChanged) this.deliverSubagentList(scope);
-        this.log(`[subagents] 会话=${scope.sessionId} 目录 ${scope.subagentEntries.length} 条（RPC）`);
+        this.log(`[subagents] 会话=${scope.sessionId} 目录 ${scope.subagentEntries.length} 条（投影）`);
       } catch (error) {
-        // 0.1.7-alpha.1 起这个端点已从 dsh-subagent 删除（`subagentCatalog` 投影与
-        // `subagent/catalog` 事件成为唯一来源）。网关对不存在的路由回 HTTP 404——
-        // 那是**肯定证据**（这一版没有它），据此记住一次、不再重试，而不是每轮都报错。
-        if (endpointAbsent(error)) {
-          this.subagentListMissing = true;
-          this.log(`[subagents] 服务端没有 subagents/list（已删除的端点），目录改由投影与事件提供`);
-          return;
-        }
-        // **保留现有列表**，不发空帧：这条 RPC 失败只是「没拿到权威值」，把面板清空
+        // **保留现有列表**，不发空帧：这条 RPC 失败只是「没拿到快照」，把面板清空
         // 等于把一次瞬时故障说成「这个会话没有子代理」（而事件/投影那两路来的条目
         // 本来是好的）。
         this.log(`[subagents] 会话=${scope.sessionId} 目录获取失败：${this.describeError(error)}`);
@@ -14129,8 +14057,8 @@ export class ChatController implements vscode.Disposable {
     }
     void this.refreshSubagentTitles();
     if (scope.subagentAddress) {
-      // 子代理页：父域开着时 RPC 那条完整检索会并入父域并回推上下文；
-      // 父域不在时投影 RPC 直接补快照
+      // 子代理页：父域开着时投影快照会并入父域并回推上下文；
+      // 父域不在时直接补那份快照
       const parent = this.scopes.get(scope.subagentAddress.parentSessionId);
       if (parent) await this.refreshSubagentCatalog(parent);
       else await this.fetchParentCatalog(scope);

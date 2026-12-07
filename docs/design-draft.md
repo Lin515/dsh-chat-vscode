@@ -111,7 +111,7 @@
 
 ## 队列来源与有意差异
 
-当前队列来自 `inbox` 的 next-turn / next-step；旧 queue 帧为兼容通道，两种形状通过 `queueView.ts` 分别折算，context 不显示。
+当前队列来自 `inbox` 的 next-turn / next-step，由 `queueView.ts` 折算，context 不显示；2026-09-09 之前的 `queue` 帧兼容通道已按期限删除。
 
 待投递 steering 与 queued 合并在输入区队列条计数、可取消或取回；官方将 steering 放在对话流内。取回或停止后按 queue 重发会失去插话语义。这是尚存的呈现与操作差异；轨迹页自己的 steering 分类已实现，不证明聊天队列也已对齐。
 

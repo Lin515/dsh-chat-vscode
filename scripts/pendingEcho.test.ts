@@ -146,7 +146,6 @@ function fakeClient(options: { running?: boolean; failPrompt?: boolean } = {}) {
       calls.push(method);
       if (method === "workspace/create") return { workspace: { workspaceId: "ws-1" } };
       if (method === "agentPresets/list") return { presets: [] };
-      if (method === "subagents/list") return { entries: [] };
       if (method === "session/projections") return { values: {} };
       const agentId = String(params?.agentId ?? "");
       if (!rows.some((row) => row.sessionId === agentId)) throw new Error("session not found");
@@ -359,7 +358,7 @@ function pushLostSubmission(push: (value: unknown) => void, rpcId: string, base:
   event(base + 1, "agent/inbox/spliced", {
     target: "next-turn",
     start: 0,
-    inserted: [{ id: `m:${rpcId}`, source: { kind: "user-rpc", rpcId }, content: [{ type: "text", text }] }],
+    inserted: [{ id: `m:${rpcId}`, source: { kind: "user", rpcId }, content: [{ type: "text", text }] }],
   });
   event(base + 2, "turn/start", { turn: 1 });
   event(base + 3, "agent/inbox/spliced", { target: "next-turn", start: 0, removedCount: 1 });
@@ -444,7 +443,7 @@ function userMessageOf(rpcId: string, text: string, seq: number): unknown {
         id: `m-${rpcId}`,
         role: "user",
         content: [{ type: "text", text }],
-        source: { kind: "user-rpc", rpcId },
+        source: { kind: "user", rpcId },
       },
     },
   };
@@ -739,7 +738,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
     inserted: [
       {
         id: "m1",
-        source: { kind: "user-rpc", rpcId: requestId },
+        source: { kind: "user", rpcId: requestId },
         content: [{ type: "text", text: "档位不支持的那条" }],
       },
     ],
@@ -780,7 +779,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
         target: "next-turn",
         start: 0,
         inserted: [
-          { id: "q1", source: { kind: "user-rpc", rpcId: queuedId }, content: [{ type: "text", text: "排队那条" }] },
+          { id: "q1", source: { kind: "user", rpcId: queuedId }, content: [{ type: "text", text: "排队那条" }] },
         ],
       },
     },
@@ -815,7 +814,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
     inserted: [
       {
         id: "m2",
-        source: { kind: "user-rpc", rpcId: requestId },
+        source: { kind: "user", rpcId: requestId },
         content: [{ type: "text", text: "会被取消的那条" }],
       },
     ],
@@ -843,7 +842,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
     target: "next-turn",
     start: 0,
     inserted: [
-      { id: "m1", source: { kind: "user-rpc", rpcId: requestId }, content: [{ type: "text", text: "正常那条" }] },
+      { id: "m1", source: { kind: "user", rpcId: requestId }, content: [{ type: "text", text: "正常那条" }] },
     ],
   });
   push(10, "turn/start", { turn: 1 });
@@ -852,7 +851,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
   pushInboxProjection(c, client, 11);
   push(12, "user/message", {
     content: [{ type: "text", text: "正常那条" }],
-    source: { kind: "user-rpc", rpcId: requestId },
+    source: { kind: "user", rpcId: requestId },
   });
   push(13, "request/context", { provider: "deepseek", model: "deepseek-v4.1-flash" });
   push(14, "turn/end", { turn: 1, reason: { kind: "completed" } });
@@ -890,7 +889,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
     target: "next-turn",
     start: 0,
     inserted: [
-      { id: "m1", source: { kind: "user-rpc", rpcId: requestId }, content: [{ type: "text", text: "发完就停" }] },
+      { id: "m1", source: { kind: "user", rpcId: requestId }, content: [{ type: "text", text: "发完就停" }] },
     ],
   });
   push(10, "turn/start", { turn: 1 });
@@ -950,7 +949,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
     target: "next-turn",
     start: 0,
     inserted: [
-      { id: "m1", source: { kind: "user-rpc", rpcId: requestId }, content: [{ type: "text", text: "下一条" }] },
+      { id: "m1", source: { kind: "user", rpcId: requestId }, content: [{ type: "text", text: "下一条" }] },
     ],
   });
   push(10, "turn/start", { turn: 2 });
@@ -1201,7 +1200,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
     target: "next-turn",
     start: 0,
     inserted: [
-      { id: "m1", source: { kind: "user-rpc", rpcId: requestId }, content: [{ type: "text", text: "只有正文" }] },
+      { id: "m1", source: { kind: "user", rpcId: requestId }, content: [{ type: "text", text: "只有正文" }] },
     ],
   });
   event(21, "turn/start", { turn: 1 });
@@ -1230,7 +1229,7 @@ console.log("pendingEcho: 用户消息乐观回显（驱动真控制器，offlin
     inserted: [
       {
         id: "m2",
-        source: { kind: "user-rpc", rpcId: requestId },
+        source: { kind: "user", rpcId: requestId },
         content: [{ type: "text", text: "会被取消的那条" }],
       },
     ],

@@ -67,7 +67,7 @@ function turnEvents(turn: number, base: number, time: number) {
       data: {
         message: {
           source: { callId: `c${turn}` },
-          content: [{ type: "tool-result", content: [{ type: "text", text: `第 ${turn} 轮的文件内容` }] }],
+          content: [{ type: "text", text: `第 ${turn} 轮的文件内容` }],
         },
       },
     },

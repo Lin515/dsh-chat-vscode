@@ -58,24 +58,28 @@ type SessionRow = {
   projections?: { asOfSeq: number; values: Record<string, unknown> };
 };
 
-/** 静默假客户端：只实现本场景碰到的面；`subagents/list` 按新版口径不存在（HTTP 404）。 */
-const fakeClient = (items: SessionRow[] = []) => ({
+/**
+ * 静默假客户端：只实现本场景碰到的面（目录走 `session/projections`）。
+ * `parentCatalog` 是主会话 M 的 `subagentCatalog` 投影；其它会话给空目录
+ * （否则每个子代理域都会把 M 的下级当成自己的下级）。
+ */
+const fakeClient = (items: SessionRow[] = [], parentCatalog: SubagentEntry[] = [
+  { id: ID_A, label: LABEL_A, mode: "one-shot" },
+  { id: ID_B, label: LABEL_B, mode: "one-shot" },
+]) => ({
   async listSessions() {
     return { items };
   },
   async request(method: string) {
     if (method === "commands/list") return [];
-    if (method === "subagents/list") throw new Error("subagents/list 失败：HTTP 404");
     return undefined;
   },
-  /** 父会话的 `session/projections`：subagentCatalog 投影恒为 [A, B]。 */
-  async sessionProjections() {
+  /** 父会话（M）的 `session/projections`：subagentCatalog 投影由调用方给；其它会话为空。 */
+  async sessionProjections(sessionId?: string) {
+    if (sessionId !== undefined && sessionId !== ID_M) return { values: {} };
     return {
       values: {
-        subagentCatalog: [
-          { id: ID_A, mode: "one-shot", label: LABEL_A },
-          { id: ID_B, mode: "one-shot", label: LABEL_B },
-        ],
+        subagentCatalog: parentCatalog,
       },
     };
   },
@@ -116,7 +120,7 @@ const fakeMemento = () => {
   };
 };
 
-function makeController(items: SessionRow[] = []) {
+function makeController(items: SessionRow[] = [], parentCatalog?: SubagentEntry[]) {
   const controller = new ChatController(
     fakeServer() as never,
     () => undefined,
@@ -147,7 +151,7 @@ function makeController(items: SessionRow[] = []) {
     connection: string;
     scopes: Map<string, unknown>;
   };
-  c.client = fakeClient(items) as never;
+  c.client = (parentCatalog === undefined ? fakeClient(items) : fakeClient(items, parentCatalog)) as never;
   c.connection = "connected";
   return { c, frames };
 }
@@ -285,7 +289,9 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
 // M → A → A1：标题点击后的清单要同时列出 A（第 1 层，与 M 同级对齐）与 A1
 // （第 2 层）。从 M 直接点 A1 也要能进——父会话是它的**真实父会话 A**，不是 M。
 {
-  const { c, frames } = makeController();
+  // 这个场景只要 M 的下级 A：A 的下级 A1 由手工注册给 A 的域，避免假服务端把 B
+  // 也列成 M 的下级、让树里多出一行测试没准备的节点。
+  const { c, frames } = makeController([], [{ id: ID_A, label: LABEL_A, mode: "continuable" }]);
   c.bindView("v3");
   await c.openSession("v3", ID_M);
   const mScope = c.scopes.get(ID_M);
@@ -351,7 +357,8 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
       },
     },
   ];
-  const { c } = makeController(rows);
+  // 这个场景只靠 `session/list` 建树：目录投影给空，免得假服务端的默认目录混进来。
+  const { c } = makeController(rows, []);
   c.bindView("v4");
   await c.refreshSessions();
   await c.openSession("v4", ID_M);
@@ -394,7 +401,8 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
       },
     },
   ];
-  const { c, frames } = makeController(state);
+  // 父目录投影不提供这个子代理（否则会从真实目录拿到描述符 label，测不到标题兜底）
+  const { c, frames } = makeController(state, []);
   c.bindView("v5");
   await c.openSession("v5", ID_M);
   await c.refreshSessions();
@@ -483,10 +491,10 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
   console.log("  索引内节点未读：完成 true / 读后 false 的最终 wire patch 一致 ✓");
 }
 
-// ---------- 场景七：旧连接迟到的父目录 / 目录 RPC 不得回填已清理的索引 ----------
+// ---------- 场景七：旧连接迟到的目录快照不得回填已清理的索引 ----------
 //
 // `fetchParentCatalog` 与 `refreshSubagentCatalog` 都在 await 后写目录并登记血缘。
-// 连接收线（清空索引）后才返回的结果必须整条丢弃；否则删掉 / 换掉的节点会从旧 RPC
+// 连接收线（清空索引）后才返回的结果必须整条丢弃；否则删掉 / 换掉的节点会从旧快照
 // 里「复活」，下一次读树又把它画出来。
 {
   const cwd = "C:/work/demo";
@@ -497,21 +505,12 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
   const { c } = makeController(state);
   const client = c.client as unknown as {
     sessionProjections(parentId: string): Promise<unknown>;
-    request(method: string, payload?: unknown): Promise<unknown>;
   };
   let releaseProjections!: (value: unknown) => void;
-  let releaseCatalog!: (value: unknown) => void;
-  const originalRequest = client.request.bind(client);
   client.sessionProjections = () =>
     new Promise((resolve) => {
       releaseProjections = resolve;
     });
-  client.request = (method, payload) =>
-    method === "subagents/list"
-      ? new Promise((resolve) => {
-          releaseCatalog = resolve;
-        })
-      : originalRequest(method, payload);
 
   c.bindView("v7");
   await c.openSession("v7", ID_A, { parentSessionId: ID_M, mode: "one-shot" });
@@ -527,19 +526,13 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
       ],
     },
   });
-  releaseCatalog({
-    entries: [
-      { kind: "child", id: ID_A, mode: "one-shot", label: LABEL_A },
-      { kind: "child", id: ID_B, mode: "one-shot", label: LABEL_B },
-    ],
-  });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.strictEqual(
     c.subagentIndex.size,
     0,
-    "旧连接迟到的父目录 / 目录 RPC 不许把已清理的节点重新登记回血缘索引",
+    "旧连接迟到的目录快照不许把已清理的节点重新登记回血缘索引",
   );
-  console.log("  旧连接迟到的父目录 / 目录 RPC 不回填索引 ✓");
+  console.log("  旧连接迟到的目录快照不回填索引 ✓");
 }
 
 // ---------- 场景八：重开已有子代理域不把会话标题冻成真 label ----------

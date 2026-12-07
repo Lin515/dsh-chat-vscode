@@ -164,7 +164,7 @@ console.log("readRange: 空文件 ✓");
     adapter.applyEvent({
       type: "tool/result", seq: 2, time: Date.now() + 5,
       data: {
-        message: { source: { callId: "c1" }, content: [{ type: "tool-result", toolCallId: "c1", content: [{ type: "text", text: output }] }] },
+        message: { source: { callId: "c1" }, content: [{ type: "text", text: output }] },
         meta: resultMeta,
       },
     });

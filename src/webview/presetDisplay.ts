@@ -42,20 +42,12 @@ const BUILT_IN: Readonly<Partial<Record<string, { name: PresetCopyKey; descripti
 /**
  * 这一行是不是「随产品交付的那四个」（它们的文案由客户端词典给）。
  *
- * **两代服务端的判据不一样，必须分开认**：
- *
- * - ≤ 0.1.6-alpha.2：roster 发布 `trust`（`PresetTrust`），`trust === 'system'` 才是
- *   内置的——用户自己写的预设即便 id 撞上 `standard` 也不该被套上词典，所以有 `trust`
- *   时**以它为准**；
- * - ≥ 0.1.7-alpha.1：`AgentPresetRow` **删掉了 `trust`**（连同 roster 的 `authorable`），
- *   判定口径换成官方 `display.ts` 的 `isBuiltInPreset`：*随产品交付的预设不发布
- *   `name`，自己写了 `name` 的声明就拥有自己的文案*。少了这一支，`trust` 恒为
- *   `undefined`，四个内置预设会全部退化成服务端那份**不翻译**的 `name`（中文界面里
- *   显示英文）或裸 id。
+ * 判据是官方 `display.ts` 的 `isBuiltInPreset`：*随产品交付的预设不发布 `name`，
+ * 自己写了 `name` 的声明就拥有自己的文案*。旧的 `trust` 字段 0.1.7-alpha.1 起已从
+ * roster 删除，按兼容期限一并移除（见 `docs/dsh-compat.md`）。
  */
 export function isBuiltInPresetOption(option: AgentPresetOptionView): boolean {
   if (BUILT_IN[option.id] === undefined) return false;
-  if (option.trust !== undefined) return option.trust === "system";
   return option.name === undefined;
 }
 

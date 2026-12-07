@@ -108,9 +108,10 @@ const toolResult = (callId: string, text: string, seq: number, error?: { name: s
   data: {
     message: {
       id: `r${seq}`,
-      role: "assistant",
-      content: [{ type: "tool-result", toolCallId: callId, content: [{ type: "text", text }] }],
+      role: "tool",
+      content: [{ type: "text", text }],
       source: { kind: "tool", callId },
+      ...(error ? { isError: true } : {}),
     },
     ...(error ? { error } : {}),
   },

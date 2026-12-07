@@ -3,9 +3,8 @@
  *
  * 这一条链修的是 0.1.7-alpha.1 的搬运：job 观察从 `session/control` 的帧搬到了
  * `dsh-api-job-controller` 的 `job` 命名空间（`job/list` 名册 + `job/follow` 单任务
- * 输出），而 `subagents/list` 被删除。两件事都**没有版本协商**可用——只能按帧形状
- * 与回包现认，所以两处的读取器都抽成纯函数钉住：认不出就**不动手**
- * （不发空名册、不重复请求不存在的端点、不猜输出坐标）。
+ * 输出）。协议**没有版本协商**可用——只能按帧形状与回包现认，所以读取器抽成纯函数
+ * 钉住：认不出就**不动手**（不发空名册、不猜输出坐标）。
  *
  * 运行：npm test
  */
@@ -147,11 +146,11 @@ console.log("jobView: job/follow 三型帧的读取与折算 ✓");
 
 {
   assert.strictEqual(
-    endpointAbsent(new Error("subagents/list 失败：HTTP 404")),
+    endpointAbsent(new Error("workspaceFiles/list 失败：HTTP 404")),
     true,
     "网关回 404 = 这一版没有这个端点（0.1.7-rc.1 实测的形态）",
   );
-  assert.strictEqual(endpointAbsent(new Error("subagents/list 失败：HTTP 405")), true, "405 同理");
+  assert.strictEqual(endpointAbsent(new Error("workspaceFiles/list 失败：HTTP 405")), true, "405 同理");
   assert.strictEqual(
     endpointAbsent(new DshApiError("gateway/not-found", "no such route")),
     true,
@@ -163,7 +162,7 @@ console.log("jobView: job/follow 三型帧的读取与折算 ✓");
   assert.strictEqual(endpointAbsent(new DshApiError("job/not-found", "no such job")), false, "业务 not-found 不算端点缺失");
   // 关键的一条：超时 / 断线 / 5xx 都**不是**「端点不存在」——那些是「这次没拿到」，
   // 记成不存在会让一次瞬时故障永久关掉这条通道。
-  assert.strictEqual(endpointAbsent(new Error("subagents/list 失败：HTTP 500")), false, "5xx 不算");
+  assert.strictEqual(endpointAbsent(new Error("workspaceFiles/list 失败：HTTP 500")), false, "5xx 不算");
   assert.strictEqual(endpointAbsent(new Error("fetch failed")), false, "断线不算");
   assert.strictEqual(endpointAbsent(new DshApiError("session/not-found", "no such session")), false, "业务 not-found 不算端点缺失");
   assert.strictEqual(endpointAbsent(undefined), false, "没有错误不算");

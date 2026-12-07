@@ -85,7 +85,7 @@ function toolCall(seq: number, callId: string, name: string, turn = 1, step = 1)
       type: "tool/result",
       seq: seq + 4,
       time: at(seq + 4),
-      data: { message: { source: { callId }, content: [{ type: "tool-result", content: [{ type: "text", text: "ok" }] }] } },
+      data: { message: { source: { callId }, content: [{ type: "text", text: "ok" }] } },
     },
     { type: "turn/end", seq: seq + 5, time: at(seq + 5), data: { turn, reason: "success" } },
   ] as never[];
@@ -365,7 +365,7 @@ console.log("trajectorySchemaBackfill: 表头晚于调用 ✓");
         data: {
           message: {
             source: { callId: "c9" },
-            content: [{ type: "tool-result", content: [{ type: "text", text: "窗口外的那个调用的结果" }] }],
+            content: [{ type: "text", text: "窗口外的那个调用的结果" }],
           },
         },
       },

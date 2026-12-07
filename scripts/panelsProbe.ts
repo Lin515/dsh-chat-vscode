@@ -60,10 +60,10 @@ await check("fileReferences/list（@ 提及）", async () => {
   return `${rows.length} 条（文件 ${files} / 目录 ${dirs}）→ ${rows.slice(0, 4).map((r) => r.path).join(", ")}`;
 });
 
-await check("subagents/list（子代理面板）", async () => {
-  const result = await client.request<any>("subagents/list", { parentSessionId: session.sessionId });
-  const children = (result.entries ?? []).filter((e: any) => e.kind === "child");
-  return `${children.length} 个子代理，parentAvailable=${result.parentAvailable}`;
+await check("session/projections 的 subagentCatalog（子代理面板）", async () => {
+  const result = await client.request<any>("session/projections", { sessionId: session.sessionId });
+  const children = result?.values?.subagentCatalog ?? [];
+  return `${children.length} 个子代理：${children.map((entry: any) => entry.label ?? entry.id).join(", ")}`;
 });
 
 // 密钥写入的 ref 属于 CredentialRef 空间（POSIX 环境变量名），
@@ -118,4 +118,3 @@ await check("session/control 的 jobs 帧（后台任务面板）", async () => 
 console.log(failures === 0 ? "\n✓ 全部数据源可用" : `\n✗ ${failures} 项失败`);
 client.dispose();
 server.stop();
-

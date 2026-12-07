@@ -770,16 +770,14 @@ function useDescribeInjected(): (injected: InjectedView) => { label: string; det
     const form = injected.form;
     const kind = injected.sourceKind;
 
-    // 0.1.7-alpha.1 起来源是**生产者自有**的 kind（旧的通用 `plugin` 成员已从契约删除）：
-    // 系统提示词是 `system-prompt`，沙箱/审批那类运行时上下文是 `runtime-context`
-    // （旧版本是 `plugin:'@deepseek-ai/dsh-system-prompt'` + `form:'snapshot'`——
-    // 两个形态都认，协议没有版本协商）。
+    // 来源是**生产者自有**的 kind（旧的通用 `plugin` 成员已从契约删除）：
+    // 系统提示词是 `system-prompt`，沙箱/审批那类运行时上下文是 `runtime-context`。
     if (kind === "system-prompt") {
       return { label: texts.injectedSystemPrompt, detail: plugin };
     }
     // 官方把跨会话召回单独起名（`provenance.role === "recall"`）
     const label = form === "recall" ? texts.injectedRecall : texts.injectedContext;
-    if (kind === "runtime-context" || (plugin === "@deepseek-ai/dsh-system-prompt" && form === "snapshot")) {
+    if (kind === "runtime-context") {
       return { label, detail: texts.injectedRuntimeContext };
     }
     if (kind === "agent-instructions") {

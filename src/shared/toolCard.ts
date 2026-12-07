@@ -48,7 +48,7 @@ export interface ToolCardFacts {
   argsRaw: string;
   /** 结果正文（终端类已剥掉退出标记；未结算时为空）。 */
   output?: string;
-  /** 结果内容块的**嵌套层**（`tool-result` 块里的 `content`）。 */
+  /** 结果内容块（`tool/result` 的 `role:'tool'` 消息上的 `content`）。 */
   content?: unknown;
   /** 结果的展示元数据（`tool/result` 的 `meta`）。 */
   meta?: unknown;

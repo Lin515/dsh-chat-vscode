@@ -132,11 +132,6 @@ function inboxItem(id: string, rpcId: string, content: unknown[]) {
   return { id, source: { kind: "user", rpcId }, content };
 }
 
-/** 旧通道的一条 `SessionQueuedItem`。 */
-function wireItem(id: string, rpcId: string, content: unknown[]) {
-  return { id, placement: "queued", rpcId, message: { content } };
-}
-
 const fakeServer = () => ({
   externalUrl: undefined,
   commandConfigured: true,
@@ -171,8 +166,6 @@ interface Harness {
   remove: (sessionId: string, itemId: string) => Promise<{ accepted: true }>;
   /** 把一条 `inbox` 投影推给会话（真实入口：`projection` 增量帧）。 */
   pushInbox(sessionId: string, items: unknown[]): void;
-  /** 把一条旧通道 `queue` 帧推给会话。 */
-  pushQueue(sessionId: string, items: unknown[]): void;
   /** 场景建好后的会话域（`scene` 填）。 */
   scope?: unknown;
 }
@@ -212,9 +205,6 @@ function harness(): Harness {
         seq: ++state.seq.n,
       });
     },
-    pushQueue(sessionId: string, items: unknown[]) {
-      c.onControlFrame({ type: "queue", sessionId, items });
-    },
   } as Harness;
 
   const client = {
@@ -245,7 +235,6 @@ function harness(): Harness {
 /** 铺一条排队消息：本地提交记录（可选）+ 队列来源（新 / 旧通道二选一）。 */
 async function scene(options: {
   remember: boolean;
-  channel: "inbox" | "wire";
   content: unknown[];
   /** 本地提交记录里的附件（默认图片 + 文件各一枚）。 */
   local?: Attachment[];
@@ -258,9 +247,7 @@ async function scene(options: {
   if (options.remember) {
     h.c.rememberSubmission("r1", TEXT, TEXT, SUBMITTED_CONTENT, options.local ?? [IMAGE, FILE], S1);
   }
-  const item = { inbox: inboxItem, wire: wireItem }[options.channel]("q1", "r1", options.content);
-  if (options.channel === "inbox") h.pushInbox(S1, [item]);
-  else h.pushQueue(S1, [item]);
+  h.pushInbox(S1, [inboxItem("q1", "r1", options.content)]);
   h.c.drafts.set(S1, "已有草稿");
   h.c.attachments.replace(S1, [{ ...KEEP }]);
   h.frames.length = 0;
@@ -316,7 +303,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 // （读缓存时还没被清），场景一才是红的——两者的差别就是「回显早于读取」这一个变量，
 // 于是把因果钉在「先 await 后读缓存」上，而不是别的什么东西。
 {
-  const h = await scene({ remember: true, channel: "inbox", content: DURABLE_CONTENT });
+  const h = await scene({ remember: true, content: DURABLE_CONTENT });
   h.remove = async () => ({ accepted: true });
   await h.c.handle({ type: "queueEdit", id: "q1" }, "v1");
   h.pushInbox(S1, []); // 回显此刻才到
@@ -330,7 +317,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景一：inbox 投影的摘除回显先到，附件与正文都要活下来 ----------
 {
-  const h = await scene({ remember: true, channel: "inbox", content: DURABLE_CONTENT });
+  const h = await scene({ remember: true, content: DURABLE_CONTENT });
   h.remove = async () => {
     // 服务端 remove 生效后立刻推新投影：队列里这条没了（该帧先于 RPC 的 resolve 到达）
     h.pushInbox(S1, []);
@@ -348,26 +335,9 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
   console.log("  场景一：inbox 回显先到 → 原文与附件都回填 ✓");
 }
 
-// ---------- 场景二：旧通道（queue 帧）同一条路 ----------
-{
-  const h = await scene({ remember: true, channel: "wire", content: DURABLE_CONTENT });
-  h.remove = async () => {
-    h.pushQueue(S1, []);
-    return { accepted: true };
-  };
-  await h.c.handle({ type: "queueEdit", id: "q1" }, "v1");
-  assert.strictEqual(draftOf(h, S1), `已有草稿\n${TEXT}`, `旧通道回填正文：${JSON.stringify(draftOf(h, S1))}`);
-  assert.strictEqual(
-    namesOf(attachmentsOf(h, S1)),
-    "a-file,a-img,a-keep",
-    `旧通道也要还原附件：${namesOf(attachmentsOf(h, S1))}`,
-  );
-  console.log("  场景二：旧 wire 通道 → 同一条回填路径 ✓");
-}
-
 // ---------- 场景三：await 期间切了会话 → 不许写进新会话 ----------
 {
-  const h = await scene({ remember: true, channel: "inbox", content: DURABLE_CONTENT });
+  const h = await scene({ remember: true, content: DURABLE_CONTENT });
   let release: (() => void) | undefined;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -403,7 +373,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景四：remove 失败 → 草稿与队列来源都不动（可重试） ----------
 {
-  const h = await scene({ remember: true, channel: "inbox", content: DURABLE_CONTENT });
+  const h = await scene({ remember: true, content: DURABLE_CONTENT });
   h.remove = async () => {
     throw new Error("session/queue-item-not-found");
   };
@@ -423,7 +393,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景五（对照）：重载但**完全**可还原（纯 durable 图片）→ 照常取回 ----------
 {
-  const h = await scene({ remember: false, channel: "inbox", content: DURABLE_IMAGE_ONLY });
+  const h = await scene({ remember: false, content: DURABLE_IMAGE_ONLY });
   h.remove = async () => {
     h.pushInbox(S1, []);
     return { accepted: true };
@@ -451,7 +421,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景六：草稿里已经有**同一份**附件 → 追加去重 ----------
 {
-  const h = await scene({ remember: true, channel: "inbox", content: DURABLE_CONTENT });
+  const h = await scene({ remember: true, content: DURABLE_CONTENT });
   // 用户已经自己把那份文件重新加过一次（id 不同、回执相同）
   h.c.attachments.replace(S1, [
     { ...KEEP },
@@ -475,7 +445,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 {
   const first: Attachment = { id: "img-a", kind: "image", name: "image", bytes: 3, dataUrl: "data:image/png;base64,AAAA" };
   const second: Attachment = { id: "img-b", kind: "image", name: "image", bytes: 3, dataUrl: "data:image/png;base64,BBBB" };
-  const h = await scene({ remember: true, channel: "inbox", content: DURABLE_CONTENT, local: [first, second] });
+  const h = await scene({ remember: true, content: DURABLE_CONTENT, local: [first, second] });
   // 草稿里已经有第一张（同 id，应当去重）
   h.c.attachments.replace(S1, [{ ...first }]);
   h.remove = async () => {
@@ -516,7 +486,6 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
   const noReceipt: Attachment = { id: "u-2", kind: "file", name: "a.txt", path: WS };
   const h = await scene({
     remember: true,
-    channel: "inbox",
     content: DURABLE_CONTENT,
     local: [uploaded, uploading, reuploaded, noReceipt],
   });
@@ -538,7 +507,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景九：还原不了时切了会话 → 队列一条不动、提示不许画进另一条会话 ----------
 {
-  const h = await scene({ remember: false, channel: "inbox", content: DURABLE_CONTENT });
+  const h = await scene({ remember: false, content: DURABLE_CONTENT });
   // 图片字节取不到（RPC 失败 / 离线）：让它挂在闸门上，好在「预备还原」期间切会话
   let release: (() => void) | undefined;
   const gate = new Promise<void>((resolve) => {
@@ -571,7 +540,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景十：durable 文件缺回执 → 整条不动（不摘队列、不动草稿） ----------
 {
-  const h = await scene({ remember: false, channel: "inbox", content: DURABLE_FILE_ONLY });
+  const h = await scene({ remember: false, content: DURABLE_FILE_ONLY });
   await h.c.handle({ type: "queueEdit", id: "q1" }, "v1");
   assertKeepsQueue(h, "durable 文件缺回执");
   console.log("  场景十：durable 文件缺回执 → 不摘队列、原样保留 + 提示 ✓");
@@ -579,7 +548,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景十一：图片字节取不到 → 同样整条不动（不是「摘了再只还原文本」）----------
 {
-  const h = await scene({ remember: false, channel: "inbox", content: DURABLE_IMAGE_ONLY });
+  const h = await scene({ remember: false, content: DURABLE_IMAGE_ONLY });
   h.client.request = async (method: string) => (method === "commands/list" ? [] : undefined);
   await h.c.handle({ type: "queueEdit", id: "q1" }, "v1");
   assertKeepsQueue(h, "图片字节取不到");
@@ -588,7 +557,7 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
 
 // ---------- 场景十二：文件 + 图片混在一起 → 不做「部分摘除」 ----------
 {
-  const h = await scene({ remember: false, channel: "inbox", content: DURABLE_CONTENT });
+  const h = await scene({ remember: false, content: DURABLE_CONTENT });
   await h.c.handle({ type: "queueEdit", id: "q1" }, "v1");
   assertKeepsQueue(h, "文件 + 图片混合");
   assert.strictEqual(

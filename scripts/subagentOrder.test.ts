@@ -91,7 +91,6 @@ const fakeClient = (state: { items: SummaryRow[] }) => ({
   async archiveSession() {},
   async request(method: string) {
     if (method === "commands/list") return [];
-    if (method === "subagents/list") throw new Error("subagents/list 失败：HTTP 404");
     return undefined;
   },
   async sessionProjections() {

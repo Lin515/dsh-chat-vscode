@@ -122,7 +122,7 @@ function stream(
     type: "tool/result",
     seq: 5,
     time: t + 4,
-    data: { message: { source: { callId: "call_1" }, content: [{ type: "tool-result", content: [{ type: "text", text: "ok" }] }] } },
+    data: { message: { source: { callId: "call_1" }, content: [{ type: "text", text: "ok" }] } },
   });
 
   assert.deepStrictEqual(
@@ -282,7 +282,7 @@ console.log("renderOrder: 离线重放顺序不变 ✓");
     type: "tool/result",
     seq: 4,
     time: t + 3,
-    data: { message: { source: { callId: "call_1" }, content: [{ type: "tool-result", content: [{ type: "text", text: "内容" }] }] } },
+    data: { message: { source: { callId: "call_1" }, content: [{ type: "text", text: "内容" }] } },
   });
   // 第二步：只说了一句话
   adapter.applyEvent({ type: "step/start", seq: 5, time: t + 4, data: { turn: 1, step: 1 } });

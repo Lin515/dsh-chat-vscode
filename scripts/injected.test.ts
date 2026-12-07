@@ -66,15 +66,15 @@ const SYSTEM_TEXT = "You are an AI agent powered by DeepSeek Harness.\n\nYou are
       message: {
         id: "s1", role: "system",
         content: [{ type: "text", text: SYSTEM_TEXT }],
-        source: { kind: "plugin", plugin: "@deepseek-ai/dsh-system-prompt" },
+        source: { kind: "system-prompt" },
       },
     },
   });
 
   const nodes = injected(messages);
   assert.strictEqual(nodes.length, 1, `系统提示词应当可见，实际 ${nodes.length} 个节点`);
-  assert.strictEqual(nodes[0].injected.sourceKind, "plugin");
-  assert.strictEqual(nodes[0].injected.plugin, "@deepseek-ai/dsh-system-prompt");
+  assert.strictEqual(nodes[0].injected.sourceKind, "system-prompt");
+  assert.strictEqual(nodes[0].injected.plugin, undefined, "内置生产者没有插件名");
   assert.strictEqual(nodes[0].injected.text, SYSTEM_TEXT);
 }
 console.log("injected: system/message 可见 ✓");
@@ -87,11 +87,11 @@ console.log("injected: system/message 可见 ✓");
   adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
 
   const cases = [
-    { source: { kind: "plugin", plugin: "dsh-mcp-manager", form: "mcp-status" }, text: "<mcp-status>\nMCP 服务器当前状态…" },
-    { source: { kind: "plugin", plugin: "openviking-memory", form: "instructions" }, text: "<openviking-context source=\"profile\">…" },
+    { source: { kind: "plugin:dsh-mcp-manager", form: "mcp-status" }, text: "<mcp-status>\nMCP 服务器当前状态…" },
+    { source: { kind: "plugin:openviking-memory", form: "instructions" }, text: "<openviking-context source=\"profile\">…" },
     { source: { kind: "agent-instructions", form: "instructions", baseline: true }, text: "<system-reminder>\nThe following workspace instructions…" },
     { source: { kind: "skill-catalog", form: "catalog", entries: [] }, text: "<system-reminder>\nA skill is a reusable set…" },
-    { source: { kind: "plugin", plugin: "openviking-memory", form: "recall" }, text: "<openviking-context>\nRelevant memory…" },
+    { source: { kind: "plugin:openviking-memory", form: "recall" }, text: "<openviking-context>\nRelevant memory…" },
   ];
   let seq = 2;
   for (const item of cases) {
@@ -105,7 +105,7 @@ console.log("injected: system/message 可见 ✓");
   assert.strictEqual(nodes.length, cases.length, `应当有 ${cases.length} 个注入节点，实际 ${nodes.length}`);
   assert.deepStrictEqual(
     nodes.map((n) => n.injected.sourceKind),
-    ["plugin", "plugin", "agent-instructions", "skill-catalog", "plugin"],
+    ["plugin:dsh-mcp-manager", "plugin:openviking-memory", "agent-instructions", "skill-catalog", "plugin:openviking-memory"],
   );
   assert.strictEqual(nodes[0].injected.form, "mcp-status");
   assert.strictEqual(nodes[2].injected.form, "instructions");
@@ -144,7 +144,7 @@ console.log("injected: 真实用户消息不受影响 ✓");
   });
   adapter.applyEvent({
     type: "user/message", seq: 3, time: t + 2,
-    data: { id: "u2", role: "user", content: [{ type: "text", text: "<mcp-status>…" }], source: { kind: "plugin", plugin: "dsh-mcp-manager", form: "mcp-status" } },
+    data: { id: "u2", role: "user", content: [{ type: "text", text: "<mcp-status>…" }], source: { kind: "plugin:dsh-mcp-manager", form: "mcp-status" } },
   });
   adapter.applyEvent({
     type: "assistant/message", seq: 4, time: t + 5,
@@ -169,7 +169,7 @@ console.log("injected: 提问在顶、注入在回答前 ✓");
     type: "system/message" as const, seq: 7, time: t,
     data: {
       turn: 1, step: 0,
-      message: { id: "s1", role: "system", content: [{ type: "text", text: "系统提示词" }], source: { kind: "plugin", plugin: "p" } },
+      message: { id: "s1", role: "system", content: [{ type: "text", text: "系统提示词" }], source: { kind: "system-prompt" } },
     },
   };
   adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
@@ -189,7 +189,7 @@ console.log("injected: 重放去重 ✓");
   // 「Empty content means no system prompt」
   adapter.applyEvent({
     type: "system/message", seq: 2, time: t,
-    data: { turn: 1, step: 0, message: { id: "s0", role: "system", content: [], source: { kind: "plugin", plugin: "p" } } },
+    data: { turn: 1, step: 0, message: { id: "s0", role: "system", content: [], source: { kind: "system-prompt" } } },
   });
   assert.strictEqual(injected(messages).length, 0, "空内容不该产生空白节点");
 }

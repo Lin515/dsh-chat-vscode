@@ -71,12 +71,12 @@ console.log("presetMatch: 内置四个的中英名都能折成 id ✓");
   assert.deepStrictEqual(presetMatchNames({ id: "in-house" } as AgentPresetOptionView), []);
   assert.strictEqual(matchPresetInput("in-house", candidates), "in-house", "id 仍然认");
 
-  // 老服务端的 trust 仍然权威：trust === "user" 的 standard 用的是它自己的名字，
-  // 不套词典（同一个 id 的两种身份不能互相串味）
-  const oldUser: AgentPresetOptionView = { id: "standard", trust: "user", name: "My standard" };
-  assert.deepStrictEqual(presetMatchNames(oldUser), ["My standard"]);
+  // 发布了自己名字的 standard：用的是它自己的名字，不套词典（同一个 id 的两种身份
+  // 不能互相串味）
+  const ownStandard: AgentPresetOptionView = { id: "standard", name: "My standard" };
+  assert.deepStrictEqual(presetMatchNames(ownStandard), ["My standard"]);
 }
-console.log("presetMatch: 自写预设用原文，trust 缺失/为 user 都不套词典 ✓");
+console.log("presetMatch: 自写预设用原文，发布 name 的 id 不套词典 ✓");
 
 // ---------- 4. 同名：取目录里第一个命中的，不做消歧 ----------
 {

@@ -327,22 +327,14 @@ function toolCallBlocksOf(content: unknown): ToolCallBlockView[] {
 }
 
 /**
- * 工具结果的**内容块**：两种信封都认，新形状优先（与 adapter 的 `toolResultParts` 同口径）。
+ * 工具结果的**内容块**：内容块直接是 `message.content`（0.1.7-alpha.1 起的一等消息）。
  *
- * - 新形状（0.1.7-alpha.1 起）：内容块直接是 `message.content`；
- * - 旧信封（0.1.6-alpha.2 及更早）：文本在**嵌套**的 `tool-result` 块里。
- *
- * 官方的 `ToolResultNode.content` 已经是核心内容块；这一层只把旧信封抬成同一形状，
- * 好让后面几个纯函数（摘要 / 详情 / 图片计数）逐条照官方口径读。没有嵌套块时原样返回。
+ * 0.1.6-alpha.2 及更早的嵌套 `tool-result` 信封已随兼容期限删除（见
+ * `docs/dsh-compat.md`）：只把数组原样交出去，让后面几个纯函数（摘要 / 详情 /
+ * 图片计数）逐条照官方口径读。
  */
 function resultContentBlocks(content: unknown): unknown[] {
-  if (!Array.isArray(content)) return [];
-  const nested = content.filter(
-    (block): block is { content?: unknown } => (block as { type?: string } | undefined)?.type === "tool-result",
-  );
-  if (nested.length === 0) return content;
-  const inner = nested.flatMap((block) => (Array.isArray(block.content) ? (block.content as unknown[]) : []));
-  return inner.length ? inner : content;
+  return Array.isArray(content) ? content : [];
 }
 
 /**
@@ -385,7 +377,7 @@ function firstResultText(content: unknown): string | undefined {
  *    （宿主不知道界面语言，官方那两句是本地化文案）；
  * 4. 其余内容（未知块 / 文件块）→ 整份 JSON。
  *
- * @param content - `tool/result` 的线格式内容（新旧信封都认）。
+ * @param content - `tool/result` 的线格式内容块。
  * @param error - `data.error`（失败对象）。
  * @param isError - 失败判据（`resultIsError()`）。
  * @returns 详情正文；只用语义摘要表示时是 `undefined`。
@@ -443,22 +435,14 @@ function resultErrorDetail(error: unknown): string {
 
 /** 工具结果是不是失败。
  *
- * 判据与 adapter 逐字一致：有 `data.error`，**或**消息自己/旧的嵌套 `tool-result` 块
- * 标了 `isError: true`。0.1.7-alpha.1 起失败标记移到**消息**上（`ToolResultMessage.isError`），
- * 旧信封把它放在内容块上——两个都读，因为协议没有版本协商。
+ * 判据与 adapter 逐字一致：有 `data.error`，**或**消息自己标了 `isError: true`
+ * （0.1.7-alpha.1 起失败标记在 `ToolResultMessage.isError` 上）。
  * 曾经把「content 是数组」当成失败——那是把「有结果」读成了「有错误」，
  * 每一行工具都会红（本文件的回归断言就是为了钉住这一点）。
  */
 function resultIsError(message: MessageLike | undefined, error: unknown): boolean {
   if (error) return true;
-  if (message?.isError === true) return true;
-  const content = message?.content;
-  if (!Array.isArray(content)) return false;
-  return content.some(
-    (block) =>
-      (block as { type?: string; isError?: boolean } | undefined)?.type === "tool-result" &&
-      (block as { isError?: boolean }).isError === true,
-  );
+  return message?.isError === true;
 }
 
 /** 失败结果的错误码（官方 `summarizeResult` 的失败分支：`node.error?.code ?? 'error'`）。 */
@@ -555,14 +539,13 @@ function resultAsText(
 }
 
 /**
- * 来源插件名（**两种形态**）。
+ * 来源插件名。
  *
- * 0.1.7-alpha.1 起消息来源是生产者自有的 kind，内置生产者没有 `plugin` 字段，第三方
- * 插件落成 `plugin:<包名>`（`rewritePluginSource` 的回退形态）——两处都给得出名字，
- * 轨迹行右侧那一栏才不会退化成裸 kind。
+ * 消息来源是生产者自有的 kind，内置生产者没有 `plugin` 字段，第三方插件落成
+ * `plugin:<包名>`（`rewritePluginSource` 的回退形态）——从 kind 里取名字，轨迹行
+ * 右侧那一栏才不会退化成裸 kind。
  */
-function sourcePluginName(source: { kind?: unknown; plugin?: unknown } | undefined): string | undefined {
-  if (typeof source?.plugin === "string" && source.plugin) return source.plugin;
+function sourcePluginName(source: { kind?: unknown } | undefined): string | undefined {
   const kind = typeof source?.kind === "string" ? source.kind : "";
   return kind.startsWith("plugin:") ? kind.slice("plugin:".length) : undefined;
 }
@@ -2038,11 +2021,9 @@ export function deriveTrajectoryModel(
         // 只做同一条显示还原）
         const text = displaySessionMentions(blocksToText(message?.content));
         // 官方 `trajectory-input-message` 的判据是 `source.kind !== 'user'` → context。
-        // 真实日志里的 kind 分布：plugin / user / agent-instructions / skill-catalog /
-        // agent-message / subagent-settled / goal / skill-invocation（**没有 user-rpc**）。
-        // 这里保留 `user-rpc` 也算人的话，是为了与本扩展聊天侧
-        // （`adapter.ts` 的 user/message 分支）口径一致——两者对真实数据的分派完全相同。
-        const isHuman = kind === "user" || kind === "user-rpc";
+        // 真实日志里的 kind 分布：plugin:<包名> / user / agent-instructions /
+        // skill-catalog / agent-message / subagent-settled / goal / skill-invocation。
+        const isHuman = kind === "user";
         if (!text && !isHuman) break;
         /**
          * steering（官方 `trajectory-input-message` 的第三分支）：人发消息的 id 命中

@@ -99,7 +99,7 @@ function isUnansweredQuestionCode(code: string | undefined): boolean {
   return code === "ASK_CANCELLED" || code === "ASK_ABORTED" || code === "interrupted";
 }
 
-/** 从内容块里取出纯文本（含工具结果里的嵌套文本）。 */
+/** 从内容块里取出纯文本。 */
 export function blocksToText(content: unknown): string {
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
@@ -107,35 +107,22 @@ export function blocksToText(content: unknown): string {
     if (!block || typeof block !== "object") continue;
     if (block.type === "text") parts.push(block.text);
     else if (block.type === "reasoning") continue; // 思考单独成段
-    else if (block.type === "tool-result") parts.push(blocksToText(block.content));
   }
   return parts.join("\n").trim();
 }
 
 /**
- * 取出 `tool/result` 的**内容块与失败标记**——两种信封都认，**新形状优先**。
+ * 取出 `tool/result` 的**内容块与失败标记**。
  *
- * - **新形状（0.1.7-alpha.1 起）**：工具结果是一等消息
- *   （`ToolResultMessage = {role:'tool', source:{kind:'tool', callId}, toolCallId,
- *   content: [...], isError?}`），内容块直接挂在 `message.content` 上，失败在 `message.isError`；
- * - **旧信封（0.1.6-alpha.2 及更早）**：`message.content = [tool-result{content, isError}]`，
- *   真正的内容在里层。旧信封只可能来自没升级的服务端——V3→V4 迁移会把历史日志抬升成
- *   新消息（`dsh-session-format-v3-to-v4` 的 `tool-role.ts`），新格式下再出现它会被判为
- *   退役语法。
+ * 工具结果是一等消息（`ToolResultMessage = {role:'tool', source:{kind:'tool', callId},
+ * toolCallId, content: [...], isError?}`）：内容块直接挂在 `message.content` 上，失败在
+ * `message.isError`。0.1.6-alpha.2 及更早的 `[tool-result{content, isError}]` 信封已随
+ * V3→V4 迁移退役（兼容期限 2026-11-23 到期，按 `docs/dsh-compat.md` 的规矩删除）。
  *
- * 两种形状都返回**内层内容块**：图片句柄必须按块处理，拍平成文本就丢了（见 `settleTool`）。
+ * 内容块必须按块返回：图片句柄拍平成文本就丢了（见 `settleTool`）。
  */
 function toolResultParts(message: WireMessage | undefined): { content: ContentBlock[]; isError: boolean } {
   const blocks = Array.isArray(message?.content) ? (message!.content as ContentBlock[]) : [];
-  for (const block of blocks) {
-    // 旧信封：认出来就用里层，且**不**再看 message.isError（那个字段那时还不存在）
-    if (block?.type === "tool-result") {
-      return {
-        content: Array.isArray(block.content) ? block.content : [],
-        isError: block.isError === true,
-      };
-    }
-  }
   return { content: blocks, isError: message?.isError === true };
 }
 
@@ -2049,7 +2036,7 @@ export class SessionAdapter {
         // 于是把 id 的来路整个押在那份 token 上：实际落盘的是 `@标题`，界面按形状把它当成
         // 「文件引用」——用户 2026-10-10 报的「@ 引用会话发出去之后被识别为文件链接」就是它。
         const text = blocksToText(message?.content);
-        if (kind === "user" || kind === "user-rpc") {
+        if (kind === "user") {
           const rpcId = (message?.source as { rpcId?: unknown } | undefined)?.rpcId;
           const admitted = typeof rpcId === "string" && rpcId ? rpcId : undefined;
           // 回执的收场交给 `notifyAdmitted`：它要按 `inbox` 水位决定是否延迟收显。
@@ -2185,7 +2172,7 @@ export class SessionAdapter {
       case "tool/result": {
         const message = data.message as WireMessage | undefined;
         const callId = String(message?.source?.callId ?? message?.toolCallId ?? "");
-        // 内容块与失败标记：新旧两种信封都在 `toolResultParts` 里认（新形状优先）。
+        // 内容块与失败标记：内容块直接挂在消息上（新格式）。
         // 不能只把整段拍成文本——`read_image` 的 image 块拍成文本就没了（见 settleTool）。
         const parts = toolResultParts(message);
         const text = blocksToText(parts.content);
@@ -2561,12 +2548,12 @@ export class SessionAdapter {
         // 句柄要换字节（一次 RPC），所以先挂一个空段、拿到 data URL 再补发。
         this.pushAssistantImages(message, event.seq, imageAttachments([block]), step, at++);
       }
-      // `tool-call` / `tool-result` 块**故意不在这里渲染**：它们各自有
+      // `tool-call` 块**故意不在这里渲染**：它有自己的分支；
       // `tool/call`、`tool/result` 事件，已经折成工具行了，再画一遍就是重复
       // （官方渲染链对 `tool-call` 也是 `break`）。
       // 其余认不出的块走官方的 default 分支：留一条 JSON 记录，**不静默丢弃**
       // （`file` 块也在其中——官方同样没给它专属分支）。
-      else if (block.type !== "tool-call" && block.type !== "tool-result") {
+      else if (block.type !== "tool-call") {
         this.pushSegment(
           message,
           {
@@ -3181,7 +3168,7 @@ export class SessionAdapter {
     const message = this.ensureAssistantMessage(event.time);
     if (message.segments.some((segment) => segment.id === id)) return;
 
-    const origin = (source ?? {}) as { kind?: unknown; plugin?: unknown; form?: unknown };
+    const origin = (source ?? {}) as { kind?: unknown; form?: unknown };
     const form = typeof origin.form === "string" ? origin.form : undefined;
     const kind = typeof origin.kind === "string" && origin.kind ? origin.kind : "unknown";
     /**
@@ -3194,11 +3181,7 @@ export class SessionAdapter {
      * `rewritePluginSource` 对第三方插件就是这么写的）。两种形态都给出插件名，
      * 界面上那个副标题才不会退化成「unknown」。
      */
-    const plugin = typeof origin.plugin === "string" && origin.plugin
-      ? origin.plugin
-      : kind.startsWith("plugin:")
-        ? kind.slice("plugin:".length)
-        : undefined;
+    const plugin = kind.startsWith("plugin:") ? kind.slice("plugin:".length) : undefined;
     const injected: InjectedView = {
       sourceKind: kind,
       plugin,

@@ -174,7 +174,6 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
         return { presets: ROSTER.map((id) => ({ id, ...(id === DEFAULT_PRESET ? { isDefault: true } : {}) })) };
       }
       if (method === "agentPresets/select") return this.selectAgentPreset(String(params?.agentId), String(params?.agentPreset));
-      if (method === "subagents/list") return { entries: [] };
       if (method === "session/projections") return { values: {} };
       const agentId = String(params?.agentId ?? "");
       if (rowOf(agentId)) {

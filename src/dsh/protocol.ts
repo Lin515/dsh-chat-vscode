@@ -112,16 +112,13 @@ export type AssistantStreamFrame =
 /**
  * `session/control` 的帧（宽形状，逐字段在消费处校验）。
  *
- * `type: "queue"` 与 `items` 是**兼容**用的：2026-09-09（提交 `72f2e71070`）之前
- * 的服务端用它们下发队列，之后队列改由 `inbox` 投影承载（走 `projection` 帧的
- * `key: "inbox"`）。两条通道都读，见 controller 的 `onControlFrame`。
+ * 队列走 `projection` 帧的 `key: "inbox"`，后台任务名册走 `job/list` 流；
+ * 2026-09-09（提交 `72f2e71070`）之前的 `queue` / `jobs` 帧与 baseline 的
+ * `queues` / `jobs` 字段已按兼容期限删除（见 `docs/dsh-compat.md`）。
  */
 export interface SessionControlFrame {
-  type: "baseline" | "queue" | "jobs" | "projection";
+  type: "baseline" | "projection";
   sessionId?: string;
-  /** 旧通道（`type: "queue"`）的 `SessionQueuedItem[]`。 */
-  items?: unknown[];
-  jobs?: unknown[];
   changes?: unknown;
   key?: string;
   value?: unknown;
@@ -145,24 +142,12 @@ export interface FileBlock { type: "file"; attachment: { attachmentId: string; n
  * 带的是 `id`），而合成夹具恰好写的是 `callId`，所以一直是绿的。
  */
 export interface ToolCallBlock { type: "tool-call"; id: string; name: string; arguments: string }
-/**
- * 工具结果的**旧信封**（`message.content = [tool-result{ content: [...] }]`）。
- *
- * **只有旧服务端**会发它。0.1.7-alpha.1 起 `dsh-llm` 的 `ContentBlockMap` 删掉了这个块：
- * 工具结果改成一等消息——`ToolResultMessage = { role:'tool', source:{kind:'tool', callId},
- * toolCallId, content: ContentBlock[], isError? }`，内容块直接挂在 `message.content` 上。
- * V3→V4 迁移会把旧信封抬升成新消息（`dsh-session-format-v3-to-v4` 的 `tool-role.ts`，
- * 新格式下再出现这个块会被判为「退役语法」而拒绝）。保留类型只为兼容没升级的服务端，
- * 读取顺序永远是**新形状优先**（见 `dsh/adapter.ts` 的 `toolResultParts`）。
- */
-export interface ToolResultBlock { type: "tool-result"; toolCallId: string; content: ContentBlock[]; isError?: boolean }
 export type ContentBlock =
   | TextBlock
   | ReasoningBlock
   | ImageBlock
   | FileBlock
-  | ToolCallBlock
-  | ToolResultBlock;
+  | ToolCallBlock;
 
 export interface TokenUsage {
   inputTokens: number;

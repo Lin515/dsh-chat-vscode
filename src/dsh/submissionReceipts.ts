@@ -103,8 +103,10 @@ export function rpcIdOfMessage(value: unknown): string | undefined {
   const source = (value as { source?: unknown }).source;
   if (source === null || typeof source !== "object") return undefined;
   const wire = source as { kind?: unknown; rpcId?: unknown };
-  // 人发消息的两种 source：`user`（其它客户端 / 旧版）与 `user-rpc`（带 rpcId 的提交）。
-  if (wire.kind !== "user" && wire.kind !== "user-rpc") return undefined;
+  // 人发消息的 source 是 `user`：带 rpcId 的提交在线上就落成这个 kind（生产者侧的
+  // `user-rpc` 只是构造名，存盘/过线的是 `{kind:'user', rpcId}`）。旧的 `user-rpc`
+  // 拼写已按兼容期限删除，见 `docs/dsh-compat.md`。
+  if (wire.kind !== "user") return undefined;
   return typeof wire.rpcId === "string" && wire.rpcId ? wire.rpcId : undefined;
 }
 

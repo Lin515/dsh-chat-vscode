@@ -149,7 +149,7 @@ console.log("commandNode: 缺字段的事件不建节点 ✓");
       wire("tool/result", {
         turn: 1,
         step: 1,
-        message: { source: { callId }, content: [{ type: "tool-result", content: [], isError }] },
+        message: { source: { callId }, content: [], ...(isError ? { isError: true } : {}) },
       }) as never,
     );
 

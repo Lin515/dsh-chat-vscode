@@ -183,7 +183,7 @@ const CLEAN_A = [
     },
   },
   { type: "tool/result", seq: 11, time: BASE + 6500, data: { turn: 2, step: 1, message: { role: "tool", content: [{ type: "text", text: '{"outer":{"inner":[1,2]}}' }, { type: "image", attachment: { name: "synthetic" } }] } } },
-  { type: "tool/result", seq: 12, time: BASE + 6600, data: { turn: 2, step: 1, message: { role: "tool", content: [{ type: "tool-result", content: [null, { type: "text", text: "{oops" }] }] } } },
+  { type: "tool/result", seq: 12, time: BASE + 6600, data: { turn: 2, step: 1, message: { role: "tool", content: [null, { type: "text", text: "{oops" }] } } },
   { type: "turn/end", seq: 13, time: BASE + 8000, data: { turn: 2, reason: { kind: "completed" } } },
 ];
 

@@ -156,9 +156,9 @@ console.log("trajectory: 完整轮次的账本折叠 ✓");
   seq = 0;
   const events: SessionWireEvent[] = [
     event("turn/start", { turn: 0 }, 0),
-    event("user/message", userMessage("插件注入的上下文", { kind: "plugin", plugin: "dsh-goal" }), 0),
+    event("user/message", userMessage("插件注入的上下文", { kind: "plugin:dsh-goal" }), 0),
     event("user/message", userMessage("人类说的话", { kind: "user" }), 1),
-    event("user/message", userMessage("RPC 发的话", { kind: "user-rpc" }), 2),
+    event("user/message", userMessage("RPC 发的话", { kind: "user" }), 2),
     event("turn/end", { turn: 0, reason: "success" }, 2),
   ];
   // 夹具自检：data 必须是消息本身（有 content/source，没有被 message 包一层）
@@ -170,7 +170,7 @@ console.log("trajectory: 完整轮次的账本折叠 ✓");
   assert.deepStrictEqual(
     cells.map((cell) => cell.kind),
     ["context", "user", "user"],
-    "插件注入 → context；`user` / `user-rpc` → user（官方只把这两种算人的话）",
+    "插件注入 → context；`user` → user",
   );
   assert.strictEqual(cells.length, 3, "三类来源各出一条记录——一条都不许被吞掉");
   assert.strictEqual(cells[0].messageSource?.plugin, "dsh-goal");

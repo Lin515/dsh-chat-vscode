@@ -100,7 +100,6 @@ function fakeClient(serverItems: FileRefEntry[]) {
     async request(method: string, params?: Record<string, unknown>) {
       calls.push({ method, params });
       if (method === "agentPresets/list") return { presets: [] };
-      if (method === "subagents/list") return { entries: [] };
       if (method === "session/projections") return { values: {} };
       const agentId = String(params?.agentId ?? "");
       if (!rows.some((row) => row.sessionId === agentId)) throw new Error("session not found");

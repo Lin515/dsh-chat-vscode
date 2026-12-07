@@ -57,14 +57,13 @@ interface Entry {
   unread?: boolean;
 }
 
-/** 静默假客户端：只实现本场景碰到的面；`subagents/list` 按新版口径不存在（HTTP 404）。 */
+/** 静默假客户端：只实现本场景碰到的面（目录走 `session/projections`）。 */
 const fakeClient = () => ({
   async listSessions() {
     return { items: [] };
   },
   async request(method: string) {
     if (method === "commands/list") return [];
-    if (method === "subagents/list") throw new Error("subagents/list 失败：HTTP 404");
     return undefined;
   },
   async sessionProjections() {
@@ -162,7 +161,7 @@ function makeDriver() {
         data: { version: 0, childId, childCreatedAt: seq * 1000, mode, label },
       });
     },
-    /** 目录行进册：`subagents/list` 的 RPC 那一路自带权威活动位，落点就是这里。 */
+    /** 目录行进册：目录来源带的活动位落点就是这里。 */
     register: (parentSessionId: string, entry: Entry) =>
       internals.registerSubagent(internals.scopes.get(parentSessionId), entry),
     scopeRunning: (sessionId: string) => internals.scopes.get(sessionId)?.running,
@@ -420,7 +419,7 @@ console.log("subagentRowState: 驱动真控制器（offline stub）");
 //
 // ①②③ 覆盖的是「账本里已经有结论」的情形。这一条覆盖另一半：账本**还没有**结论
 // （`api-session/status` 中继与 `session/list` 都还没到过），而父目录那一行知道它在跑
-// （旧服务端的 `subagents/list` 行自带活动位）；用户进它的会话看了一眼再回主会话——
+// （目录行自带活动位）；用户进它的会话看了一眼再回主会话——
 // 这一刻唯一还知道「它还在跑」的地方是**刚被回收的那个子代理域**（`scope.running`：
 // 发送即乐观置位、durable 轮次边界也写在这里，见 `controller.ensureScope` 的 running 打底）。
 // 域回收时不把它记进账本，父会话重建目录时就只剩「不知道」，那一行显示成「可继续」
