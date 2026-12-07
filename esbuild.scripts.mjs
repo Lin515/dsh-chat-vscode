@@ -292,6 +292,8 @@ const entries = {
   "build/reading-placement.test.mjs": "scripts/readingPlacement.test.ts",
   "build/find.test.mjs": "scripts/find.test.ts",
   "build/client-dispose.test.mjs": "scripts/clientDispose.test.ts",
+  // 端点换代的「新名优先 + 记住可用名」：模型目录与桌面打开（0.2.3-alpha.4 搬家）
+  "build/model-catalog-route.test.mjs": "scripts/modelCatalogRoute.test.ts",
   // `session/follow` 请求体（显式激活 / 跟随窗口 / assistantStream）：必须登记，否则 npm test 静默不跑
   "build/session-follow.test.mjs": "scripts/sessionFollow.test.ts",
   "build/pinger.mjs": "scripts/pinger.ts",
@@ -434,6 +436,5 @@ await Promise.all(
     }
   }),
 );
-
 
 

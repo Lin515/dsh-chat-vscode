@@ -224,7 +224,7 @@ function fakeClient(
     },
     /** 模型目录**取失败**（现场「模型目录不可用」）：调用仍进 `calls`，no-op 必须一条不发。 */
     async modelCatalog(): Promise<never> {
-      calls.push({ method: "session/modelCatalog", params: {} });
+      calls.push({ method: "models/catalog", params: {} });
       throw new Error("model catalog unavailable");
     },
     async scheduleCatalog() {
@@ -573,7 +573,10 @@ console.log("blankSessionNoop: 停在空壳上点「+」完全 no-op（驱动真
     await clickPlus(c, "v1");
     await settle();
     assertNoop(c, client, frames, before, "真工作区 + 目录不可用");
-    assert.ok(!client.methods().includes("session/modelCatalog"), "模型目录取不到也不许为这一下去读它");
+    assert.ok(
+      !client.methods().some((method) => method === "models/catalog" || method === "session/modelCatalog"),
+      "模型目录取不到也不许为这一下去读它",
+    );
     assert.deepStrictEqual(client.rows.map((row) => row.sessionId), [shell], "没有另建会话");
   } finally {
     folders.workspaceFolders = original as never;

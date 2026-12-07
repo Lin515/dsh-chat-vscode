@@ -236,10 +236,26 @@ export const METHODS = {
   sessionCancel: "session/cancel",
   sessionPage: "session/page",
   sessionRename: "session/rename",
+  /**
+   * 模型目录。0.2.3-alpha.4 起由 `session` 命名空间搬到 `models`（设置控制器的
+   * Remote）：目录与部署默认模型都属于部署级、不依赖任何会话。旧名留给没升级的
+   * 服务端，首次优先新名、缺路由才回退（见 `client.modelCatalog`）。
+   */
+  modelsCatalog: "models/catalog",
   sessionModelCatalog: "session/modelCatalog",
   sessionSelectModel: "session/selectModel",
   sessionUpdateQueue: "session/updateQueue",
   sessionAttachment: "session/attachment",
+  /**
+   * Host 桌面打开。0.2.3-alpha.4 起原生文件操作从 `session` 命名空间搬到
+   * `desktopFiles`（`@deepseek-ai/dsh-api-workspace-files`），参数与结果不变：
+   * `canOpen` 零形参回 boolean，`open` 收 `{request: {path, action?}}`。
+   * 旧名留给没升级的服务端（见 `client.canOpenHostPath` / `openHostPath`）。
+   */
+  desktopFilesCanOpen: "desktopFiles/canOpen",
+  desktopFilesOpen: "desktopFiles/open",
+  sessionCanOpenWorkspacePath: "session/canOpenWorkspacePath",
+  sessionOpenWorkspacePath: "session/openWorkspacePath",
   /** 当前目标的进程内视图（含 activation），线参数为 {agentId: sessionId}。 */
   goalGet: "goals/get",
   /**
@@ -565,6 +581,15 @@ export const SILENT_EVENT_TYPES: ReadonlySet<string> = new Set([
   // 会话的创建事实（见 `controller.ts` 的 `sessionCwds` 与 `cwdOf`），**不**跟随这条
   // 事件；登记为已知只为不误报，是否跟进 cwd 变更另作核对。
   "working-directory/change",
+  // 工作区根变更（0.2.3-alpha.1 起，`dsh-working-directory` 把工作区移动记成这条，
+  // 载荷 `{cwd, environment?}`）。与上一条同源同用途：本客户端不跟随目录变更，登记
+  // 为已知只为不把它当成「内核冒出新词汇」。官方经 worktree 等工具移动工作区时每次
+  // 都会写一条。
+  "workspace-root/change",
+  // 行动卡片决策（0.2.3-alpha.1 起，`dsh-action-cards`）：用户在官方界面接受 / 关闭
+  // 推荐卡片时记一条。官方聊天流靠 `action-cards` 投影渲染卡片本身，事件只是决策账；
+  // 本客户端不出卡片，登记为已知以免每次点卡片都弹「不认识的事件」。
+  "action-cards/decision",
   // 消息反馈插件
   "feedback/message-delete",
   "feedback/message-put",

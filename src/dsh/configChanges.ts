@@ -15,7 +15,8 @@
  * 注意 `llm/adapters-updated` **不是**「模型目录变了」的充分信号：它只在提供方
  * 拓扑提交点发（适配器注册/注销、可配置提供方目录增删）。改一个已有模型的
  * `reasoningEfforts`（用户 2026-09-12 报的现场）**只发 settings/document-updated**，
- * 而 `session/modelCatalog` 的内容确实跟着变——所以两个事件都必须重取目录。
+ * 而模型目录（新代 `models/catalog`，旧代 `session/modelCatalog`）的内容确实跟着变
+ * ——所以两个事件都必须重取目录。
  * 官方 `ui-model-selection` 正是对 `settings/document-updated` /
  * `credentials/reference-updated` / `llm/adapters-updated` 三者都
  * `this.catalog.refresh()`。
@@ -40,7 +41,7 @@ export interface ConfigChangeActions {
    */
   reloadSettings(): Promise<void>;
   /**
-   * 重取模型目录（`session/modelCatalog`）：提供方拓扑变了，或
+   * 重取模型目录（新代 `models/catalog`，旧代 `session/modelCatalog`）：提供方拓扑变了，或
    * `llm-*` 设置里的模型清单/档位变了（后者不发 `llm/adapters-updated`）。
    */
   reloadModelTopology(): Promise<void>;

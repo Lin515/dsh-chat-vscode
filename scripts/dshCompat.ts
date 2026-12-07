@@ -67,6 +67,13 @@ const CONTRACT_PACKAGES = [
   "@deepseek-ai/dsh-api-settings-controller",
   "@deepseek-ai/dsh-api-workspace-controller",
   "@deepseek-ai/dsh-api-job-controller",
+  // 执行世界文件与原生桌面（`workspaceFiles/*`、`desktopFiles/*`）。0.2.3-alpha.4
+  // 把 `session/openWorkspacePath` 一族搬到这里；扩展一直在消费 `workspaceFiles/*`，
+  // 但直到那次核对都没在清单里——端点搬家时就没有证据。
+  "@deepseek-ai/dsh-api-workspace-files",
+  // `fileReferences/list`（@ 文件候选）。0.2.3-alpha.4 从会话控制器搬到这个包，
+  // 端点名与参数未变；不登记的话，每次核对都会把它报成假的 endpoint-removed。
+  "@deepseek-ai/dsh-file-reference",
   "@deepseek-ai/dsh-client-connection",
   "@deepseek-ai/dsh-client-file-upload",
   "@deepseek-ai/dsh-commands",

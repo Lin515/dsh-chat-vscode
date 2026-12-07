@@ -83,7 +83,7 @@ console.log("config: 不认识的 emit 帧零动作 ✓");
 // 官方 settings 镜像同样是「在飞 + 一次 rerun」，不能按帧数放大成 N 轮。
 //
 // 每一轮里 `topology` 与 `settings` 成对出现：改 `llm-*` 的模型清单/档位只发
-// settings/document-updated，但 `session/modelCatalog` 的内容确实变了。
+// settings/document-updated，但模型目录（新代 `models/catalog`，旧代 `session/modelCatalog`）的内容确实变了。
 {
   const h = harness(true);
   assert.strictEqual(h.router.handle("settings/document-updated", ["ui-theme", 3]), true);
@@ -106,7 +106,7 @@ console.log("config: 一批设置帧合并为一轮 ✓");
 // 用户 2026-09-12 报的现场：改 `settings.yaml` 删掉一个模型的思考档位，
 // 模型选择框里的档位不变。实测（build/config-reload-probe.mjs）证明这一步
 // **只发 settings/document-updated**——路由集合没变，不发 llm/adapters-updated
-// ——而服务端 `session/modelCatalog` 已经从 ["off","low","high"] 变成
+// ——而服务端模型目录已经从 ["off","low","high"] 变成
 // ["off","high"]。只重读设置、不重取目录，界面就永远停在旧目录上。
 {
   const h = harness();

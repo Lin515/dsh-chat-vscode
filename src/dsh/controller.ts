@@ -9552,7 +9552,7 @@ export class ChatController implements vscode.Disposable {
   /**
    * `provider:model` → 是否接受图片输入。
    *
-   * `session/modelCatalog` 的线格式不带输入模态（严格 schema 只有
+    * 模型目录（新代 `models/catalog`，旧代 `session/modelCatalog`）的线格式不带输入模态（严格 schema 只有
    * id/name/description/reasoning），模态只存在于 LLM 适配器的设置命名空间：
    * - `llm-pi-ai`：`{providers: {<route>: {defaultInput?, models?, modelOverrides?}}}`；
    * - `llm-deepseek`：`{models: [{id, inputModalities?}]}`（provider 固定 deepseek-official）。
@@ -13437,10 +13437,10 @@ export class ChatController implements vscode.Disposable {
    *
    * 不再调本机 `vscode.env.openExternal(Uri.file(…))`：那会把执行世界路径当成扩展
    * 宿主本机文件。这里先用 `workspaceFiles.stat` 取得 Host 认可的绝对路径，再走
-   * 认证的 `session/openWorkspacePath`；Host 自己用
-   * `processPathFromHostPath` + `resolve` 复核映射，不可映射会拒绝。`canOpenWorkspacePath`
-   * 只报告 Host 是否有原生桌面能力，不代表扩展宿主能打开本机同路径。
-   * Alt 则走 `openFile` 的 `real` 分支，两档互不重叠。
+   * 认证的原生打开（新代 `desktopFiles/open`，旧代 `session/openWorkspacePath`，见
+   * `client.openHostPath`）；Host 自己用 `processPathFromHostPath` + `resolve` 复核
+   * 映射，不可映射会拒绝。`canOpen` 只报告 Host 是否有原生桌面能力，不代表扩展宿主
+   * 能打开本机同路径。Alt 则走 `openFile` 的 `real` 分支，两档互不重叠。
    *
    * 扩展名白名单仍在本层校验：它是「浏览器是否适合显示」的展示判据，不是文件读取
    * 权限；被拒绝时明确提示，不改走编辑器。
@@ -13491,7 +13491,7 @@ export class ChatController implements vscode.Disposable {
   /**
    * 「在资源管理器中展开这个目录」（用户消息里的 `@目录` 引用点开时走这条）。
    *
-   * Host 的 `openWorkspacePath` 只接受 Host 进程能复核的绝对路径。相对目录按
+   * Host 的原生打开端点只接受 Host 进程能复核的绝对路径。相对目录按
    * **会话创建目录**（header.cwd）做纯字符串拼接，得到候选绝对路径后原样交给
    * Host 复核映射；不使用最新执行目录、扩展进程 cwd 或 VS Code 工作区。缺创建
    * 目录时无法得到绝对路径，明确报不可定位，不猜本机路径。
@@ -13520,8 +13520,8 @@ export class ChatController implements vscode.Disposable {
   /**
    * 调 Host 的原生打开 / reveal。
    *
-   * `canOpenWorkspacePath()` 只决定「这个 Host 有没有桌面能力」；真正的路径映射由
-   * `openWorkspacePath` 在 Host 内复核。客户端不按 loopback、本机同名文件或
+   * `canOpenHostPath()` 只决定「这个 Host 有没有桌面能力」；真正的路径映射由
+   * `openHostPath()` 在 Host 内复核。客户端不按 loopback、本机同名文件或
    * `Uri.file` 推断它能在本机打开。失败提示必须带**发起这一刻**的会话归属：
    * 用户切走后不能把失败画进新会话。
    */
@@ -13532,7 +13532,7 @@ export class ChatController implements vscode.Disposable {
     sessionId: string | undefined,
   ): Promise<void> {
     try {
-      const canOpen = await client.request<boolean>("session/canOpenWorkspacePath", {});
+      const canOpen = await client.canOpenHostPath();
       if (this.client !== client) return;
       if (canOpen !== true) {
         this.log(`[open] Host 没有原生打开能力，拒绝本机代打开：${absolutePath}`);
@@ -13544,9 +13544,7 @@ export class ChatController implements vscode.Disposable {
         });
         return;
       }
-      await client.request("session/openWorkspacePath", {
-        request: { path: absolutePath, ...(action === "reveal" ? { action } : {}) },
-      });
+      await client.openHostPath(absolutePath, action === "reveal" ? "reveal" : "open");
       this.log(`[open] 已请求 Host ${action}：${absolutePath}`);
     } catch (error) {
       this.log(`[open] Host ${action} 失败 ${absolutePath}：${this.describeError(error)}`);
@@ -14695,4 +14693,3 @@ export class ChatController implements vscode.Disposable {
  * 队列里「用户等待发送的消息」的视图：纯映射，见 dsh/queueView.ts。
  * 放在那边是为了让冒烟测试能直接验证，不必启动扩展宿主。
  */
-

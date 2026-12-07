@@ -159,6 +159,11 @@ console.log("unknownEvent: 已知词汇被「渲染 ∪ 静默 ∪ 消费」完�
     "job/settled",
     // 0.2.2-rc.2：团队开关持久化，仅作簿记，不渲染为聊天内容。
     "team/mode",
+    // 0.2.3-alpha.1：工作区根变更（`{cwd, environment?}`）。与 `working-directory/change`
+    // 同源，本客户端不跟随目录变更。
+    "workspace-root/change",
+    // 0.2.3-alpha.1：行动卡片决策。官方靠投影渲染卡片，本客户端不出卡片，只登记以免误报。
+    "action-cards/decision",
   ];
   const uncovered = ADDED_KNOWN.filter(
     (type) =>
@@ -169,7 +174,7 @@ console.log("unknownEvent: 已知词汇被「渲染 ∪ 静默 ∪ 消费」完�
   for (const type of ADDED_KNOWN) adapter.applyEvent(wire(type) as never);
   assert.deepStrictEqual(toasts.filter((t) => t.startsWith("@unknownEvent:")), []);
 }
-console.log("unknownEvent: 升级新增的类型已登记（workspace/changes、image/offload、developer/message、working-directory/change、job/registered、job/settled、team/mode） ✓");
+console.log("unknownEvent: 升级新增的类型已登记（workspace/changes、image/offload、developer/message、working-directory/change、job/registered、job/settled、team/mode、workspace-root/change、action-cards/decision） ✓");
 
 // ---------- 3. 真正没见过的类型：告警保留 ----------
 

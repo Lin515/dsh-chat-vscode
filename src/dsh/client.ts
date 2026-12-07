@@ -54,6 +54,31 @@ export function endpointAbsent(error: unknown): boolean {
   return /\bHTTP (404|405)\b/.test(text);
 }
 
+/**
+ * 「这条端点在这个部署上不可用」的判据，比 `endpointAbsent` 多认网关的错误码。
+ *
+ * 未挂载端点最常走 HTTP 404（网关的 `claimsEndpoint` 认不出就不交给 Remote 分发，
+ * `endpointAbsent` 已覆盖）；但同一条结论也可能以信封错误出现：没有活跃 Remote 方法
+ * 导出这条端点是 `gateway/invocation-unavailable`，严格定义被撤回、服务未挂载、方法
+ * 不可调用分别是 `gateway/definition-unavailable` / `gateway/service-unavailable` /
+ * `gateway/method-unavailable`。它们都只说明「这条端点不在」，不涉及业务拒绝；传输
+ * 失败、超时、鉴权失败仍是「这次没拿到」，不得据此判代际。
+ *
+ * 与 `endpointAbsent` 分开是有意的：那个函数还被「记住端点不存在」「能力探测」等
+ * 路径共用以兼容老服务端，扩大它的判据会改变那些路径的结论。双读端点（0.2.3-alpha.4
+ * 的 `models/catalog`、`desktopFiles/*`）只在这个更窄的用途上用它。
+ */
+export function endpointRemoved(error: unknown): boolean {
+  if (endpointAbsent(error)) return true;
+  if (!(error instanceof DshApiError)) return false;
+  return (
+    error.code === "gateway/invocation-unavailable" ||
+    error.code === "gateway/method-unavailable" ||
+    error.code === "gateway/definition-unavailable" ||
+    error.code === "gateway/service-unavailable"
+  );
+}
+
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
 export interface StreamHandle {
@@ -85,6 +110,13 @@ export class DshClient {
   private retryDelay = 1_000;
   private subagentPromptFormat: "current" | "legacy" = "current";
   private subagentInterruptFormat: "current" | "legacy" = "current";
+  /**
+   * 模型目录 / 桌面打开的端点代际（0.2.3-alpha.4 起搬到新命名空间）。
+   * 首次优先新名，只有 `endpointRemoved` 的肯定证据才回退旧名，并记住可用的一侧：
+   * 同一个客户端在服务端升级或回滚后都能重新协商（重连会建新客户端）。
+   */
+  private modelCatalogRoute: "models" | "session" = "models";
+  private hostDesktopRoute: "desktopFiles" | "session" = "desktopFiles";
 
   private readonly streams = new Map<string, StreamCallbacks>();
   private readonly pendingOpens: { streamId: string; endpoint: string; args: unknown }[] = [];
@@ -870,8 +902,81 @@ export class DshClient {
     });
   }
 
-  modelCatalog(): Promise<{ groups: ModelGroupWire[]; failures?: unknown[] }> {
-    return this.request(METHODS.sessionModelCatalog, {});
+  /**
+   * 读取部署级模型目录。
+   *
+   * 新代端点是 `models/catalog`（0.2.3-alpha.4 起，设置控制器；目录与部署默认模型
+   * 不再挂在会话上），旧代仍是 `session/modelCatalog`。两者参数为空对象、回包形状
+   * 相同（`{default, routableProviders, groups, failures}`），差异只在端点名。
+   * 首次优先新名，仅「端点不可用」的肯定证据才回退；成功后记住可用的一侧。
+   */
+  async modelCatalog(): Promise<{ groups: ModelGroupWire[]; failures?: unknown[] }> {
+    const send = (route: "models" | "session") =>
+      this.request<{ groups: ModelGroupWire[]; failures?: unknown[] }>(
+        route === "models" ? METHODS.modelsCatalog : METHODS.sessionModelCatalog,
+        {},
+      );
+    const preferred = this.modelCatalogRoute;
+    try {
+      const catalog = await send(preferred);
+      this.modelCatalogRoute = preferred;
+      return catalog;
+    } catch (error) {
+      if (!endpointRemoved(error)) throw error;
+      const alternate = preferred === "models" ? "session" : "models";
+      const catalog = await send(alternate);
+      this.modelCatalogRoute = alternate;
+      return catalog;
+    }
+  }
+
+  /**
+   * Host 是否能把它那边的文件交给原生桌面打开。
+   *
+   * 0.2.3-alpha.4 起是 `desktopFiles/canOpen`（`@deepseek-ai/dsh-api-workspace-files`），
+   * 旧代是 `session/canOpenWorkspacePath`；两者都零形参、回 boolean，语义相同（只说明
+   * 「这个 Host 有没有桌面能力」，不代表扩展宿主能在本机打开同一路径）。
+   */
+  async canOpenHostPath(): Promise<boolean> {
+    return this.hostDesktop<boolean>("canOpen", {});
+  }
+
+  /**
+   * 请求 Host 原生打开 / 在文件管理器中展开一个路径。
+   *
+   * 参数与结果新旧同形（新 `DesktopFileOpenRequest` / 旧
+   * `SessionOpenWorkspacePathRequest`），只是端点名换代；路径必须由 Host 自己能复核
+   * 映射，客户端的任务只是把执行世界的绝对路径原样递过去。
+   */
+  async openHostPath(path: string, action?: "open" | "reveal"): Promise<unknown> {
+    return this.hostDesktop<unknown>("open", {
+      request: { path, ...(action === "reveal" ? { action } : {}) },
+    });
+  }
+
+  /**
+   * 桌面打开两代端点的共用调度：两个端点一起换代，所以共用一个代际记忆。
+   * `canOpen` 与 `open` 谁先到都能完成协商。
+   */
+  private async hostDesktop<T>(method: "canOpen" | "open", args: Record<string, unknown>): Promise<T> {
+    const send = (route: "desktopFiles" | "session") => this.request<T>(
+      route === "desktopFiles"
+        ? (method === "canOpen" ? METHODS.desktopFilesCanOpen : METHODS.desktopFilesOpen)
+        : (method === "canOpen" ? METHODS.sessionCanOpenWorkspacePath : METHODS.sessionOpenWorkspacePath),
+      args,
+    );
+    const preferred = this.hostDesktopRoute;
+    try {
+      const result = await send(preferred);
+      this.hostDesktopRoute = preferred;
+      return result;
+    } catch (error) {
+      if (!endpointRemoved(error)) throw error;
+      const alternate = preferred === "desktopFiles" ? "session" : "desktopFiles";
+      const result = await send(alternate);
+      this.hostDesktopRoute = alternate;
+      return result;
+    }
   }
 
   /**

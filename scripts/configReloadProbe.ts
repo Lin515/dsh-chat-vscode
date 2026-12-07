@@ -15,7 +15,7 @@
  *      （宿主侧链路：watcher → 重解析 profile 层 → 设置服务 describe 比对 → publish
  *      → bumpRevision → emitDocumentUpdated → dsh-api-remotes 转发 → 网关广播）；
  *   2. `.credentials.yaml` 的外部编辑 → `credentials/reference-updated`；
- *   3. 改模型的思考档位：服务端 `session/modelCatalog` 确实跟着变，且这一步
+ *   3. 改模型的思考档位：服务端的模型目录（`models/catalog`，旧代 `session/modelCatalog`）确实跟着变，且这一步
  *      **只发 settings/document-updated**（不发 `llm/adapters-updated`）——
  *      用户 2026-09-12 报的「删了一档，模型选择框里的档位不变」的根因；
  *   4. 把这些**真实帧**喂给 `ConfigChangeRouter`，它确实触发了重读动作，
@@ -188,7 +188,7 @@ try {
   // ---------- 3. 改模型思考档位：服务端目录必须跟着变 ----------
   //
   // 用户 2026-09-12 报的现场：改模型配置里某个模型的 `reasoningEfforts`（删掉一档），
-  // 模型选择框里的档位不变。这一步先钉住**服务端事实**：`session/modelCatalog`
+  // 模型选择框里的档位不变。这一步先钉住**服务端事实**：模型目录
   // 到底跟不跟——不跟就不是客户端的事；跟了，则问题在「客户端有没有重取目录」。
   //
   // 写法与第 1 节同一条链路：改的是**当前 profile 的 patch 层**（那条 `llm-pi-ai`
@@ -432,7 +432,7 @@ function formatScalar(value: unknown): string {
 }
 
 /**
- * 轮询 `session/modelCatalog` 直到探针模型的档位满足条件。
+ * 轮询模型目录（`client.modelCatalog`，自动选择新旧端点）直到探针模型的档位满足条件。
  * @param predicate - 收到档位 id 列表后判断是否到位。
  * @returns 最后一次读到的档位 id 列表（超时也返回，交给断言判）。
  */

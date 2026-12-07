@@ -112,9 +112,20 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - 基准**单调向前**：它之前的官方版本不需要核对（从最早的 tag 补起会把二十多个历史版本变成待办）。
   要看两个历史版本之间的差异，用 `npm run dsh:diff -- <旧版本> <新版本>`。
 
-本扩展当前对齐：DSH `0.2.2-rc.5`（next 渠道；2026-11-18 自 `0.2.2-rc.2` 逐版核对，无破坏性差异。63 项持久化事件与扩展分类完全一致；审批与问卷、认证 cookie、desktop-host 连接、文件路径与媒体读取边界未变。旧 `dsh-agent-presets` 缺包已由 `dsh-agent-preset-registry` 覆盖。）<!-- dsh-compat:baseline -->
+本扩展当前对齐：DSH `0.2.3-alpha.4`（alpha 渠道；2026-12-07 自 `0.2.2-rc.5` 逐版核对到 alpha.4。**P0**：模型目录与原生桌面打开搬到新命名空间（`models/catalog`、`desktopFiles/*`），`origin` 放宽出 `'side'`（按官方侧栏同判据隐藏），`fileReferences/list` 与 `ModelCatalog*` 类型随包搬家；前两组走新名优先双读，后两组无需改代码。**词汇差**：`workspace-root/change` 与 `action-cards/decision`，已登记为知情静默。会话创建 / 提示 / 队列 / 投影契约、认证 cookie、desktop-host 连接、文件路径与媒体读取边界未变。）<!-- dsh-compat:baseline -->
 
 `0.2.2-rc.2` 新增的失败续跑入口、工作区搜索接口及子代理名称显示仍暂缓（P1）；现有非空发送、文件访问和按会话 id 管理子代理的链路不依赖这些能力。`conversationContinuation` 与 `kind:'retry'` 的含义见[服务端契约](<dsh-server-api.md>)「后续版本的契约变更」。
+
+### 暂缓待办：0.2.3-alpha.4 的新增能力（P1）
+
+以下都是官方新增、本扩展**当前不消费**的能力；不跟进不会破坏现有链路，是否接入由产品决定。
+
+- **模型标签 `ModelCatalogModel.badge`**：提供方自由文本（可带译文）加 tone，官方模型选择框把它显示在名字旁。属于展示数据，接入需要 webview 侧按当前语言取值。
+- **`permissionPresets/set`**：设置权限预设的新端点（本扩展仍走命令与 `permission` 设置命名空间）。
+- **`workspace/archiveAllSessions`**：一次归档整个工作区的会话；本扩展现有的按会话归档不受影响。
+- **`subagents/selectModelByUser`**：用户在子代理面板里改子代理模型。
+- **侧栏会话**：`session/fork` 的 `origin: 'side'` 允许创建侧栏对话；本扩展只隐藏别人创建的这种会话，不提供创建入口。
+- **`session/initializeDefaultModel` → `models/initializeDefaultModel`** 与 **`desktopFiles/applications`**：本扩展从未调用，前者只影响官方登录后的默认模型初始化。
 
 ### 暂缓待办：DeepSeek 官网会话导入入口（P1）
 
@@ -153,6 +164,8 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 控制流投影的旧单键帧（`key` / `value`） | ≤ 0.2.2-alpha.2 | `src/dsh/projectionIngest.ts` 的 `ingestProjectionFrame` | 2026-11-05 | 2027-01-05 | 新代改为同水位 `changes` 批量；仅缺新字段时读取旧单键，防止空批被旧值覆盖 |
 | 自动化任务旧目录与管理端点（`sessionId`、`schedule/update` / `schedule/delete`） | ≤ 0.2.2-alpha.2 | `src/dsh/scheduleView.ts`、`src/dsh/client.ts`、`src/dsh/controller.ts` | 2026-11-05 | 2027-01-05 | 新目录以相关会话集合过滤，使用全局 history 与带时间戳比较基准的 edit；按目录形状选择代际，不对变更请求试错 |
 | 子代理续发旧请求与父地址停止端点 | ≤ 0.2.2-rc.1 | `src/dsh/client.ts` 的 `promptSubagent` / `interruptSubagent` | 2026-11-12 | 2027-01-12 | rc.2 的续发请求删除父地址与 mode，停止改为仅收目标 id 的用户端点。首次优先新代，仅执行前的 request 边界校验拒绝才切换续发载荷，仅明确缺路由才切换停止端点；成功后记住格式，同一客户端可适应升级与回滚，业务拒绝、认证与传输失败均不触发重发 |
+| 模型目录端点名（`session/modelCatalog` → `models/catalog`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `modelCatalog` | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起目录与部署默认模型由设置控制器的 `models` Remote 提供（部署级、不依赖会话）；参数为空对象、回包同形，只换端点名。首次优先新名，仅 `endpointRemoved` 的肯定证据才回退，成功后记住可用侧 |
+| 原生桌面打开端点名（`session/canOpenWorkspacePath` / `session/openWorkspacePath` → `desktopFiles/canOpen` / `desktopFiles/open`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `canOpenHostPath` / `openHostPath`（共用 `hostDesktop`） | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起原生文件操作归 `@deepseek-ai/dsh-api-workspace-files`，参数与结果不变。两个端点一起换代，共用一个代际记忆；回退判据同上（`endpointRemoved`） |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有三条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
@@ -239,6 +252,11 @@ npm run dsh:diff -- <旧版本> <新版本>   # 只求差
   值形状一个字没变，但基准快照里没有目标包，于是报告只给一条 `type-removed`。处理办法是把
   目标包补进 `CONTRACT_PACKAGES` 并重抓基准快照，然后**在两边同名的类型上逐条对拍**确认形状
   未变；不要因为一条 `type-removed` 就删掉消费代码。
+- **端点换命名空间或换包会被报成 endpoint-removed + endpoint-added**（`session/modelCatalog`
+  → `models/catalog`、`session/openWorkspacePath` → `desktopFiles/open`、
+  `fileReferences/list` 随包搬到 `@deepseek-ai/dsh-file-reference` 都是实例）：报告按包分栏，
+  看不见「同一个端点换了主人 / 换了名字」。这类 P0 先到官方源码里确认新端点、参数与回包形状，
+  再决定走双读还是直接改；不要把它当成能力消失。
 - **同名类型可能来自另一个声明**：`dsh-api-session-controller` 的产物里同时有宿主侧
   `SessionSummary`（`session/list` 的行，带 `projections`）与官方客户端侧的视图类型（同一名字，
   带 `projectionValues`）；快照按类型名合并，后扫到的那份会覆盖前一份。所以报告里

@@ -145,6 +145,19 @@
 - **模型选择投影的类型搬家**（0.2.2-alpha.2）：`modelSelection` 投影键与值形状
   `{lastUsed, next}` 未变，声明从 `dsh-api-session-controller` 移到 `@deepseek-ai/dsh-agent`
   （`CONTRACT_PACKAGES` 已补该包）。
+- **模型目录与桌面打开搬到独立命名空间**（0.2.3-alpha.4）：`session/modelCatalog` 改为
+  `models/catalog`，`session/initializeDefaultModel` 改为 `models/initializeDefaultModel`，
+  两者由设置控制器的 `models` Remote 提供（目录与部署默认模型属于部署级、不依赖会话）；
+  `session/canOpenWorkspacePath` / `session/openWorkspacePath` /
+  `session/workspacePathApplications` 改为 `desktopFiles/canOpen` / `desktopFiles/open` /
+  `desktopFiles/applications`（`@deepseek-ai/dsh-api-workspace-files`），参数与结果不变。
+  `fileReferences/list` 仍在、参数未变，只是从会话控制器的包搬到
+  `@deepseek-ai/dsh-file-reference`。`initializeDefaultModel` 与 `applications` 本扩展不消费，
+  另外两个走「新名优先 + 记住可用名」的双读（见[兼容](<dsh-compat.md>)）。
+- **会话来源多了侧栏会话**（0.2.3-alpha.4）：`SessionSummary` / `SessionHeader` /
+  `SessionListEntry` 的 `origin` 由 `'subagent'` 放宽为 `'subagent' | 'side'`。
+  官方 Web 侧栏把两种取值**都隐藏**；本扩展同判据（`visibleSessionRows`）。
+  `session/fork` 新增可选 `origin: 'side'`，本扩展不创建侧栏会话，不传该字段。
 
 ---
 
@@ -829,18 +842,25 @@ export type SessionControlFrame =
 
 ## 4. 模型与配置
 
-### 4.1 `session/modelCatalog` —— 模型目录（无参数）
+### 4.1 `models/catalog` —— 模型目录（无参数）
 
 ```json
-{"...","method":"session/modelCatalog","payload":{"args":{}}}
+{"...","method":"models/catalog","payload":{"args":{}}}
 ```
 
-`ModelCatalog`（逐字，`⟨P⟩\dsh-api-session-controller\lib\types\types.d.ts:107-133`）：
+**端点换代（0.2.3-alpha.4）**：旧名是 `session/modelCatalog`（≤ 0.2.3-alpha.3，住在会话控制器），
+新名由设置控制器的 `models` Remote 提供（`@deepseek-ai/dsh-api-settings-controller`）；
+参数与结果同形，只换端点名。旧服务端没有 `models` 命名空间，请求旧名 / 新名的另一侧
+都拿不到端点（网关不认这条端点时回 HTTP 404，个别代际以 `gateway/*-unavailable` 信封
+错误表达同一结论）——双读的判据见[兼容](<dsh-compat.md>)。
+
+`ModelCatalog`（逐字，`⟨P⟩\dsh-api-settings-controller\lib\types\types.d.ts`）：
 
 ```ts
 export interface ModelReasoningEffort { readonly id: string; readonly name: string; readonly description?: string; }
 export interface ModelReasoning { readonly efforts: readonly ModelReasoningEffort[]; readonly defaultEffort?: string; }
-export interface ModelCatalogModel { readonly id: string; readonly name: string; readonly description?: string; readonly reasoning?: ModelReasoning; }
+export interface ModelCatalogModel { readonly id: string; readonly name: string; readonly description?: string; readonly reasoning?: ModelReasoning; 
+    readonly badge?: LlmModelBadge; }   // 0.2.3-alpha.4 新增：提供方标签（LocalizedText + tone），仅展示
 export interface ModelProviderGroup { readonly id: string; readonly name: string; readonly models: readonly ModelCatalogModel[]; }
 export interface ModelCatalogFailure { readonly id: string; readonly name: string; readonly message: string; }
 export interface ModelCatalog {
@@ -1164,8 +1184,8 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `fileReferences/list` | `{agentId, query}` | `@` 文件/目录候选，`{path, kind:'file'\|'directory'}[]` |
 | `sessionReferenceResolver/candidates` | `{agentId, query}` | `@` 会话候选，`{sessionId, label, cwd?, createdAt, mention}[]` |
 | `session/attachment` | `{request:{sessionId, attachment: ImageAttachmentRef}}`（≤ 0.2.1-rc.3 为 `{sessionId, attachmentId}`） | 读 durable 图片，`{attachment, data: base64}` |
-| `session/canOpenWorkspacePath` | `{}` | `boolean` |
-| `session/openWorkspacePath` | `{request:{path, action?:'reveal'}}` | `{opened:true}` |
+| `desktopFiles/canOpen` | `{}` | `boolean`（≤ 0.2.3-alpha.3 叫 `session/canOpenWorkspacePath`） |
+| `desktopFiles/open` | `{request:{path, action?:'reveal'}}` | `{opened:true}`（旧名 `session/openWorkspacePath`） |
 | `workspace/create` | `{request:{path}}` | `{workspace: WorkspaceView, created: boolean}` |
 | `workspace/rename` | `{request:{workspaceId, title}}` | `{workspace}` |
 | `workspace/delete` | `{request:{workspaceId}}` | `{deleted:true}` |
@@ -2113,7 +2133,8 @@ export interface TokenUsageProjection {
 | `session/search` | `request` |
 | `session/create` | `request` |
 | `session/selectModel` | `request` |
-| `session/modelCatalog` | *（无）* |
+| `models/catalog` | *（无）* |
+| `session/modelCatalog`（≤ 0.2.3-alpha.3） | *（无）* |
 | `session/rename` | `request` |
 | `session/fork` | `request` |
 | `session/prompt` | `request` |
@@ -2123,8 +2144,10 @@ export interface TokenUsageProjection {
 | `session/page` | `request` |
 | `session/follow` | `request`（**stream**） |
 | `session/control` | *（无）*（**stream**） |
-| `session/canOpenWorkspacePath` | *（无）* |
-| `session/openWorkspacePath` | `request` |
+| `desktopFiles/canOpen` | *（无）* |
+| `desktopFiles/open` | `request` |
+| `session/canOpenWorkspacePath`（≤ 0.2.3-alpha.3） | *（无）* |
+| `session/openWorkspacePath`（≤ 0.2.3-alpha.3） | `request` |
 | `skills/list` | `request` |
 | `fileReferences/list` | `agentId`, `query` |
 | `sessionReferenceResolver/candidates` | `agentId`, `query` |

@@ -27,7 +27,7 @@
 - [sessionView.test.ts](<sessionView.test.ts>) — 「一个会话在界面上的状态」只有唯一生产者，字段集合不得在生产者之间漂移。
 - [sessionStatus.test.ts](<sessionStatus.test.ts>) — `api-session/status` 状态位中继的解码与采纳策略（服务端权威的「这轮在不在跑」）。
 - [sessionActivity.test.ts](<sessionActivity.test.ts>) — `api-session/activity` 活动时间中继的解码（子代理目录排序里用户消息的实时来路，形状不可信时返回 `undefined`）。
-- [sessionList.test.ts](<sessionList.test.ts>) — 会话列表行可见性与分支呈现（用 `origin` 而非 `parentSessionId` 区分子代理），以及发帧前的**按窗口收窄**判据（无文件夹时跟随该窗口当前会话的 cwd）。
+- [sessionList.test.ts](<sessionList.test.ts>) — 会话列表行可见性与分支呈现（用 `origin` 而非 `parentSessionId` 区分子代理与侧栏会话），以及发帧前的**按窗口收窄**判据（无文件夹时跟随该窗口当前会话的 cwd）。
 - [parseToolResult.test.ts](<parseToolResult.test.ts>) — `dsh/adapter.ts` 的 `parseToolResult`（read 信封等工具结果解析）。
 - [commandNode.test.ts](<commandNode.test.ts>) — 斜杠命令节点与「本轮文件改动」适配（`command/run`↔`done`、deliverables 呈现、write/edit 推导）。
 - [historyReplay.test.ts](<historyReplay.test.ts>) — 「加载更早的历史」：重放期间不发帧，避免旧轮次被实时渲染一遍。
@@ -70,6 +70,7 @@
 - [connectionStop.test.ts](<connectionStop.test.ts>) — 连接收场的**接线**：档位只在一个地方拼（控制器不直接调管理器的停止入口）、四个落点各走哪个收场意图、回调身份判据走轮次、两道闸归账本；另一半是管理器侧的心跳兜底顺序与 `release` 同时断与挡。
 - [connectionAttempts.test.ts](<connectionAttempts.test.ts>) — 连接收场的**行为**（真 `ChatController` + 假客户端 / 假服务端）：等待中停止、换目标留着同后台占用、旧客户端迟到回调不许写状态、收场不重复 dispose、迟到完成不覆盖新连接、外部目标下停内部后台不动本窗口连接、叫停后心跳不接回、显式动作重连，以及模块面的终止顺序与「放弃一轮不动不属于它的连接」。
 - [clientDispose.test.ts](<clientDispose.test.ts>) — `DshClient.dispose()` 真能停掉自己的无限重连。
+- [modelCatalogRoute.test.ts](<modelCatalogRoute.test.ts>) — 端点换代的双读：模型目录（`models/catalog` ↔ `session/modelCatalog`）与原生桌面打开（`desktopFiles/*` ↔ `session/canOpenWorkspacePath` / `openWorkspacePath`）新名优先、仅「端点不在」才回退并记住可用代，传输失败不回退。
 - [autoConnectConfig.test.ts](<autoConnectConfig.test.ts>) — `dshChat.autoConnect` 改动即时生效、只更新自动路径的许可，不提示重载窗口，也不再触发连接。
 - [autoConnectOnce.test.ts](<autoConnectOnce.test.ts>) — **自动连接只在扩展启动时做一次**（真 `ChatController` + 假客户端 / 假服务端）：重复调用只一条链、关掉不自动连、迟到的激活期选路给用户动作让位、心跳只接上（`start: false`）不拉起、改开关不触发连接、`ready` / 恢复早于激活期连接时先留着 hint 并在连上后接回历史会话；首次手动新建保存桌面端粘性目标，换端口后只接上新端点、不启动。
 - [supervisorPolicy.test.ts](<supervisorPolicy.test.ts>) — 启动 / 重连决策：没许可不许拉起、复用优先；等待途中排除退场状态，启动决策遇到仍存活的退场后台不另起；停止世代绑定实际发送对象，并发合并不改记账、同代不回连而新代可接入；切桌面端立即交还内部 socket；身份查询、启动复查、决策等待与 socket 收尾均不能越过取消、释放或目标切换，取消后释放启动锁；桌面端初始发现期间停止 / 释放后的迟到结果不得启动应用或发布就绪，释放后不能复活。

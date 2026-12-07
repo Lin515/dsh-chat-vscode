@@ -4,8 +4,8 @@
  * 契约（`dsh-api-session-controller/lib/types/types.d.ts` 的 `SessionSummary`）：
  *
  * ```
- * parentSessionId?: SessionId;   // 分支（fork）与子代理**都会有**
- * origin?: 'subagent';           // 只有子代理有
+ * parentSessionId?: SessionId;   // 分支（fork）、子代理与侧栏会话**都会有**
+ * origin?: 'subagent' | 'side';  // 非普通顶层会话才有（0.2.3-alpha.4 起多了 'side'）
  * ```
  *
  * 扩展曾经把过滤写成「有 `parentSessionId` 或有 `origin` 就滤掉」，本意是藏起
@@ -13,6 +13,11 @@
  * 「创建了分支，但新分支会话不会在会话历史里显示」。判据只能看 `origin`：
  * 实测（`scripts/sessionListProbe.ts`）fork 出来的子会话是
  * `parentSessionId=<源会话>`、`origin=undefined`。
+ *
+ * 0.2.3-alpha.4 给 `origin` 加了第二个取值 `'side'`（官方侧栏会话：从一条消息
+ * 另开的分支对话）。官方 Web 侧栏对 `'subagent'` 与 `'side'` **一样隐藏**，选中这类
+ * 会话时把高亮落在真实谱系的最近祖先上；本扩展没有侧栏会话入口，但不能把别人在
+ * 官方界面开出来的侧栏会话漏进历史列表，所以两代按同一判据隐藏。
  *
  * 分支会**继承源会话的标题**，所以列表里靠标题前缀区分（`texts.forkedTitle`，
  * 界面读 `parentSessionId`）。这里曾经还算过一份血缘深度用来缩进显示，
@@ -44,9 +49,9 @@ import type { HistoryScope } from "../shared/chat";
  */
 export { upperDriveLetter } from "../shared/workspacePath";
 
-/** 只藏**子代理**会话；分支（有 parent、`origin` 为空）必须留着。 */
+/** 藏掉非普通顶层会话（子代理与侧栏会话）；分支（有 parent、`origin` 为空）必须留着。 */
 export function visibleSessionRows<T extends { origin?: string }>(rows: readonly T[]): T[] {
-  return rows.filter((row) => row.origin !== "subagent");
+  return rows.filter((row) => row.origin !== "subagent" && row.origin !== "side");
 }
 
 /**

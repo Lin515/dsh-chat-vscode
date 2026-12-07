@@ -34,25 +34,31 @@ const { HistoryPanel } = await import("../src/webview/components/History");
 // 形状取自真实 `session/list`（scripts/sessionListProbe.ts 实测）：
 // fork 子会话 = { parentSessionId: 源会话, origin: undefined }
 // 子代理会话 = { parentSessionId: 源会话, origin: 'subagent' }
+// 侧栏会话（0.2.3-alpha.4 起）= { parentSessionId: 源会话, origin: 'side' }
 {
   const rows = [
     { sessionId: "root" },
     { sessionId: "branch", parentSessionId: "root" },
     { sessionId: "branch-of-branch", parentSessionId: "branch" },
     { sessionId: "subagent-child", parentSessionId: "root", origin: "subagent" },
+    { sessionId: "side-child", parentSessionId: "root", origin: "side" },
   ];
   const visible = visibleSessionRows(rows).map((row) => row.sessionId);
   assert.deepStrictEqual(
     visible,
     ["root", "branch", "branch-of-branch"],
-    "分支（有 parent、origin 为空）必须在列表里，只有 origin='subagent' 才该藏",
+    "分支（有 parent、origin 为空）必须在列表里；origin='subagent' 与 'side' 都该藏",
   );
   assert.ok(
     !visible.includes("subagent-child"),
     "子代理会话仍然不该出现在历史列表里",
   );
+  assert.ok(
+    !visible.includes("side-child"),
+    "官方侧栏会话（origin='side'）与子代理一样隐藏：官方侧栏就是这么滤的",
+  );
 }
-console.log("sessionList: 分支可见、子代理隐藏 ✓");
+console.log("sessionList: 分支可见、子代理与侧栏会话隐藏 ✓");
 
 // ---------- 2. 分支与普通会话**同级**：不缩进，靠标题前缀区分 ----------
 //
