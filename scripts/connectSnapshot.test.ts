@@ -306,7 +306,7 @@ try {
         listenPorts: async () => [{ address: "127.0.0.1", port: 5674 }],
         credentialText: () =>
           ["records:", "  client-connection/browser-session:", "    payload:", "      version: 1", `      secret: ${"s".repeat(43)}`, ""].join("\n"),
-        confirmDsh: async () => ({ status: 401, body: "dsh web authentication required" }),
+        confirmDsh: async () => ({ status: 401, body: "unauthorized" }),
         verifyCookie: async () => "ok" as const,
       },
       launcher: { async launch() { return { ok: true as const }; } } as never,

@@ -192,6 +192,8 @@ const HOST_COMMAND =
 
 // ---------- 4. 发现与鉴权 ----------
 
+const UNAUTHORIZED = { status: 401, body: "unauthorized" };
+
 /** 一份可用的假依赖（逐例覆盖其中几项）。 */
 function depsOf(patch: Partial<DesktopDeps> = {}): DesktopDeps {
   return {
@@ -199,7 +201,7 @@ function depsOf(patch: Partial<DesktopDeps> = {}): DesktopDeps {
     commandLines: async () => new Map([[7, HOST_COMMAND]]),
     listenPorts: async () => [{ address: "127.0.0.1", port: 5674 }],
     credentialText: () => CREDENTIALS,
-    confirmDsh: async () => ({ status: 401, body: "dsh web authentication required\n" }),
+    confirmDsh: async () => UNAUTHORIZED,
     verifyCookie: async () => "ok",
     now: () => 1_700_000_000_000,
     log: () => {},
@@ -218,17 +220,28 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
 {
   const found = await discoverDesktopEndpoint(depsOf());
   check(
-    "认领成功：权威按**实际绑定地址**算",
+    "新版 401 unauthorized 认领成功：权威按实际绑定地址算",
     found?.authority === "127.0.0.1:5674" && found.baseUrl === "http://127.0.0.1:5674" && found.port === 5674,
     JSON.stringify(found),
   );
+  check(
+    "仍认旧版 DSH 认证提示",
+    (await discoverDesktopEndpoint(depsOf({
+      confirmDsh: async () => ({ status: 401, body: "dsh web authentication required; reopen the URL printed by dsh web.\n" }),
+    })))?.port === 5674,
+  );
 
   check("拿不到进程表 → 找不到（不猜）", (await discoverDesktopEndpoint(depsOf({ commandLines: async () => undefined }))) === undefined);
-  check("没有候选进程 → 找不到", (await discoverDesktopEndpoint(depsOf({ commandLines: async () => new Map([[1, "node x"]]) }))) === undefined);
+  let unrelatedProbes = 0;
+  const unrelated = await attachDesktopHost(depsOf({
+    commandLines: async () => new Map([[1, "node x"]]),
+    confirmDsh: async () => { unrelatedProbes++; return UNAUTHORIZED; },
+  }));
+  check("无关进程即使会返回 401 unauthorized 也不探测", unrelated.kind === "not-running" && unrelatedProbes === 0);
   check("拿不到监听端口 → 找不到", (await discoverDesktopEndpoint(depsOf({ listenPorts: async () => undefined }))) === undefined);
   check("逐个确认：200 的端口不算 DSH", (await discoverDesktopEndpoint(depsOf({ confirmDsh: async () => ({ status: 200, body: "hello" }) }))) === undefined);
   check(
-    "逐个确认：401 但正文不是 DSH 的也不算",
+    "已识别宿主的端口仍不能接受任意 401 正文",
     (await discoverDesktopEndpoint(depsOf({ confirmDsh: async () => ({ status: 401, body: "nginx basic auth" }) }))) === undefined,
   );
   check(
@@ -276,7 +289,14 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
     "凭据文件里没有那条记录 → no-credential（不发无意义的探测）",
     (await attachDesktopHost(depsOf({ credentialText: () => "records:\n  other: 1", verifyCookie: async () => "ok" }))).kind === "no-credential",
   );
-  check("票被服务端拒两次 → rejected", (await attachDesktopHost(depsOf({ verifyCookie: async () => "rejected" }))).kind === "rejected");
+  let rejectedCalls = 0;
+  const rejected = await attachDesktopHost(depsOf({
+    verifyCookie: async () => {
+      rejectedCalls++;
+      return "rejected";
+    },
+  }));
+  check("新版 401 只完成发现：验票拒绝两次才报 rejected", rejected.kind === "rejected" && rejectedCalls === 2);
   check(
     "验票时地址不可达 → not-running（不是「票被拒」）",
     (await attachDesktopHost(depsOf({ verifyCookie: async () => "unreachable" }))).kind === "not-running",

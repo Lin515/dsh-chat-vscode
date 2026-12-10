@@ -77,7 +77,7 @@
 
 1. **认人**：命令行含 `dsh-desktop-host` 的进程即 DSH 子进程（spawn 形态见 `host-process`）。Windows 复用扩展已有的命令行快照（`processTable.fetchCommandLines`，CIM 批量查询）；macOS / Linux 用 `ps -A -o pid=,args=`。
 2. **找口**：取该 pid 的 loopback LISTEN 端口（Windows `Get-NetTCPConnection`，macOS / Linux `lsof -F n`，Linux 无 lsof 时退到 `ss -ltnp` 并按 `pid=` 过滤）。同一个 pid 可能同时有别的端口，不能只取一个——候选按端口升序逐个确认。
-3. **确认**：对候选端口发 `GET /`，401 即认领成功（正文能读到时再核对一眼是否提到 dsh，读不到不强求）。这一步只证明"这是 DSH"，不代表鉴权可用。
+3. **确认**：仅向已识别宿主进程的回环监听端口发无票 `GET /`。要求返回 401；正文非空时，只认 Web Host 的 `unauthorized`（0.2.3-alpha.1 起）或旧版带 DSH 标记的认证提示。这一步只筛选候选，不能用来判定可连接。
 4. **鉴权**：按该端口算 authority 签票，打一次只读一元调用（`settings/describe`），成功才算可连接。**票的有效期走阶梯**：先按官方默认的 30 天签，被拒就重读密钥、改用 1 天（配置项 `cookieMaxAgeDays` 的下限就是 1 天）再签一次；两次都拒才算不可连接——那个配置值不在凭据文件里，扩展不猜它。
 
 `dshChat.desktopExecutable` 有三个用途：**收窄认人**（只认从该路径启动的进程，避免误认另一份安装；比较时路径分隔符归一、大小写不敏感）、**启动**（连接条上那两颗按钮）与**打开**（连上之后顶栏那颗「打开 DSH 桌面端」，见「浏览器访问」）。它为空时整条桌面端支路关闭（一次系统查询都不做）。
@@ -146,7 +146,7 @@
 ## 兼容与版本风险
 
 - 依赖的都不是公开契约：cookie 名字前缀、v1 载荷、HMAC 口径、凭据记录键属 `dsh-client-connection` 内部实现，不在 `CONTRACT_PACKAGES` 里；`dsh-desktop-host` 的入口路径与 spawn 形态属桌面端实现（`host-process`）。两者都要按仓库惯例在[版本兼容](<dsh-compat.md>)登记为兼容分支：起算日 + 两个月后的复核 / 移除期限，并随官方版本对拍。
-- 基准提升时，除契约快照外要额外核对本文点名的常量：cookie 前缀、`COOKIE_PAYLOAD_VERSION` / `STORED_SECRET_VERSION`、凭据记录键、`dsh-desktop-host` 入口。
+- 基准提升时，除契约快照外要额外核对本文点名的常量：cookie 前缀、`COOKIE_PAYLOAD_VERSION` / `STORED_SECRET_VERSION`、凭据记录键、`dsh-desktop-host` 入口、候选端口的无票响应与验票端点。
 
 ## 验证方式
 

@@ -4,7 +4,7 @@
  * 与 `docs/design-desktop.md`「端点发现」的四步一一对应：
  * 1. **认人**：命令行带 `dsh-desktop-host` 的进程（可再按 `dshChat.desktopExecutable` 收窄）；
  * 2. **找口**：该 pid 的 loopback LISTEN 端口（可能不止一个，逐个试）；
- * 3. **确认**：`GET /` 回 401 + DSH 的认证提示 —— 只证明"这是 DSH"，**不代表鉴权可用**；
+ * 3. **确认**：检查候选端口的 `GET /` 401 响应（新版正文为 `unauthorized`），**不代表鉴权可用**；
  * 4. **鉴权**：按该端口算 authority、用本机签名密钥签一张 v1 浏览器会话票，打一次只读
  *    一元调用（`settings/describe`）——成功才算可连接。
  *
@@ -153,8 +153,9 @@ export async function discoverDesktopEndpoint(
       const probe = await deps.confirmDsh(baseUrl);
       if (!probe) continue;
       if (probe.status !== 401) continue;
-      // 401 是主判据（loopback + 认人已经收窄过一轮）；正文能读到时再核对一眼认证提示
-      if (probe.body.trim() && !/dsh/iu.test(probe.body)) continue;
+      // 仅在已识别宿主的回环端口上接受新版 Web Host 的固定正文或旧版 DSH 提示；连通仍须验票。
+      const body = probe.body.trim();
+      if (body && body !== "unauthorized" && !/dsh/iu.test(body)) continue;
       deps.log(`[desktop] 认领端点 ${baseUrl}`);
       return { baseUrl, authority, port: row.port };
     }
