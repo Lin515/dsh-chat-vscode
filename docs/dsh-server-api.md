@@ -145,6 +145,10 @@
 - **模型选择投影的类型搬家**（0.2.2-alpha.2）：`modelSelection` 投影键与值形状
   `{lastUsed, next}` 未变，声明从 `dsh-api-session-controller` 移到 `@deepseek-ai/dsh-agent`
   （`CONTRACT_PACKAGES` 已补该包）。
+- **工作区有效根与桌面探测**（0.2.3-alpha.1）：会话 header 的创建目录不变；`workingDirectory`
+  改由 `workspace-root/change` 折叠，旧 `working-directory/change` 不再改变有效根。
+  `workspaceFiles` 按有效根解析相对路径，改动清单另带固定的轮次 `cwd`，见「改动清单路由」。
+  Web Host 的无票 `GET /` 返回 `401 unauthorized`；扩展仍须按[桌面端接入](<design-desktop.md>)的流程验票。
 - **模型目录与桌面打开搬到独立命名空间**（0.2.3-alpha.4）：`session/modelCatalog` 改为
   `models/catalog`，`session/initializeDefaultModel` 改为 `models/initializeDefaultModel`，
   两者由设置控制器的 `models` Remote 提供（目录与部署默认模型属于部署级、不依赖会话）；
@@ -154,8 +158,8 @@
   `fileReferences/list` 仍在、参数未变，只是从会话控制器的包搬到
   `@deepseek-ai/dsh-file-reference`。`initializeDefaultModel` 与 `applications` 本扩展不消费，
   另外两个走「新名优先 + 记住可用名」的双读（见[兼容](<dsh-compat.md>)）。
-- **会话来源多了侧栏会话**（0.2.3-alpha.4）：`SessionSummary` / `SessionHeader` /
-  `SessionListEntry` 的 `origin` 由 `'subagent'` 放宽为 `'subagent' | 'side'`。
+- **会话来源多了侧栏会话**（0.2.3-alpha.3）：`SessionSummary` 与 `SessionWireHeader` 的
+  `origin` 随 `SessionOrigin` 由 `'subagent'` 放宽为 `'subagent' | 'side'`。
   官方 Web 侧栏把两种取值**都隐藏**；本扩展同判据（`visibleSessionRows`）。
   `session/fork` 新增可选 `origin: 'side'`，本扩展不创建侧栏会话，不传该字段。
 
@@ -762,21 +766,18 @@ export interface SessionPage { readonly records: readonly SessionHistoryRecord[]
 
 分页按**消息对齐**：默认 50 条消息（`DEFAULT_MAX_MESSAGES = 50`），只保留 `user/message` / `assistant/message` 中 `surfaceOp === 'append'` 的（`⟨P⟩\dsh-api-session-controller\lib\index.js:1329, 1602-1623`），并按 `sourceEventSeqs` 分组——所以一页返回的 `records` 条数 ≠ 消息条数。
 
-### 3.8 `session/control` —— 全局控制流（后台任务 / 投影；队列经 `inbox` 投影）
+### 3.8 `session/control` —— 全局投影流（包括 `inbox`）
 
 WS 逻辑流，`endpoint: "session/control"`，`payload: {"args":{}}`（无参数）。
 
-**当前版本**（逐字，`packages/api/session-controller/src/types.ts`——即本地构建 `dsh.bat`
-所跑的那份）：
+**当前对齐版本**（`packages/api/session-controller/src/types.ts`）：
 
 ```ts
 export interface SessionControlBaseline {
-    readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>;
     readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>;
 }
 export type SessionControlFrame =
   | { readonly type: 'baseline'; readonly value: SessionControlBaseline }
-  | { readonly type: 'jobs'; readonly sessionId: SessionId; readonly jobs: readonly SessionJob[] }
   | ({ readonly type: 'projection' } & SessionProjectionUpdate);
 ```
 
@@ -788,15 +789,11 @@ export type SessionControlFrame =
 `id` / `content` / `source:{kind,rpcId?}`——其中 `next-step` 里 `source.kind !== 'user'`
 的是插件注入的环境上下文，不是用户消息。
 
-> **2026-09-09 之前**（提交 `72f2e71070` 删除）的版本另有一条队列通道，扩展**同时兼容**：
-> baseline 里多一个 `queues: Readonly<Record<SessionId, readonly SessionQueuedItem[]>>`，
-> 增量是 `{readonly type:'queue'; sessionId; items}`；`SessionQueuedItem` =
-> `{id, placement:'queued'|'steering'|'context', rpcId?, message:{id, content}}`。
-> 两者**同源同值**（旧帧当年就是由 `inbox` 投影派生的，见 `8b0ea3e461` 的
-> `queueItemsFromInbox()`），只是形状不同。扩展双读的实现在 `src/dsh/queueView.ts` 与
-> `src/dsh/controller.ts` 的 `onControlFrame`。
+**每一代（每次重连）以恰好一个 `baseline` 开始**，其后是投影增量。旧队列帧和旧任务帧不再消费。
 
-**每一代（每次重连）必定以恰好一个 `baseline` 开始**，其后是增量帧。进程本地的队列/任务状态因此可安全重建。
+**后台任务另走 `job/list`**：`payload.args` 为 `{request:{sessionId}}`，开流及生命周期变化时
+发送整份 `{type:'rows', jobs: JobView[]}`。名册包括该会话的任务和无归属任务；只有明确收到
+`rows` 帧及其空数组才意味着名册为空。单任务输出走 `job/follow`。
 
 ### 3.9 `session/rename` / `session/fork` / `workspace/archiveSession`
 
@@ -859,8 +856,8 @@ export type SessionControlFrame =
 ```ts
 export interface ModelReasoningEffort { readonly id: string; readonly name: string; readonly description?: string; }
 export interface ModelReasoning { readonly efforts: readonly ModelReasoningEffort[]; readonly defaultEffort?: string; }
-export interface ModelCatalogModel { readonly id: string; readonly name: string; readonly description?: string; readonly reasoning?: ModelReasoning; 
-    readonly badge?: LlmModelBadge; }   // 0.2.3-alpha.4 新增：提供方标签（LocalizedText + tone），仅展示
+export interface ModelCatalogModel { readonly id: string; readonly name: string; readonly description?: string; readonly reasoning?: ModelReasoning;
+    readonly badge?: LlmModelBadge; }   // 提供方标签（LocalizedText + tone），仅展示
 export interface ModelProviderGroup { readonly id: string; readonly name: string; readonly models: readonly ModelCatalogModel[]; }
 export interface ModelCatalogFailure { readonly id: string; readonly name: string; readonly message: string; }
 export interface ModelCatalog {
@@ -1203,7 +1200,7 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `directoryPicker/list`/`pick`/`createDirectory` | 位置参数 | 目录选择器 |
 | `dynamicCordisRunner/*` | 见 §9.2 | 动态 Cordis 插件（一般客户端不需要） |
 
-> `subagents/list` 已在 0.1.7-alpha.1 删除：子代理目录改由 `subagentCatalog` 投影（`session/projections` 快照）与 `subagent/catalog` 事件提供，驻留状态由 `api-session/status` 中继补齐。
+> `subagents/list` 已在 0.1.7-alpha.1 删除：子代理目录由 `subagentCatalog` 投影（`session/follow` 开帧、`session/control` 基线及增量，或 `session/projections` 快照）与 `subagent/catalog` 事件提供，驻留状态由 `api-session/status` 中继补齐。
 
 ### 4.11 原生 GET 路由（不经 RPC 信封）
 
@@ -1701,13 +1698,17 @@ export type TurnEndReason =
 
 | 路由 | 方法 | 参数 | 返回 |
 |---|---|---|---|
-| `/api/changes.summary` | GET | `sessionId`, `seq` | `{turn, files[], total, added, deleted}`；Host 不再持有该清单时 **404** |
+| `/api/changes.summary` | GET | `sessionId`, `seq` | `{turn, cwd, files[], total, added, deleted}`；Host 不再持有该清单时 **404** |
 | `/api/changes.diff` | GET | `sessionId`, `seq`, `index` | `WorkspaceFileDiff`（`text` / `binary` / `oversized`）；清单或下标不在时 404 |
 | `/api/changes.open` | POST | `sessionId`, `seq`, `index`, 可选 `action=open\|reveal`（默认 `open`） | 在 Host 桌面上打开该文件；204 |
 
 `files[]` 每一项是 `{path, display, added, deleted, binary?, oversized?}`，Host 已按
 `display` 排好序；`total` / `added` / `deleted` 是**含被 Host 上限截掉的文件**在内的
 完整合计。认证与其它 `/api/*` 相同（cookie，由 `GET /?token=` 换取）。
+
+`cwd` 是 Host 在轮次开始时记录的绝对根（0.2.3-alpha.1 起）。清单的相对 `path` 与对比响应的
+相对 `path` 均以该根解释；根外路径是绝对值。旧响应没有 `cwd` 时才回退会话创建目录，不以
+当前执行目录猜测历史文件。轮次坐标始终使用原会话、事件 `seq` 与清单下标。
 
 `/api/changes.diff` 返回的对比形状如下，字段与类型对齐 `@deepseek-ai/dsh-workspace-changes`
 的 `types.ts`，说明为中文：
@@ -2200,6 +2201,8 @@ export interface TokenUsageProjection {
 |---|---|---|
 | `session/follow` | `{request: SessionFollowRequest}` | `SessionFollowFrame` |
 | `session/control` | `{}` | `SessionControlFrame` |
+| `job/list` | `{request: {sessionId}}` | `JobListFrame` |
+| `job/follow` | `{request: {sessionId?, jobId, from?}}`；扩展传入会话 id | `JobFollowFrame` |
 | `workspace/follow` | `{}` | `WorkspaceFollowFrame` |
 | `workspaceFiles/changes` | `{workspaceFileScopeId, path}` | `WorkspaceFileWatchFrame` |
 | `$events` | `{}`（**必须空对象**） | `ready` / `emit` / `waterfall` / `cancel` |

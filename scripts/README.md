@@ -280,7 +280,7 @@
 - [trajectoryGapProbe.ts](<trajectoryGapProbe.ts>) — 观察工具参数与结果的 JSON 嵌套、载荷长度及结果块分布；统计结论须明确抽取口径与分母。
 - [trajectoryShapeProbe.ts](<trajectoryShapeProbe.ts>) — 观察轨迹所需 durable 字段形态与 inbox 分类输入；输出观察而非正确性断言。
 - [pageLoopProbe.ts](<pageLoopProbe.ts>) — 「加载更早的历史」分页循环真实推演（只读不开写路径）。
-- [panelsProbe.ts](<panelsProbe.ts>) — 只读拉取各面板依赖的接口形状（**需要一个既有会话当样本**：隔离 home 里没有会话，会以「样本不存在」失败）。
+- [panelsProbe.ts](<panelsProbe.ts>) — 在隔离 home 新建空会话，不发消息；核对面板数据源，后台任务须收到 `job/list` 的 `rows` 首帧才算通过。
 - [dumpSettings.ts](<dumpSettings.ts>) — 只读转储设置 schema JSON（设置面板设计依据）。
 - [effortProbe.ts](<effortProbe.ts>) — 打印模型目录思考档位清单（排版依据）。
 - [authChainProbe.ts](<authChainProbe.ts>) — 起本地 dsh 验认证链（换 cookie、列会话）。

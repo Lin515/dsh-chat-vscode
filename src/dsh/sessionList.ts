@@ -5,7 +5,7 @@
  *
  * ```
  * parentSessionId?: SessionId;   // 分支（fork）、子代理与侧栏会话**都会有**
- * origin?: 'subagent' | 'side';  // 非普通顶层会话才有（0.2.3-alpha.4 起多了 'side'）
+ * origin?: 'subagent' | 'side';  // 非普通顶层会话才有（0.2.3-alpha.3 起多了 'side'）
  * ```
  *
  * 扩展曾经把过滤写成「有 `parentSessionId` 或有 `origin` 就滤掉」，本意是藏起
@@ -14,7 +14,7 @@
  * 实测（`scripts/sessionListProbe.ts`）fork 出来的子会话是
  * `parentSessionId=<源会话>`、`origin=undefined`。
  *
- * 0.2.3-alpha.4 给 `origin` 加了第二个取值 `'side'`（官方侧栏会话：从一条消息
+ * 0.2.3-alpha.3 给 `origin` 加了第二个取值 `'side'`（官方侧栏会话：从一条消息
  * 另开的分支对话）。官方 Web 侧栏对 `'subagent'` 与 `'side'` **一样隐藏**，选中这类
  * 会话时把高亮落在真实谱系的最近祖先上；本扩展没有侧栏会话入口，但不能把别人在
  * 官方界面开出来的侧栏会话漏进历史列表，所以两代按同一判据隐藏。

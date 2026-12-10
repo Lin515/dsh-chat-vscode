@@ -91,7 +91,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 ## 三、兼容代码的规矩
 
 1. **能同时兼容新旧就兼容**，不要为了跟进新版而把还在用旧版的用户抛下。两个模式：
-   - **新名优先 + 记住可用名**（`runCommand` 的 `images` ↔ `submittedAttachments` 回退）；
+   - **新名优先 + 记住可用名**（`models/catalog` 与 `session/modelCatalog`）；
    - **双通道读、新通道权威**（`ingestProjectionFrame` 同时认 `changes` 批量与旧的单键帧）。
 2. **每条兼容代码都要登记到「兼容层登记」一节**：兼容哪个 DSH 区间、落在哪个文件/函数、起算日、
    移除期限。写清「为什么留着」与「什么时候能删」——否则到期后没人敢删。
@@ -112,20 +112,21 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - 基准**单调向前**：它之前的官方版本不需要核对（从最早的 tag 补起会把二十多个历史版本变成待办）。
   要看两个历史版本之间的差异，用 `npm run dsh:diff -- <旧版本> <新版本>`。
 
-本扩展当前对齐：DSH `0.2.3-alpha.4`（alpha 渠道；2026-12-07 自 `0.2.2-rc.5` 逐版核对到 alpha.4。**P0**：模型目录与原生桌面打开搬到新命名空间（`models/catalog`、`desktopFiles/*`），`origin` 放宽出 `'side'`（按官方侧栏同判据隐藏），`fileReferences/list` 与 `ModelCatalog*` 类型随包搬家；前两组走新名优先双读，后两组无需改代码。**词汇差**：`workspace-root/change` 与 `action-cards/decision`，已登记为知情静默。会话创建 / 提示 / 队列 / 投影契约、认证 cookie、desktop-host 连接、文件路径与媒体读取边界未变。）<!-- dsh-compat:baseline -->
+本扩展当前对齐：DSH `0.2.3-alpha.4`（alpha 渠道；2026-12-10 复核自 `0.2.2-rc.5` 起的四版差异。）<!-- dsh-compat:baseline -->
+
+扩展已接收 alpha.1 的桌面端 401 响应，并区分当前工作区根与历史轮次根；按 alpha.3 的会话 `origin` 隐藏侧栏会话；在 alpha.4 优先使用 `models/catalog` 和 `desktopFiles/*`。`fileReferences/list` 的线名不变，仅变更所属包。`workspace-root/change` 和 `action-cards/decision` 登记为知情静默，执行目录由投影读取。
 
 `0.2.2-rc.2` 新增的失败续跑入口、工作区搜索接口及子代理名称显示仍暂缓（P1）；现有非空发送、文件访问和按会话 id 管理子代理的链路不依赖这些能力。`conversationContinuation` 与 `kind:'retry'` 的含义见[服务端契约](<dsh-server-api.md>)「后续版本的契约变更」。
 
-### 暂缓待办：0.2.3-alpha.4 的新增能力（P1）
+### 暂缓待办：0.2.3 系列的新增能力（P1）
 
 以下都是官方新增、本扩展**当前不消费**的能力；不跟进不会破坏现有链路，是否接入由产品决定。
 
-- **模型标签 `ModelCatalogModel.badge`**：提供方自由文本（可带译文）加 tone，官方模型选择框把它显示在名字旁。属于展示数据，接入需要 webview 侧按当前语言取值。
-- **`permissionPresets/set`**：设置权限预设的新端点（本扩展仍走命令与 `permission` 设置命名空间）。
-- **`workspace/archiveAllSessions`**：一次归档整个工作区的会话；本扩展现有的按会话归档不受影响。
-- **`subagents/selectModelByUser`**：用户在子代理面板里改子代理模型。
-- **侧栏会话**：`session/fork` 的 `origin: 'side'` 允许创建侧栏对话；本扩展只隐藏别人创建的这种会话，不提供创建入口。
-- **`session/initializeDefaultModel` → `models/initializeDefaultModel`** 与 **`desktopFiles/applications`**：本扩展从未调用，前者只影响官方登录后的默认模型初始化。
+- **`permissionPresets/set`、动作卡**（alpha.1）：本扩展仍走命令与 `permission` 设置命名空间，不提供动作卡界面。
+- **`workspace/archiveAllSessions`**（alpha.4）：一次归档整个工作区的会话；本扩展现有的按会话归档不受影响。
+- **`subagents/selectModelByUser`**（alpha.3）：用户在子代理面板里改子代理模型。
+- **侧栏会话**（alpha.3）：`session/fork` 的 `origin: 'side'` 允许创建侧栏对话；本扩展只隐藏这种会话，不提供创建入口。
+- **`session/initializeDefaultModel` → `models/initializeDefaultModel`** 与 **`desktopFiles/applications`**（alpha.4）：本扩展从未调用，前者只影响官方登录后的默认模型初始化。
 
 ### 暂缓待办：DeepSeek 官网会话导入入口（P1）
 
@@ -151,12 +152,13 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | --- | --- | --- | --- | --- | --- |
 | `session/attachment` 的旧请求体（`{sessionId, attachmentId}`） | ≤ 0.2.1-rc.3 | `src/dsh/controller.ts` 的 `fetchAttachmentBytes`（`attachmentReferencePayload`） | 2026-10-28 | 2026-12-28 | 0.2.2-alpha.2 把请求体改成完整 `ImageAttachmentRef`：服务端按引用自带的 `mediaType/bytes/width/height` 校验存储对象，不再扫会话历史授权。旧服务端仍只认 id，且收到新字段会因缺 `attachmentId` 报 `gateway/input-invalid`；首次优先新代，后续优先成功过的格式；只在这个错误上尝试另一代并更新记忆，同一客户端重连后的升级与回滚均可重新协商 |
 | 浏览器会话 cookie 的内部形状（名字前缀 `dsh-auth-`、v1 载荷、HMAC 口径、凭据记录键 `client-connection/browser-session`） | 依赖内部实现，非公开契约（0.2.1-rc.2 起，含桌面端内置宿主） | `src/dsh/browserSession.ts`、`src/dsh/desktopAttach.ts` | 2026-10-18 | 2026-12-18 | 桌面端不从命令行启动、启动令牌拿不到，扩展只能自铸等价凭据（见[桌面端接入](<design-desktop.md>)）。它是 `dsh-client-connection` 的内部实现，不在 `CONTRACT_PACKAGES` 里，所以每次推进基准要人工对拍这四个常量 |
-| `dsh-desktop-host` 的入口与 spawn 形态（命令行含该签名、loopback 端口随机、无票 `GET /` 回 401） | 依赖桌面端实现，非公开契约（0.2.1-rc.2 起） | `src/dsh/desktopSession.ts`、`src/dsh/processTable.ts`、`src/dsh/desktopAttach.ts` | 2026-10-18 | 2026-12-18 | 认人只能按命令行签名匹配、认领只能按"无票 401"判断（见[桌面端接入](<design-desktop.md>)「端点发现」）。官方改了入口路径、spawn 形态或那道 401 握手时这条支路会静默失效（表现为"找不到桌面端服务"），所以每次推进基准要人工对拍 |
+| `dsh-desktop-host` 的入口与 spawn 形态（命令行含该签名、loopback 端口随机、无票 `GET /` 回 401） | 依赖桌面端实现，非公开契约（0.2.1-rc.2 起） | `src/dsh/desktopSession.ts`、`src/dsh/processTable.ts`、`src/dsh/desktopAttach.ts` | 2026-10-18 | 2026-12-18 | 按命令行与监听端口缩小候选范围；确认 401 正文（0.2.3-alpha.1 起为 `unauthorized`）后，再以认证后只读探测确认接入。升级时需人工核对这条链（见[桌面端接入](<design-desktop.md>)「端点发现」） |
 | 控制流投影的旧单键帧（`key` / `value`） | ≤ 0.2.2-alpha.2 | `src/dsh/projectionIngest.ts` 的 `ingestProjectionFrame` | 2026-11-05 | 2027-01-05 | 新代改为同水位 `changes` 批量；仅缺新字段时读取旧单键，防止空批被旧值覆盖 |
 | 自动化任务旧目录与管理端点（`sessionId`、`schedule/update` / `schedule/delete`） | ≤ 0.2.2-alpha.2 | `src/dsh/scheduleView.ts`、`src/dsh/client.ts`、`src/dsh/controller.ts` | 2026-11-05 | 2027-01-05 | 新目录以相关会话集合过滤，使用全局 history 与带时间戳比较基准的 edit；按目录形状选择代际，不对变更请求试错 |
 | 子代理续发旧请求与父地址停止端点 | ≤ 0.2.2-rc.1 | `src/dsh/client.ts` 的 `promptSubagent` / `interruptSubagent` | 2026-11-12 | 2027-01-12 | rc.2 的续发请求删除父地址与 mode，停止改为仅收目标 id 的用户端点。首次优先新代，仅执行前的 request 边界校验拒绝才切换续发载荷，仅明确缺路由才切换停止端点；成功后记住格式，同一客户端可适应升级与回滚，业务拒绝、认证与传输失败均不触发重发 |
 | 模型目录端点名（`session/modelCatalog` → `models/catalog`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `modelCatalog` | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起目录与部署默认模型由设置控制器的 `models` Remote 提供（部署级、不依赖会话）；参数为空对象、回包同形，只换端点名。首次优先新名，仅 `endpointRemoved` 的肯定证据才回退，成功后记住可用侧 |
 | 原生桌面打开端点名（`session/canOpenWorkspacePath` / `session/openWorkspacePath` → `desktopFiles/canOpen` / `desktopFiles/open`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `canOpenHostPath` / `openHostPath`（共用 `hostDesktop`） | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起原生文件操作归 `@deepseek-ai/dsh-api-workspace-files`，参数与结果不变。两个端点一起换代，共用一个代际记忆；回退判据同上（`endpointRemoved`） |
+| 改动摘要缺少轮次 `cwd` | ≤ 0.2.2-rc.5 | `src/dsh/changes.ts`、`src/shared/changesSummary.ts` | 2026-12-10 | 2027-02-10 | 0.2.3-alpha.1 开始提供轮次根；只有缺字段的旧摘要才回退到创建目录，不用当前执行目录。 |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：

@@ -20,7 +20,7 @@
 
 ## 执行目录
 
-`workingDirectory` 是 `string | null`，从 `header.cwd ?? null` 初始化，`working-directory/change` 更新它；执行侧还可使用部署默认目录或恢复失效目录，不保证总与 header 的原始拼写相同。通过同一投影登记表消费 follow 开帧、控制流 baseline 与增量；按水位拒绝旧值，baseline 缺键与 null 清空后退回创建目录，不自行从工具参数推断。
+`workingDirectory` 是 `string | null`，从 `header.cwd ?? null` 初始化。0.2.3-alpha.1 起 Host 折叠 `workspace-root/change`，不再由旧 `working-directory/change` 更新；本扩展不自行折叠这两种事件。通过同一投影登记表消费 follow 开帧、控制流 baseline 与增量；按水位拒绝旧值，baseline 缺键与 null 清空后退回创建目录，不自行从工具参数推断。
 
 扩展把执行目录用于当前 `@` 查询、标题显示、正文相对链接与图片以及实时变更的[消息通知](<design-notifications.md>)，不改创建 / 认领目录、工作区归属、空壳复用、历史过滤、权限或既有进程。会话片段包含该值，切会话、重连均沿用快照与投影机制。正文相对引用按动作发生时的最新执行目录解释，缺失时回退创建目录；**历史记录目标不重算**：工具文件与终端目录分别采信 `meta.path` / `meta.cwd`，清单按 Host 坐标及固定根定位；文件读取由执行世界提供。各消费者的回退口径见[文件路径](<design-paths.md>)。
 
@@ -30,7 +30,7 @@
 
 ## 模型、计划与目标
 
-- `modelSelection` 读取 `next ?? lastUsed`。模型目录默认值与 `catalog.default` 的关系、`routableProviders` / `failures` 的完整消费仍需核对，不能声称已阻断不可路由输入。
+- `modelSelection` 读取 `next ?? lastUsed`。模型目录默认值与 `catalog.default` 的关系、`routableProviders` / `failures` 的完整消费仍需核对，不能声称已阻断不可路由输入。模型的 `badge` 是可本地化的展示数据，本扩展未显示，不影响模型选择。
 - `plan` 有效目标态为 `pending ? !active : active`。进入与退出走命令通道，不靠发给模型的正文或本地乐观值；发送仲裁见[发送设计](<design-draft.md>)。
 - `goal` 是 `{goal: {...}, roundsStarted, createdAt, updatedAt}`：目标在内层，轮次在外层；`null` 清空。形状不对可能不报错而恒为空，解析必须由 `goalFromProjection` 处理。
 - goal 还有一位**进程内**的 `activation`（`armed` / `disarmed`），投影里**没有**它（durable 投影只记 phase）。来路只有 `goals/get` 的 `GoalView.activation` 与 `goal/activation-changed` 广播；恢复会话 / fork 会新建 agent，服务端在那时置 `disarmed`。采用判据与官方 `GoalDock` 一致（`id` 与 `revision` 都相等），合并、ref 与目标条动作判据分别是 `projections.mergeGoalActivation` / `activeGoalRef` 与 `shared/chat.goalBarActions`；active 且**读不到授权**时既不显示暂停也不显示恢复，不能猜 `armed`。旧服务端没有 `goals/get`（404，`endpointAbsent`）时同样保持未知。
@@ -59,9 +59,10 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 |---|---|
 | subagentCatalog 投影 | id / createdAt / mode / label；没有 kind、activity |
 | subagent/catalog durable 事件 | 已知 version=0/1/2/3 / childId / childCreatedAt / mode / label；新版可带 name，当前不作显示身份；没有 activity |
+
 目录按 id 只增并入，缺失 activity / unread 不覆盖已知值；不同来源不是完整超集。运行状态来自 `api-session/status` 中继，宿主账本处理晚登记回填；unread 是本地已读账本，不是目录字段。继承前缀按 `session/end-seed` 的 inherited 位排除。
 
-`subagents/list` 这个旧 RPC 已在 0.1.7-alpha.1 删除，读取端对它兼容的分支也已按期限移除（见[兼容](<dsh-compat.md>)）；目录只剩投影快照与 durable 事件两路。
+`subagents/list` 这个旧 RPC 已在 0.1.7-alpha.1 删除，读取端对它兼容的分支也已按期限移除（见[兼容](<dsh-compat.md>)）。`session/follow` 的完整投影开帧、`session/control` 的 baseline 和实时整值已足以使目录就绪；合法的空目录也算就绪，零星事件与无水位缓存则不算。打开会话或重连不逐域请求 `session/projections`。只有使用目录时仍无权威结果，或需要补齐未打开父域的兄弟目录，才取该域快照；有序值比较 `asOfSeq`，无序缓存只补已知目录中没有的行。同一客户端重连也重新确认就绪状态，旧代次请求不得回写。
 
 打开、follow、page、prompt 与 stop 均按真实地址路由：continuable 可继续，one-shot 只读，unknown 模式不得猜成 continuable。
 
@@ -75,7 +76,7 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 ### 父域回收与显示名
 
-离开父视图后父域可能已销毁。兄弟切换须同步携带父目录种子；异步恢复补齐后直接通知当前子会话窗口，不能误发给“看其子代理”的窗口。
+离开父视图后父域可能已销毁。兄弟切换须同步携带父目录种子；其它窗口仍打开子代理时，父域回收会把最新的完整目录交给它们，未收到完整目录才按需补读。异步补齐后直接通知当前子会话窗口，不能误发给“看其子代理”的窗口。
 
 无 label 时发帧现算显示名：真 label → 打开时描述符 / 会话标题 → 标题账本 → id。不写回目录，避免重放将本地标题覆回 uuid。标题账本来自 session/list 与已打开会话 title patch，由列表刷新、菜单打开与子代理收尾防抖维护时效。
 
