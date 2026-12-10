@@ -717,6 +717,7 @@ function makeCatalogDriver(options: {
       sessionId: string,
       subagent?: { parentSessionId: string; mode: "one-shot" | "continuable" },
     ) => controller.openSession(viewId, sessionId, subagent),
+    close: (viewId: string) => controller.unbindView(viewId),
     menu: (viewId: string) => internals.refreshSubagents(viewId),
     reconnect: () => internals.onConnected(),
     /** 一份 follow 开帧（`cursor` 是开窗截点，`asOfSeq` 默认与它相等）。 */
@@ -1005,6 +1006,49 @@ const catalogRow = (id: string, label: string, createdAt = 1): CatalogEntry => (
   console.log("  ⑬c 同 client 重连：单飞表清空，面板重开走当前请求 ✓");
 }
 
+// 父窗口关闭后，另一窗口的子代理页复用父域最后收到的目录，不回到打开时的旧种子。
+{
+  const d = makeCatalogDriver();
+  await d.reconnect();
+  await d.open("v14-parent", ID_M);
+  d.snapshot(ID_M, 5, { subagentCatalog: [catalogRow(ID_A, LABEL_A)] });
+  await d.open("v14-child", ID_A, { parentSessionId: ID_M, mode: "one-shot" });
+  assert.deepStrictEqual(idsOfCatalog(d.siblings(ID_A)), [ID_A]);
+  d.projection(ID_M, "subagentCatalog", [catalogRow(ID_A, LABEL_A), catalogRow(ID_B, LABEL_B)], 6);
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A, ID_B]);
+  d.close("v14-parent");
+  await d.menu("v14-child");
+  assert.deepStrictEqual(idsOfCatalog(d.siblings(ID_A)), [ID_A, ID_B]);
+  assert.strictEqual(d.siblingsReady(ID_A), true);
+  assert.deepStrictEqual(d.projectionCalls, [], "复用父域最后的完整目录，不补 HTTP");
+}
+
+// 同 id 重新打开必须用新域发请求；旧域结果不入库，也不删新请求的单飞登记。
+{
+  const gates: Gate<unknown>[] = [];
+  const d = makeCatalogDriver({
+    projections: () => {
+      const gate = gateOf<unknown>();
+      gates.push(gate);
+      return gate.promise;
+    },
+  });
+  await d.open("v15-old", ID_M);
+  const oldMenu = d.menu("v15-old");
+  d.close("v15-old");
+  await d.open("v15-new", ID_M);
+  const newMenu = d.menu("v15-new");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M, ID_M], "重新打开后发出新域请求");
+  gates[0].resolve({ kind: "sequenced", asOfSeq: 9, values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] } });
+  await oldMenu;
+  assert.deepStrictEqual(d.entries(ID_M), []);
+  const repeated = d.menu("v15-new");
+  assert.strictEqual(gates.length, 2, "旧请求结算后仍复用新域在飞请求");
+  gates[1].resolve({ kind: "sequenced", asOfSeq: 10, values: { subagentCatalog: [catalogRow(ID_B, LABEL_B)] } });
+  await Promise.all([newMenu, repeated]);
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_B]);
+}
+
 console.log(
-  "subagentSwitch: 目录复用（权威快照优先 / 空数组不拉 / 缺失单飞补 / 迟到水位拒收 / 同 client 重连作废旧代次）✓",
+  "subagentSwitch: 目录复用（权威快照 / 空目录 / 单飞补缺 / 水位 / 重连与域回收）✓",
 );

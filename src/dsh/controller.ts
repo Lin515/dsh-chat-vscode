@@ -3343,6 +3343,19 @@ export class ChatController implements vscode.Disposable {
     scope.adapter?.flushAdmittedSubmissions();
     this.saveSubmissionReceipts(scope);
     this.scopes.delete(scope.sessionId);
+    // 单飞请求只服务这一个域对象；同 id 重新打开时不能等一条注定被域身份检查拒绝的旧请求。
+    this.subagentRefreshes.delete(scope.sessionId);
+    this.parentCatalogFetches.delete(scope.sessionId);
+    // 其它窗口还在看子代理时，父域消失后会改读兄弟快照。接住父域送到的最新完整目录，
+    // 不能把子代理进入时的种子继续当成最新；父域无结论时保留行，按需再补。
+    for (const child of this.scopes.values()) {
+      if (child.subagentAddress?.parentSessionId !== scope.sessionId) continue;
+      child.subagentSiblingsReady = scope.subagentCatalogReady;
+      child.subagentSiblingsSeq = scope.subagentCatalogReady
+        ? scope.projections.seqOf("subagentCatalog")
+        : undefined;
+      if (scope.subagentCatalogReady) child.subagentSiblings = [...scope.subagentEntries];
+    }
     // 这张表按会话建：域没了就没有「这个域的跟随流连续失败几次」可言，待触发的那次
     // 重开也必须作废——留存只会得到一条永远不会被清除的条目，重开还会产生一条没有收件人的流
     this.closeFollowRetry(scope.sessionId);
