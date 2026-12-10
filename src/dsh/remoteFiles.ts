@@ -185,13 +185,13 @@ export function isExecutionWorldAbsolute(path: string): boolean {
 }
 
 /**
- * 把会话创建目录与相对拼写拼成一个**执行世界绝对路径**（官方
- * `resolveWorkspacePath` 的纯字符串口径）。
+ * 把**调用方选定的根**（会话创建目录、当前执行目录、该轮改动清单的 `cwd`）与
+ * 相对拼写拼成一个**执行世界绝对路径**（官方 `resolveWorkspacePath` 的纯字符串口径）。
  *
- * 只做拼接：绝对输入原样返回，相对输入沿用创建目录的分隔符风格，不消 `.` /
- * `..`、不做本机 realpath、不按扩展宿主平台改写。缺创建目录时相对输入返回
- * `undefined`——调用方不能声称知道它的绝对位置。这个结果还要交 Host 复核映射，
- * 客户端不拿它当读取坐标。
+ * 只做拼接：绝对输入原样返回（根缺失也不影响），相对输入沿用根的分隔符风格，不消
+ * `.` / `..`、不做本机 realpath、不按扩展宿主平台改写。根缺失时相对输入返回
+ * `undefined`——调用方不能声称知道它的绝对位置（于是也不能拿它去 stat / 读文本）。
+ * 这个结果还要交 Host 复核映射，客户端不拿它当读取坐标。
  */
 export function resolveExecutionWorldPath(
   cwd: string | undefined,

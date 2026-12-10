@@ -15,6 +15,7 @@ import {
   sessionCreationCwd,
   splitPathLineSuffix,
 } from "../src/dsh/fileChange";
+import { sameExecutionPath } from "../src/dsh/remoteFiles";
 
 // ---------- 1. 只有明确 absent 才画删除线 ----------
 {
@@ -121,5 +122,146 @@ console.log("fileChange: 本机附件 stat 的 not-found 判据 ✓");
   assert.ok(/workspaceFiles\/changes/u.test(readFileSync(join(process.cwd(), "src", "dsh", "client.ts"), "utf8")), "打开中的资源订阅 change feed");
 }
 console.log("fileChange: controller / provider 接线（无本机 stat / git 回退）✓");
+
+// ---------- 6. `@目录` 展开：按**当前有效工作区根**解析（真控制器） ----------
+//
+// 相对 `@目录/` 是用户**此刻**点开的动作，不是历史轮次的记录目标：基准取
+// `scope.workingDirectory` 投影（`executionCwdOf`），缺投影时按原规则回退会话创建
+// 目录。不用扩展进程 cwd 或本机 stat——目录与普通文件的打开是两条动作，宿主进程
+// 能复核的映射由 `openHostPath` 自己裁决。
+
+// 动态 import：让 alias（esbuild 打包期）把 controller 依赖的 vscode 换成 stub。
+const { ChatController } = await import("../src/dsh/controller");
+const { mkdtempSync } = await import("node:fs");
+const { tmpdir } = await import("node:os");
+
+const REVEAL_SESSION = "session-reveal-root";
+/** A = 会话创建目录；B = 当前执行目录（投影）。 */
+const REVEAL_CREATION = mkdtempSync(join(tmpdir(), "reveal-creation-"));
+const REVEAL_EXECUTION = mkdtempSync(join(tmpdir(), "reveal-execution-"));
+
+const emptyMemento = () => {
+  const map = new Map<string, unknown>();
+  return {
+    get: (key: string, fallback?: unknown) => (map.has(key) ? map.get(key) : fallback),
+    update: async (key: string, value: unknown) => {
+      if (value === undefined) map.delete(key);
+      else map.set(key, value);
+    },
+    keys: () => [...map.keys()],
+  };
+};
+
+/** 真控制器 + 假客户端：只记 `openHostPath` 与 RPC，用来证明解析基准。 */
+function revealHarness(options: { workingDirectory?: string; creationCwd?: string | null }) {
+  const opened: { path: string; action?: string }[] = [];
+  const requests: string[] = [];
+  const server = {
+    externalUrl: undefined,
+    commandConfigured: true,
+    desktopConfigured: false,
+    activeBaseUrl: undefined,
+    onHeartbeat() {},
+    freshToken: () => undefined,
+    dispose() {},
+    snapshot: () => ({ status: { state: "stopped" } }),
+  };
+  const controller = new ChatController(
+    server as never,
+    () => undefined,
+    emptyMemento() as never,
+    emptyMemento() as never,
+    { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
+  );
+  const client = {
+    async canOpenHostPath() {
+      return true;
+    },
+    async openHostPath(path: string, action?: "open" | "reveal") {
+      opened.push({ path, ...(action === undefined ? {} : { action }) });
+      return undefined;
+    },
+    async request(method: string) {
+      requests.push(method);
+      return undefined;
+    },
+    async getJson() {
+      return undefined;
+    },
+  };
+  const internals = controller as unknown as {
+    connection: string;
+    client: unknown;
+    viewSessions: Map<string, string>;
+    scopes: Map<string, unknown>;
+    sessionCwds: Map<string, string>;
+  };
+  internals.connection = "connected";
+  internals.client = client;
+  internals.viewSessions.set("v1", REVEAL_SESSION);
+  internals.scopes.set(REVEAL_SESSION, {
+    sessionId: REVEAL_SESSION,
+    workingDirectory: options.workingDirectory,
+  });
+  if (options.creationCwd !== null) {
+    internals.sessionCwds.set(REVEAL_SESSION, options.creationCwd ?? REVEAL_CREATION);
+  }
+  const notifications = (
+    controller as unknown as {
+      notifications: {
+        pendingCount(): number;
+        visible(sessionId?: string): { text: string; level: string }[];
+      };
+    }
+  ).notifications;
+  return { controller, opened, requests, notifications };
+}
+
+{
+  // 已切到 B：相对目录按当前执行目录拼，不是创建目录
+  const h = revealHarness({ workingDirectory: REVEAL_EXECUTION });
+  await h.controller.handle({ type: "revealPath", path: "sub/dir" } as never, "v1");
+  assert.strictEqual(h.opened.length, 1, "要请求一次 Host 原生展开");
+  assert.strictEqual(h.opened[0]!.action, "reveal");
+  assert.ok(
+    sameExecutionPath(h.opened[0]!.path, join(REVEAL_EXECUTION, "sub", "dir")),
+    `相对目录按当前执行目录解析，实际 ${h.opened[0]!.path}`,
+  );
+  assert.deepStrictEqual(h.requests, [], "不拿 stat 文件接口去查目录");
+  assert.strictEqual(h.notifications.pendingCount(), 0, "成功不出提示");
+
+  // 开头的 `./` 是可丢的语法前缀（与官方 resolveWorkspacePath 同口径）
+  await h.controller.handle({ type: "revealPath", path: "./sub/dir" } as never, "v1");
+  assert.ok(sameExecutionPath(h.opened[1]!.path, join(REVEAL_EXECUTION, "sub", "dir")));
+}
+
+{
+  // 还没有执行目录投影：按原规则回退会话创建目录
+  const h = revealHarness({ workingDirectory: undefined });
+  await h.controller.handle({ type: "revealPath", path: "sub/dir" } as never, "v1");
+  assert.ok(
+    sameExecutionPath(h.opened[0]!.path, join(REVEAL_CREATION, "sub", "dir")),
+    `缺投影时回退创建目录，实际 ${h.opened[0]!.path}`,
+  );
+}
+
+{
+  // 绝对目录不受根影响（原样交给 Host 复核）
+  const absolute = join(tmpdir(), "reveal-absolute");
+  const h = revealHarness({ workingDirectory: REVEAL_EXECUTION });
+  await h.controller.handle({ type: "revealPath", path: absolute } as never, "v1");
+  assert.strictEqual(h.opened[0]!.path, absolute, "绝对路径原样交给 Host");
+}
+
+{
+  // 两个根都没有：明确报不可定位，不猜本机路径
+  const h = revealHarness({ workingDirectory: undefined, creationCwd: null });
+  await h.controller.handle({ type: "revealPath", path: "sub/dir" } as never, "v1");
+  assert.deepStrictEqual(h.opened, [], "没有可信根时不调用原生打开");
+  assert.strictEqual(h.requests.length, 0);
+  assert.strictEqual(h.notifications.pendingCount(), 1);
+  assert.strictEqual(h.notifications.visible(REVEAL_SESSION)[0]?.text, "@chipPathUnresolved");
+}
+console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退创建目录），不 stat 目录 ✓");
 
 console.log("\nfileChange: all assertions passed");

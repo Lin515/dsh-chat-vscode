@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { ChangesSummaryView, DiffLayout, FileChangeKind, MessageSessionRef, MessageView, Segment } from "../../shared/chat";
+import { changesTurnRoot } from "../../shared/changesSummary";
 import { localImageMediaType } from "../../shared/imageRef";
 import { post } from "../bridge";
 import { fileLinkPort, fileOpenIntent, type FileLinkPort, type FileOpenPolicy } from "../fileLinks";
@@ -393,6 +394,16 @@ export const Message = memo(function Message({
     [message.produced, message.deliverables],
   );
 
+  /**
+   * 本轮产物 / 改动卡片的解析根：Host 清单记录的**该轮开始目录**优先
+   * （0.2.3-alpha.1 起随 `changes.summary` 下发），旧 Host 缺 `cwd` 时回退会话
+   * 创建目录（见 `shared/changesSummary.ts` 的 `changesTurnRoot`）。
+   *
+   * 不能用当前执行目录：会话在那一轮之后可能已经切走，历史轮次的相对 `path`
+   * 仍相对它自己的记录根。没有清单的轮次（没改动 / 清单还没到）就是原口径。
+   */
+  const changesRoot = changesTurnRoot(changesSummary, cwd);
+
   useLayoutEffect(() => {
     if (message.role !== "user") return;
     const el = bubbleTextRef.current;
@@ -677,14 +688,14 @@ export const Message = memo(function Message({
             **它显示出来了才让下面那行让位**——清单拿不到（Host 重启过 / 还没读到）
             时，「本轮改动」行照旧，信息不会两头都丢。 */}
         {!message.streaming && message.changes && sessionId ? (
-          <ChangesCard sessionId={sessionId} coordinates={message.changes} summary={changesSummary} cwd={cwd} />
+          <ChangesCard sessionId={sessionId} coordinates={message.changes} summary={changesSummary} root={changesRoot} />
         ) : null}
         {!message.streaming && !changesCardShown && producedFiles.length ? (
           <FileChips
             label={texts.producedLabel}
             paths={producedFiles.map((path) => ({ path }))}
             kinds={fileKinds}
-            cwd={cwd}
+            root={changesRoot}
             changes={
               message.changes && changesSummary
                 ? {
@@ -701,7 +712,7 @@ export const Message = memo(function Message({
             label={texts.presentedLabel}
             paths={deliverables}
             kinds={fileKinds}
-            cwd={cwd}
+            root={changesRoot}
             changes={
               message.changes && changesSummary
                 ? {

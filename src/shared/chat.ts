@@ -616,6 +616,14 @@ export interface ChangedFileView {
  */
 export interface ChangesSummaryView {
   turn: number;
+  /**
+   * 该轮**开始时的目录**（Host 的规范化记录根），`files[].path` 相对它解析。
+   *
+   * 0.2.3-alpha.1 起 Host 随清单一起下发；旧 Host 没有这个字段（`undefined`），
+   * 消费方按原规则回退会话创建目录。**根不是当前执行目录**：会话可以在这一轮之后
+   * 切到别处，历史轮次的清单必须按它自己的记录根解析。
+   */
+  cwd?: string;
   /** Host 上限内的改动文件，已按 `display` 排好序。 */
   files: ChangedFileView[];
   /** 完整改动文件数，含被上限截掉、没进 `files` 的那些。 */

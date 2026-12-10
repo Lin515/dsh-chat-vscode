@@ -42,7 +42,7 @@ import type { SubmissionReceipt } from "./submissionReceipts";
 import { decodeChangesSummary } from "./changes";
 import { buildAgentDiffTexts, decodeChangesDiff, type AgentDiff } from "./changesDiff";
 import type { AgentDiffDocuments } from "./agentDiffDocuments";
-import { changesSummaryKey } from "../shared/changesSummary";
+import { changesSummaryKey, changesTurnRoot } from "../shared/changesSummary";
 import { localizedTextFrom } from "../shared/localizedText";
 import {
   ATTACH_BYTES_LIMIT,
@@ -2226,36 +2226,56 @@ export class ChatController implements vscode.Disposable {
   private async loadChangesSummary(sessionId: string, seq: number): Promise<void> {
     const client = this.client;
     if (!client) return;
+    const summary = await this.changesSummaryFor(sessionId, seq);
+    if (summary === undefined) return;
+    // 期间换了连接：这份结果属于上一个 Host，丢掉。两样都要查——`owner` 只在下一份
+    // 清单开始取时才改写，只看它会漏掉「换线后还没触发新缓存」的那一刻，于是旧 Host
+    // 的清单被当成新连接的卡片发给界面。
+    if (this.client !== client || this.changesSummaryOwner !== client) return;
+    this.deliver(sessionId, { type: "changes/summary", sessionId, seq, summary });
+  }
+
+  /**
+   * 取一份改动清单：**fetch-once** 缓存优先，命不中才问 Host。
+   *
+   * 三种返回值各有语义，调用方不能压成一档：
+   * - `ChangesSummaryView`：Host 给了合规清单（`cwd` 缺省 = 旧 Host，按创建目录回退）；
+   * - `null`：Host 明确没有（404，Session 已释放 / Host 重启 / 形状不合规）——**进缓存**，
+   *   同一份数据再问也不会有；
+   * - `undefined`：这一次没问到（网络 / 认证失败），**不缓存**，下次重放值得再试。
+   *
+   * 带坐标的打开也要用它取该轮的记录根：清单的 `cwd` 是 Host 记录的权威根，客户端
+   * 不拿 webview 传来的路径或当前执行目录回填历史。
+   */
+  private async changesSummaryFor(
+    sessionId: string,
+    seq: number,
+  ): Promise<ChangesSummaryView | null | undefined> {
+    const client = this.client;
+    if (!client) return undefined;
     // 换了连接（换目标 / Host）：seq 的含义变了，旧缓存整体作废（见字段注释）
     if (this.changesSummaryOwner !== client) {
       this.changesSummaryOwner = client;
       this.changesSummaries.clear();
     }
     const key = changesSummaryKey(sessionId, seq);
-    if (this.changesSummaries.has(key)) {
-      this.deliver(sessionId, {
-        type: "changes/summary",
-        sessionId,
-        seq,
-        summary: this.changesSummaries.get(key) ?? null,
-      });
-      return;
-    }
+    if (this.changesSummaries.has(key)) return this.changesSummaries.get(key) ?? null;
     let summary: ChangesSummaryView | null;
     try {
       const raw = await client.getJson(
         `/api/changes.summary?${new URLSearchParams({ sessionId, seq: String(seq) })}`,
       );
+      // 期间换了连接：这份结果属于上一个 Host，不能写进新连接的表。`this.client` 与
+      // `owner` 都要查（见 `loadChangesSummary`：只比 owner 发现不了换线）。
+      if (this.client !== client || this.changesSummaryOwner !== client) return undefined;
       summary = raw === undefined ? null : decodeChangesSummary(raw);
     } catch (error) {
-      // 网络 / 认证类失败：**不缓存**，下次重放（切回会话、加载更早）会再试一次
       this.log(`[changes] 改动清单读取失败 seq=${seq}：${this.describeError(error)}`);
-      return;
+      return undefined;
     }
-    // 期间换了连接：这份结果属于上一个 Host，丢掉
-    if (this.changesSummaryOwner !== client) return;
+    if (this.client !== client || this.changesSummaryOwner !== client) return undefined;
     this.changesSummaries.set(key, summary);
-    this.deliver(sessionId, { type: "changes/summary", sessionId, seq, summary });
+    return summary;
   }
 
   /**
@@ -13161,6 +13181,11 @@ export class ChatController implements vscode.Disposable {
    * 快照不可用或新文件仍在时才回落普通打开。没有坐标时不再查本机 git。
    * `real` 与 `diff` 同时出现时以 `real` 为准：显式要编辑，不再转成对比。
    *
+   * **带坐标时 Host 清单是权威**：路径取清单里那一行的原始拼写（不信 webview 传来的
+   * 拼写），根取该轮记录的目录（`changesTurnRoot`：清单 `cwd`，旧 Host 缺字段时回退
+   * 创建目录）。历史轮次绝不能按当前执行目录或扩展宿主的 cwd 解析——会话可以在那一轮
+   * 之后切到别处，`files[].path` 与 `changes.diff` 的 `path` 都相对当时的根。
+   *
    * 当前目标的三态保留到提示处：只有 Host 明确 `workspace-file/not-found` 才能
    * 说「文件已删除」；权限、离线、连接关闭与形状错误一律是中性不可用。
    *
@@ -13191,16 +13216,57 @@ export class ChatController implements vscode.Disposable {
       }
       return;
     }
+    // 带清单坐标：**只有 Host 清单确认了该行**才有可信的目标与根。清单还没到 / 已
+    // 不可用 / 下标越界 / 摘要字段坏掉时一律不猜——既不拿创建目录当根，也不拿 webview
+    // 传来的拼写或扩展宿主的 cwd 顶替（见下面 `trusted` 那一段）。
+    let openPath = path;
+    let turnRoot: string | undefined;
+    let trusted = changes === undefined;
+    if (changes) {
+      const summary = await this.changesSummaryFor(sessionId, changes.seq);
+      if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
+      const listed = summary?.files[changes.index];
+      // 有效摘要缺 `cwd` = 旧 Host（清单由创建目录的快照产出）：按原规则回退创建目录；
+      // 有 `cwd` 就按 Host 记录的该轮根解析。路径取清单里的原始拼写，不信 webview。
+      // 拼不出绝对目标（相对拼写且没有任何可信根）时不算可信目标，不降级打开。
+      const root = summary
+        ? changesTurnRoot(summary, this.sessionCreationCwd(sessionId))
+        : undefined;
+      const target = listed ? resolveExecutionWorldPath(root, listed.path) : undefined;
+      if (summary && listed && target !== undefined) {
+        turnRoot = root;
+        openPath = target;
+        trusted = true;
+      }
+    }
     // 先试历史快照：坐标为 session + seq + index，是 Host 清单里的唯一身份。
     // 当前文件读不到只影响「补上下文」，不影响快照本身。显式真实文件优先。
     if (!real && diff === true && changes) {
-      if (await this.openAgentChanges(sessionId, path, changes)) return;
+      if (await this.openAgentChanges(sessionId, turnRoot, changes)) return;
       if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
     }
-    const target = await this.statOpenTarget(access, sessionId, path, line);
+    // 没有可信目标（清单不可用 / 下标越界 / 摘要坏掉 / 相对拼写且无任何可信根）：
+    // **不降级打开猜出来的文件**。相对拼写只能交给 Host 按创建根或 sandbox 根解释，
+    // 那正是「用错的根读另一个文件」；给中性不可用提示（复用既有文案），历史对比
+    // 已在上面按坐标单独试过。
+    if (!trusted) {
+      this.log(
+        `[open] 改动清单不可用且没有可信目标，不猜路径打开：seq=${changes?.seq} index=${changes?.index}`,
+      );
+      if (viewId) {
+        this.notify({
+          sessionId: notifySession,
+          level: "warn",
+          kind: "fileAccessUnavailable",
+          text: "@fileAccessUnavailable",
+        });
+      }
+      return;
+    }
+    const target = await this.statOpenTarget(access, sessionId, openPath, line);
     if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
     if (target.kind === "absent") {
-      this.log(`[open] 执行世界明确没有这个文件：${path}`);
+      this.log(`[open] 执行世界明确没有这个文件：${openPath}`);
       if (viewId) {
         this.notify({
           sessionId: notifySession,
@@ -13214,7 +13280,7 @@ export class ChatController implements vscode.Disposable {
     }
     if (target.kind === "unavailable") {
       // 读不出来 ≠ 已删除：权限 / 离线 / 未知错误给中性提示，不能宣称内容丢失。
-      this.log(`[open] 暂时读不到执行世界路径 ${path}：${describeHostFileError(target.error)}`);
+      this.log(`[open] 暂时读不到执行世界路径 ${openPath}：${describeHostFileError(target.error)}`);
       if (viewId) {
         this.notify({
           sessionId: notifySession,
@@ -13441,10 +13507,12 @@ export class ChatController implements vscode.Disposable {
   /**
    * 「在资源管理器中展开这个目录」（用户消息里的 `@目录` 引用点开时走这条）。
    *
-   * Host 的原生打开端点只接受 Host 进程能复核的绝对路径。相对目录按
-   * **会话创建目录**（header.cwd）做纯字符串拼接，得到候选绝对路径后原样交给
-   * Host 复核映射；不使用最新执行目录、扩展进程 cwd 或 VS Code 工作区。缺创建
-   * 目录时无法得到绝对路径，明确报不可定位，不猜本机路径。
+   * Host 的原生打开端点只接受 Host 进程能复核的绝对路径。相对目录按**当前有效
+   * 工作区根**做纯字符串拼接：`executionCwdOf` 读 `workingDirectory` 投影（会话在
+   * 这一轮里可能已经切过目录），缺投影时按原规则回退会话创建目录。目录引用是用户
+   * 此刻点开的动作，不是历史轮次的记录目标，所以不按历史清单根解析。拼接结果原样
+   * 交给 Host 复核映射；不用扩展进程 cwd 或 VS Code 工作区，也不拿 stat 文件接口
+   * 去查目录（目录与普通文件的打开是两条动作）。缺目录时明确报不可定位，不猜本机路径。
    */
   private async revealPath(viewId: string, path: string): Promise<void> {
     const scope = this.scopeOfView(viewId);
@@ -13456,11 +13524,11 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     const absolute = resolveExecutionWorldPath(
-      scope ? this.cwdOf(scope) : undefined,
+      scope ? this.executionCwdOf(scope) : undefined,
       path,
     );
     if (!absolute) {
-      this.log(`[reveal] 相对目录缺会话创建目录，无法得到绝对目标：${path}`);
+      this.log(`[reveal] 相对目录缺执行目录，无法得到绝对目标：${path}`);
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
       return;
     }
@@ -13836,6 +13904,14 @@ export class ChatController implements vscode.Disposable {
    * 直接拼整侧；两边都在时用**同一执行世界**里按 `diff.path` 读到的当前文本验证
    * hunk 后回填；对不上（文件在本轮之后又变过）就退化成带省略标记的片段。
    *
+   * `diff.path` 与该轮清单是同一份记录拼写（相对该轮开始的目录），所以 `root` 必须
+   * 是该轮的记录根（见 `changesTurnRoot`），**不是**当前执行目录：否则会话后来切到
+   * 别处时，回填会去读另一目录的同名文件，hunk 对不上就悄悄退化成片段（甚至读错文件）。
+   * 没有可信根（清单不可用 / 摘要坏掉）时，相对 `diff.path` **不读**当前文本、只铺
+   * hunk 片段：把相对拼写交给 Host 会让它按创建根或 sandbox 根解释，等于又猜一次。
+   * 绝对 `diff.path` 不依赖根，照旧可读——`resolveExecutionWorldPath` 正好是这个口径
+   * （根缺失时绝对原样返回、相对返回 undefined）。
+   *
    * **身份是坐标，不是当前 stat**：`sessionId + seq + index` 是 Host 清单里的唯一
    * 目标，快照的可用性不依赖当前文件还在不在。当前文件读不到（已删除、权限、
    * 离线）时仍用 hunk 片段展示历史；绝不从本机同名文件回填。
@@ -13846,7 +13922,7 @@ export class ChatController implements vscode.Disposable {
    */
   private async openAgentChanges(
     sessionId: string,
-    targetPath: string,
+    root: string | undefined,
     coordinates: ChangeCoordinates,
   ): Promise<boolean> {
     const client = this.client;
@@ -13859,22 +13935,31 @@ export class ChatController implements vscode.Disposable {
     // 期间换了连接：这份对比属于上一个 Host，丢掉（不能把 A 的改动画在 B 的会话上）
     if (!diff || this.client !== client || this.hostFiles !== access) {
       this.log(
-        `[open] 没有可用的本轮改动对比（旧会话 / 已重启 / 形状不合规 / 取数失败），打开文件本身：` +
-          `${targetPath} seq=${coordinates.seq} index=${coordinates.index}（取数 ${fetchedMs}ms）`,
+        `[open] 没有可用的本轮改动对比（旧会话 / 已重启 / 形状不合规 / 取数失败）：` +
+          `seq=${coordinates.seq} index=${coordinates.index}（取数 ${fetchedMs}ms）`,
       );
       return false;
     }
     if (diff.kind !== "text") {
-      this.log(`[open] 本轮改动对比不可铺成文本（${diff.kind}），打开文件本身：${targetPath}`);
+      this.log(`[open] 本轮改动对比不可铺成文本（${diff.kind}）：${diff.display}`);
       return false;
     }
     let current: string | undefined;
-    try {
-      const read = await access.readText(sessionId, diff.path, { maxBytes: AGENT_DIFF_READ_LIMIT });
-      current = read.text;
-    } catch (error) {
-      // 当前文件不在了 / 读不了：仍可用 hunk 片段，但不能从另一世界回填。
-      this.log(`[open] 本轮对比的当前文本不可用 ${diff.path}：${describeHostFileError(error)}`);
+    // 当前文本只在**可信根**下读取：`diff.path` 是相对拼写时必须先有该轮记录根
+    // （有效摘要的 `cwd`，或旧摘要缺字段时回退的创建目录）。没有根就不读——把相对
+    // 拼写交给 Host 会让它按创建根 / sandbox 根解释，等于用错的根读另一个文件；
+    // 这时只铺 hunk 片段（历史对比本身仍按坐标可用）。绝对 `diff.path` 不依赖根。
+    const currentTarget = resolveExecutionWorldPath(root, diff.path);
+    if (currentTarget !== undefined) {
+      try {
+        const read = await access.readText(sessionId, currentTarget, {
+          maxBytes: AGENT_DIFF_READ_LIMIT,
+        });
+        current = read.text;
+      } catch (error) {
+        // 当前文件不在了 / 读不了：仍可用 hunk 片段，但不能从另一世界回填。
+        this.log(`[open] 本轮对比的当前文本不可用 ${currentTarget}：${describeHostFileError(error)}`);
+      }
     }
     if (this.client !== client || this.hostFiles !== access) return false;
     // **新文件口径不跟着变**（用户 2026-09-14 拍板）：点开就是看文件，不是看

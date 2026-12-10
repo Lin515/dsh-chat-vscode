@@ -10,13 +10,17 @@
  *  3. 两边都在时，只有当前文件逐行对得上每个 hunk 的 new 侧才回填整份；
  *  4. 对不上就退化成片段（带省略标记），绝不把另一版内容冒充成本轮上下文；
  *  5. 改动卡片 / 交付行把清单下标带下来，宿主才会去走这条新路。
+ *  6. 回填读的是**该轮记录根**下的文件（工作树里跑的那一轮不是创建目录），且只有
+ *     有效摘要 + 有效下标才给出可信目标；拿不到时不猜路径打开。
  *
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
  */
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildAgentDiffTexts, decodeChangesDiff, type AgentDiff } from "../src/dsh/changesDiff";
+import { HostFileAccess, sameExecutionPath } from "../src/dsh/remoteFiles";
 
 const SRC = join(process.cwd(), "src");
 const omitted = (lines: number) => `GAP ${lines}`;
@@ -212,7 +216,7 @@ console.log("changesDiff: 无 hunk 时显示「没有行差异」，不假装有
   );
   assert.ok(/private async openAgentChanges\(/.test(controller), "要有打开本轮快照对比的入口");
   assert.ok(
-    /diff === true && changes[\s\S]{0,160}?openAgentChanges\(sessionId, path, changes\)/u.test(controller),
+    /diff === true && changes[\s\S]{0,160}?openAgentChanges\(sessionId, turnRoot, changes\)/u.test(controller),
     "「看改动」要先按坐标试本轮快照，不先 stat 当前文件；没有坐标时打开文件本身（不再回落本机 git）",
   );
   assert.ok(
@@ -228,10 +232,10 @@ console.log("changesDiff: 无 hunk 时显示「没有行差异」，不假装有
     "新文件仍遵旧口径：执行世界还在就打开文件，不显示「空 → 全文」的 diff",
   );
   assert.ok(
-    /private async openAgentChanges\(\s*sessionId: string,\s*targetPath: string,\s*coordinates: ChangeCoordinates,\s*\)/u.test(
+    /private async openAgentChanges\(\s*sessionId: string,\s*root: string \| undefined,\s*coordinates: ChangeCoordinates,\s*\)/u.test(
       controller,
     ),
-    "打开本轮快照只收坐标（sessionId + seq + index），不再附带点击目标的绝对路径",
+    "打开本轮快照收坐标与该轮记录根（sessionId + seq + index + root），不再附带点击目标的绝对路径",
   );
   assert.ok(
     !/targetAbsolute/u.test(controller) && !/currentAbsolute/u.test(controller),
@@ -310,5 +314,352 @@ console.log("changesDiff: 无 hunk 时显示「没有行差异」，不假装有
   assert.ok(/\.\.\.\(coordinates \? \{ changes: coordinates \} : \{\}\)/.test(rows), "对上时才带坐标");
 }
 console.log("changesDiff: 卡片坐标 → 宿主 /api/changes.diff → 原生对比窗口 接线完整 ✓");
+
+// ---------- 6. 真控制器：清单的 `cwd` 决定回填与打开读哪一个文件 ----------
+//
+// 这一节钉住两条已确认的回归口径（DSH 0.2.3-alpha.1 起 Host 的 `changes.summary`
+// 随清单下发 `cwd`：**该轮开始时的目录**；`files[].path` 与 `changes.diff` 的
+// `path` 都相对它）：
+//
+// 1. **工作树轮次的 hunk 补全**：同一会话第 2 轮切进工作树，清单根是工作树而不是
+//    创建目录；当前文本必须按该根读，hunk 的 new 侧才对得上、才回填整份。拿创建目录
+//    或当前执行目录去读另一目录的同名文件，hunk 对不上就静默退化成片段（甚至读错）。
+// 2. **可信目标**：只有「有效摘要 + 有效下标」才给出路径与根。清单不可用、下标越界、
+//    摘要 `cwd` 坏掉（decode 整份丢弃）时，不拿创建目录 / webview 拼写 / 本机 cwd 猜
+//    一个文件打开；历史对比仍按原坐标可用，但相对 `diff.path` 没有可信根时只铺片段、
+//    不读当前文本（绝对 `diff.path` 不依赖根，照旧可读）。
+//
+// 手法同 `desktopOpen.test.ts`：真 `ChatController` + offline stub（`vscode` 由
+// esbuild 的 alias 指到 `scripts/vscodeTestStub.ts`），wire 请求由假客户端记账。
+
+// 动态 import：让 alias（esbuild 打包期）把 controller 依赖的 vscode 换成 stub。
+const { ChatController } = await import("../src/dsh/controller");
+
+const SESSION = "session-changes-root";
+/** A = 创建目录；第 2 轮切进工作树 B；第 3 轮切回 A。 */
+const ROOT_A = mkdtempSync(join(tmpdir(), "changes-root-a-"));
+const ROOT_B = mkdtempSync(join(tmpdir(), "changes-root-b-"));
+const FILE = "src/a.ts";
+/** 一轮真实的文本对比：`a` → `b`，两侧各一行（当前文件正好是 `b`）。 */
+const DIFF_TEXT = {
+  kind: "text" as const,
+  path: FILE,
+  display: FILE,
+  before: true,
+  after: true,
+  coarse: false,
+  hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-a", "+b"] }],
+};
+
+/** 一份清单线格式（`cwd: undefined` = 旧 Host 缺字段；其余值原样过线，好测坏值）。 */
+const summaryWire = (cwd: unknown, path = FILE) => ({
+  turn: 2,
+  ...(cwd === undefined ? {} : { cwd }),
+  files: [{ path, display: path, added: 1, deleted: 1 }],
+  total: 1,
+  added: 1,
+  deleted: 1,
+});
+
+const emptyMemento = () => {
+  const map = new Map<string, unknown>();
+  return {
+    get: (key: string, fallback?: unknown) => (map.has(key) ? map.get(key) : fallback),
+    update: async (key: string, value: unknown) => {
+      if (value === undefined) map.delete(key);
+      else map.set(key, value);
+    },
+    keys: () => [...map.keys()],
+  };
+};
+
+interface Rail {
+  reads: string[];
+  stats: string[];
+  json: string[];
+  diffTexts: { display: string; before: string; after: string }[];
+  /** 延迟解析清单的闸（换线回归用）。 */
+  resolveSummary?: (value: unknown) => void;
+}
+
+/**
+ * 一条连接的假客户端 + 记账表。
+ *
+ * `summary` / `diff` 就是两条路由回给 `client.getJson` 的 JSON（`undefined` = 404，
+ * 与真客户端同义）。`read` 回一页合法线格式（`b` 一行），证明回填真的拿到了当前文本。
+ */
+function rail(options: { summary?: unknown; diff?: unknown; deferSummary?: boolean }): {
+  state: Rail;
+  client: {
+    getJson(path: string): Promise<unknown>;
+    request(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  };
+} {
+  const state: Rail = { reads: [], stats: [], json: [], diffTexts: [] };
+  const deferred = options.deferSummary
+    ? new Promise<unknown>((resolve) => {
+        state.resolveSummary = resolve;
+      })
+    : undefined;
+  return {
+    state,
+    client: {
+      async getJson(path: string) {
+        state.json.push(path);
+        if (path.startsWith("/api/changes.summary")) {
+          return deferred ? await deferred : options.summary;
+        }
+        if (path.startsWith("/api/changes.diff")) return options.diff;
+        return undefined;
+      },
+      async request(method: string, params?: Record<string, unknown>) {
+        const path = typeof params?.path === "string" ? params.path : "";
+        if (method === "workspaceFiles/read") {
+          state.reads.push(path);
+          return { absolutePath: path, version: "v1", offset: 1, text: "b", lines: 1, eof: true };
+        }
+        if (method === "workspaceFiles/stat") {
+          state.stats.push(path);
+          return { absolutePath: path, version: "v1", bytes: 1 };
+        }
+        return undefined;
+      },
+    },
+  };
+}
+
+function makeHarness(
+  options: { workingDirectory?: string; creationCwd?: string | null } & Parameters<typeof rail>[0] = {},
+) {
+  const server = {
+    externalUrl: undefined,
+    commandConfigured: true,
+    desktopConfigured: false,
+    activeBaseUrl: undefined,
+    onHeartbeat() {},
+    freshToken: () => undefined,
+    dispose() {},
+    snapshot: () => ({ status: { state: "stopped" } }),
+  };
+  const controller = new ChatController(
+    server as never,
+    () => undefined,
+    emptyMemento() as never,
+    emptyMemento() as never,
+    { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
+  );
+  const { state, client } = rail(options);
+  const internals = controller as unknown as {
+    connection: string;
+    client: unknown;
+    hostFiles: unknown;
+    agentDiff: unknown;
+    viewSessions: Map<string, string>;
+    scopes: Map<string, unknown>;
+    sessionCwds: Map<string, string>;
+  };
+  internals.connection = "connected";
+  internals.client = client;
+  internals.hostFiles = new HostFileAccess(client as never);
+  // 对比窗口的虚拟文档表：只记两侧文本（真实现要注册 `vscode.diff` 的 provider）。
+  internals.agentDiff = {
+    create: (display: string, before: string, after: string) => {
+      state.diffTexts.push({ display, before, after });
+      return { before: { fsPath: "agent-diff:before" }, after: { fsPath: "agent-diff:after" } };
+    },
+  };
+  internals.viewSessions.set("v1", SESSION);
+  internals.scopes.set(SESSION, { sessionId: SESSION, workingDirectory: options.workingDirectory });
+  if (options.creationCwd !== null) internals.sessionCwds.set(SESSION, options.creationCwd ?? ROOT_A);
+  const notifications = (
+    controller as unknown as {
+      notifications: {
+        pendingCount(): number;
+        visible(sessionId?: string): { text: string; level: string; sessionId?: string }[];
+      };
+    }
+  ).notifications;
+  const frames: { target: string; frame: Record<string, unknown> }[] = [];
+  controller.subscribe((target, frame) => {
+    frames.push({ target, frame: frame as unknown as Record<string, unknown> });
+  });
+  return { controller, state, client, internals, notifications, frames };
+}
+
+/** 一次「卡片行 / 产物行带坐标点击」。 */
+const click = (
+  controller: InstanceType<typeof ChatController>,
+  input: { path?: string; diff?: boolean; index?: number; seq?: number; turn?: number },
+) =>
+  controller.handle(
+    {
+      type: "openFile",
+      path: input.path ?? FILE,
+      diff: input.diff ?? true,
+      changes: { seq: input.seq ?? 7, index: input.index ?? 0, turn: input.turn ?? 2 },
+    } as never,
+    "v1",
+  );
+
+// ---------- 6a. A → B（工作树）→ A：回填按该轮的根读当前文本 ----------
+{
+  const h = makeHarness({ summary: summaryWire(ROOT_B), diff: DIFF_TEXT });
+  await click(h.controller, {});
+  assert.strictEqual(h.state.reads.length, 1, "两边都在时要读一次当前文本（hunk 回填的 basis）");
+  assert.ok(
+    sameExecutionPath(h.state.reads[0]!, join(ROOT_B, FILE)),
+    `当前文本要按该轮记录根（工作树）读，实际 ${h.state.reads[0]}`,
+  );
+  assert.ok(
+    h.state.json.includes(`/api/changes.diff?sessionId=${SESSION}&seq=7&index=0`),
+    "对比仍用原坐标（sessionId + seq + index），路径不参与历史身份",
+  );
+  assert.deepStrictEqual(
+    h.state.diffTexts.map((item) => [item.before, item.after]),
+    [["a\n", "b\n"]],
+    "hunk 的 new 侧在工作树那份当前文本上逐行对得上 → 整份回填（不是片段）",
+  );
+  assert.deepStrictEqual(h.state.stats, [], "对比开出来就结束，不再 stat 当前文件");
+}
+
+{
+  // 第 3 轮切回创建目录：同一个相对 path 必须按创建目录读（A → B → A 不漂移）
+  const h = makeHarness({ summary: summaryWire(ROOT_A), diff: DIFF_TEXT });
+  await click(h.controller, {});
+  assert.ok(sameExecutionPath(h.state.reads[0]!, join(ROOT_A, FILE)), "第 3 轮按创建目录读");
+  assert.deepStrictEqual(h.state.diffTexts.map((item) => [item.before, item.after]), [["a\n", "b\n"]]);
+}
+
+{
+  // 旧 Host（清单缺 cwd）：按原规则回退会话创建目录
+  const h = makeHarness({ summary: summaryWire(undefined), diff: DIFF_TEXT });
+  await click(h.controller, {});
+  assert.ok(sameExecutionPath(h.state.reads[0]!, join(ROOT_A, FILE)), "缺 cwd 的旧摘要回退创建目录");
+  assert.strictEqual(h.state.diffTexts.length, 1, "旧 Host 的对比照旧可开");
+}
+
+// ---------- 6b. 可信目标：只有有效摘要 + 有效下标才给出路径与根 ----------
+{
+  // 摘要 cwd 坏掉 → decode 整份丢弃；**不能**当旧 Host 退创建目录
+  const h = makeHarness({ summary: summaryWire("relative/dir"), diff: undefined });
+  await click(h.controller, {});
+  assert.deepStrictEqual(h.state.reads, [], "坏 cwd 的摘要不是旧 Host：不按创建目录读当前文本");
+  assert.deepStrictEqual(h.state.stats, [], "没有可信目标：不 stat 猜出来的文件");
+  assert.strictEqual(h.notifications.pendingCount(), 1, "给一条中性不可用提示");
+  const notice = h.notifications.visible(SESSION)[0];
+  assert.strictEqual(notice?.text, "@fileAccessUnavailable");
+  assert.strictEqual(notice?.level, "warn");
+  assert.notStrictEqual(notice?.text, "@chipFileDeleted", "清单不可用不等于文件被删除");
+}
+
+{
+  // Host 不再持有清单（404）：没有可信目标，也不拿 webview 的拼写去 stat
+  const h = makeHarness({ summary: undefined, diff: undefined });
+  await click(h.controller, { path: "src/whatever.ts" });
+  assert.deepStrictEqual(h.state.reads, []);
+  assert.deepStrictEqual(h.state.stats, [], "清单不可用时不降级打开猜出来的文件");
+  assert.strictEqual(h.notifications.pendingCount(), 1);
+  assert.strictEqual(h.notifications.visible(SESSION)[0]?.text, "@fileAccessUnavailable");
+}
+
+{
+  // 下标越界：摘要有效但这一行不存在（折叠 / 重排 / 外部 wire 造出来的坐标）
+  const h = makeHarness({ summary: summaryWire(ROOT_B), diff: undefined });
+  await click(h.controller, { index: 5 });
+  assert.deepStrictEqual(h.state.stats, [], "下标越界不拿 webview 拼写顶替");
+  assert.strictEqual(h.notifications.pendingCount(), 1);
+}
+
+{
+  // 清单不可用，但相对 diff.path 有历史对比：只铺片段、不读当前文本
+  // （hunk 从第 5 行起：前 4 行没有被任何 hunk 覆盖，片段里会用省略标记占位）
+  const lateHunkDiff = {
+    ...DIFF_TEXT,
+    hunks: [{ oldStart: 5, oldLines: 1, newStart: 5, newLines: 1, lines: ["-a", "+b"] }],
+  };
+  const h = makeHarness({ summary: undefined, diff: lateHunkDiff });
+  await click(h.controller, {});
+  assert.deepStrictEqual(h.state.reads, [], "相对 diff.path 没有可信根：不读当前文本（不按创建根猜）");
+  assert.deepStrictEqual(h.state.stats, []);
+  assert.strictEqual(h.state.diffTexts.length, 1, "历史对比仍按原坐标可打开");
+  assert.ok(
+    h.state.diffTexts[0]!.before.includes("unchanged lines omitted"),
+    "没有可信根时只给片段，并把「省略了多少行」如实标出",
+  );
+}
+
+{
+  // 绝对 diff.path 不依赖根：清单不可用时照旧读当前文本
+  const absolute = join(ROOT_B, "abs.ts");
+  const h = makeHarness({
+    summary: undefined,
+    diff: { ...DIFF_TEXT, path: absolute, display: absolute },
+  });
+  await click(h.controller, {});
+  assert.strictEqual(h.state.reads.length, 1, "绝对 diff.path 照旧可读");
+  assert.ok(sameExecutionPath(h.state.reads[0]!, absolute));
+  assert.deepStrictEqual(h.state.stats, []);
+}
+
+// ---------- 6c. 清单是权威：webview 的拼写不作数（修饰键直接打开 / 降级） ----------
+{
+  // 修饰键直接打开（diff: false）：目标取清单里那一行，按该轮根解析
+  const h = makeHarness({ summary: summaryWire(ROOT_B, "src/listed.ts"), diff: undefined });
+  await click(h.controller, { path: "src/guessed.ts", diff: false });
+  assert.strictEqual(h.state.stats.length, 1, "直接打开要 stat 一次");
+  assert.ok(
+    sameExecutionPath(h.state.stats[0]!, join(ROOT_B, "src/listed.ts")),
+    `目标取 Host 清单那一行（不是 webview 传来的拼写），实际 ${h.state.stats[0]}`,
+  );
+  assert.deepStrictEqual(h.state.reads, [], "直接打开不读对比");
+  assert.ok(
+    !h.state.json.some((path) => path.startsWith("/api/changes.diff")),
+    "直接打开不该请求本轮对比",
+  );
+}
+
+{
+  // 对比不可用（404）→ 降级打开同一行：仍按该轮根解析
+  const h = makeHarness({ summary: summaryWire(ROOT_B), diff: undefined });
+  await click(h.controller, {});
+  assert.strictEqual(h.state.stats.length, 1, "没有对比时按执行世界普通打开");
+  assert.ok(sameExecutionPath(h.state.stats[0]!, join(ROOT_B, FILE)));
+  assert.strictEqual(h.notifications.pendingCount(), 0, "降级打开成功时不出提示");
+}
+
+// ---------- 6d. 换连接：迟到的清单不许跨线读出另一套执行世界 ----------
+{
+  const h = makeHarness({ deferSummary: true });
+  const pending = click(h.controller, {});
+  const next = rail({ summary: summaryWire(ROOT_A), diff: DIFF_TEXT });
+  h.internals.client = next.client;
+  h.internals.hostFiles = new HostFileAccess(next.client as never);
+  h.state.resolveSummary?.(summaryWire(ROOT_B));
+  await pending;
+  assert.deepStrictEqual(next.state.reads, [], "换线后旧连接的清单不许读新连接的执行世界");
+  assert.deepStrictEqual(next.state.stats, []);
+  assert.deepStrictEqual(h.state.reads, [], "旧连接这一趟作废，不继续 stat / 读文本");
+  assert.strictEqual(h.notifications.pendingCount(), 0, "换线不是失败：不报不可用");
+}
+
+{
+  // 清单回帧同理：换线后旧清单不许作为卡片发给界面（owner 还没被下一份缓存改写）
+  const h = makeHarness({ deferSummary: true });
+  const pending = h.controller.handle(
+    { type: "requestChanges", sessionId: SESSION, seq: 3 } as never,
+    "v1",
+  );
+  const next = rail({ summary: null });
+  h.internals.client = next.client;
+  h.internals.hostFiles = new HostFileAccess(next.client as never);
+  h.state.resolveSummary?.(summaryWire(ROOT_B));
+  await pending;
+  assert.deepStrictEqual(
+    h.frames.filter((item) => item.frame.type === "changes/summary"),
+    [],
+    "换线后旧清单不许回帧（否则界面把另一套 Host 的清单画成这一套的卡片）",
+  );
+}
+console.log("changesDiff: 清单根决定回填读哪个文件；不可信目标不猜、换线不串线 ✓");
 
 console.log("\nchangesDiff: all assertions passed");

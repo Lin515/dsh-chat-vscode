@@ -28,15 +28,20 @@ export function ChangesCard({
   sessionId,
   coordinates,
   summary,
-  cwd,
+  root,
 }: {
   sessionId: string;
   /** 该轮最新一条 `workspace/changes` 宣告的坐标（轮号 + 事件 seq）。 */
   coordinates: { turn: number; seq: number };
   /** 清单：`undefined` = 还没问过，`null` = Host 说没有。 */
   summary: ChangesSummaryView | null | undefined;
-  /** 会话**创建目录**：行悬停给出完整路径（清单里的 `path` 可能是相对拼写）。 */
-  cwd?: string;
+  /**
+   * 这份清单的**解析根**（该轮开始的目录，见 `shared/changesSummary.ts` 的
+   * `changesTurnRoot`；旧 Host 缺 `cwd` 时是会话创建目录）。
+   *
+   * 行悬停据此把相对拼写补成完整路径：历史轮次不能用当前执行目录猜。
+   */
+  root?: string;
 }) {
   const texts = useTexts();
   const altKeyLabel = altLabel();
@@ -114,7 +119,7 @@ export function ChangesCard({
             type="button"
             key={file.path}
             className="changes-card-row"
-            title={`${resolvedFilePath(cwd, file.path)}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openChangesHint(altKeyLabel)}`}
+            title={`${resolvedFilePath(root, file.path)}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openChangesHint(altKeyLabel)}`}
             aria-label={texts.openChangesAria(file.display)}
             // 悬停 / 键盘聚焦即预热：点击时大概率已经命中缓存（见上面的 prefetch）
             onPointerEnter={() => prefetch(index)}

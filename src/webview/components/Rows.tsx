@@ -2226,15 +2226,21 @@ export function FileChips({
   label,
   paths,
   kinds,
-  cwd,
+  root,
   changes,
 }: {
   label: string;
   paths: { path: string; description?: string }[];
   /** 芯片路径 → 删除标记（Host 明确 not-found 才有）；查不到 = 还没分类完/不确定，不标记号。 */
   kinds?: Record<string, FileChangeKind>;
-  /** 会话**创建目录**：悬停标题据此把相对路径补成完整路径，也用来对上清单里的路径。 */
-  cwd?: string;
+  /**
+   * 本行路径的**解析根**：该轮开始的目录（Host 清单的 `cwd`），没有清单的轮次是
+   * 会话创建目录（见 `shared/changesSummary.ts` 的 `changesTurnRoot`）。
+   *
+   * 悬停标题据此把相对拼写补成完整路径，也用来对上清单里的路径；历史轮次不能用
+   * 当前执行目录回填。
+   */
+  root?: string;
   /**
    * 本轮改动清单（`message.changes` 的坐标 + 已取到的 `files`）。
    *
@@ -2261,8 +2267,8 @@ export function FileChips({
         const kind = kinds?.[file.path];
         const deleted = kind === "deleted";
         // 悬停第一行始终是**完整路径**：芯片上只画文件名，正文里也可能是相对拼写
-        const fullPath = resolvedFilePath(cwd, file.path);
-        const coordinates = changeCoordinates(changes, cwd, file.path);
+        const fullPath = resolvedFilePath(root, file.path);
+        const coordinates = changeCoordinates(changes, root, file.path);
         return (
           <button
             key={file.path}
@@ -2319,17 +2325,18 @@ const SHOWN_FILES = 6;
  * 芯片路径 → 本轮改动清单里的下标。
  *
  * 两边可能是「相对 / 绝对」的不同拼写（清单来自 Host：根内相对、根外绝对；芯片来自
- * 产物记录值或 `present` 申报），所以由 `changeIndexForPath` 用创建目录做纯字符串
- * 比较。**不**转小写、**不**消点、不用 basename：证明不了同一目标就不挂坐标，绝不让
- * 一个芯片打开另一行的快照。真正打开只用清单自己的 `seq` / `index`。
+ * 产物记录值或 `present` 申报），所以由 `changeIndexForPath` 用**该轮记录的根**
+ * （`root`：清单 `cwd`，旧 Host 缺字段时是创建目录）做纯字符串比较。**不**转小写、
+ * **不**消点、不用 basename：证明不了同一目标就不挂坐标，绝不让一个芯片打开另一行的
+ * 快照。真正打开只用清单自己的 `seq` / `index`。
  */
 function changeCoordinates(
   changes: { seq: number; turn: number; files: readonly ChangedFileView[] } | undefined,
-  cwd: string | undefined,
+  root: string | undefined,
   path: string,
 ): { seq: number; turn: number; index: number } | undefined {
   if (!changes) return undefined;
-  const index = changeIndexForPath(changes.files, cwd, path);
+  const index = changeIndexForPath(changes.files, root, path);
   return index === undefined ? undefined : { seq: changes.seq, turn: changes.turn, index };
 }
 

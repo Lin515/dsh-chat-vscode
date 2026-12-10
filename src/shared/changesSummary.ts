@@ -16,6 +16,28 @@ export function changesSummaryKey(sessionId: string, seq: number): string {
   return `${sessionId}\u0000${seq}`;
 }
 
+/**
+ * 一份改动清单的解析根：**该轮开始时的目录**，不是当前执行目录。
+ *
+ * Host 从 0.2.3-alpha.1 起在清单里下发 `cwd`（该轮 recorder 确定的规范化根），
+ * 清单里的 `path` 与 `changes.diff` 的 `path` 都相对它解析。旧 Host 没有这个字段：
+ * 那时清单由创建目录的快照产出，所以回退**会话创建目录**（调用方传入）。
+ *
+ * 没有清单（`null` / `undefined`）时按旧口径回退创建目录：界面拿它做悬停与坐标关联，
+ * 没有清单的轮次本来就用创建目录。**需要「不可信就不猜」的消费方**（例如带坐标打开
+ * 文件、读 `changes.diff` 的当前文本）必须先判清单本身是否有效，再调用本函数——那
+ * 时两者都没有也会返回 undefined，相对拼写才原样交给 Host 按它自己的根裁决。
+ *
+ * 历史轮次绝不能用当前执行目录（`workingDirectory`）回填——那会把另一轮的改动解释到
+ * 会话后来的位置上。
+ */
+export function changesTurnRoot(
+  summary: { readonly cwd?: string } | null | undefined,
+  creationCwd: string | undefined,
+): string | undefined {
+  return summary?.cwd ?? creationCwd;
+}
+
 /** 卡片折叠前铺出来的行数（官方 `ui-deliverables` 的同一口径：先 3 行）。 */
 export const CHANGES_CARD_VISIBLE = 3;
 
@@ -63,11 +85,12 @@ export function turnsWithChangesCard<T extends ChangesCardMessage>(
  * 一个候选路径在「改动清单的固定根」下的等价拼写。
  *
  * 清单里的 `path` 由 Host 的 `durablePathOf` 生成：**根内相对、根外绝对**，根是
- * recorder 确定的规范化创建目录。这里的候选来自产物 / 交付（`present` 由服务端
+ * recorder 为该轮确定的规范化目录（0.2.3-alpha.1 起随清单的 `cwd` 下发；旧 Host
+ * 是创建目录）。这里的候选来自产物 / 交付（`present` 由服务端
  * 规范成绝对路径，旧产物可能是相对参数）。字符串层面只能做两种比较：
  *
  * - 原样键：绝对对绝对、相对对相对；
- * - 相对路径拼上**创建目录**后的键：让根内相对行能与绝对候选对上。
+ * - 相对路径拼上**记录根**后的键：让根内相对行能与绝对候选对上。
  *
  * 拼接不做 realpath、不消 `.` / `..`：规范化根与 header 原始拼写可能不同（符号链接），
  * 拼不上就说明**证明不了**，此时宁可不挂坐标。交给执行世界验证的那一步仍由清单
@@ -91,7 +114,8 @@ function comparableChangeSpellings(cwd: string | undefined, path: string): strin
  * 猜。大小写不同的 POSIX 路径因此保持为两行，不会被错误地挂到彼此的快照上。
  *
  * @param files Host 清单里的文件（`path` 根内相对、根外绝对）。
- * @param cwd 会话**创建目录**（header.cwd 的原始拼写）。
+ * @param cwd 该清单的**解析根**：Host 记的该轮开始目录（旧 Host 缺 `cwd` 时是会话
+ *   创建目录，见 {@link changesTurnRoot}）。不用当前执行目录。
  * @param path 候选（产物记录值或交付路径）。
  */
 export function changeIndexForPath(

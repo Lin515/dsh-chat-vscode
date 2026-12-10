@@ -83,6 +83,47 @@ console.log("changesCard: 合规清单原样解出 ✓");
 }
 console.log("changesCard: 形状不合规的清单整份丢弃（半个卡片比没有更误导） ✓");
 
+// ---------- 1b. 摘要 `cwd`：该轮记录根（0.2.3-alpha.1 起随清单下发） ----------
+//
+// Host 的 `ChangesSummary` 从 0.2.3-alpha.1 起多一个 `cwd`：**该轮开始时的目录**，
+// 清单里的 `path` 与 `changes.diff` 的 `path` 都相对它解析（`handleChangesSummary`
+// 逐字带上它）。旧 Host 没有这个字段，此时按原规则回退会话创建目录。
+//
+// 三种形态必须分开：缺字段 = 旧 Host（可用，消费方回退创建目录）；值是执行世界绝对
+// 路径 = 新 Host（照它解析）；字段在却不是绝对路径 = **坏摘要**，整份丢弃——把它当
+// 旧 Host 会拿创建目录去猜一个说不清根的历史轮次。判据只按字符串形态，不看本机 OS。
+
+{
+  const withCwd = { ...goodSummary, cwd: "D:/dev/wt/app" };
+  assert.deepStrictEqual(decodeChangesSummary(withCwd), withCwd, "cwd 要原样保留（不规范化、不改大小写）");
+
+  const legacy = decodeChangesSummary(goodSummary);
+  assert.ok(legacy, "缺 cwd 的旧摘要仍然可用");
+  assert.ok(!("cwd" in legacy!), "缺字段不补、也不编一个根");
+
+  const badCwds: [string, unknown][] = [
+    ["空串", ""],
+    ["相对拼写", "wt/app"],
+    ["盘符相对", "C:wt"],
+    ["非字符串", 42],
+    ["null", null],
+    ["对象", {}],
+  ];
+  for (const [label, cwd] of badCwds) {
+    assert.strictEqual(
+      decodeChangesSummary({ ...goodSummary, cwd }),
+      null,
+      `cwd 为${label}时整份丢弃（不是旧 Host，不能按创建目录猜）`,
+    );
+  }
+
+  // 跨平台形态：POSIX 根 / 盘符 / UNC 都只按字符串绝对形态认，不看扩展宿主平台
+  for (const cwd of ["/work/app", "D:/work/app", "D:\\work\\app", "\\\\server\\share\\repo"]) {
+    assert.strictEqual(decodeChangesSummary({ ...goodSummary, cwd })?.cwd, cwd, `${cwd} 是合规格根`);
+  }
+}
+console.log("changesCard: 清单 cwd 原样保留；缺字段是旧摘要、字段在却非法则整份丢弃 ✓");
+
 // ---------- 2. 折叠口径与缓存键 ----------
 
 {
@@ -299,6 +340,26 @@ console.log("changesCard: 宿主按需读取（认证路由 + 按连接作废）
   assert.ok(
     /!message\.streaming && !changesCardShown && producedFiles\.length/.test(message),
     "卡片显示出来了，「本轮改动」文件行才让位（拿不到清单时那一行还留着）",
+  );
+  // 解析根是**该轮记录根**（清单 `cwd`，旧摘要回退创建目录）：悬停与清单坐标关联都用它，
+  // 不用当前执行目录回填历史轮次。
+  assert.ok(
+    /const changesRoot = changesTurnRoot\(changesSummary, cwd\)/.test(message),
+    "本轮解析根由 changesTurnRoot 统一算（不是各处各拼一遍）",
+  );
+  assert.strictEqual(
+    (message.match(/root=\{changesRoot\}/g) ?? []).length,
+    3,
+    "改动卡片与两条产物行（生成 / 交付）都拿同一个根",
+  );
+  const rows = readFileSync(join(SRC, "webview", "components", "Rows.tsx"), "utf8");
+  assert.ok(
+    /changeIndexForPath\(changes\.files, root, path\)/.test(rows),
+    "清单坐标关联按该轮记录根（创建目录只作旧摘要回退）",
+  );
+  assert.ok(
+    /resolvedFilePath\(root, file\.path\)/.test(card) && /resolvedFilePath\(root, file\.path\)/.test(rows),
+    "卡片行与产物行的悬停都按这个根补完整路径",
   );
 
   const app = readFileSync(join(SRC, "webview", "App.tsx"), "utf8");
