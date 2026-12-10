@@ -2,11 +2,8 @@
  * 后台任务的线格式读取 —— 纯函数，离线可断言。
  *
  * 抽出来的理由与 `projections.ts` 相同：形状读错在界面上表现为「这个功能没有」，
- * 而不是报错。0.1.7-alpha.1 把 job 从 `session/control` 的帧搬到了
- * `dsh-api-job-controller` 的 `job` 命名空间，**两代的帧形状不一样**：
- *
- * - 新（`JobListFrame`）：`{type:'rows', jobs: JobView[]}`，整表替换；
- * - 旧（`SessionControlBaseline.jobs` / `{type:'jobs', jobs}`）：直接就是 `SessionJob[]`。
+ * 而不是报错。`dsh-api-job-controller` 的 `job/list` 发送 `{type:'rows', jobs: JobView[]}`，
+ * 整表替换；已移除的 `session/control` 任务帧不再消费。
  *
  * 同一个 `job` 命名空间下还有**单任务的保留输出**（`job/follow`）：`opened` 锚点、
  * 合并过的 `output` 批次、收场后的 `status`。两条流的形状读取都在这里——它们是
@@ -52,7 +49,7 @@ function jobOutputFromWire(value: unknown): { total: number; earliest: number } 
 }
 
 /**
- * 线格式的一条任务 → 视图模型（`JobView`；旧的 `SessionJob` 同形子集）。
+ * 线格式的一条任务 → 视图模型（`JobView`）。
  *
  * - 状态**原样保留**（含服务端将来新增的取值）：以前这里把词表外的状态兜底成
  *   `"completed"`，等于对未知状态给出「已完成」这个肯定结论——正是 AGENTS.md

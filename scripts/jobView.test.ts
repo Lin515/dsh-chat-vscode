@@ -20,6 +20,8 @@ import { jobFollowFrameFromWire, jobItemsFromWire, jobRowsFromFrame } from "../s
   assert.deepStrictEqual(jobRowsFromFrame({ type: "rows", jobs: [] }), [], "空数组 = 名册确实是空的（清空面板）");
   assert.strictEqual(jobRowsFromFrame({ type: "rows" }), undefined, "rows 帧没带 jobs 数组算坏帧，不动手");
   assert.strictEqual(jobRowsFromFrame({ type: "rows", jobs: "bad" }), undefined, "jobs 不是数组认不出");
+  assert.strictEqual(jobRowsFromFrame({ type: "baseline", value: { projections: {} } }), undefined, "控制流 baseline 不算空名册");
+  assert.strictEqual(jobRowsFromFrame({ type: "jobs", jobs }), undefined, "不消费过期的 jobs 帧");
   // 关键的一条：未知帧类型**不是**空名册。把它当空名册会把面板凭空清空。
   assert.strictEqual(jobRowsFromFrame({ type: "roster", jobs }), undefined, "未知帧类型不动手");
   assert.strictEqual(jobRowsFromFrame(null), undefined, "null 认不出");
