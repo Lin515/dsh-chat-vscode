@@ -690,10 +690,22 @@ export class DshClient {
   /**
    * 读取一个会话的投影值快照（`session/projections`，参数 `{sessionId}`）。
    *
-   * 调用方（`controller` 的父目录补齐）只取 `values.subagentCatalog`；失败（含旧
-   * 服务端没有这条路由的 404）由调用方兜住，不抛出去。
+   * 调用方（`controller` 的目录 / 父目录补齐）取 `values.subagentCatalog` 与水位
+   * （`asOfSeq` / `kind`）；失败（含旧服务端没有这条路由的 404）由调用方兜住，
+   * 不抛出去。
+   *
+   * 返回值形状按官方 `SessionProjectionsValue` 收窄：
+   * - `{kind: 'sequenced', asOfSeq, values}` = 该会话的精确基线（可比较水位）；
+   * - `{kind: 'migration-required', values}` = 迁移前的**无序号缓存提示**，只能补缺、
+   *   不能宣称权威（见 `docs/design-projections.md`）；
+   * - `null` = 会话不存在。
+   * 旧服务端可能不给 `kind`，此时有 `asOfSeq` 就按有序基线处理。
    */
-  sessionProjections(sessionId: string): Promise<{ asOfSeq?: number; values?: Record<string, unknown> }> {
+  sessionProjections(sessionId: string): Promise<{
+    kind?: "sequenced" | "migration-required";
+    asOfSeq?: number;
+    values?: Record<string, unknown>;
+  } | null> {
     return this.request("session/projections", { sessionId });
   }
 

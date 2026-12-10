@@ -166,6 +166,8 @@ import {
   ingestControlBaseline,
   ingestFollowSnapshot,
   ingestProjectionFrame,
+  ingestProjectionSnapshot,
+  isUsableSubagentCatalog,
   replayFollowSnapshot,
   type ProjectionHandlers,
   type ProjectionSource,
@@ -1014,6 +1016,14 @@ export class ChatController implements vscode.Disposable {
    * 必须有自己的清理路径（涨上去就是永久泄漏）。
    */
   private readonly subagentRefreshes = new Map<string, Promise<void>>();
+  /**
+   * 父目录快照 RPC 的在飞请求（**子会话** id → promise）：与 `subagentRefreshes` 同一种
+   * 单飞，但键是「正在看的子代理」而不是「拥有目录的父会话」——两者可能同时各有一条。
+   *
+   * 恢复路径与切换路径都会在父域不在时补父目录，重复点击不应并发发多次请求。条目在
+   * `finally` 里删；`teardownStreams` 也整表清空（旧连接的在途结果由代次判据拒收）。
+   */
+  private readonly parentCatalogFetches = new Map<string, Promise<void>>();
   /**
    * 窗口（viewId）→ 它正在看的那条后台任务输出流（`job/follow`）。
    *
@@ -2661,49 +2671,93 @@ export class ChatController implements vscode.Disposable {
    * 失败（含旧服务端没有这条路由的 404）只是下拉里少几个兄弟行，面包屑与返回
    * 不受影响（它们靠地址本身，不靠目录）。
    */
-  private async fetchParentCatalog(scope: SessionScope): Promise<void> {
+  private fetchParentCatalog(scope: SessionScope): Promise<void> {
     const client = this.client;
     const parentId = scope.subagentAddress?.parentSessionId;
-    if (!client || !parentId) return;
+    if (!client || !parentId) return Promise.resolve();
+    const inflight = this.parentCatalogFetches.get(scope.sessionId);
+    if (inflight) return inflight;
     // 这一跳是异步 RPC：它回来时域可能已换绑 / 被回收，连接也可能已经收线。
     // 迟到的旧连接结果不许写进当前目录，更不许把已清理的血缘索引重新登记回来。
     const generation = this.subagentOrderGeneration;
-    try {
-      const value = await client.sessionProjections(parentId);
-      if (this.client !== client || generation !== this.subagentOrderGeneration) return;
-      if (this.scopes.get(scope.sessionId) !== scope) return;
-      if (scope.subagentAddress?.parentSessionId !== parentId) return;
-      const entries = subagentCatalogFromProjection(value?.values?.subagentCatalog);
-      if (!entries.length) return;
-      // **并入，不清表**（与目录各来源同一条纪律）：本地已知的行（切换种子、
-      // status 中继带来的驻留状态、label 回填）投影里没有就不该丢——投影按
-      // asOfSeq 折叠，可能落后于本地刚发生的变化。投影行优先（较新），本地
-      // 多出来的行原样保留。
-      const known = scope.subagentSiblings;
-      const merged = [
-        ...entries.map((entry) => {
-          const local = known.find((item) => item.id === entry.id);
-          // 本地已知的驻留状态优先；投影没有的两项（`activity` / `unread`）由
-          // `decorateSubagent` 按宿主账本补齐
-          return this.decorateSubagent(local?.activity ? { ...entry, activity: local.activity } : entry);
-        }),
-        ...known.filter((item) => !entries.some((entry) => entry.id === item.id)),
-      ];
-      scope.subagentSiblings = merged;
-      // 父目录投影同样是血缘证据：这些行都是 parentId 的直接下级
-      for (const entry of merged) this.noteSubagentIndex(parentId, entry);
-      this.log(`[subagents] 会话=${scope.sessionId} 父目录（投影）${entries.length} 条`);
-      // 补齐的是**本会话域**的父目录快照：把重算后的上下文直接发给看这个会话的窗口。
-      // 不能写 syncSubagentContext(本会话id)——那条的参数语义是「父会话 id」，通知的
-      // 是正在看它的**子代理**的窗口；看本会话的窗口一条都收不到，缺陷永不自愈
-      // （2026-09-25 报障的根因之二，回归见 scripts/subagentSwitch.test.ts 场景二）。
-      this.deliver(scope.sessionId, {
-        type: "patch",
-        patch: sessionPatch(this.sessionSource(scope), ["subagent", "subagentTree"]),
-      });
-    } catch (error) {
-      this.log(`[subagents] 父目录投影读取失败：${this.describeError(error)}`);
-    }
+    const task = (async () => {
+      try {
+        const value = await client.sessionProjections(parentId);
+        if (this.client !== client || generation !== this.subagentOrderGeneration) return;
+        if (this.scopes.get(scope.sessionId) !== scope) return;
+        if (scope.subagentAddress?.parentSessionId !== parentId) return;
+        // **请求期间父域又开了**（恢复中另一个窗口打开 / 本窗口切回父会话）：父域自己
+        // 的 follow 流是权威来路，这一刻手里这份快照可能更旧——不许覆盖它的目录状态。
+        // 结果整条丢弃；看这个会话的窗口读的是父域（`parentCatalogOf`），不会缺数据。
+        if (this.scopes.has(parentId)) return;
+        if (value === null) return;
+        const values = value.values;
+        if (!values || typeof values !== "object" || Array.isArray(values)) return;
+        const cut =
+          typeof value.asOfSeq === "number" && Number.isFinite(value.asOfSeq) ? value.asOfSeq : undefined;
+        const sequenced = value.kind !== "migration-required" && cut !== undefined;
+        // 迟到的旧快照不许盖掉更新的一份（兄弟行同样是 only-add，但水位仍要守）
+        if (sequenced && scope.subagentSiblingsSeq !== undefined && cut <= scope.subagentSiblingsSeq) {
+          this.log(`[subagents] 会话=${scope.sessionId} 父目录快照陈旧（${cut} ≤ ${scope.subagentSiblingsSeq}），丢弃`);
+          return;
+        }
+        const present = Object.hasOwn(values, "subagentCatalog");
+        const raw = (values as Record<string, unknown>).subagentCatalog;
+        // 有序快照：缺键 = 没有子代理能力（权威空），由水位标记完整；形状损坏的数组
+        // 不能宣称权威，也不能抑制后续补抓——降级成「补缺提示」处理。
+        const usable = !present || isUsableSubagentCatalog(raw);
+        const entries = subagentCatalogFromProjection(raw).filter((entry) => entry.id.length > 0);
+        if (sequenced && usable) {
+          scope.subagentSiblingsSeq = cut;
+          scope.subagentSiblingsReady = true;
+        }
+        // **并入，不清表**（与目录各来源同一条纪律）：本地已知的行（切换种子、
+        // status 中继带来的驻留状态、label 回填）投影里没有就不该丢——投影按
+        // asOfSeq 折叠，可能落后于本地刚发生的变化。投影行优先（较新），本地
+        // 多出来的行原样保留；无序号缓存提示则**只补缺失行**，绝不覆盖已知行。
+        const known = scope.subagentSiblings;
+        const candidates = sequenced && usable ? entries : entries.filter(
+          (entry) => !known.some((item) => item.id === entry.id),
+        );
+        if (!candidates.length) {
+          // 有序空结论也要把「不必再补抓」记下（只置位、不发帧：兄弟行没变）
+          this.log(`[subagents] 会话=${scope.sessionId} 父目录（投影）0 条`);
+          return;
+        }
+        const merged = [
+          ...candidates.map((entry) => {
+            const local = known.find((item) => item.id === entry.id);
+            // 本地已知的驻留状态优先；投影没有的两项（`activity` / `unread`）由
+            // `decorateSubagent` 按宿主账本补齐
+            return this.decorateSubagent(local?.activity ? { ...entry, activity: local.activity } : entry);
+          }),
+          ...known.filter((item) => !candidates.some((entry) => entry.id === item.id)),
+        ];
+        scope.subagentSiblings = merged;
+        // 父目录投影同样是血缘证据：这些行都是 parentId 的直接下级
+        for (const entry of merged) this.noteSubagentIndex(parentId, entry);
+        this.log(
+          `[subagents] 会话=${scope.sessionId} 父目录（投影）${entries.length} 条${sequenced && usable ? "" : "（缓存提示，只补缺）"}`,
+        );
+        // 补齐的是**本会话域**的父目录快照：把重算后的上下文直接发给看这个会话的窗口。
+        // 不能写 syncSubagentContext(本会话id)——那条的参数语义是「父会话 id」，通知的
+        // 是正在看它的**子代理**的窗口；看本会话的窗口一条都收不到，缺陷永不自愈
+        // （2026-09-25 报障的根因之二，回归见 scripts/subagentSwitch.test.ts 场景二）。
+        this.deliver(scope.sessionId, {
+          type: "patch",
+          patch: sessionPatch(this.sessionSource(scope), ["subagent", "subagentTree"]),
+        });
+      } catch (error) {
+        this.log(`[subagents] 父目录投影读取失败：${this.describeError(error)}`);
+      }
+    })().finally(() => {
+      // 单飞表只删自己这一条：连接换代 / 父域补拉可能已经有新的请求在飞
+      if (this.parentCatalogFetches.get(scope.sessionId) === task) {
+        this.parentCatalogFetches.delete(scope.sessionId);
+      }
+    });
+    this.parentCatalogFetches.set(scope.sessionId, task);
+    return task;
   }
 
   /**
@@ -4123,6 +4177,21 @@ export class ChatController implements vscode.Disposable {
   }
 
   private async onConnected(): Promise<void> {
+    // socket 自动重连可能**沿用同一个 client**（`DshClient` 自己带无限重连，见
+    // `client.onDidChangeState` 的 connected 分支），那条路不经过 `teardownStreams`。
+    // 目录权威判据、兄弟快照水位与在途 RPC 的代次因此必须在这里也作废：否则旧连接的
+    // 「目录已完整」会挡住新连接该做的补抓，旧连接的在途结果也会被当成当前结果写进
+    // 目录。数据本身（`subagentEntries` / `subagentSiblings`）保留，只撤回「已完整」。
+    this.subagentOrderGeneration += 1;
+    for (const scope of this.scopes.values()) {
+      scope.subagentCatalogReady = false;
+      scope.subagentSiblingsReady = false;
+      scope.subagentSiblingsSeq = undefined;
+    }
+    // 单飞表同属上一条连接：不清的话面板打开会复用旧代次那一次在飞请求，而它回来时
+    // 会被代次判据丢掉——这一次补抓就等于没发。
+    this.subagentRefreshes.clear();
+    this.parentCatalogFetches.clear();
     if (this.client) {
       this.trajectoryResults.resume(this.client, (viewId) => this.viewSessions.get(viewId));
     }
@@ -4151,9 +4220,16 @@ export class ChatController implements vscode.Disposable {
     // 消失。服务端重连后重投递的 waterfall 会被去重记账幂等放行，不会重复弹卡片；
     // 回放本身也按 requestId 去重。
     for (const scope of this.scopes.values()) this.replayHeldToScope(scope.sessionId, scope);
-    // 子代理目录也跟着重拉一次（官方 `handleConnected` 同款）：掉线期间建立的子代理
-    // 在那段时间没有任何帧能到，而重放只覆盖跟随窗口——不重拉就漏掉窗口外的那些。
-    for (const scope of this.scopes.values()) void this.refreshSubagentCatalog(scope);
+    // 子代理目录**不在这里批量重拉**：上面重开的 follow 流会带回该会话的完整投影折叠
+    // （`projections(observation)`，含目录当前值），control baseline 也会重铺一遍——
+    // 掉线期间建立的子代理同样在那份折叠里，不依赖跟随窗口的记录。逐域补一次 HTTP
+    // 快照既重复，又可能拿旧水位压掉刚到的 live 值。只有「父域不在的子代理页」需要
+    // 兄弟目录而没有任何流会送它，才按需补一次父目录快照。
+    for (const scope of this.scopes.values()) {
+      if (!scope.subagentAddress) continue;
+      if (this.scopes.has(scope.subagentAddress.parentSessionId)) continue;
+      void this.fetchParentCatalog(scope);
+    }
     // 自动化任务同理，而且更必要：`schedule/changed` 是**广播**，掉线期间的那几次
     // 广播没有任何重放机制——不重拉就会一直显示掉线前的任务集（官方客户端同样在
     // 连接重置后刷新目录）。判据是「有没有人在等」（`schedulesWanted`），不是「上次
@@ -6783,6 +6859,10 @@ export class ChatController implements vscode.Disposable {
         : parent
           ? [...parent.subagentEntries]
           : [];
+      // 兄弟快照是否**完整**跟着父域走：父域已就绪就用它的目录水位；父域不在时种子
+      // 只是跨域血缘索引拼出来的行，不能冒充完整（面板打开才会补一次父目录快照）。
+      scope.subagentSiblingsReady = parent?.subagentCatalogReady === true;
+      scope.subagentSiblingsSeq = parent?.projections.seqOf("subagentCatalog");
       // 种子里的兄弟行也补进血缘索引（它们的父就是这条子代理的直接父会话）
       for (const sibling of scope.subagentSiblings) {
         this.noteSubagentIndex(subagent.parentSessionId, sibling);
@@ -6800,9 +6880,6 @@ export class ChatController implements vscode.Disposable {
           ? true
           : (this.subagentRunning.get(sessionId) ?? false);
       scope.running = seeded;
-      // 父会话域不在（恢复路径直接落到子代理页）：用投影 RPC 把父目录补进来，
-      // 面包屑旁的切换下拉才有兄弟行（有种子时是并入补差，见 fetchParentCatalog）
-      if (!parent) void this.fetchParentCatalog(scope);
     } else {
       const row = this.sessions.find((item) => item.id === sessionId);
       if (row) scope.running = row.running;
@@ -6810,10 +6887,17 @@ export class ChatController implements vscode.Disposable {
     this.scopes.set(sessionId, scope);
     this.openScopeFollow(scope);
     this.openScopeJobs(scope);
-    // 子代理目录**打底**：投影与 durable 事件那两路只覆盖「跟随窗口里的记录」，
-    // 再补一次投影快照（见 `refreshSubagentCatalog`）。
-    // 少了这一下，重载窗口/切会话回来必须点开面板才有列表（用户 2026-09-23 报的现场）。
-    void this.refreshSubagentCatalog(scope);
+    // 父会话域不在（恢复路径直接落到子代理页）：用投影 RPC 把父目录补进来，
+    // 面包屑旁的切换下拉才有兄弟行（有种子时是并入补差，见 fetchParentCatalog）。
+    // **放在 `scopes.set` 之后**：结果回来时要能在表里核到同一个域对象，否则会被
+    // 当成「域已换绑 / 已回收」丢掉（第一次建域时尤其不能省）。
+    if (subagent && !this.scopes.has(subagent.parentSessionId)) void this.fetchParentCatalog(scope);
+    // 子代理目录**不在这里拉 HTTP 快照**：刚打开的 follow 流会带回该会话的完整投影
+    // 折叠（`projections(observation)`，含 `subagentCatalog` 的当前值，空数组同样是
+    // 结论），control baseline 也会重铺一遍。重载窗口 / 切会话回来因此照样零点击看到
+    // 目录，而不是每次开域都多发一次 `session/projections`。只有面板打开时目录仍**没有
+    // 权威结论**（没有收到完整块、或块形状不可用）才按需补一次，见 `refreshSubagents`
+    // 与 `openSubagent`。
     // 自动化任务也**预取**一次（用户 2026-10-15 口径）：抽屉入口的指示灯要在
     // **从没打开过面板**的会话上就亮得起来，而它吃的正是这份清单——面板只是同一份
     // 数据的详细视图。静默读（不动 `schedulesStatus`），失败就当没读到、下次再试。
@@ -6986,7 +7070,14 @@ export class ChatController implements vscode.Disposable {
         // 正则去比两个 `indexOf` 的大小，现在是一个可以被直接调用的函数。
         const frame = value as SessionFollowFrame;
         replayFollowSnapshot(frame, adapter, (block) => {
-          ingestFollowSnapshot(this.projectionHandlers, scope, block);
+          // 开窗截点一起带下去：完整目录的判据要核对投影块确实截至这次开窗（见
+          // `projectionIngest` 的 `completeSnapshotAnswersCatalog`）。
+          ingestFollowSnapshot(
+            this.projectionHandlers,
+            scope,
+            block,
+            frame?.type === "snapshot" ? frame.cursor : undefined,
+          );
         });
         // 一份完整快照 = 这条流真的活着：连续失败计数与待触发的重开一并清掉
         if (frame?.type === "snapshot") this.closeFollowRetry(sessionId);
@@ -7537,7 +7628,18 @@ export class ChatController implements vscode.Disposable {
       this.followGenerations.delete(scope.sessionId);
       scope.jobsHandle?.cancel();
       scope.jobsHandle = undefined;
+      // 目录权威性只对**当前连接**那台服务端成立：收线后由新连接的 follow 开帧 /
+      // control baseline 重新确立。数据本身（`subagentEntries`）保留，只撤回「已完整」
+      // 这个结论——重连瞬间打开面板时才会按需补一次，而不是默认相信旧连接。
+      scope.subagentCatalogReady = false;
+      scope.subagentSiblingsReady = false;
+      scope.subagentSiblingsSeq = undefined;
     }
+    // 在途的目录 RPC 同样属于上一条连接：结果有代次判据兜着，两张单飞表也一并清掉。
+    // 不清的话，重连后第一次打开面板会拿到**旧代次**的在飞任务（它稍后会被代次丢掉），
+    // 于是这一次补抓根本不发请求，界面要等下一次点击才恢复。
+    this.subagentRefreshes.clear();
+    this.parentCatalogFetches.clear();
     this.controlHandle?.cancel();
     this.eventsHandle?.cancel();
     this.workspaceHandle?.cancel();
@@ -14076,24 +14178,27 @@ export class ChatController implements vscode.Disposable {
   // ---------- 子代理 ----------
 
   /**
-   * 拉取子代理目录：`session/projections` 的 `subagentCatalog` 快照。
+   * 拉取子代理目录：`session/projections` 的 `subagentCatalog` 快照（**兜底**）。
    *
-   * 目录的权威来路是 `subagentCatalog` 投影与 `subagent/catalog` 事件，活动状态由
-   * `api-session/status` 中继补齐。这里单发一次投影快照，把「窗口之外建立、跟随流
-   * 没覆盖到」的子代理补进目录——旧代的 `subagents/list` 端点已按兼容期限删除
-   * （见 `docs/dsh-compat.md`）。
+   * 目录的权威来路是 `subagentCatalog` 投影（follow 开帧 / control baseline / 实时帧）
+   * 与 `subagent/catalog` durable 事件，活动状态由 `api-session/status` 中继补齐。
+   * **正常打开 / 重连的会话已经由流带回了完整目录**（`subagentCatalogReady`），这里
+   * 不再重复拉整份快照；只有面板打开、进入子代理时目录仍没有权威结论才补这一次。
    *
-   * 三个入口共用它：域创建时打底（重载窗口/切会话后**不用点开面板**就有列表）、
-   * socket 重连后重拉、面板打开时按需刷新。**单飞**：同一会话同时只发一次请求
-   * （重连与域创建常常挨着发生），`finally` 里删表——它是「按会话为键的 Map」，
-   * 必须有自己的清理路径。
+   * 结果分两类（官方 `sessions.refreshProjections` 同口径）：
+   * - **有序快照**（`kind: 'sequenced'`，或有 `asOfSeq`）：走 `ProjectionStore` 的水位，
+   *   更低/相等的结果被丢弃，不会拿旧值覆盖 live；缺键 = 没有子代理能力，同样是结论；
+   * - **无序号缓存提示**（`migration-required`）：只补目录里缺的行，不覆盖已知行、
+   *   不宣称权威——迁移前的旧数据不能抹掉已有结论。
    *
-   * 投影按 asOfSeq 折叠，可能落后于本地刚发生的变化（切换种子、status 中继来的
-   * 驻留状态），所以结果是并入而不是替换。
+   * **单飞**：同一会话同时只发一次请求，`finally` 里删表——它是「按会话为键的 Map」，
+   * 必须有自己的清理路径。连接代次与域身份在 await 后各核一次。
    */
   private refreshSubagentCatalog(scope: SessionScope): Promise<void> {
     const client = this.client;
     if (!client) return Promise.resolve();
+    // 已有权威目录（follow / control / live 已给出整份值）：不再发请求
+    if (scope.subagentCatalogReady) return Promise.resolve();
     const generation = this.subagentOrderGeneration;
     const inflight = this.subagentRefreshes.get(scope.sessionId);
     if (inflight) return inflight;
@@ -14104,11 +14209,56 @@ export class ChatController implements vscode.Disposable {
         // 已清理的血缘索引重新登记回来。
         if (this.client !== client || generation !== this.subagentOrderGeneration) return;
         if (this.scopes.get(scope.sessionId) !== scope) return;
-        const entries = subagentCatalogFromProjection(value?.values?.subagentCatalog);
+        if (value === null) return;
+        const values = value.values;
+        if (!values || typeof values !== "object" || Array.isArray(values)) return;
+        const present = Object.hasOwn(values, "subagentCatalog");
+        const raw = (values as Record<string, unknown>).subagentCatalog;
+        const cut =
+          typeof value.asOfSeq === "number" && Number.isFinite(value.asOfSeq) ? value.asOfSeq : undefined;
+        if (value.kind !== "migration-required" && cut !== undefined) {
+          // 形状损坏的数组不能宣称权威、也不能抑制后续补抓
+          if (present && !isUsableSubagentCatalog(raw)) {
+            this.log(`[subagents] 会话=${scope.sessionId} 目录快照形状不可用，忽略`);
+            return;
+          }
+          if (!present) {
+            // 能力缺失：投影里没有这个键，本身就是结论；不必写 store、也不必发帧
+            scope.subagentCatalogReady = true;
+            this.log(`[subagents] 会话=${scope.sessionId} 目录快照缺键（能力缺失）`);
+            return;
+          }
+          const previousSeq = scope.projections.seqOf("subagentCatalog");
+          const accepted = ingestProjectionSnapshot(
+            this.projectionHandlers,
+            scope,
+            "subagentCatalog",
+            raw,
+            cut,
+          );
+          if (accepted) {
+            this.log(`[subagents] 会话=${scope.sessionId} 目录 ${scope.subagentEntries.length} 条（有序快照）`);
+            return;
+          }
+          // 低水位结果被拒：**先不立权威位**。本地那一行如果形状损坏，后续补抓仍要发生；
+          // 只有确认本地已有可用的更新值（同水位重放 / 本地确实更新）时，目录才算答完了。
+          if (isUsableSubagentCatalog(scope.projections.get("subagentCatalog"))) {
+            scope.subagentCatalogReady = true;
+          }
+          this.log(
+            `[subagents] 会话=${scope.sessionId} 目录快照陈旧（${cut} ≤ ${String(previousSeq)}），丢弃`,
+          );
+          return;
+        }
+        // 无序号缓存提示：**只补缺失行**，不覆盖已知行、不置权威位
+        const entries = subagentCatalogFromProjection(raw).filter((entry) => entry.id.length > 0);
         if (!entries.length) return;
-        const listChanged = this.mergeSubagentEntries(scope, entries);
+        const known = new Set(scope.subagentEntries.map((entry) => entry.id));
+        const missing = entries.filter((entry) => !known.has(entry.id));
+        if (!missing.length) return;
+        const listChanged = this.mergeSubagentEntries(scope, missing);
         if (listChanged) this.deliverSubagentList(scope);
-        this.log(`[subagents] 会话=${scope.sessionId} 目录 ${scope.subagentEntries.length} 条（投影）`);
+        this.log(`[subagents] 会话=${scope.sessionId} 目录补缺 ${missing.length} 条（缓存提示）`);
       } catch (error) {
         // **保留现有列表**，不发空帧：这条 RPC 失败只是「没拿到快照」，把面板清空
         // 等于把一次瞬时故障说成「这个会话没有子代理」（而事件/投影那两路来的条目
@@ -14142,14 +14292,17 @@ export class ChatController implements vscode.Disposable {
     }
     void this.refreshSubagentTitles();
     if (scope.subagentAddress) {
-      // 子代理页：父域开着时投影快照会并入父域并回推上下文；
-      // 父域不在时直接补那份快照
+      // 子代理页：父域开着时它自己的 follow / control 快照就是权威来路，只有**还没有
+      // 权威结论**才补一次 HTTP 快照；父域不在时才直接补兄弟目录（那份数据没有流送）。
       const parent = this.scopes.get(scope.subagentAddress.parentSessionId);
-      if (parent) await this.refreshSubagentCatalog(parent);
-      else await this.fetchParentCatalog(scope);
+      if (parent) {
+        if (!parent.subagentCatalogReady) await this.refreshSubagentCatalog(parent);
+      } else if (!scope.subagentSiblingsReady) {
+        await this.fetchParentCatalog(scope);
+      }
       return;
     }
-    await this.refreshSubagentCatalog(scope);
+    if (!scope.subagentCatalogReady) await this.refreshSubagentCatalog(scope);
   }
 
   /**
@@ -14205,13 +14358,17 @@ export class ChatController implements vscode.Disposable {
     let hit = resolve();
     if (!hit) {
       // 索引缺这条：先按 `session/list` 重建整份血缘（跨进程 / 多层子代理都在那里），
-      // 再按旧口径刷新当前视图所属的目录（label / activity 也要最新）
+      // 再在**没有权威目录**时补一次当前视图所属的目录（label / activity 也要最新）。
+      // 已有完整目录还找不到，就是真的没有这条——不必再发 HTTP 请求。
       await this.refreshSubagentTitles();
       if (scope.subagentAddress) {
         const parent = this.scopes.get(scope.subagentAddress.parentSessionId);
-        if (parent) await this.refreshSubagentCatalog(parent);
-        else await this.fetchParentCatalog(scope);
-      } else {
+        if (parent) {
+          if (!parent.subagentCatalogReady) await this.refreshSubagentCatalog(parent);
+        } else if (!scope.subagentSiblingsReady) {
+          await this.fetchParentCatalog(scope);
+        }
+      } else if (!scope.subagentCatalogReady) {
         await this.refreshSubagentCatalog(scope);
       }
       hit = resolve();

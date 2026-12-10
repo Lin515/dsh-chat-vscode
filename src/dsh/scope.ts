@@ -102,6 +102,37 @@ export class SessionScope {
    * 会话时会整体重算（状态从服务端重算的既定口径）。
    */
   subagentSiblings: SubagentView[] = [];
+  /**
+   * 本域的**子代理目录**是否已经由一份当前的完整快照给出。
+   *
+   * `true` 表示「目录这个问题的答案已经收到」——**空数组同样是结论**（这个会话没有
+   * 子代理，或者部署根本没有加载子代理投影）。判定不能看 `subagentEntries.length`：
+   * 从 durable 事件零星拼出来的行可能非空却不完整，而权威快照也可能恰好是空的。
+   *
+   * 置位的来路只有整份值：`session/follow` 开帧的投影块、`session/control` 的
+   * baseline、`subagentCatalog` 的实时投影帧、以及 `session/projections` 的有序结果。
+   * 无水位缓存提示（`migration-required`）与形状损坏的块**不置位**——它们只配补缺，
+   * 不能抑制必要的补抓。
+   *
+   * 它是**连接代次**内的事实：连接收线与同 client 的 socket 重连都会归 `false`
+   * （见 `controller.teardownStreams` 与 `controller.onConnected`），新连接的
+   * follow / control 快照到达后重新置位。
+   */
+  subagentCatalogReady = false;
+  /**
+   * 子代理页的父目录快照（`subagentSiblings`）是否来自一份完整目录。
+   *
+   * 种子来自**已就绪**的父域，或父目录 HTTP 快照是**有序**结果时置 `true`；父域不在、
+   * 种子只是跨域血缘索引拼出来的行时保持 `false`，面板打开才会补一次父目录快照。
+   */
+  subagentSiblingsReady = false;
+  /**
+   * 父目录快照对应的事件水位（`session/projections` 的 `asOfSeq`）。
+   *
+   * 只用于拒绝迟到的父目录 HTTP 快照：已有更新水位时旧结果不许覆盖当前兄弟行。
+   * 无水位缓存提示不动它。
+   */
+  subagentSiblingsSeq: number | undefined = undefined;
   jobs: JobItemView[] = [];
   /**
    * 自动化任务的**全局目录**（`schedule/catalog` 的整份视图模型）。

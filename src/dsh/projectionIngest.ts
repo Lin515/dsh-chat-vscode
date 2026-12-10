@@ -205,7 +205,13 @@ export function ingestProjection(
   value: unknown,
   seq?: number,
 ): boolean {
+  // 形状坏的目录值**不入库**：让它占住 key 的水位，会让后面一份更低水位但可用的
+  // 快照永远被拒，补抓也就永远修不好。坏值按「这一帧没有回答目录」处理。
+  if (key === "subagentCatalog" && !isUsableSubagentCatalog(value)) return false;
   if (!scope.projections.apply(key, value, seq)) return false;
+  // 实时帧的 `subagentCatalog` 是整份目录值（不是增量补丁）：形状可用就说明目录已权威，
+  // 后续面板打开不必再补抓。坏形状不置位——不能让一份损坏的帧压掉必要的补抓。
+  if (key === "subagentCatalog" && isUsableSubagentCatalog(value)) scope.subagentCatalogReady = true;
   if (isProjectionKey(key)) dispatch(handlers, scope, key, "live");
   return true;
 }
@@ -221,7 +227,13 @@ export function ingestProjectionFrame(
     const touched = new Set<ProjectionKey>();
     for (const change of frame.changes) {
       if (!change || typeof change !== "object" || typeof change.key !== "string" || !("val" in change)) continue;
-      if (scope.projections.apply(change.key, change.val, frame.seq) && isProjectionKey(change.key)) touched.add(change.key);
+      // 坏的目录值不入库（见 `ingestProjection` 的同一条理由）
+      if (change.key === "subagentCatalog" && !isUsableSubagentCatalog(change.val)) continue;
+      if (!scope.projections.apply(change.key, change.val, frame.seq)) continue;
+      if (change.key === "subagentCatalog" && isUsableSubagentCatalog(change.val)) {
+        scope.subagentCatalogReady = true;
+      }
+      if (isProjectionKey(change.key)) touched.add(change.key);
     }
     for (const key of touched) dispatch(handlers, scope, key, "live");
   } else if (typeof frame.key === "string") {
@@ -242,11 +254,73 @@ function blockCut(block: ProjectionBlockWire | undefined): number | undefined {
 }
 
 /**
+ * `subagentCatalog` 的线值是否**形状可用**：数组，且每一项至少带一个非空字符串 id。
+ *
+ * 这是「能不能拿它回答目录」的最低门槛。`subagentCatalogFromProjection` 对坏数组是
+ * 宽容的（读不出 id 就当空串），但那种宽容只适合渲染兜底，不能用来宣称「目录已权威」。
+ *
+ * 控制器在判断 HTTP 快照能不能算「有序完整值」时用的是同一个门槛。
+ */
+export function isUsableSubagentCatalog(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+      const id = (entry as { id?: unknown }).id;
+      return typeof id === "string" && id.length > 0;
+    })
+  );
+}
+
+/**
+ * 一张**当前会话的完整投影快照**是否足以回答子代理目录（从而抑制补抓）。
+ *
+ * 判据比「收到过一块 values」严格：
+ * - `values` 必须是对象（数组 / null 是坏形状，不能当完整基线）；
+ * - 块必须带**截止水位**（`asOfSeq` 是有限数）——没有它就是局部提示；
+ * - 跟随开帧还要求水位与开窗 `cursor` 相等（契约：开帧投影块截至开窗截点）。不相等
+ *   说明它不是那次开窗的完整折叠，不能据此断定「目录就是这个」；
+ * - `subagentCatalog` 要么**缺键**（能力缺失，本身就是权威结论），要么是形状可用的
+ *   数组。存在但形状损坏的键不抑制补抓。
+ */
+function completeSnapshotAnswersCatalog(
+  block: ProjectionBlockWire | undefined,
+  cursor?: number,
+): boolean {
+  const values = block?.values;
+  const cut = blockCut(block);
+  if (!values || typeof values !== "object" || Array.isArray(values) || cut === undefined) return false;
+  if (cursor !== undefined && cut !== cursor) return false;
+  if (!Object.hasOwn(values, "subagentCatalog")) return true;
+  return isUsableSubagentCatalog((values as Record<string, unknown>).subagentCatalog);
+}
+
+/**
+ * 去掉块里**形状不可用**的 `subagentCatalog`，其余键原样保留。
+ *
+ * 坏值既不能入库（会占住水位、挡住后面可用的低水位快照），也不能被当成「能力缺失」
+ * 去清掉已有的权威行。没有坏值时返回原块（调用方可以按引用判断有没有剔除）。
+ */
+function blockWithoutBrokenCatalog(block: ProjectionBlockWire | undefined): ProjectionBlockWire | undefined {
+  const values = block?.values;
+  if (!values || typeof values !== "object" || Array.isArray(values)) return block;
+  if (!Object.hasOwn(values, "subagentCatalog")) return block;
+  if (isUsableSubagentCatalog((values as Record<string, unknown>).subagentCatalog)) return block;
+  const next = { ...(values as Record<string, unknown>) };
+  delete next.subagentCatalog;
+  return { ...block, values: next };
+}
+
+/**
  * **跟随开帧**的 `projections` 块：逐个键 `apply`（水位 = 块的 `asOfSeq`）。
  *
  * 与下面 baseline 那条路的差别是**有意照抄官方**的：跟随开帧的官方做法就是逐键
  * `store.apply(key, values[key], block.asOfSeq)`（`manager.js` 的 snapshot 分支），
  * **不清空**块里没带的键。
+ *
+ * 跟随开帧的 `projections` 是该会话的**完整**折叠（`history/controller.ts` 的
+ * `projections(observation)`），所以块到达即确立子代理目录的权威性——包括「键缺失 /
+ * 空数组」这两个结论。`cursor` 传开帧的日志截点，用来核对块确实是那次开窗的完整值。
  *
  * @returns 被改动的键
  */
@@ -254,10 +328,13 @@ export function ingestFollowSnapshot(
   handlers: ProjectionHandlers,
   scope: SessionScope,
   block: ProjectionBlockWire | undefined,
+  cursor?: number,
 ): ProjectionKey[] {
-  const cut = blockCut(block);
+  if (completeSnapshotAnswersCatalog(block, cursor)) scope.subagentCatalogReady = true;
+  const snapshot = blockWithoutBrokenCatalog(block);
+  const cut = blockCut(snapshot);
   const touched: ProjectionKey[] = [];
-  for (const [key, value] of Object.entries(blockValues(block))) {
+  for (const [key, value] of Object.entries(blockValues(snapshot))) {
     if (scope.projections.apply(key, value, cut) && isProjectionKey(key)) touched.push(key);
   }
   for (const key of touched) dispatch(handlers, scope, key, "snapshot");
@@ -284,13 +361,48 @@ export function ingestControlBaseline(
 ): ProjectionKey[] {
   const cut = blockCut(block);
   if (cut === undefined) return ingestFollowSnapshot(handlers, scope, block);
+  // 控制流 baseline 按会话分键、每块是该会话的完整投影集合：与跟随开帧同一条权威判据。
+  if (completeSnapshotAnswersCatalog(block)) scope.subagentCatalogReady = true;
+  const sanitized = blockWithoutBrokenCatalog(block);
+  // 坏目录值不参加替换：它既不许入库占水位，也不许让 seed 把已有的可用行当成
+  // 「切点上缺失」清掉。先记下旧行，seed 之后原样放回（水位一起回填）。
+  const previousCatalog =
+    sanitized === block
+      ? undefined
+      : { value: scope.projections.get("subagentCatalog"), seq: scope.projections.seqOf("subagentCatalog") };
   const touched = new Set<string>([
     ...scope.projections.truncate(cut),
-    ...scope.projections.seed(block),
+    ...scope.projections.seed(sanitized),
   ]);
+  if (previousCatalog && previousCatalog.value !== undefined && isUsableSubagentCatalog(previousCatalog.value)) {
+    scope.projections.apply("subagentCatalog", previousCatalog.value, previousCatalog.seq);
+  }
   const keys = [...touched].filter(isProjectionKey);
   for (const key of keys) dispatch(handlers, scope, key, "baseline");
   return keys;
+}
+
+/**
+ * 一个**替换型单键快照**（`session/projections` 的有序结果）：与实时帧共用同一套水位
+ * 判断，`seq` 更低或相等的旧结果被丢弃，不会覆盖 live。
+ *
+ * 与跟随开帧的整块不同，这里只提交一个键，所以 `source` 记为 `snapshot`（效果那一半
+ * 目前不区分来源，但语义要留对）。形状不可用的 `subagentCatalog` 不置权威位。
+ *
+ * @returns 这个值是否被接受（陈旧结果返回 `false`）
+ */
+export function ingestProjectionSnapshot(
+  handlers: ProjectionHandlers,
+  scope: SessionScope,
+  key: string,
+  value: unknown,
+  seq: number,
+): boolean {
+  if (key === "subagentCatalog" && !isUsableSubagentCatalog(value)) return false;
+  if (!scope.projections.apply(key, value, seq)) return false;
+  if (key === "subagentCatalog" && isUsableSubagentCatalog(value)) scope.subagentCatalogReady = true;
+  if (isProjectionKey(key)) dispatch(handlers, scope, key, "snapshot");
+  return true;
 }
 
 /**

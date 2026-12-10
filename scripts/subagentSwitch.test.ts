@@ -582,3 +582,429 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
 }
 
 console.log("subagentSwitch: 切换目录随行、回填到屏、多层树可切换、显示名同源、未读落帧、迟到 RPC 不回填、标题不冻结 ✓");
+
+// ---------- 场景九～十三：目录复用（权威快照优先，HTTP 只补必要） ----------
+//
+// 用户口径：正常已打开会话的目录由 `session/follow` 开帧与 `session/control` baseline
+// 的完整投影折叠带回；开域 / 重连 / 打开面板都不再无条件拉整份 `session/projections`。
+// 只有目录没有权威结论（或父域不在）时才补，且补来的旧水位结果不许覆盖 live；同一条
+// client 的 socket 自动重连（不走 `teardownStreams`）也必须让旧代次失效并重新补父目录。
+//
+// vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、无 token）。
+
+interface CatalogEntry extends SubagentEntry {
+  mode: "one-shot" | "continuable";
+  createdAt?: number;
+  activity?: "running" | "inactive";
+}
+
+interface CatalogScope {
+  subagentAddress?: { parentSessionId: string; mode: "one-shot" | "continuable" };
+  subagentEntries: CatalogEntry[];
+  subagentSiblings: CatalogEntry[];
+  subagentCatalogReady: boolean;
+  subagentSiblingsReady: boolean;
+  subagentSiblingsSeq: number | undefined;
+  projections: { seqOf(key: string): number | undefined; has(key: string): boolean };
+}
+
+interface Gate<T> {
+  promise: Promise<T>;
+  resolve(value: T): void;
+  reject(error: unknown): void;
+}
+
+const gateOf = <T>(): Gate<T> => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+
+/** 让排队的微任务 / 定时器续体跑完（控制器里有几处 `void` 的异步链）。 */
+const flush = async (rounds = 2): Promise<void> => {
+  for (let index = 0; index < rounds; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+};
+
+/** 子代理目录复用的驱动：可推 follow 开帧 / control baseline 与 live 投影帧，并计 RPC 次数。 */
+function makeCatalogDriver(options: {
+  items?: SessionRow[];
+  projections?: (sessionId: string) => Promise<unknown>;
+} = {}) {
+  const controller = new ChatController(
+    fakeServer() as never,
+    () => undefined,
+    fakeMemento() as never,
+    fakeMemento() as never,
+    { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
+  );
+  const projectionCalls: string[] = [];
+  const followCalls = new Map<string, number>();
+  const followItems = new Map<string, (frame: Record<string, unknown>) => void>();
+  let controlItem: ((frame: Record<string, unknown>) => void) | undefined;
+  const client = {
+    async listSessions() {
+      return { items: options.items ?? [] };
+    },
+    async request(method: string) {
+      if (method === "commands/list") return [];
+      if (method === "schedule/catalog") return [];
+      return undefined;
+    },
+    sessionProjections(sessionId: string) {
+      projectionCalls.push(sessionId);
+      return options.projections ? options.projections(sessionId) : Promise.resolve({ values: {} });
+    },
+    async scheduleCatalog() {
+      return [];
+    },
+    async listAgentPresets() {
+      return { presets: [] };
+    },
+    async permissionCatalog() {
+      return { options: [] };
+    },
+    async getJson() {
+      return undefined;
+    },
+    async settingsDescribe() {
+      return { namespaces: [] };
+    },
+    followSession(sessionId: string, handlers: { onItem(frame: Record<string, unknown>): void }) {
+      followCalls.set(sessionId, (followCalls.get(sessionId) ?? 0) + 1);
+      followItems.set(sessionId, handlers.onItem);
+      return { cancel() {} };
+    },
+    followJobs() {
+      return { cancel() {} };
+    },
+    followControl(handlers: { onItem(frame: Record<string, unknown>): void }) {
+      controlItem = handlers.onItem;
+      return { cancel() {} };
+    },
+    openEvents() {
+      return { cancel() {} };
+    },
+    openStream() {
+      return { cancel() {} };
+    },
+  };
+  const internals = controller as never as {
+    client: unknown;
+    connection: string;
+    scopes: Map<string, CatalogScope>;
+    refreshSubagents(viewId: string): Promise<void>;
+    registerSubagent(scope: unknown, entry: unknown): void;
+    onConnected(): Promise<void>;
+  };
+  internals.client = client as never;
+  internals.connection = "connected";
+  const scope = (sessionId: string): CatalogScope => {
+    const value = internals.scopes.get(sessionId);
+    assert.ok(value, `会话 ${sessionId} 的域应已建立（用例前提）`);
+    return value;
+  };
+  return {
+    projectionCalls,
+    followCalls,
+    open: (
+      viewId: string,
+      sessionId: string,
+      subagent?: { parentSessionId: string; mode: "one-shot" | "continuable" },
+    ) => controller.openSession(viewId, sessionId, subagent),
+    menu: (viewId: string) => internals.refreshSubagents(viewId),
+    reconnect: () => internals.onConnected(),
+    /** 一份 follow 开帧（`cursor` 是开窗截点，`asOfSeq` 默认与它相等）。 */
+    snapshot: (sessionId: string, cursor: number, values: Record<string, unknown>, asOfSeq = cursor): void => {
+      followItems.get(sessionId)?.({
+        type: "snapshot",
+        header: { version: 3, id: sessionId, createdAt: 1, cwd: "C:/work/demo" },
+        cursor,
+        records: [],
+        hasMore: false,
+        projections: { asOfSeq, values },
+      });
+    },
+    baseline: (blocks: Record<string, { asOfSeq: number; values: Record<string, unknown> }>) =>
+      controlItem?.({ type: "baseline", value: { projections: blocks } }),
+    projection: (sessionId: string, key: string, val: unknown, seq: number) =>
+      controlItem?.({ type: "projection", sessionId, changes: [{ key, val }], seq }),
+    register: (parentSessionId: string, entry: CatalogEntry) =>
+      internals.registerSubagent(internals.scopes.get(parentSessionId), entry),
+    entries: (sessionId: string) => scope(sessionId).subagentEntries,
+    siblings: (sessionId: string) => scope(sessionId).subagentSiblings,
+    ready: (sessionId: string) => scope(sessionId).subagentCatalogReady,
+    siblingsReady: (sessionId: string) => scope(sessionId).subagentSiblingsReady,
+  };
+}
+
+const idsOfCatalog = (entries: readonly CatalogEntry[]): string[] => entries.map((entry) => entry.id);
+const catalogRow = (id: string, label: string, createdAt = 1): CatalogEntry => ({
+  id,
+  label,
+  mode: "one-shot",
+  createdAt,
+});
+
+// ⑨ 正常打开：目录由 follow 开帧带回，开域与开面板都不拉 HTTP 快照
+{
+  const d = makeCatalogDriver();
+  await d.open("v9", ID_M);
+  assert.deepStrictEqual(
+    d.projectionCalls,
+    [],
+    "开域不再无条件拉整份目录快照（完整目录由 follow 开帧带回）",
+  );
+  d.snapshot(ID_M, 10, {
+    subagentCatalog: [catalogRow(ID_A, LABEL_A, 1), catalogRow(ID_B, LABEL_B, 2)],
+  });
+  await flush();
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)).sort(), [ID_A, ID_B].sort());
+  assert.strictEqual(d.ready(ID_M), true, "follow 开帧的完整目录要立即可用");
+  await d.menu("v9");
+  assert.deepStrictEqual(d.projectionCalls, [], "目录已权威时打开面板不再拉整份快照");
+  console.log("  ⑨ 正常打开：follow 开帧即目录，开域/面板零 RPC ✓");
+}
+
+// ⑨b control baseline 同样带回完整目录时不再拉
+{
+  const d = makeCatalogDriver();
+  await d.open("v9b", ID_M);
+  d.baseline({ [ID_M]: { asOfSeq: 5, values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] } } });
+  await flush();
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A]);
+  assert.strictEqual(d.ready(ID_M), true);
+  await d.menu("v9b");
+  assert.deepStrictEqual(d.projectionCalls, [], "control baseline 已带回完整目录时不再拉");
+  console.log("  ⑨b control baseline 即目录，不再拉 ✓");
+}
+
+// ⑩ 权威空数组 / 键缺失都是结论，不能按 entries.length 反推“没拿到”
+{
+  const d = makeCatalogDriver();
+  await d.open("v10", ID_M);
+  d.snapshot(ID_M, 3, { subagentCatalog: [] });
+  assert.strictEqual(d.ready(ID_M), true, "权威空数组同样是结论");
+  await d.menu("v10");
+  assert.deepStrictEqual(d.projectionCalls, [], "空目录不需要再拉一次");
+}
+{
+  const d = makeCatalogDriver();
+  await d.open("v10b", ID_M);
+  d.baseline({ [ID_M]: { asOfSeq: 5, values: { subagentCatalog: [] } } });
+  assert.strictEqual(d.ready(ID_M), true, "空 baseline 同样是结论");
+  await d.menu("v10b");
+  assert.deepStrictEqual(d.projectionCalls, []);
+}
+{
+  const d = makeCatalogDriver();
+  await d.open("v10c", ID_M);
+  // 完整块里没有这个键 = 部署没有加载子代理能力（能力缺失，不是“还没收到”）
+  d.snapshot(ID_M, 4, { title: "只有标题" });
+  assert.strictEqual(d.ready(ID_M), true, "完整 values 缺键 = 能力缺失，也是结论");
+  await d.menu("v10c");
+  assert.deepStrictEqual(d.projectionCalls, []);
+  console.log("  ⑩ 权威空数组 / 缺键都不重拉 ✓");
+}
+
+// ⑩b 损坏值与不完整块不许抑制补抓
+{
+  const d = makeCatalogDriver();
+  await d.open("v10d", ID_M);
+  d.snapshot(ID_M, 4, { subagentCatalog: { broken: true } });
+  assert.strictEqual(d.ready(ID_M), false, "形状损坏的目录值不能宣称权威");
+  await d.menu("v10d");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M], "损坏帧之后仍要补一次");
+}
+{
+  const d = makeCatalogDriver();
+  await d.open("v10e", ID_M);
+  // 块水位与开窗截点不符：不是这次开窗的完整折叠，不能据此断定目录
+  d.snapshot(ID_M, 8, { subagentCatalog: [] }, 7);
+  assert.strictEqual(d.ready(ID_M), false, "水位与开窗截点不符的块不算完整基线");
+  await d.menu("v10e");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M], "不完整块之后仍要补一次");
+  console.log("  ⑩b 损坏 / 不完整块不抑制补抓 ✓");
+}
+{
+  // 损坏值不许占住水位：否则后面一份**更低水位但可用**的快照会被 ProjectionStore
+  // 拒掉，补抓永远修不好。这里用损坏的 follow 块（水位 10）+ 有序快照（水位 3）验证。
+  const d = makeCatalogDriver({
+    projections: async () => ({
+      kind: "sequenced",
+      asOfSeq: 3,
+      values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] },
+    }),
+  });
+  await d.open("v10f", ID_M);
+  d.snapshot(ID_M, 10, { subagentCatalog: { broken: true } });
+  assert.strictEqual(d.ready(ID_M), false);
+  await d.menu("v10f");
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A], "损坏值没占住水位，低水位可用快照仍能补上");
+  assert.strictEqual(d.ready(ID_M), true, "可用的有序快照落地后确立权威");
+  console.log("  ⑩c 损坏值不占水位、不挡低水位补抓 ✓");
+}
+
+// ⑪ 没有权威目录时才补，且单飞；有序结果落地后不再拉
+{
+  const gate = gateOf<unknown>();
+  const d = makeCatalogDriver({ projections: () => gate.promise });
+  await d.open("v11", ID_M);
+  const first = d.menu("v11");
+  const second = d.menu("v11");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M], "没有权威目录时补一次，在飞时单飞");
+  gate.resolve({ kind: "sequenced", asOfSeq: 7, values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] } });
+  await Promise.all([first, second]);
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A]);
+  assert.strictEqual(d.ready(ID_M), true);
+  await d.menu("v11");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M], "有序结果落地后不再拉");
+  console.log("  ⑪ 缺失才补、单飞、有序结果落地后不再拉 ✓");
+}
+
+// ⑪b 无序号缓存提示：只补缺、不覆盖已知行、不宣称权威
+{
+  const d = makeCatalogDriver({
+    projections: async () => ({
+      kind: "migration-required",
+      values: {
+        subagentCatalog: [catalogRow(ID_A, "缓存里的旧名字"), catalogRow(ID_B, LABEL_B, 2)],
+      },
+    }),
+  });
+  await d.open("v11b", ID_M);
+  d.register(ID_M, catalogRow(ID_A, "实时名字"));
+  await d.menu("v11b");
+  const rows = d.entries(ID_M);
+  assert.strictEqual(
+    rows.find((entry) => entry.id === ID_A)?.label,
+    "实时名字",
+    "无序号缓存不许覆盖已知的实时行",
+  );
+  assert.ok(rows.some((entry) => entry.id === ID_B), "缓存提示里缺的行要补进来");
+  assert.strictEqual(d.ready(ID_M), false, "缓存提示不宣称权威");
+  await d.menu("v11b");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M, ID_M], "缓存提示不抑制下一次必要补抓");
+  console.log("  ⑪b 缓存提示只补缺、不覆盖、不抑制补抓 ✓");
+}
+
+// ⑫ 迟到的低水位 HTTP 结果不许覆盖 live 新值
+{
+  const gate = gateOf<unknown>();
+  const d = makeCatalogDriver({ projections: () => gate.promise });
+  await d.open("v12", ID_M);
+  const pending = d.menu("v12");
+  // 请求在飞时 live 先到：新水位 20，目录 [ID_A]
+  d.projection(ID_M, "subagentCatalog", [catalogRow(ID_A, LABEL_A)], 20);
+  assert.strictEqual(d.ready(ID_M), true, "live 目录帧同样确立权威");
+  gate.resolve({ kind: "sequenced", asOfSeq: 15, values: { subagentCatalog: [catalogRow(ID_B, LABEL_B)] } });
+  await pending;
+  await flush();
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A], "低水位 HTTP 结果不许写进目录");
+  console.log("  ⑫ 迟到水位被拒、不覆盖 live ✓");
+}
+
+// ⑬ 同一条 client 的 socket 自动重连（不走 teardownStreams）：旧代次作废、父目录重新补
+{
+  const d = makeCatalogDriver({
+    projections: async (sessionId) =>
+      sessionId === ID_M
+        ? { kind: "sequenced", asOfSeq: 5, values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] } }
+        : { values: {} },
+  });
+  await d.open("v13", ID_B, { parentSessionId: ID_M, mode: "one-shot" });
+  await flush();
+  assert.deepStrictEqual(d.projectionCalls, [ID_M], "父域不在时补一次父目录");
+  assert.strictEqual(d.siblingsReady(ID_B), true, "有序父目录快照落地后算完整");
+  await d.menu("v13");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M], "父目录已完整时开面板不再拉");
+
+  const reconnected = d.reconnect();
+  assert.deepStrictEqual(
+    d.projectionCalls,
+    [ID_M, ID_M],
+    "同 client 重连要重新补父目录（旧的一次性完整结论不许挡住）",
+  );
+  assert.strictEqual(d.siblingsReady(ID_B), false, "重连先让兄弟快照权威性失效");
+  await reconnected;
+  await flush();
+  assert.strictEqual(d.siblingsReady(ID_B), true, "重连后的父目录快照重新确立完整");
+  assert.strictEqual(d.followCalls.get(ID_B), 2, "同 client 重连要重开跟随流（重铺完整目录）");
+  console.log("  ⑬ 同 client 重连：权威作废、父目录重补、流重开 ✓");
+}
+
+// ⑬b 重连前发出的父目录 RPC 迟到：代次已变，结果不许写进目录
+{
+  const gates: Gate<unknown>[] = [];
+  const d = makeCatalogDriver({
+    projections: () => {
+      const gate = gateOf<unknown>();
+      gates.push(gate);
+      return gate.promise;
+    },
+  });
+  await d.open("v13b", ID_B, { parentSessionId: ID_M, mode: "one-shot" });
+  assert.strictEqual(gates.length, 1, "前置：父目录请求已发出");
+  const reconnected = d.reconnect();
+  assert.strictEqual(gates.length, 2, "重连要重新发父目录请求");
+  gates[0].resolve({
+    kind: "sequenced",
+    asOfSeq: 9,
+    values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] },
+  });
+  await flush();
+  assert.deepStrictEqual(d.siblings(ID_B), [], "旧代次的父目录结果不许写进兄弟快照");
+  gates[1].resolve({
+    kind: "sequenced",
+    asOfSeq: 10,
+    values: { subagentCatalog: [catalogRow(ID_B, LABEL_B), catalogRow("child-sibling", "兄弟C")] },
+  });
+  await reconnected;
+  await flush();
+  assert.deepStrictEqual(idsOfCatalog(d.siblings(ID_B)).sort(), [ID_B, "child-sibling"].sort());
+  console.log("  ⑬b 同 client 重连：迟到 RPC 按代次拒收 ✓");
+}
+
+// ⑬c 重连要清掉在飞的目录单飞表：开面板必须发**当前代次**的请求，不能复用旧任务
+{
+  const gates: Gate<unknown>[] = [];
+  const d = makeCatalogDriver({
+    projections: () => {
+      const gate = gateOf<unknown>();
+      gates.push(gate);
+      return gate.promise;
+    },
+  });
+  await d.open("v13c", ID_M);
+  const firstMenu = d.menu("v13c");
+  assert.strictEqual(gates.length, 1, "前置：第一次面板补抓已发出");
+  const reconnected = d.reconnect();
+  const secondMenu = d.menu("v13c");
+  assert.strictEqual(gates.length, 2, "重连后开面板不能复用旧代次的在飞任务（会等于没发请求）");
+  gates[0].resolve({
+    kind: "sequenced",
+    asOfSeq: 9,
+    values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] },
+  });
+  await firstMenu;
+  await flush();
+  assert.deepStrictEqual(d.entries(ID_M), [], "旧代次结果被拒，目录保持未补状态");
+  gates[1].resolve({
+    kind: "sequenced",
+    asOfSeq: 10,
+    values: { subagentCatalog: [catalogRow(ID_B, LABEL_B)] },
+  });
+  await Promise.all([secondMenu, reconnected]);
+  await flush();
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_B], "当前代次的请求补上目录");
+  console.log("  ⑬c 同 client 重连：单飞表清空，面板重开走当前请求 ✓");
+}
+
+console.log(
+  "subagentSwitch: 目录复用（权威快照优先 / 空数组不拉 / 缺失单飞补 / 迟到水位拒收 / 同 client 重连作废旧代次）✓",
+);

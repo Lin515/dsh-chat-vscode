@@ -396,29 +396,29 @@ console.log("subagentPanel: 一次性子代理只读 ✓");
     "registerSubagent 要并入目录（不是整表替换）",
   );
 
-  // 3) 打底：域创建与重连各拉一次 RPC —— 重载窗口后不点开导航也得有列表
-  const bootstraps = controller.match(/void this\.refreshSubagentCatalog\(scope\);/g) ?? [];
-  assert.ok(
-    bootstraps.length >= 2,
-    `域创建与 onConnected 都要打底（数到的调用点：${bootstraps.length} 个）`,
-  );
-  // 只看 `ensureScope` 那一段：别处（`onConnected`）也有同样的调用文本，
-  // 整文件正则会在错的地方匹配成功（本仓库「断言钉错东西」的老毛病）
+  // 3) 目录不再靠「每次开域 / 重连都拉一份快照」打底：follow 开帧与 control baseline
+  //    本身就带完整投影折叠，重载窗口零点击看到目录由它们保证（行为回归见
+  //    `subagentSwitch.test.ts` 的「目录复用」场景；这里只钉**没有**无条件拉取）。
   const ensureStart = controller.indexOf("private ensureScope(");
-  const ensureBody = controller.slice(ensureStart, controller.indexOf("private ensureDefaultModelApplied("));
+  const ensureBody = controller.slice(ensureStart, controller.indexOf("private ensureDefaultsApplied("));
   assert.ok(ensureStart >= 0, "controller 必须有 ensureScope");
   assert.ok(
-    /this\.openScopeFollow\(scope\);[\s\S]{0,1200}?void this\.refreshSubagentCatalog\(scope\);/.test(ensureBody),
-    "ensureScope 建域后要打底（这是「重载窗口零点击」的那一下）",
+    !/refreshSubagentCatalog\(scope\)/.test(ensureBody),
+    "ensureScope 建域后不再无条件拉目录快照（完整目录由 follow 开帧 / control baseline 带回来）",
   );
+  const connectedStart = controller.indexOf("private async onConnected(");
+  const connectedBody = controller.slice(connectedStart, controller.indexOf("private connectionPatch("));
+  assert.ok(connectedStart >= 0, "controller 必须有 onConnected");
   assert.ok(
-    /for \(const scope of this\.scopes\.values\(\)\) void this\.refreshSubagentCatalog\(scope\);/.test(controller),
-    "onConnected 要对所有域重拉（掉线期间建立的子代理没有任何帧能到）",
+    !/for \(const scope of this\.scopes\.values\(\)\) void this\.refreshSubagentCatalog\(scope\);/.test(
+      connectedBody,
+    ),
+    "onConnected 不再对所有域批量重拉目录（重开的流会重铺完整目录）",
   );
 
   // 3b) 恢复路径直接落到子代理页时，父目录用投影 RPC 补（单发 RPC，不开父域）
   assert.ok(
-    /private async fetchParentCatalog\(scope: SessionScope\): Promise<void> \{[\s\S]{0,400}sessionProjections\(parentId\)/.test(
+    /private fetchParentCatalog\(scope: SessionScope\): Promise<void> \{[\s\S]{0,1200}sessionProjections\(parentId\)/.test(
       controller,
     ),
     "父会话域不在时要用 session/projections 把父目录补进来（切换下拉才有兄弟行）",
@@ -428,10 +428,18 @@ console.log("subagentPanel: 一次性子代理只读 ✓");
   //    整表替换会把事件/状态中继刚拿到的条目一起丢掉）；失败时保留现有列表
   const refresh = controller.slice(controller.indexOf("private refreshSubagentCatalog"));
   const refreshBody = refresh.slice(0, refresh.indexOf("private async refreshSubagents"));
-  const entriesAt = refreshBody.indexOf("subagentCatalogFromProjection(value?.values?.subagentCatalog)");
-  const mergeAt = refreshBody.indexOf("this.mergeSubagentEntries(scope, entries)");
-  assert.ok(entriesAt >= 0, "refreshSubagentCatalog 要读 `subagentCatalog` 投影快照");
-  assert.ok(mergeAt > entriesAt, "投影快照要并入，不是整表替换");
+  assert.ok(
+    /sessionProjections\(scope\.sessionId\)/.test(refreshBody),
+    "refreshSubagentCatalog 要读 `session/projections` 快照",
+  );
+  const entriesAt = refreshBody.indexOf("subagentCatalogFromProjection(raw)");
+  assert.ok(entriesAt >= 0, "refreshSubagentCatalog 要解析块里的 `subagentCatalog`");
+  assert.ok(
+    /ingestProjectionSnapshot\([\s\S]{0,200}"subagentCatalog"/.test(refreshBody),
+    "有序快照要走 ProjectionStore 水位（旧结果不能覆盖 live）",
+  );
+  const mergeAt = refreshBody.indexOf("this.mergeSubagentEntries(scope, missing)");
+  assert.ok(mergeAt >= 0, "无序号缓存提示只补缺失行（并入，不是整表替换）");
   assert.ok(
     !/entries: \[\]/.test(refreshBody),
     "快照失败时不许发空列表——那会把一次瞬时故障说成「这个会话没有子代理」",
