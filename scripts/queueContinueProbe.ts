@@ -38,7 +38,7 @@ if (!PROBE_SUPERVISOR_ROOT || !/dsh-chat-sup-probe-/.test(PROBE_SUPERVISOR_ROOT)
 import { randomUUID } from "node:crypto";
 import { DshClient } from "../src/dsh/client";
 import { SupervisorManager } from "../src/dsh/supervisorManager";
-import { queueItemsFromInbox } from "../src/dsh/queueView";
+import { queueIdsFromControlFrame } from "./queueProbeFrame";
 
 const log = (line: string) => console.log(`[probe] ${line}`);
 const server = new SupervisorManager({ url: "", command: "dsh web --port 0 --no-open", log });
@@ -86,23 +86,7 @@ function observe(sessionId: string) {
   });
   const control = client!.followControl({
     onItem: (value) => {
-      const frame = value as {
-        type?: string;
-        sessionId?: string;
-        items?: unknown[];
-        key?: string;
-        value?: {
-          queues?: Record<string, unknown[]>;
-          projections?: Record<string, { values?: Record<string, unknown> }>;
-        };
-      };
-      // 队列走 `inbox` 投影（与宿主侧 controller.onControlFrame 同一套映射）。
-      if (frame?.type === "projection" && frame.sessionId === sessionId && frame.key === "inbox") {
-        queue = queueItemsFromInbox(frame.value).map((entry) => entry.view.id);
-      } else if (frame?.type === "baseline") {
-        const inbox = frame.value?.projections?.[sessionId]?.values?.inbox;
-        if (inbox !== undefined) queue = queueItemsFromInbox(inbox).map((entry) => entry.view.id);
-      }
+      queue = queueIdsFromControlFrame(value, sessionId) ?? queue;
     },
   });
   return {

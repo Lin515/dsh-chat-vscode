@@ -248,6 +248,7 @@
 - [smoke.ts](<smoke.ts>) — 耗 token：端到端冒烟（连接 → 建会话 → 发消息 → 收流），dsh 演进时抓静默错配。
 - [commandE2E.ts](<commandE2E.ts>) — 耗 token：斜杠命令通道 + 投影形状的契约对拍。
 - [queueEscE2E.ts](<queueEscE2E.ts>) — 耗 token：ESC 中止并把队首消息发出的端到端语义。
+- [queueProbeFrame.ts](<queueProbeFrame.ts>) — 两个队列探针共用的控制帧解码器，读取基线及新旧实时投影中的队列项 id。
 - [supervisorReloadProbe.ts](<supervisorReloadProbe.ts>) — 零 token：R1 重载窗口不打断后台（架构核心断言）。
 - [supervisorScenariosProbe.ts](<supervisorScenariosProbe.ts>) — 零 token：R2 共享 / R4 并发 / R5 自愈 / R6 可停。
 - [supervisorIdleProbe.ts](<supervisorIdleProbe.ts>) — 零 token：R3 空闲退场（超时干净退场不留孤儿）。

@@ -15,6 +15,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { queueItemsFromInbox, type QueuedItemEntry } from "../src/dsh/queueView";
+import { queueIdsFromControlFrame } from "./queueProbeFrame";
 
 const originText = "把这两个文件的启动逻辑合并到一个入口";
 const wireText = "文件 src/server/index.ts 的内容：\n```\n...\n```\n\n" + originText;
@@ -44,6 +45,22 @@ const brief = (entries: QueuedItemEntry[]) =>
     hasMedia: entry.view.hasMedia,
     content: entry.content,
   }));
+
+// 两个耗 token 探针只共享纯解码器，离线测试不加载探针入口。
+{
+  const read = (frame: unknown) => queueIdsFromControlFrame(frame, "s");
+  const legacy = { type: "projection", sessionId: "s", key: "inbox", value: inboxFixture };
+  const ids = ["q1", "q2", "s1"];
+  assert.deepStrictEqual(read({ type: "baseline", value: { projections: { s: { values: { inbox: inboxFixture } } } } }), ids);
+  assert.deepStrictEqual(read(legacy), ids);
+  const changes = [null, { key: "title", val: "标题" }, { key: "inbox", val: inboxFixture }];
+  assert.deepStrictEqual(read({ type: "projection", sessionId: "s", changes }), ids);
+  assert.strictEqual(read({ ...legacy, sessionId: "other", changes }), undefined);
+  for (const invalid of [[], null, [{ key: "title", val: "" }], [{ key: "inbox" }]]) {
+    assert.strictEqual(read({ ...legacy, changes: invalid }), undefined, "新字段存在就不回读旧值");
+  }
+  assert.deepStrictEqual(read({ ...legacy, changes: [{ key: "inbox", val: { "next-turn": [] } }] }), []);
+}
 
 // ---------- 1. 折算结果与顺序 ----------
 {
