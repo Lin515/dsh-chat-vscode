@@ -706,7 +706,7 @@ export class DshClient {
     asOfSeq?: number;
     values?: Record<string, unknown>;
   } | null> {
-    return this.request("session/projections", { sessionId });
+    return this.request("session/projections", { request: { sessionId } });
   }
 
   /**

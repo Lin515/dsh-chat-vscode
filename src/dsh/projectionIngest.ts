@@ -37,6 +37,7 @@ import {
   contextPressureFromProjection,
   goalFromProjection,
   imageLimitsFromProjection,
+  isSubagentCatalogRow,
   modelSelectionFromProjection,
   permissionFromProjection,
   planModeFromProjection,
@@ -211,7 +212,7 @@ export function ingestProjection(
   if (!scope.projections.apply(key, value, seq)) return false;
   // 实时帧的 `subagentCatalog` 是整份目录值（不是增量补丁）：形状可用就说明目录已权威，
   // 后续面板打开不必再补抓。坏形状不置位——不能让一份损坏的帧压掉必要的补抓。
-  if (key === "subagentCatalog" && isUsableSubagentCatalog(value)) scope.subagentCatalogReady = true;
+  if (key === "subagentCatalog") scope.subagentCatalogReady = true;
   if (isProjectionKey(key)) dispatch(handlers, scope, key, "live");
   return true;
 }
@@ -230,9 +231,7 @@ export function ingestProjectionFrame(
       // 坏的目录值不入库（见 `ingestProjection` 的同一条理由）
       if (change.key === "subagentCatalog" && !isUsableSubagentCatalog(change.val)) continue;
       if (!scope.projections.apply(change.key, change.val, frame.seq)) continue;
-      if (change.key === "subagentCatalog" && isUsableSubagentCatalog(change.val)) {
-        scope.subagentCatalogReady = true;
-      }
+      if (change.key === "subagentCatalog") scope.subagentCatalogReady = true;
       if (isProjectionKey(change.key)) touched.add(change.key);
     }
     for (const key of touched) dispatch(handlers, scope, key, "live");
@@ -253,23 +252,9 @@ function blockCut(block: ProjectionBlockWire | undefined): number | undefined {
   return typeof block?.asOfSeq === "number" && Number.isFinite(block.asOfSeq) ? block.asOfSeq : undefined;
 }
 
-/**
- * `subagentCatalog` 的线值是否**形状可用**：数组，且每一项至少带一个非空字符串 id。
- *
- * 这是「能不能拿它回答目录」的最低门槛。`subagentCatalogFromProjection` 对坏数组是
- * 宽容的（读不出 id 就当空串），但那种宽容只适合渲染兜底，不能用来宣称「目录已权威」。
- *
- * 控制器在判断 HTTP 快照能不能算「有序完整值」时用的是同一个门槛。
- */
+/** 权威目录必须每行都可用；缓存提示则由读取器逐行筛选。 */
 export function isUsableSubagentCatalog(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.every((entry) => {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-      const id = (entry as { id?: unknown }).id;
-      return typeof id === "string" && id.length > 0;
-    })
-  );
+  return Array.isArray(value) && value.every(isSubagentCatalogRow);
 }
 
 /**
@@ -330,11 +315,13 @@ export function ingestFollowSnapshot(
   block: ProjectionBlockWire | undefined,
   cursor?: number,
 ): ProjectionKey[] {
-  if (completeSnapshotAnswersCatalog(block, cursor)) scope.subagentCatalogReady = true;
-  const snapshot = blockWithoutBrokenCatalog(block);
-  const cut = blockCut(snapshot);
+  const complete = cursor !== undefined && completeSnapshotAnswersCatalog(block, cursor);
+  if (complete) scope.subagentCatalogReady = true;
+  const cut = blockCut(block);
   const touched: ProjectionKey[] = [];
-  for (const [key, value] of Object.entries(blockValues(snapshot))) {
+  for (const [key, value] of Object.entries(blockValues(block))) {
+    // 不完整目录不能占住水位、覆盖现有身份或阻挡后续补抓。其余键仍逐键摄入。
+    if (key === "subagentCatalog" && !complete) continue;
     if (scope.projections.apply(key, value, cut) && isProjectionKey(key)) touched.push(key);
   }
   for (const key of touched) dispatch(handlers, scope, key, "snapshot");
@@ -376,6 +363,7 @@ export function ingestControlBaseline(
   ]);
   if (previousCatalog && previousCatalog.value !== undefined && isUsableSubagentCatalog(previousCatalog.value)) {
     scope.projections.apply("subagentCatalog", previousCatalog.value, previousCatalog.seq);
+    touched.delete("subagentCatalog");
   }
   const keys = [...touched].filter(isProjectionKey);
   for (const key of keys) dispatch(handlers, scope, key, "baseline");
@@ -400,7 +388,7 @@ export function ingestProjectionSnapshot(
 ): boolean {
   if (key === "subagentCatalog" && !isUsableSubagentCatalog(value)) return false;
   if (!scope.projections.apply(key, value, seq)) return false;
-  if (key === "subagentCatalog" && isUsableSubagentCatalog(value)) scope.subagentCatalogReady = true;
+  if (key === "subagentCatalog") scope.subagentCatalogReady = true;
   if (isProjectionKey(key)) dispatch(handlers, scope, key, "snapshot");
   return true;
 }

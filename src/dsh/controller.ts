@@ -2706,8 +2706,9 @@ export class ChatController implements vscode.Disposable {
         // 有序快照：缺键 = 没有子代理能力（权威空），由水位标记完整；形状损坏的数组
         // 不能宣称权威，也不能抑制后续补抓——降级成「补缺提示」处理。
         const usable = !present || isUsableSubagentCatalog(raw);
-        const entries = subagentCatalogFromProjection(raw).filter((entry) => entry.id.length > 0);
-        if (sequenced && usable) {
+        const entries = subagentCatalogFromProjection(raw);
+        const authoritative = sequenced && usable;
+        if (authoritative) {
           scope.subagentSiblingsSeq = cut;
           scope.subagentSiblingsReady = true;
         }
@@ -2716,9 +2717,7 @@ export class ChatController implements vscode.Disposable {
         // asOfSeq 折叠，可能落后于本地刚发生的变化。投影行优先（较新），本地
         // 多出来的行原样保留；无序号缓存提示则**只补缺失行**，绝不覆盖已知行。
         const known = scope.subagentSiblings;
-        const candidates = sequenced && usable ? entries : entries.filter(
-          (entry) => !known.some((item) => item.id === entry.id),
-        );
+        const candidates = authoritative ? entries : this.missingCatalogRows(parentId, known, entries);
         if (!candidates.length) {
           // 有序空结论也要把「不必再补抓」记下（只置位、不发帧：兄弟行没变）
           this.log(`[subagents] 会话=${scope.sessionId} 父目录（投影）0 条`);
@@ -2734,10 +2733,12 @@ export class ChatController implements vscode.Disposable {
           ...known.filter((item) => !candidates.some((entry) => entry.id === item.id)),
         ];
         scope.subagentSiblings = merged;
-        // 父目录投影同样是血缘证据：这些行都是 parentId 的直接下级
-        for (const entry of merged) this.noteSubagentIndex(parentId, entry);
+        // 只登记本次收到的候选，不能把旧种子随新行重新写回跨域索引。
+        for (const entry of candidates) {
+          if (authoritative || !this.subagentIndex.has(entry.id)) this.noteSubagentIndex(parentId, entry);
+        }
         this.log(
-          `[subagents] 会话=${scope.sessionId} 父目录（投影）${entries.length} 条${sequenced && usable ? "" : "（缓存提示，只补缺）"}`,
+          `[subagents] 会话=${scope.sessionId} 父目录（投影）${entries.length} 条${authoritative ? "" : "（缓存提示，只补缺）"}`,
         );
         // 补齐的是**本会话域**的父目录快照：把重算后的上下文直接发给看这个会话的窗口。
         // 不能写 syncSubagentContext(本会话id)——那条的参数语义是「父会话 id」，通知的
@@ -8262,6 +8263,31 @@ export class ChatController implements vscode.Disposable {
     this.deliverSubagentList(scope);
   }
 
+  /** 缓存只能补缺。域内缺行不等于跨域未知：同父沿用索引身份，异父不采纳。 */
+  private missingCatalogRows(
+    parentId: string,
+    known: readonly SubagentView[],
+    entries: readonly SubagentCatalogEntryView[],
+  ): SubagentCatalogEntryView[] {
+    const seen = new Set(known.map((entry) => entry.id));
+    const missing: SubagentCatalogEntryView[] = [];
+    for (const entry of entries) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      const indexed = this.subagentIndex.get(entry.id);
+      if (!indexed) missing.push(entry);
+      else if (indexed.parentSessionId === parentId) {
+        missing.push({
+          id: indexed.id,
+          mode: indexed.mode,
+          label: indexed.label ?? indexed.id,
+          ...(indexed.createdAt === undefined ? {} : { createdAt: indexed.createdAt }),
+        });
+      }
+    }
+    return missing;
+  }
+
   /**
    * 把若干目录条并入本域（`upsertSubagent` 的写回顾问点）。
    *
@@ -8269,7 +8295,11 @@ export class ChatController implements vscode.Disposable {
    *   `subagent/catalog` 反复送进来，每次照发一帧会让面板无谓重渲染；日志同理（否则
    *   「注册子代理」那行会在每次重连时刷一遍）。
    */
-  private mergeSubagentEntries(scope: SessionScope, entries: readonly SubagentView[]): boolean {
+  private mergeSubagentEntries(
+    scope: SessionScope,
+    entries: readonly SubagentView[],
+    source: "catalog" | "cache" = "catalog",
+  ): boolean {
     let next = scope.subagentEntries;
     let changed = false;
     for (const entry of entries) {
@@ -8277,7 +8307,7 @@ export class ChatController implements vscode.Disposable {
       // 过滤集合（见 `subagentSessionIds`）与跨域血缘索引（标题点击后的树要画到
       // 没打开过的祖先 / 兄弟）
       this.subagentSessionIds.add(entry.id);
-      this.noteSubagentIndex(scope.sessionId, entry);
+      if (source !== "cache" || !this.subagentIndex.has(entry.id)) this.noteSubagentIndex(scope.sessionId, entry);
       // 目录来源给不出驻留状态与「用户已读」，两项都由宿主账本补齐（见 `decorateSubagent`）
       const known = this.decorateSubagent(entry);
       const existing = next.find((item) => item.id === known.id);
@@ -14253,23 +14283,17 @@ export class ChatController implements vscode.Disposable {
             this.log(`[subagents] 会话=${scope.sessionId} 目录 ${scope.subagentEntries.length} 条（有序快照）`);
             return;
           }
-          // 低水位结果被拒：**先不立权威位**。本地那一行如果形状损坏，后续补抓仍要发生；
-          // 只有确认本地已有可用的更新值（同水位重放 / 本地确实更新）时，目录才算答完了。
-          if (isUsableSubagentCatalog(scope.projections.get("subagentCatalog"))) {
-            scope.subagentCatalogReady = true;
-          }
+          // 被拒的结果不能确立就绪；更新的实时帧已自行置位，旧连接遗留值则不算。
           this.log(
             `[subagents] 会话=${scope.sessionId} 目录快照陈旧（${cut} ≤ ${String(previousSeq)}），丢弃`,
           );
           return;
         }
         // 无序号缓存提示：**只补缺失行**，不覆盖已知行、不置权威位
-        const entries = subagentCatalogFromProjection(raw).filter((entry) => entry.id.length > 0);
-        if (!entries.length) return;
-        const known = new Set(scope.subagentEntries.map((entry) => entry.id));
-        const missing = entries.filter((entry) => !known.has(entry.id));
+        const entries = subagentCatalogFromProjection(raw);
+        const missing = this.missingCatalogRows(scope.sessionId, scope.subagentEntries, entries);
         if (!missing.length) return;
-        const listChanged = this.mergeSubagentEntries(scope, missing);
+        const listChanged = this.mergeSubagentEntries(scope, missing, "cache");
         if (listChanged) this.deliverSubagentList(scope);
         this.log(`[subagents] 会话=${scope.sessionId} 目录补缺 ${missing.length} 条（缓存提示）`);
       } catch (error) {

@@ -160,6 +160,21 @@ export function planModeFromProjection(value: unknown): boolean {
   return pending ? !active : active;
 }
 
+/** 目录整值验形与缓存逐行补缺共用；不能把任意值强转成会话 id 或只读身份。 */
+export function isSubagentCatalogRow(value: unknown): value is {
+  id: string;
+  mode: "continuable" | "one-shot" | "unknown" | "external";
+  createdAt?: number;
+  label?: string;
+} {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { id, mode, createdAt, label } = value as Record<string, unknown>;
+  return typeof id === "string" && id.trim().length > 0
+    && (mode === "continuable" || mode === "one-shot" || mode === "unknown" || mode === "external")
+    && (createdAt === undefined || Number.isFinite(createdAt))
+    && (label === undefined || typeof label === "string");
+}
+
 /**
  * `subagentCatalog` 投影 → 子代理列表。
  *
@@ -172,21 +187,15 @@ export function planModeFromProjection(value: unknown): boolean {
  * @param value 投影值（数组）。
  */
 export function subagentCatalogFromProjection(value: unknown): SubagentCatalogEntryView[] {
-  const entries = Array.isArray(value) ? value : [];
-  return entries.map((entry) => {
-    const child = entry as { id?: unknown; createdAt?: unknown; mode?: unknown; label?: unknown };
-    const id = String(child.id ?? "");
+  if (!Array.isArray(value)) return [];
+  return value.filter(isSubagentCatalogRow).map((child) => {
+    const id = child.id;
     return {
       id,
-      ...(typeof child.createdAt === "number" && Number.isFinite(child.createdAt)
-        ? { createdAt: child.createdAt }
-        : {}),
-      label: typeof child.label === "string" && child.label ? child.label : id,
-      // `SubagentCatalogEntry` 是判别联合：continuable 必带 label，one-shot 的 label 可省。
-      // 0.1.7-alpha.1 起还多一个 `{mode:'unknown', label?}`（认不出模式的候选）。认不出就按
-      // one-shot 处理——拿它去 follow 不会被鉴权拒绝，反过来会；界面据此显示「一次性」，
-      // 比显示成「持续」（点开会 `subagent/unauthorized`）安全。
-      mode: child.mode === "continuable" ? ("continuable" as const) : ("one-shot" as const),
+      ...(child.createdAt === undefined ? {} : { createdAt: child.createdAt }),
+      label: child.label || id,
+      // unknown / external 是契约内的模式，但都不能作为可继续的会话。
+      mode: child.mode === "continuable" ? "continuable" : "one-shot",
     };
   });
 }

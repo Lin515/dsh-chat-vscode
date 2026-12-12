@@ -438,7 +438,7 @@ console.log("subagentPanel: 一次性子代理只读 ✓");
     /ingestProjectionSnapshot\([\s\S]{0,200}"subagentCatalog"/.test(refreshBody),
     "有序快照要走 ProjectionStore 水位（旧结果不能覆盖 live）",
   );
-  const mergeAt = refreshBody.indexOf("this.mergeSubagentEntries(scope, missing)");
+  const mergeAt = refreshBody.indexOf('this.mergeSubagentEntries(scope, missing, "cache")');
   assert.ok(mergeAt >= 0, "无序号缓存提示只补缺失行（并入，不是整表替换）");
   assert.ok(
     !/entries: \[\]/.test(refreshBody),

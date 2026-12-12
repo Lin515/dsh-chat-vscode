@@ -698,6 +698,7 @@ function makeCatalogDriver(options: {
     client: unknown;
     connection: string;
     scopes: Map<string, CatalogScope>;
+    subagentIndex: Map<string, { parentSessionId: string; mode: string; label?: string }>;
     refreshSubagents(viewId: string): Promise<void>;
     registerSubagent(scope: unknown, entry: unknown): void;
     onConnected(): Promise<void>;
@@ -738,6 +739,8 @@ function makeCatalogDriver(options: {
     register: (parentSessionId: string, entry: CatalogEntry) =>
       internals.registerSubagent(internals.scopes.get(parentSessionId), entry),
     entries: (sessionId: string) => scope(sessionId).subagentEntries,
+    indexed: (id: string) => internals.subagentIndex.get(id),
+    seq: (sessionId: string, key = "subagentCatalog") => scope(sessionId).projections.seqOf(key),
     siblings: (sessionId: string) => scope(sessionId).subagentSiblings,
     ready: (sessionId: string) => scope(sessionId).subagentCatalogReady,
     siblingsReady: (sessionId: string) => scope(sessionId).subagentSiblingsReady,
@@ -823,13 +826,24 @@ const catalogRow = (id: string, label: string, createdAt = 1): CatalogEntry => (
   assert.deepStrictEqual(d.projectionCalls, [ID_M], "损坏帧之后仍要补一次");
 }
 {
-  const d = makeCatalogDriver();
+  const d = makeCatalogDriver({
+    projections: async () => ({
+      kind: "sequenced",
+      asOfSeq: 3,
+      values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] },
+    }),
+  });
   await d.open("v10e", ID_M);
   // 块水位与开窗截点不符：不是这次开窗的完整折叠，不能据此断定目录
-  d.snapshot(ID_M, 8, { subagentCatalog: [] }, 7);
+  d.snapshot(ID_M, 8, { subagentCatalog: [catalogRow(ID_B, LABEL_B)], title: "有效标题" }, 7);
   assert.strictEqual(d.ready(ID_M), false, "水位与开窗截点不符的块不算完整基线");
+  assert.strictEqual(d.seq(ID_M), undefined, "不完整目录不能占水位");
+  assert.strictEqual(d.seq(ID_M, "title"), 7, "不影响其他键");
   await d.menu("v10e");
   assert.deepStrictEqual(d.projectionCalls, [ID_M], "不完整块之后仍要补一次");
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A]);
+  assert.strictEqual(d.seq(ID_M), 3);
+  assert.strictEqual(d.ready(ID_M), true);
   console.log("  ⑩b 损坏 / 不完整块不抑制补抓 ✓");
 }
 {
@@ -849,6 +863,26 @@ const catalogRow = (id: string, label: string, createdAt = 1): CatalogEntry => (
   assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A], "损坏值没占住水位，低水位可用快照仍能补上");
   assert.strictEqual(d.ready(ID_M), true, "可用的有序快照落地后确立权威");
   console.log("  ⑩c 损坏值不占水位、不挡低水位补抓 ✓");
+}
+
+// 各投影入口拒绝坏身份；合法的 unknown / external 不会令整份目录失效。
+{
+  const invalid = [{ id: ID_A, mode: "typo" }, { id: {}, mode: "one-shot" }, null];
+  const d = makeCatalogDriver({
+    projections: async () => ({ kind: "sequenced", asOfSeq: 9, values: { subagentCatalog: invalid } }),
+  });
+  await d.open("invalid", ID_M);
+  d.snapshot(ID_M, 8, { subagentCatalog: [invalid[0]] });
+  d.baseline({ [ID_M]: { asOfSeq: 9, values: { subagentCatalog: [invalid[1]] } } });
+  d.projection(ID_M, "subagentCatalog", [{ id: ID_A }], 10);
+  await d.menu("invalid");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M]);
+  assert.strictEqual(d.ready(ID_M), false);
+  assert.strictEqual(d.seq(ID_M), undefined);
+  assert.deepStrictEqual(d.entries(ID_M), []);
+  d.projection(ID_M, "subagentCatalog", [{ id: ID_A, mode: "unknown" }, { id: ID_B, mode: "external" }], 1);
+  assert.strictEqual(d.ready(ID_M), true);
+  assert.deepStrictEqual(d.entries(ID_M).map((row) => row.mode), ["one-shot", "one-shot"]);
 }
 
 // ⑪ 没有权威目录时才补，且单飞；有序结果落地后不再拉
@@ -892,6 +926,62 @@ const catalogRow = (id: string, label: string, createdAt = 1): CatalogEntry => (
   await d.menu("v11b");
   assert.deepStrictEqual(d.projectionCalls, [ID_M, ID_M], "缓存提示不抑制下一次必要补抓");
   console.log("  ⑪b 缓存提示只补缺、不覆盖、不抑制补抓 ✓");
+}
+
+// 域内缺行，但 session/list 已经在补抓期间确认身份。两条补抓路径都不得改写它。
+for (const parentFetch of [false, true]) {
+  const gate = gateOf<unknown>();
+  const d = makeCatalogDriver({
+    items: [{
+      sessionId: ID_A,
+      origin: "subagent",
+      parentSessionId: ID_M,
+      updatedAt: 1,
+      cwd: "/project",
+      projections: { asOfSeq: 8, values: { subagent: { mode: "continuable", label: LABEL_A, seq: 8 } } },
+    }],
+    projections: () => gate.promise,
+  });
+  if (parentFetch) await d.open("cache", ID_A, { parentSessionId: ID_M, mode: "continuable" });
+  else await d.open("cache", ID_M);
+  const pending = d.menu("cache");
+  await flush();
+  const before = d.indexed(ID_A);
+  assert.strictEqual(before?.label, LABEL_A, "前置：会话列表已补入全局索引");
+  assert.strictEqual(before?.mode, "continuable");
+  gate.resolve({
+    kind: "migration-required",
+    values: {
+      subagentCatalog: [
+        catalogRow(ID_A, "旧名字"), null, { id: {}, mode: "one-shot" }, { id: "bad", mode: "typo" }, catalogRow(ID_B, LABEL_B),
+      ],
+    },
+  });
+  await pending;
+  assert.strictEqual(d.indexed(ID_A), before, "缓存不重写已确认的全局身份");
+  const rows = parentFetch ? d.siblings(ID_A) : d.entries(ID_M);
+  assert.deepStrictEqual(idsOfCatalog(rows).sort(), [ID_A, ID_B], "只合并合法行");
+  assert.strictEqual(rows.find((row) => row.id === ID_A)?.mode, "continuable");
+  assert.strictEqual(d.indexed(ID_B)?.parentSessionId, ID_M);
+  assert.strictEqual(parentFetch ? d.siblingsReady(ID_A) : d.ready(ID_M), false);
+}
+
+// 重连后已有旧值不等于新连接已就绪：被拒的补抓不能替上一代目录重新置位。
+{
+  let cut = 4;
+  const d = makeCatalogDriver({
+    projections: async () => ({ kind: "sequenced", asOfSeq: cut, values: { subagentCatalog: [] } }),
+  });
+  await d.open("rejected", ID_M);
+  d.snapshot(ID_M, 5, { subagentCatalog: [catalogRow(ID_A, LABEL_A)] });
+  await d.reconnect();
+  await d.menu("rejected");
+  assert.strictEqual(d.seq(ID_M), 5);
+  assert.strictEqual(d.ready(ID_M), false);
+  cut = 6;
+  await d.menu("rejected");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M, ID_M]);
+  assert.strictEqual(d.ready(ID_M), true);
 }
 
 // ⑫ 迟到的低水位 HTTP 结果不许覆盖 live 新值

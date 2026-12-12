@@ -98,6 +98,16 @@ async function withServer(
   }
 }
 
+// 目录补抓不是换代路由：在实际 HTTP 边界校验参数，不能只 mock sessionProjections。
+await withServer(
+  () => ({ kind: "sequenced", asOfSeq: 3, values: { subagentCatalog: [] } }),
+  async (client, calls) => {
+    const result = await client.sessionProjections("parent");
+    assert.deepStrictEqual(calls, [{ method: "session/projections", args: { request: { sessionId: "parent" } } }]);
+    assert.strictEqual(result?.asOfSeq, 3);
+  },
+);
+
 const CATALOG = {
   default: { provider: "deepseek-official", model: "deepseek-v4.1-flash" },
   routableProviders: ["deepseek-official"],
