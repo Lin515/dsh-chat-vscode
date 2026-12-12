@@ -15,6 +15,8 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { CONSUMED_EVENT_TYPES } from "../src/dsh/protocol";
+import { MESSAGES } from "../src/webview/messages";
 
 const read = (...parts: string[]): string => readFileSync(join(process.cwd(), ...parts), "utf8");
 
@@ -245,12 +247,7 @@ console.log("subagentPanel: 入口在标题上、计数保留、空树不可点 
     /void this\.refreshSubagentTitles\(\);/.test(refresh),
     "打开标题清单要补一次 session/list（整棵树的血缘与标题）",
   );
-  assert.ok(
-    /if \(scope\.subagentAddress\) \{[\s\S]{0,500}refreshSubagentCatalog\(parent\)|fetchParentCatalog\(scope\)/.test(
-      refresh,
-    ),
-    "子代理页打开清单要刷父目录（直接兄弟行的 label / activity 才是最新的）",
-  );
+  // 子代理页开菜单时实际请求哪个父目录、已有目录是否复用，见 subagentSwitch.test.ts。
 }
 console.log("subagentPanel: 会话级切换（真实模式 + 地址化 follow/page）✓");
 
@@ -319,11 +316,9 @@ console.log("subagentPanel: 发送与停止按地址路由 ✓");
     ),
     "一次性子代理的输入区整个换成只读说明（官方 SubagentReadOnlyComposer 的选举）",
   );
-  assert.ok(
-    /subagentReadonlyTitle: \{ zh: "一次性子代理记录"/.test(messages) &&
-      /subagentReadonlyBody:\s*\{[\s\S]{0,200}一次性任务不支持后续消息/.test(messages),
-    "只读说明的中英两套在消息表里（官方 readonly.oneShot.* 同口径）",
-  );
+  assert.strictEqual(MESSAGES.subagentReadonlyTitle.zh, "一次性子代理记录");
+  assert.ok(MESSAGES.subagentReadonlyBody.zh.includes("一次性任务不支持后续消息"));
+  assert.ok(MESSAGES.subagentReadonlyTitle.en && MESSAGES.subagentReadonlyBody.en, "只读说明也须提供英文");
   assert.ok(
     /\.composer-readonly \{/.test(css),
     "只读说明要有样式（替代整个输入区，不是往输入框里塞 disabled）",
@@ -360,115 +355,24 @@ console.log("subagentPanel: 一次性子代理只读 ✓");
 
 // ---------- 7. 注册与打底（2026-09-23 口径，继续有效）：列表不依赖「点开面板」 ----------
 //
-// 三个来源各司其职（形状解析与并入语义在 `projections.test.ts` 钉住，这里只钉**接线**）：
-// durable 事件（`subagent/catalog`）→ 适配器 → 控制器注册；域创建/重连 → RPC 打底；
-// `api-session/status` 中继 → 就地改 activity。少接一根线，功能就整个静默消失，
-// 而离线断言照样全绿——这正是本仓库「测试绿、功能缺」的经典形态。
+// unknownEvent.test.ts 覆盖事件注册和继承边界，subagentRowState.test.ts 覆盖状态中继及父子页同步，
+// subagentSwitch.test.ts 直接检查开域、重连、菜单补抓的请求次数、目录水位与实际下发帧。
 {
-  const adapter = read("src", "dsh", "adapter.ts");
-  const protocol = read("src", "dsh", "protocol.ts");
-
-  // 1) 事件被认成「消费」而不是「静默」：适配器要读它的内容
   assert.ok(
-    /export const CONSUMED_EVENT_TYPES[\s\S]{0,300}"subagent\/catalog"/.test(protocol),
+    CONSUMED_EVENT_TYPES.has("subagent/catalog"),
     "subagent/catalog 要在 CONSUMED_EVENT_TYPES 里（消费但不渲染）",
   );
-  assert.ok(
-    /case "subagent\/catalog": \{[\s\S]{0,400}subagentFromCatalogEvent\(data\)[\s\S]{0,200}this\.onSubagentEstablished\?\.\(entry\)/.test(
-      read("src", "dsh", "adapter.ts"),
-    ),
-    "适配器要解析 subagent/catalog 并交给 onSubagentEstablished",
-  );
-  assert.ok(
-    /case "session\/end-seed": \{[\s\S]{0,200}this\.seedEndSeq = /.test(read("src", "dsh", "adapter.ts")),
-    "适配器要记下继承前缀的边界（分叉会话的目录事实属于源会话）",
-  );
-
-  // 2) 控制器把注册接上（漏了的话适配器那个钩子永远是 undefined）
   assert.ok(
     /adapter\.onSubagentEstablished = \(entry\) => this\.registerSubagent\(scope, entry\);/.test(controller),
     "openScopeFollow 要把 onSubagentEstablished 接到 registerSubagent",
   );
   assert.ok(
-    /private registerSubagent\(scope: SessionScope, entry: SubagentView\): void \{[\s\S]{0,300}mergeSubagentEntries\(scope, \[entry\]\)/.test(
-      controller,
-    ),
-    "registerSubagent 要并入目录（不是整表替换）",
-  );
-
-  // 3) 目录不再靠「每次开域 / 重连都拉一份快照」打底：follow 开帧与 control baseline
-  //    本身就带完整投影折叠，重载窗口零点击看到目录由它们保证（行为回归见
-  //    `subagentSwitch.test.ts` 的「目录复用」场景；这里只钉**没有**无条件拉取）。
-  const ensureStart = controller.indexOf("private ensureScope(");
-  const ensureBody = controller.slice(ensureStart, controller.indexOf("private ensureDefaultsApplied("));
-  assert.ok(ensureStart >= 0, "controller 必须有 ensureScope");
-  assert.ok(
-    !/refreshSubagentCatalog\(scope\)/.test(ensureBody),
-    "ensureScope 建域后不再无条件拉目录快照（完整目录由 follow 开帧 / control baseline 带回来）",
-  );
-  const connectedStart = controller.indexOf("private async onConnected(");
-  const connectedBody = controller.slice(connectedStart, controller.indexOf("private connectionPatch("));
-  assert.ok(connectedStart >= 0, "controller 必须有 onConnected");
-  assert.ok(
-    !/for \(const scope of this\.scopes\.values\(\)\) void this\.refreshSubagentCatalog\(scope\);/.test(
-      connectedBody,
-    ),
-    "onConnected 不再对所有域批量重拉目录（重开的流会重铺完整目录）",
-  );
-
-  // 3b) 恢复路径直接落到子代理页时，父目录用投影 RPC 补（单发 RPC，不开父域）
-  assert.ok(
-    /private fetchParentCatalog\(scope: SessionScope\): Promise<void> \{[\s\S]{0,1200}sessionProjections\(parentId\)/.test(
-      controller,
-    ),
-    "父会话域不在时要用 session/projections 把父目录补进来（切换下拉才有兄弟行）",
-  );
-
-  // 4) 目录快照那一路**也是并入**（投影按 asOfSeq 折叠，可能落后于本地刚发生的变化，
-  //    整表替换会把事件/状态中继刚拿到的条目一起丢掉）；失败时保留现有列表
-  const refresh = controller.slice(controller.indexOf("private refreshSubagentCatalog"));
-  const refreshBody = refresh.slice(0, refresh.indexOf("private async refreshSubagents"));
-  assert.ok(
-    /sessionProjections\(scope\.sessionId\)/.test(refreshBody),
-    "refreshSubagentCatalog 要读 `session/projections` 快照",
-  );
-  const entriesAt = refreshBody.indexOf("subagentCatalogFromProjection(raw)");
-  assert.ok(entriesAt >= 0, "refreshSubagentCatalog 要解析块里的 `subagentCatalog`");
-  assert.ok(
-    /ingestProjectionSnapshot\([\s\S]{0,200}"subagentCatalog"/.test(refreshBody),
-    "有序快照要走 ProjectionStore 水位（旧结果不能覆盖 live）",
-  );
-  const mergeAt = refreshBody.indexOf('this.mergeSubagentEntries(scope, missing, "cache")');
-  assert.ok(mergeAt >= 0, "无序号缓存提示只补缺失行（并入，不是整表替换）");
-  assert.ok(
-    !/entries: \[\]/.test(refreshBody),
-    "快照失败时不许发空列表——那会把一次瞬时故障说成「这个会话没有子代理」",
-  );
-  assert.ok(
-    !/subagents\/list/.test(refreshBody),
+    !client.includes('"subagents/list"'),
     "旧代的 subagents/list 端点已按兼容期限删除，不许复活",
   );
   assert.ok(
-    /subagentRefreshes\.delete\(scope\.sessionId\)/.test(refreshBody),
-    "单飞表必须有清理路径（按会话为键的 Map 涨上去就是永久泄漏）",
-  );
-
-  // 5) 状态中继：不点开导航也要能点亮状态点；父目录变化要推进正在看的子代理页
-  assert.ok(
     /this\.syncSubagentActivity\(status\.sessionId, status\.running\);/.test(controller),
     "api-session/status 中继要同步子代理的 activity（官方 updateCatalogActivity 同款）",
-  );
-  assert.ok(
-    /private syncSubagentActivity\(childSessionId: string, running: boolean\): void \{[\s\S]{0,400}withSubagentActivity\(/.test(
-      controller,
-    ),
-    "syncSubagentActivity 要按 id 就地改一条",
-  );
-  assert.ok(
-    /private deliverSubagentList\(scope: SessionScope\): void \{[\s\S]{0,500}this\.syncSubagentContext\(scope\.sessionId\);/.test(
-      controller,
-    ),
-    "目录变化的唯一扇出点要把新上下文推进正在看子代理的窗口",
   );
 }
 

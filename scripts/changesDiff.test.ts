@@ -208,17 +208,7 @@ console.log("changesDiff: 无 hunk 时显示「没有行差异」，不假装有
 
 {
   const controller = readFileSync(join(SRC, "dsh", "controller.ts"), "utf8");
-  assert.ok(
-    /\/api\/changes\.diff\?\$\{new URLSearchParams\(\{[\s\S]{0,120}sessionId,[\s\S]{0,80}seq:[\s\S]{0,80}index:/.test(
-      controller,
-    ),
-    "宿主必须走 Host 的认证路由 /api/changes.diff（官方 ui-deliverables 的同一份契约）",
-  );
-  assert.ok(/private async openAgentChanges\(/.test(controller), "要有打开本轮快照对比的入口");
-  assert.ok(
-    /diff === true && changes[\s\S]{0,160}?openAgentChanges\(sessionId, turnRoot, changes\)/u.test(controller),
-    "「看改动」要先按坐标试本轮快照，不先 stat 当前文件；没有坐标时打开文件本身（不再回落本机 git）",
-  );
+  // 路由、坐标、是否先 stat 由下方控制器点击用例直接检查请求记录，不猜源码字符距离。
   assert.ok(
     /await vscode\.commands\.executeCommand\("vscode\.diff"/u.test(controller),
     "两侧文本要交给 VS Code 原生对比窗口",
@@ -602,6 +592,14 @@ const click = (
 }
 
 // ---------- 6c. 清单是权威：webview 的拼写不作数（修饰键直接打开 / 降级） ----------
+{
+  const h = makeHarness({ diff: DIFF_TEXT });
+  const path = join(ROOT_A, FILE);
+  await h.controller.handle({ type: "openFile", path, diff: true }, "v1");
+  assert.deepStrictEqual(h.state.json, [], "没有清单坐标时不请求历史摘要或快照");
+  assert.deepStrictEqual(h.state.stats, [path], "没有坐标时直接打开文件本身");
+}
+
 {
   // 修饰键直接打开（diff: false）：目标取清单里那一行，按该轮根解析
   const h = makeHarness({ summary: summaryWire(ROOT_B, "src/listed.ts"), diff: undefined });
