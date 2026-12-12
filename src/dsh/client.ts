@@ -39,9 +39,8 @@ export class DshAuthError extends Error {
  * `<method> 失败：HTTP <status>`（本轮之前 0.1.7-rc.1 上实测到的形态）；
  * 若某个版本改成用信封回错误，`DshApiError` 的错误码里也带 not-found / unknown。
  *
- * 只用于**记住端点不存在**这一类结论：超时、断线、5xx 都不算——那些是「这次没拿到」，
- * 下次还要再问。存在的理由：0.1.7-alpha.1 删掉了 `subagents/list`，而扩展还要兼容
- * 旧服务端，协议没有版本协商，只能按实际回包认（见 `controller.refreshSubagentCatalog`）。
+ * 能力探测只凭端点缺失的肯定证据作判断。超时、断线、5xx 都只是「这次没拿到」，
+ * 下次还要再问。换代端点的判据另见 `endpointRemoved`。
  */
 export function endpointAbsent(error: unknown): boolean {
   if (error instanceof DshApiError) {
@@ -113,10 +112,12 @@ export class DshClient {
   /**
    * 模型目录 / 桌面打开的端点代际（0.2.3-alpha.4 起搬到新命名空间）。
    * 首次优先新名，只有 `endpointRemoved` 的肯定证据才回退旧名，并记住可用的一侧：
-   * 同一个客户端在服务端升级或回滚后都能重新协商（重连会建新客户端）。
+   * 同一个客户端在服务端升级或回滚后都能重新协商。桌面探测与打开共用记忆，模型目录独立。
    */
-  private modelCatalogRoute: "models" | "session" = "models";
-  private hostDesktopRoute: "desktopFiles" | "session" = "desktopFiles";
+  private readonly endpointRoutes: Record<"models" | "desktopFiles", "current" | "legacy"> = {
+    models: "current",
+    desktopFiles: "current",
+  };
 
   private readonly streams = new Map<string, StreamCallbacks>();
   private readonly pendingOpens: { streamId: string; endpoint: string; args: unknown }[] = [];
@@ -922,24 +923,8 @@ export class DshClient {
    * 相同（`{default, routableProviders, groups, failures}`），差异只在端点名。
    * 首次优先新名，仅「端点不可用」的肯定证据才回退；成功后记住可用的一侧。
    */
-  async modelCatalog(): Promise<{ groups: ModelGroupWire[]; failures?: unknown[] }> {
-    const send = (route: "models" | "session") =>
-      this.request<{ groups: ModelGroupWire[]; failures?: unknown[] }>(
-        route === "models" ? METHODS.modelsCatalog : METHODS.sessionModelCatalog,
-        {},
-      );
-    const preferred = this.modelCatalogRoute;
-    try {
-      const catalog = await send(preferred);
-      this.modelCatalogRoute = preferred;
-      return catalog;
-    } catch (error) {
-      if (!endpointRemoved(error)) throw error;
-      const alternate = preferred === "models" ? "session" : "models";
-      const catalog = await send(alternate);
-      this.modelCatalogRoute = alternate;
-      return catalog;
-    }
+  modelCatalog(): Promise<{ groups: ModelGroupWire[]; failures?: unknown[] }> {
+    return this.requestRenamed("models", METHODS.modelsCatalog, METHODS.sessionModelCatalog, {});
   }
 
   /**
@@ -949,8 +934,8 @@ export class DshClient {
    * 旧代是 `session/canOpenWorkspacePath`；两者都零形参、回 boolean，语义相同（只说明
    * 「这个 Host 有没有桌面能力」，不代表扩展宿主能在本机打开同一路径）。
    */
-  async canOpenHostPath(): Promise<boolean> {
-    return this.hostDesktop<boolean>("canOpen", {});
+  canOpenHostPath(): Promise<boolean> {
+    return this.requestRenamed("desktopFiles", METHODS.desktopFilesCanOpen, METHODS.sessionCanOpenWorkspacePath, {});
   }
 
   /**
@@ -960,35 +945,31 @@ export class DshClient {
    * `SessionOpenWorkspacePathRequest`），只是端点名换代；路径必须由 Host 自己能复核
    * 映射，客户端的任务只是把执行世界的绝对路径原样递过去。
    */
-  async openHostPath(path: string, action?: "open" | "reveal"): Promise<unknown> {
-    return this.hostDesktop<unknown>("open", {
+  openHostPath(path: string, action?: "open" | "reveal"): Promise<unknown> {
+    return this.requestRenamed("desktopFiles", METHODS.desktopFilesOpen, METHODS.sessionOpenWorkspacePath, {
       request: { path, ...(action === "reveal" ? { action } : {}) },
     });
   }
 
-  /**
-   * 桌面打开两代端点的共用调度：两个端点一起换代，所以共用一个代际记忆。
-   * `canOpen` 与 `open` 谁先到都能完成协商。
-   */
-  private async hostDesktop<T>(method: "canOpen" | "open", args: Record<string, unknown>): Promise<T> {
-    const send = (route: "desktopFiles" | "session") => this.request<T>(
-      route === "desktopFiles"
-        ? (method === "canOpen" ? METHODS.desktopFilesCanOpen : METHODS.desktopFilesOpen)
-        : (method === "canOpen" ? METHODS.sessionCanOpenWorkspacePath : METHODS.sessionOpenWorkspacePath),
-      args,
-    );
-    const preferred = this.hostDesktopRoute;
+  /** 只用于参数、结果完全同形的改名端点。最多换名一次，两边都失败时不污染记忆。 */
+  private async requestRenamed<T>(
+    family: keyof DshClient["endpointRoutes"],
+    current: string,
+    legacy: string,
+    args: Record<string, unknown>,
+  ): Promise<T> {
+    const methods = { current, legacy };
+    let route = this.endpointRoutes[family];
+    let result: T;
     try {
-      const result = await send(preferred);
-      this.hostDesktopRoute = preferred;
-      return result;
+      result = await this.request<T>(methods[route], args);
     } catch (error) {
       if (!endpointRemoved(error)) throw error;
-      const alternate = preferred === "desktopFiles" ? "session" : "desktopFiles";
-      const result = await send(alternate);
-      this.hostDesktopRoute = alternate;
-      return result;
+      route = route === "current" ? "legacy" : "current";
+      result = await this.request<T>(methods[route], args);
     }
+    this.endpointRoutes[family] = route;
+    return result;
   }
 
   /**

@@ -9,13 +9,14 @@
  *
  * 未挂载端点最常表现为 HTTP 404，也可能以信封错误出现（`gateway/invocation-unavailable`
  * 等）——所以判据必须同时认这两种形态，不能只认 404。（用户现场：升级后模型列表空白，
- * 因为扩展只调旧名。）本文件用本机 HTTP 服务模拟两代服务端，钉住四件事：
+ * 因为扩展只调旧名。）本文件用本机 HTTP 服务模拟两代服务端，钉住以下行为：
  *
  * 1. 新服务端上只走新名，不回退；
  * 2. 旧服务端上先试新名、缺路由才回退旧名，并**记住**旧名（第二次不再白试）——
  *    404 与 `gateway/invocation-unavailable` 两种表达都算「缺路由」；
  * 3. 传输失败（HTTP 500）**不是**代际证据：直接报错、不回退，记忆也不改；
- * 4. 桌面打开的两个端点共用一份代际记忆，`open` 的参数形状与 `canOpen` 的布尔结果照旧。
+ * 4. 桌面打开的两个端点共用一份代际记忆，`open` 的参数形状与 `canOpen` 的布尔结果照旧；
+ * 5. 模型与桌面独立协商，两边都失败不改变优先级，服务升级后可切回新名。
  *
  * 运行：npm test（登记在 esbuild.scripts.mjs 的 entries）
  */
@@ -225,5 +226,34 @@ await withServer(
   },
 );
 console.log("desktopFiles: 旧服务端回退旧名并共用记忆 ✓");
+
+{
+  let models: "legacy" | "missing" | "current" = "legacy";
+  await withServer(
+    (method) => {
+      if (method === "desktopFiles/canOpen") return true;
+      if (models === "legacy" && method === "session/modelCatalog") return CATALOG;
+      if (models === "current" && method === "models/catalog") return CATALOG;
+      return HTTP_404;
+    },
+    async (client, calls) => {
+      await client.modelCatalog();
+      assert.strictEqual(await client.canOpenHostPath(), true);
+      models = "missing";
+      await assert.rejects(() => client.modelCatalog(), /HTTP 404/);
+      models = "current";
+      await client.modelCatalog();
+      await client.modelCatalog();
+      assert.deepStrictEqual(calls.map(({ method }) => method), [
+        "models/catalog", "session/modelCatalog",
+        "desktopFiles/canOpen",
+        "session/modelCatalog", "models/catalog",
+        "session/modelCatalog", "models/catalog",
+        "models/catalog",
+      ]);
+    },
+  );
+}
+console.log("modelCatalog: 与桌面独立协商，两端缺失不改记忆，升级后切回新名 ✓");
 
 console.log("modelCatalogRoute: all assertions passed");
