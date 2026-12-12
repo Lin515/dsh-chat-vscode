@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChangesSummaryView } from "../../shared/chat";
-import { CHANGES_CARD_VISIBLE, visibleChangeFiles } from "../../shared/changesSummary";
+import { CHANGES_CARD_VISIBLE, resolveChangePath, visibleChangeFiles } from "../../shared/changesSummary";
 import { post } from "../bridge";
 import { IconChevronDown } from "../icons";
 import { realFileRequested } from "../fileLinks";
-import { resolvedFilePath } from "../linkHovers";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { useTexts } from "../texts";
 
@@ -119,7 +118,7 @@ export function ChangesCard({
             type="button"
             key={file.path}
             className="changes-card-row"
-            title={`${resolvedFilePath(root, file.path)}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openChangesHint(altKeyLabel)}`}
+            title={`${resolveChangePath(root, file.path) ?? file.path}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openChangesHint(altKeyLabel)}`}
             aria-label={texts.openChangesAria(file.display)}
             // 悬停 / 键盘聚焦即预热：点击时大概率已经命中缓存（见上面的 prefetch）
             onPointerEnter={() => prefetch(index)}

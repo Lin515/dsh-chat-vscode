@@ -7,6 +7,7 @@
  */
 import type { ChangedFileView } from "./chat";
 import {
+  basenameWorkspacePath,
   isAbsoluteWorkspacePath,
   resolveWorkspacePath,
   workspacePathKey,
@@ -26,7 +27,7 @@ export function changesSummaryKey(sessionId: string, seq: number): string {
  * 没有清单（`null` / `undefined`）时按旧口径回退创建目录：界面拿它做悬停与坐标关联，
  * 没有清单的轮次本来就用创建目录。**需要「不可信就不猜」的消费方**（例如带坐标打开
  * 文件、读 `changes.diff` 的当前文本）必须先判清单本身是否有效，再调用本函数——那
- * 时两者都没有也会返回 undefined，相对拼写才原样交给 Host 按它自己的根裁决。
+ * 时两者都没有也会返回 undefined，不能把相对拼写交给 Host 按别的根猜测。
  *
  * 历史轮次绝不能用当前执行目录（`workingDirectory`）回填——那会把另一轮的改动解释到
  * 会话后来的位置上。
@@ -81,29 +82,46 @@ export function turnsWithChangesCard<T extends ChangesCardMessage>(
   return turns;
 }
 
+function isPosixChangePath(path: string): boolean {
+  return path.startsWith("/") && !path.startsWith("//");
+}
+
+/** 已解析的清单路径取末段时也要保留 POSIX 文件名里的反斜杠。 */
+export function basenameChangePath(path: string): string {
+  return isPosixChangePath(path) ? path.slice(path.lastIndexOf("/") + 1) : basenameWorkspacePath(path);
+}
+
 /**
- * 一个候选路径在「改动清单的固定根」下的等价拼写。
+ * 清单、对比与坐标关联共用的字面目标。POSIX 记录根下只有 `/` 是分隔符：
+ * 根末、行首的反斜杠（即使连续两个）都是名字的一部分，不能套用普通引用的前缀清理。
+ * 只有开头的 `./` 可去掉；不消内部点段，不按扩展宿主平台判断。
+ */
+export function resolveChangePath(cwd: string | undefined, path: string): string | undefined {
+  if (!path) return undefined;
+  if (cwd && isPosixChangePath(cwd)) {
+    if (path.startsWith("/")) return path;
+    const relative = path.replace(/^(?:\.\/+)+/, "");
+    return `${cwd.replace(/\/+$/, "")}/${relative}`;
+  }
+  const resolved = resolveWorkspacePath(cwd, path);
+  return isAbsoluteWorkspacePath(resolved) ? resolved : undefined;
+}
+
+/**
+ * 一个候选路径在「改动清单的固定根」下的比较键。
  *
  * 清单里的 `path` 由 Host 的 `durablePathOf` 生成：**根内相对、根外绝对**，根是
  * recorder 为该轮确定的规范化目录（0.2.3-alpha.1 起随清单的 `cwd` 下发；旧 Host
  * 是创建目录）。这里的候选来自产物 / 交付（`present` 由服务端
- * 规范成绝对路径，旧产物可能是相对参数）。字符串层面只能做两种比较：
- *
- * - 原样键：绝对对绝对、相对对相对；
- * - 相对路径拼上**记录根**后的键：让根内相对行能与绝对候选对上。
+ * 规范成绝对路径，旧产物可能是相对参数）。有根时先拼成绝对目标再取键，避免把 POSIX
+ * 下以两个反斜杠开头的文件名当作 UNC；缺根时只能按原样比较。
  *
  * 拼接不做 realpath、不消 `.` / `..`：规范化根与 header 原始拼写可能不同（符号链接），
  * 拼不上就说明**证明不了**，此时宁可不挂坐标。交给执行世界验证的那一步仍由清单
  * 自身的 `seq` / `index` 完成。
  */
-function comparableChangeSpellings(cwd: string | undefined, path: string): string[] {
-  const spellings = new Set<string>();
-  const direct = workspacePathKey(path);
-  if (direct !== "") spellings.add(direct);
-  if (!isAbsoluteWorkspacePath(path) && cwd !== undefined && isAbsoluteWorkspacePath(cwd)) {
-    spellings.add(workspacePathKey(resolveWorkspacePath(cwd, path)));
-  }
-  return [...spellings];
+function changePathKey(cwd: string | undefined, path: string): string {
+  return workspacePathKey(resolveChangePath(cwd, path) ?? path);
 }
 
 /**
@@ -123,15 +141,13 @@ export function changeIndexForPath(
   cwd: string | undefined,
   path: string,
 ): number | undefined {
-  const target = comparableChangeSpellings(cwd, path);
+  const target = changePathKey(cwd, path);
   if (target.length === 0) return undefined;
-  const wanted = new Set(target);
   const matches = new Set<number>();
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index];
     if (!file) continue;
-    const fileSpellings = comparableChangeSpellings(cwd, file.path);
-    if (fileSpellings.some((spelling) => wanted.has(spelling))) matches.add(index);
+    if (changePathKey(cwd, file.path) === target) matches.add(index);
   }
   // **唯一**才挂坐标：同一候选命中多行（重复路径、相对 + 绝对两种拼写、外部 wire
   // 造出的重复项）时不能猜。猜错会让一行打开另一行的快照，比没有动作更糟。

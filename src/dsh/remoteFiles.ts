@@ -185,8 +185,9 @@ export function isExecutionWorldAbsolute(path: string): boolean {
 }
 
 /**
- * 把**调用方选定的根**（会话创建目录、当前执行目录、该轮改动清单的 `cwd`）与
+ * 把**调用方选定的根**（会话创建目录、当前执行目录）与
  * 相对拼写拼成一个**执行世界绝对路径**（官方 `resolveWorkspacePath` 的纯字符串口径）。
+ * 改动清单是字面目标，另走 `resolveChangePath`。
  *
  * 只做拼接：绝对输入原样返回（根缺失也不影响），相对输入沿用根的分隔符风格，不消
  * `.` / `..`、不做本机 realpath、不按扩展宿主平台改写。根缺失时相对输入返回

@@ -329,8 +329,9 @@ console.log("changesCard: 宿主按需读取（认证路由 + 按连接作废）
   // 文件行的悬停：完整路径 → Ctrl/Cmd 只读副本 → Alt 真实文件。只读那一档排前面，
   // 两条修饰键动作各占一行，普通单击（看改动）不复述。
   const rowTitle = card.slice(card.indexOf('className="changes-card-row"'), card.indexOf("aria-label={texts.openChangesAria"));
+  const pathAt = rowTitle.indexOf("resolveChangePath(root, file.path)");
   assert.ok(
-    rowTitle.indexOf("resolvedFilePath(") < rowTitle.indexOf("readonlyCopyHint(") &&
+    pathAt >= 0 && pathAt < rowTitle.indexOf("readonlyCopyHint(") &&
       rowTitle.indexOf("readonlyCopyHint(") < rowTitle.indexOf("openChangesHint("),
     "悬停顺序必须是路径、只读副本、真实文件",
   );
@@ -358,8 +359,9 @@ console.log("changesCard: 宿主按需读取（认证路由 + 按连接作废）
     "清单坐标关联按该轮记录根（创建目录只作旧摘要回退）",
   );
   assert.ok(
-    /resolvedFilePath\(root, file\.path\)/.test(card) && /resolvedFilePath\(root, file\.path\)/.test(rows),
-    "卡片行与产物行的悬停都按这个根补完整路径",
+    card.includes("resolveChangePath(root, file.path)") && rows.includes("resolveChangePath(root, listed.path)") &&
+      rows.includes("resolvedFilePath(root, file.path)"),
+    "有坐标的卡片和产物悬停均按清单记录补绝对路径；无坐标时沿用普通引用规则",
   );
 
   const app = readFileSync(join(SRC, "webview", "App.tsx"), "utf8");

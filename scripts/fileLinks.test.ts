@@ -376,12 +376,7 @@ console.log("fileLinks: 宿主侧行号落位 + 相对路径解析 + 外链白�
 //    地方也能触发这句），所以把**解析出来的绝对路径**报出来。
 {
   const controller = read("src", "dsh", "controller.ts");
-  assert.ok(
-    /if \(isLineNumber\(line\) \|\| !splitPathLineSuffix\(path\)\) return \{ kind: "absent" \}/.test(controller) &&
-      /const split = splitPathLineSuffix\(path\);/.test(controller) &&
-      /await access\.stat\(sessionId, split\.path\)/.test(controller),
-    "字面路径 not-found 时按「路径:行号」重试一次（字面优先：真叫 `a:12` 的文件照样开得到）",
-  );
+  // 普通引用的字面优先、not-found 后重试和清单坐标不重试由 changesDiff.test.ts 驱动真实控制器验证。
   assert.ok(
     /const split = splitPathLineSuffix\(path\);/.test(controller),
     "重试必须走 splitPathLineSuffix（判定口径只有一份）",

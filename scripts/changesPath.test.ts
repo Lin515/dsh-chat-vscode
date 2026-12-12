@@ -9,7 +9,7 @@
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
  */
 import assert from "node:assert";
-import { changeIndexForPath, changesTurnRoot } from "../src/shared/changesSummary";
+import { basenameChangePath, changeIndexForPath, changesTurnRoot } from "../src/shared/changesSummary";
 import type { ChangedFileView } from "../src/shared/chat";
 
 const file = (path: string, display = path): ChangedFileView => ({
@@ -70,6 +70,15 @@ console.log("changesPath: 不 lowercase、只丢根上前缀、不消内部点�
   // POSIX 反斜杠是字面字符：不能因为看起来像分隔符就合并
   assert.strictEqual(changeIndexForPath([file("src/a.ts")], "/work", "src\\a.ts"), undefined);
   assert.strictEqual(changeIndexForPath([file("src\\a.ts")], "/work", "src/a.ts"), undefined);
+  const variants = [file("notes"), file("\\notes"), file(".\\notes"), file("\\\\notes")];
+  for (const [index, row] of variants.entries()) {
+    assert.strictEqual(basenameChangePath(`/work/${row.path}`), row.path);
+    assert.strictEqual(changeIndexForPath(variants, "/work", `/work/${row.path}`), index);
+    assert.strictEqual(changeIndexForPath(variants, "/work", row.path), index);
+  }
+  assert.strictEqual(basenameChangePath("C:\\work\\notes"), "notes");
+  assert.strictEqual(changeIndexForPath([file("\\notes")], "/work", "/work/notes"), undefined);
+  assert.strictEqual(changeIndexForPath([file("\\\\notes")], "/work", "//notes"), undefined);
 }
 console.log("changesPath: Windows 分隔符可合并，POSIX 反斜杠保持字面身份 ✓");
 

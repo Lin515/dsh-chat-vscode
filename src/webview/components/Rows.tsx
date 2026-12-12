@@ -59,7 +59,7 @@ import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
 import { realFileRequested } from "../fileLinks";
 import { altLabel, modifierLabel } from "../modifierLabel";
-import { changeIndexForPath } from "../../shared/changesSummary";
+import { basenameChangePath, changeIndexForPath, resolveChangePath } from "../../shared/changesSummary";
 import { basenameWorkspacePath } from "../../shared/workspacePath";
 import type { NodeOpenPort } from "../nodeOpen";
 import {
@@ -2266,9 +2266,12 @@ export function FileChips({
       {shown.map((file) => {
         const kind = kinds?.[file.path];
         const deleted = kind === "deleted";
-        // 悬停第一行始终是**完整路径**：芯片上只画文件名，正文里也可能是相对拼写
-        const fullPath = resolvedFilePath(root, file.path);
         const coordinates = changeCoordinates(changes, root, file.path);
+        // 有坐标时悬停与点击认同一条清单记录；普通引用仍沿用原展示口径。
+        const listed = coordinates && changes?.files[coordinates.index];
+        const fullPath = listed
+          ? resolveChangePath(root, listed.path) ?? listed.path
+          : resolvedFilePath(root, file.path);
         return (
           <button
             key={file.path}
@@ -2300,7 +2303,7 @@ export function FileChips({
           >
             <IconFile size={12} />
             {/* 窄侧栏里要一眼认出是哪个文件（官方 `presented.basename` 等价物） */}
-            <span className="file-chip-name">{basenameWorkspacePath(file.path)}</span>
+            <span className="file-chip-name">{listed ? basenameChangePath(fullPath) : basenameWorkspacePath(file.path)}</span>
           </button>
         );
       })}

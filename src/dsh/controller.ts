@@ -42,7 +42,7 @@ import type { SubmissionReceipt } from "./submissionReceipts";
 import { decodeChangesSummary } from "./changes";
 import { buildAgentDiffTexts, decodeChangesDiff, type AgentDiff } from "./changesDiff";
 import type { AgentDiffDocuments } from "./agentDiffDocuments";
-import { changesSummaryKey, changesTurnRoot } from "../shared/changesSummary";
+import { changesSummaryKey, changesTurnRoot, resolveChangePath } from "../shared/changesSummary";
 import { localizedTextFrom } from "../shared/localizedText";
 import {
   ATTACH_BYTES_LIMIT,
@@ -13223,7 +13223,7 @@ export class ChatController implements vscode.Disposable {
       const root = summary
         ? changesTurnRoot(summary, this.sessionCreationCwd(sessionId))
         : undefined;
-      const target = listed ? resolveExecutionWorldPath(root, listed.path) : undefined;
+      const target = listed ? resolveChangePath(root, listed.path) : undefined;
       if (summary && listed && target !== undefined) {
         turnRoot = root;
         openPath = target;
@@ -13254,7 +13254,7 @@ export class ChatController implements vscode.Disposable {
       }
       return;
     }
-    const target = await this.statOpenTarget(access, sessionId, openPath, line);
+    const target = await this.statOpenTarget(access, sessionId, openPath, line, changes ? "literal" : "reference");
     if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
     if (target.kind === "absent") {
       this.log(`[open] 执行世界明确没有这个文件：${openPath}`);
@@ -13405,7 +13405,8 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 问 Host 这个打开目标是否存在；字面路径 not-found 时再试「路径:行号」。
+   * 问 Host 这个打开目标是否存在。普通引用 not-found 时可重试「路径:行号」；
+   * 清单已经确认了字面文件名，即使历史对比不可用也不能改开另一文件。
    *
    * **三态**：`present` 才能打开；`absent` 只来自 `workspace-file/not-found`；
    * 权限、离线、连接关闭与形状错误都是 `unavailable`——它们不是删除证据，调用方
@@ -13416,6 +13417,7 @@ export class ChatController implements vscode.Disposable {
     sessionId: string,
     path: string,
     line: number | undefined,
+    source: "literal" | "reference",
   ): Promise<OpenTarget> {
     try {
       return { kind: "present", stat: await access.stat(sessionId, path), path, ...(line ? { line } : {}) };
@@ -13424,7 +13426,7 @@ export class ChatController implements vscode.Disposable {
         this.log(`[open] 读取执行世界路径失败 ${path}：${describeHostFileError(error)}`);
         return { kind: "unavailable", error };
       }
-      if (isLineNumber(line) || !splitPathLineSuffix(path)) return { kind: "absent" };
+      if (source === "literal" || isLineNumber(line)) return { kind: "absent" };
     }
     const split = splitPathLineSuffix(path);
     if (!split) return { kind: "absent" };
@@ -13900,7 +13902,7 @@ export class ChatController implements vscode.Disposable {
    * 别处时，回填会去读另一目录的同名文件，hunk 对不上就悄悄退化成片段（甚至读错文件）。
    * 没有可信根（清单不可用 / 摘要坏掉）时，相对 `diff.path` **不读**当前文本、只铺
    * hunk 片段：把相对拼写交给 Host 会让它按创建根或 sandbox 根解释，等于又猜一次。
-   * 绝对 `diff.path` 不依赖根，照旧可读——`resolveExecutionWorldPath` 正好是这个口径
+   * 绝对 `diff.path` 不依赖根，照旧可读——`resolveChangePath` 正好是这个口径
    * （根缺失时绝对原样返回、相对返回 undefined）。
    *
    * **身份是坐标，不是当前 stat**：`sessionId + seq + index` 是 Host 清单里的唯一
@@ -13940,7 +13942,7 @@ export class ChatController implements vscode.Disposable {
     // （有效摘要的 `cwd`，或旧摘要缺字段时回退的创建目录）。没有根就不读——把相对
     // 拼写交给 Host 会让它按创建根 / sandbox 根解释，等于用错的根读另一个文件；
     // 这时只铺 hunk 片段（历史对比本身仍按坐标可用）。绝对 `diff.path` 不依赖根。
-    const currentTarget = resolveExecutionWorldPath(root, diff.path);
+    const currentTarget = resolveChangePath(root, diff.path);
     if (currentTarget !== undefined) {
       try {
         const read = await access.readText(sessionId, currentTarget, {

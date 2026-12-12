@@ -378,7 +378,7 @@ interface Rail {
  * `summary` / `diff` 就是两条路由回给 `client.getJson` 的 JSON（`undefined` = 404，
  * 与真客户端同义）。`read` 回一页合法线格式（`b` 一行），证明回填真的拿到了当前文本。
  */
-function rail(options: { summary?: unknown; diff?: unknown; deferSummary?: boolean }): {
+function rail(options: { summary?: unknown; diff?: unknown; deferSummary?: boolean; missing?: string }): {
   state: Rail;
   client: {
     getJson(path: string): Promise<unknown>;
@@ -410,6 +410,9 @@ function rail(options: { summary?: unknown; diff?: unknown; deferSummary?: boole
         }
         if (method === "workspaceFiles/stat") {
           state.stats.push(path);
+          if (path === options.missing) {
+            throw Object.assign(new Error("not found"), { code: "workspace-file/not-found" });
+          }
           return { absolutePath: path, version: "v1", bytes: 1 };
         }
         return undefined;
@@ -624,6 +627,49 @@ const click = (
   assert.ok(sameExecutionPath(h.state.stats[0]!, join(ROOT_B, FILE)));
   assert.strictEqual(h.notifications.pendingCount(), 0, "降级打开成功时不出提示");
 }
+
+// Host 记录的是字面路径。直接打开、对比补上下文与取不到对比后的降级要认同一个文件。
+for (const [cwd, path, expected] of [
+  ["/repo", "\\notes", "/repo/\\notes"],
+  ["/repo", ".\\notes", "/repo/.\\notes"],
+  ["/repo", "\\\\notes", "/repo/\\\\notes"],
+  ["/repo", "./\\notes", "/repo/\\notes"],
+  ["/repo", "/outside/\\notes", "/outside/\\notes"],
+  ["/repo\\", "notes", "/repo\\/notes"],
+  ["/", "\\notes", "/\\notes"],
+  ["C:\\repo", "src/a.ts", "C:\\repo\\src/a.ts"],
+  ["\\\\server\\share", "notes", "\\\\server\\share\\notes"],
+] as const) {
+  const summary = summaryWire(cwd, path);
+  const compare = makeHarness({ summary, diff: { ...DIFF_TEXT, path, display: path } });
+  await click(compare.controller, {});
+  assert.deepStrictEqual(compare.state.reads, [expected], "对比补上下文须保留该轮路径的字面身份");
+  for (const diff of [false, true]) {
+    const h = makeHarness({ summary });
+    await click(h.controller, { diff });
+    assert.deepStrictEqual(h.state.stats, [expected], "直接打开与降级打开使用清单里的字面目标");
+  }
+}
+
+for (const diff of [false, true]) {
+  const h = makeHarness({ summary: summaryWire("/repo", "notes:12"), missing: "/repo/notes:12" });
+  await click(h.controller, { diff });
+  assert.deepStrictEqual(h.state.stats, ["/repo/notes:12"], "删除的清单文件不能改开 notes 的第 12 行");
+  assert.strictEqual(h.notifications.visible(SESSION)[0]?.text, "@chipFileDeleted");
+}
+
+// 没有清单坐标的普通引用依旧先查字面目标、确认不存在后才拆行号。
+for (const missing of [undefined, "/repo/notes:12"]) {
+  const h = makeHarness({ missing });
+  await h.controller.handle({ type: "openFile", path: "/repo/notes:12", link: true }, "v1");
+  assert.deepStrictEqual(h.state.stats, missing ? ["/repo/notes:12", "/repo/notes"] : ["/repo/notes:12"]);
+}
+{
+  const h = makeHarness({ missing: "/repo/notes:12" });
+  await h.controller.handle({ type: "openFile", path: "/repo/notes:12", link: true, line: 8 }, "v1");
+  assert.deepStrictEqual(h.state.stats, ["/repo/notes:12"], "普通引用已有显式行号时不再拆分字面目标");
+}
+console.log("changesDiff: 清单字面身份贯穿打开、回填、降级；普通引用仍可重试行号 ✓");
 
 // ---------- 6d. 换连接：迟到的清单不许跨线读出另一套执行世界 ----------
 {
