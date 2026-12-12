@@ -1516,9 +1516,8 @@ export interface AgentPresetsView {
   /**
    * 这一链路上是否允许选择预设。
    *
-   * 判据两代不同：老服务端在 roster 里显式表态（`modeSelectionEnabled`），
-   * 0.1.7-rc.2 起服务端只回目录、策略整个搬给客户端（宿主的 `ui-settings` 偏好，
-   * 缺省允许）。两代合成一处实现在 `dsh/projections.ts` 的 `agentPresetsFromList`。
+   * 服务端只回目录，`dsh/projections.ts` 的 `agentPresetsFromList` 在目录形状有效时
+   * 按宿主的 `ui-settings.enabled` 偏好决定是否允许选择（偏好缺省时允许）。
    */
   selectable: boolean;
 }
