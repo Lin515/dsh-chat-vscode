@@ -7,9 +7,9 @@
  * 当前连接解释（见 {@link HostFileAccess.close}）。
  *
  * 契约（已核对官方 `packages/api/workspace-files`）：
- * - `stat` / `read` 的 scope 是 `workspaceFileScopeId`（session id）；相对路径由
- *   Host 用 `header.cwd ?? sandboxPolicy.workspaceRoot` 解析，文件读取不受工作区
- *   包含性限制。客户端不先做本机 realpath / 目录拼接。
+ * - `stat` / `read` 的 scope 是 `workspaceFileScopeId`（session id）。相对输入由 Host
+ *   按活动会话的有效工作区根解析；冷会话依次取缓存的 `workingDirectory`、`header.cwd`、
+ *   部署 sandbox 根。读取不受工作区包含性限制，客户端不先做本机 realpath / 目录拼接。
  * - `read` 按行分页，`text` 是页内行用 `\n` 连接、末尾不带终结符；页的 `version`
  *   来自读前的 stat。它只承诺「行片段」，**不承诺原始终结符**，所以绝不能拿它
  *   冒充整份文件字节。`readBytes` 是 binary RPC，本扩展不伪造 JSON 字节形状；
