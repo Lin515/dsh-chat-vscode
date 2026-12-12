@@ -12,6 +12,37 @@ import { ProjectionStore } from "./projectionStore";
 import type { QueueOrigin } from "./queueView";
 
 /**
+ * 目录的寿命长于单个窗口或域：父域和每个直接子域引用同一对象，最后一个读者离开即释放。
+ * 只有父域在时才有完整投影表；父域回收时仅带走目录这一行，重开父域仍沿用它的水位。
+ */
+export class SubagentCatalog {
+  entries: SubagentView[] = [];
+  /** 当前连接收到完整目录（含空数组或缺键）；零星事件和无水位缓存不算。 */
+  ready = false;
+  /** 完整快照缺键同样有截止点，但不能伪造一个已安装的投影键。 */
+  absentAt: number | undefined;
+  pending: Promise<void> | undefined;
+  projections = new ProjectionStore();
+
+  constructor(readonly sessionId: string) {}
+
+  detach(): void {
+    const previous = this.projections;
+    this.projections = new ProjectionStore();
+    const key = "subagentCatalog";
+    if (previous.has(key)) this.projections.apply(key, previous.get(key), previous.seqOf(key));
+  }
+
+  /** 换连接后，行仍供显示，但旧值、水位与在途请求均不能参与新连接的决策。 */
+  invalidate(): void {
+    this.ready = false;
+    this.absentAt = undefined;
+    this.projections.forget("subagentCatalog");
+    this.pending = undefined;
+  }
+}
+
+/**
  * 一个被窗口打开的**会话域**。
  *
  * 控制器曾是单会话总控（`currentSessionId` + 一个 `adapter` + 一条 follow 流 +
@@ -87,52 +118,19 @@ export class SessionScope {
    * 「higher seq wins」判。下面的 `todos` / `goal` / `planMode`… 是它**解析后的视图缓存**
    * （唯一写入者是 `dsh/projectionIngest.ts` 派发的效果），读点保持不变。
    */
-  readonly projections = new ProjectionStore();
+  readonly projections: ProjectionStore;
 
   /** 会话内投影：待办 / 子代理目录 / 后台任务 / 目标条 / 计划模式 / 权限。 */
   todos: TodoView[] = [];
-  /** 子代理目录；与线格式 / 视图模型同名，见 docs/design-projections.md。 */
-  subagentEntries: SubagentView[] = [];
-  /**
-   * 子代理会话专用：**父会话**的子代理目录快照（兄弟行，含自己）。
-   *
-   * 进入子代理那一刻从父会话域抄一份，父会话目录后来变化时由控制器再推
-   * （见 `controller.syncSubagentContext`）。它只服务界面上那个切换下拉；
-   * 父会话域被回收后不再刷新，下拉里兄弟行的状态可能变旧——重新进入父会话
-   * 会话时会整体重算（状态从服务端重算的既定口径）。
-   */
-  subagentSiblings: SubagentView[] = [];
-  /**
-   * 本域的**子代理目录**是否已经由一份当前的完整快照给出。
-   *
-   * `true` 表示「目录这个问题的答案已经收到」——**空数组同样是结论**（这个会话没有
-   * 子代理，或者部署根本没有加载子代理投影）。判定不能看 `subagentEntries.length`：
-   * 从 durable 事件零星拼出来的行可能非空却不完整，而权威快照也可能恰好是空的。
-   *
-   * 置位的来路只有整份值：`session/follow` 开帧的投影块、`session/control` 的
-   * baseline、`subagentCatalog` 的实时投影帧、以及 `session/projections` 的有序结果。
-   * 无水位缓存提示（`migration-required`）与形状损坏的块**不置位**——它们只配补缺，
-   * 不能抑制必要的补抓。
-   *
-   * 它是**连接代次**内的事实：连接收线与同 client 的 socket 重连都会归 `false`
-   * （见 `controller.teardownStreams` 与 `controller.onConnected`），新连接的
-   * follow / control 快照到达后重新置位。
-   */
-  subagentCatalogReady = false;
-  /**
-   * 子代理页的父目录快照（`subagentSiblings`）是否来自一份完整目录。
-   *
-   * 种子来自**已就绪**的父域，或父目录 HTTP 快照是**有序**结果时置 `true`；父域不在、
-   * 种子只是跨域血缘索引拼出来的行时保持 `false`，面板打开才会补一次父目录快照。
-   */
-  subagentSiblingsReady = false;
-  /**
-   * 父目录快照对应的事件水位（`session/projections` 的 `asOfSeq`）。
-   *
-   * 只用于拒绝迟到的父目录 HTTP 快照：已有更新水位时旧结果不许覆盖当前兄弟行。
-   * 无水位缓存提示不动它。
-   */
-  subagentSiblingsSeq: number | undefined = undefined;
+  readonly catalog: SubagentCatalog;
+  /** 子代理页读取的父目录（兄弟行，含自己）。父窗口关闭不改变引用。 */
+  parentCatalog: SubagentCatalog | undefined;
+  get subagentEntries(): SubagentView[] {
+    return this.catalog.entries;
+  }
+  get subagentSiblings(): SubagentView[] {
+    return this.parentCatalog?.entries ?? [];
+  }
   jobs: JobItemView[] = [];
   /**
    * 自动化任务的**全局目录**（`schedule/catalog` 的整份视图模型）。
@@ -234,7 +232,9 @@ export class SessionScope {
   /** 当前绑定到本会话的窗口数（归零时控制器回收整个域）。 */
   viewers = 0;
 
-  constructor(sessionId: string) {
+  constructor(sessionId: string, catalog = new SubagentCatalog(sessionId)) {
     this.sessionId = sessionId;
+    this.catalog = catalog;
+    this.projections = catalog.projections;
   }
 }

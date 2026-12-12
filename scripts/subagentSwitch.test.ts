@@ -14,8 +14,8 @@
  *    的窗口」，看 B 的窗口永远收不到修正帧，缺陷不自愈。
  *
  * 修法：切换时把**手里的父目录**随行传给新域（`openSubagent` → `openSession` →
- * `ensureScope` 的 seed）；`fetchParentCatalog` 补齐后把修正的 subagent 上下文直接
- * 发给看这个会话的窗口。这条兄弟切换的回归继续保留。
+ * `ensureScope` 的 seed）；`refreshSubagentCatalog` 补齐共享目录后向所有直接子域
+ * 下发修正的 subagent 上下文。这条兄弟切换的回归继续保留。
  *
  * 用户 2026-10-20 追加：标题清单改成**整棵多层树**，从 M 可直接点 A1（A 的下级），
  * 目标父会话必须是 A；只靠 `session/list` 的 `parentSessionId` + 自身 `subagent`
@@ -25,6 +25,7 @@
  * 无网络、无 token、亚秒级）。
  */
 import assert from "node:assert";
+import type { SessionScope } from "../src/dsh/scope";
 
 process.on("unhandledRejection", (error) => {
   console.error("[subagentSwitch] 未处理的异步拒绝（当作失败）：", error);
@@ -173,7 +174,7 @@ type SubagentContextViewOf = { parentSessionId?: string; parentEntries: Subagent
 
 type TreeOf = {
   root: { id: string; title: string };
-  nodes: { id: string; label: string; parentSessionId: string; depth: number; unread?: boolean }[];
+  nodes: { id: string; label: string; mode: string; parentSessionId: string; depth: number; unread?: boolean }[];
 };
 
 /** 帧（patch 或 state）里的子代理树。 */
@@ -275,7 +276,7 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
   );
   assert.ok(
     backfilledByPatch,
-    "父域不在时 fetchParentCatalog 补齐的父目录（含兄弟）必须发到看这个会话的窗口（不自愈就是报障现场）",
+    "父域不在时补齐的父目录（含兄弟）必须发到看这个会话的窗口（不自愈就是报障现场）",
   );
   assert.ok(
     lastEntries.some((entry) => entry.id === ID_A) && lastEntries.some((entry) => entry.id === ID_B),
@@ -493,7 +494,7 @@ console.log("subagentSwitch: 驱动真控制器（offline stub）");
 
 // ---------- 场景七：旧连接迟到的目录快照不得回填已清理的索引 ----------
 //
-// `fetchParentCatalog` 与 `refreshSubagentCatalog` 都在 await 后写目录并登记血缘。
+// `refreshSubagentCatalog` 在 await 后写目录并登记血缘。
 // 连接收线（清空索引）后才返回的结果必须整条丢弃；否则删掉 / 换掉的节点会从旧快照
 // 里「复活」，下一次读树又把它画出来。
 {
@@ -598,16 +599,6 @@ interface CatalogEntry extends SubagentEntry {
   activity?: "running" | "inactive";
 }
 
-interface CatalogScope {
-  subagentAddress?: { parentSessionId: string; mode: "one-shot" | "continuable" };
-  subagentEntries: CatalogEntry[];
-  subagentSiblings: CatalogEntry[];
-  subagentCatalogReady: boolean;
-  subagentSiblingsReady: boolean;
-  subagentSiblingsSeq: number | undefined;
-  projections: { seqOf(key: string): number | undefined; has(key: string): boolean };
-}
-
 interface Gate<T> {
   promise: Promise<T>;
   resolve(value: T): void;
@@ -643,6 +634,8 @@ function makeCatalogDriver(options: {
     fakeMemento() as never,
     { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
   );
+  const frames: Captured[] = [];
+  controller.subscribe((target, frame) => frames.push({ target, frame: frame as never }));
   const projectionCalls: string[] = [];
   const followCalls = new Map<string, number>();
   const followItems = new Map<string, (frame: Record<string, unknown>) => void>();
@@ -697,20 +690,24 @@ function makeCatalogDriver(options: {
   const internals = controller as never as {
     client: unknown;
     connection: string;
-    scopes: Map<string, CatalogScope>;
+    scopes: Map<string, SessionScope>;
     subagentIndex: Map<string, { parentSessionId: string; mode: string; label?: string }>;
     refreshSubagents(viewId: string): Promise<void>;
     registerSubagent(scope: unknown, entry: unknown): void;
     onConnected(): Promise<void>;
+    teardownStreams(): void;
+    setConnection(state: string): void;
+    openSubagent(viewId: string, id: string): Promise<void>;
   };
   internals.client = client as never;
   internals.connection = "connected";
-  const scope = (sessionId: string): CatalogScope => {
+  const scope = (sessionId: string): SessionScope => {
     const value = internals.scopes.get(sessionId);
     assert.ok(value, `会话 ${sessionId} 的域应已建立（用例前提）`);
     return value;
   };
   return {
+    frames,
     projectionCalls,
     followCalls,
     open: (
@@ -720,7 +717,14 @@ function makeCatalogDriver(options: {
     ) => controller.openSession(viewId, sessionId, subagent),
     close: (viewId: string) => controller.unbindView(viewId),
     menu: (viewId: string) => internals.refreshSubagents(viewId),
-    reconnect: () => internals.onConnected(),
+    enter: (viewId: string, id: string) => internals.openSubagent(viewId, id),
+    disconnect: () => internals.setConnection("connecting"),
+    teardown: () => internals.teardownStreams(),
+    reconnect: () => {
+      internals.connection = "connected";
+      return internals.onConnected();
+    },
+    control: () => controlItem,
     /** 一份 follow 开帧（`cursor` 是开窗截点，`asOfSeq` 默认与它相等）。 */
     snapshot: (sessionId: string, cursor: number, values: Record<string, unknown>, asOfSeq = cursor): void => {
       followItems.get(sessionId)?.({
@@ -732,7 +736,7 @@ function makeCatalogDriver(options: {
         projections: { asOfSeq, values },
       });
     },
-    baseline: (blocks: Record<string, { asOfSeq: number; values: Record<string, unknown> }>) =>
+    baseline: (blocks: Record<string, { asOfSeq: number; values: unknown }>) =>
       controlItem?.({ type: "baseline", value: { projections: blocks } }),
     projection: (sessionId: string, key: string, val: unknown, seq: number) =>
       controlItem?.({ type: "projection", sessionId, changes: [{ key, val }], seq }),
@@ -742,8 +746,9 @@ function makeCatalogDriver(options: {
     indexed: (id: string) => internals.subagentIndex.get(id),
     seq: (sessionId: string, key = "subagentCatalog") => scope(sessionId).projections.seqOf(key),
     siblings: (sessionId: string) => scope(sessionId).subagentSiblings,
-    ready: (sessionId: string) => scope(sessionId).subagentCatalogReady,
-    siblingsReady: (sessionId: string) => scope(sessionId).subagentSiblingsReady,
+    ready: (sessionId: string) => scope(sessionId).catalog.ready,
+    siblingsReady: (sessionId: string) => scope(sessionId).parentCatalog?.ready,
+    siblingsSeq: (sessionId: string) => scope(sessionId).parentCatalog?.projections.seqOf("subagentCatalog"),
   };
 }
 
@@ -966,22 +971,48 @@ for (const parentFetch of [false, true]) {
   assert.strictEqual(parentFetch ? d.siblingsReady(ID_A) : d.ready(ID_M), false);
 }
 
-// 重连后已有旧值不等于新连接已就绪：被拒的补抓不能替上一代目录重新置位。
-{
-  let cut = 4;
+// 旧代次水位必须释放，但目录行保留显示，其他投影不参与这次清理。
+for (const cut of [4, 5]) {
   const d = makeCatalogDriver({
-    projections: async () => ({ kind: "sequenced", asOfSeq: cut, values: { subagentCatalog: [] } }),
+    projections: async () => ({ kind: "sequenced", asOfSeq: cut, values: { subagentCatalog: [catalogRow(ID_B, LABEL_B)] } }),
   });
   await d.open("rejected", ID_M);
-  d.snapshot(ID_M, 5, { subagentCatalog: [catalogRow(ID_A, LABEL_A)] });
+  d.snapshot(ID_M, 5, { subagentCatalog: [catalogRow(ID_A, LABEL_A)], title: "保留" });
+  const previousControl = d.control();
+  assert.ok(previousControl, "前置：上一代控制流已安装回调");
+  if (cut === 5) d.teardown();
   await d.reconnect();
-  await d.menu("rejected");
-  assert.strictEqual(d.seq(ID_M), 5);
+  previousControl({ type: "projection", sessionId: ID_M, seq: 12, changes: [{ key: "subagentCatalog", val: [] }] });
+  assert.strictEqual(d.seq(ID_M), undefined);
+  assert.strictEqual(d.seq(ID_M, "title"), 5);
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A]);
   assert.strictEqual(d.ready(ID_M), false);
-  cut = 6;
   await d.menu("rejected");
-  assert.deepStrictEqual(d.projectionCalls, [ID_M, ID_M]);
+  assert.strictEqual(d.seq(ID_M), cut);
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A, ID_B]);
+  await d.menu("rejected");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M]);
   assert.strictEqual(d.ready(ID_M), true);
+}
+
+// 缺键与空数组一样有水位，但不能把缺键伪装成空数组。
+for (const source of ["follow", "baseline", "http"]) {
+  const gate = gateOf<unknown>();
+  const d = makeCatalogDriver({ projections: () => gate.promise });
+  await d.open("missing", ID_M);
+  const pending = d.menu("missing");
+  if (source === "follow") d.snapshot(ID_M, 10, {});
+  if (source === "baseline") d.baseline({ [ID_M]: { asOfSeq: 10, values: {} } });
+  gate.resolve(source === "http" ? { asOfSeq: 10, values: {} }
+    : { asOfSeq: 9, values: { subagentCatalog: [catalogRow(ID_A, LABEL_A)] } });
+  await pending;
+  d.projection(ID_M, "subagentCatalog", [catalogRow(ID_B, LABEL_B)], 10);
+  assert.strictEqual(d.ready(ID_M), true);
+  assert.strictEqual(d.seq(ID_M), undefined);
+  assert.deepStrictEqual(d.entries(ID_M), []);
+  assert.strictEqual(d.indexed(ID_A), undefined);
+  d.projection(ID_M, "subagentCatalog", [catalogRow(ID_A, LABEL_A)], 11);
+  assert.strictEqual(d.seq(ID_M), 11);
 }
 
 // ⑫ 迟到的低水位 HTTP 结果不许覆盖 live 新值
@@ -1139,6 +1170,138 @@ for (const parentFetch of [false, true]) {
   assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_B]);
 }
 
-console.log(
-  "subagentSwitch: 目录复用（权威快照 / 空目录 / 单飞补缺 / 水位 / 重连与域回收）✓",
-);
+const siblingAddress = { parentSessionId: ID_M, mode: "one-shot" } as const;
+const fresh = [catalogRow(ID_A, LABEL_A), { ...catalogRow(ID_B, LABEL_B), mode: "continuable" }];
+const freshBlock = { kind: "sequenced", asOfSeq: 10, values: { subagentCatalog: fresh } };
+const staleBlock = { kind: "sequenced", asOfSeq: 8, values: { subagentCatalog: [catalogRow(ID_B, "旧身份")] } };
+function gatedCatalog() {
+  const gates: Gate<unknown>[] = [];
+  const driver = makeCatalogDriver({ projections: () => {
+    const gate = gateOf<unknown>();
+    gates.push(gate);
+    return gate.promise;
+  } });
+  return { ...driver, gates };
+}
+
+// 块本身损坏，不等于完整快照缺键。否则旧 RPC 会在水位被清掉后覆盖已确认的身份。
+for (const values of [null, [], { subagentCatalog: [null] }]) {
+  const d = gatedCatalog();
+  await d.open("parent", ID_M);
+  const pending = d.menu("parent");
+  d.snapshot(ID_M, 10, freshBlock.values);
+  assert.strictEqual(d.seq(ID_M), 10);
+  d.baseline({ [ID_M]: { asOfSeq: 11, values } });
+  d.gates[0].resolve(staleBlock);
+  await pending;
+  assert.strictEqual(d.seq(ID_M), 10);
+  assert.strictEqual(d.indexed(ID_B)?.mode, "continuable");
+}
+
+// 同父不同子页共用一次请求。父页可在等待中开关；它的实时值优先，水位不能跟着窗口消失。
+for (const live of [false, true]) {
+  const d = gatedCatalog();
+  await d.open("a", ID_A, siblingAddress);
+  await d.open("b", ID_B, { ...siblingAddress, mode: "continuable" });
+  const requests = [d.menu("a"), d.menu("b")];
+  await d.open("parent", ID_M);
+  requests.push(d.menu("parent"));
+  assert.deepStrictEqual(d.projectionCalls, [ID_M], "两个子窗口和中途打开的父窗口只拉一次父目录");
+  await flush();
+  d.frames.length = 0;
+  if (live) {
+    d.snapshot(ID_M, 10, { ...freshBlock.values, title: "父域私有投影" });
+    d.close("parent");
+  }
+  d.gates[0].resolve(live ? staleBlock : freshBlock);
+  await Promise.all(requests);
+  for (const [view, id] of [["a", ID_A], ["b", ID_B]]) {
+    assert.strictEqual(d.siblingsSeq(id), 10);
+    assert.strictEqual(d.siblingsReady(id), true);
+    assert.deepStrictEqual(idsOfCatalog(d.siblings(id)), [ID_A, ID_B]);
+    const contexts = d.frames.filter(({ target, frame }) => target === view && frame.type === "patch" && frame.patch && entriesInFrame(frame).length);
+    assert.deepStrictEqual(entriesInFrame(contexts.at(-1)!.frame).map((row) => row.id).sort(), [ID_A, ID_B]);
+    const node = lastTreePatch(d.frames, view)?.nodes.find((item) => item.id === ID_B);
+    assert.strictEqual(node?.mode, "continuable");
+    assert.strictEqual(node?.label, LABEL_B);
+  }
+  if (live) {
+    await d.open("parent", ID_M);
+    assert.strictEqual(d.seq(ID_M, "title"), undefined, "重开父域不继承其它投影");
+    d.snapshot(ID_M, 8, staleBlock.values);
+  } else {
+    assert.ok(d.frames.some(({ target, frame }) => target === "parent" && frame.type === "subagents/list"));
+  }
+  assert.strictEqual(d.seq(ID_M), 10);
+  assert.strictEqual(d.indexed(ID_B)?.mode, "continuable");
+  assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A, ID_B]);
+  d.close("parent");
+  d.close("b");
+  await d.open("b2", ID_B, siblingAddress);
+  assert.strictEqual(d.indexed(ID_B)?.mode, "continuable", "后来窗口的旧种子不能覆盖目录身份");
+  assert.strictEqual(d.siblingsSeq(ID_B), 10);
+  assert.deepStrictEqual(d.projectionCalls, [ID_M]);
+}
+
+// 父域可在发起后关闭，最后一名子窗口仍能接收。缓存、损坏和失败都保留重试资格。
+{
+  const d = gatedCatalog();
+  await d.open("p", ID_M);
+  const pending = d.menu("p");
+  await d.open("a", ID_A, siblingAddress);
+  await d.open("b", ID_B, siblingAddress);
+  d.close("p");
+  d.gates[0].resolve({ kind: "migration-required", asOfSeq: 99, values: staleBlock.values });
+  await pending;
+  assert.deepStrictEqual(idsOfCatalog(d.siblings(ID_A)), [ID_B]);
+  assert.strictEqual(d.siblingsSeq(ID_B), undefined);
+  assert.strictEqual(d.siblingsReady(ID_A), false);
+  const failed = [d.menu("a"), d.menu("b")];
+  d.gates[1].reject(new Error("临时失败"));
+  await Promise.all(failed);
+  const broken = d.menu("a");
+  d.gates[2].resolve({ asOfSeq: 100, values: { subagentCatalog: [null] } });
+  await broken;
+  assert.strictEqual(d.siblingsSeq(ID_A), undefined);
+  const retry = d.menu("a");
+  d.close("a");
+  d.gates[3].resolve(freshBlock);
+  await retry;
+  assert.strictEqual(d.siblingsSeq(ID_B), 10);
+  assert.strictEqual(d.indexed(ID_B)?.mode, "continuable");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M, ID_M, ID_M, ID_M]);
+}
+
+// 旧请求即便先于 connected 回调返回也不能写回；菜单在断线期不发目录请求。
+{
+  const d = gatedCatalog();
+  await d.open("a", ID_A, siblingAddress);
+  d.disconnect();
+  d.gates[0].resolve(freshBlock);
+  await flush();
+  await d.menu("a");
+  assert.deepStrictEqual(d.projectionCalls, [ID_M]);
+  assert.deepStrictEqual(d.siblings(ID_A), []);
+  await d.reconnect();
+  d.gates[1].resolve(staleBlock);
+  await flush();
+  assert.strictEqual(d.siblingsSeq(ID_A), 8);
+}
+
+// 进入子会话期间关闭发起窗口：共享请求仍服务另一个读者，但不能重新绑回已关闭的窗口。
+{
+  const d = gatedCatalog();
+  await d.open("a", ID_A, siblingAddress);
+  await d.open("a2", ID_A, siblingAddress);
+  const entering = d.enter("a", ID_B);
+  await flush();
+  d.close("a");
+  d.frames.length = 0;
+  d.gates[0].resolve(freshBlock);
+  await entering;
+  assert.strictEqual(d.siblingsSeq(ID_A), 10);
+  assert.strictEqual(d.followCalls.has(ID_B), false);
+  assert.strictEqual(lastState(d.frames, "a"), undefined);
+}
+
+console.log("subagentSwitch: 目录复用、断线重连、同父窗口共享请求与身份、失效后重试 ✓");

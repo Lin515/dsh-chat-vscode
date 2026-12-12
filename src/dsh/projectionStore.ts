@@ -133,6 +133,11 @@ export class ProjectionStore {
     return this.rows.has(key);
   }
 
+  /** 只作废一个键（原值与水位一起丢弃），不影响同域的其它投影。 */
+  forget(key: string): void {
+    this.rows.delete(key);
+  }
+
   /** 已存的键（按插入顺序）。 */
   keys(): string[] {
     return [...this.rows.keys()];
