@@ -25,7 +25,17 @@
  * - ⑤ 没收尾证据的 `false`（没亲历过 true）不触发重排；
  * - ⑥ 列表 false 穿插不抹掉 status true，重复 false 不续写，收尾后进出顺序一致；
  * - ⑦ 新账本清理覆盖权威消失 / 普通化 / 删除 / 归档 / 连接收线；
- * - ⑧ 列表 true 不制造亲历开轮，连接切代挡住旧在途列表。
+ * - ⑧ 列表 true 不制造亲历开轮，连接切代挡住旧在途列表；
+ * - ⑨ 在途旧快照的缺席不清请求期间新到 / 更新的 status 证据，后续权威清理仍生效；
+ * - ⑩ 完整列表缺席裁剪不误删等待期新注册的后代 / 兄弟；
+ * - ⑪ 并发完整列表按已采纳水位整份拒收先发后到的旧快照；
+ * - ⑫ helper 返回与调用者续体之间的收线空档；
+ * - ⑬ 旧列表的「普通会话」行不能抹掉等待期间的新 catalog 身份；
+ * - ⑭ 用户消息的实时中继让顺序当场跟上；
+ * - ⑮ 在途列表的缺席不能清掉请求期间新到的**计时帧**：排序时间与待结算证据一起保住、
+ *   收尾 false 仍能补记；等待期没有任何实时证据时旧列表照旧裁剪；列表里 id 仍在时行为
+ *   不变（不重复推目录帧）。判定「等待期实时证据」只此一处
+ *   （`controller.noteSubagentLiveEvidence`），status 中继 / 计时帧 / 用户消息中继共用。
  *
  * vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、无 token）。
  */
@@ -155,11 +165,13 @@ function makeDriver(state: { items: SummaryRow[] }) {
     openSubagent(viewId: string, id: string): Promise<void>;
     subagentActivityAt: Map<string, number>;
     subagentSettlementsPending: Set<string>;
+    subagentTimings: Map<string, SubagentTimingView>;
     subagentOrderPruneCandidates: Set<Set<string>>;
     subagentIndexPruneCandidates: Set<Set<string>>;
     subagentIndex: Map<string, { id: string; parentSessionId: string; label?: string }>;
     sessionCwds: Map<string, string>;
     noteSubagentIndex(parentSessionId: string, entry: SubagentView): void;
+    onControlFrame(frame: Record<string, unknown>): void;
     refreshSubagentTitles(): Promise<void>;
     teardownStreams(): void;
     archiveSession(sessionId: string): Promise<void>;
@@ -725,5 +737,136 @@ console.log("  ⑬ 旧普通行不删等待期新目录身份（候选含节点�
   assert.deepStrictEqual(lastIds(d.frames, "v1"), [ID_A1, ID_A, ID_B, ID_C], "登记时直接用已记下的时间排");
 }
 console.log("  ⑭ 用户消息实时重排、目录后到也不丢时间、菜单打开不跳位 ✓");
+
+// ---------- ⑮ 在途列表的缺席不能清掉请求期间新到的计时帧 ----------
+//
+// 缺陷现场：`noteSubagentTiming` 此前只把 id 从血缘索引候选里摘掉，排序候选照旧被裁。
+// 于是一份缺 A 的在途列表返回后，A 的节点与计时都还在树上，`subagentActivityAt` 与
+// `subagentSettlementsPending` 却被 `clearSubagentOrder` 删掉：顺序从 A、B 翻成 B、A，
+// 紧接着的 status false 也补不记收尾。判据现在收敛到 `noteSubagentLiveEvidence`，
+// 两套候选一起保护（计时帧与 status 中继同一性质）。
+{
+  // 对照组 1：等待期**没有**任何实时证据 → 旧列表照旧裁掉缺席的 id（不许把生命周期
+  // 消失也保护住）。
+  const state = { items: [parentRow(), childRow(ID_A, 200), childRow(ID_B, 150)] };
+  const d = makeDriver(state);
+  await d.open("v1", ID_M);
+  await d.refresh();
+  d.catalog(ID_M, ID_A);
+  d.catalog(ID_M, ID_B);
+  await d.status(ID_A, true);
+  assert.ok(d.internals.subagentSettlementsPending.has(ID_A), "分组 1 前置：A 有待结算证据");
+
+  let releaseQuiet!: (value: { items: SummaryRow[] }) => void;
+  d.internals.client = { listSessions: () => new Promise((resolve) => { releaseQuiet = resolve; }) };
+  const quiet = d.refresh();
+  releaseQuiet({ items: [parentRow(), childRow(ID_B, 150)] });
+  await quiet;
+  assert.ok(!d.internals.subagentActivityAt.has(ID_A), "等待期没有实时证据：旧列表照旧清排序时间");
+  assert.ok(!d.internals.subagentSettlementsPending.has(ID_A), "等待期没有实时证据：旧列表照旧清待结算证据");
+  assert.ok(!d.internals.subagentIndex.has(ID_A), "等待期没有实时证据：旧列表照旧清血缘索引");
+  assert.deepStrictEqual(
+    lastIds(d.frames, "v1"),
+    [ID_B, ID_A],
+    "排序时间被清后 A 落在最后（目录行本身来自 catalog 重放，生命周期由索引 / 计时账本裁决）",
+  );
+
+  // 对照组 2：等待期来了计时帧，但**列表里这条 id 仍在** → 行为与今天一致：顺序不动，
+  // 列表回来不重复推目录帧，计时照常进账本。
+  {
+    const state2 = { items: [parentRow(), childRow(ID_A, 200), childRow(ID_B, 150)] };
+    const d2 = makeDriver(state2);
+    await d2.open("v1", ID_M);
+    await d2.refresh();
+    d2.catalog(ID_M, ID_A);
+    d2.catalog(ID_M, ID_B);
+    await d2.status(ID_A, true);
+    const directoryFrames = () =>
+      d2.frames.filter(({ target, frame }) => target === "v1" && frame.type === "subagents/list").length;
+
+    let releaseKept!: (value: { items: SummaryRow[] }) => void;
+    const client = d2.internals.client;
+    d2.internals.client = { listSessions: () => new Promise((resolve) => { releaseKept = resolve; }) };
+    const kept = d2.refresh();
+    d2.internals.onControlFrame({
+      type: "projection",
+      sessionId: ID_A,
+      seq: 40,
+      changes: [{ key: "subagentTiming", val: { settledMs: 888 } }],
+    });
+    const afterFrame = directoryFrames();
+    releaseKept({ items: [parentRow(), childRow(ID_A, 200), childRow(ID_B, 150)] });
+    await kept;
+    d2.internals.client = client;
+    assert.deepStrictEqual(d2.internals.subagentTimings.get(ID_A), { settledMs: 888 }, "计时帧照常进账本");
+    assert.strictEqual(d2.internals.subagentActivityAt.get(ID_A), 200, "排序时间仍取列表行，不被计时帧改写");
+    assert.ok(d2.internals.subagentSettlementsPending.has(ID_A), "开轮证据不受列表刷新影响");
+    assert.deepStrictEqual(lastIds(d2.frames, "v1"), [ID_A, ID_B], "列表里 id 仍在：顺序不变");
+    assert.strictEqual(directoryFrames(), afterFrame, "列表里 id 仍在：回来时不重复推目录帧");
+  }
+
+  // 主场景：等待期间的计时帧是更新的存活证据 → 排序时间、待结算证据与计时都保住，
+  // 紧接着的收尾 false 仍能补记判定时间并重排。
+  {
+    const state3 = { items: [parentRow(), childRow(ID_A, 200), childRow(ID_B, 150), childRow(ID_C, 3000)] };
+    const d3 = makeDriver(state3);
+    await d3.open("v1", ID_M);
+    await d3.refresh();
+    d3.catalog(ID_M, ID_A);
+    d3.catalog(ID_M, ID_B);
+    d3.catalog(ID_M, ID_C);
+    assert.deepStrictEqual(lastIds(d3.frames, "v1"), [ID_C, ID_A, ID_B], "主场景前置：按用户消息时间排");
+    await d3.status(ID_A, true);
+    assert.ok(d3.internals.subagentSettlementsPending.has(ID_A), "主场景前置：A 有待结算证据");
+
+    const originalNow = Date.now;
+    let now = 5000;
+    Date.now = () => now;
+    try {
+      let releaseLive!: (value: { items: SummaryRow[] }) => void;
+      const client = d3.internals.client;
+      d3.internals.client = { listSessions: () => new Promise((resolve) => { releaseLive = resolve; }) };
+      const inflight = d3.refresh();
+      assert.strictEqual(d3.internals.subagentOrderPruneCandidates.size, 1, "在途排序候选已登记");
+      d3.internals.onControlFrame({
+        type: "projection",
+        sessionId: ID_A,
+        seq: 30,
+        changes: [{ key: "subagentTiming", val: { settledMs: 777 } }],
+      });
+      releaseLive({ items: [parentRow(), childRow(ID_B, 150), childRow(ID_C, 3000)] });
+      await inflight;
+
+      assert.strictEqual(
+        d3.internals.subagentActivityAt.get(ID_A),
+        200,
+        "计时帧是等待期的实时存活证据：排序时间不许被旧列表裁掉",
+      );
+      assert.ok(d3.internals.subagentSettlementsPending.has(ID_A), "待结算证据同样保住（两本账同一个判定）");
+      assert.deepStrictEqual(d3.internals.subagentTimings.get(ID_A), { settledMs: 777 }, "计时账本照旧保留（节点还在树上）");
+      assert.deepStrictEqual(lastIds(d3.frames, "v1"), [ID_C, ID_A, ID_B], "旧快照的缺席已过期：顺序不变");
+
+      // 收尾那一刻仍能补记（缺陷版本里这一步丢的是整条证据）
+      now = 6000;
+      await d3.status(ID_A, false);
+      assert.strictEqual(d3.internals.subagentActivityAt.get(ID_A), 6000, "收尾 false 仍能补记判定时间");
+      assert.ok(!d3.internals.subagentSettlementsPending.has(ID_A), "收尾证据一次性消费（不重复结算）");
+      assert.deepStrictEqual(lastIds(d3.frames, "v1"), [ID_A, ID_C, ID_B], "补记的收尾时间真的参与排序");
+
+      // 保护不是永久豁免：下一份没有任何实时证据的完整列表仍照旧清理缺席的 id
+      d3.internals.client = client;
+      state3.items = [parentRow(), childRow(ID_B, 150), childRow(ID_C, 3000)];
+      await d3.refresh();
+      assert.ok(!d3.internals.subagentActivityAt.has(ID_A), "后续权威缺席照旧清排序时间");
+      assert.ok(!d3.internals.subagentIndex.has(ID_A), "后续权威缺席照旧清血缘索引");
+      assert.strictEqual(d3.internals.subagentTimings.get(ID_A), undefined, "后续权威缺席照旧清计时");
+      await d3.status(ID_A, false);
+      assert.ok(!d3.internals.subagentActivityAt.has(ID_A), "迟到 false 不复活已清理的排序时间");
+    } finally {
+      Date.now = originalNow;
+    }
+  }
+}
+console.log("  ⑮ 在途列表保护计时帧：两本账同进退、收尾可补记、无证据仍裁剪、在场不重推 ✓");
 
 console.log("\nsubagentOrder: all assertions passed");
