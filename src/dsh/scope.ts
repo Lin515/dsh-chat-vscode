@@ -33,11 +33,20 @@ export class SubagentCatalog {
     if (previous.has(key)) this.projections.apply(key, previous.get(key), previous.seqOf(key));
   }
 
-  /** 换连接后，行仍供显示，但旧值、水位与在途请求均不能参与新连接的决策。 */
+  /**
+   * 换连接后，行仍供显示，但旧值、水位与在途请求均不能参与新连接的决策。
+   *
+   * `subagentTiming` 要**连值带水位**一起作废，不能只作废计时账本：新连接的 baseline
+   * 与跟随开帧常常重放**同一个**截止水位，而 `ProjectionStore` 的口径是
+   * 「lower-or-equal seq loses」——留着这一行，那份重放就被判成陈旧帧、投影效果不派发，
+   * 计时账本就再也没人回填，随后一份更低 `asOfSeq` 的 `session/list` 还会把显示盖回更早的值。
+   * 作废之后重放能真正落地并派发，新连接由此重新确立计时；它只影响本键，目录行照旧保留供显示。
+   */
   invalidate(): void {
     this.ready = false;
     this.absentAt = undefined;
     this.projections.forget("subagentCatalog");
+    this.projections.forget("subagentTiming");
     this.pending = undefined;
   }
 }

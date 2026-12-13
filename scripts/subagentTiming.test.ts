@@ -18,7 +18,9 @@
  * - ④ 计时**不参与排序**（`orderSubagentEntries` 的判定条目不变）；
  * - ⑤ 宿主：`session/list` 的 `projections.values.subagentTiming` 能让**没打开 scope**
  *   的子代理行拿到计时；旧水位 hint 不能盖回已打开子代理域的新值；
- * - ⑥ 已打开子代理域的 live 投影更新父目录快照里的那一行。
+ * - ⑥ 已打开子代理域的 live 投影更新父目录快照里的那一行；
+ * - ⑦ 连接换代后同水位的 baseline 仍能重新确立计时（域投影存储里的值与水位一并作废），
+ *   换来的旧列表盖不回去，更高水位照常更新，旧水位帧 / hint 仍被拒收。
  *
  * vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、无 token）。
  */
@@ -338,7 +340,9 @@ function makeDriver() {
   const internals = controller as never as {
     client: unknown;
     connection: string;
-    scopes: Map<string, { running: boolean }>;
+    scopes: Map<string, { running: boolean; projections: { seqOf(key: string): number | undefined } }>;
+    /** 计时账本（下发时目录行从这里读，见 `resolveSubagentDisplay`）。 */
+    subagentTimings: Map<string, SubagentTimingView>;
     onEventFrame(frame: Record<string, unknown>): Promise<void>;
     onControlFrame(frame: Record<string, unknown>): void;
     invalidateSubagentCatalogs(): void;
@@ -488,6 +492,90 @@ function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | 
   assert.deepStrictEqual(snapshotTiming(), live.value, "请求期间收到的新计时不被旧列表裁掉");
   await d.refresh();
   assert.equal(snapshotTiming(), undefined, "下一份完整列表仍缺席时清除计时");
+}
+
+// ---------- ⑦ 换代后同水位 baseline 重新确立计时（真实打开的子代理域） ----------
+//
+// 现场的来路：同 client 自动重连与收线共用 `invalidateSubagentCatalogs`（清计时账本与
+// 水位、作废目录）。若只清账本、留着域投影存储里那一行 `subagentTiming`，新连接重放的
+// **同水位** baseline 会被 `ProjectionStore` 的「lower-or-equal seq loses」拒掉，效果不派发，
+// 计时账本再也没人回填；紧接着一份更低 `asOfSeq` 的 `session/list` 却因为水位已作废而被
+// 接受，显示于是从 5100ms 退回 1000ms——「换个连接，子代理计时变少了」。
+//
+// 每处显示断言都读**现算**的那一份（`snapshotFor` 与增量 patch 同一个 `subagentContextOf`
+// → `parentCatalogOf` → `resolveSubagentDisplay`）：目录行下发时才现读计时账本，所以这样读到
+// 的是账本此刻的值，不是上一帧的残留——「没重推」和「重推了但账本是空的」都骗不过它。
+{
+  const d = makeDriver();
+  const SETTLED = { settledMs: 5_100, lastTurnEndedAt: 12_000 };
+  const liveFrame = (seq: number, timing: unknown) => ({
+    type: "projection",
+    sessionId: ID_A,
+    seq,
+    changes: [{ key: "subagentTiming", val: timing }],
+  });
+  const baselineFrame = (asOfSeq: number, timing: unknown) => ({
+    type: "baseline",
+    value: { projections: { [ID_A]: { asOfSeq, values: { subagentTiming: timing } } } },
+  });
+  const shownTiming = () =>
+    (d.internals.snapshotFor("v1") as { subagent?: { parentEntries?: Entry[] } }).subagent
+      ?.parentEntries?.find((entry) => entry.id === ID_A)?.timing;
+
+  state.items = [parentRow(), childRow({ settledMs: 1_000 }, 12)];
+  await d.open("v1", ID_M);
+  d.internals.registerSubagent(d.internals.scopes.get(ID_M), { id: ID_A, label: LABEL_A, mode: "one-shot" });
+  await d.refresh();
+  // 真实打开子域：这一路的计时来自会话自己的投影，不是列表 hint。
+  await d.open("v1", ID_A, { parentSessionId: ID_M, mode: "one-shot" });
+  const scope = d.internals.scopes.get(ID_A);
+  assert.ok(scope, "前置：子代理域已建立");
+
+  d.internals.onControlFrame(liveFrame(20, SETTLED));
+  assert.deepStrictEqual(d.internals.subagentTimings.get(ID_A), SETTLED, "前置：live 投影进了账本");
+  assert.deepStrictEqual(shownTiming(), SETTLED, "前置：目录行带的是 5100ms");
+
+  // 换代：清计时账本与水位，作废目录与域存储里的计时值 / 水位
+  d.internals.invalidateSubagentCatalogs();
+  assert.strictEqual(d.internals.subagentTimings.get(ID_A), undefined, "前置：换代清掉计时账本");
+
+  // 新连接补一份**同一水位**的 baseline（服务端重放同一份折叠值）
+  const beforeBaseline = d.frames.length;
+  d.internals.onControlFrame(baselineFrame(20, SETTLED));
+  assert.ok(
+    d.frames.length > beforeBaseline,
+    "同水位 baseline 必须真正落地并派发效果：被当成陈旧帧的话，计时账本就再也没人回填",
+  );
+  assert.strictEqual(
+    scope.projections.seqOf("subagentTiming"),
+    20,
+    "值和水位都作废了，同水位重放才不会被「lower-or-equal seq loses」拒收",
+  );
+  assert.deepStrictEqual(d.internals.subagentTimings.get(ID_A), SETTLED, "baseline 派发后账本回填 5100ms");
+  assert.deepStrictEqual(shownTiming(), SETTLED, "换代之后下发的目录行仍是 5100ms（不是空、不是 1000）");
+
+  // 随后一份更旧的完整列表（seq=12、1000ms）：水位已重新确立，不许把显示盖回去。
+  state.items = [parentRow(), childRow({ settledMs: 1_000 }, 12)];
+  await d.refresh();
+  assert.deepStrictEqual(d.internals.subagentTimings.get(ID_A), SETTLED, "低 asOfSeq 的旧列表不得改写计时账本");
+  assert.deepStrictEqual(shownTiming(), SETTLED, "换代后更低 asOfSeq 的旧列表不得把计时盖回 1000ms");
+
+  // 更高水位的真实帧照常更新。
+  d.internals.onControlFrame(liveFrame(21, { settledMs: 6_000 }));
+  assert.deepStrictEqual(shownTiming(), { settledMs: 6_000 }, "换代之后更高水位的帧照常更新");
+
+  // 反向：作废值 / 水位不等于打开「旧水位覆盖新值」的口子——
+  // 换代后迟到的低水位帧、同水位重放与列表旧水位 hint 都仍被拒收。
+  d.internals.onControlFrame(liveFrame(15, { settledMs: 4_000 }));
+  d.internals.onControlFrame(liveFrame(21, { settledMs: 7_000 }));
+  state.items = [parentRow(), childRow({ settledMs: 9_000 }, 12)];
+  await d.refresh();
+  assert.deepStrictEqual(
+    shownTiming(),
+    { settledMs: 6_000 },
+    "换代后低水位迟到帧（15）、同水位重放（21）与列表旧水位 hint（12）都必须被拒收",
+  );
+  console.log("  ⑦ 换代：同水位 baseline 重新确立计时、旧列表盖不回、更高水位照常、旧水位仍拒收 ✓");
 }
 
 console.log("\nsubagentTiming: all assertions passed");

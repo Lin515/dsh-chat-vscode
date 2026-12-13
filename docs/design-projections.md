@@ -78,7 +78,7 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 宿主用一份计时账本（`controller.subagentTimings`）服务两条来路，按各自截止水位取新、旧值不回退：
 
-- `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`）给目录打底；行缺席、普通化、删除 / 归档时退掉账本。连接换代时清空计时和水位。
+- `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`）给目录打底；行缺席、普通化、删除 / 归档时退掉账本。连接换代时清空计时和水位，并作废域投影存储里的那一行（值连同水位）：新连接常常重放**同一水位**的折叠值，只清账本的话 `ProjectionStore` 会把它判成陈旧帧、效果不派发，账本再也没人回填（作废之后同水位重放才能落地并派发）。
 - 已打开的子会话从自己的投影读取，未打开但已在树中的子会话直接从全局控制流读取基线和增量，不新增订阅。运行中只有 `active.through` 前进时只更新账本，不重推目录；所有目录和树节点都在下发时取最新值。
 
 计时随目录行下发（`SubagentView.timing`）。菜单展开且存在带 `active` 的运行行时，界面每秒按当前时刻刷新一次；已停止的行若仍有 `active`，只计到 `through`，不推断停止原因。`lastTurnEndedAt` 是可选字段，旧检查点缺失时只显示累计，不用 `updatedAt` 代替。没有计时投影时行尾不占位。
