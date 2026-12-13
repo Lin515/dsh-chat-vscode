@@ -63,7 +63,7 @@ import {
 import { usePageContextMenu } from "./contextMenu";
 import { jobsEntrySignal, subagentsBusy } from "./activity";
 import { subagentRowFace } from "./subagentRow";
-import { subagentTimingFace } from "./subagentTiming";
+import { subagentDetailNow, subagentTimingFace } from "./subagentTiming";
 import { subagentCurrentNode, subagentDescendants } from "./subagentTree";
 import { sessionDirBadge } from "./sessionDir";
 import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
@@ -242,6 +242,9 @@ function BrandMark() {
  * 计时本身照旧读宿主投影，只是详情不再读每秒前进的时钟（见 `webview/subagentTiming.ts`
  * 的 `SubagentTimingOptions`）。
  * 运行中 → 停止那一刻详情会更新一次（换成投影的 `through` 口径），之后不再变化。
+ * 悬停期间这一行开始新一轮时，上一轮的冻结不再代表「本轮」：详情改写一次到那一刻，
+ * 然后在新一轮里继续冻结（见 `subagentDetailNow` 与下面的 effect）。不退回每秒
+ * 实时读数，否则提示又会每秒重弹。
  *
  * `depth` 只用于缩进：第 1 层（顶层会话直接调用的子代理）与顶层会话行同级，
  * 第 2 层起逐级缩进。
@@ -264,17 +267,25 @@ export function SubagentCatalogRow({
 }) {
   const texts = useTexts();
   const face = subagentRowFace(entry);
+  const running = entry.activity === "running";
   // 悬停冻结的详情时钟：`undefined` = 不在悬停，详情跟行尾一样读 `now`。
   // 取 `now`（行尾这一帧正在显示的时刻）而不是 `Date.now()`：提示与行尾读同一个
   // 时刻，指针刚进入时不会先跳一下。时钟只在菜单展开且有运行行时前进，见 `SessionTitle`。
   const [frozenAt, setFrozenAt] = useState<number | undefined>(undefined);
+  const detailNow = subagentDetailNow(entry.timing, running, now, frozenAt);
+  // 悬停期间这一行开始了新一轮：把冻结推进到当前这一帧（详情因此改写**一次**，
+  // 之后照旧稳定）。放在 effect 里而不是渲染中改状态：这一帧已经用 `now` 画对了。
+  useEffect(() => {
+    if (frozenAt === undefined || detailNow === undefined || detailNow === frozenAt) return;
+    setFrozenAt(detailNow);
+  }, [detailNow, frozenAt]);
   const timing = subagentTimingFace(
     entry.timing,
-    entry.activity === "running",
+    running,
     now,
     texts,
     textsLocale(texts),
-    { detailNow: frozenAt },
+    { detailNow },
   );
   return (
     <button

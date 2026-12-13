@@ -34,6 +34,7 @@ import { orderSubagentEntries } from "../src/dsh/subagentOrder";
 import { dictionaryFor } from "../src/webview/texts";
 import {
   formatSubagentDuration,
+  subagentDetailNow,
   subagentElapsedMs,
   subagentTimingFace,
 } from "../src/webview/subagentTiming";
@@ -215,7 +216,57 @@ const en = dictionaryFor("en");
     subagentTimingFace(timing, true, 9_000, zh, "zh", { detailNow: 8_000 })?.detail,
     "停止那一刻提示必须换成投影 through 的口径",
   );
-  console.log("  ③b 悬停冻结：详情不随时钟、行尾照旧、停止改一次、已停止无差别 ✓");
+
+  // 冻结只在「冻结时刻仍属于当前这一轮」时成立：悬停期间这一行收尾后又开了新一轮
+  // （`active.since` 晚于冻结时刻）时，旧锚点不再代表「本轮」，详情改读当前时刻，
+  // 由目录行把冻结推进到那一刻（只改写一次），不退回每秒实时读数。
+  const nextTurn: SubagentTimingView = { settledMs: 5_000, active: { since: 12_000, through: 12_000 } };
+  assert.strictEqual(
+    subagentDetailNow(timing, true, 14_000, undefined),
+    undefined,
+    "不在悬停：没有冻结，详情与行尾同源（读当前时刻）",
+  );
+  assert.strictEqual(
+    subagentDetailNow(timing, true, 14_000, 9_000),
+    9_000,
+    "冻结时刻仍属于当前轮（active.since 不晚于冻结时刻）：继续冻结，详情不随时钟",
+  );
+  assert.strictEqual(
+    subagentDetailNow(nextTurn, true, 14_000, 9_000),
+    14_000,
+    "悬停期间开始新一轮（active.since 晚于冻结时刻）：旧锚点作废，这一帧改读当前时刻",
+  );
+  assert.strictEqual(
+    subagentDetailNow(nextTurn, false, 14_000, 9_000),
+    9_000,
+    "已停止那一档不读时钟：冻结值原样交给 through 口径",
+  );
+  assert.strictEqual(
+    subagentDetailNow({ settledMs: 5_000 }, true, 14_000, 9_000),
+    9_000,
+    "运行中却没有轮次边界可比：没有新一轮的证据，保持冻结",
+  );
+  // 旧锚点算新一轮会得到负数再截成 0（缺陷值），重新冻结后必须是那一刻的真实读数。
+  assert.strictEqual(
+    subagentTimingFace(nextTurn, true, 14_000, zh, "zh", { detailNow: 9_000 })?.detail,
+    "本轮已运行 0 秒 · 累计 5 秒",
+    "前置：拿上一轮锚点算新一轮正是缺陷值（0 秒），helper 不该再返回它",
+  );
+  const refrozen = subagentTimingFace(nextTurn, true, 14_000, zh, "zh", {
+    detailNow: subagentDetailNow(nextTurn, true, 14_000, 9_000),
+  });
+  assert.deepStrictEqual(refrozen, {
+    compact: "7 秒",
+    detail: "本轮已运行 2 秒 · 累计 7 秒",
+  });
+  const refrozenLater = subagentTimingFace(nextTurn, true, 15_000, zh, "zh", {
+    detailNow: subagentDetailNow(nextTurn, true, 15_000, 14_000),
+  });
+  assert.strictEqual(refrozenLater?.detail, refrozen?.detail, "重新冻结后新一轮里详情继续稳定");
+  assert.notStrictEqual(refrozenLater?.compact, refrozen?.compact, "重新冻结不影响行尾每秒前进");
+  console.log(
+    "  ③b 悬停冻结：详情不随时钟、行尾照旧、停止改一次、新一轮重新冻结、已停止无差别 ✓",
+  );
 }
 
 // ---------- ④ 计时不参与排序 ----------

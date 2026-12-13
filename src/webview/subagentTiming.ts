@@ -14,6 +14,11 @@
  * （`detailNow`）。原生 `title` 只能整体重设，悬停期间每秒改写会让提示反复弹出，
  * 所以冻结的是**详情文案的时钟**，不是宿主投影的计时数据。
  *
+ * 冻结只在「冻结时刻仍属于当前这一轮」时成立：悬停期间这一行收尾后又开始了新一轮
+ * （`active.since` 晚于冻结时刻）时，上一轮的锚点不再代表「本轮」，详情改读当前时刻，
+ * 由调用方把冻结推进到那一刻（见 `subagentDetailNow`）。不退回每秒实时读数——那等于
+ * 恢复每秒改写 `title`，提示又会每秒重弹。
+ *
  * 文案全部从词典取（中英各一份），本模块只负责选分支与算数。纯函数、不引 React：
  * 断言见 `scripts/subagentTiming.test.ts`。
  */
@@ -44,9 +49,39 @@ export interface SubagentTimingOptions {
    *
    * 悬停期间传**进入那一刻**的时刻，详情文案就不再随时钟每秒变化（原生 `title`
    * 每次改写都会让浏览器重新弹出提示）。行尾的 `compact` 始终读 `now`，与它无关。
-   * 缺省与 `now` 相同；已停止那一档不读时钟，传什么都不影响。
+   * 缺省与 `now` 相同；已停止那一档不读时钟，传什么都不影响。悬停跨过轮次边界时
+   * 用 `subagentDetailNow` 求出这一帧该读的时钟。
    */
   readonly detailNow?: number;
+}
+
+/**
+ * 悬停冻结在这一帧该不该继续生效，返回详情该读的时钟。
+ *
+ * @param timing 当前已消费的计时边界。
+ * @param running 当前是否运行中（不是从计时字段推断）。
+ * @param now 当前时刻（行尾这一帧正在显示的那一刻）。
+ * @param frozenAt 指针进入时记下的时钟；`undefined` = 不在悬停。
+ * @returns `undefined` = 不在悬停，详情读 `now`；否则是详情该读的时钟。
+ *
+ * **冻结时刻属于当前轮**才继续用 `frozenAt`：轮次起点不晚于冻结时刻
+ * （`active.since <= frozenAt`），或此刻根本没有可比对的轮次边界。悬停期间这一行
+ * 收尾后又开了新一轮（`active.since > frozenAt`）时，上一轮的锚点已经不代表「本轮」：
+ * 继续拿它算本轮时长只会得到负数再被截成 0，并且一直停在那个错值，与仍在前进的行尾
+ * 矛盾。这一档返回 `now`，调用方据此把冻结推进到当前时刻——只改写一次提示，之后
+ * 照旧稳定。已停止那一档不读时钟，原样返回冻结值（`subagentTimingFace` 走 `through`）。
+ */
+export function subagentDetailNow(
+  timing: SubagentTimingView | undefined,
+  running: boolean,
+  now: number,
+  frozenAt: number | undefined,
+): number | undefined {
+  if (frozenAt === undefined) return undefined;
+  if (!running) return frozenAt;
+  const since = timing?.active?.since;
+  if (since === undefined || since <= frozenAt) return frozenAt;
+  return now;
 }
 
 /**
