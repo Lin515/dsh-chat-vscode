@@ -1436,11 +1436,19 @@ waterfall 帧：
     "multiSelect":false}]}}}
 ```
 
-类型（逐字，`⟨P⟩\dsh-user-questions\lib\types\types.d.ts`）：
+主要类型（`⟨P⟩\dsh-user-questions\lib\types\types.d.ts`，本地化文本以 `LocalizedQuestionText` 简写）：
 
 ```ts
 export interface AskUserQuestionOption { label: string; description?: string; }
-export type AskUserQuestionIntent = { kind: 'plan-review'; approve: string; };
+type LocalizedQuestionText = { en: string; [locale: string]: string };
+export type AskUserQuestionIntent =
+    | { kind: 'plan-review'; approve: string; callId?: ToolCallId }
+    | {
+        kind: 'approval'; approve: string; reject: string;
+        remember?: { approve: string; reject: string };
+        subject?: { name: string; icon?: string };
+        display?: { question: LocalizedQuestionText; detail?: LocalizedQuestionText; approve?: LocalizedQuestionText };
+    };
 export interface AskUserQuestionItem {
     id: string;
     question: string;
@@ -1454,6 +1462,7 @@ export interface AskUserQuestionRequestEvent {
     questions: AskUserQuestionItem[];
     agent?: Agent;
     signal?: AbortSignal;
+    wait?: { callId: ToolCallId; timed?: boolean };
 }
 /** Answer to one question. */
 export interface AskUserQuestionAnswerItem {
@@ -1476,6 +1485,12 @@ export interface AskUserQuestionAnswer { answers: AskUserQuestionAnswerItem[]; }
 - 单选 + 自定义文本 ⇒ `custom` 覆盖，`selected` 为空数组。
 - 多选 ⇒ `custom` 作为补充，`selected` 保留。
 - 跳过的题 ⇒ `{id, selected: []}`。
+
+**权限问卷**（`intent.kind: 'approval'`）仍走 `user-questions/request`，不是工具审批 `approval/request`。`userQuestions.ask` 要求仅一题、带范围说明 `detail`、非多选且不带 `wait`。动作标签须互异，和 `options[].label` 一一对应，不按位置推断允许或拒绝。
+
+- `subject` 只帮助用户辨认对象，`display` 只用于本地化展示；二者都不是授权依据。回答必须为 `{answers:[{id, selected:[原始动作标签]}]}`，不带 `custom`。拒绝是正常答案，不是撤回请求。
+- 未选择记忆时使用 `approve` / `reject`。只有提供 `remember` 才有成对的持久决策，其 `approve` / `reject` 分别用于记住允许 / 拒绝。旧版 `always` 仅表示持久允许。权限范围与保存由调用方决定，扩展不代存授权。
+- 例如 `cua-app-access` 申请访问特定应用，只有支持保存时才提供持久选项；`cua-system-input` 请求本会话系统输入权限，不提供记忆选项。
 
 参考实现的答案构造（`⟨P⟩\dsh-client-ui-user-questions\lib\client.js:537-549`）：
 
@@ -1989,9 +2004,11 @@ export interface TokenUsageProjection {
 | `schedule` | `ScheduleRecord[]` | 定时提醒 |
 | `subagentCatalog` | `SubagentCatalogEntry[]` | 子代理目录 |
 | `subagent` | `SubagentIdentityProjection \| null` | 自身子代理身份 |
-| `subagentTiming` | `SubagentTimingProjection` | 子代理耗时 |
+| `subagentTiming` | `{settledMs: number; active?: {since: number; through: number}; lastTurnCompleted?: boolean; lastTurnEndedAt?: number}` | 子会话自身的累计耗时和最近一轮结束时间，单位为毫秒 |
 | `sessionListMetadata` | `{blank: boolean; lastPromptAt: number\|null}` | 列表提示；`blank` 与预设可选位共同决定历史会话的选择入口 |
 | `imageLimits` | `ImageAttachmentLimits` | 图片上传限制（`{maxImageBytes, maxImagesPerMessage, maxMessageImageBytes, maxImagePixels, maxImageDimension, mediaTypes}`） |
+
+**子代理计时**取子会话的 `subagentTiming`，不是父会话的 `subagentCatalog`。`settledMs` 只含已结算轮次；存在 `active` 时再加 `max(0, 截止时刻 - since)`，运行中以当前时刻截止，停止后只计至 `through`。`lastTurnEndedAt` 是最近一次 `turn/end` 的时间戳，不代表成功，不能用会话 `updatedAt` 冒充。新轮开始即清除上一轮结束信息；同一状态版本的旧缓存也可能没有这个可选时间戳。
 
 **只存在于 Host、不过线**的键：`turnBoundary`、`llmRetry`、`sandboxMode`、`timeContext`、`tmuxContext` 等。
 
