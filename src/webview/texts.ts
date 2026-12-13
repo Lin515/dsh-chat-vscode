@@ -359,6 +359,19 @@ export interface Texts {
    * （`subagentContinuable` / `subagentOneShot`）。判据与整张状态表见 `webview/subagentRow.ts`。
    */
   subagentCompleted: string;
+  /** 子代理计时：只有累计耗时（没有最近一轮结束时刻可证明时）。 */
+  subagentTimingTotal: (duration: string) => string;
+  /** 子代理计时：运行中本轮已运行时长 + 累计。 */
+  subagentTimingRunning: (open: string, total: string) => string;
+  /** 子代理计时：上一轮没有正常收尾，计时冻结在中 interrupt 的切面。 */
+  subagentTimingInterrupted: (total: string) => string;
+  /** 子代理计时：最近一轮结束的本地钟点 + 累计。 */
+  subagentTimingEndedAt: (clock: string, total: string) => string;
+  /** 子代理耗时格式（秒 / 分 / 小时 / 天；分秒补零由 `subagentTiming.ts` 负责）。 */
+  durationSeconds: (seconds: number) => string;
+  durationMinutes: (minutes: number, seconds: string) => string;
+  durationHours: (hours: number, minutes: string) => string;
+  durationDays: (days: number, hours: string) => string;
   /** 点了目录里已经不在的那条子代理（列表一闪而过时的兜底）。 */
   subagentNotFound: string;
   /** 子代理会话不收文件附件（官方硬规则）：去掉文件芯片再发。 */

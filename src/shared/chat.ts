@@ -1048,6 +1048,34 @@ export interface SubagentView {
    * （可继续 / 一次性）。
    */
   unread?: boolean;
+  /**
+   * 子代理的**累计耗时与最近一轮边界**（`subagentTiming` 投影已消费字段）。
+   *
+   * 宿主账本来自两条权威来路：`session/list` 每行的 `projections.values.subagentTiming`
+   * （未打开的子代理会话也能拿到计时）与已打开子代理域自己的投影帧；两者按
+   * `asOfSeq` / 投影水位取新，不重算、不猜状态。字段缺失 = 这一版没有这项能力
+   * （`lastTurnEndedAt` 是 0.3.0-rc.1 才补的可选字段，旧版只有 `settledMs`），
+   * 界面只显示能证明的部分。
+   *
+   * 界面按原始边界现算耗时：运行中用当前时刻，已停止的 `active` 只到 `through`
+   * （被中断的未结束轮次），绝不用更新的会话元数据补齐。它不参与状态、Token 与排序。
+   */
+  timing?: SubagentTimingView;
+}
+
+/**
+ * `subagentTiming` 投影里本扩展消费的字段。
+ *
+ * 官方口径（`dsh-subagent` 的 `SubagentTimingProjection`）：`settledMs` 是子代理
+ * 自己有描述符之后已结束轮次的累计耗时；`active` 是尚未 `turn/end` 的那一轮
+ * 的同一切面边界（`through` 只随已折叠事件前进）；`lastTurnEndedAt` 是最近一个
+ * 已结束轮的结束时刻。`lastTurnCompleted` **有意不消费**：本扩展的「已完成 /
+ * 可继续」由宿主已读账本与驻留状态决定，计时只补时长。
+ */
+export interface SubagentTimingView {
+  settledMs: number;
+  active?: { since: number; through: number };
+  lastTurnEndedAt?: number;
 }
 
 /**

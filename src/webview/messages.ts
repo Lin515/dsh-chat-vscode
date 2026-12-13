@@ -584,6 +584,38 @@ export const MESSAGES = {
   // continuable 都是带着 prompt 建出来的），所以「现在不在跑」有两种含义，由
   // 「已读」这一位分开：没看过是「已完成」，看过了才是模式名（可继续 / 一次性）。
   subagentCompleted: { zh: "已完成", en: "completed" },
+  // ---------- 子代理计时（`subagentTiming` 投影） ----------
+  // 时长本身由 `subagentTiming.ts` 按秒 / 分 / 小时 / 天分档拼好再传进来：
+  // 这里只放**整句**，不在这里判断显示哪一档（判据与官方 activityDuration 同源）。
+  subagentTimingTotal: {
+    zh: (duration: string) => `累计 ${duration}`,
+    en: (duration: string) => `total ${duration}`,
+  },
+  subagentTimingRunning: {
+    zh: (open: string, total: string) => `本轮已运行 ${open} · 累计 ${total}`,
+    en: (open: string, total: string) => `current turn ${open} · total ${total}`,
+  },
+  subagentTimingInterrupted: {
+    zh: (total: string) => `上一轮未结束，计时截至中断时刻 · 累计 ${total}`,
+    en: (total: string) => `previous turn did not finish; timer stopped at the interruption · total ${total}`,
+  },
+  subagentTimingEndedAt: {
+    zh: (clock: string, total: string) => `最近一轮结束于 ${clock} · 累计 ${total}`,
+    en: (clock: string, total: string) => `last turn ended ${clock} · total ${total}`,
+  },
+  durationSeconds: { zh: (seconds: number) => `${seconds} 秒`, en: (seconds: number) => `${seconds}s` },
+  durationMinutes: {
+    zh: (minutes: number, seconds: string) => `${minutes} 分 ${seconds} 秒`,
+    en: (minutes: number, seconds: string) => `${minutes}m ${seconds}s`,
+  },
+  durationHours: {
+    zh: (hours: number, minutes: string) => `${hours} 小时 ${minutes} 分`,
+    en: (hours: number, minutes: string) => `${hours}h ${minutes}m`,
+  },
+  durationDays: {
+    zh: (days: number, hours: string) => `${days} 天 ${hours} 小时`,
+    en: (days: number, hours: string) => `${days}d ${hours}h`,
+  },
   subagentNotFound: {
     zh: "目录里没有这个子代理，无法进入",
     en: "That subagent is no longer in the catalog",

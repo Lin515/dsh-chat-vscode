@@ -6,7 +6,15 @@
  * 表现为「这个功能没有」，而不是报错（docs/design-projections.md
  * 形状解析是这一层里最容易错、又最容易测的部分，所以从控制器里挪出来单测。
  */
-import { AUTO_REVIEW_PRESET, type ChatState, type GoalActivation, type GoalView, type SubagentView, type TodoView } from "../shared/chat";
+import {
+  AUTO_REVIEW_PRESET,
+  type ChatState,
+  type GoalActivation,
+  type GoalView,
+  type SubagentTimingView,
+  type SubagentView,
+  type TodoView,
+} from "../shared/chat";
 
 /** workingDirectory 的线格式是 string | null；不按本机平台拒绝远端绝对路径。 */
 export function workingDirectoryFromProjection(value: unknown): string | undefined {
@@ -227,6 +235,78 @@ export function subagentIdentityFromProjection(
 }
 
 /**
+ * `subagentTiming` 投影 → 界面要的耗时边界。
+ *
+ * 契约（`SubagentTimingProjection`）：
+ * ```
+ * { settledMs, active?: { since, through }, lastTurnCompleted?, lastTurnEndedAt? }
+ * ```
+ * 只收本扩展用的三个字段：`lastTurnCompleted` 不参与状态（见 `SubagentTimingView`）。
+ * 逐字段验形状，**坏字段丢掉而不是让整条计时消失**：`settledMs` 是承重字段
+ * （没有它就不知道已结束轮次的累计），`active` / `lastTurnEndedAt` 各自独立可选。
+ *
+ * `lastTurnEndedAt` **缺失是正常形态**：0.3.0-rc.1 之前的 v3 冷检查点没有这个字段，
+ * 界面因此只显示累计耗时，绝不拿会话语义上的 `updatedAt` 冒充「最近一轮结束」。
+ */
+export function subagentTimingFromProjection(value: unknown): SubagentTimingView | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as { settledMs?: unknown; active?: unknown; lastTurnEndedAt?: unknown };
+  const settledMs = raw.settledMs;
+  if (typeof settledMs !== "number" || !Number.isFinite(settledMs) || settledMs < 0) return undefined;
+  const active = ((): SubagentTimingView["active"] => {
+    if (!raw.active || typeof raw.active !== "object" || Array.isArray(raw.active)) return undefined;
+    const { since, through } = raw.active as { since?: unknown; through?: unknown };
+    if (typeof since !== "number" || !Number.isFinite(since) || since < 0) return undefined;
+    if (typeof through !== "number" || !Number.isFinite(through) || through < 0) return undefined;
+    return { since, through };
+  })();
+  const lastTurnEndedAt = typeof raw.lastTurnEndedAt === "number"
+    && Number.isFinite(raw.lastTurnEndedAt) && raw.lastTurnEndedAt >= 0
+    ? raw.lastTurnEndedAt
+    : undefined;
+  return {
+    settledMs,
+    ...(active === undefined ? {} : { active }),
+    ...(lastTurnEndedAt === undefined ? {} : { lastTurnEndedAt }),
+  };
+}
+
+/** 两条计时边界是否逐字段相同（宿主账本与目录行的等价判据）。 */
+export function sameSubagentTiming(
+  left: SubagentTimingView | undefined,
+  right: SubagentTimingView | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  if (left.settledMs !== right.settledMs) return false;
+  if (left.lastTurnEndedAt !== right.lastTurnEndedAt) return false;
+  if ((left.active === undefined) !== (right.active === undefined)) return false;
+  if (left.active === undefined || right.active === undefined) return true;
+  return left.active.since === right.active.since && left.active.through === right.active.through;
+}
+
+/**
+ * 计时变化在**当前显示**上是否可观察。
+ *
+ * 运行中那一档以「当前时刻」为终点，`active.through` 不参与显示（官方
+ * `activityDuration` 同口径）；跳过这类只前进 `through` 的帧，避免每次日志事件
+ * 都重推整份目录。已停止的行读 `through`（中断上界），任何字段变化都要重推。
+ */
+export function subagentTimingDisplayChanged(
+  previous: SubagentTimingView | undefined,
+  next: SubagentTimingView,
+  running: boolean,
+): boolean {
+  if (previous === undefined) return true;
+  if (previous.settledMs !== next.settledMs) return true;
+  if (previous.lastTurnEndedAt !== next.lastTurnEndedAt) return true;
+  if ((previous.active === undefined) !== (next.active === undefined)) return true;
+  if (previous.active === undefined || next.active === undefined) return false;
+  if (previous.active.since !== next.active.since) return true;
+  return !running && previous.active.through !== next.active.through;
+}
+
+/**
  * `subagent/catalog` **durable 事件** → 目录一条（子代理「注册」的形状读取）。
  *
  * 这是第三种形状，别和上面两种混：
@@ -282,6 +362,7 @@ export function upsertSubagent(entries: readonly SubagentView[], entry: Subagent
       ? { activity: previous.activity }
       : {}),
     ...(entry.unread === undefined && previous.unread !== undefined ? { unread: previous.unread } : {}),
+    ...(entry.timing === undefined && previous.timing !== undefined ? { timing: previous.timing } : {}),
   };
   return next;
 }
@@ -299,7 +380,8 @@ export function sameSubagentRow(previous: SubagentView, next: SubagentView): boo
     previous.mode === next.mode &&
     (next.createdAt ?? previous.createdAt) === previous.createdAt &&
     (next.activity ?? previous.activity) === previous.activity &&
-    (next.unread ?? previous.unread) === previous.unread
+    (next.unread ?? previous.unread) === previous.unread &&
+    sameSubagentTiming(next.timing ?? previous.timing, previous.timing)
   );
 }
 
@@ -346,6 +428,28 @@ export function withSubagentUnread(
   if (index < 0 || entries[index]!.unread === unread) return { entries: [...entries], changed: false };
   const next = entries.slice();
   next[index] = { ...entries[index]!, unread };
+  return { entries: next, changed: true };
+}
+
+/**
+ * 一条子代理的计时变化（宿主账本与投影帧）→ 新的列表。
+ *
+ * 与 `withSubagentActivity` / `withSubagentUnread` 同形：就地覆盖一条、不碰
+ * label/mode/activity，找不到这个 id 就原样返回（登记时另有回填，见
+ * `controller.decorateSubagent`）。计时不是状态：这条路径不改排序，也不发状态帧。
+ */
+export function withSubagentTiming(
+  entries: readonly SubagentView[],
+  childSessionId: string,
+  timing: SubagentTimingView | undefined,
+): { entries: SubagentView[]; changed: boolean } {
+  const index = entries.findIndex((item) => item.id === childSessionId);
+  if (index < 0 || sameSubagentTiming(entries[index]!.timing, timing)) {
+    return { entries: [...entries], changed: false };
+  }
+  const next = entries.slice();
+  const { timing: _previous, ...rest } = entries[index]!;
+  next[index] = timing === undefined ? rest : { ...rest, timing };
   return { entries: next, changed: true };
 }
 

@@ -1045,5 +1045,37 @@ for (const [label, check] of must) {
   console.log("  ✓ 多根 / 历史范围预览：按录制帧逐字路由，未录到不回帧，无手写路径比较");
 }
 
+// ---------- 子代理计时预览素材（`?timing=1`） ----------
+//
+// 预览页对计时的默认形态与 `timing=1` 分开：默认不挂计时（旧版 / 能力缺失），
+// 开关打开后四种真实语义各占一行。这里钉住**开关真的接上、字段形状正确**，
+// 不重复断言 `subagentTiming.ts` 的算法（那份在 `subagentTiming.test.ts`）。
+{
+  const plain = buildStateWith("zh-cn");
+  assert.ok(
+    (plain.subagentTree?.nodes ?? []).every((node) => node.timing === undefined),
+    "默认预览不挂计时：旧版 / 能力缺失的界面形态也要看得见",
+  );
+
+  const timed = buildStateWith("zh-cn", "&timing=1");
+  const nodes = new Map((timed.subagentTree?.nodes ?? []).map((node) => [node.id, node.timing]));
+  assert.equal(nodes.get("sub-1")!.settledMs, 5100, "运行中的行带已结束轮累计");
+  assert.ok(nodes.get("sub-1")!.active, "运行中的行带 active 切面（时长由界面按 now 算）");
+  assert.ok(nodes.get("sub-1")!.active!.through >= nodes.get("sub-1")!.active!.since, "active 边界有序");
+  assert.equal(nodes.get("sub-1")!.lastTurnEndedAt, undefined, "运行中的行没有上一轮结束时刻");
+  assert.deepEqual(nodes.get("sub-1-1"), { settledMs: 4000 }, "旧版冷检查点形态：只有 settledMs");
+  assert.ok(nodes.get("sub-2")!.active, "已中断的行保留未结束轮的 active");
+  assert.equal(nodes.get("sub-2")!.lastTurnEndedAt, undefined);
+  assert.ok(typeof nodes.get("sub-3")!.lastTurnEndedAt === "number", "最近一轮已结束：有真实结束时刻");
+  assert.equal(nodes.get("sub-3")!.active, undefined, "已结束的行没有未结束轮次");
+
+  const inSubagent = buildStateWith("zh-cn", "&subagent=1&timing=1");
+  assert.ok(
+    (inSubagent.subagent?.parentEntries ?? []).some((entry) => entry.timing !== undefined),
+    "子代理页的父目录快照同一份素材也要挂计时",
+  );
+  console.log("  ✓ 子代理计时预览：默认无计时，timing=1 覆盖运行 / 中断 / 结束 / 旧版 ✓");
+}
+
 console.log(failed === 0 ? "\npreview: 夹具结构完整" : `\npreview: ${failed} 项不合规`);
 if (failed > 0) process.exitCode = 1;

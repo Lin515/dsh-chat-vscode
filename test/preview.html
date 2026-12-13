@@ -2385,6 +2385,32 @@
           }
         }
       /**
+       * 子代理计时预览（`?timing=1`）：给标题清单的目录行挂上 `subagentTiming`
+       * 的已消费字段，覆盖界面要分辨的五种形态：
+       *
+       * - 运行中（`active` + 当前时刻，行尾时长每秒前进）；
+       * - 已中断（有 `active`、已停止 → 冻结在同一切面的 `through`）；
+       * - 最近一轮已结束（`lastTurnEndedAt`，悬停显示本地钟点 + 累计）；
+       * - 旧版冷检查点（只有 `settledMs`，没有结束时刻 → 只说累计）；
+       * - 没有计时证据（不挂字段，行尾不占位）。
+       *
+       * 数值取自官方 dsh-v0.3.0-rc.1 `subagentTiming` 投影回归的边界（settled 5100 /
+       * 中断轮 settled 200 / 旧 v3 检查点 4000），时间戳按预览时刻平移到可读距离；
+       * 这是**预览专用**素材，不进生产 State 的默认值，也不伪造真实会话日志。
+       */
+      if (query.get("timing") === "1") {
+        const timingBySession = {
+          "sub-1": { settledMs: 5100, active: { since: now - 95000, through: now - 5000 } },
+          "sub-1-1": { settledMs: 4000 },
+          "sub-2": { settledMs: 200, active: { since: now - 65000, through: now - 62000 } },
+          "sub-3": { settledMs: 5100, lastTurnEndedAt: now - 139000 }
+        };
+        const attachTiming = (row) => timingBySession[row.id] ? { ...row, timing: timingBySession[row.id] } : row;
+        state.subagentEntries = state.subagentEntries.map(attachTiming);
+        state.subagentTree.nodes = state.subagentTree.nodes.map(attachTiming);
+        if (state.subagent) state.subagent.parentEntries = state.subagent.parentEntries.map(attachTiming);
+      }
+      /**
        * 轨迹素材：`?trajectory=<名>` **只载真实夹具**，取不到就明确标不可用，**不合成回退**。
        *
        * `?trajectory=small|long|compaction` 对应 `test/fixtures/trajectory/` 里三份由正式

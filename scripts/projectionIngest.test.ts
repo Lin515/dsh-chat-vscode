@@ -59,6 +59,7 @@ function recorder(): { handlers: ProjectionHandlers; seen: Recorded[] } {
     contextBreakdown: track("contextBreakdown"),
     sessionStats: track("sessionStats"),
     subagentCatalog: track("subagentCatalog"),
+    subagentTiming: track("subagentTiming"),
     goal: track("goal"),
     agentPreset: track("agentPreset"),
     agentPresetSelectable: track("agentPresetSelectable"),
@@ -86,6 +87,7 @@ function recorder(): { handlers: ProjectionHandlers; seen: Recorded[] } {
     "goal",
     "inbox",
     "subagentCatalog",
+    "subagentTiming",
     "imageLimits",
     "agentPreset",
     "agentPresetSelectable",
@@ -95,17 +97,17 @@ function recorder(): { handlers: ProjectionHandlers; seen: Recorded[] } {
   assert.deepStrictEqual([...PROJECTION_KEYS].sort(), [...CONSUMED].sort(), "登记表与这份清单必须逐键对齐");
 
   // 契约里存在、但本扩展**有意不消费**的键。它们不是「忘了做」：
-  // - `subagent` / `subagentTiming` / `schedule` 是三个还没做的面板
-  //   （见 docs/design-projections.md「验证与未覆盖边界」），解析一份没人用的形状只会攒死代码；
+  // - `subagent`（自身身份）与 `schedule` 是还没做的面板；`subagentTiming`
+  //   已由目录行消费（见 docs/design-projections.md「子代理：目录、身份与活性」）；
   // - `workingDirectoryHost` 属于远端执行主机，不是本地路径；
   // - `conversationContinuation` 是失败续跑提示，本扩展暂不提供空提交重试入口。
-  const NOT_CONSUMED = ["schedule", "subagent", "subagentTiming", "workingDirectoryHost", "conversationContinuation"];
+  const NOT_CONSUMED = ["schedule", "subagent", "workingDirectoryHost", "conversationContinuation"];
   for (const key of NOT_CONSUMED) {
     assert.strictEqual(isProjectionKey(key), false, `${key} 有意不消费，不该进登记表`);
     assert.strictEqual(readProjection(key, { anything: true }), undefined, `${key} 没有读取器`);
   }
 }
-console.log(`projectionIngest: 键集合 ${PROJECTION_KEYS.length} 个与契约对齐（5 个有意不消费）✓`);
+console.log(`projectionIngest: 键集合 ${PROJECTION_KEYS.length} 个与契约对齐（4 个有意不消费）✓`);
 
 // ---------- 2. 一个键一条：逐个键解析 + 派发 ----------
 
@@ -136,6 +138,11 @@ console.log(`projectionIngest: 键集合 ${PROJECTION_KEYS.length} 个与契约�
     { key: "sessionStats", wire: { llmMs: 5, toolMs: 6 }, expect: { turns: 0, steps: 0, llmMs: 5, toolMs: 6, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0 } },
     { key: "modelSelection", wire: { lastUsed: { provider: "p", model: "m" }, next: null }, expect: { provider: "p", model: "m", reasoningEffort: undefined } },
     { key: "subagentCatalog", wire: [{ id: "s-9", mode: "one-shot" }], expect: [{ id: "s-9", label: "s-9", mode: "one-shot" }] },
+    {
+      key: "subagentTiming",
+      wire: { settledMs: 5_100, active: { since: 9_000, through: 9_500 }, lastTurnCompleted: true },
+      expect: { settledMs: 5_100, active: { since: 9_000, through: 9_500 } },
+    },
     { key: "goal", wire: { goal: { objective: "目标" }, roundsStarted: 2 }, expect: { id: undefined, revision: undefined, objective: "目标", phase: "active", rounds: 2, maxRounds: undefined, blockedReason: undefined } },
     { key: "agentPreset", wire: "standard", expect: "standard" },
     { key: "agentPresetSelectable", wire: true, expect: true },

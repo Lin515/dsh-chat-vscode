@@ -72,6 +72,17 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 打开、follow、page、prompt 与 stop 均按真实地址路由：continuable 可继续，one-shot 只读，unknown 模式不得猜成 continuable。
 
+### 子代理计时
+
+`subagentTiming` 投影是 `{settledMs, active?: {since, through}, lastTurnCompleted?, lastTurnEndedAt?}`：`settledMs` 是子代理自己有描述符之后已结束轮次的累计，`active` 是尚未 `turn/end` 的那一轮的同一切面边界，`lastTurnEndedAt` 是最近一个已结束轮的结束时刻（0.3.0-rc.1 新增的可选字段）。本扩展只消费这三个耗时字段，`lastTurnCompleted` **与状态无关**：目录行的「生成中 / 已完成 / 可继续 / 一次性」仍只由驻留状态与宿主已读账本决定，计时不改状态、不改 Token、也不进排序账本（`subagentOrder.ts` 的判定条目不变）。
+
+宿主用一份计时账本（`controller.subagentTimings`）服务两条来路，按各自截止水位取新、旧值不回退：
+
+- `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`）：**没打开 scope 的子会话也能拿到计时**，这是父会话目录在点开之前唯一的来源；会话列表是完整视图，行缺席、普通化、删除 / 归档时退掉账本。
+- 已打开子代理域自己的 `subagentTiming` 投影（live / baseline / follow 开帧，水位取 `ProjectionStore.seqOf`）：正看着的那条子代理随日志前进；运行中只前进 `active.through` 的帧在界面上不可观察，不重推整份目录，但行先更新，下一次状态帧带着最新切面。
+
+计时只随目录行下发（`SubagentView.timing`），界面按原始边界现算：运行中以当前时刻为终点，菜单展开且确有运行行时一条 1 秒时钟前进；已停止的行若仍有 `active`，终点只到 `through`（被中断的轮次），绝不拿更新的会话元数据补齐；没有 `lastTurnEndedAt` 的旧版只显示累计，不把 `updatedAt` 说成「最近一轮结束」。没有计时字段（能力缺失）时行尾不占位。
+
 标题点击后的切换清单画的是**整棵多层树**（`subagentTree`，用户 2026-10-20 口径）。宿主维护一份跨域的 `subagentIndex`：`session/list` 原始行的 `parentSessionId` 给出父链，`projections.values.subagent` 给出这条会话自身的模式与 label，各目录并入点再补描述符 label / 创建时刻。树由 `subagentTree.ts` 先序展开：第 1 层是顶层会话直接调用的子代理，与顶层会话行同级对齐；更深层按 `depth` 缩进。普通会话没有子代理、自己也不是子代理时不发这个键，标题保持纯文本；正在看子代理时树根永远是顶层祖先。父链断掉的节点不硬塞到根下，环只出现一次。切换任意一层由同一份索引给出真实父会话与模式，不再限制只能切兄弟。
 
 目录行的**显示顺序**按判定时间从新到旧（`subagentOrder.ts`）：用户消息（`sessionListMetadata.lastPromptAt`，实时来路是 `api-session/activity` 的 `updatedAt`，`session/list` 行的 `updatedAt` 作整份打底）与一轮收尾（宿主亲历的 `api-session/status` running→false）两者取新、不加优先级，agent 的过程消息不参与判定；并列按创建时刻（更晚建的在前），再并列才退回发现顺序。创建时刻来自投影 / durable 事件的 `createdAt`，对两条路径是同一份事实，所以父会话目录与子代理页的父目录快照永远给出同一个顺序。排序键在下发与父目录快照两处**现算**，不写回目录——否则重放会用旧顺序盖回去。用户消息的实时中继让顺序在后台当场跟上，打开标题清单不再等约一秒的整份列表才跳位。
@@ -125,9 +136,10 @@ jobs 的入口计数、可见性与状态色差异须按当前 UI 核对，不�
 
 ## 验证与未覆盖边界
 
-离线回归入口：projectionIngest、projections、sessionView、wire、subagentSwitch、subagentTitle、cacheHit、schedule、scheduleManage、scheduleEditor 与 scheduleConcurrency。真实 plan / goal / subagent 探针须按[验证约定](<../AGENTS.md>)获得当次批准；离线解析正确不证明完整产品能力或安装端时序。
+离线回归入口：projectionIngest、projections、sessionView、wire、subagentSwitch、subagentTitle、subagentTiming、cacheHit、schedule、scheduleManage、scheduleEditor 与 scheduleConcurrency。真实 plan / goal / subagent 探针须按[验证约定](<../AGENTS.md>)获得当次批准；离线解析正确不证明完整产品能力或安装端时序。
 
-- 会话累计用量胶囊与分桶对话框、自动化任务在**官方那几处**的活跃指示（会话头部提醒时钟、会话行时钟标记、`schedule_create` 卡片）、subagentTiming 时长未做（本扩展的等价信号是抽屉入口那颗指示灯，见上文）。提醒目录 / 执行记录 / 运行时间编辑 / 删除，以及新代的创建 / 立即运行 / 暂停恢复 / 名称指令目标编辑已并入后台任务抽屉；真实服务端上的时区与 DST 边界、限流时序、归档目标、`schedule/changed` 的跨客户端联动仍只有离线断言与契约证据，没有安装端验收。
+- 会话累计用量胶囊与分桶对话框、自动化任务在**官方那几处**的活跃指示（会话头部提醒时钟、会话行时钟标记、`schedule_create` 卡片）未做（本扩展的等价信号是抽屉入口那颗指示灯，见上文）。提醒目录 / 执行记录 / 运行时间编辑 / 删除，以及新代的创建 / 立即运行 / 暂停恢复 / 名称指令目标编辑已并入后台任务抽屉；真实服务端上的时区与 DST 边界、限流时序、归档目标、`schedule/changed` 的跨客户端联动仍只有离线断言与契约证据，没有安装端验收。
+- 子代理计时已有离线回归（`subagentTiming.test.ts`：投影解析、运行 / 中断 / 结束 / 旧版缺键、列表 hint 覆盖未打开 scope、live 投影与水位）与 `?timing=1` 预览素材；真实服务端上的计时推进节奏、跨客户端同时观察同一条子代理、以及窄侧栏下的最终排版仍待安装端验收。
 - 模型目录默认值、可路由性与 failures 的完整消费，部署权限 options，未知 context form 的呈现仍有差异；未知 form 不能猜成已知六种之一。
 - 官方 depth / completed 的实际渲染、部署 permission-presets 配置、两种容量来源在真实会话中的分歧频率，以及典型会话 header 去重效果与真实 transcript 下的流程体量，既有证据不足。
 - 功能缺口是否跟进是产品决策。零样本、局部测试与接通地址均不证明面板完成或官方等价。

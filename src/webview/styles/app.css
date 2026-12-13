@@ -371,6 +371,19 @@ button.header-title.is-switcher > svg.is-open {
   color: var(--muted);
 }
 
+/* 行尾耗时：独立一格、等宽数字，窄侧栏下先省略而不是把标题挤没
+   （标题那一列 flex:1 1 auto + min-width:0，见 .subagent-row-content） */
+.subagent-row-metrics {
+  flex: 0 0 auto;
+  max-width: calc(92 * var(--dp));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--description);
+}
+
 /* 行尾的「进入」箭头：默认很淡，悬停整行时提亮（官方 sidebarButton 的提示位） */
 .subagent-row-arrow {
   display: inline-flex;

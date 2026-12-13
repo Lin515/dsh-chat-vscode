@@ -1,0 +1,419 @@
+/**
+ * 子代理计时（`subagentTiming` 投影）的离线回归：形状解析、界面读法与宿主账本。
+ *
+ * 官方语义（`dsh-subagent` 的 `SubagentTimingProjection` 与 `ui-subagent` 的
+ * `activityDuration`）：
+ *
+ * - `settledMs` 是子代理自己有描述符之后**已结束轮次**的累计耗时；
+ * - `active` 是尚未 `turn/end` 的那一轮的同一切面边界；界面运行中算到当前时刻，
+ *   已停止只到 `through`（被中断的轮次），**不**拿更新的会话元数据补齐；
+ * - `lastTurnEndedAt` 是 0.3.0-rc.1 新增的可选字段；旧版 v3 冷检查点没有它，
+ *   界面只能显示累计，不能把会话 `updatedAt` 说成「最近一轮结束」。
+ *
+ * 本文件逐条钉住：
+ *
+ * - ① 投影解析：契约形状照收、`lastTurnCompleted` 有意不消费、坏字段独立丢弃；
+ * - ② 耗时语义：运行用 now、停止用 through、反向边界不减成负数、缺字段不猜；
+ * - ③ 中英文案：紧随时长分档；旧版缺 `lastTurnEndedAt` 时只说累计；
+ * - ④ 计时**不参与排序**（`orderSubagentEntries` 的判定条目不变）；
+ * - ⑤ 宿主：`session/list` 的 `projections.values.subagentTiming` 能让**没打开 scope**
+ *   的子代理行拿到计时；旧水位 hint 不能盖回已打开子代理域的新值；
+ * - ⑥ 已打开子代理域的 live 投影更新父目录快照里的那一行。
+ *
+ * vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、无 token）。
+ */
+import assert from "node:assert";
+import {
+  sameSubagentTiming,
+  subagentTimingDisplayChanged,
+  subagentTimingFromProjection,
+} from "../src/dsh/projections";
+import { orderSubagentEntries } from "../src/dsh/subagentOrder";
+import { dictionaryFor } from "../src/webview/texts";
+import {
+  formatSubagentDuration,
+  subagentElapsedMs,
+  subagentTimingFace,
+} from "../src/webview/subagentTiming";
+import type { SubagentTimingView, SubagentView } from "../src/shared/chat";
+
+process.on("unhandledRejection", (error) => {
+  console.error("[subagentTiming] 未处理的异步拒绝（当作失败）：", error);
+  process.exit(1);
+});
+
+// 动态 import：让 alias（esbuild 打包期）把 controller 依赖的 vscode 换成 stub。
+const { ChatController } = await import("../src/dsh/controller");
+const { SessionScope } = await import("../src/dsh/scope");
+const { ingestProjection } = await import("../src/dsh/projectionIngest");
+
+const zh = dictionaryFor("zh");
+const en = dictionaryFor("en");
+
+// ---------- ① 投影解析 ----------
+{
+  assert.deepStrictEqual(
+    subagentTimingFromProjection({
+      settledMs: 5_100,
+      active: { since: 9_000, through: 9_500 },
+      lastTurnCompleted: true,
+      lastTurnEndedAt: 12_000,
+    }),
+    { settledMs: 5_100, active: { since: 9_000, through: 9_500 }, lastTurnEndedAt: 12_000 },
+    "契约形状照收；lastTurnCompleted 有意不消费（状态由因读账本与驻留状态决定）",
+  );
+  // 0.3.0-rc.1 之前的 v3 冷检查点：没有 lastTurnEndedAt 是正常形态
+  assert.deepStrictEqual(
+    subagentTimingFromProjection({ settledMs: 4_000, lastTurnCompleted: true }),
+    { settledMs: 4_000 },
+    "旧版没有 lastTurnEndedAt：只收累计，不编一个结束时刻",
+  );
+  assert.strictEqual(subagentTimingFromProjection(undefined), undefined, "键缺失 = 没有结论");
+  assert.strictEqual(subagentTimingFromProjection(null), undefined);
+  assert.strictEqual(subagentTimingFromProjection({ active: { since: 1, through: 2 } }), undefined, "settledMs 是承重字段");
+  assert.strictEqual(subagentTimingFromProjection({ settledMs: -1 }), undefined);
+  assert.deepStrictEqual(
+    subagentTimingFromProjection({ settledMs: 10, active: { since: "bad", through: 2 }, lastTurnEndedAt: -5 }),
+    { settledMs: 10 },
+    "坏 active / 负结束时刻各自丢弃，已结束轮的累计仍然可用",
+  );
+  assert.strictEqual(
+    sameSubagentTiming(
+      { settledMs: 10, active: { since: 1, through: 2 } },
+      { settledMs: 10, active: { since: 1, through: 2 } },
+    ),
+    true,
+  );
+  assert.strictEqual(
+    sameSubagentTiming({ settledMs: 10 }, { settledMs: 10, lastTurnEndedAt: 20 }),
+    false,
+    "结束时刻变化要算不同（旧值不能盖住新值）",
+  );
+  console.log("  ① 投影解析：契约字段 / 旧版缺键 / 坏字段各自落地 ✓");
+}
+
+// ---------- ② 耗时语义 ----------
+{
+  const running: SubagentTimingView = { settledMs: 1_000, active: { since: 5_000, through: 7_000 } };
+  assert.strictEqual(subagentElapsedMs(running, true, 8_000), 4_000, "运行中：已结束累计 + 本轮到现在");
+  assert.strictEqual(subagentElapsedMs(running, false, 8_000), 3_000, "已停止：只到投影切面的 through");
+  assert.strictEqual(
+    subagentElapsedMs({ settledMs: 200, active: { since: 5_000, through: 4_000 } }, false, 8_000),
+    200,
+    "反向边界按 0 计，不把时钟回拨成负数",
+  );
+  assert.strictEqual(subagentElapsedMs({ settledMs: 4_000 }, false, 8_000), 4_000, "没有未结束轮次就只报累计");
+  assert.strictEqual(subagentElapsedMs(undefined, true, 8_000), undefined, "没有计时证据：什么都不画");
+  assert.strictEqual(
+    subagentTimingDisplayChanged(running, { ...running, active: { since: 5_000, through: 7_900 } }, true),
+    false,
+    "运行中的 through 只随日志前进，显示以 now 为终点 ⇒ 不必重推",
+  );
+  assert.strictEqual(
+    subagentTimingDisplayChanged(running, { ...running, active: { since: 5_000, through: 7_900 } }, false),
+    true,
+    "已停止那一档读 through（中断上界）⇒ 必须重推",
+  );
+  assert.strictEqual(
+    subagentTimingDisplayChanged(running, { ...running, settledMs: 9_000 }, true),
+    true,
+    "累计变了当然要重推",
+  );
+  console.log("  ② 耗时：运行用 now、停止到 through、反向边界与重推判据 ✓");
+}
+
+// ---------- ③ 中英文案与旧版缺 lastTurnEndedAt ----------
+{
+  assert.strictEqual(formatSubagentDuration(0, zh), "0 秒");
+  assert.strictEqual(formatSubagentDuration(65_000, zh), "1 分 05 秒");
+  assert.strictEqual(formatSubagentDuration(3_661_000, zh), "1 小时 01 分");
+  assert.strictEqual(formatSubagentDuration(90_000_000, zh), "1 天 01 小时");
+  assert.strictEqual(formatSubagentDuration(65_000, en), "1m 05s");
+  assert.strictEqual(formatSubagentDuration(90_000_000, en), "1d 01h");
+
+  const running = subagentTimingFace(
+    { settledMs: 1_000, active: { since: 5_000, through: 7_000 } },
+    true,
+    8_000,
+    zh,
+    "zh",
+  );
+  assert.deepStrictEqual(running, {
+    compact: "4 秒",
+    detail: "本轮已运行 3 秒 · 累计 4 秒",
+  });
+
+  const ended = subagentTimingFace(
+    { settledMs: 5_100, lastTurnEndedAt: 12_000 },
+    false,
+    99_000,
+    zh,
+    "zh",
+  );
+  assert.ok(ended, "有 lastTurnEndedAt 就能显示最近一轮结束");
+  assert.strictEqual(ended.compact, "5 秒");
+  assert.match(ended.detail, /^最近一轮结束于 \d{1,2}:\d{2}:\d{2} · 累计 5 秒$/);
+
+  const old = subagentTimingFace({ settledMs: 4_000 }, false, 99_000, zh, "zh");
+  assert.deepStrictEqual(
+    old,
+    { compact: "4 秒", detail: "累计 4 秒" },
+    "旧版缺 lastTurnEndedAt：只说累计，绝不拿会话 updatedAt 冒充结束时刻",
+  );
+  assert.ok(!old!.detail.includes("结束"), "旧版的悬停文案里不能出现「结束于」");
+
+  const interrupted = subagentTimingFace(
+    { settledMs: 200, active: { since: 5_000, through: 6_200 } },
+    false,
+    99_000,
+    en,
+    "en",
+  );
+  assert.deepStrictEqual(interrupted, {
+    compact: "1s",
+    detail: "previous turn did not finish; timer stopped at the interruption · total 1s",
+  });
+  console.log("  ③ 文案：中英时长分档 / 结束时刻 / 旧版不猜 / 中断说明 ✓");
+}
+
+// ---------- ④ 计时不参与排序 ----------
+{
+  const rows: SubagentView[] = [
+    { id: "a", label: "a", mode: "one-shot", createdAt: 1, timing: { settledMs: 99_000 } },
+    { id: "b", label: "b", mode: "one-shot", createdAt: 2 },
+    { id: "c", label: "c", mode: "one-shot", createdAt: 3 },
+  ];
+  const activityAt = new Map([["a", 10], ["b", 30], ["c", 20]]);
+  assert.deepStrictEqual(
+    orderSubagentEntries(rows, activityAt).map((row) => row.id),
+    ["b", "c", "a"],
+    "排序仍只看判定时间与创建时刻（计时是新字段，不参与比较）",
+  );
+  assert.deepStrictEqual(
+    orderSubagentEntries(rows.map((row) => ({ ...row, timing: { settledMs: 1 } })), activityAt).map((row) => row.id),
+    ["b", "c", "a"],
+    "计时值变化不改变顺序",
+  );
+  console.log("  ④ 计时不改排序 ✓");
+}
+
+// ---------- ⑤ / ⑥ 宿主账本：列表 hint 与已打开域 live 投影 ----------
+const ID_M = "session-main";
+const ID_A = "child-aaaa";
+const LABEL_A = "整理投影字段";
+const CWD = "C:/work/demo";
+
+interface Captured {
+  target: string;
+  frame: Record<string, unknown>;
+}
+
+interface Entry {
+  id: string;
+  label: string;
+  activity?: "running" | "inactive";
+  timing?: SubagentTimingView;
+}
+
+interface SummaryRow {
+  sessionId: string;
+  updatedAt: number;
+  cwd?: string;
+  origin?: string;
+  parentSessionId?: string;
+  running?: boolean;
+  projections?: { asOfSeq: number; values: Record<string, unknown> };
+}
+
+const state: { items: SummaryRow[] } = { items: [] };
+const parentRow = (): SummaryRow => ({ sessionId: ID_M, updatedAt: 1, cwd: CWD });
+const childRow = (timing: unknown, asOfSeq: number, updatedAt = 1): SummaryRow => ({
+  sessionId: ID_A,
+  updatedAt,
+  cwd: CWD,
+  origin: "subagent",
+  parentSessionId: ID_M,
+  projections: { asOfSeq, values: { subagentTiming: timing } },
+});
+
+const fakeClient = () => ({
+  async listSessions() {
+    return { items: state.items };
+  },
+  async request(method: string) {
+    if (method === "commands/list") return [];
+    return undefined;
+  },
+  async sessionProjections() {
+    return { values: {} };
+  },
+  async getJson() {
+    return undefined;
+  },
+  async settingsDescribe() {
+    return { namespaces: [] };
+  },
+  followSession() {
+    return { cancel() {} };
+  },
+  followJobs() {
+    return { cancel() {} };
+  },
+  followControl() {
+    return { cancel() {} };
+  },
+});
+
+const fakeServer = () => ({
+  externalUrl: undefined,
+  commandConfigured: true,
+  onHeartbeat() {},
+  snapshot() {
+    return { status: { info: undefined }, supervisorAlive: false };
+  },
+});
+
+const fakeMemento = () => {
+  const map = new Map<string, unknown>();
+  return {
+    get: (key: string, fallback?: unknown) => (map.has(key) ? map.get(key) : fallback),
+    update: async (key: string, value: unknown) => {
+      if (value === undefined) map.delete(key);
+      else map.set(key, value);
+    },
+    keys: () => [...map.keys()],
+  };
+};
+
+function makeDriver() {
+  const controller = new ChatController(
+    fakeServer() as never,
+    () => undefined,
+    fakeMemento() as never,
+    fakeMemento() as never,
+    { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
+  );
+  const frames: Captured[] = [];
+  controller.subscribe((target, frame) => frames.push({ target, frame: frame as unknown as Record<string, unknown> }));
+  const internals = controller as never as {
+    client: unknown;
+    connection: string;
+    scopes: Map<string, { running: boolean }>;
+    onEventFrame(frame: Record<string, unknown>): Promise<void>;
+    registerSubagent(scope: unknown, entry: unknown): void;
+    projectionHandlers: never;
+  };
+  internals.client = fakeClient() as never;
+  internals.connection = "connected";
+  return {
+    frames,
+    internals,
+    refresh: () => controller.refreshSessions(),
+    open: (viewId: string, sessionId: string, subagent?: { parentSessionId: string; mode: "one-shot" | "continuable" }) =>
+      (controller as unknown as {
+        openSession(viewId: string, sessionId: string, subagent?: unknown, seed?: unknown): Promise<void>;
+      }).openSession(viewId, sessionId, subagent),
+  };
+}
+
+/** 最近一条发给 viewId 的目录列表帧里那一行。 */
+function lastRow(frames: Captured[], viewId: string, id: string): Entry | undefined {
+  for (let index = frames.length - 1; index >= 0; index -= 1) {
+    const { target, frame } = frames[index];
+    if (target !== viewId || frame.type !== "subagents/list") continue;
+    return (frame.entries as Entry[]).find((entry) => entry.id === id);
+  }
+  return undefined;
+}
+
+/** 子代理页手上那份父目录快照（`ChatState.subagent.parentEntries`）里的那一行。 */
+function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | undefined {
+  for (let index = frames.length - 1; index >= 0; index -= 1) {
+    const { target, frame } = frames[index];
+    if (target !== viewId) continue;
+    const source = (frame.type === "patch" ? frame.patch : frame.type === "state" ? frame.state : undefined) as
+      | { subagent?: { parentEntries?: Entry[] } }
+      | undefined;
+    const found = source?.subagent?.parentEntries?.find((entry) => entry.id === id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+{
+  const d = makeDriver();
+  await d.open("v1", ID_M);
+  d.internals.registerSubagent(d.internals.scopes.get(ID_M), {
+    id: ID_A,
+    label: LABEL_A,
+    mode: "one-shot",
+  });
+  // 未打开 ID_A 的 scope：计时只能来自 session/list 的 projections.values。
+  state.items = [
+    parentRow(),
+    childRow({ settledMs: 5_100, lastTurnEndedAt: 12_000 }, 50),
+  ];
+  await d.refresh();
+  const hinted = lastRow(d.frames, "v1", ID_A);
+  assert.deepStrictEqual(
+    hinted?.timing,
+    { settledMs: 5_100, lastTurnEndedAt: 12_000 },
+    "没打开子代理 scope 也要从 session/list 的投影提示拿到计时",
+  );
+
+  // 旧水位 hint（同一会话更旧的 asOfSeq）不能把已知计时盖回去。
+  state.items = [parentRow(), childRow({ settledMs: 0 }, 40)];
+  await d.refresh();
+  assert.deepStrictEqual(
+    lastRow(d.frames, "v1", ID_A)?.timing,
+    { settledMs: 5_100, lastTurnEndedAt: 12_000 },
+    "更低 asOfSeq 的会话列表提示不能覆盖更新的计时",
+  );
+
+  // 打开子代理后，它自己的 live 投影（更高水位）更新父目录快照里的那一行。
+  await d.open("v1", ID_A, { parentSessionId: ID_M, mode: "one-shot" });
+  const scope = d.internals.scopes.get(ID_A);
+  assert.ok(scope, "前置：子代理域已建立");
+  ingestProjection(
+    d.internals.projectionHandlers,
+    scope as never,
+    "subagentTiming",
+    { settledMs: 200, active: { since: 5_000, through: 6_200 }, lastTurnCompleted: false },
+    60,
+  );
+  assert.deepStrictEqual(
+    lastParentRow(d.frames, "v1", ID_A)?.timing,
+    { settledMs: 200, active: { since: 5_000, through: 6_200 } },
+    "已打开子代理域的 live 投影要用同一份账本更新父目录快照",
+  );
+
+  // 随后一份更旧水位的列表 hint 仍然不能盖回。
+  state.items = [parentRow(), childRow({ settledMs: 1 }, 55)];
+  await d.refresh();
+  assert.deepStrictEqual(
+    lastParentRow(d.frames, "v1", ID_A)?.timing,
+    { settledMs: 200, active: { since: 5_000, through: 6_200 } },
+    "列表的旧提示不能覆盖已打开域的新计时",
+  );
+
+  // 运行中只前进 through 的帧不重推（显示以 now 为终点）；但下一次状态帧会带上最新边界。
+  const before = d.frames.length;
+  ingestProjection(
+    d.internals.projectionHandlers,
+    scope as never,
+    "subagentTiming",
+    { settledMs: 200, active: { since: 5_000, through: 6_900 }, lastTurnCompleted: false },
+    61,
+  );
+  const activityFrame = { type: "emit", event: "api-session/status", args: [ID_A, false] };
+  await d.internals.onEventFrame(activityFrame);
+  assert.ok(d.frames.length > before, "状态变化必须发帧");
+  assert.deepStrictEqual(
+    lastParentRow(d.frames, "v1", ID_A)?.timing,
+    { settledMs: 200, active: { since: 5_000, through: 6_900 } },
+    "运行中跳过的 through 更新仍先写进目录行，状态收尾那一帧带的是最新切面",
+  );
+  console.log("  ⑤ / ⑥ 列表 hint 覆盖未打开 scope、live 投影更新、旧水位不覆盖 ✓");
+}
+
+console.log("\nsubagentTiming: all assertions passed");

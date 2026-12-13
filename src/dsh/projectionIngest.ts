@@ -27,7 +27,7 @@
  * 注意有些键的口径是**刻意保留**（`contextPressure` 拿不到就保留旧值，占用条常驻），
  * 那类判断写在效果里，不在 store 里。
  */
-import type { ChatState, GoalView, TodoView } from "../shared/chat";
+import type { ChatState, GoalView, SubagentTimingView, TodoView } from "../shared/chat";
 import type { SessionFollowFrame } from "./protocol";
 import type { SessionScope, SubagentCatalog } from "./scope";
 import type { ProjectionBlockWire, ProjectionRow } from "./projectionStore";
@@ -43,6 +43,7 @@ import {
   planModeFromProjection,
   sessionStatsFromProjection,
   subagentCatalogFromProjection,
+  subagentTimingFromProjection,
   titleFromProjection,
   todosFromProjection,
   tokenUsageFromProjection,
@@ -88,6 +89,11 @@ export interface ProjectionViewMap {
   sessionStats: NonNullable<ChatState["sessionStats"]> | undefined;
   /** `subagentCatalog`：投影目录条（与已注册条目的并入见 `controller.mergeSubagentEntries`）。 */
   subagentCatalog: SubagentCatalogEntryView[];
+  /**
+   * `subagentTiming`：子代理耗时边界（只有子代理行会显示；顶层会话的
+   * `{settledMs: 0}` 也照收，但不会被任何目录行读取）。
+   */
+  subagentTiming: SubagentTimingView | undefined;
   /** `goal`：目标条数据（嵌套形状，轮次计数在外层）。 */
   goal: GoalView | undefined;
   /** 日志记录的预设、能否再选、是否仍为空白（只取列表元数据里的 blank）。 */
@@ -153,6 +159,7 @@ const READERS: { [K in ProjectionKey]: (value: unknown) => ProjectionViewMap[K] 
   contextBreakdown: contextBreakdownFromProjection,
   sessionStats: sessionStatsFromProjection,
   subagentCatalog: subagentCatalogFromProjection,
+  subagentTiming: subagentTimingFromProjection,
   goal: goalFromProjection,
   agentPreset: agentPresetFromProjection,
   agentPresetSelectable: (value) => value === true,

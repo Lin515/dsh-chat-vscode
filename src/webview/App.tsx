@@ -63,9 +63,10 @@ import {
 import { usePageContextMenu } from "./contextMenu";
 import { jobsEntrySignal, subagentsBusy } from "./activity";
 import { subagentRowFace } from "./subagentRow";
+import { subagentTimingFace } from "./subagentTiming";
 import { subagentCurrentNode, subagentDescendants } from "./subagentTree";
 import { sessionDirBadge } from "./sessionDir";
-import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, useTexts } from "./texts";
+import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
 import { CommandLinksContext, type CommandMenuRequest } from "./commandLinks";
 import type { SubagentTreeView, SubagentView } from "../shared/chat";
 
@@ -232,6 +233,8 @@ function BrandMark() {
  *
  * 状态点与副文字都来自 `subagentRowFace`（状态表与三条纪律在那个模块的文件头）：
  * **点恒画**——一次性子代理从前整行没有点，用户分不出「生成中」与「已完成」。
+ * 行尾的时长来自 `subagentTimingFace`：运行中按当前时刻走，已停止只到投影的
+ * `through` / `settledMs`（见 `webview/subagentTiming.ts`），不参与状态与排序。
  *
  * `depth` 只用于缩进：第 1 层（顶层会话直接调用的子代理）与顶层会话行同级，
  * 第 2 层起逐级缩进。
@@ -240,19 +243,29 @@ function SubagentCatalogRow({
   entry,
   current,
   depth,
+  now,
   onOpen,
 }: {
   entry: SubagentView;
   current: boolean;
   depth: number;
+  /** 计时时钟：只在菜单展开且确有运行行时每秒前进（见 `SessionTitle`）。 */
+  now: number;
   onOpen: (id: string) => void;
 }) {
   const texts = useTexts();
   const face = subagentRowFace(entry);
+  const timing = subagentTimingFace(
+    entry.timing,
+    entry.activity === "running",
+    now,
+    texts,
+    textsLocale(texts),
+  );
   return (
     <button
       className={`subagent-row${current ? " is-current" : ""}`}
-      title={entry.label}
+      title={timing ? `${entry.label}\n${timing.detail}` : entry.label}
       data-depth={depth}
       // 当前行不可再点（已经在这里了）：点别行才切换
       disabled={current || undefined}
@@ -268,6 +281,7 @@ function SubagentCatalogRow({
         <span className="subagent-row-label">{entry.label}</span>
         <span className="subagent-row-sub">{texts[face.key]}</span>
       </span>
+      {timing ? <span className="subagent-row-metrics">{timing.compact}</span> : null}
       <span className="subagent-row-arrow" aria-hidden>
         <IconChevronRight size={12} />
       </span>
@@ -368,6 +382,16 @@ function SessionTitle({ state, agentsBusy }: { state: AppState; agentsBusy: bool
   const count = descendants.length;
   const treeBusy = descendants.some((node) => node.activity === "running");
   const switchable = !!tree && (tree.nodes.length > 0 || !!state.subagent);
+  // 计时时钟：只为一件事存在——菜单展开且确有运行行时每秒前进一次。关闭菜单、
+  // 没有运行行或拿不到树就释放；已停止的行不读它（读投影的 through / settledMs）。
+  const [now, setNow] = useState(() => Date.now());
+  const timingRunning = !!tree && tree.nodes.some((node) => node.activity === "running");
+  useEffect(() => {
+    if (!open || !timingRunning) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [open, timingRunning]);
 
   // 换了会话：展开着的那份内容属于上一次的上下文，收起来重开
   useEffect(() => {
@@ -454,6 +478,7 @@ function SessionTitle({ state, agentsBusy }: { state: AppState; agentsBusy: bool
                       entry={node}
                       current={node.id === sessionId}
                       depth={node.depth}
+                      now={now}
                       onOpen={openSubagent}
                     />
                   ))}

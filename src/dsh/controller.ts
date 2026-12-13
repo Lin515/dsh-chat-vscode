@@ -30,6 +30,7 @@ import type {
   SessionRefView,
   SessionSummaryView,
   SubagentContextView,
+  SubagentTimingView,
   SubagentTreeView,
   SubagentView,
   TodoView,
@@ -160,7 +161,7 @@ import {
   type QueuedItemEntry,
   type QueueOrigin,
 } from "./queueView";
-import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, sameSubagentRow, upsertSubagent, withSubagentActivity, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
+import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, sameSubagentRow, sameSubagentTiming, subagentTimingDisplayChanged, subagentTimingFromProjection, upsertSubagent, withSubagentActivity, withSubagentTiming, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
 import type { GoalActivationSnapshot, ModelSelectionDecoded, SubagentCatalogEntryView } from "./projections";
 import {
   ingestControlBaseline,
@@ -1319,6 +1320,24 @@ export class ChatController implements vscode.Disposable {
    * 也各退一条（那张表不能只增不删）。
    */
   private readonly subagentRunning = new Map<string, boolean>();
+  /**
+   * 子代理的**计时账本**（`childSessionId → subagentTiming` 投影的已消费字段）。
+   *
+   * 两条权威来路，按各自的截止水位取新，不互相覆盖：
+   * - `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`
+   *   是这一行的截止点）：**未打开的子会话也能拿到计时**，这是父会话目录行在
+   *   「点开之前」唯一的来源；
+   * - 已打开子代理域自己的投影（`subagentTiming` 的 live / baseline / snapshot，
+   *   水位取 `ProjectionStore.seqOf`）：用户正看着的那条子代理，计时随日志前进。
+   *
+   * 水位比较只决定「接不接受这份值」，不重算耗时；同一水位同值不重推帧。计时
+   * **不写进排序账本**（见 `subagentOrder.ts` 的判定条目），也不改 `activity` / `unread`。
+   * 清理路径与血缘索引 / 运行状态账本一致：列表明确不再是子代理、删除 / 归档、
+   * 完整列表缺席时退掉。
+   */
+  private readonly subagentTimings = new Map<string, SubagentTimingView>();
+  /** 计时账本的截止水位（会话日志 seq / `projections.asOfSeq`）；旧水位不能盖回新值。 */
+  private readonly subagentTimingCuts = new Map<string, number>();
   /**
    * 子代理目录的**判定时间**账本（`childSessionId → epoch ms`）：标题清单里那一行的排序键。
    *
@@ -4823,7 +4842,7 @@ export class ChatController implements vscode.Disposable {
   async refreshSessions(): Promise<void> {
     if (!this.client) return;
     try {
-      const { value, applied, generation, requestSeq, activityChanges } =
+      const { value, applied, generation, requestSeq, activityChanges, timingChanges } =
         await this.listSessionsForSubagentOrder(this.client);
       // 回到调用者续体时**重新验证**：helper 返回与这里恢复之间可能发生连接收线或
       // 另一份更新的完整列表被采纳，此刻的布尔快照已经过期。旧快照整份丢弃，不再
@@ -4871,6 +4890,7 @@ export class ChatController implements vscode.Disposable {
           // （它不区分是不是子代理），而普通会话的状态这里用不着——列表这一份是权威的
           // 完整视图，凡是被它认成普通会话的 id 就从账本上退掉，别只增不删。
           this.subagentRunning.delete(item.sessionId);
+          this.forgetSubagentTiming(item.sessionId);
         }
       }
       const root = this.rootPath();
@@ -4954,7 +4974,7 @@ export class ChatController implements vscode.Disposable {
       // 带父会话标题，见 `sweepSubagentTitles`）
       this.sweepSubagentTitles(titleChanges, "会话列表");
       // 顺序变了也要重推：目录内容没变但先后变了的话，界面会停在旧顺序上
-      this.redeliverSubagentRows(activityChanges);
+      this.redeliverSubagentRows(new Set([...activityChanges, ...timingChanges]));
       // 血缘索引来自同一份列表：已绑定的窗口（含子代理页）都可能是第一次拿到完整的树
       this.redeliverSubagentTrees();
     } catch (error) {
@@ -5455,6 +5475,7 @@ export class ChatController implements vscode.Disposable {
       this.setSessionUnread(sessionId, false);
       this.leftGeneratingSessionIds.delete(sessionId);
       this.subagentRunning.delete(sessionId);
+      this.forgetSubagentTiming(sessionId);
       this.clearSubagentOrder(sessionId);
       this.forgetSubagentIndex(sessionId);
       this.emitSessionLists();
@@ -5544,6 +5565,7 @@ export class ChatController implements vscode.Disposable {
     this.leftGeneratingSessionIds.delete(sessionId);
     // 状态账本同理：这条会话不可能再出现在任何目录里
     this.subagentRunning.delete(sessionId);
+    this.forgetSubagentTiming(sessionId);
     this.forgetSubagentIndex(sessionId);
     this.clearSubagentOrder(sessionId);
     this.emitSessionLists();
@@ -7861,6 +7883,7 @@ export class ChatController implements vscode.Disposable {
     contextBreakdown: (scope, value, present) => this.applyContextBreakdownProjection(scope, value, present),
     sessionStats: (scope, value, present) => this.applySessionStatsProjection(scope, value, present),
     subagentCatalog: (scope, value, present) => this.applySubagentCatalogProjection(scope, value, present),
+    subagentTiming: (scope, value, present) => this.applySubagentTimingProjection(scope, value, present),
     goal: (scope, value, present) => this.applyGoalProjection(scope, value, present),
     agentPreset: (scope, value) => this.applyAgentPresetProjection(scope, { id: value }),
     agentPresetSelectable: (scope) => this.applyAgentPresetProjection(scope),
@@ -8240,13 +8263,112 @@ export class ChatController implements vscode.Disposable {
    */
   private decorateSubagent(entry: SubagentView): SubagentView {
     const activity = entry.activity ?? this.knownSubagentActivity(entry.id);
-    return { ...entry, ...(activity ? { activity } : {}), unread: this.unreadSessionIds.has(entry.id) };
+    const timing = entry.timing ?? this.subagentTimings.get(entry.id);
+    return {
+      ...entry,
+      ...(activity ? { activity } : {}),
+      unread: this.unreadSessionIds.has(entry.id),
+      ...(timing === undefined ? {} : { timing }),
+    };
   }
 
   /** 宿主账本上「这条子代理此刻在不在跑」；没有结论时返回 `undefined`（不知道 ≠ 没在跑）。 */
   private knownSubagentActivity(childSessionId: string): SubagentView["activity"] {
     const running = this.subagentRunning.get(childSessionId);
     return running === undefined ? undefined : running ? "running" : "inactive";
+  }
+
+  /**
+   * 计时账本的唯一写入口：比较水位、更新目录行，并回答「界面上要不要重推」。
+   *
+   * 水位（`session/list` 的 `projections.asOfSeq` 或本域投影 seq）只用来拒绝把旧值
+   * 盖回新值；同一水位同值不重推。**行永远先更新**：运行中只前进 `through` 的帧
+   * 在显示上不可观察，但下一次因状态 / 目录变化发帧时必须已经带着最新边界。
+   *
+   * @returns 当前显示（运行用当前时刻、停止用 `through`）是否真的变了。
+   */
+  private noteSubagentTiming(
+    childSessionId: string,
+    timing: SubagentTimingView,
+    cut: number | undefined,
+  ): boolean {
+    const known = this.subagentTimings.get(childSessionId);
+    const knownCut = this.subagentTimingCuts.get(childSessionId);
+    if (known !== undefined && cut !== undefined && knownCut !== undefined && cut <= knownCut) return false;
+    if (cut !== undefined) this.subagentTimingCuts.set(childSessionId, knownCut === undefined ? cut : Math.max(knownCut, cut));
+    if (sameSubagentTiming(known, timing)) return false;
+    this.subagentTimings.set(childSessionId, timing);
+    const displayChanged = subagentTimingDisplayChanged(
+      known,
+      timing,
+      this.subagentRunning.get(childSessionId) === true,
+    );
+    for (const catalog of this.activeCatalogs()) {
+      const result = withSubagentTiming(catalog.entries, childSessionId, timing);
+      if (result.changed) catalog.entries = result.entries;
+    }
+    return displayChanged;
+  }
+
+  /** 退掉一条计时（删除 / 归档 / 列表明确不再是子代理）。行还在只由目录重放补齐。 */
+  private forgetSubagentTiming(childSessionId: string): void {
+    this.subagentTimings.delete(childSessionId);
+    this.subagentTimingCuts.delete(childSessionId);
+  }
+
+  /**
+   * `session/list` 的原始子代理行 → 计时账本（未打开 scope 的子会话唯一来路）。
+   *
+   * 只收 `origin === 'subagent'` 且投影值可用的行；**缺键不清旧值**（这一版没有这项
+   * 能力不等于计时归零）。完整列表里不再出现的候选交给 `forgetSubagentTiming` 退掉，
+   * 与排序 / 血缘账本同一份裁剪候选。
+   *
+   * @returns 当前显示真的变了的会话 id（只推包含它们的目录 / 树）。
+   */
+  private noteSubagentTimings(
+    items: readonly SessionSummaryWire[],
+    pruneCandidates: ReadonlySet<string>,
+  ): Set<string> {
+    const changed = new Set<string>();
+    const retained = new Set<string>();
+    for (const item of items) {
+      if (item.origin !== "subagent") continue;
+      if (this.deletedSessionIds.has(item.sessionId) || this.archivedSessionIds.has(item.sessionId)) continue;
+      retained.add(item.sessionId);
+      const timing = subagentTimingFromProjection(item.projections?.values?.subagentTiming);
+      if (timing === undefined) continue;
+      const cut = typeof item.projections?.asOfSeq === "number" && Number.isFinite(item.projections.asOfSeq)
+        ? item.projections.asOfSeq
+        : undefined;
+      if (this.noteSubagentTiming(item.sessionId, timing, cut)) changed.add(item.sessionId);
+    }
+    for (const id of pruneCandidates) {
+      if (!retained.has(id)) this.forgetSubagentTiming(id);
+    }
+    return changed;
+  }
+
+  /**
+   * 已打开子代理域自己的 `subagentTiming` 投影 → 计时账本。
+   *
+   * 只处理子代理会话（顶层会话也有这个键，值恒为已结束轮的累计，但没有任何目录行
+   * 读它）。`present === false` 是能力缺失或 baseline 缺键，**保留**已知计时。
+   *
+   * 返回后重推的目录 / 树与「未打开 scope」那条路完全同一份扇出（见
+   * `noteSubagentTiming` 的返回值），因此两条来路不会给出两种显示。
+   */
+  private applySubagentTimingProjection(
+    scope: SessionScope,
+    value: SubagentTimingView | undefined,
+    present: boolean,
+  ): void {
+    if (!present || value === undefined) return;
+    const subject = scope.subagentAddress !== undefined
+      || this.subagentIndex.has(scope.sessionId)
+      || this.subagentSessionIds.has(scope.sessionId);
+    if (!subject) return;
+    if (!this.noteSubagentTiming(scope.sessionId, value, scope.projections.seqOf("subagentTiming"))) return;
+    this.redeliverSubagentRows(new Set([scope.sessionId]));
   }
 
   /**
@@ -8437,7 +8559,7 @@ export class ChatController implements vscode.Disposable {
     if (this.subagentTitlesInflight) return this.subagentTitlesInflight;
     const task = (async () => {
       try {
-        const { value, applied, generation, requestSeq, activityChanges } =
+        const { value, applied, generation, requestSeq, activityChanges, timingChanges } =
           await this.listSessionsForSubagentOrder(client);
         // helper 返回后、这里恢复前可能已经收线或采纳了更新的列表：按**当前代号**复查，
         // 过期快照不许写标题账本，也不许重推目录 / 树。
@@ -8449,7 +8571,7 @@ export class ChatController implements vscode.Disposable {
         // 就是要「把最新的要一遍」，先后也应该按最新的算。血缘索引已随这次请求的
         // 候选保护在 `listSessionsForSubagentOrder` 内更新。
         this.sweepSubagentTitles(this.collectSubagentTitles(items), "会话列表");
-        this.redeliverSubagentRows(activityChanges);
+        this.redeliverSubagentRows(new Set([...activityChanges, ...timingChanges]));
         // 菜单打开那一下正是「把整棵树的最新血缘要一遍」：新层级 / 新兄弟要在这次
         // 回来后就出现在标题清单里
         this.redeliverSubagentTrees();
@@ -8628,6 +8750,7 @@ export class ChatController implements vscode.Disposable {
   ): void {
     if (!this.subagentIndex.has(sessionId)) return;
     this.subagentIndex.delete(sessionId);
+    this.forgetSubagentTiming(sessionId);
     for (const entry of [...this.subagentIndex.values()]) {
       if (entry.parentSessionId !== sessionId) continue;
       if (listed.has(entry.id) || !candidates.has(entry.id)) continue;
@@ -8644,6 +8767,7 @@ export class ChatController implements vscode.Disposable {
       if (seen.has(id)) continue;
       seen.add(id);
       this.subagentIndex.delete(id);
+      this.forgetSubagentTiming(id);
       for (const entry of this.subagentIndex.values()) {
         if (entry.parentSessionId === id) queue.push(entry.id);
       }
@@ -8659,6 +8783,7 @@ export class ChatController implements vscode.Disposable {
    */
   private subagentRowOfIndex(entry: IndexedSubagent): SubagentView {
     const activity = this.knownSubagentActivity(entry.id);
+    const timing = this.subagentTimings.get(entry.id);
     return this.resolveSubagentDisplay({
       id: entry.id,
       label: entry.label ?? entry.id,
@@ -8666,6 +8791,7 @@ export class ChatController implements vscode.Disposable {
       ...(entry.createdAt === undefined ? {} : { createdAt: entry.createdAt }),
       ...(activity ? { activity } : {}),
       unread: this.unreadSessionIds.has(entry.id),
+      ...(timing === undefined ? {} : { timing }),
     });
   }
 
@@ -8802,14 +8928,18 @@ export class ChatController implements vscode.Disposable {
       // 两个调用者都据此拒收，标题 / running / 索引都不会被旧快照污染。
       const applied = generation === this.subagentOrderGeneration && requestSeq > this.subagentListAppliedSeq;
       let activityChanges = new Set<string>();
+      let timingChanges = new Set<string>();
       if (applied) {
         // 同一段同步续体内先结算再注销候选，避免返回调用者的 await 空档漏掉实时更新。
         activityChanges = this.noteSubagentTimes(items, pruneCandidates);
         // 索引裁剪也在候选仍登记时完成：候选只有在响应到达的同一段同步代码里才可信。
         this.noteSubagentIndexFromList(items, indexCandidates);
+        // 计时与排序 / 血缘共用同一份完整列表与裁剪候选：未打开 scope 的子会话
+        // 也能在这一刻拿到 `subagentTiming`（见 `noteSubagentTimings`）。
+        timingChanges = this.noteSubagentTimings(items, pruneCandidates);
         this.subagentListAppliedSeq = requestSeq;
       }
-      return { value, generation, requestSeq, activityChanges, applied };
+      return { value, generation, requestSeq, activityChanges, timingChanges, applied };
     } finally {
       this.subagentOrderPruneCandidates.delete(pruneCandidates);
       this.subagentIndexPruneCandidates.delete(indexCandidates);
