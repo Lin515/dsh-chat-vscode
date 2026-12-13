@@ -261,7 +261,7 @@ export function subagentTimingFromProjection(value: unknown): SubagentTimingView
     return { since, through };
   })();
   const lastTurnEndedAt = typeof raw.lastTurnEndedAt === "number"
-    && Number.isFinite(raw.lastTurnEndedAt) && raw.lastTurnEndedAt >= 0
+    && Number.isFinite(new Date(raw.lastTurnEndedAt).getTime()) && raw.lastTurnEndedAt >= 0
     ? raw.lastTurnEndedAt
     : undefined;
   return {
@@ -362,7 +362,6 @@ export function upsertSubagent(entries: readonly SubagentView[], entry: Subagent
       ? { activity: previous.activity }
       : {}),
     ...(entry.unread === undefined && previous.unread !== undefined ? { unread: previous.unread } : {}),
-    ...(entry.timing === undefined && previous.timing !== undefined ? { timing: previous.timing } : {}),
   };
   return next;
 }
@@ -380,8 +379,7 @@ export function sameSubagentRow(previous: SubagentView, next: SubagentView): boo
     previous.mode === next.mode &&
     (next.createdAt ?? previous.createdAt) === previous.createdAt &&
     (next.activity ?? previous.activity) === previous.activity &&
-    (next.unread ?? previous.unread) === previous.unread &&
-    sameSubagentTiming(next.timing ?? previous.timing, previous.timing)
+    (next.unread ?? previous.unread) === previous.unread
   );
 }
 
@@ -428,28 +426,6 @@ export function withSubagentUnread(
   if (index < 0 || entries[index]!.unread === unread) return { entries: [...entries], changed: false };
   const next = entries.slice();
   next[index] = { ...entries[index]!, unread };
-  return { entries: next, changed: true };
-}
-
-/**
- * 一条子代理的计时变化（宿主账本与投影帧）→ 新的列表。
- *
- * 与 `withSubagentActivity` / `withSubagentUnread` 同形：就地覆盖一条、不碰
- * label/mode/activity，找不到这个 id 就原样返回（登记时另有回填，见
- * `controller.decorateSubagent`）。计时不是状态：这条路径不改排序，也不发状态帧。
- */
-export function withSubagentTiming(
-  entries: readonly SubagentView[],
-  childSessionId: string,
-  timing: SubagentTimingView | undefined,
-): { entries: SubagentView[]; changed: boolean } {
-  const index = entries.findIndex((item) => item.id === childSessionId);
-  if (index < 0 || sameSubagentTiming(entries[index]!.timing, timing)) {
-    return { entries: [...entries], changed: false };
-  }
-  const next = entries.slice();
-  const { timing: _previous, ...rest } = entries[index]!;
-  next[index] = timing === undefined ? rest : { ...rest, timing };
   return { entries: next, changed: true };
 }
 

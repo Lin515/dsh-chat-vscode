@@ -227,24 +227,33 @@ export function ingestProjection(
   return true;
 }
 
-/** 同一水位的一批变更先全部入库，再派发效果；新数组存在时不再读取旧单键载荷。 */
+/** 打开的域和仅在目录中展示的会话共用线格式判定，空批同样阻止旧单键回退。 */
+export function visitProjectionChanges(
+  frame: { changes?: unknown; key?: unknown; value?: unknown; seq?: number },
+  visit: (key: string, value: unknown) => void,
+): void {
+  if (frame.changes !== undefined) {
+    if (!Array.isArray(frame.changes)) return;
+    for (const change of frame.changes) {
+      if (!change || typeof change !== "object" || typeof change.key !== "string" || !("val" in change)) continue;
+      visit(change.key, change.val);
+    }
+  } else if (typeof frame.key === "string") {
+    visit(frame.key, frame.value);
+  }
+}
+
+/** 同一水位的一批变更先全部入库，再派发效果。 */
 export function ingestProjectionFrame(
   handlers: ProjectionHandlers,
   scope: SessionScope,
   frame: { changes?: unknown; key?: unknown; value?: unknown; seq?: number },
 ): void {
-  if (frame.changes !== undefined) {
-    if (!Array.isArray(frame.changes)) return;
-    const touched = new Set<ProjectionKey>();
-    for (const change of frame.changes) {
-      if (!change || typeof change !== "object" || typeof change.key !== "string" || !("val" in change)) continue;
-      if (!applyValue(scope, change.key, change.val, frame.seq)) continue;
-      if (isProjectionKey(change.key)) touched.add(change.key);
-    }
-    for (const key of touched) dispatch(handlers, scope, key, "live");
-  } else if (typeof frame.key === "string") {
-    ingestProjection(handlers, scope, frame.key, frame.value, frame.seq);
-  }
+  const touched = new Set<ProjectionKey>();
+  visitProjectionChanges(frame, (key, value) => {
+    if (applyValue(scope, key, value, frame.seq) && isProjectionKey(key)) touched.add(key);
+  });
+  for (const key of touched) dispatch(handlers, scope, key, "live");
 }
 
 /** 坏块不等于权威空集合，尤其不能交给替换型 baseline 清掉已有水位。 */

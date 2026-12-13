@@ -44,7 +44,6 @@ process.on("unhandledRejection", (error) => {
 
 // 动态 import：让 alias（esbuild 打包期）把 controller 依赖的 vscode 换成 stub。
 const { ChatController } = await import("../src/dsh/controller");
-const { SessionScope } = await import("../src/dsh/scope");
 const { ingestProjection } = await import("../src/dsh/projectionIngest");
 
 const zh = dictionaryFor("zh");
@@ -60,7 +59,7 @@ const en = dictionaryFor("en");
       lastTurnEndedAt: 12_000,
     }),
     { settledMs: 5_100, active: { since: 9_000, through: 9_500 }, lastTurnEndedAt: 12_000 },
-    "契约形状照收；lastTurnCompleted 有意不消费（状态由因读账本与驻留状态决定）",
+    "契约形状照收；lastTurnCompleted 有意不消费（状态由已读账本与驻留状态决定）",
   );
   // 0.3.0-rc.1 之前的 v3 冷检查点：没有 lastTurnEndedAt 是正常形态
   assert.deepStrictEqual(
@@ -72,6 +71,7 @@ const en = dictionaryFor("en");
   assert.strictEqual(subagentTimingFromProjection(null), undefined);
   assert.strictEqual(subagentTimingFromProjection({ active: { since: 1, through: 2 } }), undefined, "settledMs 是承重字段");
   assert.strictEqual(subagentTimingFromProjection({ settledMs: -1 }), undefined);
+  assert.deepStrictEqual(subagentTimingFromProjection({ settledMs: 4, lastTurnEndedAt: 1e25 }), { settledMs: 4 });
   assert.deepStrictEqual(
     subagentTimingFromProjection({ settledMs: 10, active: { since: "bad", through: 2 }, lastTurnEndedAt: -5 }),
     { settledMs: 10 },
@@ -201,7 +201,7 @@ const en = dictionaryFor("en");
 const ID_M = "session-main";
 const ID_A = "child-aaaa";
 const LABEL_A = "整理投影字段";
-const CWD = "C:/work/demo";
+const CWD = process.cwd();
 
 interface Captured {
   target: string;
@@ -300,6 +300,8 @@ function makeDriver() {
     connection: string;
     scopes: Map<string, { running: boolean }>;
     onEventFrame(frame: Record<string, unknown>): Promise<void>;
+    onControlFrame(frame: Record<string, unknown>): void;
+    invalidateSubagentCatalogs(): void;
     registerSubagent(scope: unknown, entry: unknown): void;
     projectionHandlers: never;
   };
@@ -348,7 +350,7 @@ function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | 
     label: LABEL_A,
     mode: "one-shot",
   });
-  // 未打开 ID_A 的 scope：计时只能来自 session/list 的 projections.values。
+  // 未打开 ID_A 的 scope：先用 session/list 的 projections.values 打底。
   state.items = [
     parentRow(),
     childRow({ settledMs: 5_100, lastTurnEndedAt: 12_000 }, 50),
@@ -397,6 +399,7 @@ function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | 
   );
 
   // 运行中只前进 through 的帧不重推（显示以 now 为终点）；但下一次状态帧会带上最新边界。
+  await d.internals.onEventFrame({ type: "emit", event: "api-session/status", args: [ID_A, true] });
   const before = d.frames.length;
   ingestProjection(
     d.internals.projectionHandlers,
@@ -405,6 +408,7 @@ function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | 
     { settledMs: 200, active: { since: 5_000, through: 6_900 }, lastTurnCompleted: false },
     61,
   );
+  assert.strictEqual(d.frames.length, before, "运行中仅 through 前进不重推");
   const activityFrame = { type: "emit", event: "api-session/status", args: [ID_A, false] };
   await d.internals.onEventFrame(activityFrame);
   assert.ok(d.frames.length > before, "状态变化必须发帧");
@@ -414,6 +418,26 @@ function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | 
     "运行中跳过的 through 更新仍先写进目录行，状态收尾那一帧带的是最新切面",
   );
   console.log("  ⑤ / ⑥ 列表 hint 覆盖未打开 scope、live 投影更新、旧水位不覆盖 ✓");
+}
+
+{
+  const d = makeDriver();
+  state.items = [parentRow(), childRow({ settledMs: 1_000 }, 12)];
+  await d.open("v1", ID_M);
+  d.internals.registerSubagent(d.internals.scopes.get(ID_M), { id: ID_A, label: LABEL_A, mode: "one-shot" });
+  await d.refresh();
+  const live = { type: "projection", sessionId: ID_A, key: "subagentTiming", value: { settledMs: 99 } };
+  const end = { settledMs: 5_100, lastTurnEndedAt: 12_000 };
+  d.internals.onControlFrame({ ...live, seq: 20, changes: [{ key: "subagentTiming", val: end }] });
+  assert.deepStrictEqual(lastRow(d.frames, "v1", ID_A)?.timing, end, "只看父会话也应立即收到子代理收尾计时");
+  d.internals.onControlFrame({ ...live, seq: 21, changes: [] });
+  d.internals.onControlFrame(live);
+  await d.refresh();
+  assert.deepStrictEqual(lastRow(d.frames, "v1", ID_A)?.timing, end, "空批、无水位和陈旧列表不覆盖实时计时");
+  assert.ok(!d.internals.scopes.has(ID_A), "接收计时不应新建子会话域");
+  d.internals.invalidateSubagentCatalogs();
+  d.internals.onControlFrame({ type: "baseline", value: { projections: { [ID_A]: childRow({ settledMs: 500 }, 2).projections } } });
+  assert.deepStrictEqual(lastRow(d.frames, "v1", ID_A)?.timing, { settledMs: 500 }, "换连接后接受更低的真实水位");
 }
 
 console.log("\nsubagentTiming: all assertions passed");

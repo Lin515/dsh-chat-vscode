@@ -78,10 +78,12 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 宿主用一份计时账本（`controller.subagentTimings`）服务两条来路，按各自截止水位取新、旧值不回退：
 
-- `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`）：**没打开 scope 的子会话也能拿到计时**，这是父会话目录在点开之前唯一的来源；会话列表是完整视图，行缺席、普通化、删除 / 归档时退掉账本。
-- 已打开子代理域自己的 `subagentTiming` 投影（live / baseline / follow 开帧，水位取 `ProjectionStore.seqOf`）：正看着的那条子代理随日志前进；运行中只前进 `active.through` 的帧在界面上不可观察，不重推整份目录，但行先更新，下一次状态帧带着最新切面。
+- `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`）给目录打底；行缺席、普通化、删除 / 归档时退掉账本。连接换代时清空计时和水位。
+- 已打开的子会话从自己的投影读取，未打开但已在树中的子会话直接从全局控制流读取基线和增量，不新增订阅。运行中只有 `active.through` 前进时只更新账本，不重推目录；所有目录和树节点都在下发时取最新值。
 
 计时只随目录行下发（`SubagentView.timing`），界面按原始边界现算：运行中以当前时刻为终点，菜单展开且确有运行行时一条 1 秒时钟前进；已停止的行若仍有 `active`，终点只到 `through`（被中断的轮次），绝不拿更新的会话元数据补齐；没有 `lastTurnEndedAt` 的旧版只显示累计，不把 `updatedAt` 说成「最近一轮结束」。没有计时字段（能力缺失）时行尾不占位。
+
+### 子代理切换与排序
 
 标题点击后的切换清单画的是**整棵多层树**（`subagentTree`，用户 2026-10-20 口径）。宿主维护一份跨域的 `subagentIndex`：`session/list` 原始行的 `parentSessionId` 给出父链，`projections.values.subagent` 给出这条会话自身的模式与 label，各目录并入点再补描述符 label / 创建时刻。树由 `subagentTree.ts` 先序展开：第 1 层是顶层会话直接调用的子代理，与顶层会话行同级对齐；更深层按 `depth` 缩进。普通会话没有子代理、自己也不是子代理时不发这个键，标题保持纯文本；正在看子代理时树根永远是顶层祖先。父链断掉的节点不硬塞到根下，环只出现一次。切换任意一层由同一份索引给出真实父会话与模式，不再限制只能切兄弟。
 

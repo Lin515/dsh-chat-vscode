@@ -385,7 +385,7 @@ function SessionTitle({ state, agentsBusy }: { state: AppState; agentsBusy: bool
   // 计时时钟：只为一件事存在——菜单展开且确有运行行时每秒前进一次。关闭菜单、
   // 没有运行行或拿不到树就释放；已停止的行不读它（读投影的 through / settledMs）。
   const [now, setNow] = useState(() => Date.now());
-  const timingRunning = !!tree && tree.nodes.some((node) => node.activity === "running");
+  const timingRunning = !!tree && tree.nodes.some((node) => node.activity === "running" && node.timing?.active);
   useEffect(() => {
     if (!open || !timingRunning) return;
     setNow(Date.now());

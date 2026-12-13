@@ -161,12 +161,13 @@ import {
   type QueuedItemEntry,
   type QueueOrigin,
 } from "./queueView";
-import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, sameSubagentRow, sameSubagentTiming, subagentTimingDisplayChanged, subagentTimingFromProjection, upsertSubagent, withSubagentActivity, withSubagentTiming, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
+import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, sameSubagentRow, sameSubagentTiming, subagentTimingDisplayChanged, subagentTimingFromProjection, upsertSubagent, withSubagentActivity, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
 import type { GoalActivationSnapshot, ModelSelectionDecoded, SubagentCatalogEntryView } from "./projections";
 import {
   ingestControlBaseline,
   ingestFollowSnapshot,
   ingestProjectionFrame,
+  visitProjectionChanges,
   ingestCatalogSnapshot,
   readProjection,
   replayFollowSnapshot,
@@ -1325,10 +1326,8 @@ export class ChatController implements vscode.Disposable {
    *
    * 两条权威来路，按各自的截止水位取新，不互相覆盖：
    * - `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`
-   *   是这一行的截止点）：**未打开的子会话也能拿到计时**，这是父会话目录行在
-   *   「点开之前」唯一的来源；
-   * - 已打开子代理域自己的投影（`subagentTiming` 的 live / baseline / snapshot，
-   *   水位取 `ProjectionStore.seqOf`）：用户正看着的那条子代理，计时随日志前进。
+   *   是这一行的截止点）给目录打底；
+   * - 控制流和跟随流的投影。只有父会话打开时，直接读全局控制流，不新建子会话域。
    *
    * 水位比较只决定「接不接受这份值」，不重算耗时；同一水位同值不重推帧。计时
    * **不写进排序账本**（见 `subagentOrder.ts` 的判定条目），也不改 `activity` / `unread`。
@@ -4161,6 +4160,8 @@ export class ChatController implements vscode.Disposable {
   private invalidateSubagentCatalogs(): void {
     this.subagentOrderGeneration += 1;
     this.subagentTitlesInflight = undefined;
+    this.subagentTimings.clear();
+    this.subagentTimingCuts.clear();
     for (const catalog of this.activeCatalogs()) catalog.invalidate();
   }
 
@@ -7791,24 +7792,38 @@ export class ChatController implements vscode.Disposable {
       const value = (frame as { value?: { projections?: Record<string, ProjectionBlockWire> } }).value;
       if (!value) return;
       // baseline 是**全量**集合（按会话分键）：逐个套用到已打开的域上。
-      // 没打开的会话不建域——它们的状态等窗口打开时由新 snapshot/baseline 重建。
+      // 未打开的子会话只给目录补计时，不建域；整批只重推一次。
+      const changed = new Set<string>();
       for (const [sessionId, block] of Object.entries(value.projections ?? {})) {
         const scope = this.scopes.get(sessionId);
         // 替换型 baseline：内部是 `truncate(asOfSeq)` + `seed({asOfSeq, values})`，
         // 块里没带、且不新于该截止水位的键**清掉**（官方 ProjectionValueStore 的口径）。
         if (scope) ingestControlBaseline(this.projectionHandlers, scope, block);
+        else if (this.subagentIndex.has(sessionId) && block?.values && typeof block.values === "object") {
+          const timing = subagentTimingFromProjection((block.values as Record<string, unknown>).subagentTiming);
+          if (timing && this.noteSubagentTiming(sessionId, timing, block.asOfSeq)) changed.add(sessionId);
+        }
       }
+      this.redeliverSubagentRows(changed);
       return;
     }
 
-    const scope = frame.sessionId ? this.scopes.get(frame.sessionId) : undefined;
-    if (!scope) return;
+    const id = frame.sessionId;
+    if (!id) return;
+    const scope = this.scopes.get(id);
 
     if (frame.type === "projection") {
       // `frame.seq` 是官方投影单元送出这个值时的水位（`protocol.ts` 的
       // `SessionControlFrame.seq`）：契约要求「lower-or-equal seq loses」，重放的旧帧
       // 不能把新值顶回去——跟着流与控制流分居两条 socket，重连后这种交错是真的。
-      ingestProjectionFrame(this.projectionHandlers, scope, frame);
+      if (scope) ingestProjectionFrame(this.projectionHandlers, scope, frame);
+      else if (this.subagentIndex.has(id)) {
+        visitProjectionChanges(frame, (key, value) => {
+          if (key !== "subagentTiming") return;
+          const timing = subagentTimingFromProjection(value);
+          if (timing && this.noteSubagentTiming(id, timing, frame.seq)) this.redeliverSubagentRows(new Set([id]));
+        });
+      }
     }
   }
 
@@ -8263,13 +8278,7 @@ export class ChatController implements vscode.Disposable {
    */
   private decorateSubagent(entry: SubagentView): SubagentView {
     const activity = entry.activity ?? this.knownSubagentActivity(entry.id);
-    const timing = entry.timing ?? this.subagentTimings.get(entry.id);
-    return {
-      ...entry,
-      ...(activity ? { activity } : {}),
-      unread: this.unreadSessionIds.has(entry.id),
-      ...(timing === undefined ? {} : { timing }),
-    };
+    return { ...entry, ...(activity ? { activity } : {}), unread: this.unreadSessionIds.has(entry.id) };
   }
 
   /** 宿主账本上「这条子代理此刻在不在跑」；没有结论时返回 `undefined`（不知道 ≠ 没在跑）。 */
@@ -8282,7 +8291,7 @@ export class ChatController implements vscode.Disposable {
    * 计时账本的唯一写入口：比较水位、更新目录行，并回答「界面上要不要重推」。
    *
    * 水位（`session/list` 的 `projections.asOfSeq` 或本域投影 seq）只用来拒绝把旧值
-   * 盖回新值；同一水位同值不重推。**行永远先更新**：运行中只前进 `through` 的帧
+   * 盖回新值；同一水位同值不重推。**账本永远先更新**：运行中只前进 `through` 的帧
    * 在显示上不可观察，但下一次因状态 / 目录变化发帧时必须已经带着最新边界。
    *
    * @returns 当前显示（运行用当前时刻、停止用 `through`）是否真的变了。
@@ -8290,24 +8299,21 @@ export class ChatController implements vscode.Disposable {
   private noteSubagentTiming(
     childSessionId: string,
     timing: SubagentTimingView,
-    cut: number | undefined,
+    cut: unknown,
   ): boolean {
     const known = this.subagentTimings.get(childSessionId);
     const knownCut = this.subagentTimingCuts.get(childSessionId);
-    if (known !== undefined && cut !== undefined && knownCut !== undefined && cut <= knownCut) return false;
-    if (cut !== undefined) this.subagentTimingCuts.set(childSessionId, knownCut === undefined ? cut : Math.max(knownCut, cut));
+    if (typeof cut === "number" && Number.isFinite(cut) && cut >= 0) {
+      if (knownCut !== undefined && cut <= knownCut) return false;
+      this.subagentTimingCuts.set(childSessionId, cut);
+    } else if (knownCut !== undefined) return false;
     if (sameSubagentTiming(known, timing)) return false;
     this.subagentTimings.set(childSessionId, timing);
-    const displayChanged = subagentTimingDisplayChanged(
+    return subagentTimingDisplayChanged(
       known,
       timing,
       this.subagentRunning.get(childSessionId) === true,
     );
-    for (const catalog of this.activeCatalogs()) {
-      const result = withSubagentTiming(catalog.entries, childSessionId, timing);
-      if (result.changed) catalog.entries = result.entries;
-    }
-    return displayChanged;
   }
 
   /** 退掉一条计时（删除 / 归档 / 列表明确不再是子代理）。行还在只由目录重放补齐。 */
@@ -8317,7 +8323,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * `session/list` 的原始子代理行 → 计时账本（未打开 scope 的子会话唯一来路）。
+   * `session/list` 的原始子代理行 → 计时账本。
    *
    * 只收 `origin === 'subagent'` 且投影值可用的行；**缺键不清旧值**（这一版没有这项
    * 能力不等于计时归零）。完整列表里不再出现的候选交给 `forgetSubagentTiming` 退掉，
@@ -8337,10 +8343,7 @@ export class ChatController implements vscode.Disposable {
       retained.add(item.sessionId);
       const timing = subagentTimingFromProjection(item.projections?.values?.subagentTiming);
       if (timing === undefined) continue;
-      const cut = typeof item.projections?.asOfSeq === "number" && Number.isFinite(item.projections.asOfSeq)
-        ? item.projections.asOfSeq
-        : undefined;
-      if (this.noteSubagentTiming(item.sessionId, timing, cut)) changed.add(item.sessionId);
+      if (this.noteSubagentTiming(item.sessionId, timing, item.projections?.asOfSeq)) changed.add(item.sessionId);
     }
     for (const id of pruneCandidates) {
       if (!retained.has(id)) this.forgetSubagentTiming(id);
@@ -8471,6 +8474,13 @@ export class ChatController implements vscode.Disposable {
    * （目录里没有 label 时它自己就是会话 id），读回去等于拿 uuid 顶掉账本里的标题。
    */
   private resolveSubagentDisplay(entry: SubagentView): SubagentView {
+    // 与标题一样，计时只在下发时读。目录重放、连接换代和水位裁剪不留第二份旧值。
+    const timing = this.subagentTimings.get(entry.id);
+    if (timing) entry = { ...entry, timing };
+    else if (entry.timing) {
+      entry = { ...entry };
+      delete entry.timing;
+    }
     if (entry.label && entry.label !== entry.id) return entry;
     const own = this.scopes.get(entry.id);
     const live = own ? this.subagentDisplayName(own) : undefined;
@@ -8783,7 +8793,6 @@ export class ChatController implements vscode.Disposable {
    */
   private subagentRowOfIndex(entry: IndexedSubagent): SubagentView {
     const activity = this.knownSubagentActivity(entry.id);
-    const timing = this.subagentTimings.get(entry.id);
     return this.resolveSubagentDisplay({
       id: entry.id,
       label: entry.label ?? entry.id,
@@ -8791,7 +8800,6 @@ export class ChatController implements vscode.Disposable {
       ...(entry.createdAt === undefined ? {} : { createdAt: entry.createdAt }),
       ...(activity ? { activity } : {}),
       unread: this.unreadSessionIds.has(entry.id),
-      ...(timing === undefined ? {} : { timing }),
     });
   }
 
