@@ -8,13 +8,16 @@
  * 1. 默认不勾记忆（`checked` 不出现在首帧 HTML 里）；
  * 2. 不渲染 `subject.icon`——夹具里给了一个远端 URL，产出里不许出现 `<img>` 或那个 URL。
  *
+ * 另外钉住服务端把单个语言写成空串 / 纯空格时的展示回退：标题与范围退回原文、允许
+ * 按钮退回词典（勾选记住时是 `allowAlways`），而发回去的仍是服务端点名的原始 label。
+ *
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
  */
 import assert from "node:assert";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { QuestionIntentView, QuestionItemView, QuestionView } from "../src/shared/chat";
-import { approvalQuestionOf } from "../src/webview/approvalQuestion";
+import { approvalAllowLabel, approvalAnswer, approvalQuestionOf } from "../src/webview/approvalQuestion";
 import { LocaleContext, TextsContext, dictionaryFor } from "../src/webview/texts";
 
 // `bridge.ts` 在模块求值期就挂了 `window.addEventListener`；补一个最小 window 再 import。
@@ -164,5 +167,115 @@ console.log("approvalQuestionRender: 系统输入无 remember / 无风险说明 
   assert.ok(!zh.includes("记住我的选择"));
 }
 console.log("approvalQuestionRender: 缺展示文案时退回原文、不猜有效期 ✓");
+
+// ---------- 5. 中文一侧的空白本地化文案：空串 / 纯空格按缺失回退 ----------
+//
+// 服务端只要求 `en` 非空（见 `localizedTextFrom`），单个语言写成 `""` / `"   "` 仍是
+// 合法形状。展示层必须把空白当缺失，否则就是一个空标题、空范围段或一串空格的按钮。
+const blankZhItem: QuestionItemView = {
+  id: "cua-system-input",
+  question: "Allow the agent to directly control your keyboard and mouse?",
+  detail: "This permission applies only to this session.",
+  options: [
+    { label: "Allow for this session" },
+    { label: "Deny" },
+    { label: "Always allow" },
+    { label: "Always deny" },
+  ],
+  intent: {
+    kind: "approval",
+    approve: "Allow for this session",
+    reject: "Deny",
+    remember: { approve: "Always allow", reject: "Always deny" },
+    display: {
+      question: { en: "Localized question?", zh: "" },
+      detail: { en: "Localized detail.", zh: "   " },
+      approve: { en: "Allow for this session", zh: " \t " },
+    },
+  } as QuestionIntentView,
+};
+
+{
+  const approval = approvalQuestionOf([blankZhItem]);
+  assert.ok(approval, "夹具必须能被识别成授权卡");
+
+  const zh = render(blankZhItem, "zh");
+  assert.ok(zh.includes("Allow the agent to directly control your keyboard and mouse?"), "中文空串标题回退原文");
+  assert.ok(!zh.includes("Localized question?"), "空串本地化标题不得上屏");
+  assert.ok(zh.includes("This permission applies only to this session."), "中文纯空格范围段回退原文");
+  assert.ok(!zh.includes("Localized detail."), "纯空格本地化范围不得上屏");
+  assert.ok(zh.includes(">允许</button>"), "纯空格允许按钮回退词典");
+  assert.ok(!/>[\s\u00a0]+<\/button>/.test(zh), "没有纯空白的按钮");
+  assert.match(zh, /<div class="approval-question-title">\S[^<]*<\/div>/, "标题非空");
+  assert.match(zh, /<p class="approval-question-scope">\S[^<]*<\/p>/, "范围段非空");
+
+  const en = render(blankZhItem, "en");
+  assert.ok(en.includes("Localized question?"), "英文用本地化标题");
+  assert.ok(en.includes("Localized detail."), "英文用本地化范围");
+  assert.ok(en.includes(">Allow for this session</button>"), "英文用本地化允许按钮");
+  assert.ok(!en.includes(">允许</button>"), "英文界面不出现中文词典");
+
+  // 展示回退只改按钮上写什么，发回去的永远是服务端点名的 label。
+  assert.deepStrictEqual(
+    approvalAnswer(approval, "allow", false),
+    { id: "cua-system-input", selected: ["Allow for this session"] },
+    "空白展示值仍然发出原始 approve label",
+  );
+  assert.deepStrictEqual(
+    approvalAnswer(approval, "allow", true),
+    { id: "cua-system-input", selected: ["Always allow"] },
+    "勾选记住仍回服务端的 remember.approve label",
+  );
+  assert.deepStrictEqual(
+    approvalAnswer(approval, "reject", false),
+    { id: "cua-system-input", selected: ["Deny"] },
+    "拒绝仍是原始 reject label",
+  );
+  assert.deepStrictEqual(
+    approvalAnswer(approval, "reject", true),
+    { id: "cua-system-input", selected: ["Always deny"] },
+    "勾选记住时拒绝走 remember.reject",
+  );
+
+  assert.strictEqual(approvalAllowLabel(approval, false, dictionaryFor("zh"), "zh-cn"), "允许", "空白允许按钮回退 texts.allow");
+  assert.strictEqual(approvalAllowLabel(approval, true, dictionaryFor("zh"), "zh-cn"), "始终允许", "勾选记住回退 texts.allowAlways");
+  assert.strictEqual(approvalAllowLabel(approval, false, dictionaryFor("en"), "en"), "Allow for this session", "英文有本地化文案时用它");
+  assert.strictEqual(approvalAllowLabel(approval, true, dictionaryFor("en"), "en"), "Always allow", "英文勾选记住回退 texts.allowAlways");
+}
+console.log("approvalQuestionRender: 中文空白本地化文案按缺失回退、作答 label 不变 ✓");
+
+// ---------- 6. 英文一侧的空白本地化文案（en 是纯空格也算空白） ----------
+const blankEnItem: QuestionItemView = {
+  id: "cua-system-input",
+  question: "Allow the agent to directly control your keyboard and mouse?",
+  detail: "This permission applies only to this session.",
+  options: [{ label: "Allow for this session" }, { label: "Deny" }],
+  intent: {
+    kind: "approval",
+    approve: "Allow for this session",
+    reject: "Deny",
+    display: {
+      question: { en: "   ", zh: "允许智能体直接控制你的键盘和鼠标吗？" },
+      detail: { en: " \t ", zh: "允许后，智能体可直接输入按键、移动和点击鼠标。" },
+      approve: { en: "   ", zh: "本会话允许" },
+    },
+  },
+};
+
+{
+  const en = render(blankEnItem, "en");
+  assert.ok(en.includes("Allow the agent to directly control your keyboard and mouse?"), "英文纯空格标题回退原文");
+  assert.ok(en.includes("This permission applies only to this session."), "英文纯空格范围段回退原文");
+  assert.ok(en.includes(">Allow</button>"), "英文纯空格允许按钮回退词典");
+  assert.ok(!/>[\s\u00a0]+<\/button>/.test(en), "没有纯空白的按钮");
+  assert.match(en, /<div class="approval-question-title">\S[^<]*<\/div>/, "英文标题非空");
+  assert.match(en, /<p class="approval-question-scope">\S[^<]*<\/p>/, "英文范围段非空");
+
+  const zh = render(blankEnItem, "zh");
+  assert.ok(zh.includes("允许智能体直接控制你的键盘和鼠标吗？"), "中文用本地化标题");
+  assert.ok(zh.includes("允许后，智能体可直接输入按键、移动和点击鼠标。"), "中文用本地化范围");
+  assert.ok(zh.includes(">本会话允许</button>"), "中文用本地化允许按钮");
+}
+console.log("approvalQuestionRender: 英文空白本地化文案按缺失回退 ✓");
 
 console.log("\napprovalQuestionRender: all assertions passed");

@@ -25,7 +25,7 @@
 - `turnProcessThreshold.ts` — 连续过程折叠的阈值（默认值与特殊语义只写这一份，两边共用）。
 - `imageRef.ts` — 正文图片引用分类（远程 / 内联 / 本地路径）：判断哪些该交给宿主读成 data URL。
 - `injectedSource.ts` — 「自动载入的上下文」条目的结构化字段解析（按官方各 `form` 的正文逐条解析，全有或全无）；另给消息正文用的「跨会话引用标题 ↔ 会话 id」读法（逐条跳过认不出的条目）。
-- `localizedText.ts` — 服务端给的本地化文案（`{en, [locale]}`）的形状校验与取值（审批 `displayReason` 等官方口径）。
+- `localizedText.ts` — 服务端给的本地化文案（`{en, [locale]}`）的形状校验与取值（审批 `displayReason` 等官方口径）；`pickNonBlankLocalizedText` 把空串 / 纯空格当缺失，供展示层回退原文或本地词典。
 - `mentions.ts` — `@` 引用的文本形态：宿主插目录引用与界面补全插入必须产出一模一样的拼写；另给「这一块指向什么」的判据（浏览入口 / 目录查询（含盘符裸写）/ 去行号区间的语义路径 / 对话引用 token 的会话 id），宿主与界面共用同一份（判「这块是不是已经能引用到内容」、要不要列对话候选、要不要等判定）。路径安全判据也收在这里：自动引用只用**能安全折算**的目录键（`selectionDirectoryKey`，保留大小写、拒绝点段 / 设备命名空间），相对路径拒绝 POSIX 字面反斜杠、盘符样式与行号后缀歧义；它不同于只读副本的仅比较键 `remoteSelectionCwdKey` 和历史目录身份键 `directoryPathKey`。
 - `presetMatch.ts` — 配置项里的预设（可以写 id，也可以写界面上的名字）折成服务端认的 id：id 优先，名字取目录里第一个命中的。
 - [scheduleRule.ts](<scheduleRule.ts>) — 官方 RRULE / Temporal 引擎的薄适配：规则规范化、真实日期、时区和 DST；不另写发生时刻算术。

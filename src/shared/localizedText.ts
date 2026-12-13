@@ -5,7 +5,8 @@
  * 理由（`ApprovalRequestEvent.displayReason`，不落审计），官方前端的读法是
  * 「有它就用它、没有才用审计用的 `reason`」（`dsh-client-ui-approval` 的 `ApprovalPanel`）。
  * 本扩展要按同一口径显示，于是需要两件事：宿主侧**逐字段验形状**（服务端给的值不可信），
- * 界面侧**按当前语言取一条**。
+ * 界面侧**按当前语言取一条**（`pickLocalizedText`；展示时再用 `pickNonBlankLocalizedText`
+ * 把空串 / 纯空格当缺失，见该函数注释）。
  *
  * 取值口径与官方 `ctx.locale.resolveText` 一致：键是小写语言 id、**必须带 `en`**，
  * 沿当前语言回退——先试完整标识（`zh-cn`），再试主语言（`zh`），最后 `en`。
@@ -55,4 +56,24 @@ export function pickLocalizedText(
   const normalized = (language ?? "").toLowerCase();
   const primary = normalized.split(/[-_]/)[0] ?? "";
   return text[normalized] ?? text[primary] ?? text["en"];
+}
+
+/**
+ * 按界面语言取一条**可见**文案：取到的值只有空白（`""` / `"   "`）时按缺失处理，返回 `undefined`。
+ *
+ * 为什么不能直接用 `pickLocalizedText`：它的取值链用 `??`，只认键缺席（`null` / `undefined`）。
+ * 而 `localizedTextFrom` 只要求 `en` 非空，单个语言写成空串或纯空格仍是**合法形状**，
+ * 于是 `{en: "Allow", zh: "   "}` 会取到一串空格——按钮 / 标题 / 范围段都变成空的。
+ * 本函数把「空白即缺失」统一成同一条判据（与 `questionIntent.ts` 的 `labelOf` 同口径），
+ * 让调用方按自己的兜底顺序回退（原文或本地词典）。
+ *
+ * 当前语言为空时不继续试 `en`：调用方拿到的原文通常就是服务端那份英文，回退顺序由
+ * 调用方一处决定，而不是在这里悄悄换来源。
+ */
+export function pickNonBlankLocalizedText(
+  text: Record<string, string> | undefined,
+  language: string | undefined,
+): string | undefined {
+  const picked = pickLocalizedText(text, language);
+  return picked === undefined || picked.trim() === "" ? undefined : picked;
 }

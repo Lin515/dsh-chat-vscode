@@ -1,5 +1,5 @@
 /**
- * `user-questions/request` 里 `intent.kind === "approval"` 的授权卡识别与作答形状。
+ * `user-questions/request` 里 `intent.kind === "approval"` 的授权卡识别、展示文案与作答形状。
  *
  * 官方把这一类请求当成**固定动作的授权**（Computer Use 的应用访问 / 系统输入）：
  * 两个明确按钮（允许 / 拒绝），加一组**可选记忆**方向（`remember`），不允许自由文本。
@@ -22,10 +22,19 @@
  * 两代同时出现时 `remember` 权威（见 `questionIntentFromWire` 的注释）。旧字段只补
  * 「允许」方向，拒绝按钮仍回普通 `reject` label，绝不把旧 `always` 当成持久拒绝。
  *
+ * ## 展示文案
+ *
+ * 标题 / 范围 / 「允许」按钮优先用 `display` 的本地化文案，但**空白即缺失**：空串与纯空格
+ * 都退回原文（标题 / 范围）或本地词典（允许按钮，见 `approvalAllowLabel`）。这些值对
+ * `localizedTextFrom` 来说是合法形状（它只要求 `en` 非空），不在这里滤掉就会画出一个
+ * 空标题、空范围段或一串空格的按钮。展示回退不影响发回去的 label。
+ *
  * 纯函数、不引 React：断言见 `scripts/approvalQuestion.test.ts`。
  */
 import type { QuestionIntentView, QuestionItemView, QuestionOption } from "../shared/chat";
+import { pickNonBlankLocalizedText } from "../shared/localizedText";
 import { approvalIntentOf } from "../shared/questionIntent";
+import type { Texts } from "./texts";
 
 /** 卡片上两个方向的记忆动作；旧代只有 `approve`。 */
 export interface ApprovalRememberView {
@@ -112,4 +121,21 @@ export function approvalAnswer(
         ? view.remember.reject.label
         : view.reject.label;
   return { id: view.id, selected: [label] };
+}
+
+/**
+ * 「允许」按钮的展示文案：勾选记住时用词典的持久允许文案，否则服务端本地化文案非空白才用。
+ *
+ * `display.approve` 是**本次会话允许**那条文案，套到「始终允许」上会变成错误的承诺，
+ * 所以记住方向不读它。展示回退只决定按钮上写什么，**发回去的 label 仍由 `approvalAnswer`
+ * 取服务端点名的值**，两者互不影响。
+ */
+export function approvalAllowLabel(
+  view: ApprovalQuestionView,
+  remembered: boolean,
+  texts: Pick<Texts, "allow" | "allowAlways">,
+  locale: string | undefined,
+): string {
+  if (remembered && view.remember !== undefined) return texts.allowAlways;
+  return pickNonBlankLocalizedText(view.display?.approve, locale) ?? texts.allow;
 }

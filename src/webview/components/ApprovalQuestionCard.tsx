@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import type { QuestionView } from "../../shared/chat";
-import { pickLocalizedText } from "../../shared/localizedText";
+import { pickNonBlankLocalizedText } from "../../shared/localizedText";
 import {
+  approvalAllowLabel,
   approvalAnswer,
   RISKY_APPROVAL_QUESTION_IDS,
   type ApprovalChoice,
@@ -26,8 +27,10 @@ import { pendingQuestionCopyText } from "./Rows";
  * 2. **一次只发一笔**：点下任一按钮立刻锁住（`answered`），重复点击与卸载后残留的
  *    事件都不再发帧；卡片随请求结算被宿主摘掉。
  * 3. **只画服务端给的文案**：标题 / 范围 / 「允许」按钮优先用 `intent.display` 的
- *    本地化文案，缺失才退回原文；拒绝按钮是卡片固定文案（官方 `approval.reject`
- *    同口径），但它发回去的仍是服务端的 `reject` label。
+ *    本地化文案，但空白（空串 / 纯空格）按缺失处理——标题与范围退回原文，允许按钮
+ *    退回词典（`approvalAllowLabel`）；拒绝按钮是卡片固定文案（官方 `approval.reject`
+ *    同口径），但它发回去的仍是服务端的 `reject` label。展示回退不改变作答语义：按钮
+ *    按下去发回去的始终是服务端点名的 label。
  *
  * 图标**不渲染**：`subject.icon` 可能是远端 URL，本卡不引入界面无法控制的图标请求。
  */
@@ -52,11 +55,9 @@ function ApprovalDecision({ question, approval, sessionId }: ApprovalQuestionPro
   const submitted = useRef(false);
 
   const subject = approval.subject?.name;
-  const title = pickLocalizedText(approval.display?.question, locale) ?? approval.question;
-  const scope = pickLocalizedText(approval.display?.detail, locale) ?? approval.detail;
-  const allowLabel = remembered && approval.remember
-    ? texts.allowAlways
-    : pickLocalizedText(approval.display?.approve, locale) ?? texts.allow;
+  const title = pickNonBlankLocalizedText(approval.display?.question, locale) ?? approval.question;
+  const scope = pickNonBlankLocalizedText(approval.display?.detail, locale) ?? approval.detail;
+  const allowLabel = approvalAllowLabel(approval, remembered, texts, locale);
   const rejectLabel = remembered && approval.remember?.reject ? texts.approvalRejectAlways : texts.reject;
   const risky = RISKY_APPROVAL_QUESTION_IDS.has(question.items[0]?.id ?? "");
   const copyText = pendingQuestionCopyText(question.items, {}, {}, {

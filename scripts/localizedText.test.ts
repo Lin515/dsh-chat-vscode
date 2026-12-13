@@ -5,12 +5,18 @@
  * （`ApprovalRequestEvent.displayReason`），官方界面「有它就用它、没有才用审计用的
  * `reason`」。这份映射是**服务端给的值**，形状不对时必须整份退回原文，而不是画半截；
  * 取值又要跟官方 `ctx.locale.resolveText` 同一口径（小写键、必须有 `en`、按语言回退）。
+ * 另外钉住展示层的「空白即缺失」判据：服务端只要求 `en` 非空，单个语言写成空串或纯空格
+ * 是合法形状，展示时不能直接拿来画（否则就是一个空标题 / 空范围段 / 空格按钮）。
  * 两件事都在这里钉住，界面与宿主的接线另在 `npm run preview` 上看。
  *
  * 运行：npm test（记得登记到 esbuild.scripts.mjs 的 entries）
  */
 import assert from "node:assert";
-import { localizedTextFrom, pickLocalizedText } from "../src/shared/localizedText";
+import {
+  localizedTextFrom,
+  pickLocalizedText,
+  pickNonBlankLocalizedText,
+} from "../src/shared/localizedText";
 
 /** 逐条打印，失败即退出（与本仓库其它断言脚本同一风格）。 */
 function check(label: string, run: () => void): void {
@@ -64,6 +70,17 @@ check("命中当前语言 / 主语言 / en 三级回退", () => {
 
 check("没有这份映射时给 undefined（调用方据此退回审计原文）", () => {
   assert.strictEqual(pickLocalizedText(undefined, "zh"), undefined);
+});
+
+// ---------- 3. 展示取值：空白即缺失 ----------
+
+check("空串与纯空格按缺失处理，交给调用方回退（不返回空白文案）", () => {
+  assert.strictEqual(pickNonBlankLocalizedText({ en: "Allow", zh: "" }, "zh"), undefined, "空串");
+  assert.strictEqual(pickNonBlankLocalizedText({ en: "Allow", zh: "   " }, "zh"), undefined, "纯空格");
+  assert.strictEqual(pickNonBlankLocalizedText({ en: "Allow", zh: "\t\n " }, "zh"), undefined, "制表符 / 换行");
+  assert.strictEqual(pickNonBlankLocalizedText({ en: "Allow", zh: "允许" }, "zh"), "允许", "有内容照常取用");
+  assert.strictEqual(pickNonBlankLocalizedText({ en: "Allow" }, "zh"), "Allow", "没有该语言时仍回退 en");
+  assert.strictEqual(pickNonBlankLocalizedText(undefined, "zh"), undefined);
 });
 
 console.log("localizedText: 服务端本地化文案的校验与取值 ✓");
