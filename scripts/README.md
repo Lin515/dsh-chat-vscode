@@ -127,6 +127,7 @@
 - [selectionRange.test.ts](<selectionRange.test.ts>) — 选区相交判据：折叠 / 跨边界 / 多 Range / 无 `intersectsNode` 回退 / detach，以及脱树 Range 不导航；不替代真实 DOM 验收。
 - [footnotes.test.ts](<footnotes.test.ts>) — GFM / mdast 脚注：首次与重复引用、缺定义、重复定义 last-wins、代码与转义、嵌套、仅有定义。
 - [fileLinks.test.ts](<fileLinks.test.ts>) — 正文文件链接三段链路（判定 / DOM 落地 / 样式）。
+- [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
 - [linkHovers.test.ts](<linkHovers.test.ts>) — 链接悬停标题（完整路径 / Alt 真实文件 / 完整地址）与 HTML 文件的浏览器打开判据（扩展名白名单、Ctrl/Cmd 分流与两端接线）。
 - [localPath.test.ts](<localPath.test.ts>) — 真实文件一致性准入：平台路径 / 字节纯判据，以及真控制器的外部连接按内容打开、不一致零误读、超限与缺大小回退、原连接只读回退。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。

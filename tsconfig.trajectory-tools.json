@@ -75,6 +75,10 @@
     "scripts/approvalQuestionRender.test.ts",
     "scripts/approvalQuestionBrowser.test.ts",
     "scripts/approvalQuestionBrowser.tsx",
+    // 正文链接盘符归一的回归，与子代理悬停冻结（真渲染生产目录行的浏览器夹具）
+    "scripts/fileLinkPaths.test.ts",
+    "scripts/subagentHover.test.ts",
+    "scripts/subagentHoverBrowser.tsx",
     // ESC 归属链回归（手写事件链驱动 webview 的真处理器，依赖闭包会走到 TSX 组件）
     "scripts/escapeOwner.test.ts"
   ]

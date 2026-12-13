@@ -5137,15 +5137,13 @@ export class ChatController implements vscode.Disposable {
       // 此刻没有可重推的行。本窗口列表里的普通会话不记（账本只服务子代理目录）；不在
       // 列表里的（别的工作区 / 刚建出来的）留给下一份完整列表按 `origin` 裁掉。
       if (this.sessions.some((session) => session.id === activity.sessionId)) return true;
-      for (const candidates of this.subagentOrderPruneCandidates) candidates.delete(activity.sessionId);
-      for (const candidates of this.subagentIndexPruneCandidates) candidates.delete(activity.sessionId);
+      this.noteSubagentLiveEvidence(activity.sessionId);
       this.noteSubagentTime(activity.sessionId, activity.updatedAt);
       return true;
     }
     // 这是一条「等待期间的新事实」：正在飞的那份完整列表若按旧快照缺席了它，不许把
-    // 刚记下的时间裁掉（与 `noteSubagentSettlement` 同一保护）。
-    for (const candidates of this.subagentOrderPruneCandidates) candidates.delete(activity.sessionId);
-    for (const candidates of this.subagentIndexPruneCandidates) candidates.delete(activity.sessionId);
+    // 刚记下的时间裁掉（判据同样只有 `noteSubagentLiveEvidence` 一处）。
+    this.noteSubagentLiveEvidence(activity.sessionId);
     if (!this.noteSubagentTime(activity.sessionId, activity.updatedAt)) return true;
     this.log(`[subagents] 用户消息时间 ${activity.updatedAt}（${activity.sessionId}）→ 重推目录顺序`);
     this.redeliverSubagentRows(new Set([activity.sessionId]));
@@ -8768,8 +8766,7 @@ export class ChatController implements vscode.Disposable {
     // 删除 / 归档是肯定证据：任何来路（含迟到的目录重放）都不能把这条重新画回树里。
     if (this.deletedSessionIds.has(entry.id) || this.archivedSessionIds.has(entry.id)) return;
     // 一条实时血缘事实到了：本份（或别的在途）完整列表不能再按「请求时它不在」裁掉它。
-    for (const candidates of this.subagentIndexPruneCandidates) candidates.delete(entry.id);
-    for (const candidates of this.subagentOrderPruneCandidates) candidates.delete(entry.id);
+    this.noteSubagentLiveEvidence(entry.id);
     const existing = this.subagentIndex.get(entry.id);
     const label = entry.label && entry.label !== entry.id ? entry.label : existing?.label;
     const createdAt = entry.createdAt ?? existing?.createdAt;
