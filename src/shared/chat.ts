@@ -1644,14 +1644,10 @@ export interface ChatState {
    * 而不是显示一个空的下拉框。
    */
   agentPresets?: AgentPresetsView;
-  /**
-   * 本会话运行的 agent 预设 id（`agentPreset` 投影：`string | null`）。
-   *
-   * 只有**空白会话**还能换（服务端在有过轮次后回 `agent-preset/locked`），所以
-   * 选择入口只出现在空态页上。拿不到（插件没装 / 还没到）时不下发，界面据此
-   * 不渲染那个下拉框——与官方 chip 同口径（`current === ''` 就不渲染）。
-   */
+  /** 日志记录优先；未记录时只显示活 Agent 实际使用的预设，不猜部署默认。 */
   agentPreset?: string;
+  /** 会话级选择位置，独立于目录可见性。旧服务端缺省只在空态提供选择。 */
+  agentPresetChoice?: "blank" | "history" | "locked";
   /** 编辑类节点的 diff 排版（对应 dshChat.diffLayout）。 */
   diffLayout?: DiffLayout;
   /**

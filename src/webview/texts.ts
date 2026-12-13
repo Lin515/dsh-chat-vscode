@@ -76,6 +76,7 @@ export interface Texts {
   agentPresetLabel: string;
   /** 预设胶囊的 title（官方 `seatHint` 同一句话）。 */
   agentPresetSeat: string;
+  agentPresetHistory: string;
   /** 工具栏那枚只读预设标签的 title（带预设名）。 */
   agentPresetRunning: (name: string) => string;
   /** 预设没有发布描述时那一行的替代文案。 */
@@ -83,11 +84,13 @@ export interface Texts {
   /** 切换预设被拒（`@key` 标记，宿主发）。 */
   agentPresetFailed: (reason: string) => string;
   /**
-   * 随产品交付的四个预设的展示名与描述（逐字抄官方，见 `presetDisplay.ts`）。
+   * 随产品交付的预设的展示名与描述（逐字抄官方，见 `presetDisplay.ts`）。
    * 用户自己写的预设名不走这里。
    */
   presetStandardName: string;
   presetStandardDescription: string;
+  presetChatName: string;
+  presetChatDescription: string;
   presetPtcName: string;
   presetPtcDescription: string;
   presetMinimalName: string;

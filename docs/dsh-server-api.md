@@ -282,7 +282,7 @@ const COOKIE_PAYLOAD_VERSION = 1;
 
 启动令牌是**每个进程随机生成的 32 字节 base64url**，存在内存 WeakMap 里（`processLaunchToken`，`⟨P⟩\dsh-client-connection\lib\index.js:240-246`），**永不落盘**。cookie 名 `dsh-auth-` + `base64url(sha256(authority))`，签名密钥持久化在 `$DSH_HOME/.credentials.yaml` 的 `client-connection/browser-session` 记录里。
 
-换取 cookie（`authorizeIndex`，`⟨P⟩\dsh-client-connection\lib\index.js:386-425`）——只有 `GET /?token=...`（**恰好一个** `token` 参数、路径必须 `/`）才返回：
+换取 cookie（`authentication-token` 的 `browser-auth`）——`GET /?token=...`（**恰好一个** `token` 参数、路径必须 `/`）成功时返回：
 
 ```
 HTTP/1.1 303 See Other
@@ -292,7 +292,7 @@ referrer-policy: no-referrer
 set-cookie: dsh-auth-<hash>=<signed payload>; Max-Age=...; Path=/; HttpOnly; SameSite=Strict
 ```
 
-拿不到 cookie 时返回 **401**，body 固定为 `dsh web authentication required; reopen the URL printed by dsh web.`（`⟨P⟩\dsh-client-connection\lib\index.js:442-448`）。
+**401 / 403** 表示认证被拒。自 0.3.0-alpha.1 起，登录记录暂不可用时返回 **503**，不签发 cookie。连接流程按原目标重试，不要求换令牌；仅在内存中保留本次外部登录输入，供下一轮向同一地址重试。手动校验只提示临时不可用，不改变已保存的凭据。
 
 客户端只需要 `set-cookie` 的第一个 `;` 之前部分作为 `cookie` 头值。
 
@@ -910,17 +910,12 @@ export interface ModelSelectionProjection {
 
 ```
 POST /api/agentPresets/list      {"args":{}}                                    → AgentPresetRoster
+POST /api/agentPresets/composed  {"args":{"agentId":"01J..."}}                   → string | null（活 Agent 的实际组装）
 POST /api/agentPresets/select    {"args":{"agentId":"01J...","agentPreset":"standard"}} → string（生效的 preset id）
 POST /api/agentPresets/read      {"args":{"agentPreset":"standard"}}            → AgentPresetDocument
 ```
 
-> **`copy` / `deletePreset` 在本机跑的这个版本里不存在**（2026-09-30 核）：`dsh-agent-preset-registry`
-> 只发布 `@Remote` 的 `list` / `read` / `select` 三个方法（源码树
-> `packages/preset/agent-preset-registry/src/index.ts`），Web 端那片「Agent Preset」设置区也只提供
-> **只读**的组装查看与默认预设写入（`ui-agent-preset` 的 `section-store.ts` 注释逐字是
-> read-only composition viewer）。所以**新增/编辑预设在当前版本只能走 YAML 配置层**
-> （bundle 的 `presets/*.patch.yml` 或 profile / HOME 层的 `cordis.patch.yml` 里 `- insert:` 一行），
-> 没有运行时端点可写。
+`agent-preset-registry` 不提供 `copy` / `deletePreset`。`select` 更换当前会话的组装，不修改预设定义或部署默认值。
 
 `AgentPresetRoster` / `AgentPresetRow`（0.1.7-rc.2 的形状，`⟨P⟩\dsh-agent-preset-registry\lib\types\types.d.ts`）：
 
@@ -955,7 +950,7 @@ export interface AgentPresetDocument {
 > 就是内置**（否则用户自写的同名预设会被静默改名）。
 > 本扩展照这一条实现（`src/webview/presetDisplay.ts`）。
 
-**关键约束**：`select` **只在会话「仍为空白」时有效**（未产生任何轮次），否则 `agent-preset/locked`（details `{sessionId, agentPreset}`）。其他错误：`agent-preset/not-found`（details `{agentPreset, available: string[]}`）、`agent-preset/invalid`（details `{agentPreset, reason}`）、`agent-preset/read-only`（details `{agentPreset, reason}`）。
+**关键约束**：自 0.3.0-alpha.1 起，正在运行或已在记录的预设下启动过轮次时，`select` 返回 `agent-preset/locked`（details `{sessionId, agentPreset}`）。未记录预设的会话即使已有历史也能选择；首次按已记录预设开始轮次前仍可改选。`composed` 只读，不写入会话；在未记录预设的会话开始下一轮时，由服务端负责记录实际预设。旧服务端仅空白会话可改。
 
 创建时也可以直接指定：`session/create` 的 `request.agentPreset`（与 `workspaceId` / `cwd` 并列，可同时给）。
 
@@ -1970,7 +1965,7 @@ export interface TokenUsageProjection {
 
 > *"a baseline seeds rows at its cut, a push frame updates one row, and in both paths a lower-or-equal seq loses — a replayed frame cannot regress a value, a stale baseline cannot overwrite a newer frame. A key the store has never seen reads `undefined` (capability absence)."*
 
-**全部客户端可见的投影键**（本机安装树里 19 个）：
+**客户端可见的投影键**（具体集合取决于部署）：
 
 | key | 值类型 | 用途 |
 |---|---|---|
@@ -1978,7 +1973,11 @@ export interface TokenUsageProjection {
 | `turnOutline` | `{turn, seq, prompt, response}[]` | 轮次大纲 + 跳转锚点 |
 | `plan` | `{active: boolean; pending: boolean}` | 计划模式 |
 | `permissions` | `{options: PresetOption[]; currentValue: string}` | 权限预设**当前值**（可选档位目录另走 `permissionPresets/catalog`，见 §4.4） |
-| `agentPreset` | `string \| null` | 当前 preset |
+| `agentPreset` | `string \| null` | 日志记录的预设，未记录不代表 Agent 未组装 |
+| `agentPresetSelectable` | `boolean` | 会话预设是否尚未锁定 |
+| `workingDirectory` | `string \| null` | 当前执行目录 |
+| `workingDirectoryHost` | `{id, cwd} \| null` | 远端执行主机与目录，独立于本地目录 |
+| `conversationContinuation` | `SessionSeq \| null` | 可续跑的失败位置 |
 | `modelSelection` | `{lastUsed: ModelSelection\|null; next: ModelSelection\|null}` | 模型选择折叠 |
 | `tokenUsage` | `TokenUsageProjection` | 累计 token |
 | `contextPressure` | `{pressureTokens?, projectedTokens?, contextWindow?}` | 上下文压力 |
@@ -1991,7 +1990,7 @@ export interface TokenUsageProjection {
 | `subagentCatalog` | `SubagentCatalogEntry[]` | 子代理目录 |
 | `subagent` | `SubagentIdentityProjection \| null` | 自身子代理身份 |
 | `subagentTiming` | `SubagentTimingProjection` | 子代理耗时 |
-| `sessionListMetadata` | `{blank: boolean; lastPromptAt: number\|null}` | 冷列表提示 |
+| `sessionListMetadata` | `{blank: boolean; lastPromptAt: number\|null}` | 列表提示；`blank` 与预设可选位共同决定历史会话的选择入口 |
 | `imageLimits` | `ImageAttachmentLimits` | 图片上传限制（`{maxImageBytes, maxImagesPerMessage, maxMessageImageBytes, maxImagePixels, maxImageDimension, mediaTypes}`） |
 
 **只存在于 Host、不过线**的键：`turnBoundary`、`llmRetry`、`sandboxMode`、`timeContext`、`tmuxContext` 等。
@@ -2158,10 +2157,9 @@ export interface TokenUsageProjection {
 | `commands/execute` | `agentId`, `line`, `submittedAttachments` |
 | `commands/list` | `agentId` |
 | `agentPresets/list` | *（无）* |
+| `agentPresets/composed` | `agentId` |
 | `agentPresets/select` | `agentId`, `agentPreset` |
 | `agentPresets/read` | `agentPreset` |
-| `agentPresets/copy` | `from`, `id`, `name?` |
-| `agentPresets/deletePreset` | `id` |
 | `settings/describe` | *（无）* |
 | `settings/update` | `ns`, `patch`, `expectedRevision` |
 | `settings/replace` | `ns`, `section`, `expectedRevision` |

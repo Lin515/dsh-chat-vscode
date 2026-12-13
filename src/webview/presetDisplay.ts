@@ -8,8 +8,8 @@ import type { Texts } from "./texts";
  * **与官方同一套折叠**（`@deepseek-ai/dsh-agent-preset-registry/display` 的
  * `presetDisplayText`，逐字对照）：
  *
- * - 随产品交付的那四个（判据见 `isBuiltInPresetOption`）→ 名字**与描述**都由
- *   **客户端**按当前语言给（`Texts` 里那八条，即 `messages.ts` 的 `preset*Name` /
+ * - 随产品交付的预设（判据见 `isBuiltInPresetOption`）→ 名字**与描述**都由
+ *   **客户端**按当前语言给（即 `messages.ts` 的 `preset*Name` /
  *   `preset*Description`，逐字抄官方 `@deepseek-ai/dsh-client-ui-agent-preset` 的
  *   `locales.ts` 里 `en` / `zh` 两栏的对应键）。服务端为这几个发布的
  *   `name`/`description` 是**不翻译的**文件元数据，直接用会在中文界面里显示英文；
@@ -20,10 +20,12 @@ import type { Texts } from "./texts";
  * 界面上只是安静地显示另一个模式的名字。
  */
 
-/** 八个展示文案在 `Texts` 里的键（`BUILT_IN` 只许写这八个）。 */
+/** 内置预设展示文案在 `Texts` 里的键。 */
 export type PresetCopyKey =
   | "presetStandardName"
   | "presetStandardDescription"
+  | "presetChatName"
+  | "presetChatDescription"
   | "presetPtcName"
   | "presetPtcDescription"
   | "presetMinimalName"
@@ -34,13 +36,14 @@ export type PresetCopyKey =
 /** id → 那两条文案的键（官方的 `BUILT_IN_PRESET_KEYS` 逐字）。 */
 const BUILT_IN: Readonly<Partial<Record<string, { name: PresetCopyKey; description: PresetCopyKey }>>> = {
   standard: { name: "presetStandardName", description: "presetStandardDescription" },
+  chat: { name: "presetChatName", description: "presetChatDescription" },
   ptc: { name: "presetPtcName", description: "presetPtcDescription" },
   minimal: { name: "presetMinimalName", description: "presetMinimalDescription" },
   cordis: { name: "presetCordisName", description: "presetCordisDescription" },
 };
 
 /**
- * 这一行是不是「随产品交付的那四个」（它们的文案由客户端词典给）。
+ * 这一行是不是随产品交付的预设（文案由客户端词典给）。
  *
  * 判据是官方 `display.ts` 的 `isBuiltInPreset`：*随产品交付的预设不发布 `name`，
  * 自己写了 `name` 的声明就拥有自己的文案*。旧的 `trust` 字段 0.1.7-alpha.1 起已从
@@ -77,7 +80,7 @@ export function presetDisplayText(option: AgentPresetOptionView, texts: Texts): 
  * 一个预设参与**按名字匹配**（配置项 `dshChat.agentPreset`）的候选名字。
  *
  * 与上面那套折叠同一份口径，只是这里要的是**原文**而不是当前语言那一份：
- * - 内置四个的名字不在协议里（服务端不发布 `name`），由客户端词典给，所以中英两名都算；
+ * - 内置预设的名字不在协议里（服务端不发布 `name`），由客户端词典给，所以中英两名都算；
  * - 自写预设只有作者发布的那一个名字（作者写下的字不翻译，中英界面下都一样）；
  * - 认不出是内置、自己又没发布名字的，没有名字可匹配——那种预设只能填 id。
  *

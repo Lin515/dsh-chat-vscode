@@ -199,6 +199,10 @@ export class SessionScope {
    * 之后由投影帧与切换成功的返回值接管。
    */
   agentPreset: string | undefined;
+  agentPresetChoice: ChatState["agentPresetChoice"];
+  /** 仅作显示的活 Agent 身份，按跟随流隔离；请求在途时也占位去重。 */
+  composedPreset?: { generation: number; id?: string };
+  presetSelection?: { generation: number };
   /** 当前执行目录；只由 workingDirectory 投影更新，不改创建目录与工作区归属。 */
   workingDirectory: string | undefined;
 

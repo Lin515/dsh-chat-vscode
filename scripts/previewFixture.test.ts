@@ -711,8 +711,12 @@ for (const [label, check] of must) {
   const empty = buildStateWith("zh-cn", "&empty=1");
   const locked = buildStateWith("zh-cn", "&empty=1&lock=1");
   const none = buildStateWith("zh-cn", "&empty=1&none=1");
+  const history = buildStateWith("en", "&preset=history");
   const ok =
+    history.agentPresetChoice === "history" && history.agentPreset === "ptc" &&
+    history.running === false && history.messages.length > 0 &&
     empty.messages.length === 0 &&
+    empty.running === false &&
     empty.workspace?.path &&
     empty.workspace.locked === false &&
     locked.workspace?.locked === true &&
@@ -725,11 +729,11 @@ for (const [label, check] of must) {
     // 三条展示路径都要留样例：随产品交付的（不发布 name、走词典）、用户自己写的
     // （用原文）、没有名字的（退回 id）。少一条，预览页就看不出那条路径长什么样。
     (empty.agentPresets?.options ?? []).some(
-      (o) => ["standard", "ptc", "minimal", "cordis"].includes(o.id) && o.name === undefined,
+      (o) => o.id === "chat" && o.name === undefined,
     ) &&
     (empty.agentPresets?.options ?? []).some((o) => Boolean(o.name)) &&
     (empty.agentPresets?.options ?? []).some(
-      (o) => !["standard", "ptc", "minimal", "cordis"].includes(o.id) && o.name === undefined,
+      (o) => !["standard", "chat", "ptc", "minimal", "cordis"].includes(o.id) && o.name === undefined,
     ) &&
     empty.agentPreset === "ptc" &&
     // 空态**没有会话**（会话要等第一条消息才建，宿主侧的不变量见 scripts/invariants.test.ts）

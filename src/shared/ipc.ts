@@ -419,13 +419,8 @@ export type WebviewToHost =
    * 也不影响其他窗口。宿主逐字段校验；无效或目标已经不可用的范围整条拒绝。
    */
   | { type: "historyScope"; scope: HistoryScope }
-  /**
-   * 给当前**空白会话**切换 agent 预设（`agentPresets/select`）。
-   *
-   * 只在会话还没有产生任何轮次时有效：服务端对已经开始的会话回
-   * `agent-preset/locked`，宿主把它当一次明确的失败提示出来。
-   */
-  | { type: "setAgentPreset"; id: string }
+  /** 选择只作用于打开菜单时的会话；null 表示尚未绑定会话。 */
+  | { type: "setAgentPreset"; id: string; sessionId: string | null }
   /** 切换到某个会话。 */
   | {
       type: "openSession";

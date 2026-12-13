@@ -182,26 +182,35 @@ export const MESSAGES = {
     zh: "即将开始的这个会话所用的 Agent 预设",
     en: "Agent preset for the session you are about to start",
   },
-  /** 工具栏上那枚只读预设标签的 title：会话已经开始，预设只剩「它叫什么」可读。 */
+  agentPresetHistory: {
+    zh: "可更改此会话的 Agent 预设。下一轮开始后，预设将锁定。",
+    en: "Change the agent preset for this session. It locks when the next turn starts.",
+  },
+  /** 工具栏上只读预设标签的 title。 */
   agentPresetRunning: {
     zh: (name: string) => `本次会话使用的 Agent 预设：${name}`,
     en: (name: string) => `Agent preset used by this session: ${name}`,
   },
   agentPresetNoDescription: { zh: "暂无描述", en: "No description" },
   /**
-   * 随产品交付的四个 agent 预设的展示名与描述。
+   * 随产品交付的 agent 预设的展示名与描述。
    *
    * **逐字抄官方**（`@deepseek-ai/dsh-client-ui-agent-preset` 的 `locales.ts`，`en` / `zh`
-   * 两栏里那八条 `preset*` 键）：这八条由**客户端按当前语言**给，不看服务端为这几个
+   * 两栏里的 `preset*` 键）：由**客户端按当前语言**给，不看服务端为这几个
    * 预设发布的那份文件元数据——官方 `presetDisplayText` 只对**不发布 `name`** 的已知 id
    * 走词典（判据 `isBuiltInPreset`；`trust === 'system'` 那一代已随版本删掉）。所以两边
    * 必须逐字一致：同一个部署在官方 Web UI 与本扩展里该显示同一个名字**与描述**。
-   * 用户自己写的预设不翻译；改这八条时回官方那份词典重抄，别在这里顺手改写。
+   * 用户自己写的预设不翻译；改文案时对照官方词典。
    */
   presetStandardName: { zh: "标准模式", en: "Standard mode" },
   presetStandardDescription: {
     zh: "处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。",
     en: "Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed.",
+  },
+  presetChatName: { zh: "聊天模式", en: "Chat mode" },
+  presetChatDescription: {
+    zh: "接近 DeepSeek 网页端的对话体验：按需联网搜索、阅读链接后作答。不读写文件，也不运行命令。",
+    en: "A conversation close to DeepSeek Chat on the web. It searches the web and reads links as needed, and does not read or change files or run commands.",
   },
   presetPtcName: { zh: "PTC 模式", en: "PTC mode" },
   presetPtcDescription: {
@@ -210,8 +219,8 @@ export const MESSAGES = {
   },
   presetMinimalName: { zh: "极简模式", en: "Minimal mode" },
   presetMinimalDescription: {
-    zh: "Agent 仅使用终端工具完成任务，适合测试和对比其基础表现。",
-    en: "The agent works using only a terminal tool. Useful for testing and comparing its basic performance.",
+    zh: "Agent 使用终端和图片读取工具，并支持上下文压缩，适合测试和对比其基础表现。",
+    en: "The agent uses a terminal and image reading, with context compaction. Useful for testing and comparing its basic performance.",
   },
   presetCordisName: { zh: "创造模式", en: "Creator mode" },
   presetCordisDescription: {

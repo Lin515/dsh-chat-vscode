@@ -38,7 +38,7 @@ process.on("unhandledRejection", (error) => {
 });
 
 const { ChatController } = await import("../src/dsh/controller");
-const { DshApiError } = await import("../src/dsh/client");
+const { DshApiError, DshClient } = await import("../src/dsh/client");
 
 const CWD = "C:\\work\\demo";
 /** 部署里现在还有的预设（roster）与它的默认档。 */
@@ -89,6 +89,8 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
     live,
     calls,
     methods,
+    composedAgentPreset: DshClient.prototype.composedAgentPreset,
+    composed: async (): Promise<unknown> => "ptc",
     /** 这条会话此刻的预设（服务端记着的那一个）。 */
     presetOf(sessionId: string) {
       return rowOf(sessionId)?.preset;
@@ -165,6 +167,7 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
     },
     async request(method: string, params?: Record<string, unknown>) {
       calls.push({ method, params: { ...(params ?? {}) } });
+      if (method === "agentPresets/composed") return this.composed();
       if (method === "workspace/create") return { workspace: { workspaceId: "ws-1" } };
       // 命令通道（`/permission` 等命令走它）：认领 / 后续命令链路的通用夹具
       if (method === "commands/execute") {
@@ -241,6 +244,12 @@ const fakeMemento = () => {
 };
 
 interface ControllerInternals {
+  refreshSessions(): Promise<void>;
+  snapshotFor(viewId: string): { agentPreset: string | null; agentPresetChoice: string | null };
+  onControlFrame(frame: unknown): void;
+  scopes: Map<string, { running: boolean }>;
+  openScopeFollow(scope: unknown): void;
+  viewAgentPreset: Map<string, string>;
   client: unknown;
   connection: string;
   sessions: { id: string; blank?: boolean }[];
@@ -345,7 +354,7 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   assert.ok(client.live.has(SHELL), "认领之后它的 Agent 必须是活的（`agentPresets/select` 只认活 Agent）");
 
   // 用户报的那件事：在这个会话里点预设胶囊切到另一档
-  await c.handle({ type: "setAgentPreset", id: "ptc" }, "v1");
+  await c.handle({ type: "setAgentPreset", id: "ptc", sessionId: SHELL }, "v1");
   await settle();
   console.log(`  切预设之后：预设=${client.presetOf(SHELL)}；告警=${warnings(frames).join(" / ") || "（无）"}`);
   assert.strictEqual(client.presetOf(SHELL), "ptc", "修好之后预设必须切得动（用户报障的正面）");
@@ -406,7 +415,7 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   assert.strictEqual(c.viewSessions.get("v1"), SHELL, "前置：窗口落在原有的空壳上");
   const createsBefore = client.calls.filter((call) => call.method === "session/create").length;
   // 在壳上改一档预设：no-op 之后照旧留着它（不再写回部署默认）
-  await c.handle({ type: "setAgentPreset", id: "ptc" }, "v1");
+  await c.handle({ type: "setAgentPreset", id: "ptc", sessionId: SHELL }, "v1");
   await settle();
   assert.strictEqual(client.presetOf(SHELL), "ptc", "前置：这条壳记着的预设被改成 ptc");
   const callsBefore = client.calls.length;
@@ -460,3 +469,97 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
 }
 
 console.log("blankPresetAdopt: 空壳认领、停在空壳上点「+」的 no-op 与窗口共享 ✓");
+
+/** 有历史但日志没有预设。模拟跟随流在后台激活 Agent、控制流投递完整投影及更新。 */
+async function historyHarness() {
+  const { c, client, frames } = makeController([{ sessionId: SHELL, blank: false }]);
+  c.bindView("v1");
+  await c.refreshSessions();
+  await c.openSession("v1", SHELL);
+  await settle();
+  client.live.add(SHELL);
+  let seq = 1;
+  const update = (values: Record<string, unknown>) => c.onControlFrame({
+    type: "projection", sessionId: SHELL, seq: ++seq,
+    changes: Object.entries(values).map(([key, val]) => ({ key, val })),
+  });
+  const select = (id: string, sessionId = SHELL) => c.handle({ type: "setAgentPreset", id, sessionId }, "v1");
+  const state = () => c.snapshotFor("v1");
+  return { c, client, frames, update, select, state };
+}
+
+const unrecorded = { sessionListMetadata: { blank: false }, agentPresetSelectable: true, agentPreset: null };
+{
+  const { c, client, update, state, select, frames } = await historyHarness();
+  update({ agentPreset: "standard", sessionListMetadata: { blank: false } });
+  await select("ptc");
+  assert.strictEqual(state().agentPresetChoice, null);
+  assert.ok(!client.methods().includes("agentPresets/select"), "缺少新投影时，旧版历史仍只读");
+  update({ agentPresetSelectable: true, sessionListMetadata: { blank: true } });
+  assert.strictEqual(state().agentPresetChoice, "blank", "首条消息受理不能提前开放输入区入口");
+  update(unrecorded);
+  await settle();
+  assert.strictEqual(state().agentPreset, "ptc");
+  assert.strictEqual(state().agentPresetChoice, "history");
+  assert.deepStrictEqual(client.calls.filter(x => x.method === "agentPresets/composed").map(x => x.params), [{ agentId: SHELL }]);
+  await select("ptc");
+  await select("standard", "another-session");
+  const scope = c.scopes.get(SHELL)!;
+  scope.running = true;
+  await select("standard");
+  scope.running = false;
+  assert.ok(!client.methods().includes("agentPresets/select"), "打开、同值、过期窗口与运行中都不写入");
+  await select("standard");
+  assert.strictEqual(state().agentPreset, "standard");
+  assert.strictEqual(c.viewAgentPreset.size, 0);
+  update({ agentPreset: "standard" });
+  await select("ptc");
+  assert.strictEqual(state().agentPreset, "ptc", "选定后尚未开轮仍能更改");
+  update({ agentPresetSelectable: false, agentPreset: "ptc" });
+  await select("standard");
+  assert.strictEqual(state().agentPresetChoice, "locked");
+  assert.strictEqual(client.methods().filter(m => m === "agentPresets/select").length, 2);
+  assert.deepStrictEqual(warnings(frames), []);
+  c.onControlFrame({ type: "baseline", value: { projections: { [SHELL]: { asOfSeq: 20, values: {} } } } });
+  assert.strictEqual(state().agentPresetChoice, null);
+  assert.strictEqual(state().agentPreset, null);
+}
+
+for (const answer of [null, { id: "ptc" }]) {
+  const { client, update, state } = await historyHarness();
+  client.composed = async () => answer;
+  update(unrecorded);
+  await settle();
+  assert.strictEqual(state().agentPreset, null, "空或异常回包不猜默认预设");
+}
+{
+  const { client, update, state, select } = await historyHarness();
+  update(unrecorded);
+  await settle();
+  let finish!: (id: string) => void;
+  client.selectAgentPreset = () => new Promise<string>(resolve => { finish = resolve; });
+  const selecting = select("standard");
+  await settle();
+  update({ agentPreset: "ptc", agentPresetSelectable: false });
+  finish("standard");
+  await selecting;
+  assert.strictEqual(state().agentPreset, "ptc", "迟到的选择回执不能覆盖新投影");
+}
+for (const mode of ["record", "lock", "reconnect"]) {
+  const { c, client, update, state } = await historyHarness();
+  let finish!: (id: string) => void;
+  client.composed = () => new Promise<string>(resolve => { finish = resolve; });
+  update(unrecorded);
+  assert.strictEqual(state().agentPreset, null, "未查到组装身份时不猜默认");
+  if (mode === "record") update({ agentPreset: "standard" });
+  if (mode === "lock") update({ agentPresetSelectable: "true" });
+  if (mode === "reconnect") {
+    client.composed = async () => "standard";
+    c.openScopeFollow(c.scopes.get(SHELL));
+  }
+  finish("ptc");
+  await settle();
+  assert.strictEqual(state().agentPreset, mode === "lock" ? null : "standard", `迟到的组装身份不覆盖 ${mode}`);
+  if (mode === "lock") assert.strictEqual(state().agentPresetChoice, "locked");
+}
+console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、锁定和重连隔离 ✓");

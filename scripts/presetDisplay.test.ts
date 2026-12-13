@@ -4,7 +4,7 @@
  * 与官方 `@deepseek-ai/dsh-agent-preset-registry/display` 的 `presetDisplayText`
  * **同一套口径**，这条断言把两半都钉住：
  *
- * 1. 随产品交付的四个 id 走**客户端词典**——它们**不发布 `name`**（`isBuiltInPreset`
+ * 1. 随产品交付的 id 走**客户端词典**——它们**不发布 `name`**（`isBuiltInPreset`
  *    就是拿这一点判的），名字与描述由客户端按语言给；
  * 2. 其余（用户自己写的、或认不出的 id）用它自己发布的文案，没有就用 id
  *    ——作者写下的字**不翻译**。
@@ -23,11 +23,12 @@ import type { AgentPresetOptionView } from "../src/shared/chat";
 const zh = dictionaryFor("zh");
 const en = dictionaryFor("en");
 
-// ---------- 1. 随产品交付的四个：名字与描述都来自词典 ----------
+// ---------- 1. 内置预设：名字与描述都来自词典 ----------
 {
   // 真实形状：只有 id / isDefault / broken，**没有 name**
   const cases: [string, string, string][] = [
     ["standard", "标准模式", "Standard mode"],
+    ["chat", "聊天模式", "Chat mode"],
     ["ptc", "PTC 模式", "PTC mode"],
     ["minimal", "极简模式", "Minimal mode"],
     ["cordis", "创造模式", "Creator mode"],
@@ -36,12 +37,12 @@ const en = dictionaryFor("en");
     const option: AgentPresetOptionView = { id, isDefault: id === "standard" };
     assert.strictEqual(presetDisplayText(option, zh).name, zhName, `${id} 的中文名`);
     assert.strictEqual(presetDisplayText(option, en).name, enName, `${id} 的英文名`);
-    // 描述也必须真的存在（四个都有官方描述）；英文描述不比中文短是常态，不做长度断言
+    // 描述也必须真的存在；不做长度断言
     assert.ok(presetDisplayText(option, zh).description, `${id} 应当有中文描述`);
     assert.ok(presetDisplayText(option, en).description, `${id} 应当有英文描述`);
   }
 }
-console.log("presetDisplay: 随产品交付的四个走词典 ✓");
+console.log("presetDisplay: 内置预设走词典 ✓");
 
 // ---------- 2. 用户自己写的：用原文；认不出的 id 也退回原文 ----------
 {

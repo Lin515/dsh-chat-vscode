@@ -585,8 +585,14 @@ export class DshClient {
     return this.request("permissionPresets/catalog", {});
   }
 
+  /** 只读活 Agent 的组装身份，不在会话日志里选定预设。 */
+  async composedAgentPreset(agentId: string): Promise<string | undefined> {
+    const id = await this.request<unknown>("agentPresets/composed", { agentId });
+    return typeof id === "string" && id ? id : undefined;
+  }
+
   /**
-   * 给某个**空白会话**换 agent 预设（`agentPresets/select`）。
+   * 给尚未锁定的会话换 agent 预设（`agentPresets/select`）。
    *
    * 参数名 `agentId` 是网关对「Agent 形参」的统一接线（会话 id 就是 agent 身份）。
    * 返回**生效的 preset id**（服务端可能按 id 归一）。

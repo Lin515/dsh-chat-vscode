@@ -13,10 +13,7 @@ import { Popover } from "./primitives";
  * 空态页（新会话的初始页面）上的两行元信息：**这个会话落在哪个目录**、
  * **它用哪套 agent 组装**。
  *
- * 为什么住在这里而不是输入区工具栏：两者都只在「会话还没开始」时有意义——
- * agent 预设只有空白会话能换（服务端在有过轮次后回 `agent-preset/locked`），
- * 工作目录更是会话一建好就固定了。一个大部分时间只能显示不能用的控件，
- * 该放在它还有用的那页上（官方 agent-preset chip 的同一句理由）。
+ * 已有历史但尚未锁定预设时，输入区复用同一枚预设胶囊。
  *
  * 工作目录行在空会话页才可改：打开着文件夹时把工作区根目录作为预设列出，
  * 并允许（宿主没禁用时）选一个工作区外目录；没有根目录列表的老宿主仍走原来的
@@ -28,9 +25,11 @@ import { Popover } from "./primitives";
  */
 export function EmptyMeta({
   workspace,
+  sessionId,
   agentPresets,
   agentPreset,
 }: {
+  sessionId?: string;
   /** 新会话的工作目录；拿不到（旧宿主）就不显示这一行。 */
   workspace?: WorkspaceView;
   /** 部署提供的预设目录；空表 / 服务端未开放选择时整个下拉框不出现。 */
@@ -41,7 +40,7 @@ export function EmptyMeta({
   return (
     <div className="empty-meta">
       <WorkspaceChip workspace={workspace} />
-      <AgentPresetChip catalog={agentPresets} current={agentPreset} />
+      {agentPresets && <AgentPresetChip key={sessionId} sessionId={sessionId} catalog={agentPresets} current={agentPreset} />}
     </div>
   );
 }
@@ -215,15 +214,19 @@ export function WorkspaceMenu({ view, onClose }: { view: WorkspaceDirView; onClo
  * 菜单里是**卡片**（名字 + 最多三行描述 + 选中对勾），不是输入区那种单行候选：
  * 描述是选择的依据，挤成一行省略号等于没有（用户 2026-09-22 口径，与官方菜单一致）。
  *
- * 选择只影响**当前这个空白会话**：新会话从配置项（`dshChat.agentPreset`，没配就是
+ * 选择只影响当前会话：新会话从配置项（`dshChat.agentPreset`，没配就是
  * 服务端的默认预设）重新开始，与官方 chip 的「暂存值用掉就忘」同一口径。
  */
-function AgentPresetChip({
+export function AgentPresetChip({
   catalog,
   current,
+  sessionId,
+  history,
 }: {
   catalog?: AgentPresetsView;
   current?: string;
+  sessionId?: string;
+  history?: boolean;
 }) {
   const texts = useTexts();
   const [open, setOpen] = useState(false);
@@ -235,7 +238,7 @@ function AgentPresetChip({
     <>
       <button
         className="meta-chip"
-        title={texts.agentPresetSeat}
+        title={history ? texts.agentPresetHistory : texts.agentPresetSeat}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -244,9 +247,8 @@ function AgentPresetChip({
         <span className="meta-label">{label}</span>
         <IconChevronDown size={9} />
       </button>
-      {/* 向下展开、并相对**这一块**居中：这枚胶囊在页面中间，而菜单比它宽得多——
-          按触发按钮左/右对齐在窄侧栏里必然裁掉一边（`.empty-meta` 是定位祖先）。 */}
-      <Popover open={open} onClose={() => setOpen(false)} align="center" drop="down">
+      {/* 相对整块居中，避免窄栏裁切；输入区向上展开。 */}
+      <Popover open={open} onClose={() => setOpen(false)} align="center" drop={history ? "up" : "down"}>
         <div className="popover-section">{texts.agentPresetLabel}</div>
         {catalog.options.map((option) => {
           // 展示名与描述只有这一份折叠（随产品交付的走词典、用户写的用原文）
@@ -260,7 +262,7 @@ function AgentPresetChip({
               title={text.description}
               onClick={() => {
                 setOpen(false);
-                if (!selected) post({ type: "setAgentPreset", id: option.id });
+                if (!selected) post({ type: "setAgentPreset", id: option.id, sessionId: sessionId ?? null });
               }}
             >
               <span className="preset-card-head">

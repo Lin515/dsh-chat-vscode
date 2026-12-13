@@ -454,7 +454,7 @@ console.log("blankSessionNoop: 停在空壳上点「+」完全 no-op（驱动真
   await settle();
   await c.handle({ type: "setModel", provider: "prov", model: "model-picked", reasoningEffort: "high" }, "v1");
   await settle();
-  await c.handle({ type: "setAgentPreset", id: "ptc" }, "v1");
+  await c.handle({ type: "setAgentPreset", id: "ptc", sessionId: shell }, "v1");
   await settle();
   await c.handle({ type: "setPermission", permission: "danger-full-access" }, "v1");
   await settle();

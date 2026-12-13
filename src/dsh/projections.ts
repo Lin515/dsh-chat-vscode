@@ -404,8 +404,7 @@ export function permissionCatalogHasAuto(value: unknown): boolean {
 }
 
 /**
- * `agentPreset` 投影 → 本会话运行的预设 id。契约：`string | null`；
- * `null`（与空串）都表示「这个部署没有组装任何预设」，与「还没拿到」同义。
+ * `agentPreset` 投影 → 日志记录的预设 id。`null` 不代表活 Agent 没有组装预设。
  *
  * 官方注释强调 *"Reconstruction reads the `agentPreset` Session projection, never
  * the header alone."*——创建时的 header 只是**起始**事实，空白会话换过预设之后

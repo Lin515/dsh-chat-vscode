@@ -62,6 +62,7 @@ import { openAttachment } from "../attachmentOpen";
 import { usePickerFocus } from "../pickerFocus";
 import { filterModelGroups, modelRows } from "../modelSearch";
 import { presetDisplayText } from "../presetDisplay";
+import { AgentPresetChip } from "./EmptyMeta";
 import { bottomGap, type AutoScrollPort } from "../autoScroll";
 import { queueDisplayOrder, queueItemHasAttachments } from "../queueOrder";
 import { queueTextIsClipped } from "../queueHover";
@@ -789,14 +790,11 @@ export function Composer({
     </button>
   ) : null;
 
-  // agent 预设标签：**只读**（不可点、不可改）——用户口径 2026-09-22「会话开始后，
-  // 在思考强度与附件之间显示当前会话的 agent 预设名」。
-  //
-  // 「会话开始后」的判据与 App 的空态页同一条（`messages.length === 0` 就是空态）：
-  // 空态页上那个可选的下拉框（`EmptyMeta` 的 AgentPresetChip）已经承担了「用哪套组装」，
-  // 而会话一旦开始，服务端就锁死了预设（`agent-preset/locked`），这里只剩「它叫什么」可读。
-  //
-  // 展示名的折叠与空态页共用 `presetDisplayText`（随产品交付的四个走词典、用户自写的用原文），
+  // 只有明确可选的历史主会话才把预设移到输入区上方，避免入口被窄栏工具栏折叠。
+  const choosePreset = state.agentPresetChoice === "history" && state.session?.id && !state.running &&
+    !state.subagent && state.messages.length > 0 && state.agentPreset && state.agentPresets?.selectable &&
+    state.agentPresets.options.length > 0;
+  // 展示名的折叠与空态页共用 `presetDisplayText`（随产品交付的走词典、用户自写的用原文），
   // 认不出 id（预设被删）时退回 id：它是唯一还认得出的身份。
   const presetOption = state.agentPresets?.options.find((item) => item.id === state.agentPreset);
   const presetName =
@@ -806,7 +804,7 @@ export function Composer({
         : state.agentPreset
       : undefined;
   const presetLabel =
-    state.messages.length > 0 && presetName ? (
+    state.messages.length > 0 && !choosePreset && presetName ? (
       <span className="bar-preset" title={texts.agentPresetRunning(presetName)}>
         {presetName}
       </span>
@@ -1069,6 +1067,12 @@ export function Composer({
         </div>
       ) : (
       <div className="composer-shell">
+        {choosePreset ? (
+          <div className="composer-preset">
+            <AgentPresetChip key={state.session?.id} sessionId={state.session?.id} history
+              catalog={state.agentPresets} current={state.agentPreset} />
+          </div>
+        ) : null}
         {/*
           拖放 / 粘贴接取**都不在这里**：全页由 App 的 usePageFileDrop + usePagePaste
           统一接（window 监听），输入框自己不再处理——两处都接会双发 attachBytes

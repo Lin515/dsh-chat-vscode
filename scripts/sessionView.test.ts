@@ -78,6 +78,7 @@ const EXPECTED_SESSION_KEYS = [
   "turnOutline",
   "imageLimits",
   "agentPreset",
+  "agentPresetChoice",
   "workingDirectory",
 ];
 
@@ -129,6 +130,7 @@ function fullSessionSource(): SessionViewSource {
     turnOutline: () => undefined,
     imageLimits: () => undefined,
     agentPreset: () => undefined,
+    agentPresetChoice: () => undefined,
     workingDirectory: () => undefined,
   };
 }

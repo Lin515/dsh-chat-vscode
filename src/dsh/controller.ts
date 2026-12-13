@@ -167,6 +167,7 @@ import {
   ingestFollowSnapshot,
   ingestProjectionFrame,
   ingestCatalogSnapshot,
+  readProjection,
   replayFollowSnapshot,
   type ProjectionHandlers,
   type ProjectionSource,
@@ -2424,7 +2425,7 @@ export class ChatController implements vscode.Disposable {
    * 配置项里的值 → 要传给服务端的预设 id：**id 优先，认不出就按名字取目录里第一个命中的**
    * （规则与「同名怎么办」都在 `shared/presetMatch.ts`）。
    *
-   * 名字来自 `presetMatchNames`：内置四个的中英两名出自客户端词典，自写预设用它发布的
+   * 名字来自 `presetMatchNames`：内置预设的中英两名出自客户端词典，自写预设用它发布的
    * 原文。目录还没到手、或服务端不允许选择（`agentPresetsFromList` 给空表）时没有候选，
    * 那就把原文原样传下去——与「填错一个 id」的旧行为一致，由服务端回
    * `agent-preset/not-found`，不在这里编造一个 id。
@@ -4080,13 +4081,16 @@ export class ChatController implements vscode.Disposable {
   /**
    * 换 agent 预设：有壳就直接换在那条会话上（`agentPresets/select`）。
    *
-   * 失败一律如实报出来（服务端对已开始的会话回 `agent-preset/locked`，对不存在的
+   * 失败一律如实报出来（服务端对已锁定的会话回 `agent-preset/locked`，对不存在的
    * id 回 `agent-preset/not-found`，两者都带 `details.reason`）：这是用户刚刚做的
    * 一次明确选择，静默回退会让标签莫名其妙地弹回原值（官方也因此把拒绝做成横幅）。
    */
-  private async selectAgentPreset(viewId: string, id: string): Promise<void> {
+  private async selectAgentPreset(viewId: string, id: string, sessionId: string | null): Promise<void> {
+    if ((this.viewSessions.get(viewId) ?? null) !== sessionId || !this.agentPresetSelectable ||
+        !this.agentPresetOptions.some((option) => option.id === id)) return;
     const scope = this.scopeOfView(viewId);
     if (!scope) {
+      if (sessionId !== null) return;
       // 连壳都还没有（没有工作目录，见 `viewAgentPreset` 的字段注释）：记成「落壳时
       // 要用的预设」，不建记录、也不发 RPC——建壳时随 `session/create` 一起指定
       // （见 `reuseOrCreateBlank`）。
@@ -4097,16 +4101,23 @@ export class ChatController implements vscode.Disposable {
       });
       return;
     }
-    if (scope.agentPreset === id) return;
-    if (!this.client) return;
+    const client = this.client;
+    const generation = this.followGenerations.get(scope.sessionId);
+    if (!client || generation === undefined || scope.subagentAddress || scope.running ||
+        scope.agentPresetChoice === "locked" || scope.presetSelection?.generation === generation ||
+        (scope.agentPreset ?? scope.composedPreset?.id) === id) return;
+    if (scope.agentPresetChoice !== "history" && !this.isBlankShell(scope.sessionId)) return;
+    const selection = { generation };
+    scope.presetSelection = selection;
+    const current = () => this.followIsCurrent(scope, client, generation) && scope.presetSelection === selection;
     try {
-      const applied = await this.client.selectAgentPreset(scope.sessionId, id);
+      const applied = await client.selectAgentPreset(scope.sessionId, id);
+      if (!current() || typeof applied !== "string" || !applied) return;
+      scope.composedPreset = undefined;
       scope.agentPreset = applied;
-      this.deliver(scope.sessionId, {
-        type: "patch",
-        patch: sessionPatch(this.sessionSource(scope), ["agentPreset"]),
-      });
+      this.publishSessionPreset(scope);
     } catch (error) {
+      if (!current()) return;
       const details = error instanceof DshApiError ? error.details : undefined;
       const reason =
         details && typeof (details as { reason?: unknown }).reason === "string"
@@ -4122,6 +4133,8 @@ export class ChatController implements vscode.Disposable {
         kind: "agentPresetFailed",
         text: `@agentPresetFailed:${reason}`,
       });
+    } finally {
+      if (scope.presetSelection === selection) scope.presetSelection = undefined;
     }
   }
 
@@ -6856,6 +6869,11 @@ export class ChatController implements vscode.Disposable {
     // 不复用，收线 + 重连这种「同一个域对象再开一次」的时序才不会与新流拿到同一个代号。
     const generation = (this.followGenerationSeq += 1);
     this.followGenerations.set(sessionId, generation);
+    scope.presetSelection = undefined;
+    if (scope.composedPreset) {
+      scope.composedPreset = undefined;
+      this.publishSessionPreset(scope);
+    }
     // **这一段开窗的证据作废**：重开 / 新开跟随流意味着即将收到一份新快照，旧窗口折出来的
     // 结论都属于**上一段日志**。适配器整个重建（下一行），状态从服务端重算。
     const connectionGeneration = this.subagentOrderGeneration;
@@ -6978,6 +6996,8 @@ export class ChatController implements vscode.Disposable {
             block,
             frame?.type === "snapshot" ? frame.cursor : undefined,
           );
+          // 同水位重连时投影不再派发，但活 Agent 可能已重新组装。
+          void this.ensureComposedPreset(scope);
         });
         // 一份完整快照 = 这条流真的活着：连续失败计数与待触发的重开一并清掉
         if (frame?.type === "snapshot") this.closeFollowRetry(sessionId);
@@ -7842,7 +7862,9 @@ export class ChatController implements vscode.Disposable {
     sessionStats: (scope, value, present) => this.applySessionStatsProjection(scope, value, present),
     subagentCatalog: (scope, value, present) => this.applySubagentCatalogProjection(scope, value, present),
     goal: (scope, value, present) => this.applyGoalProjection(scope, value, present),
-    agentPreset: (scope, value) => this.applyAgentPresetProjection(scope, value),
+    agentPreset: (scope, value) => this.applyAgentPresetProjection(scope, { id: value }),
+    agentPresetSelectable: (scope) => this.applyAgentPresetProjection(scope),
+    sessionListMetadata: (scope) => this.applyAgentPresetProjection(scope),
     workingDirectory: (scope, value, present, source) =>
       this.applyWorkingDirectoryProjection(scope, value, present, source),
   };
@@ -8980,18 +9002,65 @@ export class ChatController implements vscode.Disposable {
     if (ref !== undefined) void this.refreshGoalActivation(scope, ref);
   }
 
-  /**
-   * 本会话运行的 agent 预设（`agentPreset` 投影）。
-   *
-   * 与 `permissions` 同口径：键不存在（插件没装 / 被 baseline 清掉）时**清空**——
-   * 界面据此不渲染那个下拉框，而不是继续显示上一次的预设名。
-   */
-  private applyAgentPresetProjection(scope: SessionScope, value: string | undefined): void {
-    if (scope.agentPreset === value) return;
-    scope.agentPreset = value;
+  /** 同批投影先全部入库。首条消息受理早于 turn/start，不能拿列表摘要提前开放历史入口。 */
+  private applyAgentPresetProjection(scope: SessionScope, record?: { id?: string }): void {
+    const store = scope.projections;
+    const previous = scope.agentPreset ?? scope.composedPreset?.id;
+    const before = scope.agentPresetChoice;
+    const blank = readProjection("sessionListMetadata", store.get("sessionListMetadata"));
+    scope.agentPresetChoice = !store.has("agentPresetSelectable") ? undefined
+      : !readProjection("agentPresetSelectable", store.get("agentPresetSelectable")) ? "locked"
+      : blank === false ? "history" : "blank";
+    if (record) {
+      scope.agentPreset = record.id;
+      scope.presetSelection = undefined;
+    }
+    if (scope.agentPresetChoice === "locked" || (before === "history" && scope.agentPresetChoice !== before)) {
+      scope.presetSelection = undefined;
+    }
+    if (scope.agentPreset || !scope.agentPresetChoice || scope.agentPresetChoice === "locked") {
+      scope.composedPreset = undefined;
+    } else {
+      void this.ensureComposedPreset(scope);
+    }
+    if (before !== scope.agentPresetChoice || previous !== (scope.agentPreset ?? scope.composedPreset?.id)) {
+      this.publishSessionPreset(scope);
+    }
+  }
+
+  /** 未记录预设的主会话只查实际组装，不调用 select，不影响下一条新会话。 */
+  private async ensureComposedPreset(scope: SessionScope): Promise<void> {
+    const client = this.client;
+    const generation = this.followGenerations.get(scope.sessionId);
+    if (!client || generation === undefined || scope.subagentAddress || scope.agentPreset || scope.composedPreset ||
+        !scope.agentPresetChoice || scope.agentPresetChoice === "locked" || scope.projections.get("agentPreset")) return;
+    const request: NonNullable<SessionScope["composedPreset"]> = { generation };
+    scope.composedPreset = request;
+    const current = () => scope.composedPreset === request && !scope.agentPreset && !scope.subagentAddress &&
+      this.followIsCurrent(scope, client, request.generation);
+    // follow 的开帧不等后台激活完成，只在明确查不到活 Agent 时短暂重试。
+    for (const wait of [0, 150, 600]) {
+      if (wait) await delay(wait);
+      if (!current()) return;
+      let id: string | undefined;
+      try {
+        id = await client.composedAgentPreset(scope.sessionId);
+      } catch (error) {
+        if (error instanceof DshApiError && error.code === "gateway/lookup-not-found") continue;
+        return;
+      }
+      if (current() && id) {
+        request.id = id;
+        this.publishSessionPreset(scope);
+      }
+      return;
+    }
+  }
+
+  private publishSessionPreset(scope: SessionScope): void {
     this.deliver(scope.sessionId, {
       type: "patch",
-      patch: sessionPatch(this.sessionSource(scope), ["agentPreset"]),
+      patch: sessionPatch(this.sessionSource(scope), ["agentPreset", "agentPresetChoice"]),
     });
   }
 
@@ -9997,7 +10066,7 @@ export class ChatController implements vscode.Disposable {
         break;
 
       case "setAgentPreset":
-        await this.selectAgentPreset(viewId, message.id);
+        await this.selectAgentPreset(viewId, message.id, message.sessionId);
         break;
 
       case "openSession":

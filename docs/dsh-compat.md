@@ -112,9 +112,9 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - 基准**单调向前**：它之前的官方版本不需要核对（从最早的 tag 补起会把二十多个历史版本变成待办）。
   要看两个历史版本之间的差异，用 `npm run dsh:diff -- <旧版本> <新版本>`。
 
-本扩展当前对齐：DSH `0.2.3-alpha.4`（alpha 渠道；2026-12-10 复核自 `0.2.2-rc.5` 起的四版差异。）<!-- dsh-compat:baseline -->
+本扩展当前对齐：DSH `0.3.0-rc.1`（next 渠道；2026-12-14 复核自 `0.2.3-alpha.4` 起的两版差异。）<!-- dsh-compat:baseline -->
 
-扩展已接收 alpha.1 的桌面端 401 响应，并区分当前工作区根与历史轮次根；按 alpha.3 的会话 `origin` 隐藏侧栏会话；在 alpha.4 优先使用 `models/catalog` 和 `desktopFiles/*`。`fileReferences/list` 的线名不变，仅变更所属包。`workspace-root/change` 和 `action-cards/decision` 登记为知情静默，执行目录由投影读取。
+登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装，见[投影设计](<design-projections.md>)。子代理结束时间、Host 投影诊断元数据、专用权限问卷、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
 
 `0.2.2-rc.2` 新增的失败续跑入口、工作区搜索接口及子代理名称显示仍暂缓（P1）；现有非空发送、文件访问和按会话 id 管理子代理的链路不依赖这些能力。`conversationContinuation` 与 `kind:'retry'` 的含义见[服务端契约](<dsh-server-api.md>)「后续版本的契约变更」。
 
@@ -128,11 +128,9 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - **侧栏会话**（alpha.3）：`session/fork` 的 `origin: 'side'` 允许创建侧栏对话；本扩展只隐藏这种会话，不提供创建入口。
 - **`session/initializeDefaultModel` → `models/initializeDefaultModel`** 与 **`desktopFiles/applications`**（alpha.4）：本扩展从未调用，前者只影响官方登录后的默认模型初始化。
 
-### 暂缓待办：DeepSeek 官网会话导入入口（P1）
+### DeepSeek 官网会话导入：使用官方 Web 端
 
-`0.2.2-rc.3` 新增实验性会话导入插件，默认关闭，仅 owner 可调用 `deepseekChatImport/limits` 和上传端点 `/api/deepseek-chat-import/archive`。这是自动契约报告未覆盖的新增能力，由人工复核列为 P1。
-
-**暂不在扩展添加导入入口，也不调用这两个端点。** 服务端导入后写入标准 DSH 会话及持久化事件，扩展沿用现有会话读取路径。若以后明确需要从扩展发起导入，再评估插件可用性与 owner 权限；本项不阻碍推进基准。
+官方 Web 和桌面端已默认提供导入功能。扩展不添加导入入口，也不调用导入端点；如需导入，在同一 DSH 实例的 Web 端完成后，按普通历史会话打开。
 
 ### 暂缓待办：连接层 WebSocket 载体适配（P1）
 
@@ -159,11 +157,12 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 模型目录端点名（`session/modelCatalog` → `models/catalog`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `modelCatalog` | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起目录与部署默认模型由设置控制器的 `models` Remote 提供（部署级、不依赖会话）；参数为空对象、回包同形，只换端点名。首次优先新名，仅 `endpointRemoved` 的肯定证据才回退，成功后记住可用侧 |
 | 原生桌面打开端点名（`session/canOpenWorkspacePath` / `session/openWorkspacePath` → `desktopFiles/canOpen` / `desktopFiles/open`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `canOpenHostPath` / `openHostPath`（共用 `hostDesktop`） | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起原生文件操作归 `@deepseek-ai/dsh-api-workspace-files`，参数与结果不变。两个端点一起换代，共用一个代际记忆；回退判据同上（`endpointRemoved`） |
 | 改动摘要缺少轮次 `cwd` | ≤ 0.2.2-rc.5 | `src/dsh/changes.ts`、`src/shared/changesSummary.ts` | 2026-12-10 | 2027-02-10 | 0.2.3-alpha.1 开始提供轮次根；只有缺字段的旧摘要才回退到创建目录，不用当前执行目录。 |
+| 旧版缺少会话预设可选投影 | ≤ 0.2.3-alpha.4 | `src/dsh/controller.ts` 的 `applyAgentPresetProjection` / `selectAgentPreset` | 2026-12-14 | 2027-02-14 | 缺少 `agentPresetSelectable` 时仅空白会话可切换，不查 `agentPresets/composed`；显式 false 或异常值不允许切换 |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
 
-- **预设选择的可见性刻意 fail-open**：选择入口是否出现只由 `agentPresetsFromList` 的第二个
+- **预设目录的客户端偏好刻意 fail-open**：目录可见性由 `agentPresetsFromList` 的第二个
   参数（客户端偏好）决定，但**开关值到达之前本扩展按 `true`、官方按 `false`**——否则连接初期
   那枚预设胶囊会闪一下。
 - **审批原因 `displayReason` 缺席时退回 `reason`**：这不是版本兼容——`displayReason` 在当前

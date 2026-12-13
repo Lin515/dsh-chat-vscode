@@ -97,6 +97,7 @@ export interface SessionView {
    * 必须跟着换——外观态那一半在切会话时是不动的。
    */
   agentPreset?: ChatState["agentPreset"];
+  agentPresetChoice?: ChatState["agentPresetChoice"];
   /** 执行目录是会话态，随切换整份替换；缺失在线上折成 null。 */
   workingDirectory?: ChatState["workingDirectory"];
 }
@@ -151,6 +152,7 @@ export const SESSION_VIEW_KEYS = [
   "turnOutline",
   "imageLimits",
   "agentPreset",
+  "agentPresetChoice",
   "workingDirectory",
 ] as const satisfies readonly (keyof SessionView)[];
 
@@ -289,6 +291,9 @@ export const SESSION_FIELDS = {
   },
   agentPreset: {
     read: (source) => source.agentPreset?.() as SessionView["agentPreset"],
+  },
+  agentPresetChoice: {
+    read: (source) => source.agentPresetChoice?.() as SessionView["agentPresetChoice"],
   },
   workingDirectory: {
     read: (source) => source.workingDirectory?.() as SessionView["workingDirectory"],
@@ -479,7 +484,8 @@ export function sessionSourceOf(
     tokenUsage: () => scope?.tokenUsage,
     turnOutline: () => scope?.turnOutline,
     imageLimits: () => scope?.imageLimits,
-    agentPreset: () => (scope ? scope.agentPreset : pending?.agentPreset?.()),
+    agentPreset: () => (scope ? scope.agentPreset ?? scope.composedPreset?.id : pending?.agentPreset?.()),
+    agentPresetChoice: () => scope?.agentPresetChoice,
     workingDirectory: () => scope?.workingDirectory,
   };
 }

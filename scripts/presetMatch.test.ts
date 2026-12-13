@@ -6,7 +6,7 @@
  * 报任何东西——会话建出来是 `agent-preset/not-found`，用户看到的是「填了没反应」。
  * 这条路径的两个易错处都只能靠断言钉住：
  *
- * 1. 内置四个的名字**不在协议里**（服务端不发 `name`），只能由客户端词典补中英两名；
+ * 1. 内置预设的名字**不在协议里**（服务端不发 `name`），只能由客户端词典补中英两名；
  *    少给一种语言，就等于「中文界面填中文名不生效」照旧；
  * 2. id 必须**优先于**名字：用户自写一个名字叫 `standard` 的预设时，配置项里写
  *    `standard` 仍然只能落到那个内置 id 上（作者写下的字不翻译，但也不该抢身份）。
@@ -41,7 +41,7 @@ import type { AgentPresetOptionView } from "../src/shared/chat";
 }
 console.log("presetMatch: id 精确命中优先，空白与空值不指定 ✓");
 
-// ---------- 2. 名字命中：中英两名都认（内置四个的名字来自词典） ----------
+// ---------- 2. 名字命中：中英两名都认（内置预设的名字来自词典） ----------
 {
   const standard: AgentPresetOptionView = { id: "standard", isDefault: true };
   const names = presetMatchNames(standard);
@@ -50,13 +50,16 @@ console.log("presetMatch: id 精确命中优先，空白与空值不指定 ✓")
 
   const candidates = [
     { id: "standard", names: presetMatchNames(standard) },
+    { id: "chat", names: presetMatchNames({ id: "chat" }) },
     { id: "ptc", names: presetMatchNames({ id: "ptc" } as AgentPresetOptionView) },
   ];
   assert.strictEqual(matchPresetInput("标准模式", candidates), "standard", "中文名 → id");
+  assert.strictEqual(matchPresetInput("聊天模式", candidates), "chat");
+  assert.strictEqual(matchPresetInput("Chat mode", candidates), "chat");
   assert.strictEqual(matchPresetInput("Minimal mode", candidates), "Minimal mode", "目录里没有的内置名照样认不出，原样传");
   assert.strictEqual(matchPresetInput("PTC 模式", candidates), "ptc", "另一个内置的中文名");
 }
-console.log("presetMatch: 内置四个的中英名都能折成 id ✓");
+console.log("presetMatch: 内置预设的中英名都能折成 id ✓");
 
 // ---------- 3. 自写预设：用作者发布的原文，中英两侧同值 ----------
 {

@@ -8,7 +8,7 @@
  * 裸 key）与 `serverExited` / `switchingServer` 那两条死文案。投影键若也拆成「读取表一处、
  * 效果 switch 一处」，就是第三次——而加一个键本来只需要**一条**。
  *
- * 于是：`ProjectionHandlers` 用映射类型把 16 个键写成必填，控制器实现它（少一个键
+ * 于是：`ProjectionHandlers` 用映射类型把所有消费键写成必填，控制器实现它（少一个键
  * **编译不过**），`READERS` 同表提供解析。两条信息在同一个文件里对齐，加键时改一处。
  *
  * ## 分工
@@ -90,8 +90,10 @@ export interface ProjectionViewMap {
   subagentCatalog: SubagentCatalogEntryView[];
   /** `goal`：目标条数据（嵌套形状，轮次计数在外层）。 */
   goal: GoalView | undefined;
-  /** `agentPreset`：本会话运行的预设 id（空会话可以换，换过之后 header 不再代表它）。 */
+  /** 日志记录的预设、能否再选、是否仍为空白（只取列表元数据里的 blank）。 */
   agentPreset: string | undefined;
+  agentPresetSelectable: boolean;
+  sessionListMetadata: boolean | undefined;
   /** 当前执行目录；缺失 / null 清空，绝不写回 header.cwd。 */
   workingDirectory: string | undefined;
 }
@@ -153,6 +155,11 @@ const READERS: { [K in ProjectionKey]: (value: unknown) => ProjectionViewMap[K] 
   subagentCatalog: subagentCatalogFromProjection,
   goal: goalFromProjection,
   agentPreset: agentPresetFromProjection,
+  agentPresetSelectable: (value) => value === true,
+  sessionListMetadata: (value) => {
+    const blank = (value as { blank?: unknown } | null)?.blank;
+    return typeof blank === "boolean" ? blank : undefined;
+  },
   workingDirectory: workingDirectoryFromProjection,
 };
 

@@ -18,6 +18,12 @@
 - 适配器不直接读取 `projections.values.title`；投影标题走 controller 效果，`session/title` 事件仍有独立入口。
 - `session/list` 携带的投影提示有意不走 store，采用最后到达值。列表契约允许缓存陈旧提示，扩展不为未打开会话建域；为防抽屉标题回退而维护全部会话投影不值得。不能将这条例外当遗漏补齐。
 
+## Agent 预设
+
+目录 `agentPresets.selectable` 决定是否提供选择功能，会话投影 `agentPresetSelectable` 决定该会话是否锁定。历史主会话还须有 `sessionListMetadata.blank === false` 和明确的可选值 `true`，生成中不允许切换。不能换用摘要的 `blank`：首条消息受理时摘要先变，直到 `turn/start` 两个投影才一起改变。旧版缺可选位时只允许空白会话选择。
+
+`agentPreset` 表示日志记录。未记录时，按会话和跟随流查询 `agentPresets/composed`，只作显示，不猜默认值、不写回；重连重新查询，已记录值优先。选择带上菜单所属的会话 id，直接调用 `agentPresets/select`；仅未绑定窗口暂存新会话选择。已选定不等于锁定，是否仍能切换以服务端投影为准。
+
 ## 执行目录
 
 `workingDirectory` 是 `string | null`，从 `header.cwd ?? null` 初始化。0.2.3-alpha.1 起 Host 折叠 `workspace-root/change`，不再由旧 `working-directory/change` 更新；本扩展不自行折叠这两种事件。通过同一投影登记表消费 follow 开帧、控制流 baseline 与增量；按水位拒绝旧值，baseline 缺键与 null 清空后退回创建目录，不自行从工具参数推断。

@@ -4383,6 +4383,17 @@ button.meta-chip:hover {
   color: var(--error);
 }
 
+/* 可切换的历史会话预设：独立于工具栏的折叠规则。 */
+.composer-preset {
+  position: relative;
+  width: min(100%, calc(340 * var(--dp)));
+  margin-bottom: calc(4 * var(--dp));
+}
+
+.composer-preset .popover.center {
+  max-height: min(50vh, calc(420 * var(--dp)));
+}
+
 /* 1px shell */
 .composer-shell {
   padding: calc(1 * var(--dp));

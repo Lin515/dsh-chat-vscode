@@ -558,7 +558,8 @@ function EmptyState({ state }: { state: AppState }) {
       <div className="empty-hint">{texts.emptyHint}</div>
       <EmptyMeta
         workspace={state.workspace}
-        agentPresets={state.agentPresets}
+        sessionId={state.session?.id}
+        agentPresets={state.running || state.subagent || state.agentPresetChoice === "locked" ? undefined : state.agentPresets}
         agentPreset={state.agentPreset}
       />
     </div>
