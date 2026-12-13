@@ -87,7 +87,7 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 计时随目录行下发（`SubagentView.timing`）。菜单展开且存在带 `active` 的运行行时，界面每秒按当前时刻刷新一次；已停止的行若仍有 `active`，只计到 `through`，不推断停止原因。`lastTurnEndedAt` 是可选字段，旧检查点缺失时只显示累计，不用 `updatedAt` 代替。没有计时投影时行尾不占位。
 
-**悬停提示冻结详情时钟**：原生 `title` 没有原地更新通道，运行中的行每秒改写它会让提示反复弹出。指针进入时详情停在行尾当时显示的那一刻，行尾紧凑时长照旧每秒前进；移出即恢复，再次移入取最新值。运行中 → 停止那一刻提示更新一次（换成 `through` 口径），此后不再随时钟变化；键盘聚焦不冻结（原生提示不在聚焦时出现）。冻结只在读数层，不改宿主投影、排序与状态。见 `webview/subagentTiming.ts` 的 `subagentTimingFace`（`detailNow`）与 `App.tsx` 的 `SubagentCatalogRow`。
+**悬停提示冻结详情时钟**：原生 `title` 没有原地更新通道，运行中的行每秒改写它会让提示反复弹出。指针进入时详情停在行尾当时显示的那一刻，行尾紧凑时长照旧每秒前进；移出即恢复，再次移入取最新值。运行中 → 停止那一刻提示更新一次（换成 `through` 口径），此后不再随时钟变化；悬停期间这一行若又开始新一轮，冻结推进到那一刻一次，之后在新一轮里继续冻结（不退回每秒实时读数，否则提示重新每秒重弹）。键盘聚焦不冻结（原生提示不在聚焦时出现）。冻结只在读数层，不改宿主投影、排序与状态。见 `webview/subagentTiming.ts` 的 `subagentDetailNow` / `subagentTimingFace`（`detailNow`）与 `App.tsx` 的 `SubagentCatalogRow`。
 
 ### 子代理切换与排序
 
