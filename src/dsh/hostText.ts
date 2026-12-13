@@ -59,6 +59,7 @@ interface Handler {
  */
 const LOCALIZED: Record<string, Handler> = {
   authNeedsToken: { key: englishSource("authNeedsToken") },
+  authUnavailable: { key: englishSource("authUnavailable") },
   authTokenRejected: { key: englishSource("authTokenRejected") },
   sendNotPersisted: { key: englishSource("sendNotPersisted") },
   serverSpawnFailed: { key: englishSource("serverSpawnFailed"), arg: true },

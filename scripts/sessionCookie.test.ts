@@ -14,7 +14,7 @@
  */
 import assert from "node:assert";
 import { createServer } from "node:http";
-import { DshAuthError, DshClient } from "../src/dsh/client";
+import { DshAuthError, DshClient, DshLoginUnavailableError } from "../src/dsh/client";
 
 /** 记录服务器收到的请求，便于断言「有没有走令牌交换」。 */
 interface Hit {
@@ -24,6 +24,7 @@ interface Hit {
 }
 
 interface StubOptions {
+  unavailableOnce?: boolean;
   /** 根路径的令牌是否有效（决定换 cookie 是否成功）。 */
   acceptToken?: (token: string | undefined) => boolean;
   /** /api 请求是否接受（真实服务端只看 cookie）。 */
@@ -46,6 +47,10 @@ async function stub(options: StubOptions = {}) {
 
     // 令牌交换：GET /?token=... → 303 + Set-Cookie
     if (url.pathname === "/") {
+      if (options.unavailableOnce && hits.length === 1) {
+        res.writeHead(503, { "set-cookie": "dsh-auth-invalid=ignored" }).end();
+        return;
+      }
       if (!acceptToken(token)) {
         res.writeHead(401, { "content-type": "text/plain" });
         res.end("auth required");
@@ -165,6 +170,24 @@ async function stub(options: StubOptions = {}) {
   client.dispose();
   await s.close();
   console.log("sessionCookie: 无认证服务器不产生 cookie ✓");
+}
+
+// 登录账本暂不可用：不接受错误页 cookie，也不把令牌当作无效。
+{
+  const s = await stub({ unavailableOnce: true });
+  const logs: string[] = [];
+  const client = new DshClient(s.baseUrl, "good", (line) => logs.push(line));
+  try {
+    await assert.rejects(client.authenticate(), DshLoginUnavailableError);
+    assert.strictEqual(client.sessionCookie, "");
+    assert.ok(!logs.some((line) => line.includes("已取得")));
+    await client.authenticate();
+    await client.listSessions();
+    assert.deepStrictEqual(s.hits.slice(0, 2).map((hit) => hit.token), ["good", "good"]);
+  } finally {
+    client.dispose();
+    await s.close();
+  }
 }
 
 console.log("\nsessionCookie: all assertions passed");

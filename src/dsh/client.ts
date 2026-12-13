@@ -32,6 +32,13 @@ export class DshAuthError extends Error {
   }
 }
 
+/** 登录账本暂不可用，不是凭据被拒。 */
+export class DshLoginUnavailableError extends Error {
+  constructor() {
+    super("@authUnavailable");
+  }
+}
+
 /**
  * 「这个服务端没有这个端点」的判据（**肯定证据**，不是「请求失败」）。
  *
@@ -180,6 +187,7 @@ export class DshClient {
         "服务器拒绝了启动令牌（令牌每次启动都会刷新，请用 dsh web 最新打印的 URL）。",
       );
     }
+    if (res.status === 503) throw new DshLoginUnavailableError();
     const setCookie = res.headers.get("set-cookie");
     this.cookie = setCookie ? setCookie.split(";")[0].trim() : "";
     this.log("[auth] 已取得会话 cookie");

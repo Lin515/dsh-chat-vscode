@@ -1,4 +1,5 @@
 {
+  "DSH sign-in is temporarily unavailable (HTTP 503).": "DSH 登录服务暂时不可用（HTTP 503）。",
   "The external DSH server requires an access token: click “Enter token” and paste the token printed by dsh web (or run “DSH: Enter Access Token” from the Command Palette).": "外部 DSH 服务器需要访问令牌：请点「输入令牌」填入 dsh web 启动时打印的 token（或命令面板「DSH: 输入访问令牌」）。",
   "The server requires authentication and the token obtained automatically was rejected. Restart it with “DSH: Restart Internal DSH” from the Command Palette.": "服务器要求授权，且自动获取的令牌未被接受。请用命令面板「DSH: 重启内部 DSH」重启它。",
   "Could not start the dsh process: {0}": "启动 dsh 进程失败：{0}",

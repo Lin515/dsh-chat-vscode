@@ -140,6 +140,7 @@ const HOST_MARKERS: string[] = [
   "connectionLost",
   "restartingInternal",
   "authNeedsToken",
+  "authUnavailable",
   "authTokenRejected",
   "serverSpawnFailed",
   "serverNotReady",

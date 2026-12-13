@@ -1174,6 +1174,11 @@ export const MESSAGES = {
     zh: "外部 DSH 服务器需要访问令牌：请点「输入令牌」填入 dsh web 启动时打印的 token（或命令面板「DSH: 输入访问令牌」）。",
     en: "The external DSH server requires an access token: click “Enter token” and paste the token printed by dsh web (or run “DSH: Enter Access Token” from the Command Palette).",
   },
+  authUnavailable: {
+    vscode: true,
+    zh: "DSH 登录服务暂时不可用（HTTP 503）。",
+    en: "DSH sign-in is temporarily unavailable (HTTP 503).",
+  },
   authTokenRejected: {
     vscode: true,
     zh: "服务器要求授权，且自动获取的令牌未被接受。请用命令面板「DSH: 重启内部 DSH」重启它。",
@@ -1591,6 +1596,7 @@ export type Marker = keyof typeof MESSAGES;
  */
 export const VSCODE_FACING_MARKERS = [
   "authNeedsToken",
+  "authUnavailable",
   "authTokenRejected",
   // 没有回显的那条提交被判「受理了却没落盘」：原生提示里的失败细节（见 controller 的
   // `reportLostSubmission`；有回显时这条原因只进失败行，两种收场共用同一句话）

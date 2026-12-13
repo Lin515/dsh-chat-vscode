@@ -25,7 +25,7 @@ import type { ConnectionRound } from "../src/dsh/connectionAttempts";
 
 const { ChatController } = await import("../src/dsh/controller");
 const { createConnectionAttempts } = await import("../src/dsh/connectionAttempts");
-const { DshAuthError } = await import("../src/dsh/client");
+const { DshAuthError, DshLoginUnavailableError } = await import("../src/dsh/client");
 
 type StopCall = { release?: boolean; cancelWait?: boolean; askSupervisor?: boolean };
 
@@ -118,6 +118,8 @@ class FakeClient {
 }
 
 interface Internals {
+  promptForToken: () => Promise<string>;
+  needsToken: boolean;
   connection: string;
   connectionDetail: string | undefined;
   client: unknown;
@@ -128,7 +130,7 @@ interface Internals {
 const INTERNAL_INFO = { baseUrl: "http://127.0.0.1:41001/", token: "start-token", ownership: "self" };
 const EXTERNAL_INFO = { baseUrl: "https://external.example/", token: undefined, ownership: "external" };
 
-function makeHarness() {
+function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   const clients: FakeClient[] = [];
   const stopCalls: StopCall[] = [];
   const ensureCalls: { start?: boolean; target?: string }[] = [];
@@ -192,8 +194,9 @@ function makeHarness() {
     memento() as never,
     memento() as never,
     { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
-    (baseUrl: string) => {
+    (baseUrl: string, token?: string) => {
       const client = new FakeClient(baseUrl);
+      configure?.(client, token);
       client.holdAuth = nextHold;
       clients.push(client);
       return client as unknown as DshClient;
@@ -224,6 +227,34 @@ function makeHarness() {
     },
     teardowns: () => teardowns,
   };
+}
+
+// 外部登录 503：原地址心跳重试不再弹框；停止或地址变更后不转交输入过的令牌。
+for (const mode of ["retry", "stop", "change"]) {
+  const tokens: (string | undefined)[] = [];
+  const h = makeHarness((client, token) => {
+    tokens.push(token);
+    if (tokens.length === 1) client.listSessions = async () => { throw new DshAuthError("需要登录"); };
+    if (tokens.length === 2) client.authFailure = new DshLoginUnavailableError();
+  });
+  let prompts = 0;
+  h.internals.promptForToken = async () => { prompts++; return "entered"; };
+  const first = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_INFO);
+  await first;
+  assert.strictEqual(h.internals.connection, "connecting");
+  assert.strictEqual(h.internals.attempts.retryable, true);
+  assert.strictEqual(h.internals.needsToken, false);
+  assert.strictEqual(h.clients[1].disposed, 1);
+  if (mode === "stop") h.controller.stopReconnect();
+  const next = mode === "stop" ? h.controller.connectExternal() : h.controller.ensureConnected({ start: false });
+  await flush();
+  h.resolveEnsure(1, mode === "change" ? { ...EXTERNAL_INFO, baseUrl: "https://another.example/" } : EXTERNAL_INFO);
+  await next;
+  assert.deepStrictEqual(tokens, [undefined, "entered", mode === "retry" ? "entered" : undefined]);
+  assert.strictEqual(prompts, 1);
+  assert.strictEqual(h.internals.connection, "connected");
 }
 
 // ---------- 1. 等待中的停止：这一轮不再建连接，界面回按钮态 ----------

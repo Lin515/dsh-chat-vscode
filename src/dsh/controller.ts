@@ -110,7 +110,7 @@ import { normalizeTurnProcessThreshold } from "../shared/turnProcessThreshold";
 import { isBrowserOpenableFile } from "../shared/webFile";
 import { chooseTarget, describeFacts, externalStateOf, type TargetFacts } from "./connectTarget";
 import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
-import { DshApiError, DshAuthError, DshClient, endpointAbsent, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
+import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
 import type { ProjectionBlockWire } from "./projectionStore";
 import { PendingInteractions, type HeldInteraction } from "./pendingInteractions";
@@ -1647,6 +1647,8 @@ export class ChatController implements vscode.Disposable {
   private connectionDetail: string | undefined;
   /** 上次连接因缺少/拒绝令牌失败：界面据此给出「输入令牌」入口（本窗口的鉴权状态）。 */
   private needsToken = false;
+  /** 仅供外部登录 503 后向原地址重试一次；不落盘，不跨停止或显式换目标。 */
+  private loginRetry?: { baseUrl: string; token: string };
   /** 心跳触发的共享后台切换正在跑（去重，见 `reconnectPeer`）。 */
   private peerReconnect = false;
   /**
@@ -1751,7 +1753,10 @@ export class ChatController implements vscode.Disposable {
     this.attempts = createConnectionAttempts({
       stop: (options) => this.server.stop(options),
       teardownFollows: () => this.teardownStreams(),
-      markStopped: () => this.setConnection("stopped"),
+      markStopped: () => {
+        this.loginRetry = undefined;
+        this.setConnection("stopped");
+      },
       clientSlot: {
         get: () => this.client,
         set: (client) => {
@@ -3489,6 +3494,8 @@ export class ChatController implements vscode.Disposable {
     // 目标取**这一轮自己记下的那个**（`ensureConnected` 选好后交给账本），不再读可能被
     // 后续用户动作改写的粘性目标：旧轮次只能处理自己的目标。
     const roundTarget = round.target;
+    const retry = this.loginRetry;
+    this.loginRetry = undefined;
     // 阶段：这一轮允许"内部不存在就拉起一套"、而内部此刻确实不在 → 在**启动**它
     // （发消息这类显式动作也会走到这里，文案得说实话，而不是笼统地"正在连接"）
     this.connectPhase =
@@ -3513,7 +3520,7 @@ export class ChatController implements vscode.Disposable {
       // 弹「输入令牌」框——用户报的"内部启动后拿不到 token、连不上"就是这里。
       const client =
         info.ownership === "external"
-          ? await this.openExternalClient(info)
+          ? await this.openExternalClient(info, round, retry?.baseUrl === info.baseUrl ? retry.token : undefined)
           : info.ownership === "desktop"
             ? await this.openDesktopClient(info)
             : await this.openOwnedClient(info);
@@ -3701,7 +3708,7 @@ export class ChatController implements vscode.Disposable {
    * 2. **启动令牌**——用一次换 cookie 并落盘。没带令牌先按「无认证服务器」试，
    *    401 时再弹输入框；用户取消就记下 needsToken，交给界面给入口。
    */
-  private async openExternalClient(info: ServerInfo): Promise<DshClient> {
+  private async openExternalClient(info: ServerInfo, round: ConnectionRound, retryToken?: string): Promise<DshClient> {
     const key = sessionSecretKey(info.baseUrl);
 
     // 1) 复用已保存的会话
@@ -3724,8 +3731,8 @@ export class ChatController implements vscode.Disposable {
     }
 
     // 2) 用启动令牌换 cookie；被拒就弹输入框
-    let token: string | undefined;
-    let retry = false;
+    let token = retryToken;
+    let retry = token !== undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       const client = this.attempts.newClient(info.baseUrl, token);
       try {
@@ -3738,6 +3745,9 @@ export class ChatController implements vscode.Disposable {
         return client;
       } catch (error) {
         client.dispose();
+        if (error instanceof DshLoginUnavailableError && token && !round.stale()) {
+          this.loginRetry = { baseUrl: info.baseUrl, token };
+        }
         if (!(error instanceof DshAuthError)) throw error;
         const entered = await this.promptForToken(info.baseUrl, retry);
         if (!entered) {
@@ -3838,9 +3848,9 @@ export class ChatController implements vscode.Disposable {
       const cookie = probe.sessionCookie;
       if (cookie) await this.secrets.store(sessionSecretKey(baseUrl), cookie);
     } catch (error) {
-      this.setNeedsToken(true);
+      if (error instanceof DshAuthError) this.setNeedsToken(true);
       void vscode.window.showWarningMessage(
-        vscode.l10n.t("Token check failed: {0}", this.describeError(error)),
+        vscode.l10n.t("Token check failed: {0}", resolveForVsCode(this.describeError(error))),
       );
       return;
     } finally {
@@ -4663,6 +4673,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 所有连接入口共用的开场：换粘性目标、重新打开自动重连、进入"连接中"。 */
   private beginConnect(kind: DshTarget, mayStart: boolean, phase: ConnectPhase): void {
+    this.loginRetry = undefined;
     this.attempts.reopen();
     this.target = { kind, mayStart };
     this.connectPhase = phase;
@@ -14655,6 +14666,7 @@ export class ChatController implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    this.loginRetry = undefined;
     this.selection.dispose();
     this.trajectoryResults.closeAll();
     // 已打开的执行世界资源随连接一起失效：关闭后 provider 明确报不可用。

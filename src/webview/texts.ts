@@ -797,6 +797,7 @@ export interface Texts {
   enterToken: string;
   /** 连接失败条：外部服务器要令牌，而自动获取的那个没被接受。 */
   authNeedsToken: string;
+  authUnavailable: string;
   /** 连接失败条：令牌连续被拒。 */
   authTokenRejected: string;
   /** 连接失败条：连接断开，正在重连。 */
