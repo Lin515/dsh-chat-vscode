@@ -267,6 +267,10 @@ console.log("approvalQuestion: 线格式逐字段验形、图标不过线 ✓");
   const blocking = questionItemsFromWire(request.questions, false);
   assert.strictEqual(blocking[0]?.intent?.kind, "approval", "阻塞请求保留授权意图");
   assert.strictEqual(questionItemsFromWire([appItem], false)[0]?.id, "cua-app-access");
+  for (const malformed of [[appItem, null], [{ ...appItem, multiSelect: "true" }],
+    [{ ...appItem, options: [...appItem.options, null] }]]) {
+    assert.equal(approvalQuestionOf(questionItemsFromWire(malformed)), undefined, "不能把坏请求清洗成授权卡");
+  }
 
   // 未声明 multiSelect 的题不会凭空变成多选；坏选项 / 坏标题被丢掉而不是过线。
   const dirty = questionItemsFromWire([

@@ -378,7 +378,7 @@ export interface QuestionOption {
  * 线格式里 `intent` 是「这道题该用哪种界面画」的声明，只换布局、不改可达的答案：
  * - `plan-review`：`exit_plan_mode` 拿计划正文当 `detail` 来征求确认；
  * - `approval`：调用方要求一次**有明确动作**的授权（Computer Use 的应用 / 系统输入），
- *   卡片用服务端点名的两个 label 作答，可没有自由文本（见 `webview/approvalQuestion.ts`）。
+ *   卡片用服务端点名的动作标签作答，不接受自由文本（见 `webview/approvalQuestion.ts`）。
  */
 export interface QuestionIntentView {
   kind: string;
@@ -387,8 +387,8 @@ export interface QuestionIntentView {
   /** `approval` 意图点名的拒绝 label。 */
   reject?: string;
   /**
-   * `approval` 意图的可选**记忆**选项（0.3.0-rc.1 起的 `remember` 形状）：
-   * 勾选后按按钮方向分别回 `approve` / `reject`。缺席时卡片只给一次性决定。
+   * `approval` 意图的可选记忆选项（0.3.0-alpha.1 起）：
+   * 勾选后按按钮方向分别回 `approve` / `reject`。缺席时不推断有效期。
    */
   remember?: { approve: string; reject: string };
   /**

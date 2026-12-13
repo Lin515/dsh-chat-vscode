@@ -31,15 +31,19 @@ import { pendingQuestionCopyText } from "./Rows";
  *
  * 图标**不渲染**：`subject.icon` 可能是远端 URL，本卡不引入界面无法控制的图标请求。
  */
-export function ApprovalQuestionCard({
-  question,
-  approval,
-  sessionId,
-}: {
+interface ApprovalQuestionProps {
   question: QuestionView;
   approval: ApprovalQuestionView;
   sessionId?: string;
-}) {
+}
+
+export function ApprovalQuestionCard(props: ApprovalQuestionProps) {
+  // 连续到达的请求可能复用同一输入槽。勾选和提交锁都必须随请求同步重置。
+  const key = JSON.stringify([props.sessionId, props.question.requestId]);
+  return <ApprovalDecision key={key} {...props} />;
+}
+
+function ApprovalDecision({ question, approval, sessionId }: ApprovalQuestionProps) {
   const texts = useTexts();
   const locale = useLocale();
   const [remembered, setRemembered] = useState(false);
@@ -50,9 +54,10 @@ export function ApprovalQuestionCard({
   const subject = approval.subject?.name;
   const title = pickLocalizedText(approval.display?.question, locale) ?? approval.question;
   const scope = pickLocalizedText(approval.display?.detail, locale) ?? approval.detail;
-  const allowLabel =
-    pickLocalizedText(approval.display?.approve, locale) ??
-    (approval.remember === undefined ? texts.approvalAllowOnce : texts.approvalEnable);
+  const allowLabel = remembered && approval.remember
+    ? texts.allowAlways
+    : pickLocalizedText(approval.display?.approve, locale) ?? texts.allow;
+  const rejectLabel = remembered && approval.remember?.reject ? texts.approvalRejectAlways : texts.reject;
   const risky = RISKY_APPROVAL_QUESTION_IDS.has(question.items[0]?.id ?? "");
   const copyText = pendingQuestionCopyText(question.items, {}, {}, {
     custom: texts.questionCustomTitle,
@@ -115,12 +120,13 @@ export function ApprovalQuestionCard({
               disabled={answered}
               onChange={(event) => setRemembered(event.target.checked)}
             />
-            <span>{subject === undefined ? texts.approvalRemember : texts.approvalRememberForApp}</span>
+            <span>{!approval.remember.reject ? texts.approvalRememberAllowOnly
+              : subject === undefined ? texts.approvalRemember : texts.approvalRememberForApp}</span>
           </label>
         )}
         <div className="approval-question-buttons">
           <button type="button" className="btn" disabled={answered} onClick={() => choose("reject")}>
-            {texts.reject}
+            {rejectLabel}
           </button>
           <button
             type="button"

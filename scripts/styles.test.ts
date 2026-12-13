@@ -3148,6 +3148,9 @@ console.log("styles: 贴底（规则在 autoScroll.ts；App 只剩接线；回�
     /pending\.kind === "approval-question"\s*\?\s*" is-approval-question"/.test(composer),
     "授权意图卡也要让外层让位（`.is-approval-question`），否则允许 / 拒绝会被滚走",
   );
+  assert.match(rule(".composer-interaction .approval-question"), /max-height:\s*min\(/);
+  assert.match(rule(".approval-question-body"), /overflow-y:\s*auto/, "长授权说明只在正文内滚动");
+  assert.match(rule(".approval-question-buttons"), /flex-wrap:\s*wrap/);
   assert.ok(
     /pending\.kind === "plan-review" \? \(\s*<PlanReviewCard/.test(composer),
     "计划审阅卡在输入区渲染（与审批 / 问卷同一个接管位）",

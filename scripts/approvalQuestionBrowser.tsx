@@ -51,7 +51,7 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
     flushSync(() => root.render(
       <LocaleContext.Provider value="zh-cn">
         <TextsContext.Provider value={texts}>
-          <ApprovalQuestionCard key={epoch} question={question} approval={approval} sessionId="s1" />
+          <ApprovalQuestionCard question={{ ...question, requestId: epoch === 1 ? "ev-cua" : `ev-${epoch}` }} approval={approval} sessionId="s1" />
         </TextsContext.Provider>
       </LocaleContext.Provider>,
     ));
@@ -87,7 +87,8 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
   const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   flushSync(() => checkbox.click());
   check(checkbox.checked === true, "可以勾选记忆");
-  click(byText("拒绝"));
+  check(byText("始终允许") !== undefined, "选择记忆后明确告知允许的范围");
+  click(byText("始终拒绝"));
   const remembered = frames.at(-1);
   check(
     remembered?.type === "answerQuestion"
@@ -97,6 +98,7 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
 
   // 3) 重复点击只发一笔：第二下已经落在 disabled 上，不发帧。
   render();
+  check(!host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked, "新请求不继承上一张卡的记忆选择");
   const count = frames.length;
   const allow = byText("本会话允许")!;
   flushSync(() => {
@@ -105,7 +107,7 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
   });
   check(frames.length === count + 1, "同一张卡重复点击只发一笔授权帧");
 
-  // 4) 系统输入（无 remember）：没有勾选框，按钮仍是「允许一次」。
+  // 4) 系统输入（无 remember）：没有勾选框，不能推断权限只生效一次。
   const systemItem: QuestionItemView = {
     ...item,
     id: "cua-system-input",
@@ -127,7 +129,7 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
     </LocaleContext.Provider>,
   ));
   check(host.querySelector('input[type="checkbox"]') === null, "系统输入没有记忆方向");
-  check(byText("允许一次") !== undefined, "没有 remember 时按钮是「允许一次」");
+  check(byText("允许") !== undefined, "没有展示文案时不猜测有效期");
 
   root.unmount();
   host.remove();

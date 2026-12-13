@@ -2307,8 +2307,7 @@
         //   `select()`（question / detail / 四个 label / remember / subject / display）；
         // - 系统输入：`packages/experimental/cua/src/system-input.ts` 的 `approve()` 与
         //   `system-input-locales.ts` 的 `systemInputControlPrompt`（**没有 remember**）。
-        // 目标图标故意留在夹具里（`subject.icon`）：卡片不应为它发出任何网络请求，
-        // 预览页就能肉眼确认只显示应用名。
+        // 只保留宿主验形后能到达界面的字段；应用有记忆选项时不带 display.approve。
         if (query.get("approval") === "1" || query.get("approval") === "system") {
           const app = query.get("approval") === "1";
           const name = "Notepad";
@@ -2327,8 +2326,7 @@
                 detail: {
                   en: detail,
                   zh: "允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。"
-                },
-                approve: { en: "Allow for this session", zh: "本会话允许" }
+                }
               }
             : {
                 question: {
@@ -2341,7 +2339,7 @@
                 },
                 approve: { en: "Allow for this session", zh: "本会话允许" }
               };
-          const approve = display.approve.en;
+          const approve = app ? "Allow for this session" : display.approve.en;
           const options = app
             ? [{ label: approve }, { label: "Deny" }, { label: "Always allow" }, { label: "Always deny" }]
             : [{ label: approve }, { label: "Deny" }];
@@ -2358,7 +2356,6 @@
                 state: "waiting",
                 items: [{
                   id: app ? "cua-app-access" : "cua-system-input",
-                  header: "Computer Use",
                   question,
                   detail,
                   options,
@@ -2369,7 +2366,7 @@
                     ...(app
                       ? {
                           remember: { approve: "Always allow", reject: "Always deny" },
-                          subject: { name, icon: "https://example.invalid/notepad.png" }
+                          subject: { name }
                         }
                       : {}),
                     display

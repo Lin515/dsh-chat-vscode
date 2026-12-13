@@ -744,10 +744,8 @@ export interface Texts {
   approvalQuestionAria: string;
   /** 授权卡条带（官方 `approval.waiting`）。 */
   approvalQuestionWaiting: string;
-  /** 没有服务端「允许」展示文案时的固定按钮。 */
-  approvalEnable: string;
-  /** 无记忆方向时的固定按钮（官方 `approval.allowOnce`）。 */
-  approvalAllowOnce: string;
+  approvalRejectAlways: string;
+  approvalRememberAllowOnly: string;
   approvalRemember: string;
   approvalRememberForApp: string;
   approvalRiskLabel: string;

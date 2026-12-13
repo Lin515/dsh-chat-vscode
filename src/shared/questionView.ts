@@ -54,7 +54,11 @@ export function questionItemsFromWire(
     if (typeof detail === "string") item.detail = detail;
     if (multiSelect === true) item.multiSelect = true;
     const intent = questionIntentFromWire(entry.intent);
-    if (intent !== undefined && !(timed && intent.kind === "approval")) item.intent = intent;
+    // 不得把多题或多选项的异常载荷「清洗」成恰好满足固定动作的授权卡。
+    if (intent?.kind === "approval") {
+      if (!timed && value.length === 1 && (multiSelect === undefined || multiSelect === false)
+        && Array.isArray(entry.options) && entry.options.length === item.options.length) item.intent = intent;
+    } else if (intent) item.intent = intent;
     items.push(item);
   }
   return items;

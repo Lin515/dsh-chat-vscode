@@ -14,7 +14,7 @@
  *
  * 纯函数、不引宿主：断言见 `scripts/approvalQuestion.test.ts`。
  */
-import type { QuestionIntentView } from "./chat";
+import type { QuestionIntentView, QuestionItemView } from "./chat";
 import { isRecord } from "./jsonValue";
 import { localizedTextFrom } from "./localizedText";
 
@@ -68,6 +68,7 @@ export function questionIntentFromWire(value: unknown): QuestionIntentView | und
     intent.remember = { approve: rememberApprove, reject: rememberReject };
   } else {
     const always = labelOf(value.always);
+    if (value.always !== undefined && always === undefined) return undefined;
     if (always !== undefined) intent.always = always;
   }
 
@@ -80,14 +81,17 @@ export function questionIntentFromWire(value: unknown): QuestionIntentView | und
   return intent;
 }
 
-/**
- * 这道题是不是一张 `approval` 意图的授权请求（不看形状是否完整）。
- *
- * 宿主用它决定「答复后要不要像普通审批那样把卡片整段摘掉」：kind 已经声明这是
- * 授权而不是问卷，即使形状不完整退回通用问卷，也没有可保留的对话记录形态。
- */
-export function isApprovalQuestionIntent(
-  items: readonly { intent?: QuestionIntentView }[],
-): boolean {
-  return items.length === 1 && items[0]?.intent?.kind === "approval";
+/** 展示与结算共用同一判据。固定动作必须一一覆盖原始选项，否则按普通问卷处理。 */
+export function approvalIntentOf(items: readonly QuestionItemView[]) {
+  const item = items[0];
+  if (items.length !== 1 || !item || item.intent?.kind !== "approval") return undefined;
+  if (!item.id.trim() || !item.question.trim() || !item.detail?.trim() || item.multiSelect) return undefined;
+  const intent = questionIntentFromWire(item.intent);
+  if (!intent?.approve || !intent.reject) return undefined;
+  const labels = [intent.approve, intent.reject];
+  if (intent.remember) labels.push(intent.remember.approve, intent.remember.reject);
+  else if (intent.always) labels.push(intent.always);
+  if (new Set(labels).size !== labels.length || item.options.length !== labels.length) return undefined;
+  if (!labels.every((label) => item.options.some((option) => option.label === label))) return undefined;
+  return { ...intent, approve: intent.approve, reject: intent.reject, detail: item.detail };
 }

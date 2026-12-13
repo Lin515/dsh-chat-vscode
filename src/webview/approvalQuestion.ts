@@ -25,7 +25,7 @@
  * 纯函数、不引 React：断言见 `scripts/approvalQuestion.test.ts`。
  */
 import type { QuestionIntentView, QuestionItemView, QuestionOption } from "../shared/chat";
-import { questionIntentFromWire } from "../shared/questionIntent";
+import { approvalIntentOf } from "../shared/questionIntent";
 
 /** 卡片上两个方向的记忆动作；旧代只有 `approve`。 */
 export interface ApprovalRememberView {
@@ -69,46 +69,23 @@ function optionOf(options: readonly QuestionOption[], label: string): QuestionOp
 export function approvalQuestionOf(
   items: readonly QuestionItemView[],
 ): ApprovalQuestionView | undefined {
-  if (items.length !== 1) return undefined;
   const item = items[0];
-  if (item === undefined) return undefined;
-  const intent = questionIntentFromWire(item.intent);
-  if (intent?.kind !== "approval") return undefined;
-  if (item.multiSelect === true) return undefined;
-  // 授权范围是这张卡的全部意义：没有 detail 就无法说明「允许了什么」。
-  if (typeof item.detail !== "string" || item.detail.trim() === "") return undefined;
-
-  const approveLabel = intent.approve;
-  const rejectLabel = intent.reject;
-  if (approveLabel === undefined || rejectLabel === undefined) return undefined;
-  if (approveLabel === rejectLabel) return undefined;
-
-  const expected = [approveLabel, rejectLabel];
+  const intent = approvalIntentOf(items);
+  if (!item || !intent) return undefined;
   let remember: ApprovalRememberView | undefined;
   if (intent.remember !== undefined) {
-    const rememberApprove = intent.remember.approve;
-    const rememberReject = intent.remember.reject;
-    if (rememberApprove === rememberReject) return undefined;
-    expected.push(rememberApprove, rememberReject);
-    remember = { approve: { label: rememberApprove }, reject: { label: rememberReject } };
+    remember = { approve: optionOf(item.options, intent.remember.approve), reject: optionOf(item.options, intent.remember.reject) };
   } else if (intent.always !== undefined) {
     // 旧代只提供持久允许：拒绝方向仍回普通 reject label。
-    expected.push(intent.always);
-    remember = { approve: { label: intent.always } };
+    remember = { approve: optionOf(item.options, intent.always) };
   }
-
-  if (new Set(expected).size !== expected.length) return undefined;
-  const options = item.options ?? [];
-  // 多一个少一个都不接管：卡片只有这几个动作，表达不完就退回通用问卷。
-  if (options.length !== expected.length) return undefined;
-  if (!expected.every((label) => options.some((option) => option.label === label))) return undefined;
 
   return {
     id: item.id,
     question: item.question,
-    detail: item.detail,
-    approve: optionOf(options, approveLabel),
-    reject: optionOf(options, rejectLabel),
+    detail: intent.detail,
+    approve: optionOf(item.options, intent.approve),
+    reject: optionOf(item.options, intent.reject),
     ...(remember === undefined ? {} : { remember }),
     ...(intent.subject === undefined ? {} : { subject: intent.subject }),
     ...(intent.display === undefined ? {} : { display: intent.display }),

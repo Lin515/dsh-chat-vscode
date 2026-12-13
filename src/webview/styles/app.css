@@ -1429,6 +1429,10 @@ button.header-title.is-switcher > svg.is-open {
   overflow: visible;
 }
 
+.composer-interaction .approval-question {
+  max-height: min(50vh, calc(420 * var(--dp)));
+}
+
 /* 上下文条目的 per-form 正文（官方 ContextBody）：标题 + 条目列表。
    窄侧栏里「名字 + 说明」不能挤成一行——名字不压缩、说明换行。 */
 .ctx-body {
@@ -3000,6 +3004,9 @@ body.vscode-high-contrast-light .md-code-surface {
 }
 
 .approval-question-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: calc(8 * var(--dp));
@@ -3093,6 +3100,7 @@ body.vscode-high-contrast-light .md-code-surface {
 }
 
 .approval-question-buttons {
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -3102,6 +3110,9 @@ body.vscode-high-contrast-light .md-code-surface {
 }
 
 .approval-question-buttons .btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

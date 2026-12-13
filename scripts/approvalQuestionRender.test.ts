@@ -147,7 +147,7 @@ console.log("approvalQuestionRender: 英文应用授权卡 ✓");
 }
 console.log("approvalQuestionRender: 系统输入无 remember / 无风险说明 ✓");
 
-// ---------- 4. 没有 display 时退回原文；没有 remember 时按钮是「允许一次」 ----------
+// ---------- 4. 没有 display 时退回原文；没有 remember 不能推断权限有效期 ----------
 {
   const plain: QuestionItemView = {
     id: "cua-system-input",
@@ -159,10 +159,10 @@ console.log("approvalQuestionRender: 系统输入无 remember / 无风险说明 
   const zh = render(plain, "zh");
   assert.ok(zh.includes("Allow the agent to directly control your keyboard and mouse?"), "缺 display 时退回原文标题");
   assert.ok(zh.includes("This permission applies only to this session."), "缺 display 时退回原文范围");
-  assert.ok(zh.includes("允许一次"), "没有无关记忆时按钮用「允许一次」");
+  assert.ok(zh.includes(">允许</button>"), "没有展示文案时不猜测有效期");
   assert.ok(!zh.includes('type="checkbox"'));
   assert.ok(!zh.includes("记住我的选择"));
 }
-console.log("approvalQuestionRender: 缺展示文案时退回原文、无 remember 用「允许一次」 ✓");
+console.log("approvalQuestionRender: 缺展示文案时退回原文、不猜有效期 ✓");
 
 console.log("\napprovalQuestionRender: all assertions passed");

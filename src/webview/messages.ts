@@ -1167,13 +1167,13 @@ export const MESSAGES = {
   planReviewDiscuss: { zh: "去聊天里说", en: "Chat about it" },
   // 授权卡（`intent.kind === "approval"`，Computer Use 的应用 / 系统输入）：
   // 动作 label 由服务端逐字给出（回给服务端的就是它），这几条只是卡片自己的固定文案。
-  // 官方 `ui-approval` 的 `waiting` / `rememberChoice*` / `allowOnce` 与
+  // 官方 `ui-approval` 的 `waiting` / `rememberChoice*` 与
   // `cua` 的 `approvalRisks*` 逐字对齐（见 `dsh-client-ui-approval/src/client/locales.ts`
   // 与 `cua/src/client/locales.ts`）。
   approvalQuestionAria: { zh: "操作授权", en: "Permission request" },
   approvalQuestionWaiting: { zh: "等待授权", en: "Waiting for approval" },
-  approvalEnable: { zh: "允许", en: "Allow" },
-  approvalAllowOnce: { zh: "允许一次", en: "Allow once" },
+  approvalRejectAlways: { zh: "始终拒绝", en: "Always deny" },
+  approvalRememberAllowOnly: { zh: "仅记住允许决定", en: "Remember only if allowed" },
   approvalRemember: { zh: "记住我的选择", en: "Remember my choice" },
   approvalRememberForApp: { zh: "记住对此应用的选择", en: "Remember my choice for this app" },
   approvalRiskLabel: { zh: "风险提示", en: "Risks" },

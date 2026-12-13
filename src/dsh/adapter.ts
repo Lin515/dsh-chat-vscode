@@ -38,7 +38,7 @@ import {
   questionItemsFromArgs,
   questionKeyOf,
 } from "../shared/toolQuestion";
-import { isApprovalQuestionIntent } from "../shared/questionIntent";
+import { approvalIntentOf } from "../shared/questionIntent";
 import { isAbsoluteWorkspacePath } from "../shared/workspacePath";
 import { readRangeFromMeta, readRangeFromOutput } from "./readRange";
 import { applyNextStepSplice, claimedByNextStep, type InboxState } from "./inboxClaim";
@@ -3788,10 +3788,17 @@ export class SessionAdapter {
    * 正是为它新建的），只摘段的话界面上会留一行空行（时间与分支按钮那一行）。
    */
   dropApprovalCard(requestId: string): void {
+    this.dropDecisionCard((segment) => segment.kind === "approval" && segment.approval.requestId === requestId);
+  }
+
+  /** 授权问卷也只在等待时展示；回退为通用问卷的题目仍保留答复记录。 */
+  private dropApprovalQuestionCard(requestId: string): void {
+    this.dropDecisionCard((segment) => segment.kind === "question" && segment.question.requestId === requestId);
+  }
+
+  private dropDecisionCard(matches: (segment: Segment) => boolean): void {
     for (const message of [...this.messages]) {
-      const at = message.segments.findIndex(
-        (segment) => segment.kind === "approval" && segment.approval.requestId === requestId,
-      );
+      const at = message.segments.findIndex(matches);
       if (at < 0) continue;
       const [removed] = message.segments.splice(at, 1);
       // `interactionCards` 里那份副本是 `refold()` 末尾用来把卡片补回消息流的：
@@ -3804,38 +3811,6 @@ export class SessionAdapter {
       }
       // 空壳消息要连模型一起去掉：只发帧不改模型的话，下一次整份 `messages/reset`
       // 会把这条空行带回来（那时界面上就是「答完消失、重载又冒出来」）
-      this.messages = this.messages.filter((existing) => existing !== message);
-      this.byId.delete(message.id);
-      this.emit({ type: "message/remove", messageId: message.id });
-    }
-  }
-
-  /**
-   * 结算一张**授权意图**的问卷卡（`intent.kind === "approval"`）。
-   *
-   * 它和普通问卷共用 `question` 段（线格式就是一次 `user-questions/request`），但语义
-   * 与工具审批相同：允许 / 拒绝 / 撤回之后这张卡**整段摘掉**，不在会话记录里留一份
-   * 「已作答」的问卷——否则界面上会出现一张可展开的授权记录，而它并不是 durable 事件，
-   * 重载后又消失（两处不一致）。
-   *
-   * 三条结算路径都归到这里：本窗口答复（`controller.answerQuestion`）、另一个窗口答了
-   * （`cancelEvent`）、用户主动撤回（`cancelQuestion`）。普通问卷、计划审阅不经这里。
-   */
-  dropApprovalQuestionCard(requestId: string): void {
-    for (const message of [...this.messages]) {
-      const at = message.segments.findIndex(
-        (segment) =>
-          segment.kind === "question" &&
-          segment.question.requestId === requestId &&
-          isApprovalQuestionIntent(segment.question.items),
-      );
-      if (at < 0) continue;
-      const [removed] = message.segments.splice(at, 1);
-      if (removed) this.interactionCards.delete(removed.id);
-      if (this.hasVisibleContent(message)) {
-        this.emit({ type: "message/upsert", message: { ...message } });
-        continue;
-      }
       this.messages = this.messages.filter((existing) => existing !== message);
       this.byId.delete(message.id);
       this.emit({ type: "message/remove", messageId: message.id });
@@ -4126,7 +4101,7 @@ export class SessionAdapter {
       );
       if (!segment || segment.kind !== "question") continue;
       // 授权意图没有「记录」形态：答复即摘卡（与普通工具审批同口径）。
-      if (isApprovalQuestionIntent(segment.question.items)) {
+      if (approvalIntentOf(segment.question.items)) {
         this.dropApprovalQuestionCard(requestId);
         return;
       }
@@ -4178,7 +4153,7 @@ export class SessionAdapter {
       );
       if (!segment) continue;
       if (segment.kind === "question") {
-        if (isApprovalQuestionIntent(segment.question.items)) {
+        if (approvalIntentOf(segment.question.items)) {
           this.dropApprovalQuestionCard(requestId);
           return;
         }
