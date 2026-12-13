@@ -212,13 +212,26 @@ export class SessionScope {
   /** 仅作显示的活 Agent 身份，按跟随流隔离；请求在途时也占位去重。 */
   composedPreset?: { generation: number; id?: string };
   /**
-   * 在途的那一笔预设切换。
+   * 在途那一笔预设切换的**身份**，只用于判断「回来的这一笔还算不算数」。
    *
-   * `wanted` 是**末次**想要的那一档：一笔 RPC 还在路上时用户又点了别的档，宿主不并
-   * 发第二笔（服务端记序不保证等于用户点序），只把新的目标记在这里，等前一笔回来后
-   * 再比一次「已应用值 vs `wanted`」，不同才补发（见 `selectAgentPreset`）。
+   * 服务端在 `agentPresets/select` 内部就 append `agent-preset/selected`，跟随流的
+   * `agentPreset` 投影帧常常**先于** HTTP 回执到达；投影一到，这一份身份就作废
+   * （见 `applyAgentPresetProjection`），迟到的成功回执于是不会覆盖更新的投影值。
+   * 它**不**承载「用户最后想要哪一档」——那是 `presetQueued`，不随同会话投影清掉。
    */
-  presetSelection?: { generation: number; wanted?: string };
+  presetSelection?: { generation: number };
+  /**
+   * 排队等着补发的**末次目标**。
+   *
+   * 一笔 RPC 还在路上时用户又点了别的档，宿主不并发发出第二笔（服务端记序不保证等于
+   * 用户点序），只把新的目标记在这里；前一笔结算（成功或失败）后再比一次「当前生效值
+   * vs 排队目标」，不同才补发（见 `selectAgentPreset`）。
+   *
+   * 与 `presetSelection` 分开存放：同会话的 `agentPreset` 投影到达只作废在途身份，
+   * **不清**这里——投影说的是服务端已经应用了什么，用户还没发出去的那一档仍然要发。
+   * 连接换代、域回收、被锁定与开始生成时才作废（那几种情况下补发已无意义或不被允许）。
+   */
+  presetQueued?: { generation: number; id: string };
   /** 当前执行目录；只由 workingDirectory 投影更新，不改创建目录与工作区归属。 */
   workingDirectory: string | undefined;
 

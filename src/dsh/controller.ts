@@ -4109,10 +4109,16 @@ export class ChatController implements vscode.Disposable {
    * 一次明确选择，静默回退会让标签莫名其妙地弹回原值（官方也因此把拒绝做成横幅）。
    *
    * **同一代跟随流上的选择串行送达**：前一笔还在路上时再点，不丢弃、也不并发发出——
-   * 只把**末次**想要的那一档记进 `presetSelection.wanted`，前一笔回来后比一次
-   * 「服务端已应用的值 vs 末次目标」，不同才补发一笔。并发两笔没有意义：服务端的
+   * 只把**末次**想要的那一档记进 `presetQueued`，前一笔结算（成功或失败）之后比一次
+   * 「服务端当前生效的值 vs 末次目标」，不同才补发一笔。并发两笔没有意义：服务端的
    * 记序不保证等于用户点序，最终停在哪一档就看运气（用户 2026-12-14 报障：连点
    * 两档只发出第一笔）。
+   *
+   * **排队目标必须扛过投影清闸**：服务端在 `agentPresets/select` **内部**就 append
+   * `agent-preset/selected`，跟随流的 `agentPreset` 投影帧很容易先于 HTTP 回执到达。
+   * 投影一到，在途身份（`presetSelection`）按「迟到回执不得覆盖新投影」作废，但排队
+   * 目标（`presetQueued`）不清——否则用户点的第二档会被静默丢弃，界面停在第一档
+   * （2026-12-14 复核发现的阻断级缺陷）。两件事必须分开存放，不能用一个 token 兼任。
    */
   private async selectAgentPreset(viewId: string, id: string, sessionId: string | null): Promise<void> {
     if ((this.viewSessions.get(viewId) ?? null) !== sessionId || !this.agentPresetSelectable ||
@@ -4135,9 +4141,10 @@ export class ChatController implements vscode.Disposable {
     const choice = scope.agentPresetChoice;
     if (!client || generation === undefined || scope.subagentAddress || scope.running ||
         choice === "locked") return;
-    // 一笔在途：只记末次目标，等它回来再决定补不补发（见上面的方法注释）
-    if (scope.presetSelection?.generation === generation) {
-      scope.presetSelection.wanted = id;
+    // 一笔在途：只记末次目标，等它回来再决定补不补发（见上面的方法注释）。这条早退
+    // 认的是排队目标而不是在途身份——投影帧已经把身份清掉时，这一笔仍然在途。
+    if (scope.presetQueued?.generation === generation) {
+      scope.presetQueued.id = id;
       return;
     }
     if ((scope.agentPreset ?? scope.composedPreset?.id) === id) return;
@@ -4155,46 +4162,70 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     if (admission === "deny") return;
-    const selection: NonNullable<SessionScope["presetSelection"]> = { generation, wanted: id };
-    scope.presetSelection = selection;
-    const current = () => this.followIsCurrent(scope, client, generation) && scope.presetSelection === selection;
+    const queued: NonNullable<SessionScope["presetQueued"]> = { generation, id };
+    scope.presetQueued = queued;
+    /** 本笔（最近一次发出）的身份；投影一到即被作废，迟到回执据此不再发布结果。 */
+    let selection: SessionScope["presetSelection"];
     let target = id;
     try {
       for (;;) {
-        const applied = await client.selectAgentPreset(scope.sessionId, target);
-        if (!current()) return;
-        if (typeof applied === "string" && applied) {
+        selection = { generation };
+        scope.presetSelection = selection;
+        const current = () => this.followIsCurrent(scope, client, generation) && scope.presetSelection === selection;
+        let applied: string | undefined;
+        let failed = false;
+        let failure: unknown;
+        try {
+          applied = await client.selectAgentPreset(scope.sessionId, target);
+        } catch (error) {
+          failed = true;
+          failure = error;
+        }
+        // 连接换代 / 域回收：这一笔与排队目标都属于上一段，不再发布、不再补发
+        if (!this.followIsCurrent(scope, client, generation)) return;
+        if (failed) {
+          // 失败一律如实报出来，**不**看「在途身份还在不在」：投影先到把身份清掉
+          // 不等于这一笔成功了，吞掉提示会让用户以为点击生效。
+          this.reportPresetFailure(scope, target, failure);
+        } else if (current() && typeof applied === "string" && applied) {
+          // 身份仍在：这是**这一笔**的结果，可以发布。身份已被投影清掉时只认投影的值
+          // ——晚到的成功回执不得把更新的投影改回去。
           scope.composedPreset = undefined;
           scope.agentPreset = applied;
           this.publishSessionPreset(scope);
         }
-        const wanted = selection.wanted;
-        if (wanted === undefined || wanted === target || wanted === scope.agentPreset) return;
+        const wanted = scope.presetQueued === queued ? queued.id : undefined;
+        // 没有排队目标、目标就是刚发的那一档、或与当前生效值相同：不再补发
+        if (wanted === undefined || wanted === target ||
+            wanted === (scope.agentPreset ?? scope.composedPreset?.id)) return;
         // 排队的那一笔同样要过「运行中 / 已锁定不许切换」这道闸（服务端纪律）。
         // 这期间已经开始了生成：不再补发，标签由投影收敛。
         if (scope.running || this.presetChoiceLocked(scope)) return;
         target = wanted;
       }
-    } catch (error) {
-      if (!current()) return;
-      const details = error instanceof DshApiError ? error.details : undefined;
-      const reason =
-        details && typeof (details as { reason?: unknown }).reason === "string"
-          ? (details as { reason: string }).reason
-          : error instanceof Error
-            ? error.message
-            : String(error);
-      this.log(`[preset] 切换失败（${target}）：${reason}`);
-      // 归属取**发起那一刻**那个会话（`scope` 就是发起时的域，切走也不会画到新会话）
-      this.notify({
-        sessionId: scope.sessionId,
-        level: "warn",
-        kind: "agentPresetFailed",
-        text: `@agentPresetFailed:${reason}`,
-      });
     } finally {
-      if (scope.presetSelection === selection) scope.presetSelection = undefined;
+      if (scope.presetQueued === queued) scope.presetQueued = undefined;
+      // 只清**自己这一笔**的身份：等待期间域可能被重开并起了新的一轮（见 `openScopeFollow`）
+      if (selection !== undefined && scope.presetSelection === selection) scope.presetSelection = undefined;
     }
+  }
+
+  /** 把一次预设切换失败如实报出来（归属取发起那一刻的域，切走也不会画到新会话）。 */
+  private reportPresetFailure(scope: SessionScope, target: string, error: unknown): void {
+    const details = error instanceof DshApiError ? error.details : undefined;
+    const reason =
+      details && typeof (details as { reason?: unknown }).reason === "string"
+        ? (details as { reason: string }).reason
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    this.log(`[preset] 切换失败（${target}）：${reason}`);
+    this.notify({
+      sessionId: scope.sessionId,
+      level: "warn",
+      kind: "agentPresetFailed",
+      text: `@agentPresetFailed:${reason}`,
+    });
   }
 
   /**
@@ -5173,6 +5204,8 @@ export class ChatController implements vscode.Disposable {
     scope.running = running;
     // 权威 running 给不出起点：写回空闲时顺手清掉，免得留着上一轮的时间戳
     if (!running) scope.runStartedAt = undefined;
+    // 开始生成：这次改选已经不可能算「空壳里点的一档」了，排队目标作废，不再补发
+    else scope.presetQueued = undefined;
     this.deliver(scope.sessionId, {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["running", "runStartedAt"]),
@@ -6968,7 +7001,9 @@ export class ChatController implements vscode.Disposable {
     // 不复用，收线 + 重连这种「同一个域对象再开一次」的时序才不会与新流拿到同一个代号。
     const generation = (this.followGenerationSeq += 1);
     this.followGenerations.set(sessionId, generation);
+    // 新代次：在途身份与排队目标都属于上一代跟随流，一并作废（不许跨代补发）
     scope.presetSelection = undefined;
+    scope.presetQueued = undefined;
     if (scope.composedPreset) {
       scope.composedPreset = undefined;
       this.publishSessionPreset(scope);
@@ -9263,10 +9298,15 @@ export class ChatController implements vscode.Disposable {
       : blank === false ? "history" : "blank";
     if (record) {
       scope.agentPreset = record.id;
+      // 投影帧先于 HTTP 回执到达是常态：作废**在途身份**，迟到的成功回执因此不能再
+      // 覆盖这里刚写入的值。排队目标**不**在这里清——用户还没发出去的那一档仍要补发
+      // （见 `presetQueued`），清它就会静默丢掉连点的末次选择。
       scope.presetSelection = undefined;
     }
     if (scope.agentPresetChoice === "locked" || (before === "history" && scope.agentPresetChoice !== before)) {
       scope.presetSelection = undefined;
+      // 已锁定：服务端不再接受切换，排队目标一并作废，不许在闸门失效后补发
+      if (scope.agentPresetChoice === "locked") scope.presetQueued = undefined;
     }
     if (scope.agentPreset || !scope.agentPresetChoice || scope.agentPresetChoice === "locked") {
       scope.composedPreset = undefined;
@@ -11762,6 +11802,8 @@ export class ChatController implements vscode.Disposable {
       wasRunning = scope.running;
       authorityAtSubmit = this.authorityVersion(scope);
       scope.running = true;
+      // 开始生成：排队中的预设目标作废（与 `writeScopeRunning` 的权威那条同口径）
+      scope.presetQueued = undefined;
       optimistic = true;
       this.deliver(scope.sessionId, {
         type: "patch",

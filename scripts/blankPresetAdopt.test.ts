@@ -41,8 +41,13 @@ const { ChatController } = await import("../src/dsh/controller");
 const { DshApiError, DshClient } = await import("../src/dsh/client");
 
 const CWD = "C:\\work\\demo";
-/** 部署里现在还有的预设（roster）与它的默认档。 */
-const ROSTER = ["standard", "ptc"];
+/**
+ * 部署里现在还有的预设（roster）与它的默认档。
+ *
+ * `fast` 是第三个档位：连点三档与「投影值 / 回执值 / 排队目标」三者互不相同这两条
+ * 断言需要三个不同 id 才能把「补发了一次」与「晚到回执没覆盖投影」分开验证。
+ */
+const ROSTER = ["standard", "ptc", "fast"];
 const DEFAULT_PRESET = "standard";
 /** 空壳日志里记着、但部署里已经删掉的自定义预设。 */
 const GONE = "my-custom-preset";
@@ -247,8 +252,9 @@ interface ControllerInternals {
   refreshSessions(): Promise<void>;
   snapshotFor(viewId: string): { agentPreset: string | null; agentPresetChoice: string | null };
   onControlFrame(frame: unknown): void;
-  scopes: Map<string, { running: boolean }>;
+  scopes: Map<string, Record<string, unknown>>;
   openScopeFollow(scope: unknown): void;
+  writeScopeRunning(scope: unknown, running: boolean): void;
   viewAgentPreset: Map<string, string>;
   client: unknown;
   connection: string;
@@ -521,6 +527,23 @@ async function blankShellHarness(options: { listFails?: boolean } = {}) {
 const presetSelectCalls = (client: { calls: { method: string }[] }): number =>
   client.calls.filter((call) => call.method === "agentPresets/select").length;
 
+/**
+ * 把 `agentPresets/select` 换成可手动结算的挂起 promise。
+ *
+ * `sent` 记实际发出的档位（按发出顺序），`settles` 按发出顺序排队：夹具要能造出
+ * 「第一笔还没回来时用户又点了别的档」这一刻，并在这一刻插入跟随流投影帧。
+ */
+function deferredPresetSelect(client: ReturnType<typeof fakeClient>) {
+  const sent: string[] = [];
+  const settles: { resolve(id: string): void; reject(error: unknown): void }[] = [];
+  client.selectAgentPreset = (agentId: string, agentPreset: string) => {
+    client.calls.push({ method: "agentPresets/select", params: { agentId, agentPreset } });
+    sent.push(agentPreset);
+    return new Promise<string>((resolve, reject) => settles.push({ resolve, reject }));
+  };
+  return { sent, settles };
+}
+
 {
   const { c, client, update, state, select, frames } = await historyHarness();
   update({ agentPreset: "standard", sessionListMetadata: { blank: false } });
@@ -631,7 +654,7 @@ console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、�
 
 // ---------- 第 5 项：首笔在途时再选，宿主串行补发末次目标 ----------
 //
-// 现场：`scope.presetSelection?.generation === generation` 早退把第二次点击丢了；界面
+// 现场：首笔在途时那次点击被早退整个吞掉（当时连「记下末次目标」都没有）；界面
 // 卡片点完立即关菜单、没有提交中禁用态，于是用户看到的是「点了没反应、停在第一档」。
 {
   const { client, update, state, select, frames } = await historyHarness();
@@ -747,4 +770,203 @@ console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、�
   assert.strictEqual(state().agentPreset, "ptc", "迟到的选择回执不能覆盖新投影");
 }
 
+// ============================================================================
+// 连点串行送达：排队目标要扛过投影清闸（2026-12-14 复核发现的阻断级缺陷）
+// ============================================================================
+//
+// 真服务端在 `agentPresets/select` **内部**就 append `agent-preset/selected`，跟随流的
+// `agentPreset` 投影帧很容易**先于** HTTP 回执到达。投影帧一到，在途身份按「迟到回执
+// 不得覆盖新投影」作废——但排队目标不能跟着作废，否则用户点的第二档会被静默丢弃。
+
+// ---------- 投影先到：仍补发末次目标，且晚到的成功回执不覆盖投影 ----------
+//
+// 三个值刻意互不相同：投影写 `fast`、第一笔回执说 `ptc`、排队的末次目标是 `standard`。
+// `fast` 用来证明回执没覆盖投影，`standard` 用来证明补发真的发出去了。
+{
+  const { client, update, state, select, frames } = await historyHarness();
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  assert.strictEqual(state().agentPreset, "standard", "前置：未记录会话查到组装身份 standard");
+  const { sent, settles } = deferredPresetSelect(client);
+
+  const first = select("ptc");
+  await settle();
+  const second = select("standard");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "前置：首笔在途时第二笔只排队");
+
+  // 服务端 append 的投影帧先于 HTTP 回执到达（复现现场的关键一步）
+  update({ agentPreset: "fast" });
+  await settle();
+  assert.strictEqual(state().agentPreset, "fast", "前置：投影已把会话值设成 fast");
+
+  settles[0].resolve("ptc");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc", "standard"], "在途身份被投影清掉之后仍要补发末次目标");
+  assert.strictEqual(state().agentPreset, "fast", "晚到的成功回执（ptc）不得覆盖投影值（fast）");
+
+  settles[1].resolve("standard");
+  await first;
+  await second;
+  await settle();
+  assert.strictEqual(state().agentPreset, "standard", "最终停在末次选择");
+  assert.deepStrictEqual(warnings(frames), [], "两笔都成功，不该有失败提示");
+}
+
+// ---------- 连点三档：只发第一档与末次档，中间那档不发出 ----------
+{
+  const { client, update, state, select, frames } = await historyHarness();
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  const { sent, settles } = deferredPresetSelect(client);
+
+  const first = select("ptc");
+  await settle();
+  const second = select("fast");
+  await settle();
+  const third = select("standard");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "前置：后两档都只排队");
+
+  settles[0].resolve("ptc");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc", "standard"], "只发第一档与末次档（中间那档被末次语义覆盖）");
+
+  settles[1].resolve("standard");
+  await first;
+  await second;
+  await third;
+  await settle();
+  assert.strictEqual(state().agentPreset, "standard", "最终停在末次选择 C");
+  assert.deepStrictEqual(warnings(frames), [], "三档连点都不该有失败提示");
+}
+
+// ---------- 投影清闸之后第一笔失败：仍要提示，不许吞掉 ----------
+{
+  const { client, update, state, select, frames } = await historyHarness();
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  const { sent, settles } = deferredPresetSelect(client);
+
+  const selecting = select("ptc");
+  await settle();
+  update({ agentPreset: "fast" });
+  await settle();
+  assert.strictEqual(state().agentPreset, "fast", "前置：投影已清掉在途身份");
+  assert.deepStrictEqual(sent, ["ptc"], "前置：只发了一笔");
+
+  settles[0].reject(new DshApiError("agent-preset/locked", "Agent preset is locked", {
+    reason: "agent-preset/locked",
+  }));
+  await selecting;
+  await settle();
+  assert.deepStrictEqual(
+    warnings(frames),
+    ["@agentPresetFailed:agent-preset/locked"],
+    "投影清掉在途身份不等于这一笔成功：失败仍要照既有 agentPresetFailed 提示",
+  );
+  assert.strictEqual(state().agentPreset, "fast", "失败不得改动投影设下的值");
+}
+
+// ---------- 补发的那一笔失败：同样要提示 ----------
+{
+  const { client, update, state, select, frames } = await historyHarness();
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  const { sent, settles } = deferredPresetSelect(client);
+
+  const first = select("ptc");
+  await settle();
+  const second = select("standard");
+  await settle();
+  update({ agentPreset: "fast" });
+  await settle();
+  settles[0].resolve("ptc");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc", "standard"], "前置：投影清闸后补发了末次目标");
+
+  settles[1].reject(new DshApiError("agent-preset/not-found", "Unknown agent preset", {
+    reason: "agent-preset/not-found",
+  }));
+  await first;
+  await second;
+  await settle();
+  assert.deepStrictEqual(
+    warnings(frames),
+    ["@agentPresetFailed:agent-preset/not-found"],
+    "补发的那一笔失败也要提示，不能因为投影清闸而吞掉",
+  );
+  assert.strictEqual(state().agentPreset, "fast", "失败时不猜默认值，保留投影值");
+}
+
+// ---------- 反向：换代 / 锁定 / 开始生成时排队目标作废，不再补发 ----------
+{
+  // a) 连接换代：同一域重开跟随流，排队目标属于上一代
+  const { c, client, update, select, frames } = await historyHarness();
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  const { sent, settles } = deferredPresetSelect(client);
+
+  const first = select("ptc");
+  await settle();
+  const second = select("standard");
+  await settle();
+  c.openScopeFollow(c.scopes.get(SHELL));
+  settles[0].resolve("ptc");
+  await first;
+  await second;
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "换代之后排队目标作废，不再补发");
+  assert.deepStrictEqual(warnings(frames), [], "换代不是失败，不该弹切换失败");
+}
+{
+  // b) 会话被锁定：服务端不再接受切换，排队目标一并作废
+  const { client, update, state, select, frames } = await historyHarness();
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  const { sent, settles } = deferredPresetSelect(client);
+
+  const first = select("ptc");
+  await settle();
+  const second = select("fast");
+  await settle();
+  update({ agentPresetSelectable: false, agentPreset: "ptc" });
+  await settle();
+  assert.strictEqual(state().agentPresetChoice, "locked", "前置：会话已锁定");
+
+  settles[0].resolve("ptc");
+  await first;
+  await second;
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "锁定之后排队目标作废，不再补发");
+}
+{
+  // c) 开始生成：这一次改选已不可能算「空壳里点的一档」
+  const { c, client, update, state, select, frames } = await historyHarness();
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  const { sent, settles } = deferredPresetSelect(client);
+
+  const first = select("ptc");
+  await settle();
+  const second = select("fast");
+  await settle();
+  c.writeScopeRunning(c.scopes.get(SHELL), true);
+  settles[0].resolve("ptc");
+  await first;
+  await second;
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "开始生成之后排队目标作废，不再补发");
+  assert.strictEqual(state().agentPreset, "ptc", "第一笔成功的结果照常生效");
+  assert.deepStrictEqual(warnings(frames), [], "这不属于失败，不该弹提示");
+}
+
 console.log("blankPresetAdopt: 预设失败可重试、连点串行化、空壳准入按肯定证据 ✓");
+console.log("blankPresetAdopt: 连点串行送达扛过投影清闸（补发末次目标、不覆盖新投影）✓");
