@@ -74,14 +74,14 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 ### 子代理计时
 
-`subagentTiming` 投影是 `{settledMs, active?: {since, through}, lastTurnCompleted?, lastTurnEndedAt?}`：`settledMs` 是子代理自己有描述符之后已结束轮次的累计，`active` 是尚未 `turn/end` 的那一轮的同一切面边界，`lastTurnEndedAt` 是最近一个已结束轮的结束时刻（0.3.0-rc.1 新增的可选字段）。本扩展只消费这三个耗时字段，`lastTurnCompleted` **与状态无关**：目录行的「生成中 / 已完成 / 可继续 / 一次性」仍只由驻留状态与宿主已读账本决定，计时不改状态、不改 Token、也不进排序账本（`subagentOrder.ts` 的判定条目不变）。
+`subagentTiming` 投影是 `{settledMs, active?: {since, through}, lastTurnCompleted?, lastTurnEndedAt?}`。`settledMs` 是子代理有描述符后已结束轮次的累计耗时，`active` 给出尚未收到 `turn/end` 的轮次边界，`lastTurnEndedAt` 是最近一轮的实际结束时刻，不代表成功。界面不以 `lastTurnCompleted` 推断状态。计时不改变运行和已读标记、Token 或排序。
 
 宿主用一份计时账本（`controller.subagentTimings`）服务两条来路，按各自截止水位取新、旧值不回退：
 
 - `session/list` 每行的 `projections.values.subagentTiming`（`projections.asOfSeq`）给目录打底；行缺席、普通化、删除 / 归档时退掉账本。连接换代时清空计时和水位。
 - 已打开的子会话从自己的投影读取，未打开但已在树中的子会话直接从全局控制流读取基线和增量，不新增订阅。运行中只有 `active.through` 前进时只更新账本，不重推目录；所有目录和树节点都在下发时取最新值。
 
-计时只随目录行下发（`SubagentView.timing`），界面按原始边界现算：运行中以当前时刻为终点，菜单展开且确有运行行时一条 1 秒时钟前进；已停止的行若仍有 `active`，终点只到 `through`（被中断的轮次），绝不拿更新的会话元数据补齐；没有 `lastTurnEndedAt` 的旧版只显示累计，不把 `updatedAt` 说成「最近一轮结束」。没有计时字段（能力缺失）时行尾不占位。
+计时随目录行下发（`SubagentView.timing`）。菜单展开且存在带 `active` 的运行行时，界面每秒按当前时刻刷新一次；已停止的行若仍有 `active`，只计到 `through`，不推断停止原因。`lastTurnEndedAt` 是可选字段，旧检查点缺失时只显示累计，不用 `updatedAt` 代替。没有计时投影时行尾不占位。
 
 ### 子代理切换与排序
 

@@ -245,7 +245,7 @@ export function subagentIdentityFromProjection(
  * 逐字段验形状，**坏字段丢掉而不是让整条计时消失**：`settledMs` 是承重字段
  * （没有它就不知道已结束轮次的累计），`active` / `lastTurnEndedAt` 各自独立可选。
  *
- * `lastTurnEndedAt` **缺失是正常形态**：0.3.0-rc.1 之前的 v3 冷检查点没有这个字段，
+ * `lastTurnEndedAt` **缺失是正常形态**：旧的 v3 冷检查点可能没有这个字段，
  * 界面因此只显示累计耗时，绝不拿会话语义上的 `updatedAt` 冒充「最近一轮结束」。
  */
 export function subagentTimingFromProjection(value: unknown): SubagentTimingView | undefined {

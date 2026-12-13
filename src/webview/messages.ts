@@ -595,9 +595,9 @@ export const MESSAGES = {
     zh: (open: string, total: string) => `本轮已运行 ${open} · 累计 ${total}`,
     en: (open: string, total: string) => `current turn ${open} · total ${total}`,
   },
-  subagentTimingInterrupted: {
-    zh: (total: string) => `上一轮未结束，计时截至中断时刻 · 累计 ${total}`,
-    en: (total: string) => `previous turn did not finish; timer stopped at the interruption · total ${total}`,
+  subagentTimingStopped: {
+    zh: (total: string) => `计时截至最后一次更新 · 累计 ${total}`,
+    en: (total: string) => `as of the last update · total ${total}`,
   },
   subagentTimingEndedAt: {
     zh: (clock: string, total: string) => `最近一轮结束于 ${clock} · 累计 ${total}`,

@@ -363,8 +363,8 @@ export interface Texts {
   subagentTimingTotal: (duration: string) => string;
   /** 子代理计时：运行中本轮已运行时长 + 累计。 */
   subagentTimingRunning: (open: string, total: string) => string;
-  /** 子代理计时：上一轮没有正常收尾，计时冻结在中 interrupt 的切面。 */
-  subagentTimingInterrupted: (total: string) => string;
+  /** 子代理计时：已停止，但尚无本轮的结束记录。 */
+  subagentTimingStopped: (total: string) => string;
   /** 子代理计时：最近一轮结束的本地钟点 + 累计。 */
   subagentTimingEndedAt: (clock: string, total: string) => string;
   /** 子代理耗时格式（秒 / 分 / 小时 / 天；分秒补零由 `subagentTiming.ts` 负责）。 */

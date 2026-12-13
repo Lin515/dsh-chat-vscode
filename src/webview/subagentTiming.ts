@@ -6,8 +6,7 @@
  * 轮次、也不猜状态：
  *
  * - **运行中**：终点是当前时刻（菜单开着且有运行行时才走时钟，见 `App.tsx`）；
- * - **已停止且有 `active`**：终点是该轮的同一切面 `through`——被中断的未结束轮次
- *   计时冻结在中断的那一刻，绝不拿更新的会话元数据补齐；
+ * - **已停止且有 `active`**：终点是该轮的同一切面 `through`，不推断停止原因；
  * - **已停止且无 `active`**：只显示 `settledMs`（已结束轮的累计）；`lastTurnEndedAt`
  *   存在时才显示「最近一轮结束于 …」，旧版没有这个字段就只显示累计。
  *
@@ -20,7 +19,7 @@ import type { SubagentTimingView } from "../shared/chat";
 export interface SubagentTimingTexts {
   subagentTimingTotal: (duration: string) => string;
   subagentTimingRunning: (open: string, total: string) => string;
-  subagentTimingInterrupted: (total: string) => string;
+  subagentTimingStopped: (total: string) => string;
   subagentTimingEndedAt: (clock: string, total: string) => string;
   durationSeconds: (seconds: number) => string;
   durationMinutes: (minutes: number, seconds: string) => string;
@@ -120,10 +119,10 @@ export function subagentTimingFace(
       );
     return { compact: total, detail };
   }
-  // 已停止：有 active = 那一轮没有正常收尾，计时冻结在中断切面；没有 active 时
+  // 已停止：有 active 时计时冻结在最后已知切面；没有 active 时
   // 只有 lastTurnEndedAt 能证明「最近一轮何时结束」，旧版缺它就只报累计。
   const detail = timing.active !== undefined
-    ? texts.subagentTimingInterrupted(total)
+    ? texts.subagentTimingStopped(total)
     : timing.lastTurnEndedAt === undefined
       ? texts.subagentTimingTotal(total)
       : texts.subagentTimingEndedAt(formatSubagentClock(timing.lastTurnEndedAt, locale), total);

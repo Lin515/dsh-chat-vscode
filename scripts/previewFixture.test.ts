@@ -1094,7 +1094,7 @@ for (const [label, check] of must) {
 
   const timed = buildStateWith("zh-cn", "&timing=1");
   const nodes = new Map((timed.subagentTree?.nodes ?? []).map((node) => [node.id, node.timing]));
-  assert.equal(nodes.get("sub-1")!.settledMs, 5100, "运行中的行带已结束轮累计");
+  assert.equal(nodes.get("sub-1")!.settledMs, 2000, "运行中的行带已结束轮累计");
   assert.ok(nodes.get("sub-1")!.active, "运行中的行带 active 切面（时长由界面按 now 算）");
   assert.ok(nodes.get("sub-1")!.active!.through >= nodes.get("sub-1")!.active!.since, "active 边界有序");
   assert.equal(nodes.get("sub-1")!.lastTurnEndedAt, undefined, "运行中的行没有上一轮结束时刻");

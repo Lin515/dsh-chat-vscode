@@ -2471,16 +2471,16 @@
        * - 旧版冷检查点（只有 `settledMs`，没有结束时刻 → 只说累计）；
        * - 没有计时证据（不挂字段，行尾不占位）。
        *
-       * 数值取自官方 dsh-v0.3.0-rc.1 `subagentTiming` 投影回归的边界（settled 5100 /
-       * 中断轮 settled 200 / 旧 v3 检查点 4000），时间戳按预览时刻平移到可读距离；
+        * 采用官方 ui-subagent 的 conversation-ui.client.spec.tsx 运行、停止和结束样例，
+        * 时间戳统一平移到预览时钟，另保留旧 v3 检查点仅有累计的形态；
        * 这是**预览专用**素材，不进生产 State 的默认值，也不伪造真实会话日志。
        */
       if (query.get("timing") === "1") {
         const timingBySession = {
-          "sub-1": { settledMs: 5100, active: { since: now - 95000, through: now - 5000 } },
+          "sub-1": { settledMs: 2000, active: { since: now - 2000, through: now - 1500 } },
           "sub-1-1": { settledMs: 4000 },
-          "sub-2": { settledMs: 200, active: { since: now - 65000, through: now - 62000 } },
-          "sub-3": { settledMs: 5100, lastTurnEndedAt: now - 139000 }
+          "sub-2": { settledMs: 2000, active: { since: now - 1000, through: now - 400 } },
+          "sub-3": { settledMs: 4000, lastTurnEndedAt: now - 400 }
         };
         const attachTiming = (row) => timingBySession[row.id] ? { ...row, timing: timingBySession[row.id] } : row;
         state.subagentEntries = state.subagentEntries.map(attachTiming);

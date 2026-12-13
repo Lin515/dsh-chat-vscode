@@ -2551,7 +2551,7 @@ export class ChatController implements vscode.Disposable {
           this.subagentContextOf(scope),
           // 目录的先后同样在这一层现算（`orderedCatalog`）：会话片段与目录帧
           // 帧必须给同一个顺序，否则后到的那一帧会把界面上的先后改回去
-          scope ? this.orderedCatalog(scope.subagentEntries) : undefined,
+          scope ? this.displayCatalog(scope.subagentEntries) : undefined,
           this.subagentTreeOf(scope),
         ),
       ),
@@ -2583,7 +2583,7 @@ export class ChatController implements vscode.Disposable {
       undefined,
       this.subagentContextOf(scope),
       // 目录的先后与快照同源（见 `orderedCatalog`）：两个生产者给同一个顺序
-      scope ? this.orderedCatalog(scope.subagentEntries) : undefined,
+      scope ? this.displayCatalog(scope.subagentEntries) : undefined,
       this.subagentTreeOf(scope),
     );
   }
@@ -4891,7 +4891,6 @@ export class ChatController implements vscode.Disposable {
           // （它不区分是不是子代理），而普通会话的状态这里用不着——列表这一份是权威的
           // 完整视图，凡是被它认成普通会话的 id 就从账本上退掉，别只增不删。
           this.subagentRunning.delete(item.sessionId);
-          this.forgetSubagentTiming(item.sessionId);
         }
       }
       const root = this.rootPath();
@@ -8307,6 +8306,8 @@ export class ChatController implements vscode.Disposable {
       if (knownCut !== undefined && cut <= knownCut) return false;
       this.subagentTimingCuts.set(childSessionId, cut);
     } else if (knownCut !== undefined) return false;
+    // 请求发出后到达的投影是更新的存活证据，旧列表不能裁掉它和对应的树节点。
+    for (const candidates of this.subagentIndexPruneCandidates) candidates.delete(childSessionId);
     if (sameSubagentTiming(known, timing)) return false;
     this.subagentTimings.set(childSessionId, timing);
     return subagentTimingDisplayChanged(
@@ -8327,7 +8328,7 @@ export class ChatController implements vscode.Disposable {
    *
    * 只收 `origin === 'subagent'` 且投影值可用的行；**缺键不清旧值**（这一版没有这项
    * 能力不等于计时归零）。完整列表里不再出现的候选交给 `forgetSubagentTiming` 退掉，
-   * 与排序 / 血缘账本同一份裁剪候选。
+   * 与血缘账本共用裁剪候选，不依赖排序时间是否存在。
    *
    * @returns 当前显示真的变了的会话 id（只推包含它们的目录 / 树）。
    */
@@ -8346,7 +8347,10 @@ export class ChatController implements vscode.Disposable {
       if (this.noteSubagentTiming(item.sessionId, timing, item.projections?.asOfSeq)) changed.add(item.sessionId);
     }
     for (const id of pruneCandidates) {
-      if (!retained.has(id)) this.forgetSubagentTiming(id);
+      if (!retained.has(id) && this.subagentTimings.has(id)) {
+        this.forgetSubagentTiming(id);
+        changed.add(id);
+      }
     }
     return changed;
   }
@@ -8625,7 +8629,7 @@ export class ChatController implements vscode.Disposable {
     if (this.scopes.has(catalog.sessionId)) {
       this.deliver(catalog.sessionId, {
         type: "subagents/list",
-        entries: this.orderedCatalog(catalog.entries).map((entry) => this.resolveSubagentDisplay(entry)),
+        entries: this.displayCatalog(catalog.entries),
       });
     }
     this.syncSubagentContext(catalog.sessionId);
@@ -8642,6 +8646,11 @@ export class ChatController implements vscode.Disposable {
    */
   private orderedCatalog(entries: readonly SubagentView[]): SubagentView[] {
     return orderSubagentEntries(entries, this.subagentActivityAt);
+  }
+
+  /** 首帧、会话补丁与目录增量在同一处补齐实时计时与显示名。 */
+  private displayCatalog(entries: readonly SubagentView[]): SubagentView[] {
+    return this.orderedCatalog(entries).map((entry) => this.resolveSubagentDisplay(entry));
   }
 
   /**
@@ -8926,7 +8935,7 @@ export class ChatController implements vscode.Disposable {
     const pruneCandidates = new Set([...this.subagentActivityAt.keys(), ...this.subagentSettlementsPending]);
     // 血缘索引与排序账本吃同一份完整列表：索引也记下「请求前已有」的候选，等待期间
     // 新注册 / 更新的节点由 `noteSubagentIndex` 从候选里摘掉（见 `subagentIndexPruneCandidates`）。
-    const indexCandidates = new Set(this.subagentIndex.keys());
+    const indexCandidates = new Set([...this.subagentIndex.keys(), ...this.subagentTimings.keys()]);
     this.subagentOrderPruneCandidates.add(pruneCandidates);
     this.subagentIndexPruneCandidates.add(indexCandidates);
     try {
@@ -8940,11 +8949,9 @@ export class ChatController implements vscode.Disposable {
       if (applied) {
         // 同一段同步续体内先结算再注销候选，避免返回调用者的 await 空档漏掉实时更新。
         activityChanges = this.noteSubagentTimes(items, pruneCandidates);
-        // 索引裁剪也在候选仍登记时完成：候选只有在响应到达的同一段同步代码里才可信。
+        // 先记下被裁剪的计时行供重推，再清理索引（删除索引也会连带清理计时）。
+        timingChanges = this.noteSubagentTimings(items, indexCandidates);
         this.noteSubagentIndexFromList(items, indexCandidates);
-        // 计时与排序 / 血缘共用同一份完整列表与裁剪候选：未打开 scope 的子会话
-        // 也能在这一刻拿到 `subagentTiming`（见 `noteSubagentTimings`）。
-        timingChanges = this.noteSubagentTimings(items, pruneCandidates);
         this.subagentListAppliedSeq = requestSeq;
       }
       return { value, generation, requestSeq, activityChanges, timingChanges, applied };

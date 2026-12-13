@@ -171,7 +171,7 @@ const en = dictionaryFor("en");
   );
   assert.deepStrictEqual(interrupted, {
     compact: "1s",
-    detail: "previous turn did not finish; timer stopped at the interruption · total 1s",
+    detail: "as of the last update · total 1s",
   });
   console.log("  ③ 文案：中英时长分档 / 结束时刻 / 旧版不猜 / 中断说明 ✓");
 }
@@ -302,6 +302,7 @@ function makeDriver() {
     onEventFrame(frame: Record<string, unknown>): Promise<void>;
     onControlFrame(frame: Record<string, unknown>): void;
     invalidateSubagentCatalogs(): void;
+    snapshotFor(viewId: string): { subagentEntries: Entry[] };
     registerSubagent(scope: unknown, entry: unknown): void;
     projectionHandlers: never;
   };
@@ -430,6 +431,8 @@ function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | 
   const end = { settledMs: 5_100, lastTurnEndedAt: 12_000 };
   d.internals.onControlFrame({ ...live, seq: 20, changes: [{ key: "subagentTiming", val: end }] });
   assert.deepStrictEqual(lastRow(d.frames, "v1", ID_A)?.timing, end, "只看父会话也应立即收到子代理收尾计时");
+  const snapshotTiming = () => d.internals.snapshotFor("v1").subagentEntries.find((row) => row.id === ID_A)?.timing;
+  assert.deepStrictEqual(snapshotTiming(), end, "完整快照与实时目录一致");
   d.internals.onControlFrame({ ...live, seq: 21, changes: [] });
   d.internals.onControlFrame(live);
   await d.refresh();
@@ -438,6 +441,13 @@ function lastParentRow(frames: Captured[], viewId: string, id: string): Entry | 
   d.internals.invalidateSubagentCatalogs();
   d.internals.onControlFrame({ type: "baseline", value: { projections: { [ID_A]: childRow({ settledMs: 500 }, 2).projections } } });
   assert.deepStrictEqual(lastRow(d.frames, "v1", ID_A)?.timing, { settledMs: 500 }, "换连接后接受更低的真实水位");
+  state.items = [parentRow()];
+  const pending = d.refresh();
+  d.internals.onControlFrame({ ...live, seq: 3 });
+  await pending;
+  assert.deepStrictEqual(snapshotTiming(), live.value, "请求期间收到的新计时不被旧列表裁掉");
+  await d.refresh();
+  assert.equal(snapshotTiming(), undefined, "下一份完整列表仍缺席时清除计时");
 }
 
 console.log("\nsubagentTiming: all assertions passed");
