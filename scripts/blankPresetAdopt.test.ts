@@ -489,6 +489,38 @@ async function historyHarness() {
 }
 
 const unrecorded = { sessionListMetadata: { blank: false }, agentPresetSelectable: true, agentPreset: null };
+
+/** 空壳会话的夹具：列表整份失败时宿主账本里没有这条会话行（见第 7 项）。 */
+async function blankShellHarness(options: { listFails?: boolean } = {}) {
+  const { c, client, frames } = makeController([{ sessionId: SHELL, blank: true }]);
+  if (options.listFails === true) {
+    client.listSessions = async () => {
+      throw new Error("session/list down");
+    };
+  }
+  c.bindView("v1");
+  await settle();
+  try {
+    await c.refreshSessions();
+  } catch {
+    // 列表整份失败：宿主账本里没有这条会话行
+  }
+  await c.openSession("v1", SHELL);
+  await settle();
+  client.live.add(SHELL);
+  let seq = 1;
+  const update = (values: Record<string, unknown>) => c.onControlFrame({
+    type: "projection", sessionId: SHELL, seq: ++seq,
+    changes: Object.entries(values).map(([key, val]) => ({ key, val })),
+  });
+  const select = (id: string) => c.handle({ type: "setAgentPreset", id, sessionId: SHELL }, "v1");
+  return { c, client, frames, update, select, state: () => c.snapshotFor("v1") };
+}
+
+/** 发给服务端的预设改选次数（`agentPresets/select`）。 */
+const presetSelectCalls = (client: { calls: { method: string }[] }): number =>
+  client.calls.filter((call) => call.method === "agentPresets/select").length;
+
 {
   const { c, client, update, state, select, frames } = await historyHarness();
   update({ agentPreset: "standard", sessionListMetadata: { blank: false } });
@@ -563,3 +595,156 @@ for (const mode of ["record", "lock", "reconnect"]) {
   if (mode === "lock") assert.strictEqual(state().agentPresetChoice, "locked");
 }
 console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、锁定和重连隔离 ✓");
+
+// ============================================================================
+// 预设链路三项已复现缺陷的回归（2026-12-14 代码审查第 4、5、7 项）
+// ============================================================================
+
+// ---------- 第 4 项：组装查询的一次瞬时失败不许按死后续重试 ----------
+//
+// 现场：`ensureComposedPreset` 在发 RPC **之前**就把 `scope.composedPreset` 占上了（它
+// 既是缓存又是在途标记）。非 `gateway/lookup-not-found` 的错误直接 return，三轮
+// `lookup-not-found` 走完也直接返回——占位都留着。此后再有 `applyAgentPresetProjection`
+// 都在「已有占位」这一步早退，输入区的预设入口本轮再也不出现。
+{
+  const { client, update, state } = await historyHarness();
+  let composedCalls = 0;
+  client.composed = async () => {
+    composedCalls += 1;
+    throw new Error("temporary failure");
+  };
+  update(unrecorded);
+  await settle();
+  assert.strictEqual(composedCalls, 1, "前置：这一趟投影真的去查了组装身份");
+  assert.strictEqual(state().agentPreset, null, "失败时不猜默认值");
+
+  // 「服务恢复」：同一份未记录可选投影再投一次，宿主必须还能再查一次
+  client.composed = async () => {
+    composedCalls += 1;
+    return "ptc";
+  };
+  update(unrecorded);
+  await settle();
+  assert.strictEqual(composedCalls, 2, "瞬时失败之后下一次投影必须重新查询（失败不能留下永久占位）");
+  assert.strictEqual(state().agentPreset, "ptc", "恢复后拿到组装身份，输入区入口才会出现");
+}
+
+// ---------- 第 5 项：首笔在途时再选，宿主串行补发末次目标 ----------
+//
+// 现场：`scope.presetSelection?.generation === generation` 早退把第二次点击丢了；界面
+// 卡片点完立即关菜单、没有提交中禁用态，于是用户看到的是「点了没反应、停在第一档」。
+{
+  const { client, update, state, select, frames } = await historyHarness();
+  // 组装身份给一个与末次目标不同的档：先选 ptc，再选 standard，最终必须停在 standard
+  client.composed = async () => "standard";
+  update(unrecorded);
+  await settle();
+  assert.strictEqual(state().agentPreset, "standard", "前置：未记录会话查到组装身份 standard");
+
+  const sent: string[] = [];
+  const resolves: ((id: string) => void)[] = [];
+  client.selectAgentPreset = (agentId: string, agentPreset: string) => {
+    client.calls.push({ method: "agentPresets/select", params: { agentId, agentPreset } });
+    sent.push(agentPreset);
+    return new Promise<string>((resolve) => resolves.push(resolve));
+  };
+
+  const first = select("ptc");
+  await settle();
+  const second = select("standard");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "首笔在途时不许并发发出第二笔（服务端记序不由点序决定）");
+
+  resolves[0]("ptc");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc", "standard"], "首笔结束后补发末次目标，不丢弃这次点击");
+
+  resolves[1]("standard");
+  await first;
+  await second;
+  await settle();
+  assert.strictEqual(state().agentPreset, "standard", "最终停在末次选择");
+  assert.deepStrictEqual(warnings(frames), [], "两笔都成功，不该有失败提示");
+}
+
+// ---------- 第 7 项：列表失败 / 缺行时，空壳改选按肯定证据放行或明确提示 ----------
+//
+// 现场：`isBlankShell` 要求 `session/list` 那一行存在且 `blank === true`，列表整份失败或
+// 缺行时返回 false；而界面按投影显示空壳入口（`agentPresetChoice === "blank"`）。
+// 入口可见、点击后一条 RPC 都不发、也没有提示。「没有这一行」与「明确不是空壳」必须分开。
+
+// a) 投影 `sessionListMetadata.blank === true`：这是肯定证据，放行
+{
+  const { client, update, select, state, frames } = await blankShellHarness({ listFails: true });
+  update({ agentPresetSelectable: true, sessionListMetadata: { blank: true }, agentPreset: null });
+  await settle();
+  assert.strictEqual(state().agentPresetChoice, "blank", "前置：入口按投影显示（界面本来就能点到）");
+  const before = presetSelectCalls(client);
+  await select("standard");
+  await settle();
+  assert.strictEqual(presetSelectCalls(client), before + 1, "列表整份失败但投影说 blank，必须放行这一笔");
+  assert.strictEqual(client.presetOf(SHELL), "standard", "服务端真的收到了这次改选");
+  assert.deepStrictEqual(warnings(frames), [], "放行成功不该有提示");
+}
+
+// b) 列表缺行且没有 blank 投影：判不出来，明说这次没生效而不是静默
+{
+  const { update, select, client, state, frames } = await blankShellHarness({ listFails: true });
+  update({ agentPresetSelectable: true, agentPreset: null });
+  await settle();
+  assert.strictEqual(state().agentPresetChoice, "blank", "前置：界面仍按投影显示空壳入口");
+  const before = presetSelectCalls(client);
+  await select("standard");
+  await settle();
+  assert.strictEqual(presetSelectCalls(client), before, "判不出来时不假装生效");
+  assert.deepStrictEqual(warnings(frames), ["@agentPresetUnavailable"], "判不出来时明确提示，不静默丢弃");
+}
+
+// c) 列表行在、且明确不说空：维持原来的保守 no-op，不提示（这不是「判不出来」）
+{
+  const { client, update, select, state, frames } = await historyHarness();
+  update({ agentPresetSelectable: true, agentPreset: null });
+  await settle();
+  assert.strictEqual(state().agentPresetChoice, "blank", "前置：缺 sessionListMetadata 投影时入口仍可见");
+  const before = presetSelectCalls(client);
+  await select("standard");
+  await settle();
+  assert.strictEqual(presetSelectCalls(client), before, "有肯定证据说它不是空壳时不写入（旧口径不变）");
+  assert.deepStrictEqual(warnings(frames), [], "这条是「明确不是空壳」，不是「判不出来」：保持静默");
+}
+
+// ---------- 反向：串行化与新准入判据不许松动既有口径 ----------
+{
+  const { c, client, update, state, select } = await historyHarness();
+  update(unrecorded);
+  await settle();
+  const scope = c.scopes.get(SHELL)!;
+  const before = presetSelectCalls(client);
+  scope.running = true;
+  await select("standard");
+  scope.running = false;
+  assert.strictEqual(presetSelectCalls(client), before, "运行中不写入（串行化不绕过这道闸）");
+  update({ agentPresetSelectable: false, agentPreset: "ptc" });
+  assert.strictEqual(state().agentPresetChoice, "locked");
+  await select("standard");
+  assert.strictEqual(presetSelectCalls(client), before, "锁定后不写入");
+}
+{
+  const { client, update, state, select } = await historyHarness();
+  update(unrecorded);
+  await settle();
+  let finish!: (id: string) => void;
+  client.selectAgentPreset = (agentId: string, agentPreset: string) => {
+    client.calls.push({ method: "agentPresets/select", params: { agentId, agentPreset } });
+    return new Promise<string>((resolve) => { finish = resolve; });
+  };
+  // 选择等待期间收到同会话的新投影与锁定：那是更新的权威事实
+  const selecting = select("standard");
+  await settle();
+  update({ agentPreset: "ptc", agentPresetSelectable: false });
+  finish("standard");
+  await selecting;
+  assert.strictEqual(state().agentPreset, "ptc", "迟到的选择回执不能覆盖新投影");
+}
+
+console.log("blankPresetAdopt: 预设失败可重试、连点串行化、空壳准入按肯定证据 ✓");

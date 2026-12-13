@@ -73,8 +73,9 @@ const HOST_MARKERS: string[] = [
   // 斜杠命令
   "unknownCommand",
   "commandFailed",
-  // agent 预设（切换被服务端拒绝）
+  // agent 预设（切换被服务端拒绝 / 连空壳与否都判不出来时明说没生效）
   "agentPresetFailed",
+  "agentPresetUnavailable",
   // 历史 / 分支
   // （`branchCreated` 已随「成功且视图已切到新分支 = 原位反馈」的口径删掉：宿主不再发它）
   "branchNoAnchor",

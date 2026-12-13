@@ -232,6 +232,14 @@ export const MESSAGES = {
     zh: (reason: string) => `切换 Agent 预设失败：${reason}`,
     en: (reason: string) => `Could not switch the agent preset: ${reason}`,
   },
+  /**
+   * 改选时连「这条会话还是不是空壳」都判不出来（`session/list` 缺这一行、也没有
+   * `sessionListMetadata` 投影）：不假装生效，也不静默吞掉这次点击。
+   */
+  agentPresetUnavailable: {
+    zh: "会话状态尚未同步，无法切换 Agent 预设，请稍后重试。",
+    en: "The session state has not synced yet, so the agent preset cannot be changed. Try again shortly.",
+  },
 
   placeholderFirst: { zh: "发消息或创建任务，/ 调用指令，@ 文件或对话", en: "Send a message or start a task; / for commands, @ for files or chats" },
   placeholderFollowUp: { zh: "继续追问…", en: "Ask a follow-up" },

@@ -4107,6 +4107,12 @@ export class ChatController implements vscode.Disposable {
    * 失败一律如实报出来（服务端对已锁定的会话回 `agent-preset/locked`，对不存在的
    * id 回 `agent-preset/not-found`，两者都带 `details.reason`）：这是用户刚刚做的
    * 一次明确选择，静默回退会让标签莫名其妙地弹回原值（官方也因此把拒绝做成横幅）。
+   *
+   * **同一代跟随流上的选择串行送达**：前一笔还在路上时再点，不丢弃、也不并发发出——
+   * 只把**末次**想要的那一档记进 `presetSelection.wanted`，前一笔回来后比一次
+   * 「服务端已应用的值 vs 末次目标」，不同才补发一笔。并发两笔没有意义：服务端的
+   * 记序不保证等于用户点序，最终停在哪一档就看运气（用户 2026-12-14 报障：连点
+   * 两档只发出第一笔）。
    */
   private async selectAgentPreset(viewId: string, id: string, sessionId: string | null): Promise<void> {
     if ((this.viewSessions.get(viewId) ?? null) !== sessionId || !this.agentPresetSelectable ||
@@ -4126,19 +4132,49 @@ export class ChatController implements vscode.Disposable {
     }
     const client = this.client;
     const generation = this.followGenerations.get(scope.sessionId);
+    const choice = scope.agentPresetChoice;
     if (!client || generation === undefined || scope.subagentAddress || scope.running ||
-        scope.agentPresetChoice === "locked" || scope.presetSelection?.generation === generation ||
-        (scope.agentPreset ?? scope.composedPreset?.id) === id) return;
-    if (scope.agentPresetChoice !== "history" && !this.isBlankShell(scope.sessionId)) return;
-    const selection = { generation };
+        choice === "locked") return;
+    // 一笔在途：只记末次目标，等它回来再决定补不补发（见上面的方法注释）
+    if (scope.presetSelection?.generation === generation) {
+      scope.presetSelection.wanted = id;
+      return;
+    }
+    if ((scope.agentPreset ?? scope.composedPreset?.id) === id) return;
+    // 空壳才放行；「判不出来」与「明确不是空壳」必须分开（见 `presetAdmission`）：
+    // 前者明说这次没生效，后者维持原来的保守 no-op。
+    const admission = this.presetAdmission(scope);
+    if (admission === "unknown") {
+      this.log(`[preset] 无法确认会话 ${scope.sessionId} 是否为空壳，这次改选不发送`);
+      this.notify({
+        sessionId: scope.sessionId,
+        level: "warn",
+        kind: "agentPresetUnavailable",
+        text: "@agentPresetUnavailable",
+      });
+      return;
+    }
+    if (admission === "deny") return;
+    const selection: NonNullable<SessionScope["presetSelection"]> = { generation, wanted: id };
     scope.presetSelection = selection;
     const current = () => this.followIsCurrent(scope, client, generation) && scope.presetSelection === selection;
+    let target = id;
     try {
-      const applied = await client.selectAgentPreset(scope.sessionId, id);
-      if (!current() || typeof applied !== "string" || !applied) return;
-      scope.composedPreset = undefined;
-      scope.agentPreset = applied;
-      this.publishSessionPreset(scope);
+      for (;;) {
+        const applied = await client.selectAgentPreset(scope.sessionId, target);
+        if (!current()) return;
+        if (typeof applied === "string" && applied) {
+          scope.composedPreset = undefined;
+          scope.agentPreset = applied;
+          this.publishSessionPreset(scope);
+        }
+        const wanted = selection.wanted;
+        if (wanted === undefined || wanted === target || wanted === scope.agentPreset) return;
+        // 排队的那一笔同样要过「运行中 / 已锁定不许切换」这道闸（服务端纪律）。
+        // 这期间已经开始了生成：不再补发，标签由投影收敛。
+        if (scope.running || this.presetChoiceLocked(scope)) return;
+        target = wanted;
+      }
     } catch (error) {
       if (!current()) return;
       const details = error instanceof DshApiError ? error.details : undefined;
@@ -4148,7 +4184,7 @@ export class ChatController implements vscode.Disposable {
           : error instanceof Error
             ? error.message
             : String(error);
-      this.log(`[preset] 切换失败（${id}）：${reason}`);
+      this.log(`[preset] 切换失败（${target}）：${reason}`);
       // 归属取**发起那一刻**那个会话（`scope` 就是发起时的域，切走也不会画到新会话）
       this.notify({
         sessionId: scope.sessionId,
@@ -4159,6 +4195,44 @@ export class ChatController implements vscode.Disposable {
     } finally {
       if (scope.presetSelection === selection) scope.presetSelection = undefined;
     }
+  }
+
+  /**
+   * 这次改选预设能不能落到 `agentPresets/select` 上。
+   *
+   * 服务端只允许**还没开始过对话的空壳**改选；历史主会话另有一条肯定证据
+   * （`agentPresetChoice === "history"`，见 `applyAgentPresetProjection`）。所以光看
+   * `agentPresetChoice !== "history"` 不够，还要拿到「它确实是空壳」的肯定证据，判据
+   * 与建壳 / 复用同一条（`isBlankShell`：列表行说空、本地没见过它说话），再加上
+   * `sessionListMetadata` 投影自己说的 `blank === true`——`session/list` 整份失败或
+   * 缺行时行查不到，投影是那一刻唯一还在的证据（用户 2026-12-14 报障：入口可见、
+   * 点了既不发 RPC 也没有提示）。
+   *
+   * 三档分明，**不许把「没有这一行」与「明确不是空壳」混成同一个静默 return**：
+   * - `allow`：`history` 档，或拿到空壳的肯定证据；
+   * - `deny`：有肯定证据说它不是空壳（本地见它说过话 / 列表行在且不说空）；
+   * - `unknown`：两样证据都没有——调用方必须明确提示，不假装生效、也不静默丢弃。
+   */
+  private presetAdmission(scope: SessionScope): "allow" | "deny" | "unknown" {
+    if (scope.agentPresetChoice === "history") return "allow";
+    // 本窗口亲眼见它说过话是最强的一条「不是空壳」证据（列表行可能还没翻面）
+    if (this.engagedSessions.has(scope.sessionId)) return "deny";
+    if (this.isBlankShell(scope.sessionId)) return "allow";
+    const blank = readProjection("sessionListMetadata", scope.projections.get("sessionListMetadata"));
+    if (blank === true) return "allow";
+    if (this.sessionRow(scope.sessionId) !== undefined) return "deny";
+    return "unknown";
+  }
+
+  /**
+   * 此刻是否已被锁定。
+   *
+   * 单独成方法而不是就地比较：`selectAgentPreset` 开头那次早退会让 TS 把
+   * `scope.agentPresetChoice` 收窄成「非 locked」，而选择在途期间投影完全可能把它改成
+   * `locked`——排队的那一笔必须现读一遍这个闸门。
+   */
+  private presetChoiceLocked(scope: SessionScope): boolean {
+    return scope.agentPresetChoice === "locked";
   }
 
   /** 同 client 自动重连不经过 teardownStreams；两条换代路径都要丢掉旧水位和在途请求。 */
@@ -9217,22 +9291,31 @@ export class ChatController implements vscode.Disposable {
     scope.composedPreset = request;
     const current = () => scope.composedPreset === request && !scope.agentPreset && !scope.subagentAddress &&
       this.followIsCurrent(scope, client, request.generation);
-    // follow 的开帧不等后台激活完成，只在明确查不到活 Agent 时短暂重试。
-    for (const wait of [0, 150, 600]) {
-      if (wait) await delay(wait);
-      if (!current()) return;
-      let id: string | undefined;
-      try {
-        id = await client.composedAgentPreset(scope.sessionId);
-      } catch (error) {
-        if (error instanceof DshApiError && error.code === "gateway/lookup-not-found") continue;
+    try {
+      // follow 的开帧不等后台激活完成，只在明确查不到活 Agent 时短暂重试。
+      for (const wait of [0, 150, 600]) {
+        if (wait) await delay(wait);
+        if (!current()) return;
+        let id: string | undefined;
+        try {
+          id = await client.composedAgentPreset(scope.sessionId);
+        } catch (error) {
+          if (error instanceof DshApiError && error.code === "gateway/lookup-not-found") continue;
+          this.log(`[preset] 查询组装预设失败，下一次投影再试：${this.describeError(error)}`);
+          return;
+        }
+        if (current() && id) {
+          request.id = id;
+          this.publishSessionPreset(scope);
+        }
         return;
       }
-      if (current() && id) {
-        request.id = id;
-        this.publishSessionPreset(scope);
-      }
-      return;
+      this.log("[preset] 组装预设三轮都查不到活 Agent，下一次投影再试");
+    } finally {
+      // **失败不许留占位**：`composedPreset` 既是在途标记又是缓存，占住不放会让之后
+      // 每一次 `applyAgentPresetProjection` 都在这里早退——一次瞬时失败就把输入区的
+      // 预设入口按死到本次跟随流结束（用户 2026-12-14 报障）。只有真拿到 id 才留。
+      if (scope.composedPreset === request && request.id === undefined) scope.composedPreset = undefined;
     }
   }
 

@@ -22,7 +22,11 @@
 
 目录 `agentPresets.selectable` 决定是否提供选择功能，会话投影 `agentPresetSelectable` 决定该会话是否锁定。历史主会话还须有 `sessionListMetadata.blank === false` 和明确的可选值 `true`，生成中不允许切换。不能换用摘要的 `blank`：首条消息受理时摘要先变，直到 `turn/start` 两个投影才一起改变。旧版缺可选位时只允许空白会话选择。
 
-`agentPreset` 表示日志记录。未记录时，按会话和跟随流查询 `agentPresets/composed`，只作显示，不猜默认值、不写回；重连重新查询，已记录值优先。选择带上菜单所属的会话 id，直接调用 `agentPresets/select`；仅未绑定窗口暂存新会话选择。已选定不等于锁定，是否仍能切换以服务端投影为准。
+改选时要区分三种证据，不能把「没有这一行」与「明确不是空壳」混成同一个静默返回：`session/list` 的行、`sessionListMetadata.blank` 投影与本地 blank 位任一给出肯定证据即可判定；`session/list` 整份失败或缺少该行时，投影的 `blank === true` 与可选择位就是放行依据。两样证据都没有时须向用户明确说明这次没有生效，不假装成功。`presetAdmission` 是这条判据的唯一实现。
+
+`agentPreset` 表示日志记录。未记录时，按会话和跟随流查询 `agentPresets/composed`，只作显示，不猜默认值、不写回；重连重新查询，已记录值优先。查询失败（含三轮 `lookup-not-found`）之后不能留下在途标记，否则后续投影都在占位处早退、入口再也不出现；下一次投影仍须能重查。
+
+选择带上菜单所属的会话 id，直接调用 `agentPresets/select`；仅未绑定窗口暂存新会话选择。同一跟随流上的选择串行送达：前一笔在途时只记末次目标，回来后与已应用值比较、不同才补发，不并发发出两笔（服务端的记序不保证等于用户点序）。已选定不等于锁定，是否仍能切换以服务端投影为准。
 
 ## 执行目录
 

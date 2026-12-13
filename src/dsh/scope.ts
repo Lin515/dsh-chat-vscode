@@ -211,7 +211,14 @@ export class SessionScope {
   agentPresetChoice: ChatState["agentPresetChoice"];
   /** 仅作显示的活 Agent 身份，按跟随流隔离；请求在途时也占位去重。 */
   composedPreset?: { generation: number; id?: string };
-  presetSelection?: { generation: number };
+  /**
+   * 在途的那一笔预设切换。
+   *
+   * `wanted` 是**末次**想要的那一档：一笔 RPC 还在路上时用户又点了别的档，宿主不并
+   * 发第二笔（服务端记序不保证等于用户点序），只把新的目标记在这里，等前一笔回来后
+   * 再比一次「已应用值 vs `wanted`」，不同才补发（见 `selectAgentPreset`）。
+   */
+  presetSelection?: { generation: number; wanted?: string };
   /** 当前执行目录；只由 workingDirectory 投影更新，不改创建目录与工作区归属。 */
   workingDirectory: string | undefined;
 
