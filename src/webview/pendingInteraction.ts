@@ -9,7 +9,7 @@ import { planReviewOf, type PlanReviewView } from "./planReview";
  * 于是**待处理时它接管输入区**：卡片永远在视野里，界面看起来就是「在等你」。
  * 我们此前把它画在对话流里（作为一段），滚上去就看不见了。
  *
- * 优先级沿官方：plan-review 提问 > 授权（`intent.kind === "approval"`）> 普通提问 >
+ * 本扩展的优先级：plan-review 提问 > 授权（`intent.kind === "approval"`）> 普通提问 >
  * 审批（官方 `dsh-client-ui-user-questions` 里 plan-review 注册 2、普通提问注册 1；
  * `dsh-client-ui-approval` 注册 0，Computer Use 的授权卡再在提问链里按意图收窄）。
  * 这三类提问是**同一条线格式**（都走 `user-questions/request`），区分它们的是题目上的
@@ -60,8 +60,7 @@ const NO_TAKEN_OVER: ReadonlySet<string> = new Set();
 /**
  * 一次算出「谁接管输入区」与「哪些段交给输入区渲染」。
  *
- * - `pending`：与旧的 `pendingInteractionOf` **完全同语义**——plan-review > 普通提问 >
- *   审批，同级取最后一条；没有待处理交互时 `undefined`。
+ * - `pending`：按文件头的优先级选出待处理交互；没有时为 `undefined`。
  * - `takenOver`：要**交给输入区渲染**的那些段的 id。键是 **`segment.id`**，不是
  *   `requestId`——抑制是按段做的（同一张卡的 `requestId` 与段 id 是两回事）。
  *   最多一个元素：官方框架按会话只留一个待处理交互（见文件头）。

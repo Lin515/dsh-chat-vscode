@@ -150,7 +150,7 @@
 - [questionFlow.test.ts](<questionFlow.test.ts>) — 问卷展示口径：一次展开 vs 依次问答（`dshChat.questionBatch`）；问卷记录复制载荷 `questionReplyText`（多选、自定义答案、没答写「已跳过」、计划审阅、题头去重）。
 - [questionRender.test.ts](<questionRender.test.ts>) — 问卷卡片 SSR 渲染；已答节点默认收起与题数、展示阈值无关。
 - [approvalQuestion.test.ts](<approvalQuestion.test.ts>) — 授权意图（`intent.kind = approval`）的收窄与作答：目标 / 范围 / 两个动作 label、`remember` 两方向、旧 `always` 兼容、异常 / 多题 / 有 `wait` 时退回通用问卷，以及宿主线格式验形与摘卡接线。
-- [approvalQuestionRender.test.ts](<approvalQuestionRender.test.ts>) — 授权卡 SSR 渲染：目标 / 范围 / 双语展示文案、默认不勾记忆、无 `remember` 的「允许一次」、应用风险说明、系统输入无记忆，以及远端图标不进入产出。
+- [approvalQuestionRender.test.ts](<approvalQuestionRender.test.ts>) — 授权卡 SSR 渲染：目标、范围、双语展示文案、默认不记忆、应用风险说明、系统输入授权和远端图标过滤。
 - [approvalQuestionBrowser.test.ts](<approvalQuestionBrowser.test.ts>) / [approvalQuestionBrowser.tsx](<approvalQuestionBrowser.tsx>) — 独立 DOM realm 点击生产授权卡：默认只回普通 approve label、勾选记忆后按方向回 `remember` label、重复点击只发一笔、系统输入无勾选框；不连接真实 DSH。
 - [questionRecord.test.ts](<questionRecord.test.ts>) / [questionRecordBrowser.tsx](<questionRecordBrowser.tsx>) — 独立 DOM realm 点击生产 Message 的 tool/question 记录入口，验证中英文、阈值/坏值、逐题前后复看、只读权威答案、整组复制、配置/题数变化与填写提交后的记录交接；同入口可在 Chromium 执行，不连接真实 DSH。
 - [toolRowRender.test.ts](<toolRowRender.test.ts>) — 工具节点渲染断言：技能节点只显示 SKILL 正文（无参数 / 输出标题），读 / 写 / 编辑与技能只在真有可打开目标时提示 Ctrl/Cmd 单击打开；write 未完成原文、空内容、中断失败、安全文本、仅 write 与 diff 交接。

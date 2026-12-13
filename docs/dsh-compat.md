@@ -114,7 +114,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 
 本扩展当前对齐：DSH `0.3.0-rc.1`（next 渠道；2026-12-14 复核自 `0.2.3-alpha.4` 起的两版差异。）<!-- dsh-compat:baseline -->
 
-登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装，见[投影设计](<design-projections.md>)。子代理结束时间、Host 投影诊断元数据、专用权限问卷、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
+登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装。子代理目录显示累计耗时，有结束时间时才显示最近一轮结束时刻，见[投影设计](<design-projections.md>)。权限问卷使用[专用授权卡](<design-messages.md#问卷作答与会话切换>)。Host 投影诊断元数据、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
 
 `0.2.2-rc.2` 新增的失败续跑入口、工作区搜索接口及子代理名称显示仍暂缓（P1）；现有非空发送、文件访问和按会话 id 管理子代理的链路不依赖这些能力。`conversationContinuation` 与 `kind:'retry'` 的含义见[服务端契约](<dsh-server-api.md>)「后续版本的契约变更」。
 
@@ -158,6 +158,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 原生桌面打开端点名（`session/canOpenWorkspacePath` / `session/openWorkspacePath` → `desktopFiles/canOpen` / `desktopFiles/open`） | ≤ 0.2.3-alpha.3 | `src/dsh/client.ts` 的 `canOpenHostPath` / `openHostPath`（共用 `hostDesktop`） | 2026-12-07 | 2027-02-07 | 0.2.3-alpha.4 起原生文件操作归 `@deepseek-ai/dsh-api-workspace-files`，参数与结果不变。两个端点一起换代，共用一个代际记忆；回退判据同上（`endpointRemoved`） |
 | 改动摘要缺少轮次 `cwd` | ≤ 0.2.2-rc.5 | `src/dsh/changes.ts`、`src/shared/changesSummary.ts` | 2026-12-10 | 2027-02-10 | 0.2.3-alpha.1 开始提供轮次根；只有缺字段的旧摘要才回退到创建目录，不用当前执行目录。 |
 | 旧版缺少会话预设可选投影 | ≤ 0.2.3-alpha.4 | `src/dsh/controller.ts` 的 `applyAgentPresetProjection` / `selectAgentPreset` | 2026-12-14 | 2027-02-14 | 缺少 `agentPresetSelectable` 时仅空白会话可切换，不查 `agentPresets/composed`；显式 false 或异常值不允许切换 |
+| 权限问卷旧 `always` 标签 | ≤ 0.2.3-alpha.4 | `src/shared/questionIntent.ts`、`src/webview/approvalQuestion.ts` | 2026-12-14 | 2027-02-14 | 新 `remember` 成对指定持久允许和拒绝，只有缺失时才读旧 `always`；旧标签只用于持久允许，拒绝仍回普通 `reject` |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
