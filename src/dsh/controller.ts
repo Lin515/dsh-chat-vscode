@@ -24,7 +24,6 @@ import type {
   PendingMessageView,
   ProviderGroupView,
   QuestionAnswerView,
-  QuestionView,
   ScheduleItemView,
   ScheduleProjectView,
   SessionRefView,
@@ -45,6 +44,7 @@ import { buildAgentDiffTexts, decodeChangesDiff, type AgentDiff } from "./change
 import type { AgentDiffDocuments } from "./agentDiffDocuments";
 import { changesSummaryKey, changesTurnRoot, resolveChangePath } from "../shared/changesSummary";
 import { localizedTextFrom } from "../shared/localizedText";
+import { questionItemsFromWire } from "../shared/questionView";
 import {
   ATTACH_BYTES_LIMIT,
   buildPromptContent,
@@ -9670,21 +9670,14 @@ export class ChatController implements vscode.Disposable {
       });
       return;
     }
-    const request = held.request as { questions?: QuestionView["items"] };
+    const request = held.request as { questions?: unknown; wait?: unknown };
     scope.adapter?.addQuestion({
       requestId: eventId,
-      items: (request.questions ?? []).map((item) => ({
-        id: item.id,
-        header: item.header,
-        question: item.question,
-        // `detail` 是题目的补充正文（`exit_plan_mode` 拿它装**计划正文**），
-        // `intent` 声明这道题该用哪种界面（`plan-review`）：两个都原样透传，
-        // 界面侧才可能认出「这是一张计划审阅卡」并画出计划来
-        detail: item.detail,
-        options: item.options ?? [],
-        multiSelect: item.multiSelect,
-        intent: item.intent,
-      })),
+      // 题目逐字段验形状后再过线：`detail` 是题目的补充正文（`exit_plan_mode` 拿它
+      // 装**计划正文**），`intent` 声明这道题该用哪种界面（计划审阅 / 授权）。
+      // `wait` 存在时不保留 `approval` 意图——定时问卷可能被只读观察者答复，
+      // 授权必须是一次只有会话所有者能回答的阻塞决定（见 `shared/questionView.ts`）。
+      items: questionItemsFromWire(request.questions, request.wait !== undefined),
       state: "waiting",
     });
   }

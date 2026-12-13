@@ -740,6 +740,20 @@ export interface Texts {
   planReviewApprove: string;
   planReviewDecline: string;
   planReviewDiscuss: string;
+  /** 授权卡（`intent.kind === "approval"`）的无障碍区域名。 */
+  approvalQuestionAria: string;
+  /** 授权卡条带（官方 `approval.waiting`）。 */
+  approvalQuestionWaiting: string;
+  /** 没有服务端「允许」展示文案时的固定按钮。 */
+  approvalEnable: string;
+  /** 无记忆方向时的固定按钮（官方 `approval.allowOnce`）。 */
+  approvalAllowOnce: string;
+  approvalRemember: string;
+  approvalRememberForApp: string;
+  approvalRiskLabel: string;
+  approvalRiskTitle: string;
+  /** 风险说明正文，段落之间以空行分隔。 */
+  approvalRiskNotice: string;
 
   copy: string;
   /**

@@ -1165,6 +1165,23 @@ export const MESSAGES = {
   planReviewApprove: { zh: "确认执行", en: "Approve" },
   planReviewDecline: { zh: "拒绝", en: "Refuse" },
   planReviewDiscuss: { zh: "去聊天里说", en: "Chat about it" },
+  // 授权卡（`intent.kind === "approval"`，Computer Use 的应用 / 系统输入）：
+  // 动作 label 由服务端逐字给出（回给服务端的就是它），这几条只是卡片自己的固定文案。
+  // 官方 `ui-approval` 的 `waiting` / `rememberChoice*` / `allowOnce` 与
+  // `cua` 的 `approvalRisks*` 逐字对齐（见 `dsh-client-ui-approval/src/client/locales.ts`
+  // 与 `cua/src/client/locales.ts`）。
+  approvalQuestionAria: { zh: "操作授权", en: "Permission request" },
+  approvalQuestionWaiting: { zh: "等待授权", en: "Waiting for approval" },
+  approvalEnable: { zh: "允许", en: "Allow" },
+  approvalAllowOnce: { zh: "允许一次", en: "Allow once" },
+  approvalRemember: { zh: "记住我的选择", en: "Remember my choice" },
+  approvalRememberForApp: { zh: "记住对此应用的选择", en: "Remember my choice for this app" },
+  approvalRiskLabel: { zh: "风险提示", en: "Risks" },
+  approvalRiskTitle: { zh: "自动电脑操作风险提示", en: "Computer use risks" },
+  approvalRiskNotice: {
+    zh: "智能体只能访问你已授权的应用，并可在后台读取应用内容、操作应用。\n\n网络游戏、即时通讯等应用可能对自动化操作有所限制。违反相关规则可能导致你在该应用中的账号被暂停使用或封禁。\n\n请自行承担使用风险。如需停止自动化操作，可随时点击 DeepSeek Harness 中的停止按钮。",
+    en: "The agent can access only apps you approve, and can read and control them in the background.\n\nOnline games, messaging apps, and other apps may restrict automation. Violating their rules could result in your account with that app being suspended or banned.\n\nProceed at your own risk. To stop automated control at any time, press Stop in DeepSeek Harness.",
+  },
 
   copy: { zh: "复制", en: "Copy" },
   copied: { zh: "已复制到剪贴板", en: "Copied to clipboard" },

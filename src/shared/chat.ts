@@ -375,14 +375,41 @@ export interface QuestionOption {
 /**
  * 题目的**展示意图**（`AskUserQuestionIntent` 的界面投影）。
  *
- * 线格式里 `intent` 是「这道题该用哪种界面画」的声明，目前只有一种：
- * `plan-review`——`exit_plan_mode` 拿计划正文当 `detail` 来征求确认。
- * 官方据此把请求路由到计划审阅卡而不是通用问卷流程（见 `webview/planReview.ts`）。
+ * 线格式里 `intent` 是「这道题该用哪种界面画」的声明，只换布局、不改可达的答案：
+ * - `plan-review`：`exit_plan_mode` 拿计划正文当 `detail` 来征求确认；
+ * - `approval`：调用方要求一次**有明确动作**的授权（Computer Use 的应用 / 系统输入），
+ *   卡片用服务端点名的两个 label 作答，可没有自由文本（见 `webview/approvalQuestion.ts`）。
  */
 export interface QuestionIntentView {
   kind: string;
   /** 意图点名的「批准」选项 label（判定必须逐字等于它，见 `planReviewOf`）。 */
   approve?: string;
+  /** `approval` 意图点名的拒绝 label。 */
+  reject?: string;
+  /**
+   * `approval` 意图的可选**记忆**选项（0.3.0-rc.1 起的 `remember` 形状）：
+   * 勾选后按按钮方向分别回 `approve` / `reject`。缺席时卡片只给一次性决定。
+   */
+  remember?: { approve: string; reject: string };
+  /**
+   * 旧版（≤ 0.2.3-alpha.4）的单一持久允许 label。
+   *
+   * 旧契约没有「持久拒绝」这一方向，所以它只能承担 remember 的允许一侧；
+   * 新代同时给出 `remember` 时以新字段为准（见 `questionIntentFromWire`）。
+   */
+  always?: string;
+  /**
+   * 目标标识（应用名等）：只用于让人认出「这是哪个应用」，**不是**授权身份。
+   *
+   * 图标字段刻意不过线：远端图标会引入一次界面无法控制的网络请求，卡片只显示名字。
+   */
+  subject?: { name: string };
+  /** 调用方给的本地化展示文案；字段缺失时退回未本地化的原文。 */
+  display?: {
+    question: Record<string, string>;
+    detail?: Record<string, string>;
+    approve?: Record<string, string>;
+  };
 }
 
 export interface QuestionItemView {

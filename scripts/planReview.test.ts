@@ -112,8 +112,13 @@ console.log("planReview: 答案恰好一项、不带 custom ✓");
 {
   const controller = readFileSync(join(APP, "src", "dsh", "controller.ts"), "utf8");
   assert.ok(
-    /detail: item\.detail/.test(controller) && /intent: item\.intent/.test(controller),
-    "waterfall 请求的 `detail` / `intent` 必须透传到界面（丢了就只剩一句问句）",
+    /questionItemsFromWire\(request\.questions, request\.wait !== undefined\)/.test(controller),
+    "waterfall 请求必须经统一的验形入口折成界面题目（`detail` / `intent` 都在里面透传）",
+  );
+  const questionView = readFileSync(join(APP, "src", "shared", "questionView.ts"), "utf8");
+  assert.ok(
+    /item\.detail = detail/.test(questionView) && /item\.intent = intent/.test(questionView),
+    "验形入口必须保留 `detail` 与 `intent`（丢了就只剩一句问句 / 认不出计划审阅）",
   );
 
   const cancelBranch = controller.slice(controller.indexOf('case "cancelQuestion"'));

@@ -600,6 +600,41 @@ for (const [label, check] of must) {
   if (!ok) failed += 1;
 }
 
+// 2b) 授权意图卡（`?approval=1` 应用 / `?approval=system` 系统输入）。
+//
+// 夹具字段逐字取自官方 0.3.0-rc.1 的 CUA 生产者（见预览页那段注释）。这里钉两件事：
+// 应用授权带 `remember` + `subject` + `display`，系统输入**没有** `remember`；默认
+// 预览不带授权卡（否则输入区会被它接管，既有问卷 / 计划审阅的预览形态就看不见了）。
+{
+  const approvalQuestionOfState = (state: AppState) =>
+    state.messages
+      .flatMap((message) => message.segments)
+      .find((segment) => segment.kind === "question" && segment.question.requestId === "evCUApp" || segment.kind === "question" && segment.question.requestId === "evCUASystem");
+  const app = approvalQuestionOfState(buildStateWith("zh-cn", "&approval=1"));
+  const system = approvalQuestionOfState(buildStateWith("en", "&approval=system"));
+  const intentApp = app?.kind === "question" ? app.question.items[0]?.intent : undefined;
+  const intentSystem = system?.kind === "question" ? system.question.items[0]?.intent : undefined;
+  const ok =
+    intentApp?.kind === "approval" &&
+    intentApp.remember?.approve === "Always allow" &&
+    intentApp.remember.reject === "Always deny" &&
+    intentApp.subject?.name === "Notepad" &&
+    intentApp.display?.question.zh !== undefined &&
+    app?.kind === "question" && app.question.items[0]?.detail !== undefined &&
+    intentSystem?.kind === "approval" &&
+    intentSystem.remember === undefined &&
+    system?.kind === "question" && system.question.items[0]?.id === "cua-system-input" &&
+    intentSystem.display?.question.en !== undefined &&
+    // 默认预览不带授权卡：`?approval=` 才是这一档的入口
+    !buildStateWith("zh-cn").messages.some((message) =>
+      message.segments.some(
+        (segment) => segment.kind === "question" && segment.question.items.some((item) => item.intent?.kind === "approval"),
+      ),
+    );
+  console.log(`  ${ok ? "✓" : "✗"} 授权卡夹具：应用带 remember / subject / display，系统输入无 remember，默认预览不占输入区`);
+  if (!ok) failed += 1;
+}
+
 // 3) 键唯一性：同一对象里重复的键在 JS 里**不报错**，后者静默覆盖前者。
 //
 // 判据必须按**对象作用域**来，不能按缩进：不同对象里的同名键（每个 `__push` 都有

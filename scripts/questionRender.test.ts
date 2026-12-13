@@ -534,4 +534,74 @@ console.log("questionRender: ask_user_question 节点渲染成问卷记录 ✓")
 }
 console.log("questionRender: 配置控制待答展示，但两种已答入口均默认收起 ✓");
 
+// ---------- 10. 授权意图的等待段由固定动作卡渲染（不走通用问卷） ----------
+//
+// 这是一条 `user-questions/request`，但在 `Message` 里必须与计划审阅一样先按意图
+// 收窄：普通问卷卡会给自由文本与逐项勾选，而授权只允许两个明确动作。
+{
+  const approvalMessage = {
+    id: "a:cua",
+    role: "assistant",
+    ts: 1_700_000_000_000,
+    segments: [
+      {
+        id: "seg-cua",
+        kind: "question",
+        question: {
+          requestId: "ev-cua",
+          state: "waiting",
+          items: [
+            {
+              id: "cua-app-access",
+              question: "Allow computer use to control Notepad?",
+              detail: "Once allowed, the agent can view and operate this app.",
+              options: [
+                { label: "Allow for this session" },
+                { label: "Deny" },
+                { label: "Always allow" },
+                { label: "Always deny" },
+              ],
+              intent: {
+                kind: "approval",
+                approve: "Allow for this session",
+                reject: "Deny",
+                remember: { approve: "Always allow", reject: "Always deny" },
+                subject: { name: "Notepad" },
+                display: {
+                  question: { en: "Allow agent to control this application via computer use?" },
+                  approve: { en: "Allow for this session" },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    createElement(
+      TextsContext.Provider,
+      { value: dictionaryFor("zh") },
+      createElement(Message, { message: approvalMessage as never, takenOver: new Set() }),
+    ),
+  );
+  assert.ok(html.includes('class="approval-question has-subject"'), "等待中的授权段画成固定动作卡");
+  assert.ok(html.includes("Notepad"), "目标应用名可见");
+  assert.ok(html.includes("Allow agent to control this application via computer use?"), "标题走服务端 display");
+  assert.ok(html.includes('type="checkbox"'), "记忆方向可见（默认未勾选）");
+  assert.ok(!html.includes("question-options"), "不画通用问卷的逐项勾选");
+  assert.ok(!html.includes("<textarea"), "授权卡没有自由文本输入");
+
+  // 被输入区接管的那一段不在流里重复渲染（与审批 / 问卷同一条抑制规则）
+  const taken = renderToStaticMarkup(
+    createElement(
+      TextsContext.Provider,
+      { value: dictionaryFor("zh") },
+      createElement(Message, { message: approvalMessage as never, takenOver: new Set(["seg-cua"]) }),
+    ),
+  );
+  assert.ok(!taken.includes("approval-question"), "被接管的那段不在消息流里再画一次");
+}
+console.log("questionRender: 授权意图走固定动作卡、不画通用问卷 ✓");
+
 console.log("\nquestionRender: all assertions passed");

@@ -49,6 +49,7 @@ import {
   useElapsed,
 } from "./primitives";
 import { ApprovalCard, PlanReviewCard, QuestionCard, formatTps } from "./Rows";
+import { ApprovalQuestionCard } from "./ApprovalQuestionCard";
 import type { PendingInteraction } from "../pendingInteraction";
 import { useComposerCompletion } from "../composerCompletion";
 import { consumeEscape } from "../escapeOwner";
@@ -1018,12 +1019,24 @@ export function Composer({
           （见 `is-plan-review`），否则外层再限一次就成了两层滚动条。 */}
       {pending ? (
         <div
-          className={`composer-interaction${pending.kind === "plan-review" ? " is-plan-review" : ""}`}
+          className={`composer-interaction${
+            pending.kind === "plan-review"
+              ? " is-plan-review"
+              : pending.kind === "approval-question"
+                ? " is-approval-question"
+                : ""
+          }`}
         >
           {pending.kind === "approval" ? (
             <ApprovalCard approval={pending.approval} />
           ) : pending.kind === "plan-review" ? (
             <PlanReviewCard question={pending.question} review={pending.review} />
+          ) : pending.kind === "approval-question" ? (
+            <ApprovalQuestionCard
+              question={pending.question}
+              approval={pending.approval}
+              sessionId={state.session?.id}
+            />
           ) : (
             <QuestionCard
               question={pending.question}

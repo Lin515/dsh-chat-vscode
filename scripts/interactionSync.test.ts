@@ -987,4 +987,56 @@ console.log("interactionSync: 计划审阅记录行为不变 ✓");
 }
 console.log("interactionSync: 同一组题目 id 的第二次提问不被旧记录挡掉 ✓");
 
+// ---------- 12. 授权意图（`intent.kind = approval`）答复 / 撤回后整段摘卡 ----------
+//
+// 授权不是问卷记录：它与工具审批同语义，允许 / 拒绝 / 撤回之后都不该在会话流里留
+// 一张「已作答 1 题」的可展开记录（那不是 durable 事件，重载后又消失）。普通问卷
+// 与计划审阅的「留记录」形态不变（上一节与第 10 节钉着）。
+{
+  const approvalItem = {
+    id: "cua-app-access",
+    question: "Allow computer use to control Notepad?",
+    detail: "Once allowed, the agent can view and operate this app.",
+    options: [
+      { label: "Allow for this session" },
+      { label: "Deny" },
+      { label: "Always allow" },
+      { label: "Always deny" },
+    ],
+    intent: {
+      kind: "approval",
+      approve: "Allow for this session",
+      reject: "Deny",
+      remember: { approve: "Always allow", reject: "Always deny" },
+    },
+  } as never;
+  const add = (adapter: SessionAdapter, requestId: string) =>
+    adapter.addQuestion({ requestId, items: [approvalItem], state: "waiting" });
+
+  // 本窗口答复（`answerQuestion` → `resolveQuestion`）
+  const answered = harness();
+  add(answered.adapter, "ev-cua");
+  assert.strictEqual(resolveInteractions(answered.messages).pending?.kind, "approval-question");
+  answered.adapter.resolveQuestion("ev-cua", { "cua-app-access": { selected: ["Allow for this session"] } });
+  assert.strictEqual(
+    answered.messages.flatMap((m) => m.segments).filter((s) => s.kind === "question").length,
+    0,
+    "答复后授权段整段摘掉，不留通用问卷记录",
+  );
+  assert.strictEqual(answered.messages.length, 0, "独占的空壳消息也一并去掉");
+  assert.strictEqual(resolveInteractions(answered.messages).pending, undefined, "输入区让出来");
+
+  // Host 撤回 / 用户主动撤回（`cancelEvent`）
+  const cancelled = harness();
+  add(cancelled.adapter, "ev-cua-cancel");
+  cancelled.adapter.cancelEvent("ev-cua-cancel");
+  assert.strictEqual(
+    cancelled.messages.flatMap((m) => m.segments).filter((s) => s.kind === "question").length,
+    0,
+    "撤回后授权段同样整段摘掉（不标成「已取消」记录）",
+  );
+  assert.strictEqual(resolveInteractions(cancelled.messages).pending, undefined);
+}
+console.log("interactionSync: 授权意图答复 / 撤回即摘卡 ✓");
+
 console.log("\ninteractionSync: all assertions passed");

@@ -1422,6 +1422,13 @@ button.header-title.is-switcher > svg.is-open {
   overflow: visible;
 }
 
+/* 授权卡（`intent.kind === "approval"`）把允许 / 拒绝放在固定底部，风险说明也在
+   同一张卡里：外层限高会把按钮滚走，所以与计划审阅同口径地让位。 */
+.composer-interaction.is-approval-question {
+  max-height: none;
+  overflow: visible;
+}
+
 /* 上下文条目的 per-form 正文（官方 ContextBody）：标题 + 条目列表。
    窄侧栏里「名字 + 说明」不能挤成一行——名字不压缩、说明换行。 */
 .ctx-body {
@@ -2956,6 +2963,146 @@ body.vscode-high-contrast-light .md-code-surface {
 .approval-actions {
   display: flex;
   gap: calc(6 * var(--dp));
+}
+
+/* 授权意图卡（Computer Use 的应用 / 系统输入）：固定动作 + 可选记忆方向。
+   与普通审批卡的区别是它带着目标、范围与风险说明，所以单独一套类名。 */
+.approval-question {
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+  background: var(--editor-bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: calc(4 * var(--dp)) 0;
+}
+
+.approval-question-strip {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(12 * var(--dp));
+  font-size: var(--font-size-xs);
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+}
+
+.approval-question-strip .card-copy-actions {
+  margin-left: auto;
+}
+
+.approval-question-dot {
+  flex: 0 0 auto;
+  width: calc(8 * var(--dp));
+  height: calc(8 * var(--dp));
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.approval-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--dp));
+  padding: calc(10 * var(--dp)) calc(12 * var(--dp)) 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-question-subject {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--dp));
+  color: var(--description);
+  font-size: var(--font-size-sm);
+}
+
+.approval-question-subject strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.approval-question-title {
+  color: var(--fg);
+  font-size: var(--font-size);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.approval-question-scope {
+  margin: 0;
+  color: var(--description);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+/* 风险说明：官方把它藏在悬停卡里，这里直接铺开——授权卡旁边少一次必须靠悬停
+   才能读到的说明，读屏与窄侧栏也都能看到全文。段落之间保留官方原文的空行。 */
+.approval-question-risk {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--dp));
+  border-top: 1px solid var(--border);
+  padding: calc(8 * var(--dp)) 0 calc(2 * var(--dp));
+  color: var(--description);
+  font-size: var(--font-size-2xs);
+  line-height: 1.5;
+}
+
+.approval-question-risk-label {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.approval-question-risk-title {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.approval-question-risk p {
+  margin: 0;
+}
+
+.approval-question-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(8 * var(--dp)) calc(12 * var(--dp));
+  padding: calc(10 * var(--dp)) calc(12 * var(--dp));
+}
+
+.approval-question-remember {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(6 * var(--dp));
+  flex: 1 1 calc(200 * var(--dp));
+  min-width: 0;
+  color: var(--description);
+  font-size: var(--font-size-2xs);
+  line-height: 1.5;
+}
+
+.approval-question-remember input {
+  flex: 0 0 auto;
+  margin: calc(2 * var(--dp)) 0 0;
+}
+
+.approval-question-remember span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-question-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: calc(8 * var(--dp));
+  margin-left: auto;
+}
+
+.approval-question-buttons .btn {
+  white-space: nowrap;
 }
 
 /* question card (dsh ask_user_question) */

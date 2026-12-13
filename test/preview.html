@@ -2300,6 +2300,86 @@
           state.workspace = { path: "C:\\Users\\me\\Projects\\demo-app", locked: false };
         }
 
+        // 授权意图卡（`?approval=1` 应用 / `?approval=system` 系统输入）。
+        //
+        // **真实来源**：字段逐字取自官方 0.3.0-rc.1 的生产者，不是手编形状——
+        // - 应用访问：`packages/experimental/cua/src/application-access.ts` 的
+        //   `select()`（question / detail / 四个 label / remember / subject / display）；
+        // - 系统输入：`packages/experimental/cua/src/system-input.ts` 的 `approve()` 与
+        //   `system-input-locales.ts` 的 `systemInputControlPrompt`（**没有 remember**）。
+        // 目标图标故意留在夹具里（`subject.icon`）：卡片不应为它发出任何网络请求，
+        // 预览页就能肉眼确认只显示应用名。
+        if (query.get("approval") === "1" || query.get("approval") === "system") {
+          const app = query.get("approval") === "1";
+          const name = "Notepad";
+          const question = app
+            ? `Allow computer use to launch if needed, read, capture, and control ${name}?`
+            : "Allow the agent to directly control your keyboard and mouse?";
+          const detail = app
+            ? "Once allowed, the agent can view and operate this app. You can manage app permissions anytime in plugin settings."
+            : "Once allowed, the agent can send keystrokes and move or click the mouse, which may interrupt what you are doing. This permission applies only to this session and expires when you close the session or restart DeepSeek Harness.";
+          const display = app
+            ? {
+                question: {
+                  en: "Allow agent to control this application via computer use?",
+                  zh: "允许智能体自动操作此应用吗？"
+                },
+                detail: {
+                  en: detail,
+                  zh: "允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。"
+                },
+                approve: { en: "Allow for this session", zh: "本会话允许" }
+              }
+            : {
+                question: {
+                  en: "Allow the agent to directly control your keyboard and mouse?",
+                  zh: "允许智能体直接控制你的键盘和鼠标吗？"
+                },
+                detail: {
+                  en: detail,
+                  zh: "允许后，智能体可直接输入按键、移动和点击鼠标，可能会打断你当前的操作。授权仅在当前会话内有效，关闭会话或重启 DeepSeek Harness 后自动失效。"
+                },
+                approve: { en: "Allow for this session", zh: "本会话允许" }
+              };
+          const approve = display.approve.en;
+          const options = app
+            ? [{ label: approve }, { label: "Deny" }, { label: "Always allow" }, { label: "Always deny" }]
+            : [{ label: approve }, { label: "Deny" }];
+          state.messages.push({
+            id: "a:cua",
+            role: "assistant",
+            ts: now - 8000,
+            model: "DeepSeek-V4-Pro",
+            segments: [{
+              id: app ? "ask-cua-app" : "ask-cua-system",
+              kind: "question",
+              question: {
+                requestId: app ? "evCUApp" : "evCUASystem",
+                state: "waiting",
+                items: [{
+                  id: app ? "cua-app-access" : "cua-system-input",
+                  header: "Computer Use",
+                  question,
+                  detail,
+                  options,
+                  intent: {
+                    kind: "approval",
+                    approve,
+                    reject: "Deny",
+                    ...(app
+                      ? {
+                          remember: { approve: "Always allow", reject: "Always deny" },
+                          subject: { name, icon: "https://example.invalid/notepad.png" }
+                        }
+                      : {}),
+                    display
+                  }
+                }]
+              }
+            }]
+          });
+        }
+
         // 与 blankPresetAdopt.test.ts 中未锁定历史主会话的宿主快照一致。
         if (query.get("preset") === "history") {
           state.running = false;

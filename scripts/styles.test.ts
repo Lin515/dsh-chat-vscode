@@ -3141,8 +3141,12 @@ console.log("styles: 贴底（规则在 autoScroll.ts；App 只剩接线；回�
     "utf8",
   );
   assert.ok(
-    /pending\.kind === "plan-review" \? " is-plan-review" : ""/.test(composer),
+    /pending\.kind === "plan-review"\s*\?\s*" is-plan-review"/.test(composer),
     "Composer 要按 pending 的种类给外层挂 .is-plan-review",
+  );
+  assert.ok(
+    /pending\.kind === "approval-question"\s*\?\s*" is-approval-question"/.test(composer),
+    "授权意图卡也要让外层让位（`.is-approval-question`），否则允许 / 拒绝会被滚走",
   );
   assert.ok(
     /pending\.kind === "plan-review" \? \(\s*<PlanReviewCard/.test(composer),

@@ -259,4 +259,79 @@ console.log("pendingInteraction: plan-review 优先级最高、收窄不了退�
 }
 
 console.log("pendingInteraction: 待处理交互的选举与接管 ✓");
+
+// ---------- 授权意图（`intent.kind === "approval"`）的优先级与退回 ----------
+//
+// 授权卡比普通提问更靠前：它是一道阻塞的许可决定，不能让同一会话里的普通问卷先
+// 占住输入区（用户就看不到授权请求了）。计划审阅仍最高；形状不完整的授权请求
+// 按普通提问处理，所有选项继续可达。
+{
+  const approvalQuestion = (id: string, state: QuestionView["state"] = "waiting"): QuestionView => ({
+    requestId: id,
+    state,
+    items: [
+      {
+        id: "cua-app-access",
+        question: "Allow computer use to control Notepad?",
+        detail: "Once allowed, the agent can view and operate this app.",
+        options: [
+          { label: "Allow for this session" },
+          { label: "Deny" },
+          { label: "Always allow" },
+          { label: "Always deny" },
+        ],
+        intent: {
+          kind: "approval",
+          approve: "Allow for this session",
+          reject: "Deny",
+          remember: { approve: "Always allow", reject: "Always deny" },
+        },
+      },
+    ],
+  });
+
+  const only = resolveInteractions([
+    message([{ kind: "question", id: "seg-cua", question: approvalQuestion("r-cua") }]),
+  ]);
+  assert.strictEqual(only.pending?.kind, "approval-question", "授权意图要有自己的待处理种类");
+  assert.ok(only.takenOver.has("seg-cua"), "被选中的授权段交给输入区渲染");
+
+  const overGeneric = resolveInteractions([
+    message([
+      { kind: "question", id: "seg-generic", question: question("r-q", "waiting") },
+      { kind: "question", id: "seg-cua", question: approvalQuestion("r-cua") },
+    ]),
+  ]);
+  assert.strictEqual(overGeneric.pending?.kind, "approval-question", "授权意图优先于普通提问");
+  assert.ok(overGeneric.takenOver.has("seg-cua"));
+  assert.ok(!overGeneric.takenOver.has("seg-generic"), "普通提问留在流里，仍可回答");
+
+  const overApproval = resolveInteractions([
+    message([
+      { kind: "approval", id: "seg-approval", approval: approval("r-a") },
+      { kind: "question", id: "seg-cua", question: approvalQuestion("r-cua") },
+    ]),
+  ]);
+  assert.strictEqual(overApproval.pending?.kind, "approval-question", "授权意图也优先于工具审批");
+
+  const overCua = resolveInteractions([
+    message([
+      { kind: "question", id: "seg-cua", question: approvalQuestion("r-cua") },
+      { kind: "question", id: "seg-plan", question: planReview("r-p", "waiting") },
+    ]),
+  ]);
+  assert.strictEqual(overCua.pending?.kind, "plan-review", "计划审阅仍然最高");
+  assert.ok(overCua.takenOver.has("seg-plan"));
+  assert.ok(!overCua.takenOver.has("seg-cua"), "授权卡留在流里，仍可回答");
+
+  // 形状不完整（这里多一个选项）：不画授权卡，按普通提问接管。
+  const malformed = approvalQuestion("r-bad");
+  malformed.items[0]!.options = [...malformed.items[0]!.options, { label: "Later" }];
+  const fallback = resolveInteractions([
+    message([{ kind: "question", id: "seg-bad", question: malformed }]),
+  ]);
+  assert.strictEqual(fallback.pending?.kind, "question", "表达不完的授权请求退回普通问卷");
+  assert.ok(fallback.takenOver.has("seg-bad"));
+}
+console.log("pendingInteraction: 授权意图优先于普通提问、计划审阅优先于它 ✓");
 console.log("\npendingInteraction: all assertions passed");

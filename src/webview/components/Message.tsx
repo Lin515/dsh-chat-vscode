@@ -17,6 +17,8 @@ import { scanCommandLinks, useCommandLinks, type CommandLinksPort } from "../com
 import { canOpenAttachment, openAttachment } from "../attachmentOpen";
 import { readableMentionText, scanMentionLinks, type MentionLinkTarget } from "../mentionLinks";
 import { useTexts, resolveText, type Texts } from "../texts";
+import { approvalQuestionOf } from "../approvalQuestion";
+import { ApprovalQuestionCard } from "./ApprovalQuestionCard";
 import { deliverablesForClosing, producedOnly } from "../turnFiles";
 import { foldTurnProcess, lastTextSegment, type TurnProcessRun } from "../turnProcess";
 import { hasUserOpenedNode, useNodeOpen } from "../nodeOpen";
@@ -613,14 +615,33 @@ export const Message = memo(function Message({
           <ApprovalCard key={segment.id} approval={segment.approval} />
         );
       case "question":
-        return takenOver?.has(segment.id) ? null : (
-          <QuestionCard
-            key={segment.id}
-            question={segment.question}
-            batch={questionBatch}
-            sessionId={sessionId}
-          />
-        );
+        {
+          if (takenOver?.has(segment.id)) return null;
+          // 授权意图（Computer Use 应用 / 系统输入）用固定动作卡；计划审阅与普通
+          // 问卷仍走 QuestionCard（它自己的识别与记录形态不变）。
+          const approval =
+            segment.question.state === "waiting"
+              ? approvalQuestionOf(segment.question.items)
+              : undefined;
+          if (approval) {
+            return (
+              <ApprovalQuestionCard
+                key={segment.id}
+                question={segment.question}
+                approval={approval}
+                sessionId={sessionId}
+              />
+            );
+          }
+          return (
+            <QuestionCard
+              key={segment.id}
+              question={segment.question}
+              batch={questionBatch}
+              sessionId={sessionId}
+            />
+          );
+        }
       case "injected":
         return <InjectedRow key={segment.id} node={node} injected={segment.injected} />;
       case "command":

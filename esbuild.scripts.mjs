@@ -240,6 +240,9 @@ const entries = {
   "build/tool-question.test.mjs": "scripts/toolQuestion.test.ts",
   "build/localized-text.test.mjs": "scripts/localizedText.test.ts",
   "build/plan-review.test.mjs": "scripts/planReview.test.ts",
+  "build/approval-question.test.mjs": "scripts/approvalQuestion.test.ts",
+  "build/approval-question-render.test.mjs": "scripts/approvalQuestionRender.test.ts",
+  "build/approval-question-browser.test.mjs": "scripts/approvalQuestionBrowser.test.ts",
   "build/question-render.test.mjs": "scripts/questionRender.test.ts",
   "build/mention-nav.test.mjs": "scripts/mentionNav.test.ts",
   "build/mention-candidates.test.mjs": "scripts/mentionCandidates.test.ts",
@@ -438,4 +441,3 @@ await Promise.all(
     }
   }),
 );
-

@@ -38,6 +38,7 @@ import {
   questionItemsFromArgs,
   questionKeyOf,
 } from "../shared/toolQuestion";
+import { isApprovalQuestionIntent } from "../shared/questionIntent";
 import { isAbsoluteWorkspacePath } from "../shared/workspacePath";
 import { readRangeFromMeta, readRangeFromOutput } from "./readRange";
 import { applyNextStepSplice, claimedByNextStep, type InboxState } from "./inboxClaim";
@@ -3810,6 +3811,38 @@ export class SessionAdapter {
   }
 
   /**
+   * 结算一张**授权意图**的问卷卡（`intent.kind === "approval"`）。
+   *
+   * 它和普通问卷共用 `question` 段（线格式就是一次 `user-questions/request`），但语义
+   * 与工具审批相同：允许 / 拒绝 / 撤回之后这张卡**整段摘掉**，不在会话记录里留一份
+   * 「已作答」的问卷——否则界面上会出现一张可展开的授权记录，而它并不是 durable 事件，
+   * 重载后又消失（两处不一致）。
+   *
+   * 三条结算路径都归到这里：本窗口答复（`controller.answerQuestion`）、另一个窗口答了
+   * （`cancelEvent`）、用户主动撤回（`cancelQuestion`）。普通问卷、计划审阅不经这里。
+   */
+  dropApprovalQuestionCard(requestId: string): void {
+    for (const message of [...this.messages]) {
+      const at = message.segments.findIndex(
+        (segment) =>
+          segment.kind === "question" &&
+          segment.question.requestId === requestId &&
+          isApprovalQuestionIntent(segment.question.items),
+      );
+      if (at < 0) continue;
+      const [removed] = message.segments.splice(at, 1);
+      if (removed) this.interactionCards.delete(removed.id);
+      if (this.hasVisibleContent(message)) {
+        this.emit({ type: "message/upsert", message: { ...message } });
+        continue;
+      }
+      this.messages = this.messages.filter((existing) => existing !== message);
+      this.byId.delete(message.id);
+      this.emit({ type: "message/remove", messageId: message.id });
+    }
+  }
+
+  /**
    * 这条助手消息摘掉交互段之后还剩不剩能画的东西（`dropApprovalCard` 用它决定
    * 要不要把整条消息也去掉）。
    *
@@ -4092,6 +4125,11 @@ export class SessionAdapter {
         (s) => s.kind === "question" && s.question.requestId === requestId,
       );
       if (!segment || segment.kind !== "question") continue;
+      // 授权意图没有「记录」形态：答复即摘卡（与普通工具审批同口径）。
+      if (isApprovalQuestionIntent(segment.question.items)) {
+        this.dropApprovalQuestionCard(requestId);
+        return;
+      }
       if (answers) {
         // **有答案就是答过了**，哪怕先收到过 `cancel`：另一个窗口答完之后，网关
         // 先撤回请求（本窗口只看到「被撤回」），工具结果带着答案随后进会话日志。
@@ -4140,6 +4178,10 @@ export class SessionAdapter {
       );
       if (!segment) continue;
       if (segment.kind === "question") {
+        if (isApprovalQuestionIntent(segment.question.items)) {
+          this.dropApprovalQuestionCard(requestId);
+          return;
+        }
         if (segment.question.state !== "waiting") return;
         segment.question.state = "cancelled";
         const updated = { ...segment, question: { ...segment.question } } as Segment;

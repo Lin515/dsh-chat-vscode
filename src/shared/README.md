@@ -20,6 +20,8 @@
 - `toolSource.ts` — 工具节点里「语言可确定」的源码事实：workflow 的 `script`（旧 `code` 兜底）与精确 inspect 工具（含本地 `cordis_package_inspect` / `cordis_runtime_inspect`）的整段 JSON OUT 判据；不解析字段树。
 - `skill.ts` — `skill` 工具节点的文本事实：从参数认合法技能名、从结果信封里只取 `<skill_instructions>` 正文；不构造路径（SKILL.md 路径只认服务端 `skills/list`）。
 - `toolQuestion.ts` — `ask_user_question` 问卷事实：题目在调用参数、答案在工具结果，两份 durable 材料折出问卷记录（重载后卡片不丢）。
+- [questionIntent.ts](<questionIntent.ts>) — `user-questions/request` 的 `intent` 线格式验形：只留卡片需要的字段（远端图标不过线）、本地化文案逐份验形，并落实「新 `remember` 权威、旧 `always` 只补持久允许」。
+- [questionView.ts](<questionView.ts>) — waterfall 题目数组折成界面视图：逐字段收窄、跳过认不出的题目，`wait` 请求不保留 `approval` 意图（定时问卷不能被只读观察者当成授权）。
 - `turnProcessThreshold.ts` — 连续过程折叠的阈值（默认值与特殊语义只写这一份，两边共用）。
 - `imageRef.ts` — 正文图片引用分类（远程 / 内联 / 本地路径）：判断哪些该交给宿主读成 data URL。
 - `injectedSource.ts` — 「自动载入的上下文」条目的结构化字段解析（按官方各 `form` 的正文逐条解析，全有或全无）；另给消息正文用的「跨会话引用标题 ↔ 会话 id」读法（逐条跳过认不出的条目）。
