@@ -176,6 +176,46 @@ const en = dictionaryFor("en");
   console.log("  ③ 文案：中英时长分档 / 结束时刻 / 旧版不猜 / 中断说明 ✓");
 }
 
+// ---------- ③b 悬停冻结详情时钟（行尾不冻） ----------
+//
+// 原生 `title` 没有原地更新通道：运行中的行每秒改写它，浏览器就会每秒重弹提示。
+// 冻结的是**详情文案的时钟**（`detailNow`），行尾紧凑时长仍读 `now`，投影数据照旧。
+{
+  const timing: SubagentTimingView = { settledMs: 1_000, active: { since: 5_000, through: 7_000 } };
+  const live = subagentTimingFace(timing, true, 9_000, zh, "zh");
+  const frozen = subagentTimingFace(timing, true, 9_000, zh, "zh", { detailNow: 8_000 });
+  assert.strictEqual(frozen?.compact, live?.compact, "行尾紧凑时长仍读当前时刻（冻结不影响它）");
+  assert.strictEqual(frozen?.detail, "本轮已运行 3 秒 · 累计 4 秒", "详情冻结在进入悬停的那一刻");
+  const later = subagentTimingFace(timing, true, 10_000, zh, "zh", { detailNow: 8_000 });
+  assert.strictEqual(later?.detail, frozen?.detail, "行尾前进一秒后，冻结的详情一个字都不变");
+  assert.notStrictEqual(later?.compact, frozen?.compact, "行尾那一份照旧每秒前进");
+  assert.strictEqual(
+    subagentTimingFace(timing, true, 10_000, zh, "zh")?.detail,
+    "本轮已运行 5 秒 · 累计 6 秒",
+    "不给 detailNow 时详情仍读 now（默认行为与从前逐字相同）",
+  );
+
+  // 已停止那一档不读时钟：冻结与实时给出同一个值（提示不会因为悬停而停在旧边界）
+  const stopped: SubagentTimingView = { settledMs: 1_000, active: { since: 5_000, through: 7_500 } };
+  assert.deepStrictEqual(
+    subagentTimingFace(stopped, false, 99_000, zh, "zh", { detailNow: 8_000 }),
+    subagentTimingFace(stopped, false, 99_000, zh, "zh"),
+    "已停止只到投影的 through：冻结时刻不参与",
+  );
+  assert.strictEqual(
+    subagentTimingFace(stopped, false, 9_000, zh, "zh", { detailNow: 8_000 })?.detail,
+    "计时截至最后一次更新 · 累计 3 秒",
+  );
+  // 运行中 → 停止：悬停期间这一次改动要把提示换成 through 口径，不能继续挂着
+  // 「本轮已运行」（此后不再随时钟变化）。
+  assert.notStrictEqual(
+    subagentTimingFace(stopped, false, 9_000, zh, "zh", { detailNow: 8_000 })?.detail,
+    subagentTimingFace(timing, true, 9_000, zh, "zh", { detailNow: 8_000 })?.detail,
+    "停止那一刻提示必须换成投影 through 的口径",
+  );
+  console.log("  ③b 悬停冻结：详情不随时钟、行尾照旧、停止改一次、已停止无差别 ✓");
+}
+
 // ---------- ④ 计时不参与排序 ----------
 {
   const rows: SubagentView[] = [

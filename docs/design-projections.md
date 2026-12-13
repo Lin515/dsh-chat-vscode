@@ -83,6 +83,8 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 
 计时随目录行下发（`SubagentView.timing`）。菜单展开且存在带 `active` 的运行行时，界面每秒按当前时刻刷新一次；已停止的行若仍有 `active`，只计到 `through`，不推断停止原因。`lastTurnEndedAt` 是可选字段，旧检查点缺失时只显示累计，不用 `updatedAt` 代替。没有计时投影时行尾不占位。
 
+**悬停提示冻结详情时钟**：原生 `title` 没有原地更新通道，运行中的行每秒改写它会让提示反复弹出。指针进入时详情停在行尾当时显示的那一刻，行尾紧凑时长照旧每秒前进；移出即恢复，再次移入取最新值。运行中 → 停止那一刻提示更新一次（换成 `through` 口径），此后不再随时钟变化；键盘聚焦不冻结（原生提示不在聚焦时出现）。冻结只在读数层，不改宿主投影、排序与状态。见 `webview/subagentTiming.ts` 的 `subagentTimingFace`（`detailNow`）与 `App.tsx` 的 `SubagentCatalogRow`。
+
 ### 子代理切换与排序
 
 标题点击后的切换清单画的是**整棵多层树**（`subagentTree`，用户 2026-10-20 口径）。宿主维护一份跨域的 `subagentIndex`：`session/list` 原始行的 `parentSessionId` 给出父链，`projections.values.subagent` 给出这条会话自身的模式与 label，各目录并入点再补描述符 label / 创建时刻。树由 `subagentTree.ts` 先序展开：第 1 层是顶层会话直接调用的子代理，与顶层会话行同级对齐；更深层按 `depth` 缩进。普通会话没有子代理、自己也不是子代理时不发这个键，标题保持纯文本；正在看子代理时树根永远是顶层祖先。父链断掉的节点不硬塞到根下，环只出现一次。切换任意一层由同一份索引给出真实父会话与模式，不再限制只能切兄弟。
@@ -141,7 +143,7 @@ jobs 的入口计数、可见性与状态色差异须按当前 UI 核对，不�
 离线回归入口：projectionIngest、projections、sessionView、wire、subagentSwitch、subagentTitle、subagentTiming、cacheHit、schedule、scheduleManage、scheduleEditor 与 scheduleConcurrency。真实 plan / goal / subagent 探针须按[验证约定](<../AGENTS.md>)获得当次批准；离线解析正确不证明完整产品能力或安装端时序。
 
 - 会话累计用量胶囊与分桶对话框、自动化任务在**官方那几处**的活跃指示（会话头部提醒时钟、会话行时钟标记、`schedule_create` 卡片）未做（本扩展的等价信号是抽屉入口那颗指示灯，见上文）。提醒目录 / 执行记录 / 运行时间编辑 / 删除，以及新代的创建 / 立即运行 / 暂停恢复 / 名称指令目标编辑已并入后台任务抽屉；真实服务端上的时区与 DST 边界、限流时序、归档目标、`schedule/changed` 的跨客户端联动仍只有离线断言与契约证据，没有安装端验收。
-- 子代理计时已有离线回归（`subagentTiming.test.ts`：投影解析、运行 / 中断 / 结束 / 旧版缺键、列表 hint 覆盖未打开 scope、live 投影与水位）与 `?timing=1` 预览素材；真实服务端上的计时推进节奏、跨客户端同时观察同一条子代理、以及窄侧栏下的最终排版仍待安装端验收。
+- 子代理计时已有离线回归（`subagentTiming.test.ts`：投影解析、运行 / 中断 / 结束 / 旧版缺键、列表 hint 覆盖未打开 scope、live 投影与水位、悬停冻结的读数分离）与 `subagentHover.test.ts`（独立 jsdom 渲染生产目录行：悬停期间原生 `title` 零改写、节点不被替换、行尾继续前进、停止 / 移出重入 / 聚焦 / 中英文案）；`?timing=1` 预览素材用于观察。原生提示的实际弹出与闪烁属于浏览器 / 系统绘制，jsdom 观察不到；真实服务端上的计时推进节奏、跨客户端同时观察同一条子代理、以及窄侧栏下的最终排版仍待安装端验收。
 - 模型目录默认值、可路由性与 failures 的完整消费，部署权限 options，未知 context form 的呈现仍有差异；未知 form 不能猜成已知六种之一。
 - 官方 depth / completed 的实际渲染、部署 permission-presets 配置、两种容量来源在真实会话中的分歧频率，以及典型会话 header 去重效果与真实 transcript 下的流程体量，既有证据不足。
 - 功能缺口是否跟进是产品决策。零样本、局部测试与接通地址均不证明面板完成或官方等价。

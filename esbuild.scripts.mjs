@@ -370,6 +370,8 @@ const entries = {
   "build/subagent-title.test.mjs": "scripts/subagentTitle.test.ts",
   // 子代理计时（subagentTiming 投影）：列表 hint 覆盖未打开 scope、live 投影与旧水位、界面读法，必须登记
   "build/subagent-timing.test.mjs": "scripts/subagentTiming.test.ts",
+  // 子代理目录行的悬停提示：运行中悬停期间原生 title 不得被每秒重设（独立 jsdom realm 渲染生产组件），必须登记
+  "build/subagent-hover.test.mjs": "scripts/subagentHover.test.ts",
   "build/unread-marker.test.mjs": "scripts/unreadMarker.test.ts",
   // 报错会话的状态口径（单流失败重开 / 提交失败不许覆盖 durable 证据）：驱真 ChatController + stub（必须登记，否则 npm test 静默不跑）
   "build/error-session-status.test.mjs": "scripts/errorSessionStatus.test.ts",

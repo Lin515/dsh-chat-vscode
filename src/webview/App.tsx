@@ -236,10 +236,19 @@ function BrandMark() {
  * 行尾的时长来自 `subagentTimingFace`：运行中按当前时刻走，已停止只到投影的
  * `through` / `settledMs`（见 `webview/subagentTiming.ts`），不参与状态与排序。
  *
+ * **悬停提示冻结详情时钟**（行尾不冻）：原生 `title` 没有「原地改写」的通道，每次
+ * 赋值都会让浏览器重新弹出提示；运行中的行每秒前进，提示就会每秒闪一次。指针进入
+ * 时记下行尾当时显示的那个时刻交给详情，指针离开即释放；下一次悬停取最新值。
+ * 计时本身照旧读宿主投影，只是详情不再读每秒前进的时钟（见 `webview/subagentTiming.ts`
+ * 的 `SubagentTimingOptions`）。
+ * 运行中 → 停止那一刻详情会更新一次（换成投影的 `through` 口径），之后不再变化。
+ *
  * `depth` 只用于缩进：第 1 层（顶层会话直接调用的子代理）与顶层会话行同级，
  * 第 2 层起逐级缩进。
+ *
+ * 导出给离线 DOM 回归（`scripts/subagentHover.test.ts`）驱动，不在别处使用。
  */
-function SubagentCatalogRow({
+export function SubagentCatalogRow({
   entry,
   current,
   depth,
@@ -255,12 +264,17 @@ function SubagentCatalogRow({
 }) {
   const texts = useTexts();
   const face = subagentRowFace(entry);
+  // 悬停冻结的详情时钟：`undefined` = 不在悬停，详情跟行尾一样读 `now`。
+  // 取 `now`（行尾这一帧正在显示的时刻）而不是 `Date.now()`：提示与行尾读同一个
+  // 时刻，指针刚进入时不会先跳一下。时钟只在菜单展开且有运行行时前进，见 `SessionTitle`。
+  const [frozenAt, setFrozenAt] = useState<number | undefined>(undefined);
   const timing = subagentTimingFace(
     entry.timing,
     entry.activity === "running",
     now,
     texts,
     textsLocale(texts),
+    { detailNow: frozenAt },
   );
   return (
     <button
@@ -272,6 +286,11 @@ function SubagentCatalogRow({
       // 缩进写在行内：层级是数据（`SubagentTreeView.nodes[].depth`），不靠固定几档
       style={depth > 1 ? { paddingLeft: dpLength(6 + (depth - 1) * 14) } : undefined}
       onClick={() => onOpen(entry.id)}
+      // 指针进出只切换「详情读哪个时钟」，不动行尾计时、也不改投影数据。
+      // 键盘聚焦不冻结：原生提示不在聚焦时出现，冻结只会让之后第一次鼠标悬停
+      // 读到聚焦那一刻的旧值。
+      onPointerEnter={() => setFrozenAt(now)}
+      onPointerLeave={() => setFrozenAt(undefined)}
     >
       {/* 状态点**独享一格**（格内居中）：色调由显示状态决定，只有运行中才有呼吸动画 */}
       <span className="subagent-row-state">

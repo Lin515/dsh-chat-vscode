@@ -10,6 +10,10 @@
  * - **已停止且无 `active`**：只显示 `settledMs`（已结束轮的累计）；`lastTurnEndedAt`
  *   存在时才显示「最近一轮结束于 …」，旧版没有这个字段就只显示累计。
  *
+ * 行尾的紧凑时长与悬停详情是**两份**读数：行尾每秒前进，提示可以停在悬停那一刻
+ * （`detailNow`）。原生 `title` 只能整体重设，悬停期间每秒改写会让提示反复弹出，
+ * 所以冻结的是**详情文案的时钟**，不是宿主投影的计时数据。
+ *
  * 文案全部从词典取（中英各一份），本模块只负责选分支与算数。纯函数、不引 React：
  * 断言见 `scripts/subagentTiming.test.ts`。
  */
@@ -31,6 +35,18 @@ export interface SubagentTimingTexts {
 export interface SubagentTimingFace {
   compact: string;
   detail: string;
+}
+
+/** `subagentTimingFace` 的可选项；只影响悬停详情那一份文案。 */
+export interface SubagentTimingOptions {
+  /**
+   * 详情文案（悬停提示）读的时钟。
+   *
+   * 悬停期间传**进入那一刻**的时刻，详情文案就不再随时钟每秒变化（原生 `title`
+   * 每次改写都会让浏览器重新弹出提示）。行尾的 `compact` 始终读 `now`，与它无关。
+   * 缺省与 `now` 相同；已停止那一档不读时钟，传什么都不影响。
+   */
+  readonly detailNow?: number;
 }
 
 /**
@@ -97,6 +113,7 @@ export function formatSubagentClock(epochMs: number, locale: "zh" | "en"): strin
  * @param now 当前时刻（只有运行中那一档读它）。
  * @param texts 词典（中英由调用方选好）。
  * @param locale 处理本地钟点用（与词典同源，见 `textsLocale`）。
+ * @param options 详情文案的时钟（悬停冻结用，见 `SubagentTimingOptions`）。
  */
 export function subagentTimingFace(
   timing: SubagentTimingView | undefined,
@@ -104,6 +121,7 @@ export function subagentTimingFace(
   now: number,
   texts: SubagentTimingTexts,
   locale: "zh" | "en",
+  options: SubagentTimingOptions = {},
 ): SubagentTimingFace | undefined {
   if (timing === undefined) return undefined;
   // 计时已定义 ⇒ `subagentElapsedMs` 一定有值；这里的 `?? 0` 只是为了不改写
@@ -111,11 +129,18 @@ export function subagentTimingFace(
   const elapsedMs = subagentElapsedMs(timing, running, now) ?? 0;
   const total = formatSubagentDuration(elapsedMs, texts);
   if (running) {
+    // 运行中那一档：行尾读 `now`（每秒前进），详情读 `detailNow`（悬停期间冻结）。
+    // 两份累计各算一次——提示里的累计必须与它自己的本轮时长同一时刻。
+    const detailNow = options.detailNow ?? now;
+    const detailTotal = formatSubagentDuration(
+      subagentElapsedMs(timing, running, detailNow) ?? elapsedMs,
+      texts,
+    );
     const detail = timing.active === undefined
-      ? texts.subagentTimingTotal(total)
+      ? texts.subagentTimingTotal(detailTotal)
       : texts.subagentTimingRunning(
-        formatSubagentDuration(Math.max(0, now - timing.active.since), texts),
-        total,
+        formatSubagentDuration(Math.max(0, detailNow - timing.active.since), texts),
+        detailTotal,
       );
     return { compact: total, detail };
   }
