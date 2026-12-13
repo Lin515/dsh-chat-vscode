@@ -14,7 +14,7 @@
 - `changesSummary.ts` — 改动清单的缓存键（必须带会话 id，事件 seq 是按会话各自编号的）、卡片可见行，以及只在唯一命中时成立的路径关联。
 - `trajectory.ts` — 轨迹视图的线格式与视图模型（记录种类逐字对齐官方契约；**含请求表 `TrajectoryRequest`**——请求级检查器吃的选项 / 用量含会话累计 / 请求计时都在这张表里；时间线投影已 vendor 到 `src/vendor/`，这里只剩类型与域坐标换算）。
 - `toolMeta.ts` — 工具行的契约事实：工具分类、退出码解析（`[exit code: N]`）、running/ok/error/stopped 状态语义，纯数据与纯函数。
-- `workspacePath.ts` — 跨平台路径的纯字符串判据：POSIX / 盘符 / UNC 的绝对形态、只拼接不规范的相对解析、记录值读取、终端标签的点段折叠，以及**不转小写、不消点**的身份比较键（身份只能由执行世界规范化）；`directoryPathKey` 是宿主历史范围与界面目录胶囊共用的目录身份键（Windows 形态忽略大小写，POSIX 保留大小写与根）。
+- `workspacePath.ts` — 跨平台路径的纯字符串判据：POSIX / 盘符 / UNC 的绝对形态、只拼接不规范的相对解析、记录值读取、终端标签的点段折叠，以及**不转小写、不消点**的身份比较键（身份只能由执行世界规范化）；`directoryPathKey` 是宿主历史范围与界面目录胶囊共用的目录身份键（Windows 形态忽略大小写，POSIX 保留大小写与根）；`normalizeLinkTargetPath` 按执行目录容忍链接目标里盘符前多出的一个 `/`（`/D:/dev/x`），POSIX 与未知执行目录不碰。
 - `toolPath.ts` — 工具路径模型：工具行打开目标（记录值优先且不凭空造动作、运行/失败/嵌套只对绝对参数放行）、产物三档（`mutationResultPath`）、终端目录标签（记录 cwd 原样、旧根调用按创建目录回退、运行/嵌套不猜）。
 - `toolCard.ts` — 工具卡契约事实：从「工具名 + 参数 + 结果元数据」折出卡片数据（对齐官方 `deriveSummary`，终端目录按 `toolPath` 的判据取值）。
 - `toolSource.ts` — 工具节点里「语言可确定」的源码事实：workflow 的 `script`（旧 `code` 兜底）与精确 inspect 工具（含本地 `cordis_package_inspect` / `cordis_runtime_inspect`）的整段 JSON OUT 判据；不解析字段树。

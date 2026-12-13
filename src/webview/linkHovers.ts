@@ -16,6 +16,7 @@
  * 纯函数与测试：见 `scripts/linkHovers.test.ts`。
  */
 import { isBrowserOpenableFile } from "../shared/webFile";
+import { normalizeLinkTargetPath } from "../shared/workspacePath";
 import {
   DEFAULT_FILE_OPEN_POLICY,
   showsAltFileHint,
@@ -42,9 +43,15 @@ export interface FileLinkHoverOptions {
   readonly policy?: FileOpenPolicy;
 }
 
-/** 文件 / 目录链接的完整路径（拿不到 cwd 或目标不是绝对形态时原样返回）。 */
+/**
+ * 文件 / 目录链接的完整路径（拿不到 cwd 或目标不是绝对形态时原样返回）。
+ *
+ * 拼绝对路径之前先按执行世界归一链接目标（见 `shared/workspacePath` 的
+ * `normalizeLinkTargetPath`）：Windows 执行世界里的 `/D:/dev/x` 要显示与点开
+ * `D:/dev/x`，POSIX 执行世界里的同一个拼写是它自己。
+ */
 export function resolvedFilePath(cwd: string | undefined, path: string): string {
-  return resolveDisplayPath(cwd, path) ?? path;
+  return resolveDisplayPath(cwd, normalizeLinkTargetPath(cwd, path)) ?? path;
 }
 
 /**

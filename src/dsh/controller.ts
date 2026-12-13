@@ -76,7 +76,7 @@ import {
   probeExistence,
   unsupportedLocalPathForm,
 } from "./localAccess";
-import { basenameWorkspacePath, resolveWorkspacePath } from "../shared/workspacePath";
+import { basenameWorkspacePath, normalizeLinkTargetPath, resolveWorkspacePath } from "../shared/workspacePath";
 import { scheduleProjectsFromWire } from "../shared/scheduleProjects";
 import { readHostImages } from "./localImages";
 import { isLocalAbsolutePath, localPlatform, sameBytes } from "./localPath";
@@ -13371,9 +13371,17 @@ export class ChatController implements vscode.Disposable {
     this.emitToView(viewId, { type: "ui/insertText", text: mention });
   }
 
-  /** 正文引用按手势时的执行目录解析，缺失时回退创建目录。 */
+  /**
+   * 正文引用按手势时的执行目录解析，缺失时回退创建目录。
+   *
+   * 拼绝对路径之前先把链接目标按执行世界归一（`normalizeLinkTargetPath`）：
+   * Windows 执行世界里的 `/D:/dev/x` 与 `D:/dev/x` 是同一个目标，POSIX 执行世界里的
+   * `/D:/dev/x` 仍是 POSIX 绝对路径。判据只取执行目录，不看扩展宿主平台；帧里的
+   * 原始拼写不可信，这一层必须自己再归一一次。
+   */
   private sessionFilePath(scope: SessionScope | undefined, path: string): string {
-    return resolveWorkspacePath(scope ? this.executionCwdOf(scope) : undefined, path);
+    const cwd = scope ? this.executionCwdOf(scope) : undefined;
+    return resolveWorkspacePath(cwd, normalizeLinkTargetPath(cwd, path));
   }
 
   /**
@@ -13734,10 +13742,8 @@ export class ChatController implements vscode.Disposable {
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
       return;
     }
-    const absolute = resolveExecutionWorldPath(
-      scope ? this.executionCwdOf(scope) : undefined,
-      path,
-    );
+    const cwd = scope ? this.executionCwdOf(scope) : undefined;
+    const absolute = resolveExecutionWorldPath(cwd, normalizeLinkTargetPath(cwd, path));
     if (!absolute) {
       this.log(`[reveal] 相对目录缺执行目录，无法得到绝对目标：${path}`);
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });

@@ -70,6 +70,29 @@ export function resolveWorkspacePath(cwd: string | undefined, path: string): str
   return `${base}${separator}${relative}`;
 }
 
+/**
+ * 链接目标里的执行世界路径：Windows 执行世界容忍盘符前多出的一个 `/`。
+ *
+ * 上游偶尔把 Windows 绝对路径写成 `/D:/dev/x`。这个拼写在 POSIX 上是**合法的绝对
+ * 路径**，所以不能一律删掉首字符；扩展宿主平台也不是执行世界（远端 / WSL / 容器
+ * 部署时两者可以不同），同样不能拿它猜。
+ *
+ * 判据只有一条肯定证据：**执行目录本身是 Windows 形态**（盘符或 `\\server\share`）。
+ * 那样的执行世界里 `/D:/dev/x` 解析不出任何 Windows 目标（`path.win32.resolve` 会
+ * 拼成 `<当前盘>:\D:\dev\x`，而冒号在那里是数据流分隔符），按 `D:/dev/x` 理解是唯一
+ * 安全的方向。
+ *
+ * 只动「`/` + 盘符 + 分隔符」这一种形状：
+ * - 普通盘符（`D:/x`）、UNC（`\\server\share`、`//server/share`）、相对路径与百分号
+ *   编码（调用方解码后才走到这里）都不匹配；
+ * - `/D:`、`/D:foo` 是驱动器相对写法，语义不同，不匹配；
+ * - POSIX 执行目录与未知执行目录一律原样返回——`/D:/…` 在那里就是它本身。
+ */
+export function normalizeLinkTargetPath(cwd: string | undefined, path: string): string {
+  if (cwd === undefined || cwd === "" || !isWindowsStylePath(cwd)) return path;
+  return /^\/[A-Za-z]:[\\/]/u.test(path) ? path.slice(1) : path;
+}
+
 /** 路径末段（官方 `basename`：按任一分隔符切，不做归一化）。 */
 export function basenameWorkspacePath(path: string): string {
   const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
