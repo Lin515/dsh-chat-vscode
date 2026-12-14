@@ -233,16 +233,20 @@ console.log("fileLinkPaths: 渲染 href 保真、悬停按执行世界归一 ✓
     /import \{[^}]*normalizeLinkTargetPath[^}]*\} from "\.\.\/shared\/workspacePath";/.test(controller),
     "宿主必须复用同一条归一判据（各写一份就会与悬停指向两个目标）",
   );
+  // 只检查方法自己的实现，不能由后面另一个方法里的同名调用代替。
+  const method = (signature: string) => {
+    const start = controller.indexOf(`  private ${signature}(`);
+    assert.notStrictEqual(start, -1, `找不到方法 ${signature}`);
+    const end = controller.indexOf("\n  }", start);
+    assert.notStrictEqual(end, -1, `找不到方法 ${signature} 的结束位置`);
+    return controller.slice(start, end);
+  };
   assert.ok(
-    /private sessionFilePath\(scope: SessionScope \| undefined, path: string\): string \{[\s\S]{0,600}?resolveWorkspacePath\(cwd, normalizeLinkTargetPath\(cwd, path\)\)/.test(
-      controller,
-    ),
+    method("sessionFilePath").includes("resolveWorkspacePath(cwd, normalizeLinkTargetPath(cwd, path))"),
     "打开正文引用要按执行目录归一链接目标，再拼执行目录",
   );
   assert.ok(
-    /private async revealPath\(viewId: string, path: string\): Promise<void> \{[\s\S]{0,2000}?normalizeLinkTargetPath\(cwd, path\)/.test(
-      controller,
-    ),
+    method("async revealPath").includes("resolveExecutionWorldPath(cwd, normalizeLinkTargetPath(cwd, path))"),
     "目录引用展开走同一条规则（悬停与动作不能指向两个目录）",
   );
   // 归一只是拼写容忍，不是另开一条读取通道：仍先过 `workspaceFiles.stat`，真实文件
