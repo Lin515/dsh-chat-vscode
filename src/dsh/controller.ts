@@ -2051,6 +2051,9 @@ export class ChatController implements vscode.Disposable {
       const scope = this.scopes.get(sessionId);
       if (scope) {
         scope.running = frame.patch.running;
+        // 轮次事件、状态中继、列表和乐观发送都从这里投递。开轮即撤销末次目标，
+        // 即使锁定投影迟到、下一帧就收尾，也不再补发；首笔回执仍按在途身份处理。
+        if (scope.running) scope.presetQueued = undefined;
         // 起点跟 running 同一趟更新（收尾清掉，避免下一轮开跑前还挂着上一轮的数字）
         if (!frame.patch.running) scope.runStartedAt = undefined;
         else if (typeof frame.patch.runStartedAt === "number") scope.runStartedAt = frame.patch.runStartedAt;
@@ -4125,7 +4128,7 @@ export class ChatController implements vscode.Disposable {
         !this.agentPresetOptions.some((option) => option.id === id)) return;
     const scope = this.scopeOfView(viewId);
     if (!scope) {
-      if (sessionId !== null) return;
+      if (sessionId !== null || this.agentPresetFor(viewId) === id) return;
       // 连壳都还没有（没有工作目录，见 `viewAgentPreset` 的字段注释）：记成「落壳时
       // 要用的预设」，不建记录、也不发 RPC——建壳时随 `session/create` 一起指定
       // （见 `reuseOrCreateBlank`）。
@@ -4137,10 +4140,8 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     const client = this.client;
-    const generation = this.followGenerations.get(scope.sessionId);
-    const choice = scope.agentPresetChoice;
-    if (!client || generation === undefined || scope.subagentAddress || scope.running ||
-        choice === "locked") return;
+    const generation = this.presetGeneration(scope);
+    if (!client || generation === undefined || scope.running) return;
     // 一笔在途：只记末次目标，等它回来再决定补不补发（见上面的方法注释）。这条早退
     // 认的是排队目标而不是在途身份——投影帧已经把身份清掉时，这一笔仍然在途。
     if (scope.presetQueued?.generation === generation) {
@@ -4165,13 +4166,12 @@ export class ChatController implements vscode.Disposable {
     const queued: NonNullable<SessionScope["presetQueued"]> = { generation, id };
     scope.presetQueued = queued;
     /** 本笔（最近一次发出）的身份；投影一到即被作废，迟到回执据此不再发布结果。 */
-    let selection: SessionScope["presetSelection"];
+    let inFlight: SessionScope["presetSelection"];
     let target = id;
     try {
       for (;;) {
-        selection = { generation };
-        scope.presetSelection = selection;
-        const current = () => this.followIsCurrent(scope, client, generation) && scope.presetSelection === selection;
+        inFlight = { generation };
+        scope.presetSelection = inFlight;
         let applied: string | undefined;
         let failed = false;
         let failure: unknown;
@@ -4187,7 +4187,7 @@ export class ChatController implements vscode.Disposable {
           // 失败一律如实报出来，**不**看「在途身份还在不在」：投影先到把身份清掉
           // 不等于这一笔成功了，吞掉提示会让用户以为点击生效。
           this.reportPresetFailure(scope, target, failure);
-        } else if (current() && typeof applied === "string" && applied) {
+        } else if (scope.presetSelection === inFlight && typeof applied === "string" && applied) {
           // 身份仍在：这是**这一笔**的结果，可以发布。身份已被投影清掉时只认投影的值
           // ——晚到的成功回执不得把更新的投影改回去。
           scope.composedPreset = undefined;
@@ -4200,13 +4200,13 @@ export class ChatController implements vscode.Disposable {
             wanted === (scope.agentPreset ?? scope.composedPreset?.id)) return;
         // 排队的那一笔同样要过「运行中 / 已锁定不许切换」这道闸（服务端纪律）。
         // 这期间已经开始了生成：不再补发，标签由投影收敛。
-        if (scope.running || this.presetChoiceLocked(scope)) return;
+        if (scope.running || this.presetGeneration(scope) !== generation) return;
         target = wanted;
       }
     } finally {
       if (scope.presetQueued === queued) scope.presetQueued = undefined;
       // 只清**自己这一笔**的身份：等待期间域可能被重开并起了新的一轮（见 `openScopeFollow`）
-      if (selection !== undefined && scope.presetSelection === selection) scope.presetSelection = undefined;
+      if (scope.presetSelection === inFlight) scope.presetSelection = undefined;
     }
   }
 
@@ -4231,39 +4231,30 @@ export class ChatController implements vscode.Disposable {
   /**
    * 这次改选预设能不能落到 `agentPresets/select` 上。
    *
-   * 服务端只允许**还没开始过对话的空壳**改选；历史主会话另有一条肯定证据
-   * （`agentPresetChoice === "history"`，见 `applyAgentPresetProjection`）。所以光看
-   * `agentPresetChoice !== "history"` 不够，还要拿到「它确实是空壳」的肯定证据，判据
-   * 与建壳 / 复用同一条（`isBlankShell`：列表行说空、本地没见过它说话），再加上
-   * `sessionListMetadata` 投影自己说的 `blank === true`——`session/list` 整份失败或
-   * 缺行时行查不到，投影是那一刻唯一还在的证据（用户 2026-12-14 报障：入口可见、
-   * 点了既不发 RPC 也没有提示）。
-   *
-   * 三档分明，**不许把「没有这一行」与「明确不是空壳」混成同一个静默 return**：
-   * - `allow`：`history` 档，或拿到空壳的肯定证据；
-   * - `deny`：有肯定证据说它不是空壳（本地见它说过话 / 列表行在且不说空）；
-   * - `unknown`：两样证据都没有——调用方必须明确提示，不假装生效、也不静默丢弃。
+   * 历史主会话以可选投影为准。其余与复用共用空壳判据，但允许投影补足列表的空壳证据；
+   * 无证据时明确提示，不能把「查不到」当成「明确不是」。
    */
   private presetAdmission(scope: SessionScope): "allow" | "deny" | "unknown" {
     if (scope.agentPresetChoice === "history") return "allow";
-    // 本窗口亲眼见它说过话是最强的一条「不是空壳」证据（列表行可能还没翻面）
-    if (this.engagedSessions.has(scope.sessionId)) return "deny";
-    if (this.isBlankShell(scope.sessionId)) return "allow";
-    const blank = readProjection("sessionListMetadata", scope.projections.get("sessionListMetadata"));
-    if (blank === true) return "allow";
-    if (this.sessionRow(scope.sessionId) !== undefined) return "deny";
-    return "unknown";
+    const projected = readProjection("sessionListMetadata", scope.projections.get("sessionListMetadata"));
+    const blank = this.blankShellEvidence(scope.sessionId, projected === true);
+    return blank === undefined ? "unknown" : blank ? "allow" : "deny";
   }
 
-  /**
-   * 此刻是否已被锁定。
-   *
-   * 单独成方法而不是就地比较：`selectAgentPreset` 开头那次早退会让 TS 把
-   * `scope.agentPresetChoice` 收窄成「非 locked」，而选择在途期间投影完全可能把它改成
-   * `locked`——排队的那一笔必须现读一遍这个闸门。
-   */
-  private presetChoiceLocked(scope: SessionScope): boolean {
-    return scope.agentPresetChoice === "locked";
+  /** 查询与改选只属于已连接的主会话跟随流；改选还须另查 running。 */
+  private presetGeneration(scope: SessionScope): number | undefined {
+    if (this.connection !== "connected" || scope.subagentAddress || scope.agentPresetChoice === "locked") return undefined;
+    return this.followGenerations.get(scope.sessionId);
+  }
+
+  /** 跟随流失效时撤销在途请求、末次目标和只读组装值，保留已记录的预设。 */
+  private resetFollowPreset(scope: SessionScope): void {
+    scope.presetSelection = undefined;
+    scope.presetQueued = undefined;
+    if (scope.composedPreset) {
+      scope.composedPreset = undefined;
+      this.publishSessionPreset(scope);
+    }
   }
 
   /** 同 client 自动重连不经过 teardownStreams；两条换代路径都要丢掉旧水位和在途请求。 */
@@ -4375,7 +4366,12 @@ export class ChatController implements vscode.Disposable {
 
   private setConnection(state: "connecting" | "connected" | "disconnected" | "error" | "stopped", detail?: string): void {
     // 自动重连的断线窗口里，旧 HTTP 请求可能先于下一次 connected 回调返回。
-    if (this.connection === "connected" && state !== "connected") this.invalidateSubagentCatalogs();
+    if (this.connection === "connected" && state !== "connected") {
+      // 不能等到 onConnected 重开流：同一 client 的旧回执和重试定时器此刻就须失效。
+      this.followGenerations.clear();
+      for (const scope of this.scopes.values()) this.resetFollowPreset(scope);
+      this.invalidateSubagentCatalogs();
+    }
     this.connection = state;
     this.connectionDetail = detail;
     // 连接状态是所有窗口共享的全局态
@@ -5204,8 +5200,6 @@ export class ChatController implements vscode.Disposable {
     scope.running = running;
     // 权威 running 给不出起点：写回空闲时顺手清掉，免得留着上一轮的时间戳
     if (!running) scope.runStartedAt = undefined;
-    // 开始生成：这次改选已经不可能算「空壳里点的一档」了，排队目标作废，不再补发
-    else scope.presetQueued = undefined;
     this.deliver(scope.sessionId, {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["running", "runStartedAt"]),
@@ -6504,8 +6498,15 @@ export class ChatController implements vscode.Disposable {
    * 列表里查不到那一行（子代理、别的工作区的会话）时按「不是空壳」算：宁可走保守那条路。
    */
   private isBlankShell(sessionId: string): boolean {
+    return this.blankShellEvidence(sessionId) === true;
+  }
+
+  /** 本地已发言优先于列表和投影。无肯定证据且列表缺行时保留未知态。 */
+  private blankShellEvidence(sessionId: string, projectedBlank = false): boolean | undefined {
     if (this.engagedSessions.has(sessionId)) return false;
-    return this.sessionRow(sessionId)?.blank === true;
+    if (projectedBlank) return true;
+    const row = this.sessionRow(sessionId);
+    return row === undefined ? undefined : row.blank === true;
   }
 
   /**
@@ -7001,13 +7002,7 @@ export class ChatController implements vscode.Disposable {
     // 不复用，收线 + 重连这种「同一个域对象再开一次」的时序才不会与新流拿到同一个代号。
     const generation = (this.followGenerationSeq += 1);
     this.followGenerations.set(sessionId, generation);
-    // 新代次：在途身份与排队目标都属于上一代跟随流，一并作废（不许跨代补发）
-    scope.presetSelection = undefined;
-    scope.presetQueued = undefined;
-    if (scope.composedPreset) {
-      scope.composedPreset = undefined;
-      this.publishSessionPreset(scope);
-    }
+    this.resetFollowPreset(scope);
     // **这一段开窗的证据作废**：重开 / 新开跟随流意味着即将收到一份新快照，旧窗口折出来的
     // 结论都属于**上一段日志**。适配器整个重建（下一行），状态从服务端重算。
     const connectionGeneration = this.subagentOrderGeneration;
@@ -7680,6 +7675,7 @@ export class ChatController implements vscode.Disposable {
       scope.followHandle?.cancel();
       scope.followHandle = undefined;
       this.followGenerations.delete(scope.sessionId);
+      this.resetFollowPreset(scope);
       scope.jobsHandle?.cancel();
       scope.jobsHandle = undefined;
     }
@@ -9321,9 +9317,9 @@ export class ChatController implements vscode.Disposable {
   /** 未记录预设的主会话只查实际组装，不调用 select，不影响下一条新会话。 */
   private async ensureComposedPreset(scope: SessionScope): Promise<void> {
     const client = this.client;
-    const generation = this.followGenerations.get(scope.sessionId);
-    if (!client || generation === undefined || scope.subagentAddress || scope.agentPreset || scope.composedPreset ||
-        !scope.agentPresetChoice || scope.agentPresetChoice === "locked" || scope.projections.get("agentPreset")) return;
+    const generation = this.presetGeneration(scope);
+    if (!client || generation === undefined || scope.agentPreset || scope.composedPreset ||
+        !scope.agentPresetChoice || scope.projections.get("agentPreset")) return;
     const request: NonNullable<SessionScope["composedPreset"]> = { generation };
     scope.composedPreset = request;
     const current = () => scope.composedPreset === request && !scope.agentPreset && !scope.subagentAddress &&
@@ -11802,8 +11798,6 @@ export class ChatController implements vscode.Disposable {
       wasRunning = scope.running;
       authorityAtSubmit = this.authorityVersion(scope);
       scope.running = true;
-      // 开始生成：排队中的预设目标作废（与 `writeScopeRunning` 的权威那条同口径）
-      scope.presetQueued = undefined;
       optimistic = true;
       this.deliver(scope.sessionId, {
         type: "patch",

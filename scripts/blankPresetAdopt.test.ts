@@ -88,8 +88,10 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const methods = () => calls.map((call) => call.method);
   const rowOf = (sessionId: unknown) => rows.find((row) => row.sessionId === String(sessionId));
+  let follow: { onItem(value: unknown): void; onError(error: unknown): void };
 
   return {
+    get follow() { return follow; },
     rows,
     live,
     calls,
@@ -206,7 +208,8 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
     async settingsDescribe() {
       return { namespaces: [] };
     },
-    followSession(sessionId: string, handler: { onItem(value: unknown): void }) {
+    followSession(sessionId: string, handler: typeof follow) {
+      follow = handler;
       // 真服务端开帧就是一份 snapshot：交点空日志的快照（`cursor: 0`），与真链路上
       // 「刚建 / 刚接回的壳还没有任何记录」一致
       handler.onItem({
@@ -252,6 +255,8 @@ interface ControllerInternals {
   refreshSessions(): Promise<void>;
   snapshotFor(viewId: string): { agentPreset: string | null; agentPresetChoice: string | null };
   onControlFrame(frame: unknown): void;
+  onEventFrame(frame: unknown): Promise<void>;
+  setConnection(state: string, detail?: string): void;
   scopes: Map<string, Record<string, unknown>>;
   openScopeFollow(scope: unknown): void;
   writeScopeRunning(scope: unknown, running: boolean): void;
@@ -496,7 +501,7 @@ async function historyHarness() {
 
 const unrecorded = { sessionListMetadata: { blank: false }, agentPresetSelectable: true, agentPreset: null };
 
-/** 空壳会话的夹具：列表整份失败时宿主账本里没有这条会话行（见第 7 项）。 */
+/** 空壳会话的夹具：列表整份失败时宿主账本里没有这条会话行。 */
 async function blankShellHarness(options: { listFails?: boolean } = {}) {
   const { c, client, frames } = makeController([{ sessionId: SHELL, blank: true }]);
   if (options.listFails === true) {
@@ -619,11 +624,7 @@ for (const mode of ["record", "lock", "reconnect"]) {
 }
 console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、锁定和重连隔离 ✓");
 
-// ============================================================================
-// 预设链路三项已复现缺陷的回归（2026-12-14 代码审查第 4、5、7 项）
-// ============================================================================
-
-// ---------- 第 4 项：组装查询的一次瞬时失败不许按死后续重试 ----------
+// ---------- 组装查询的一次瞬时失败不影响后续重试 ----------
 //
 // 现场：`ensureComposedPreset` 在发 RPC **之前**就把 `scope.composedPreset` 占上了（它
 // 既是缓存又是在途标记）。非 `gateway/lookup-not-found` 的错误直接 return，三轮
@@ -652,25 +653,19 @@ console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、�
   assert.strictEqual(state().agentPreset, "ptc", "恢复后拿到组装身份，输入区入口才会出现");
 }
 
-// ---------- 第 5 项：首笔在途时再选，宿主串行补发末次目标 ----------
+// ---------- 首笔在途时再选，宿主串行补发末次目标 ----------
 //
 // 现场：首笔在途时那次点击被早退整个吞掉（当时连「记下末次目标」都没有）；界面
 // 卡片点完立即关菜单、没有提交中禁用态，于是用户看到的是「点了没反应、停在第一档」。
 {
   const { client, update, state, select, frames } = await historyHarness();
-  // 组装身份给一个与末次目标不同的档：先选 ptc，再选 standard，最终必须停在 standard
+  // 回帧前点回原值，也必须把这次选择作为末次目标。
   client.composed = async () => "standard";
   update(unrecorded);
   await settle();
   assert.strictEqual(state().agentPreset, "standard", "前置：未记录会话查到组装身份 standard");
 
-  const sent: string[] = [];
-  const resolves: ((id: string) => void)[] = [];
-  client.selectAgentPreset = (agentId: string, agentPreset: string) => {
-    client.calls.push({ method: "agentPresets/select", params: { agentId, agentPreset } });
-    sent.push(agentPreset);
-    return new Promise<string>((resolve) => resolves.push(resolve));
-  };
+  const { sent, settles } = deferredPresetSelect(client);
 
   const first = select("ptc");
   await settle();
@@ -678,11 +673,11 @@ console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、�
   await settle();
   assert.deepStrictEqual(sent, ["ptc"], "首笔在途时不许并发发出第二笔（服务端记序不由点序决定）");
 
-  resolves[0]("ptc");
+  settles[0].resolve("ptc");
   await settle();
   assert.deepStrictEqual(sent, ["ptc", "standard"], "首笔结束后补发末次目标，不丢弃这次点击");
 
-  resolves[1]("standard");
+  settles[1].resolve("standard");
   await first;
   await second;
   await settle();
@@ -690,7 +685,7 @@ console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、�
   assert.deepStrictEqual(warnings(frames), [], "两笔都成功，不该有失败提示");
 }
 
-// ---------- 第 7 项：列表失败 / 缺行时，空壳改选按肯定证据放行或明确提示 ----------
+// ---------- 列表失败 / 缺行时，空壳改选按肯定证据放行或明确提示 ----------
 //
 // 现场：`isBlankShell` 要求 `session/list` 那一行存在且 `blank === true`，列表整份失败或
 // 缺行时返回 false；而界面按投影显示空壳入口（`agentPresetChoice === "blank"`）。
@@ -771,7 +766,7 @@ console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、�
 }
 
 // ============================================================================
-// 连点串行送达：排队目标要扛过投影清闸（2026-12-14 复核发现的阻断级缺陷）
+// 连点串行送达：排队目标要扛过投影清闸
 // ============================================================================
 //
 // 真服务端在 `agentPresets/select` **内部**就 append `agent-preset/selected`，跟随流的
@@ -968,5 +963,76 @@ console.log("blankPresetAdopt: 历史会话预设只读查询、重新选择、�
   assert.deepStrictEqual(warnings(frames), [], "这不属于失败，不该弹提示");
 }
 
+// 自动重连尚未开新流时，旧 HTTP 回执也不能发布、报错或补发。
+for (const failed of [false, true]) {
+  const { c, client, update, select, state, frames } = await historyHarness();
+  update({ ...unrecorded, agentPreset: "standard" });
+  const { sent, settles } = deferredPresetSelect(client);
+  const first = select("ptc");
+  await settle();
+  await select("fast");
+  c.setConnection("connecting", "@connectionLost");
+  client.follow.onError({ code: "stream/socket-closed", message: "closed" });
+  if (failed) settles[0].reject(new Error("old connection"));
+  else settles[0].resolve("ptc");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "断线空档不补发排队目标");
+  await first;
+  assert.strictEqual(state().agentPreset, "standard", "旧回执不改已记录的预设");
+  assert.deepStrictEqual(warnings(frames), [], "旧连接的失败不推给当前窗口");
+  const offline = select("fast");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], "断线空档不受理新改选");
+  await offline;
+  c.setConnection("connected");
+  c.openScopeFollow(c.scopes.get(SHELL));
+  const fresh = select("fast");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc", "fast"], "同一客户端重开后允许新选择");
+  settles[1].resolve("fast");
+  await fresh;
+  assert.strictEqual(state().agentPreset, "fast");
+}
+{
+  const { c, client, update, state } = await historyHarness();
+  let finish!: (id: string) => void;
+  client.composed = () => new Promise<string>(resolve => { finish = resolve; });
+  update(unrecorded);
+  c.setConnection("connecting", "@connectionLost");
+  finish("ptc");
+  await settle();
+  assert.strictEqual(state().agentPreset, null, "断线空档不采纳旧的组装查询");
+  client.composed = async () => "standard";
+  c.setConnection("connected");
+  c.openScopeFollow(c.scopes.get(SHELL));
+  await settle();
+  assert.strictEqual(state().agentPreset, "standard", "新流重新查询，不沿用旧请求");
+}
+console.log("blankPresetAdopt: 自动重连空档隔离选择、排队和组装查询 ✓");
+
+// 真实跟随流先开轮时，稍后到达的同值状态中继不能成为清队列的唯一机会。
+for (const status of ["before", "after", "absent"]) {
+  const { c, client, update, select, state } = await historyHarness();
+  update({ ...unrecorded, agentPreset: "standard" });
+  const { sent, settles } = deferredPresetSelect(client);
+  const first = select("ptc");
+  await settle();
+  await select("fast");
+  update({ agentPreset: "ptc" });
+  const relay = (running: boolean) => c.onEventFrame({ type: "emit", event: "api-session/status", args: [SHELL, running] });
+  if (status === "before") await relay(true);
+  client.follow.onItem({ type: "event", event: { seq: 4, time: 100000, type: "turn/start", data: { turn: 1 } } });
+  assert.strictEqual(c.scopes.get(SHELL)?.running, true);
+  if (status === "after") await relay(true);
+  client.follow.onItem({ type: "event", event: { seq: 5, time: 101000, type: "turn/end", data: { turn: 1, reason: { kind: "completed" } } } });
+  if (status !== "absent") await relay(false);
+  assert.strictEqual(c.scopes.get(SHELL)?.running, false);
+  assert.strictEqual(state().agentPresetChoice, "history", "前置：锁定投影尚未送达");
+  settles[0].resolve("ptc");
+  await settle();
+  assert.deepStrictEqual(sent, ["ptc"], `开轮即作废排队目标，收尾不恢复：status=${status}`);
+  await first;
+}
+console.log("blankPresetAdopt: 跟随流开轮与中继交错不补发 ✓");
 console.log("blankPresetAdopt: 预设失败可重试、连点串行化、空壳准入按肯定证据 ✓");
 console.log("blankPresetAdopt: 连点串行送达扛过投影清闸（补发末次目标、不覆盖新投影）✓");

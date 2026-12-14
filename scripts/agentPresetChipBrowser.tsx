@@ -82,8 +82,9 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
 
   // 再点一次当前生效的那一档：仍是用户的明确动作，照发（宿主按在途 / 生效值去重）。
   click(chip());
-  click(card(texts.presetPtcName));
-  check(frames.length === 3 && frames[2]?.id === "ptc", "点选中的档位同样照发，界面不替宿主判断重复");
+  click(card(texts.presetStandardName));
+  check(frames.length === 3 && frames[2]?.type === "setAgentPreset" && frames[2].id === "standard",
+    "点选中的档位同样照发，界面不替宿主判断重复");
 
   root.unmount();
   host.remove();
