@@ -262,7 +262,10 @@ export function AgentPresetChip({
               title={text.description}
               onClick={() => {
                 setOpen(false);
-                if (!selected) post({ type: "setAgentPreset", id: option.id, sessionId: sessionId ?? null });
+                // 每一档都照发，包括界面上正带着对勾的那一档：`current` 是宿主回来的
+                // 生效值，回帧之前它还是上一档，用户这时改点回旧档（或连点两档）不能被
+                // 界面的旧值吞掉。在途 / 生效值去重由宿主负责。
+                post({ type: "setAgentPreset", id: option.id, sessionId: sessionId ?? null });
               }}
             >
               <span className="preset-card-head">
