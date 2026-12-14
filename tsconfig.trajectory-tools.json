@@ -75,6 +75,9 @@
     "scripts/approvalQuestionRender.test.ts",
     "scripts/approvalQuestionBrowser.test.ts",
     "scripts/approvalQuestionBrowser.tsx",
+    // 预设胶囊回帧前连点：浏览器入口与生产组件点击断言
+    "scripts/agentPresetChipBrowser.test.ts",
+    "scripts/agentPresetChipBrowser.tsx",
     // 正文链接盘符归一的回归，与子代理悬停冻结（真渲染生产目录行的浏览器夹具）
     "scripts/fileLinkPaths.test.ts",
     "scripts/subagentHover.test.ts",
