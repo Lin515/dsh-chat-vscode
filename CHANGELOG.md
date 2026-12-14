@@ -3,6 +3,32 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.16.0（2026-12-14）
+
+### 中文
+
+- 新增：尚未锁定预设的历史会话可在下一轮开始前切换 Agent 预设。
+- 新增：子代理列表显示累计耗时，悬停可查看当前轮次耗时或最近一轮的结束时间。
+- 新增：应用访问和系统输入授权卡会说明授权范围，可直接允许或拒绝，支持持久授权的应用还可记住选择。
+- 改进：对齐 DSH 0.3.0-rc.2，修复新版 DSH 的桌面端发现、模型列表加载和文件打开问题。
+- 修复：快速切换预设时保留最后一次选择，断线或开始新一轮后不再补发旧选择。
+- 修复：刷新列表、切换窗口或重连时，子代理的状态、顺序和计时保持同步，已移除的子代理不再残留。
+- 修复：历史改动按当轮目录打开和对比文件，展开 @ 目录时使用当前会话的工作目录。
+- 修复：正文中盘符前多一个斜杠的 Windows 文件链接现在可以正常打开。
+- 修复：登录服务暂时不可用时重试原地址，不再误报令牌无效。
+
+### English
+
+- Added: Switch the Agent preset in an existing chat before the next turn starts if the preset is still unlocked.
+- Added: The subagent list shows total elapsed time, with the current turn’s duration or the last turn’s end time available on hover.
+- Added: Permission cards explain what app access or system input allows and let you approve or deny the request, with an option to remember the decision when the app supports it.
+- Improved: Updated compatibility to DSH 0.3.0-rc.2 and fixed desktop app discovery, model list loading, and file opening on newer DSH versions.
+- Fixed: Rapid preset changes keep your last choice, and queued changes are discarded on disconnect or when a new turn starts.
+- Fixed: Subagent status, order, and timing stay in sync across refreshes, window switches, and reconnects, and removed subagents no longer linger in the list.
+- Fixed: Files in past changes open and compare relative to that turn’s working directory, while @ folder references expand relative to the current chat’s working directory.
+- Fixed: Windows file links in messages now open even with an extra slash before the drive letter.
+- Fixed: When the login service is temporarily unavailable, the extension retries the same address instead of reporting an invalid token.
+
 ## 0.15.1（2026-11-28）
 
 ### 中文
