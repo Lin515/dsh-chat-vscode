@@ -1,11 +1,12 @@
 /** 授权卡的点击行为（真实 React DOM）：默认不记忆、记忆两方向、重复点击只发一笔。 */
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import type { QuestionItemView, QuestionView } from "../src/shared/chat";
+import type { QuestionView } from "../src/shared/chat";
 import type { WebviewToHost } from "../src/shared/ipc";
 import { approvalQuestionOf } from "../src/webview/approvalQuestion";
 import { ApprovalQuestionCard } from "../src/webview/components/ApprovalQuestionCard";
 import { LocaleContext, TextsContext, dictionaryFor } from "../src/webview/texts";
+import { cuaAppAccessItem, cuaSystemInputItemWithoutDisplay } from "./approvalQuestionFixtures";
 
 export function run(): { checks: number; frames: WebviewToHost[] } {
   let checks = 0;
@@ -18,32 +19,10 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const item: QuestionItemView = {
-    id: "cua-app-access",
-    question: "Allow computer use to control Notepad?",
-    detail: "Once allowed, the agent can view and operate this app.",
-    options: [
-      { label: "Allow for this session" },
-      { label: "Deny" },
-      { label: "Always allow" },
-      { label: "Always deny" },
-    ],
-    intent: {
-      kind: "approval",
-      approve: "Allow for this session",
-      reject: "Deny",
-      remember: { approve: "Always allow", reject: "Always deny" },
-      subject: { name: "Notepad" },
-      display: {
-        question: { en: "Allow agent to control this application via computer use?", zh: "允许智能体自动操作此应用吗？" },
-        detail: { en: "Once allowed, the agent can view and operate this app.", zh: "允许后，智能体将能够查看并操作此应用。" },
-        approve: { en: "Allow for this session", zh: "本会话允许" },
-      },
-    },
-  };
-  const approval = approvalQuestionOf([item]);
+  // 请求夹具与另外两份断言共用（`approvalQuestionFixtures.ts`），这里只驱动真实点击。
+  const approval = approvalQuestionOf([cuaAppAccessItem]);
   if (!approval) throw new Error("夹具必须能被识别成授权卡");
-  const question: QuestionView = { requestId: "ev-cua", state: "waiting", items: [item] };
+  const question: QuestionView = { requestId: "ev-cua", state: "waiting", items: [cuaAppAccessItem] };
   const texts = dictionaryFor("zh");
   let epoch = 0;
   const render = (): void => {
@@ -107,21 +86,15 @@ export function run(): { checks: number; frames: WebviewToHost[] } {
   });
   check(frames.length === count + 1, "同一张卡重复点击只发一笔授权帧");
 
-  // 4) 系统输入（无 remember）：没有勾选框，不能推断权限只生效一次。
-  const systemItem: QuestionItemView = {
-    ...item,
-    id: "cua-system-input",
-    options: [{ label: "Allow for this session" }, { label: "Deny" }],
-    intent: { kind: "approval", approve: "Allow for this session", reject: "Deny" },
-  };
-  const system = approvalQuestionOf([systemItem]);
+  // 4) 系统输入（无 remember、无本地化展示文案）：没有勾选框，不推断有效期、按钮回退词典。
+  const system = approvalQuestionOf([cuaSystemInputItemWithoutDisplay]);
   if (!system) throw new Error("系统输入夹具必须能被识别");
   flushSync(() => root.render(
     <LocaleContext.Provider value="zh-cn">
       <TextsContext.Provider value={texts}>
         <ApprovalQuestionCard
           key="system"
-          question={{ requestId: "ev-sys", state: "waiting", items: [systemItem] }}
+          question={{ requestId: "ev-sys", state: "waiting", items: [cuaSystemInputItemWithoutDisplay] }}
           approval={system}
           sessionId="s1"
         />

@@ -3,9 +3,9 @@
  *
  * 这一组钉的是「不会误授权」：
  *
- * 1. **收窄**：只有恰好一道单选、带范围、且选项与服务端四个动作 label 逐一对应的请求
- *    才能画成固定动作卡；多题、多选、多一个选项、label 缺失或重复一律退回通用问卷
- *    （所有选项仍然可达，但没有「两个按钮表达不完」的授权捷径）。
+ * 1. **收窄**：只有恰好一道单选、带范围、且选项与服务端点名的动作 label 逐一对应的请求
+ *    才能画成固定动作卡（应用访问四个、系统输入两个）；多题、多选、多一个选项、label
+ *    缺失或重复一律退回通用问卷（所有选项仍然可达，但没有「两个按钮表达不完」的授权捷径）。
  * 2. **默认不记住**：`approvalAnswer(..., false)` 只回普通 label；勾选记忆后也只回
  *    服务端 `remember` 点名的 label，绝不拼 `custom`。
  * 3. **旧 always 语义**：≤ 0.2.3-alpha.4 只有持久**允许**一侧，拒绝仍回普通 reject；
@@ -25,69 +25,17 @@ import {
   approvalQuestionOf,
   RISKY_APPROVAL_QUESTION_IDS,
 } from "../src/webview/approvalQuestion";
+import { cuaAppAccessItem, cuaSystemInputItem } from "./approvalQuestionFixtures";
 
-/** 官方 `application-access.ts` 的 `select()` 逐字形状（display 取 en/zh 两份）。 */
-const appItem: QuestionItemView = {
-  id: "cua-app-access",
-  question: "Allow computer use to launch if needed, read, capture, and control Notepad?",
-  detail: "Once allowed, the agent can view and operate this app. You can manage app permissions anytime in plugin settings.",
-  options: [
-    { label: "Allow for this session" },
-    { label: "Deny" },
-    { label: "Always allow" },
-    { label: "Always deny" },
-  ],
-  intent: {
-    kind: "approval",
-    approve: "Allow for this session",
-    reject: "Deny",
-    remember: { approve: "Always allow", reject: "Always deny" },
-    subject: { name: "Notepad", icon: "https://example.invalid/notepad.png" },
-    display: {
-      question: {
-        en: "Allow agent to control this application via computer use?",
-        zh: "允许智能体自动操作此应用吗？",
-      },
-      detail: {
-        en: "Once allowed, the agent can view and operate this app. You can manage app permissions anytime in plugin settings.",
-        zh: "允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。",
-      },
-      approve: { en: "Allow for this session", zh: "本会话允许" },
-    },
-  } as QuestionIntentView,
-};
-
-/** 官方 `system-input.ts` 的 `approve()`：两选项、无 remember。 */
-const systemItem: QuestionItemView = {
-  id: "cua-system-input",
-  question: "Allow the agent to directly control your keyboard and mouse?",
-  detail:
-    "Once allowed, the agent can send keystrokes and move or click the mouse, which may interrupt what you are doing. This permission applies only to this session and expires when you close the session or restart DeepSeek Harness.",
-  options: [{ label: "Allow for this session" }, { label: "Deny" }],
-  intent: {
-    kind: "approval",
-    approve: "Allow for this session",
-    reject: "Deny",
-    display: {
-      question: {
-        en: "Allow the agent to directly control your keyboard and mouse?",
-        zh: "允许智能体直接控制你的键盘和鼠标吗？",
-      },
-      detail: {
-        en: "Once allowed, the agent can send keystrokes and move or click the mouse, which may interrupt what you are doing.",
-        zh: "允许后，智能体可直接输入按键、移动和点击鼠标，可能会打断你当前的操作。",
-      },
-      approve: { en: "Allow for this session", zh: "本会话允许" },
-    },
-  },
-};
+// 请求夹具（官方应用访问 / 系统输入的真实形状）在 `approvalQuestionFixtures.ts`，
+// 与渲染、真 DOM 点击两份断言共用，避免各抄一份后形状跑偏。
 
 // ---------- 1. 官方应用授权：目标、范围、四个动作 label、展示文案都认出 ----------
 {
-  const view = approvalQuestionOf([appItem]);
+  const view = approvalQuestionOf([cuaAppAccessItem]);
   assert.ok(view, "官方的 `approval` 意图必须认出来");
   assert.strictEqual(view.id, "cua-app-access");
-  assert.strictEqual(view.detail, appItem.detail, "范围取题目的 detail");
+  assert.strictEqual(view.detail, cuaAppAccessItem.detail, "范围取题目的 detail");
   assert.strictEqual(view.approve.label, "Allow for this session", "允许回服务端 label");
   assert.strictEqual(view.reject.label, "Deny", "拒绝回服务端 label");
   assert.strictEqual(view.remember?.approve.label, "Always allow");
@@ -111,9 +59,9 @@ console.log("approvalQuestion: 应用授权 → 固定动作 + 两方向记忆 �
 
 // ---------- 2. 系统输入：没有 remember，不画记忆勾选框 ----------
 {
-  const view = approvalQuestionOf([systemItem]);
+  const view = approvalQuestionOf([cuaSystemInputItem]);
   assert.ok(view);
-  assert.strictEqual(view.remember, undefined, "系统输入是一次性授权");
+  assert.strictEqual(view.remember, undefined, "系统输入授权仅限本会话，不提供持久记忆");
   assert.strictEqual(view.subject, undefined, "系统输入没有目标应用");
   assert.deepStrictEqual(approvalAnswer(view, "allow", true), {
     id: "cua-system-input",
@@ -125,7 +73,7 @@ console.log("approvalQuestion: 系统输入无记忆方向 ✓");
 // ---------- 3. 旧 always 只有持久允许；新 remember 同时出现时新字段权威 ----------
 {
   const legacy: QuestionItemView = {
-    ...appItem,
+    ...cuaAppAccessItem,
     options: [{ label: "Allow for this session" }, { label: "Deny" }, { label: "Always allow" }],
     intent: {
       kind: "approval",
@@ -149,7 +97,7 @@ console.log("approvalQuestion: 系统输入无记忆方向 ✓");
 
   // 两代字段同时出现：选项按新 remember 的四个 label，旧 always 不应参与。
   const both: QuestionItemView = {
-    ...appItem,
+    ...cuaAppAccessItem,
     intent: {
       kind: "approval",
       approve: "Allow for this session",
@@ -157,7 +105,7 @@ console.log("approvalQuestion: 系统输入无记忆方向 ✓");
       remember: { approve: "Always allow", reject: "Always deny" },
       always: "Legacy always",
       subject: { name: "Notepad" },
-      display: appItem.intent?.display,
+      display: cuaAppAccessItem.intent?.display,
     } as QuestionIntentView,
   };
   const newer = approvalQuestionOf([both]);
@@ -173,31 +121,31 @@ console.log("approvalQuestion: 旧 always 只持久允许、新 remember 权威 
 // ---------- 4. 表达不完 / 形状异常的请求一律退回通用问卷 ----------
 {
   const cases: [string, QuestionItemView[]][] = [
-    ["多题请求", [appItem, { ...appItem, id: "second" }]],
-    ["多选", [{ ...appItem, multiSelect: true }]],
-    ["没有范围 detail", [{ ...appItem, detail: undefined }]],
-    ["范围是空串", [{ ...appItem, detail: "   " }]],
-    ["没有 intent", [{ ...appItem, intent: undefined }]],
-    ["intent 不是 approval", [{ ...appItem, intent: { kind: "plan-review", approve: "Allow for this session" } }]],
-    ["意图缺 reject", [{ ...appItem, intent: { kind: "approval", approve: "Allow for this session" } as QuestionIntentView }]],
-    ["意图 approve / reject 相同", [{ ...appItem, intent: { kind: "approval", approve: "Deny", reject: "Deny" } }]],
+    ["多题请求", [cuaAppAccessItem, { ...cuaAppAccessItem, id: "second" }]],
+    ["多选", [{ ...cuaAppAccessItem, multiSelect: true }]],
+    ["没有范围 detail", [{ ...cuaAppAccessItem, detail: undefined }]],
+    ["范围是空串", [{ ...cuaAppAccessItem, detail: "   " }]],
+    ["没有 intent", [{ ...cuaAppAccessItem, intent: undefined }]],
+    ["intent 不是 approval", [{ ...cuaAppAccessItem, intent: { kind: "plan-review", approve: "Allow for this session" } }]],
+    ["意图缺 reject", [{ ...cuaAppAccessItem, intent: { kind: "approval", approve: "Allow for this session" } as QuestionIntentView }]],
+    ["意图 approve / reject 相同", [{ ...cuaAppAccessItem, intent: { kind: "approval", approve: "Deny", reject: "Deny" } }]],
     [
       "选项少一个",
-      [{ ...appItem, options: appItem.options.slice(0, 3) }],
+      [{ ...cuaAppAccessItem, options: cuaAppAccessItem.options.slice(0, 3) }],
     ],
     [
       "选项多一个",
-      [{ ...appItem, options: [...appItem.options, { label: "Later" }] }],
+      [{ ...cuaAppAccessItem, options: [...cuaAppAccessItem.options, { label: "Later" }] }],
     ],
     [
       "选项 label 对不上",
-      [{ ...appItem, options: [{ label: "Allow for this session" }, { label: "Deny" }, { label: "Yes" }, { label: "Always deny" }] }],
+      [{ ...cuaAppAccessItem, options: [{ label: "Allow for this session" }, { label: "Deny" }, { label: "Yes" }, { label: "Always deny" }] }],
     ],
     [
       "remember label 重复",
       [
         {
-          ...appItem,
+          ...cuaAppAccessItem,
           intent: {
             kind: "approval",
             approve: "Allow for this session",
@@ -211,7 +159,7 @@ console.log("approvalQuestion: 旧 always 只持久允许、新 remember 权威 
       "remember 形状不对（不回落旧 always）",
       [
         {
-          ...appItem,
+          ...cuaAppAccessItem,
           intent: {
             kind: "approval",
             approve: "Allow for this session",
@@ -231,7 +179,7 @@ console.log("approvalQuestion: 表达不完的授权请求退回通用问卷 ✓
 
 // ---------- 5. 线格式验形：只留需要的字段，图标不过线 ----------
 {
-  const sanitized = questionIntentFromWire(appItem.intent);
+  const sanitized = questionIntentFromWire(cuaAppAccessItem.intent);
   assert.ok(sanitized);
   assert.deepStrictEqual(sanitized.subject, { name: "Notepad" });
   assert.strictEqual(sanitized.remember?.reject, "Always deny");
@@ -257,7 +205,7 @@ console.log("approvalQuestion: 线格式逐字段验形、图标不过线 ✓");
 // ---------- 6. 有 wait 的请求不保留 approval 意图 ----------
 {
   const request = {
-    questions: [appItem],
+    questions: [cuaAppAccessItem],
     wait: { callId: "call_1", timed: true },
   };
   const timed = questionItemsFromWire(request.questions, request.wait !== undefined);
@@ -266,9 +214,9 @@ console.log("approvalQuestion: 线格式逐字段验形、图标不过线 ✓");
 
   const blocking = questionItemsFromWire(request.questions, false);
   assert.strictEqual(blocking[0]?.intent?.kind, "approval", "阻塞请求保留授权意图");
-  assert.strictEqual(questionItemsFromWire([appItem], false)[0]?.id, "cua-app-access");
-  for (const malformed of [[appItem, null], [{ ...appItem, multiSelect: "true" }],
-    [{ ...appItem, options: [...appItem.options, null] }]]) {
+  assert.strictEqual(questionItemsFromWire([cuaAppAccessItem], false)[0]?.id, "cua-app-access");
+  for (const malformed of [[cuaAppAccessItem, null], [{ ...cuaAppAccessItem, multiSelect: "true" }],
+    [{ ...cuaAppAccessItem, options: [...cuaAppAccessItem.options, null] }]]) {
     assert.equal(approvalQuestionOf(questionItemsFromWire(malformed)), undefined, "不能把坏请求清洗成授权卡");
   }
 

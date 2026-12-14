@@ -150,6 +150,7 @@
 - [copyFeedback.test.ts](<copyFeedback.test.ts>) — 复制反馈收口：`copy` 帧只有一个发射点、所有复制按钮都走同一个 `CopyButton`（图标按钮、无文字标签）并逐文件清点数量（含助手轮尾、内容节点、交互卡与既有工具 / diff / 代码入口）、1s 状态机只在 `copyFeedback.ts`；非按钮入口（右键菜单 / 选区快捷键）提示的落点、替换、自动消失与样式约束（提示层只闪对勾、不抢指针、压过右键菜单、动画时长等于 `COPIED_MS`、成功态特异性能压过容器的 Muted 色）。
 - [questionFlow.test.ts](<questionFlow.test.ts>) — 问卷展示口径：一次展开 vs 依次问答（`dshChat.questionBatch`）；问卷记录复制载荷 `questionReplyText`（多选、自定义答案、没答写「已跳过」、计划审阅、题头去重）。
 - [questionRender.test.ts](<questionRender.test.ts>) — 问卷卡片 SSR 渲染；已答节点默认收起与题数、展示阈值无关。
+- [approvalQuestionFixtures.ts](<approvalQuestionFixtures.ts>) — 权限问卷的共享夹具：支持记忆的应用访问、仅本会话有效的系统输入以及缺少展示文案的变体。
 - [approvalQuestion.test.ts](<approvalQuestion.test.ts>) — 授权意图（`intent.kind = approval`）的收窄与作答：目标 / 范围 / 两个动作 label、`remember` 两方向、旧 `always` 兼容、异常 / 多题 / 有 `wait` 时退回通用问卷，以及宿主线格式验形与摘卡接线。
 - [approvalQuestionRender.test.ts](<approvalQuestionRender.test.ts>) — 授权卡 SSR 渲染：目标、范围、双语展示文案、默认不记忆、应用风险说明、系统输入授权和远端图标过滤。
 - [approvalQuestionBrowser.test.ts](<approvalQuestionBrowser.test.ts>) / [approvalQuestionBrowser.tsx](<approvalQuestionBrowser.tsx>) — 独立 DOM realm 点击生产授权卡：默认只回普通 approve label、勾选记忆后按方向回 `remember` label、重复点击只发一笔、系统输入无勾选框；不连接真实 DSH。
