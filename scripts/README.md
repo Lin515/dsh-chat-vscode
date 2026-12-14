@@ -182,7 +182,7 @@
 - [subagentTree.test.ts](<subagentTree.test.ts>) — 子代理树的组装与界面计数：先序 / 层级、父链断开与环截断、当前会话多层后代计数、`subagentTree` 走会话状态片段。
 - [subagentRowState.test.ts](<subagentRowState.test.ts>) — 子代理目录行的显示状态（生成中 / 已完成 / 可继续 / 一次性 + 状态点色调）：驻留状态的到达顺序、进出子代理页、已读位与界面口径。
 - [subagentTitle.test.ts](<subagentTitle.test.ts>) — 子代理显示名：目录条目缺 label（workflow 派发的子代理）时默认显示会话标题，且来源重放 / 重新打开菜单 / 子域回收后都不退回会话 id。
-- [subagentOrder.test.ts](<subagentOrder.test.ts>) — 子代理目录的显示顺序：用户消息时间（`api-session/activity` 实时来路 + `session/list` 打底）与一轮收尾取新、agent 过程消息不参与、进子代理再退出来不改变先后；血缘索引随完整列表缺席 / 普通化 / 删除 / 归档 / 连接收线清理，等待期新 catalog / status / activity 受保护，旧父节点不误删新后代，并发列表拒收先发后到的旧快照。
+- [subagentOrder.test.ts](<subagentOrder.test.ts>) — 子代理目录按用户消息时间与一轮收尾取新，进出子代理不改变先后；列表缺席、普通化、删除、归档与收线时清理，等待期实时证据保护索引、计时与排序，覆盖并发列表按序和逆序返回。
 - [subagentTiming.test.ts](<subagentTiming.test.ts>) — 子代理计时（`subagentTiming` 投影）：运行 / 中断 / 结束 / 旧版缺 `lastTurnEndedAt` 的界面读法，列表 hint 覆盖未打开 scope、live 投影更新与旧水位不覆盖，计时不参与排序。
 - [subagentHover.test.ts](<subagentHover.test.ts>) / [subagentHoverBrowser.tsx](<subagentHoverBrowser.tsx>) — 独立 jsdom realm 渲染生产子代理目录行，核验悬停期间原生 `title` 零改写（提示不每秒重弹）、行 DOM 节点不被替换、行尾秒数继续独立前进，以及运行中 → 停止只改一次（换成投影 `through` 口径）、移出重入取新值、键盘聚焦不冻结、中英文案与两行换行；同入口可在 Chromium 执行，不证明浏览器原生提示的绘制，也不连接真实 DSH。
 - [activity.test.ts](<activity.test.ts>) — 顶栏子代理 / 后台任务入口「有东西在跑」判据（只认活的那份数据）。

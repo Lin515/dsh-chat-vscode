@@ -1375,20 +1375,8 @@ export class ChatController implements vscode.Disposable {
    */
   private subagentListSeq = 0;
   private subagentListAppliedSeq = 0;
-  /**
-   * 每份在途完整列表只可清请求前已有且等待期间未被**实时证据**更新的记录；finally 回收。
-   *
-   * 「实时证据」的判定只有一处（`noteSubagentLiveEvidence`），与血缘索引那份候选共用：
-   * status 中继、计时帧与用户消息中继都会把 id 从两套候选里一并摘掉。
-   */
-  private readonly subagentOrderPruneCandidates = new Set<Set<string>>();
-  /**
-   * 每份在途完整列表的**血缘索引**裁剪候选（请求前已有、等待期间未被实时事实更新的 id）。
-   *
-   * 与排序账本那份候选同一套纪律：列表是索引生命周期的权威，但旧快照不能抹掉等待期间
-   * 新到的 catalog / status / 父目录 / 新目录注册；`finally` 回收，连接收线整表清空。
-   */
-  private readonly subagentIndexPruneCandidates = new Set<Set<string>>();
+  /** 每份在途完整列表各记一组等待期间有实时更新的 id，所有子代理账本共用。 */
+  private readonly subagentListLiveIds = new Set<Set<string>>();
   /**
    * 子代理会话的**标题**账本（`childSessionId → 会话标题`）：目录行缺 label 时的显示名兜底。
    *
@@ -4260,6 +4248,7 @@ export class ChatController implements vscode.Disposable {
   /** 同 client 自动重连不经过 teardownStreams；两条换代路径都要丢掉旧水位和在途请求。 */
   private invalidateSubagentCatalogs(): void {
     this.subagentOrderGeneration += 1;
+    this.subagentListLiveIds.clear();
     this.subagentTitlesInflight = undefined;
     this.subagentTimings.clear();
     this.subagentTimingCuts.clear();
@@ -7704,13 +7693,11 @@ export class ChatController implements vscode.Disposable {
     // 同一份原始行上的预设账本一并作废（`adoptBlankShell` 照它报预设：另一台服务端上
     // 那个 id 的含义不再保证，宁可退回部署默认也不要递一个别处的预设过去）
     this.sessionPresets.clear();
-    this.subagentOrderPruneCandidates.clear();
     this.subagentActivityAt.clear();
     this.subagentSettlementsPending.clear();
     // 血缘索引属于**这一次连接**（父链 / 身份都来自这台服务端的列表与目录）：
     // 收线后整表作废，旧连接的在途列表由代号检查拒收，不能回填。
     this.subagentIndex.clear();
-    this.subagentIndexPruneCandidates.clear();
     // 连接收掉了，旧的去重记账不作数；**未结算的审批 / 提问照旧留着**（见 `interactions`）
     this.interactions.resetDedupe();
   }
@@ -8394,25 +8381,9 @@ export class ChatController implements vscode.Disposable {
     return running === undefined ? undefined : running ? "running" : "inactive";
   }
 
-  /**
-   * 等待期亲历的实时证据：两套在途完整列表候选都摘掉这一条 id。
-   *
-   * 在途完整列表是生命周期的权威，但它手里那份是**请求发出时**的快照。等待期间真到过
-   * 这条 id 的实时事实（`api-session/status` 中继、`subagentTiming` 帧、用户消息的
-   * `api-session/activity`），说明旧快照的「缺席」已经过期，不能拿它裁决生命周期。
-   *
-   * 血缘索引 / 计时账本与排序账本（`subagentActivityAt` / `subagentSettlementsPending`）
-   * 是同一份生命周期的几本账：保护必须**同时**落到两套候选上。只摘一边会出现「节点还在
-   * 树上、计时还在，排序时间与待结算证据却被旧列表删掉」——顺序翻回去，收尾那一刻也
-   * 补不回来（两半各自都可观察，用户看到的是顺序跳位）。
-   *
-   * 判据只此一处（三处亲历入口共用）；真正的生命周期消失不受影响：列表缺席且等待期间
-   * 没有任何实时证据的 id 仍留在候选里，由 `noteSubagentTimes` /
-   * `noteSubagentTimings` / `noteSubagentIndexFromList` 照旧裁掉。
-   */
+  /** 实时目录、状态、计时和用户消息保护同一份生命周期；并发列表的返回值不算实时证据。 */
   private noteSubagentLiveEvidence(childSessionId: string): void {
-    for (const candidates of this.subagentOrderPruneCandidates) candidates.delete(childSessionId);
-    for (const candidates of this.subagentIndexPruneCandidates) candidates.delete(childSessionId);
+    for (const live of this.subagentListLiveIds) live.add(childSessionId);
   }
 
   /**
@@ -8422,9 +8393,7 @@ export class ChatController implements vscode.Disposable {
    * 盖回新值；同一水位同值不重推。**账本永远先更新**：运行中只前进 `through` 的帧
    * 在显示上不可观察，但下一次因状态 / 目录变化发帧时必须已经带着最新边界。
    *
-   * 过了水位判定的帧是**等待期间的新存活证据**：它可能比在途完整列表更新，旧快照缺席
-   * 时不能裁掉这条 id（计时、血缘与排序 / 待结算三本账一起保住，见
-   * `noteSubagentLiveEvidence`）。
+   * 只有过了水位判定的投影帧才是实时证据，列表中的计时值仅用于打底。
    *
    * @returns 当前显示（运行用当前时刻、停止用 `through`）是否真的变了。
    */
@@ -8432,6 +8401,7 @@ export class ChatController implements vscode.Disposable {
     childSessionId: string,
     timing: SubagentTimingView,
     cut: unknown,
+    source: "projection" | "list" = "projection",
   ): boolean {
     const known = this.subagentTimings.get(childSessionId);
     const knownCut = this.subagentTimingCuts.get(childSessionId);
@@ -8439,7 +8409,7 @@ export class ChatController implements vscode.Disposable {
       if (knownCut !== undefined && cut <= knownCut) return false;
       this.subagentTimingCuts.set(childSessionId, cut);
     } else if (knownCut !== undefined) return false;
-    this.noteSubagentLiveEvidence(childSessionId);
+    if (source !== "list") this.noteSubagentLiveEvidence(childSessionId);
     if (sameSubagentTiming(known, timing)) return false;
     this.subagentTimings.set(childSessionId, timing);
     return subagentTimingDisplayChanged(
@@ -8476,7 +8446,7 @@ export class ChatController implements vscode.Disposable {
       retained.add(item.sessionId);
       const timing = subagentTimingFromProjection(item.projections?.values?.subagentTiming);
       if (timing === undefined) continue;
-      if (this.noteSubagentTiming(item.sessionId, timing, item.projections?.asOfSeq)) changed.add(item.sessionId);
+      if (this.noteSubagentTiming(item.sessionId, timing, item.projections?.asOfSeq, "list")) changed.add(item.sessionId);
     }
     for (const id of pruneCandidates) {
       if (!retained.has(id) && this.subagentTimings.has(id)) {
@@ -8565,8 +8535,7 @@ export class ChatController implements vscode.Disposable {
    * @returns 判定时间有没有变新（变新 = 目录顺序要重推）。
    */
   private noteSubagentSettlement(childSessionId: string, running: boolean): boolean {
-    // 状态中继是「等待期间的新事实」：在途完整列表按旧快照缺席时不能把它裁掉。两套候选
-    // 一起摘（判据见 `noteSubagentLiveEvidence`）：这条中继既动 running 也动收尾时间。
+    // 状态中继同时保护运行状态与收尾时间。
     this.noteSubagentLiveEvidence(childSessionId);
     this.subagentRunning.set(childSessionId, running);
     if (this.deletedSessionIds.has(childSessionId) || this.archivedSessionIds.has(childSessionId)) return false;
@@ -8792,12 +8761,11 @@ export class ChatController implements vscode.Disposable {
    * 整棵树。两个来源缺的字段不同（`session/list` 有父链、事件 / 投影有 label 与
    * 创建时刻），所以是并入而不是覆盖：新来源没带的 label / createdAt 保留已知值。
    */
-  private noteSubagentIndex(parentSessionId: string, entry: SubagentView): void {
+  private noteSubagentIndex(parentSessionId: string, entry: SubagentView, source: "catalog" | "list" = "catalog"): void {
     if (!parentSessionId || !entry.id || parentSessionId === entry.id) return;
     // 删除 / 归档是肯定证据：任何来路（含迟到的目录重放）都不能把这条重新画回树里。
     if (this.deletedSessionIds.has(entry.id) || this.archivedSessionIds.has(entry.id)) return;
-    // 一条实时血缘事实到了：本份（或别的在途）完整列表不能再按「请求时它不在」裁掉它。
-    this.noteSubagentLiveEvidence(entry.id);
+    if (source !== "list") this.noteSubagentLiveEvidence(entry.id);
     const existing = this.subagentIndex.get(entry.id);
     const label = entry.label && entry.label !== entry.id ? entry.label : existing?.label;
     const createdAt = entry.createdAt ?? existing?.createdAt;
@@ -8818,9 +8786,7 @@ export class ChatController implements vscode.Disposable {
    * 就能知道多层树长什么样。显式不是子代理的行按「肯定证据」退掉索引；
    * 已删除 / 归档的行同样不画进树。
    *
-   * @param pruneCandidates 这份请求**发出前**已有的索引 id（见
-   *   `subagentIndexPruneCandidates`）。完整列表里缺席的那些才是被删 / 归档的候选；
-   *   等待期间新注册的节点不在候选里，不会被旧父节点的缺席连带清掉。
+   * @param pruneCandidates 结算时没有等待期实时证据的 id，含其他列表刚带回的节点。
    */
   private noteSubagentIndexFromList(
     items: readonly SessionSummaryWire[],
@@ -8852,12 +8818,10 @@ export class ChatController implements vscode.Disposable {
         id,
         label: identity?.label ?? existing?.label ?? id,
         mode: identity?.mode ?? existing?.mode ?? "one-shot",
-      });
+      }, "list");
     }
     if (!pruneCandidates) return;
-    // 完整列表是索引生命周期的权威：请求前已知、这次整份缺席、等待期间也没有新事实
-    // 的节点退掉。候选在实时事实到达时已被摘除（见 `noteSubagentIndex`），所以这里
-    // 只处理真正「一直没再出现」的那些。
+    // 只裁掉完整列表缺席且等待期间没有实时证据的节点。
     for (const id of [...pruneCandidates]) {
       if (listed.has(id)) continue;
       this.pruneSubagentIndexAtList(id, pruneCandidates, listed);
@@ -8889,7 +8853,7 @@ export class ChatController implements vscode.Disposable {
   /**
    * 缺席裁剪：只删**候选**里的节点。
    *
-   * 递归到下级时只碰同一份请求发出前就已知、且这次也缺席的候选；等待期间新注册的
+   * 递归到下级时只碰没有实时证据、且这次也缺席的候选；等待期间新注册的
    * 后代（例如旧父节点正在被清时另一路 catalog 刚登记的子代理）留着——它的父链
    * 随后由下一份完整列表或实时事实收敛，不能在这里被旧快照连带误杀。
    */
@@ -9061,19 +9025,12 @@ export class ChatController implements vscode.Disposable {
     return changed;
   }
 
-  /** 只给排序账本提供请求前的清理候选，旧快照不能抹掉等待期间亲历的实时证据。 */
+  /** 两条完整列表路径共用请求水位与实时证据，按响应被采纳时的账本裁剪。 */
   private async listSessionsForSubagentOrder(client: DshClient) {
     const generation = this.subagentOrderGeneration;
     const requestSeq = (this.subagentListSeq += 1);
-    const pruneCandidates = new Set([...this.subagentActivityAt.keys(), ...this.subagentSettlementsPending]);
-    // 血缘索引与排序账本吃同一份完整列表：索引也记下「请求前已有」的候选，等待期间
-    // 新注册 / 更新的节点由 `noteSubagentIndex` 从候选里摘掉（见 `subagentIndexPruneCandidates`）。
-    // 两套候选的保护判定是同一个（`noteSubagentLiveEvidence`）：状态中继、计时帧与用户
-    // 消息中继要么把这条 id 从两套候选里一起摘掉，要么都不摘——同一份生命周期不许出现
-    // 「索引留着、排序与待结算证据被裁掉」。缺席且等待期没有任何实时证据的 id 仍照旧裁掉。
-    const indexCandidates = new Set([...this.subagentIndex.keys(), ...this.subagentTimings.keys()]);
-    this.subagentOrderPruneCandidates.add(pruneCandidates);
-    this.subagentIndexPruneCandidates.add(indexCandidates);
+    const live = new Set<string>();
+    this.subagentListLiveIds.add(live);
     try {
       const value = await client.listSessions();
       const items = value.items ?? [];
@@ -9083,7 +9040,13 @@ export class ChatController implements vscode.Disposable {
       let activityChanges = new Set<string>();
       let timingChanges = new Set<string>();
       if (applied) {
-        // 同一段同步续体内先结算再注销候选，避免返回调用者的 await 空档漏掉实时更新。
+        // 先发先回的旧列表可能刚写入原本未知的节点，不能只清请求发出前已有的 id。
+        const pruneCandidates = new Set([...this.subagentActivityAt.keys(), ...this.subagentSettlementsPending]);
+        const indexCandidates = new Set([...this.subagentIndex.keys(), ...this.subagentTimings.keys()]);
+        for (const id of live) {
+          pruneCandidates.delete(id);
+          indexCandidates.delete(id);
+        }
         activityChanges = this.noteSubagentTimes(items, pruneCandidates);
         // 先记下被裁剪的计时行供重推，再清理索引（删除索引也会连带清理计时）。
         timingChanges = this.noteSubagentTimings(items, indexCandidates);
@@ -9092,8 +9055,7 @@ export class ChatController implements vscode.Disposable {
       }
       return { value, generation, requestSeq, activityChanges, timingChanges, applied };
     } finally {
-      this.subagentOrderPruneCandidates.delete(pruneCandidates);
-      this.subagentIndexPruneCandidates.delete(indexCandidates);
+      this.subagentListLiveIds.delete(live);
     }
   }
 

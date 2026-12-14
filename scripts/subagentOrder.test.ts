@@ -166,8 +166,7 @@ function makeDriver(state: { items: SummaryRow[] }) {
     subagentActivityAt: Map<string, number>;
     subagentSettlementsPending: Set<string>;
     subagentTimings: Map<string, SubagentTimingView>;
-    subagentOrderPruneCandidates: Set<Set<string>>;
-    subagentIndexPruneCandidates: Set<Set<string>>;
+    subagentListLiveIds: Set<Set<string>>;
     subagentIndex: Map<string, { id: string; parentSessionId: string; label?: string }>;
     sessionCwds: Map<string, string>;
     noteSubagentIndex(parentSessionId: string, entry: SubagentView): void;
@@ -197,6 +196,7 @@ function makeDriver(state: { items: SummaryRow[] }) {
     snapshot: (viewId: string) =>
       controller.snapshotFor(viewId) as unknown as {
         subagentEntries?: Entry[];
+        subagentTree?: { nodes: { id: string }[] };
         subagent?: { parentEntries?: Entry[] };
       },
     /**
@@ -547,11 +547,11 @@ for (const route of ["sessions", "titles"] as const) for (const existing of [fal
   const client = d.internals.client;
   d.internals.client = { listSessions: () => new Promise((resolve) => { release = resolve; }) };
   const inflight = route === "sessions" ? d.refresh() : d.internals.refreshSubagentTitles();
-  assert.strictEqual(d.internals.subagentOrderPruneCandidates.size, 1, "在途候选已登记");
+  assert.strictEqual(d.internals.subagentListLiveIds.size, 1, "已登记在途列表的实时保护集");
   await d.status(ID_A, true);
   release({ items: [parentRow(), childRow(ID_B, 300)] });
   await inflight;
-  assert.strictEqual(d.internals.subagentOrderPruneCandidates.size, 0, "响应后回收在途候选");
+  assert.strictEqual(d.internals.subagentListLiveIds.size, 0, "响应后回收实时保护集");
   assert.ok(d.internals.subagentSettlementsPending.has(ID_A), `${route}/${existing}: 旧快照缺席不清请求期间的 status true`);
   assert.ok(d.internals.subagentIndex.has(ID_A), `${route}/${existing}: 旧快照缺席不清请求期间有 status 的索引节点`);
   await d.status(ID_A, false);
@@ -634,6 +634,43 @@ console.log("  ⑩ 完整列表缺席裁剪：旧父不误杀等待期新节点 
   assert.deepStrictEqual(lastTree(d.frames, "v1")?.nodes.map((node) => node.id) ?? [], [], "最后一帧树仍是空");
 }
 console.log("  ⑪ 并发列表按已采纳水位拒收旧快照 ✓");
+
+// 两份列表顺序返回。旧列表既可能更新已有行，也可能首次带回子代理；二者都不是实时事实。
+for (const route of ["refresh", "titles"] as const) {
+  for (const timed of [false, true]) {
+    const d = makeDriver({ items: [parentRow(), childRow(ID_A, 100)] });
+    await d.open("v1", ID_M);
+    await d.refresh();
+    const replies: ((value: { items: SummaryRow[] }) => void)[] = [];
+    d.internals.client = { listSessions: () => new Promise(resolve => replies.push(resolve)) };
+    const older = d[route]();
+    const newer = d.refresh();
+    const row = (id: string) => ({
+      ...childRow(id, 200),
+      ...(timed ? { projections: { asOfSeq: 12, values: { subagentTiming: { settledMs: 1234 } } } } : {}),
+    });
+    replies[0]({ items: [parentRow(), row(ID_A), row(ID_B), row(ID_C)] });
+    await older;
+    for (const id of [ID_A, ID_B, ID_C]) {
+      assert.ok(d.internals.subagentIndex.has(id));
+      assert.strictEqual(d.internals.subagentTimings.has(id), timed);
+    }
+    // 真正的实时中继仍须保护等待期节点。
+    await d.status(ID_C, true);
+    replies[1]({ items: [parentRow()] });
+    await newer;
+    const label = `${route}, timing=${timed}`;
+    assert.deepStrictEqual(d.snapshot("v1").subagentTree?.nodes.map(n => n.id), [ID_C], `${label}：树只保留有实时证据的节点`);
+    for (const id of [ID_A, ID_B]) {
+      assert.ok(!d.internals.subagentIndex.has(id), `${label}：裁掉 ${id} 的索引`);
+      assert.ok(!d.internals.subagentActivityAt.has(id), `${label}：裁掉 ${id} 的排序时间`);
+      assert.ok(!d.internals.subagentTimings.has(id), `${label}：裁掉 ${id} 的计时`);
+    }
+    assert.strictEqual(d.internals.subagentActivityAt.get(ID_C), 200);
+    assert.strictEqual(d.internals.subagentTimings.has(ID_C), timed);
+  }
+}
+console.log("  先发先到的完整列表不保护后发列表中缺席的子代理 ✓");
 
 // ---------- ⑫ helper 已判定 → 调用者续体恢复之间的收线空档 ----------
 //
@@ -827,7 +864,7 @@ console.log("  ⑭ 用户消息实时重排、目录后到也不丢时间、菜�
       const client = d3.internals.client;
       d3.internals.client = { listSessions: () => new Promise((resolve) => { releaseLive = resolve; }) };
       const inflight = d3.refresh();
-      assert.strictEqual(d3.internals.subagentOrderPruneCandidates.size, 1, "在途排序候选已登记");
+      assert.strictEqual(d3.internals.subagentListLiveIds.size, 1, "已登记在途列表的实时保护集");
       d3.internals.onControlFrame({
         type: "projection",
         sessionId: ID_A,
