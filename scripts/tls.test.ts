@@ -260,7 +260,7 @@ try {
     assert.strictEqual(asTlsError(undefined), undefined, "undefined 不是 TLS 错误");
     assert.strictEqual(asTlsError({ code: "ENOTFOUND" }), undefined, "DNS 错误不是 TLS 错误");
 
-    const own = new DshTlsError("expired", "certificate has expired");
+    const own = new DshTlsError("expired");
     assert.strictEqual(asTlsError(own), own, "已分类的 DshTlsError 原样返回");
     assert.strictEqual(own.reason, "expired");
     assert.ok(own instanceof Error, "DshTlsError 应继承 Error");
