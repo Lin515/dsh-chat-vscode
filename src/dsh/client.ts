@@ -513,17 +513,22 @@ export class DshClient {
     if (ws && this.ws === ws) this.ws = undefined;
     this.log(`[ws] ${error.message}`);
     this.stateListener?.("disconnected", error);
-    const streams = [...this.streams.values()];
-    this.streams.clear();
-    for (const stream of streams) {
-      stream.onError?.({ code: "stream/socket-closed", message: "连接已断开" });
-    }
+    this.failOpenStreams();
+    this.pendingOpens.length = 0;
     if (ws) {
       try {
         ws.terminate();
       } catch {
         // 已经结束的握手不需要重复终止。
       }
+    }
+  }
+
+  private failOpenStreams(): void {
+    const streams = [...this.streams.values()];
+    this.streams.clear();
+    for (const stream of streams) {
+      stream.onError?.({ code: "stream/socket-closed", message: "连接已断开" });
     }
   }
 
@@ -572,11 +577,7 @@ export class DshClient {
       this.ws = undefined;
       if (this.disposed || this.tlsFailure) return;
       this.stateListener?.("disconnected");
-      const streams = [...this.streams.values()];
-      this.streams.clear();
-      for (const stream of streams) {
-        stream.onError?.({ code: "stream/socket-closed", message: "连接已断开" });
-      }
+      this.failOpenStreams();
       this.scheduleReconnect();
     });
   }

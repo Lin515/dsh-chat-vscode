@@ -15,7 +15,7 @@ const TLS_ERROR_MESSAGES: Record<DshTlsErrorReason, string> = {
   untrusted: "服务器证书不受信任",
   hostname: "服务器证书与主机名不匹配",
   expired: "服务器证书已过期或尚未生效",
-  invalid: "TLS 证书校验失败",
+  invalid: "TLS 握手或证书校验失败",
 };
 
 export class DshTlsError extends Error {
@@ -51,6 +51,8 @@ const TLS_ERROR_CODES = new Map<string, DshTlsErrorReason>(
       "ERR_OSSL_X509_V_ERR_INVALID_CA", "ERR_OSSL_X509_V_ERR_INVALID_PURPOSE",
       "ERR_OSSL_X509_V_ERR_PATH_LENGTH_EXCEEDED", "ERR_OSSL_X509_V_ERR_CERT_CHAIN_TOO_LONG",
       "ERR_OSSL_X509_V_ERR_EE_KEY_TOO_SMALL",
+      "CA_MD_TOO_WEAK", "CA_KEY_TOO_SMALL", "ERR_SSL_WRONG_VERSION_NUMBER",
+      "ERR_SSL_UNSUPPORTED_PROTOCOL", "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
     ]],
   ] as const).flatMap(([reason, codes]) => codes.map((code) => [code, reason] as const)),
 );
@@ -87,6 +89,7 @@ export function asTlsError(error: unknown): DshTlsError | undefined {
     if (typeof code === "string") {
       const mapped = TLS_ERROR_CODES.get(code);
       if (mapped) return new DshTlsError(mapped);
+      if (code.startsWith("ERR_OSSL_X509_V_ERR_")) return new DshTlsError("invalid");
     }
     if (Array.isArray(errors)) {
       for (let i = errors.length - 1; i >= 0 && queue.length < budget; i--) queue.push(errors[i]);
@@ -248,24 +251,23 @@ export class DshTransport {
   }
 
   /**
-   * 与全局 `fetch` 同形。HTTPS 即使未配置 CA 也在传输层归类证书错误；HTTP 直接走
-   * 全局 fetch。默认 `redirect: "error"` 防止服务端把 POST / 上传数据带到其他源或降级，
-   * 现有调用显式传入的 `manual` / `error` 保留。证书错误统一抛 `DshTlsError`。
+   * 与全局 `fetch` 同形。明文 HTTP 原样走全局 fetch；HTTPS 即使未配置 CA 也在传输层
+   * 归类证书错误，默认 `redirect: "error"` 防止服务端把 POST / 上传数据带到其他源或
+   * 降级，现有调用显式传入的 `manual` / `error` 保留。HTTPS 证书错误统一抛 `DshTlsError`。
    */
   fetch(input: string | URL, init?: RequestInit): Promise<Response> {
-    const requestInit = this.redirectSafe(init);
     const config = this.customTls;
     if (!config) {
-      const response = fetch(input, requestInit);
-      let secure = false;
+      let url: URL;
       try {
-        secure = (input instanceof URL ? input : new URL(input)).protocol === "https:";
+        url = input instanceof URL ? input : new URL(input);
       } catch {
-        // 无效输入仍交给全局 fetch 按原行为报错。
+        return fetch(input, init);
       }
-      if (!secure) return response;
-      return response.catch(rethrowNonTls);
+      if (url.protocol !== "https:") return fetch(input, init);
+      return fetch(input, this.redirectSafe(init)).catch(rethrowNonTls);
     }
+    const requestInit = this.redirectSafe(init);
     if (this.disposed) return Promise.reject(new Error("DSH transport has been disposed"));
     let url: URL;
     try {
