@@ -264,22 +264,34 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
 {
   // 5.1 `dshChat.command` 是要**经 shell 执行**的字符串，`dshChat.url` 决定
   //     令牌与聊天内容发到哪个 origin，`dshChat.desktopExecutable` 是**要被拉起的可执行文件**
-  //     （且它决定扩展去连哪一份本机服务），`dshChat.caFile` 决定额外信任哪个 CA
-  //     （工作区里的设置文件就能把连接导向伪造的服务）。它们都必须是 `machine` 作用域：
+  //     （且它决定扩展去连哪一份本机服务），`dshChat.internalCaFile` / `dshChat.externalCaFile`
+  //     分别决定内部 / 外部目标额外信任哪个 CA（工作区里的设置文件就能把连接导向伪造的服务）。
+  //     它们都必须是 `machine` 作用域：
   //     工作区（尤其是克隆来的别人的仓库）不许覆盖它们。
   const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
     contributes?: { configuration?: { properties?: Record<string, { scope?: string }> } };
   };
   const properties = manifest.contributes?.configuration?.properties ?? {};
-  for (const key of ["dshChat.command", "dshChat.url", "dshChat.desktopExecutable", "dshChat.caFile"]) {
+  for (const key of [
+    "dshChat.command",
+    "dshChat.url",
+    "dshChat.desktopExecutable",
+    "dshChat.internalCaFile",
+    "dshChat.externalCaFile",
+  ]) {
     assert.strictEqual(
       properties[key]?.scope,
       "machine",
       `${key} 必须是 "scope": "machine"——否则工作区的 .vscode/settings.json 就能覆盖它` +
         `（command 是经 shell 执行的命令，url 决定凭据发到哪个服务器，desktopExecutable 是要拉起的可执行文件，` +
-        `caFile 决定额外信任哪个 TLS CA）`,
+        `internalCaFile / externalCaFile 决定对应目标额外信任哪个 TLS CA）`,
     );
   }
+  assert.strictEqual(
+    properties["dshChat.caFile"],
+    undefined,
+    "dshChat.caFile 已被按目标拆分的 internalCaFile / externalCaFile 替换，不得保留旧配置键作兼容",
+  );
   console.log("invariants: 会执行命令 / 决定凭据去向 / 额外信任 CA 的配置项锁在 machine 作用域 ✓");
 
   // 5.2 删除会话 = `rmSync(recursive)`，而会话 id 是**服务端给的**。

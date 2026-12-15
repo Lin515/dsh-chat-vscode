@@ -227,11 +227,11 @@
           "default": "dsh web --port 0 --no-open",
           "markdownDescription": "%config.command%"
         },
-        "dshChat.caFile": {
+        "dshChat.internalCaFile": {
           "type": "string",
           "scope": "machine",
           "default": "",
-          "markdownDescription": "%config.caFile%"
+          "markdownDescription": "%config.internalCaFile%"
         },
         "dshChat.desktopExecutable": {
           "type": "string",
@@ -251,6 +251,12 @@
           "scope": "machine",
           "default": "http://127.0.0.1:3080",
           "markdownDescription": "%config.url%"
+        },
+        "dshChat.externalCaFile": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "markdownDescription": "%config.externalCaFile%"
         },
         "dshChat.diffLayout": {
           "type": "string",
