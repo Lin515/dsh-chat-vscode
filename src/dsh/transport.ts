@@ -3,8 +3,9 @@ import { constants as fsConstants, promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import * as tls from "node:tls";
-import { Pool, fetch as undiciFetch } from "undici";
 import type { Pool as UndiciPool, RequestInit as UndiciRequestInit } from "undici";
+
+type UndiciFetch = typeof import("undici").fetch;
 
 /** 自定义 CA 传输的安全错误分类；不携带底层错误、路径、证书或令牌。 */
 export type DshTlsErrorReason = "caFile" | "untrusted" | "hostname" | "expired" | "invalid";
@@ -18,11 +19,8 @@ const TLS_ERROR_MESSAGES: Record<DshTlsErrorReason, string> = {
 };
 
 export class DshTlsError extends Error {
-  constructor(
-    readonly reason: DshTlsErrorReason,
-    message = TLS_ERROR_MESSAGES[reason],
-  ) {
-    super(message);
+  constructor(readonly reason: DshTlsErrorReason) {
+    super(TLS_ERROR_MESSAGES[reason]);
     this.name = "DshTlsError";
   }
 }
@@ -189,7 +187,7 @@ export class DshTransport {
   readonly baseUrl: string;
   private readonly customTls: CustomTlsConfig | undefined = undefined;
   private trustPromise: Promise<string[]> | undefined;
-  private poolPromise: Promise<UndiciPool> | undefined;
+  private httpPromise: Promise<{ pool: UndiciPool; fetch: UndiciFetch }> | undefined;
   private disposed = false;
 
   constructor(baseUrl: string, caFile?: string) {
@@ -220,14 +218,20 @@ export class DshTransport {
     return this.trustPromise;
   }
 
-  private preparePool(): Promise<UndiciPool> {
-    if (!this.poolPromise) {
+  /**
+   * 仅在自定义 CA 的 HTTPS fetch 真正需要时加载 undici：避免扩展激活/普通 HTTP
+   * 路径在导入 transport.ts 时触发它的全局 dispatcher 初始化。WSS 只用 CA，不加载它。
+   */
+  private prepareHttp(): Promise<{ pool: UndiciPool; fetch: UndiciFetch }> {
+    if (!this.httpPromise) {
       const config = this.customTls!;
-      this.poolPromise = this.loadTrust().then(
-        (ca) => new Pool(config.origin, { connect: { ca } }),
-      );
+      this.httpPromise = this.loadTrust().then(async (ca) => {
+        const { Pool, fetch } = await import("undici");
+        const pool = new Pool(config.origin, { connect: { ca } });
+        return { pool, fetch };
+      });
     }
-    return this.poolPromise;
+    return this.httpPromise;
   }
 
   private destroyPool(pool: UndiciPool): void {
@@ -272,10 +276,10 @@ export class DshTransport {
     if (url.protocol !== "https:" || url.origin !== config.origin) {
       return Promise.reject(new Error("refusing a request outside the DSH backend origin"));
     }
-    return this.preparePool()
-      .then((pool) => {
+    return this.prepareHttp()
+      .then(({ pool, fetch }) => {
         if (this.disposed) throw new Error("DSH transport has been disposed");
-        return undiciFetch(url.href, {
+        return fetch(url.href, {
           ...(requestInit as UndiciRequestInit),
           dispatcher: pool,
         });
@@ -330,12 +334,12 @@ export class DshTransport {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    const poolPromise = this.poolPromise;
-    this.poolPromise = undefined;
+    const httpPromise = this.httpPromise;
+    this.httpPromise = undefined;
     this.trustPromise = undefined;
-    if (poolPromise) {
-      void poolPromise.then(
-        (pool) => this.destroyPool(pool),
+    if (httpPromise) {
+      void httpPromise.then(
+        ({ pool }) => this.destroyPool(pool),
         () => undefined,
       );
     }
