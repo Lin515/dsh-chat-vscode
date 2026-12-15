@@ -66,6 +66,11 @@ const LOCALIZED: Record<string, Handler> = {
   serverNotReady: { key: englishSource("serverNotReady") },
   serverUnreachable: { key: englishSource("serverUnreachable"), arg: true },
   serverLogTail: { key: englishSource("serverLogTail"), arg: true },
+  tlsCaFile: { key: englishSource("tlsCaFile") },
+  tlsUntrusted: { key: englishSource("tlsUntrusted") },
+  tlsHostname: { key: englishSource("tlsHostname") },
+  tlsExpired: { key: englishSource("tlsExpired") },
+  tlsInvalid: { key: englishSource("tlsInvalid") },
 };
 
 function resolveMarker(text: string): string {

@@ -4,8 +4,9 @@
 
 ## 命令、认证与进程身份
 
-- 执行命令与凭据去向配置 `command` / `url` 必须使用 machine 作用域，禁止工作区覆盖。
-- 端口清理、孤儿锁与 PID 复用只依据肯定的 DSH 进程身份证据；证据不足不操作。shell 外层 PID 不等于服务器 PID，进程查询异步，避免阻塞扩展宿主。
+- 执行命令、凭据去向与额外 TLS 信任锚配置 `command` / `url` / `desktopExecutable` / `caFile` 必须使用 machine 作用域，禁止工作区覆盖。
+- HTTPS 的 `caFile` 只接受扩展宿主上的绝对路径并读取 PEM CA 证书，作为扩展宿主默认信任的 CA 之外的额外信任锚，不关闭证书链与主机名校验，不读取私钥。该配置不适用于桌面端内置服务。TLS 证书校验失败是需用户处理的终态，不无限重试；外部证书校验失败不自动回退启动内部 DSH 或桌面端。
+- 端口清理、孤儿锁与 PID 复用只依据肯定的 DSH 进程身份证据；证据不足不操作。端口兜底只以公告 URL 的显式端口为线索，并须与 `netstat` 本地地址列里的 host、port 同时匹配（`matchesListenerAddress`）；主机名与公网地址不能用于猜测本机端口。shell 外层 PID 不等于服务器 PID，进程查询异步，避免阻塞扩展宿主。
 - 会合目录 / 文件在 POSIX 使用 `0o700` / `0o600`，Windows 依靠 profile ACL。
 - 启动入口幂等并合并并发；dispose 后在途操作不能复活连接。socket 状态逐字段验形状，行缓冲上限 1 MiB，超限断开。
 - 展示日志先经 `redactSecrets`，包括携启动令牌的 stdout；CSP nonce 使用安全随机数。
@@ -33,6 +34,6 @@
 
 ## 回归与证据边界
 
-主要防线为 invariants、supervisorProtocol、attachments、localImages、localImageResolve 及各链路回归。CSP、凭据、目录包含性和资源上限不能只用类型检查覆盖。
+主要防线为 invariants、supervisorAnnouncement、supervisorProtocol、i18n、attachments、localImages、localImageResolve 及各链路回归。CSP、凭据、TLS 证书校验、目录包含性和资源上限不能只用类型检查覆盖。
 
 常规验证与真实探针的批准规则见[AGENTS](<../AGENTS.md>)。有意保留的能力、明确拒绝的输入和尚未验证的环境分别记录；测试通过不等于消除产品接受的残余风险。

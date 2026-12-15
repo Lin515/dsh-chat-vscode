@@ -17,7 +17,7 @@ npm install
 npm run package  # Releases/dsh-chat-<version>.vsix
 ```
 
-然后请从扩展设置中配置连接方式，共有三种连接 DSH 的方式：内部DSH、外部DSH、桌面端DSH，分别对应配置项：`dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable`，需启用哪一种方式，则配置哪一项即可。
+然后请从扩展设置中配置连接方式，共有三种连接 DSH 的方式：内部 DSH、外部 DSH、桌面端 DSH，分别对应配置项：`dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable`，需启用哪一种方式，则配置哪一项即可；使用 HTTPS 时可通过 `dshChat.caFile` 额外信任 CA 证书，修改连接设置后请重载窗口。
 
 ## 连接
 
@@ -31,6 +31,9 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | 以上均不可用 | 按`dshChat.command`启动内部 DSH，若`dshChat.command`为空，则会以`dshChat.desktopExecutable`启动 DSH 桌面端。 |
 
 - 在内部 DSH 模式下，相同启动命令的 VS Code 窗口共用后台；最后一个窗口断开后默认空闲 10 秒才退出。在此宽限期内重载不会中断后台。
+- `dshChat.url` 填 DSH 服务的 HTTP(S) 直连根地址，例如 `https://100.64.0.1:3080`；只填根地址，不要粘贴登录链接或令牌，修改后请重载窗口。
+- HTTPS 证书须由扩展宿主默认信任的 CA 签发，或由 `dshChat.caFile` 额外信任的 CA 签发。该配置取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），由内部与外部 HTTPS 连接共用；服务器证书仍须与所连接的地址匹配。修改后请重载窗口；它不适用于桌面端内置服务。
+- TLS 证书校验失败会停下并说明原因与处理方式，不会无限重试。自动选路仍优先连接已在运行的内部 DSH；选中外部服务器后若证书校验失败，不会自动回退去启动内部 DSH 或桌面端。其它连接失败的处理保持不变。
 
 ## DSH 桌面端
 
@@ -42,7 +45,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 | 键 | 默认 | 作用 |
 |---|---|---|
-| `dshChat.url` | `http://127.0.0.1:3080` | 外部 DSH 地址 |
+| `dshChat.url` | `http://127.0.0.1:3080` | 外部 DSH 的 HTTP(S) 直连根地址（不要填登录链接或令牌） |
+| `dshChat.caFile` | 空 | 扩展宿主上 PEM CA 证书的绝对路径（如 mkcert 的 `rootCA.pem`，不是私钥），在扩展宿主默认信任的 CA 之外额外信任；内部与外部 HTTPS 共用，证书仍须与地址匹配；留空只用默认信任，不影响桌面端；修改后重载 |
 | `dshChat.command` | `dsh web --port 0 --no-open` | 内部 DSH 的启动命令，原样执行，不追加参数；留空 = 不使用内部 DSH |
 | `dshChat.desktopExecutable` | 空 | DSH 桌面端可执行文件路径，需与桌面端使用同一个 DSH 主目录（如果没有特别配置过 DSH 主目录，那么默认就是满足的） |
 | `dshChat.supervisorIdleSec` | `10` | 内部 DSH 在无 VSCode 窗口连接后的退出宽限期，5–600 秒 |
@@ -141,7 +145,7 @@ npm install
 npm run package  # Releases/dsh-chat-<version>.vsix
 ```
 
-Then configure the connection method in the extension settings. DSH can be connected in three ways — internal DSH, external DSH and the desktop app — configured by `dshChat.command`, `dshChat.url` and `dshChat.desktopExecutable` respectively; set only the one you want to use.
+Then configure the connection method in the extension settings. DSH can be connected in three ways — internal DSH, external DSH and the desktop app — configured by `dshChat.command`, `dshChat.url` and `dshChat.desktopExecutable` respectively; set only the one you want to use. For HTTPS, optionally set `dshChat.caFile` to trust an additional CA certificate, and reload the window after changing connection settings.
 
 ## Connection
 
@@ -155,6 +159,9 @@ With `dshChat.autoConnect` enabled, the extension connects automatically **once*
 | None of the above | Start internal DSH using `dshChat.command`; if it is empty, launch the DSH desktop app using `dshChat.desktopExecutable`. |
 
 - In internal DSH mode, VS Code windows with the same launch command share a backend. It exits after the last connection has been idle for 10 seconds by default; reloading within that grace period leaves it running.
+- Set `dshChat.url` to the HTTP(S) direct root address of the DSH service, for example `https://100.64.0.1:3080`. Enter only the root address—do not paste a login link or token. Reload the window after changing it.
+- HTTPS certificates must be issued by a CA the extension host trusts by default or by the CA at `dshChat.caFile`. The setting is an absolute path on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key), shared by internal and external HTTPS connections; the server certificate must still match the address being connected to. Reload the window after changing it. It does not apply to the desktop app's built-in service.
+- TLS certificate verification failures stop with an explanation and a suggested action instead of retrying indefinitely. Automatic routing still prefers a running internal DSH; if it selects the external server and certificate verification fails, it does not fall back to starting the internal DSH or the desktop app. Other connection failures behave as before.
 
 ## DSH desktop app
 
@@ -166,7 +173,8 @@ The desktop app (Electron) already runs a DSH service of its own, and the extens
 
 | Key | Default | Purpose |
 |---|---|---|
-| `dshChat.url` | `http://127.0.0.1:3080` | External DSH address |
+| `dshChat.url` | `http://127.0.0.1:3080` | HTTP(S) direct root address of the external DSH (do not paste a login link or token) |
+| `dshChat.caFile` | empty | Absolute path on the extension host to a PEM CA certificate (such as mkcert's `rootCA.pem`, never a private key) trusted in addition to the CAs the extension host trusts by default; shared by internal and external HTTPS, and the certificate must still match the address. Empty uses the default trust; does not apply to the desktop app; reload after changing |
 | `dshChat.command` | `dsh web --port 0 --no-open` | Internal DSH launch command, executed verbatim without extra arguments; empty means no internal DSH |
 | `dshChat.desktopExecutable` | empty | Path of the DSH desktop app executable; both sides must use the same DSH home (the default is fine unless you have customised it) |
 | `dshChat.supervisorIdleSec` | `10` | Exit grace period for internal DSH once no VS Code window is connected, 5–600 seconds |

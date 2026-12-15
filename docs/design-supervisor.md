@@ -55,7 +55,7 @@ VS Code 窗口 B ──控制 socket──┘        │
 
 1. supervisor 活着时先接 socket，再等可用状态。控制连接本身表示使用，DSH 已退出时 supervisor 也据此决定重启它；不能因 HTTP 暂不可达就另起一套。
 2. supervisor 不存在且本次允许启动时抢独占锁；赢家启动，其他窗口读取同一会合文件等待。
-3. supervisor 先监听、发布 starting，再启动 DSH；解析公告行 `dsh web: http://…/?token=…` 后发布地址 / token。公告行是地址与令牌的唯一真相。
+3. supervisor 先监听、发布 starting，再启动 DSH；解析官方公告行 `dsh web: http(s)://…/?token=…` 后发布地址 / token。公告行是地址与令牌的唯一真相。
 4. 发现 `stopping` 的启动入口先等旧世代退场，具体上限见「等待与时间边界」。不能把退场中的后台当成可用，也不能因等不及而另起第二套。等待期间的每轮就绪检查也须排除 `stopping`；「不能就绪」不等于「可以另起后台」，启动锁内的复查同样不能把仍活着的退场世代当成不存在。
 
 管理器的启动入口与 supervisor 的 `bringUp()` 都合并并发。DSH 重启先回收旧进程、清旧地址再发布 starting，正常完成时先清 starting 再 publish；所有退出路径复位在飞状态。
@@ -237,11 +237,17 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 
 `rendezvousPaths()` 唯一产出路径；`decodeState()` 统一文件与 socket 解码。baseUrl 必须是可解析 http(s)、token 非空、PID / 时刻为整数、command / socket 非空；这些字段决定凭据去向。文件要求版本，socket 缺 idleSec 用显式 0，不替对方编默认值。读不懂的消息忽略。
 
+### HTTPS 与额外信任的 CA
+
+- 外部 `dshChat.url` 填 HTTP(S) 直连根地址，不填登录链接或令牌；修改后与其它连接配置一样提示重载。内部 DSH 的启动公告按官方 `dsh web:` 行解析：解析层接受 `http://`、`https://`、IPv4 / IPv6 主机、不带 token 以及带部署前缀的公告；能解析不等于全链路对用户承诺这些直连方式，用户说明只写 HTTP(S) 直连根地址与额外 CA。`baseUrl` 只保留 origin 与 pathname，查询串（尤其是 token）不进入 `baseUrl`；token 仍由单独的字段承载，供登录时换取 cookie。带 userinfo 的公告不接受。公告必须先匹配本次启动写入日志的 marker，并且跳过 supervisor 自己的诊断行与尾部回显；日志尾部、错误详情等展示路径继续经 `redactSecrets` 脱敏。
+- `dshChat.caFile` 是 machine 作用域配置，取扩展宿主上的绝对路径，读取 PEM 格式的 CA 证书，在扩展宿主默认信任的 CA 之外额外信任。它只增加信任锚，不关闭证书与主机名校验：服务器证书仍须与所连接的地址匹配。填写 CA 证书（例如 mkcert 的 `rootCA.pem`），不填私钥。内部与外部 HTTPS 连接共用这一项配置；修改后提示重载。桌面端内置服务走自己的本地凭据通道，不读取它。
+- TLS 证书校验失败（证书链不受信任、主机名不匹配、证书过期或尚未生效、证书无效，或配置的 CA 文件无法读取 / 解析）按需用户处理的错误停下，展示对应原因与可操作提示，不进入无限重试。自动选路规则不变：已在运行的内部 DSH 仍优先；若轮到外部服务器且命中 TLS 证书失败，报错停下，不自动回退去启动内部 DSH 或桌面端。网络不可达等其它失败仍按原有重试与选路行为处理。
+
 ### 运行时与安全约束
 
 固定用 VS Code 自带 Node（`process.execPath`，必要时 appRoot 兜底），`ELECTRON_RUN_AS_NODE=1`，产物 target node20；不要求 PATH 上有 Node，也不提供运行时配置。supervisor 随包分发。启动 DSH 子进程时清掉 Electron 的 Node 模式变量，避免把 VS Code 当 Node 命令跑；记录 execPath / Node / Electron 版本供诊断。
 
-进程回收不能只看 shell 外层 PID：重启、退场与遗留进程清理按端口寻找真实监听者，并先取得进程身份的肯定证据，证据不足不操作。保留公告行解析、令牌私有目录、异步进程查询、孤儿 writer lock 清理与永不抛错的 hostLog。
+进程回收不能只看 shell 外层 PID：重启、退场与遗留进程清理按端口寻找真实监听者，并先取得进程身份的肯定证据，证据不足不操作。端口兜底以公告 URL 的显式端口为线索，并核对 `netstat` 本地地址列与公告的 host、port 同时匹配（`matchesListenerAddress`）：公网主机名或远程 IP 的公告不会命中本机恰好同端口的监听者，且仍须 `looksLikeDsh` 身份证据；不按主机名猜本机监听地址。保留公告行解析、令牌私有目录、异步进程查询、孤儿 writer lock 清理与永不抛错的 hostLog。
 
 ## 存在性判据
 
@@ -291,7 +297,7 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 
 ## 配置生效
 
-url / command / desktopExecutable 改动提示重载，不热切服务器。autoConnect 热改只更新默认许可，不触发连接、不打断已建连接，新值用于下一次宿主激活那趟自动连接。idleSec 热读。
+url / command / desktopExecutable / caFile 改动提示重载，不热切服务器。autoConnect 热改只更新默认许可，不触发连接、不打断已建连接，新值用于下一次宿主激活那趟自动连接。idleSec 热读。
 
 `dshChat.command` 留空表示没有内部轴，不探测会合状态、不接入、不启动，也不提供内部按钮，与 `dshChat.desktopExecutable` 留空同口径。扩展不给它回落默认命令；清单 default 只用于从未设置过的用户，不能抹掉用户清空配置表达的意图。
 
@@ -300,6 +306,7 @@ url / command / desktopExecutable 改动提示重载，不热切服务器。auto
 离线入口按职责分组：
 
 - 选路与视图：connectTarget / connectView / connectSnapshot，以及 i18n / styles。
+- 公告解析：supervisorAnnouncement 覆盖 `http://` / `https://`、IPv4 / IPv6、无 token、部署前缀、marker 隔离、token 不进入 `baseUrl`、拒绝 userinfo，以及端口兜底只匹配 netstat 本地地址列与公告 host、port（`portOf` 语义不变）。i18n 覆盖 TLS 五条失败文案的中英解析、`hostText` 映射与 l10n 译文。
 - 管理器与协议：supervisorPolicy / supervisorProtocol / supervisorErrors、connectionStop / clientDispose。
 - 控制帧投递：supervisorClose 使用真 socket 与迷你服务端，验证 hello 后的 stop 在主动断开前完整送达，且不触发意外断线回调。
 - 激活与重连：autoConnectConfig / autoConnectOnce 驱动真控制器，覆盖激活期并发合并、关闭自动连接、迟到选路让位、普通失联只重连原目标、已知终结回按钮态、换端点重建、热配置不触发连接、显式停止与启动升档，以及早到 ready 后恢复历史会话。

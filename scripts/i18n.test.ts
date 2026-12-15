@@ -147,6 +147,12 @@ const HOST_MARKERS: string[] = [
   "serverNotReady",
   "serverUnreachable",
   "serverLogTail",
+  // TLS 证书校验失败（连接条与原生通知共用；连接侧按失败类别发射）
+  "tlsCaFile",
+  "tlsUntrusted",
+  "tlsHostname",
+  "tlsExpired",
+  "tlsInvalid",
   // 桌面端内置服务（只进连接条：这几条不经过 reportError，所以没有 vscode / l10n 那一层）
   "desktopCredentialMissing",
   "desktopCredentialRejected",

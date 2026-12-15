@@ -98,17 +98,30 @@ export function parseOptions(argv: string[]): Options | undefined {
 }
 
 /**
- * 服务器公告行：`dsh web: http://127.0.0.1:<port>/?token=<TOKEN>`。
+ * 服务器公告行：官方 `dsh web` 打印 `dsh web: http(s)://<IP>:<port>/?token=<TOKEN>`。
  *
- * URL 那一段必须写 `[^\s]+` 而**不能**写 `[^\s?]+`：后者会停在 `?` 上，于是
- * `(?:\/\?token=…)?` 永远匹配不到——**token 静默丢失**，扩展拿不到令牌就一直等到超时。
- * 这个 bug 只在"真的去问打包后的解析器"时才显形（读源码两轮都看不出问题），
- * 诊断脚本见 `scripts/parserDiag.mjs`。
+ * 同时接受 `http://` 与 `https://`、IPv6 方括号地址、无显式端口或带部署前缀的地址，
+ * 以及不带 token 的公告。URL 那一段必须写 `[^\s]+` 而**不能**写 `[^\s?]+`：后者会停在
+ * `?` 上，token 就永远取不到——扩展拿不到令牌会一直等到超时。
+ *
+ * 返回值里的 `baseUrl` 只保留 origin 与 pathname，查询串（尤其是 token）绝不进入 baseUrl：
+ * 它会进入会合文件、日志与诊断，凭据只能由返回的 `token` 单独承载。公告中的用户信息
+ * （userinfo）不接受。
  */
 export function parseAnnouncement(text: string): { baseUrl: string; token?: string } | undefined {
-  const match = text.match(/dsh web:\s*(http:\/\/[^\s]+?)(?:\/\?token=([^\s]+))?(?:\s|$)/);
+  const match = text.match(/dsh web:\s*(https?:\/\/[^\s]+)/);
   if (!match) return undefined;
-  return { baseUrl: match[1].replace(/\/+$/, ""), token: match[2] };
+  let url: URL;
+  try {
+    url = new URL(match[1]);
+  } catch {
+    return undefined;
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) return undefined;
+  if (url.username || url.password) return undefined;
+  const baseUrl = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  if (!baseUrl) return undefined;
+  return { baseUrl, token: url.searchParams.get("token") || undefined };
 }
 
 /**
@@ -144,15 +157,41 @@ export function portOf(baseUrl: string | undefined): number | undefined {
   }
 }
 
+/**
+ * netstat 的本地地址列是否与公告里的 host、port 匹配。
+ *
+ * 只比本地地址列而不看其它列，且把 host 作为必需前缀一起比：公网主机名或远程 IP 的公告
+ * 因此不会命中本机上恰好同端口的监听者。主机名（非 IP 字面量）永远匹配不到数字本地地址。
+ * 不传 host 时只比端口，保留只读探针的旧口径。
+ */
+export function matchesListenerAddress(localAddress: string, port: number, host?: string): boolean {
+  const suffix = `:${port}`;
+  if (!localAddress.endsWith(suffix)) return false;
+  if (host === undefined) return true;
+  const strip = (value: string): string =>
+    (value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value).toLowerCase();
+  return strip(localAddress.slice(0, localAddress.length - suffix.length)) === strip(host);
+}
+
+/** 公告地址里的主机名（IPv6 保留方括号）；解析失败返回 undefined（端口同样取不到）。 */
+function listenerHostOf(baseUrl: string | undefined): string | undefined {
+  if (!baseUrl) return undefined;
+  try {
+    return new URL(baseUrl).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
 /** `netstat -ano` 里监听某端口的 pid（supervisor 收尾用；同 `processRegistry` 的口径）。 */
-export function listeningPids(port: number): number[] {
+export function listeningPids(port: number, host?: string): number[] {
   const result = spawnSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
   if (result.error) return [];
   const pids = new Set<number>();
   for (const line of (result.stdout ?? "").split(/\r?\n/)) {
     if (!/LISTENING/i.test(line)) continue;
     const parts = line.trim().split(/\s+/);
-    if (!parts.some((part) => part.endsWith(`:${port}`))) continue;
+    if (!matchesListenerAddress(parts[1] ?? "", port, host)) continue;
     const pid = Number(parts[parts.length - 1]);
     if (Number.isInteger(pid) && pid > 0) pids.add(pid);
   }
@@ -172,6 +211,7 @@ export function lastAnnouncedUrl(logPath: string): string | undefined {
     const text = readFileSync(logPath, "utf8");
     let found: string | undefined;
     for (const line of text.split(/\r?\n/)) {
+      if (line.includes("[supervisor]")) continue; // 尾部回显里可能嵌着历史公告
       const parsed = parseAnnouncement(line);
       if (parsed) found = parsed.baseUrl;
     }
@@ -206,13 +246,16 @@ export function killTree(pid: number | undefined): void {
  * 拿走，照着端口杀就是 `taskkill /T /F` 一棵无关的进程树（还可能连带它的子进程）。
  * 所以只杀"命令行看得出是 dsh/node"的那种；拿不到证据就**不动手**——
  * 这与 `processRegistry.isKillable`、清锁那套是同一条纪律（拿不到证据时不动）。
+ * 端口兜底还要核对 netstat 本地地址列与公告的 host、port 同时匹配：
+ * 公网主机名或远程 IP 的公告不会命中本机恰好同端口的监听者。
  */
 export function killServer(serverPid: number | undefined, baseUrl: string | undefined, log: (line: string) => void): void {
   const port = portOf(baseUrl);
+  const host = listenerHostOf(baseUrl);
   log(`[supervisor] 收尾：停止 dsh（pid=${serverPid ?? "?"} 端口=${port ?? "?"}）`);
   killTree(serverPid);
   if (port === undefined) return;
-  for (const pid of listeningPids(port)) {
+  for (const pid of listeningPids(port, host)) {
     if (pid === process.pid) continue;
     if (pid === serverPid) {
       killTree(pid);
@@ -541,16 +584,17 @@ export async function runSupervisor(options: Options): Promise<number> {
       // 新 dsh 必然 EADDRINUSE —— 这正是用户报过的"连不上、要手动清理"。
       const stale = lastAnnouncedUrl(logPath);
       const stalePort = portOf(stale);
+      const staleHost = listenerHostOf(stale);
       if (stalePort !== undefined) {
         // 同样按**身份证据**收：老地址的端口可能早被别的程序拿走了（见 `killServer`）
-        const owners = listeningPids(stalePort).filter((pid) => pid !== process.pid && looksLikeDsh(pid));
+        const owners = listeningPids(stalePort, staleHost).filter((pid) => pid !== process.pid && looksLikeDsh(pid));
         if (owners.length) {
           log(`[supervisor] 发现上次遗留的 dsh 还占着端口 ${stalePort}（pid=${owners.join(",")}），先回收它`);
           for (const pid of owners) killTree(pid);
           const until = Date.now() + 10_000;
           while (
             Date.now() < until &&
-            listeningPids(stalePort).some((pid) => pid !== process.pid && looksLikeDsh(pid))
+            listeningPids(stalePort, staleHost).some((pid) => pid !== process.pid && looksLikeDsh(pid))
           ) {
             await new Promise((resolve) => setTimeout(resolve, 200));
           }

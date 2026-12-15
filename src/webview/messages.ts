@@ -1316,6 +1316,33 @@ export const MESSAGES = {
     zh: (tail: string) => `日志尾部：\n${tail}`,
     en: (tail: string) => `Log tail:\n${tail}`,
   },
+  // TLS 证书校验失败：连接条与 VS Code 原生通知都要能说明原因并给出下一步动作。
+  // 每条对应一个独立的失败类别，均为无参数单行；命中后不再自动重试。
+  tlsCaFile: {
+    vscode: true,
+    zh: "无法读取或解析 dshChat.caFile 指向的 CA 证书文件。请填写扩展宿主上的绝对路径，指向可读的 PEM CA 证书（例如 mkcert 的 rootCA.pem，不是私钥），重载窗口后重试。",
+    en: "Could not read or parse the CA certificate file at dshChat.caFile. Set it to an absolute path on the extension host pointing to a readable PEM CA certificate (for example mkcert's rootCA.pem, not a private key), reload the window, and try again.",
+  },
+  tlsUntrusted: {
+    vscode: true,
+    zh: "扩展宿主不信任服务器证书的签发机构。请将签发它的 CA 证书（例如 mkcert 的 rootCA.pem）配置到 dshChat.caFile 并重载窗口，或改用扩展宿主默认信任的证书。",
+    en: "The extension host does not trust the issuer of the server's certificate. Put the issuing CA certificate (for example mkcert's rootCA.pem) in dshChat.caFile and reload the window, or use a certificate the extension host trusts by default.",
+  },
+  tlsHostname: {
+    vscode: true,
+    zh: "服务器证书与所连接的地址不匹配。请使用与证书主机名一致的地址，或为该地址重签证书后重试。",
+    en: "The server certificate does not match the address being connected to. Use an address that matches the certificate's host name, or reissue the certificate for this address and try again.",
+  },
+  tlsExpired: {
+    vscode: true,
+    zh: "服务器证书已过期或尚未生效。请检查本机时间，或更新服务器证书后重试。",
+    en: "The server certificate has expired or is not yet valid. Check the system clock, or renew the server certificate and try again.",
+  },
+  tlsInvalid: {
+    vscode: true,
+    zh: "服务器证书无效或无法校验。请检查服务器证书链与 TLS 配置，或改用扩展宿主默认信任的有效证书。",
+    en: "The server certificate is invalid or could not be validated. Check the server's certificate chain and TLS configuration, or use a valid certificate the extension host trusts by default.",
+  },
   sharedRestarted: { zh: "共享后台已由本窗口接管并重启，其它窗口会自动重新接入。", en: "This window took over the shared server and restarted it; the other windows reconnect automatically." },
 
   searchSessions: { zh: "搜索历史对话", en: "Search past sessions" },
@@ -1671,6 +1698,11 @@ export const VSCODE_FACING_MARKERS = [
   "serverNotReady",
   "serverUnreachable",
   "serverLogTail",
+  "tlsCaFile",
+  "tlsUntrusted",
+  "tlsHostname",
+  "tlsExpired",
+  "tlsInvalid",
 ] satisfies readonly Marker[];
 
 /**
