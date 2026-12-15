@@ -190,15 +190,18 @@ try {
     }
   }
 
-  // 2.3 缺少 / 损坏 CA 文件统一是 caFile。
+  // 2.3 缺少 / 损坏 CA 文件、误填不具 CA 属性的叶证书统一是 caFile。
+  const fs = await import("node:fs");
+  const leafAsCaFile = `${pki.directory}/leaf-as-ca.pem`;
+  fs.writeFileSync(leafAsCaFile, issueTestServerCert(pki.authority).certPem, "utf8");
   {
     const missing = `${pki.directory}/missing-ca.pem`;
     const corrupt = `${pki.directory}/corrupt-ca.pem`;
-    const fs = await import("node:fs");
     fs.writeFileSync(corrupt, "not a pem certificate\n", "utf8");
     for (const [label, caFile] of [
       ["CA 文件不存在", missing],
       ["CA 文件内容不是 PEM", corrupt],
+      ["CA 文件是 CA:FALSE 的服务器叶证书", leafAsCaFile],
     ] as const) {
       const s = await statusServer(pki, 200);
       try {
@@ -291,6 +294,14 @@ try {
 
     const rawInvalid = Object.assign(new Error("certificate signature failure"), { code: "CERT_SIGNATURE_FAILURE" });
     assert.strictEqual(asTlsError(rawInvalid)?.reason, "invalid", "证书签名校验失败归为 invalid");
+
+    for (const code of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      assert.strictEqual(
+        asTlsError(Object.assign(new Error("prototype key"), { code })),
+        undefined,
+        `Error.code=${code} 是对象原型键，不应被当作 TLS 错误码`,
+      );
+    }
 
     const wrapped = new TypeError("fetch failed", {
       cause: Object.assign(new Error("unable to verify the first certificate"), {
@@ -567,6 +578,13 @@ try {
         await expectClientTlsError("authenticate 缺失 CA 文件", badCaFile.authenticate(), "caFile");
       } finally {
         badCaFile.dispose();
+      }
+
+      const leafCaFile = new DshClient(baseUrl, TOKEN, () => {}, leafAsCaFile);
+      try {
+        await expectClientTlsError("authenticate CA 文件是叶证书（ca=false）", leafCaFile.authenticate(), "caFile");
+      } finally {
+        leafCaFile.dispose();
       }
     }
 
