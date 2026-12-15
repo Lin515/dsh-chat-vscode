@@ -139,6 +139,9 @@ async function expectClientTlsError(label: string, promise: Promise<unknown>, re
         transport.dispose();
       }
     }
+    // 用 https:// 访问明文 HTTP 服务：协议不匹配是 TLS/证书类错误，归 invalid，
+    // 不能当作“不可达”返回 false（否则上层会静默回落/重试网络）。
+    await expectProbeTlsError("https 访问明文 HTTP 服务（协议不匹配）", `https://127.0.0.1:${port}`, undefined, "invalid");
   } finally {
     await closeServer(server);
   }
@@ -282,6 +285,22 @@ try {
         asTlsError(Object.assign(new Error("prototype key"), { code })),
         undefined,
         `Error.code=${code} 是对象原型键，不应被当作 TLS 错误码`,
+      );
+    }
+
+    // 协议/版本不匹配与未逐条登记的 OpenSSL X509 校验失败都归 invalid；
+    // 普通连接重置与超时属于网络错误，不得误判为 TLS。
+    const wrongVersion = Object.assign(new Error("wrong version number"), { code: "ERR_SSL_WRONG_VERSION_NUMBER" });
+    assert.strictEqual(asTlsError(wrongVersion)?.reason, "invalid", "ERR_SSL_WRONG_VERSION_NUMBER 归为 invalid");
+    const weakCa = Object.assign(new Error("CA signature digest algorithm too weak"), {
+      code: "ERR_OSSL_X509_V_ERR_CA_MD_TOO_WEAK",
+    });
+    assert.strictEqual(asTlsError(weakCa)?.reason, "invalid", "未单列的 ERR_OSSL_X509_V_ERR_* 归为 invalid");
+    for (const code of ["ECONNRESET", "ETIMEDOUT"]) {
+      assert.strictEqual(
+        asTlsError(Object.assign(new Error(code), { code })),
+        undefined,
+        `普通网络错误 ${code} 不应被当作 TLS 错误`,
       );
     }
 
