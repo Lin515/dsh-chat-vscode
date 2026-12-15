@@ -142,8 +142,10 @@ const entries = {
   "build/session-cookie.test.mjs": "scripts/sessionCookie.test.ts",
   // Issue #8 真实 TLS（临时生成的 CA/服务器证书 + 本地 HTTPS/WSS；不连真实 DSH）：必须登记
   "build/tls.test.mjs": "scripts/tls.test.ts",
-  // HTTPS 外部目标的 SupervisorManager 语义（caFile 正反例 / ensure external）：必须登记
+  // HTTPS 目标的 SupervisorManager 语义（internalCaFile / externalCaFile 隔离、probeUrl target、ensure external）：必须登记
   "build/tls-connection.test.mjs": "scripts/tlsConnection.test.ts",
+  // 明文 HTTP + 自定义 CA 的凭据确认与 controller 各路径的 CA 分工：必须登记
+  "build/tls-consent.test.mjs": "scripts/tlsConsent.test.ts",
   // HTTPS 公告解析与端口线索（IPv4/IPv6/无 token/部署前缀/marker 隔离/本地监听地址匹配）：必须登记
   "build/supervisor-announcement.test.mjs": "scripts/supervisorAnnouncement.test.ts",
   "build/tool-view.test.mjs": "scripts/toolView.test.ts",

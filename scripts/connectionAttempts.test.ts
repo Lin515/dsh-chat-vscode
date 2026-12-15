@@ -131,7 +131,7 @@ interface Internals {
   teardownStreams: () => void;
 }
 
-const INTERNAL_INFO = { baseUrl: "http://127.0.0.1:41001/", token: "start-token", ownership: "self" };
+const INTERNAL_INFO = { baseUrl: "https://127.0.0.1:41001/", token: "start-token", ownership: "self" };
 const EXTERNAL_INFO = { baseUrl: "https://external.example/", token: undefined, ownership: "external" };
 
 function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
@@ -142,10 +142,11 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   let heartbeatHook: (() => void) | undefined;
   let teardowns = 0;
   let nextHold: Promise<void> | undefined;
-  let probeUrlImpl: (url: string) => Promise<boolean> = async () => true;
+  let probeUrlImpl: (url: string, target?: string) => Promise<boolean> = async () => true;
   let probeExternalImpl: () => Promise<boolean> = async () => false;
   let statusInfo: unknown;
   let externalProbes = 0;
+  const probeUrlCalls: { url: string; target?: string }[] = [];
   const secretStore = new Map<string, string>();
 
   const server = {
@@ -164,8 +165,12 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
       externalProbes += 1;
       return probeExternalImpl();
     },
-    probeUrl: (url: string) => probeUrlImpl(url),
-    caFile: "/certs/ca.pem",
+    probeUrl: (url: string, target?: string) => {
+      probeUrlCalls.push({ url, target });
+      return probeUrlImpl(url, target);
+    },
+    internalCaFile: "/certs/internal-ca.pem",
+    externalCaFile: "/certs/external-ca.pem",
     snapshot: () => ({
       target: undefined,
       status: statusInfo ? { state: "ready", info: statusInfo } : { state: "stopped" },
@@ -244,11 +249,11 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     },
     resolveEnsure: (index: number, info: unknown) => ensures[index].resolve(info),
     /** 给已连接心跳摆好端点与探测结果。 */
-    setConnectedEndpoint(url: string) {
+    setConnectedEndpoint(url: string, ownership: "self" | "external" = "self") {
       server.activeBaseUrl = url;
-      statusInfo = { baseUrl: url, token: "start-token", ownership: "self" };
+      statusInfo = { baseUrl: url, token: "start-token", ownership };
     },
-    setProbeUrl(fn: (url: string) => Promise<boolean>) {
+    setProbeUrl(fn: (url: string, target?: string) => Promise<boolean>) {
       probeUrlImpl = fn;
     },
     setProbeExternal(fn: () => Promise<boolean>) {
@@ -256,6 +261,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     },
     secrets: secretStore,
     externalProbes: () => externalProbes,
+    probeUrlCalls,
     heartbeat: async () => {
       heartbeatHook?.();
       await flush();
@@ -807,7 +813,11 @@ function moduleHarness() {
   h.resolveEnsure(0, INTERNAL_INFO);
   await first;
   const client = h.clients[0];
-  check("前置：内部客户端已连上，且拿到 manager.caFile", h.internals.connection === "connected" && client.caFile === "/certs/ca.pem", `caFile=${String(client.caFile)}`);
+  check(
+    "前置：内部客户端已连上，且拿到 manager.internalCaFile",
+    h.internals.connection === "connected" && client.caFile === "/certs/internal-ca.pem",
+    `caFile=${String(client.caFile)}`,
+  );
 
   client.emit("disconnected", new DshTlsError("untrusted"));
   check(
@@ -871,7 +881,11 @@ function moduleHarness() {
     h.internals.connection === "error" && h.internals.connectionDetail === "@tlsHostname",
     `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
   );
-  check("外部认证 TLS 失败：外部客户端也拿到 caFile", h.clients[0].caFile === "/certs/ca.pem", `caFile=${String(h.clients[0].caFile)}`);
+  check(
+    "外部认证 TLS 失败：外部客户端拿到 externalCaFile（不串用内部 CA）",
+    h.clients[0].caFile === "/certs/external-ca.pem",
+    `caFile=${String(h.clients[0].caFile)}`,
+  );
   check(
     "这个用例确实走了保存的会话 cookie（listSessions 在 saved-cookie 路径上失败）",
     h.clients[0].usedCookies.includes("saved-cookie"),
@@ -906,6 +920,11 @@ function moduleHarness() {
   });
   h.setProbeUrl(() => probe);
   await h.heartbeat(); // 心跳卡在 probeUrl 上
+  check(
+    "内部目标心跳探测显式传 target=internal（由已连接端点归属决定）",
+    h.probeUrlCalls.length === 1 && h.probeUrlCalls[0].target === "internal",
+    JSON.stringify(h.probeUrlCalls),
+  );
   await h.controller.stopServer(); // 用户停了内部后台
   check("前置：停止后界面是按钮态", h.internals.connection === "stopped", h.internals.connection);
   failProbe(new DshTlsError("untrusted"));
@@ -982,7 +1001,7 @@ function moduleHarness() {
   );
   check(
     "setToken TLS 失败：独立探测客户端自己收掉（不泄漏）",
-    h.clients.length === 2 && h.clients[1].disposed === 1 && h.clients[1].caFile === "/certs/ca.pem",
+    h.clients.length === 2 && h.clients[1].disposed === 1 && h.clients[1].caFile === "/certs/external-ca.pem",
     `clients=${h.clients.length} disposed=${h.clients[1]?.disposed}`,
   );
   h.controller.stopReconnect();
@@ -1073,11 +1092,16 @@ function moduleHarness() {
   h.resolveEnsure(0, EXTERNAL_INFO);
   await pending;
   const ext = h.clients[0];
-  h.setConnectedEndpoint(EXTERNAL_INFO.baseUrl);
+  h.setConnectedEndpoint(EXTERNAL_INFO.baseUrl, "external");
   h.setProbeUrl(async () => {
     throw new DshTlsError("hostname");
   });
   await h.heartbeat();
+  check(
+    "外部目标心跳探测显式传 target=external",
+    h.probeUrlCalls.length === 1 && h.probeUrlCalls[0].target === "external",
+    JSON.stringify(h.probeUrlCalls),
+  );
   check(
     "外部已连接心跳 TLS 失败：error + @tlsHostname，客户端被收掉并停重试",
     h.internals.connection === "error" &&

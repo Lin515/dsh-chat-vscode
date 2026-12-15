@@ -33,8 +33,52 @@ export const env = {
   /** 远端窗口（Remote-SSH / WSL / 容器 / Codespaces）的标识；测试按需替换。 */
   remoteName: undefined as string | undefined,
   clipboard: { writeText: async () => undefined },
-  openExternal: async () => true,
+  /** `vscode.env.openExternal` 实际收到的地址（离线断言用）。 */
+  openExternal: async (uri: unknown) => {
+    const target = uri as { href?: string; fsPath?: string; toString?: () => string } | undefined;
+    openedExternalUrls.push(String(target?.href ?? target?.fsPath ?? target ?? ""));
+    return true;
+  },
 };
+export const openedExternalUrls: string[] = [];
+
+/** `vscode.window.showWarningMessage` 的一次调用（离线断言用）。 */
+export interface WarningCallRecord {
+  message: string;
+  /** 第二参数是 `MessageOptions` 时记在这里（如模态确认的 `{ modal: true }`）。 */
+  options: { modal?: boolean; detail?: string } | undefined;
+  /** 其余按钮：真实 API 里是 `MessageItem` 对象或字符串。 */
+  items: unknown[];
+}
+
+/**
+ * 原生警告的全部调用记录（按顺序）。
+ *
+ * 明文 HTTP 的授权确认走 `showWarningMessage(..., { modal: true }, cancelItem, proceedItem)`；
+ * 这里把**原始按钮对象**原样保存，测试可以按位置（允许项在最后）模拟点击、按对象身份
+ * 模拟 VS Code 回传，并断言没有用标题字符串/新构造的同名对象冒充用户选择。
+ */
+export const warningCalls: WarningCallRecord[] = [];
+
+export type WarningResponder = (call: WarningCallRecord) => unknown;
+
+let warningResponder: WarningResponder = () => undefined;
+
+/** 设定下一次及之后 `showWarningMessage` 返回什么（默认返回 `undefined`，等同关闭/ESC）。 */
+export function setWarningResponder(responder: WarningResponder): void {
+  warningResponder = responder;
+}
+
+/** 清空警告记录并把应答恢复成默认取消（每个场景开始时调用）。 */
+export function resetWarnings(): void {
+  warningCalls.length = 0;
+  warningResponder = () => undefined;
+}
+
+/** 模拟用户点了某个按钮（按值身份返回传入的按钮对象，与真实 VS Code 一致）。 */
+export function chooseWarningItem(call: WarningCallRecord, index: number): unknown {
+  return call.items[index];
+}
 /**
  * 编辑器调用记录（离线断言用）。
  *
@@ -127,7 +171,20 @@ export const window = {
     return undefined;
   },
   showInformationMessage: async () => undefined,
-  showWarningMessage: async () => undefined,
+  showWarningMessage: async (message: string, ...args: unknown[]) => {
+    let options: WarningCallRecord["options"];
+    let items: unknown[];
+    const first = args[0];
+    if (typeof first === "object" && first !== null && !("title" in first)) {
+      options = first as WarningCallRecord["options"];
+      items = args.slice(1);
+    } else {
+      items = args;
+    }
+    const record: WarningCallRecord = { message: String(message), options, items };
+    warningCalls.push(record);
+    return warningResponder(record);
+  },
   showInputBox: async () => undefined,
   showOpenDialog: async () => undefined,
   showTextDocument: async (document: { uri?: { fsPath?: string } }) => {

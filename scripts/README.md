@@ -228,7 +228,8 @@
 - [readRange.test.ts](<readRange.test.ts>) — `read` 工具行号区间解析（meta 优先，整篇读取不标注）。
 - [sessionCookie.test.ts](<sessionCookie.test.ts>) — `DshClient` 会话 cookie 复用、凭据拒绝和登录 503 后的重试。
 - [tls.test.ts](<tls.test.ts>) — Issue #8 真实 TLS 离线回归（不连真实 DSH）：每次用 [tlsTestCerts.ts](<tlsTestCerts.ts>) 现场生成的临时 CA / 服务器证书起本地 HTTPS 与 WSS（不读固定私钥、不依赖 OpenSSL），覆盖 `DshTransport.probe()` 的 200 / 401 / 403 / 404、连接拒绝、CA 文件缺失或损坏、误填 CA:FALSE 叶证书、不受信、主机名不匹配、过期，`asTlsError()` 的错误形状（普通业务错误 message 含 certificate 字样、`code` 为 constructor/`__proto__` 等原型键均不误判），`DshClient` 带 `caFile` 的令牌换 cookie、会话列表 RPC、`getJson`、读字节、上传、带 `Response.formData()` 附件的 `workspaceFiles/readBytes` 真实 multipart 响应、cookie 复用、证书失败时的错误分类与 WSS 失败后停止重试，以及 HTTPS 跨源 307 重定向不转发 RPC / 上传内容。
-- [tlsConnection.test.ts](<tlsConnection.test.ts>) — HTTPS 外部目标在 `SupervisorManager` 上的 TLS 语义（本地 HTTPS 夹具，不启动真实 DSH）：带 `caFile` 的 `probeUrl` / `probeExternal` 与 `ensure({ target: "external" })` 可达；不带 CA、无关 CA、缺失 CA 文件分别抛 `DshTlsError` 的 `untrusted` / `caFile`；`caFile` 的 trim 与空白语义。
+- [tlsConnection.test.ts](<tlsConnection.test.ts>) — HTTPS 目标在 `SupervisorManager` 上的 TLS 语义（本地 HTTPS 夹具，不启动真实 DSH）：`internalCaFile` / `externalCaFile` 两个 getter 的 trim 与空白语义、旧 `caFile` 选项与属性删除；`probeUrl(baseUrl, target)` 显式按 internal / external / desktop 选 CA（desktop 不读自定义 CA），同一 URL + 不同 CA 验证隔离；`probeExternal()` 与 `ensure({ target: "external" })` 的等待只使用外部 CA；不同 CA 签发的服务器、不带 CA / 无关 CA / 缺失 CA 文件分别抛 `DshTlsError` 的 `untrusted` / `caFile`；`freshToken(expectedBaseUrl)` 只返还会合同 origin 的启动令牌；配置 CA 的明文 HTTP 仍允许匿名探活与外部等待。
+- [tlsConsent.test.ts](<tlsConsent.test.ts>) — 明文 HTTP + 自定义 CA 的凭据确认与 controller 真实路径的 CA 分工（真 `ChatController` + 假管理器 / 假客户端 + vscode stub）：内部 self / peer、外部保存 cookie / 启动令牌 / `setToken` 手输分别使用对应目标的 CA，桌面端不读自定义 CA 也不弹确认；创建任何客户端 / 发送凭据前的 `showWarningMessage` 模态确认（`MessageItem` 对象、允许项在最后、不传 `isCloseAffordance`、只展示安全 origin、严格按对象身份放行）；默认关闭 / ESC / 首项 / 同名新对象都取消且不建客户端、不重试、不写 secret；允许只在同目标同 origin 的自动重试复用，停止 / 换目标 / 换 origin 重问，停止时迟到的允许作废；显式 `setToken` 每次重新确认、取消不动现有连接，独立确认不污染连接许可；`openInBrowser` 内外混合不把 `freshToken` 的内部令牌带到外部地址，带令牌的内部明文打开先确认、取消不打开浏览器，同 origin 活跃连接已授权时复用；匿名探活不受确认限制。
 - [supervisorAnnouncement.test.ts](<supervisorAnnouncement.test.ts>) — HTTPS / HTTP 公告解析与端口线索：IPv4 / IPv6、无 token、部署前缀、marker 隔离与 supervisor 诊断行过滤、`baseUrl` 不含 token、拒绝 userinfo，以及 `portOf` 与 `matchesListenerAddress` 的本地监听地址匹配。
 - [processRegistry.test.ts](<processRegistry.test.ts>) — 外部服务器令牌流程（本地 HTTP stub）+ 进程判活。
 - [previewFixture.test.ts](<previewFixture.test.ts>) — `test/preview.html` 夹具体检（键重复 / 语法错让预览静默显示旧内容的防线）；执行 write 真实夹具装载／正式工具帧接线，并跨生产解码接口检查累计前缀与来源锚点。
@@ -309,7 +310,7 @@
 - [sessionLog.ts](<sessionLog.ts>) — 会话日志解码库；字节入口消费同一快照。旧宽松入口保留兼容；夹具生成显式使用严格入口，验证完整 zstd 帧／原生解压与校验和、全帧拼接后的 fatal UTF-8、对象 JSONL。完整末行无需换行；内部完整不认证历史来源。
 - [trajectoryProbeFacts.ts](<trajectoryProbeFacts.ts>) — 两条轨迹统计入口与离线测试共用的内容块抽取、JSON 形状与对拍累计器；无文件或网络访问，调用方负责输出和退出。
 - [renderOrderProbe.ts](<renderOrderProbe.ts>) — 事件顺序 vs 渲染顺序并排打印（段排序问题现场工具）。
-- [vscodeTestStub.ts](<vscodeTestStub.ts>) — `vscode` API 的离线 stub（esbuild alias，供 `subagentSwitch.test.ts` / `subagentRowState.test.ts` 驱动真 `ChatController`）。
+- [vscodeTestStub.ts](<vscodeTestStub.ts>) — `vscode` API 的离线 stub（esbuild alias，供 `subagentSwitch.test.ts` / `subagentRowState.test.ts` 驱动真 `ChatController`）。只覆盖到导入期与各场景用到的面，方法调用按 `vscodeTestStub.ts` 的导出记录供断言（含原生警告的 `warningCalls` / `setWarningResponder` / `resetWarnings` 与 `openedExternalUrls`）。
 - [fakeDsh.cjs](<fakeDsh.cjs>) — 探针用的假 `dsh web`：只宣布地址然后一直开着，`--hang-after` 可切「进程在、端口不响应」的卡死形态。由[子进程生死探针](<supervisorChildExitProbe.ts>)复制到临时目录后用 `node` 拉起，**不 import**；与真 dsh 一致的公告行格式、启动链与 boot 记账契约见文件头。
 
 ### S02 夹具工具链（离线；提取 CLI 只在显式调用时运行）
