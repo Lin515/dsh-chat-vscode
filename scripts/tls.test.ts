@@ -11,6 +11,8 @@
  *    getJson 成功；workspaceFiles/readBytes 的真实 multipart 响应经自定义 CA 的
  *    undici Response.formData() 解出附件并回填字节（binaryRpc 的 Blob 检查兼容）。
  *  - HTTPS 跨源 307 重定向不把 RPC / 上传内容转发到第二个 origin。
+ *  - 配 CA 的明文 HTTP：只向同一 origin 发送，默认拒绝重定向，manual 与字节同源 302 保留；
+ *    307/308 不跨源转发 RPC / 上传，不读 CA 文件；未配 CA 的 HTTP 保持原路径，HTTPS 不降级。
  *  - WSS：受信 CA 下 `connect()` 能连上并完成 open/item 帧往返；证书失败时
  *    `onDidChangeState("disconnected", DshTlsError)` 且自动停止重连（观察窗口内无新状态、无新连接）。
  *
@@ -125,7 +127,8 @@ async function expectClientTlsError(label: string, promise: Promise<unknown>, re
   const hits: string[] = [];
   const server = createHttpServer((req, res) => {
     hits.push(req.url ?? "");
-    if (req.url === "/forbidden") res.writeHead(403).end();
+    if (req.url === "/redirect") res.writeHead(302, { location: "/after-redirect" }).end();
+    else if (req.url === "/forbidden") res.writeHead(403).end();
     else res.writeHead(200).end("ok");
   });
   const port = await listen(server);
@@ -138,6 +141,15 @@ async function expectClientTlsError(label: string, promise: Promise<unknown>, re
       } finally {
         transport.dispose();
       }
+    }
+    // 未配 CA 的 HTTP（桌面端）保持全局 fetch 的原有行为：默认重定向仍由它跟随。
+    const desktop = new DshTransport(baseUrl);
+    try {
+      const response = await desktop.fetch(`${baseUrl}/redirect`);
+      assert.strictEqual(response.status, 200, "未配 CA 的 HTTP 默认应继续跟随重定向");
+      assert.strictEqual(await response.text(), "ok");
+    } finally {
+      desktop.dispose();
     }
     // 用 https:// 访问明文 HTTP 服务：协议不匹配是 TLS/证书类错误，归 invalid，
     // 不能当作“不可达”返回 false（否则上层会静默回落/重试网络）。
@@ -171,6 +183,28 @@ try {
         transport.dispose();
       }
     } finally {
+      await s.close();
+    }
+  }
+
+  // 2.2 启用自定义 CA 的 HTTPS 传输不接受同主机明文 URL（不降级）。
+  {
+    const s = await statusServer(pki, 200);
+    const transport = new DshTransport(s.baseUrl, pki.caFile);
+    try {
+      const plainBase = s.baseUrl.replace(/^https:/, "http:");
+      await assert.rejects(
+        () => transport.fetch(`${plainBase}/downgrade`),
+        /outside the DSH backend origin/,
+        "HTTPS 传输不应接受明文 HTTP 请求",
+      );
+      await assert.rejects(
+        () => transport.fetch(new URL(`${plainBase}/downgrade`), { redirect: "manual" }),
+        /outside the DSH backend origin/,
+        "显式 manual 也不应让 HTTPS 传输降级",
+      );
+    } finally {
+      transport.dispose();
       await s.close();
     }
   }
@@ -783,6 +817,136 @@ try {
   }
 } finally {
   pki.dispose();
+}
+
+// =====================================================================
+// 五、配 CA 的明文 HTTP：只限 baseUrl 的同一 origin，默认不跟随重定向，不读 CA 文件
+// =====================================================================
+{
+  const plainHops: { cookie: string | undefined; v: string | null }[] = [];
+  const plainTrapHits: { method: string; url: string; cookie: string | undefined; body: Buffer }[] = [];
+  const plainFileBytes = Buffer.from("plain-byte-content");
+  const REDIRECT_UPLOAD = "redirect-me.bin";
+  let plainTrapBase = "";
+  const approvedServer = createHttpServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/ok") {
+      res.writeHead(200, { "content-type": "text/plain" }).end("ok");
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/manual-redirect") {
+      res.writeHead(302, { location: `${plainTrapBase}/manual-target` }).end();
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/file") {
+      const cookie = req.headers.cookie;
+      plainHops.push({ cookie, v: url.searchParams.get("v") });
+      if (url.searchParams.get("v") !== "2") {
+        res.writeHead(302, { location: "/api/file?path=x&v=2" }).end();
+        return;
+      }
+      if (cookie !== COOKIE) {
+        res.writeHead(401).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/octet-stream" }).end(plainFileBytes);
+      return;
+    }
+    // 307/308 保留方法与请求体：若客户端自动跟随跨源重定向，RPC/上传内容会原样到达 trap。
+    if (req.method === "POST" && url.pathname === "/api/session/redirect-rpc") {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(307, { "content-type": "text/plain", location: `${plainTrapBase}/capture-rpc` }).end("redirect");
+      });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/session/uploadFileBinary") {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(308, { "content-type": "text/plain", location: `${plainTrapBase}/capture-upload` }).end("redirect");
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  const plainTrap = createHttpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      plainTrapHits.push({
+        method: req.method ?? "GET",
+        url: req.url ?? "/",
+        cookie: req.headers.cookie,
+        body: Buffer.concat(chunks),
+      });
+      res.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+  });
+  const approvedPort = await listen(approvedServer);
+  plainTrapBase = `http://127.0.0.1:${await listen(plainTrap)}`;
+  const plainBaseUrl = `http://127.0.0.1:${approvedPort}`;
+  // 故意使用不存在且非绝对路径：若传输去读 CA，会得到 DshTlsError("caFile")。
+  const unreadCaFile = "plaintext-http-must-not-read-ca.pem";
+  try {
+    const transport = new DshTransport(plainBaseUrl, unreadCaFile);
+    try {
+      assert.strictEqual(transport.hasCustomCa, false, "HTTP 不启用自定义 CA 传输，hasCustomCa 保持原语义");
+      const ok = await transport.fetch(`${plainBaseUrl}/ok`);
+      assert.strictEqual(ok.status, 200, "同一 origin 的明文请求应成功");
+      assert.strictEqual(await ok.text(), "ok");
+      assert.strictEqual(await transport.probe(), true, "配 CA 的 HTTP 不读 CA 文件，probe 应成功");
+      await assert.rejects(
+        () => transport.fetch(`${plainTrapBase}/foreign`),
+        /outside the DSH backend origin/,
+        "不向其他 origin 发送明文请求",
+      );
+      await assert.rejects(
+        () => transport.fetch("not a url"),
+        "配 CA 的 HTTP 对无法解析的 URL 应拒绝",
+      );
+      const manual = await transport.fetch(`${plainBaseUrl}/manual-redirect`, { redirect: "manual" });
+      assert.strictEqual(manual.status, 302, "显式 manual 应保留并返回 302");
+      assert.strictEqual(manual.headers.get("location"), `${plainTrapBase}/manual-target`, "manual 不自动跟随跨源跳转");
+      await manual.body?.cancel();
+    } finally {
+      transport.dispose();
+    }
+
+    const client = new DshClient(plainBaseUrl, undefined, () => {}, unreadCaFile);
+    try {
+      client.useSessionCookie(COOKIE);
+      const bytes = await client.getBytes("/api/file?path=x");
+      assert.ok(bytes, "配 CA 的 HTTP 的 getBytes 应读到字节");
+      assert.deepStrictEqual(Buffer.from(bytes!.bytes), plainFileBytes, "getBytes 字节应完整");
+      assert.strictEqual(bytes!.mediaType, "application/octet-stream");
+      assert.deepStrictEqual(plainHops.map((hop) => hop.v), [null, "2"], "getBytes 应手动跟随同源 302 一次");
+      assert.deepStrictEqual(
+        plainHops.map((hop) => hop.cookie),
+        [COOKIE, COOKIE],
+        "两跳都应只带当前 origin 的 cookie",
+      );
+      await assert.rejects(
+        () => client.request("session/redirect-rpc", {}, 10_000),
+        "RPC 跨源 307 不应被自动跟随成成功",
+      );
+      await assert.rejects(
+        () => client.uploadFile("session-1", Buffer.from("upload-body"), REDIRECT_UPLOAD),
+        "上传跨源 308 不应被自动跟随成成功",
+      );
+      await delay(300);
+      assert.deepStrictEqual(
+        plainTrapHits,
+        [],
+        "跨源重定向目标不应收到明文 RPC/上传请求（不得转发请求体或 cookie）",
+      );
+    } finally {
+      client.dispose();
+    }
+    console.log("tls: 配 CA 的明文 HTTP 仅同一 origin（默认不跟随 307/308、manual 与字节读取保留、不读 CA）✓");
+  } finally {
+    await closeServer(approvedServer);
+    await closeServer(plainTrap);
+  }
 }
 
 console.log("\ntls: all assertions passed");

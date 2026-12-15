@@ -184,11 +184,13 @@ export interface DshWebSocketTlsOptions {
 
 /**
  * DSH 后端专用传输：只在 HTTPS 时把一个带自定义 CA 的局部 Pool 用于该 origin。
+ * 配置了 CA 的明文 HTTP 只把请求限制在 baseUrl 的同一 origin，不读取 CA 文件。
  * 不修改全局 dispatcher，不关闭证书或主机名校验；默认拒绝重定向（保留 manual/error）。
  */
 export class DshTransport {
   readonly baseUrl: string;
   private readonly customTls: CustomTlsConfig | undefined = undefined;
+  private readonly httpOrigin: string | undefined = undefined;
   private trustPromise: Promise<string[]> | undefined;
   private httpPromise: Promise<{ pool: UndiciPool; fetch: UndiciFetch }> | undefined;
   private disposed = false;
@@ -201,6 +203,8 @@ export class DshTransport {
       const url = new URL(this.baseUrl);
       if (url.protocol === "https:") {
         this.customTls = { origin: url.origin, host: url.host, caFile: file };
+      } else if (url.protocol === "http:") {
+        this.httpOrigin = url.origin;
       }
     } catch {
       // 无效 baseUrl 不在构造期抛错，保持扩展激活路径的原有行为。
@@ -251,7 +255,8 @@ export class DshTransport {
   }
 
   /**
-   * 与全局 `fetch` 同形。明文 HTTP 原样走全局 fetch；HTTPS 即使未配置 CA 也在传输层
+   * 与全局 `fetch` 同形。未配置 CA 的明文 HTTP 原样走全局 fetch；配置了 CA 的明文 HTTP
+   * 只允许 baseUrl 的同一 origin，且不读取 CA 文件。HTTPS 即使未配置 CA 也在传输层
    * 归类证书错误，默认 `redirect: "error"` 防止服务端把 POST / 上传数据带到其他源或
    * 降级，现有调用显式传入的 `manual` / `error` 保留。HTTPS 证书错误统一抛 `DshTlsError`。
    */
@@ -261,8 +266,15 @@ export class DshTransport {
       let url: URL;
       try {
         url = input instanceof URL ? input : new URL(input);
-      } catch {
+      } catch (error) {
+        if (this.httpOrigin) return Promise.reject(error);
         return fetch(input, init);
+      }
+      if (this.httpOrigin) {
+        if (url.origin !== this.httpOrigin) {
+          return Promise.reject(new Error("refusing a request outside the DSH backend origin"));
+        }
+        return fetch(input, this.redirectSafe(init));
       }
       if (url.protocol !== "https:") return fetch(input, init);
       return fetch(input, this.redirectSafe(init)).catch(rethrowNonTls);
