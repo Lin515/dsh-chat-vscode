@@ -1823,7 +1823,6 @@ export class ChatController implements vscode.Disposable {
       desktopConfigured: this.server.desktopConfigured,
       desktopRunning: false,
       desktopAttachable: false,
-      externalTlsError: false,
     };
 
     // 心跳自检：只有控制器知道"当前连接还活着吗"。ServerManager 每 5 秒问一次，
@@ -1956,26 +1955,30 @@ export class ChatController implements vscode.Disposable {
     const snapshot = await this.server.probeRunning();
     const externalConfigured = this.server.externalUrl !== undefined;
     let externalReachable = this.facts.externalReachable;
-    let externalTlsError = this.facts.externalTlsError ?? false;
-    // 已经停在错误态（含证书错误）时不再每拍都去打同一个不受信端点；用户显式连接会先把
-    // 状态切回 connecting / 调 refreshFacts，届时照常重新探测（证书修好后能重新连上）。
-    const externalProbeSuspended = this.connection === "error";
+    let externalTlsReason = this.facts.externalTlsReason;
+    // 只在"已经选了外部、且因证书错误停在终态"时暂停打同一个不受信端点；其它 error
+    // （认证 / 启动失败等）仍照常刷新外部按钮的事实。用户显式连接会先把状态切回
+    // connecting / 调 refreshFacts，届时照常重新探测（证书修好后能重新连上）。
+    const externalProbeSuspended =
+      this.connection === "error" &&
+      this.target?.kind === "external" &&
+      externalTlsReason !== undefined;
     if (externalConfigured && this.connection !== "connected" && !externalProbeSuspended) {
       try {
         externalReachable = await this.server.probeExternal();
         // 证书错误一旦明确，普通网络抖动（false）不能把它抹掉；只有真正拿到 HTTP 应答才清。
         // （也避免并发探测里后完成的网络失败覆盖先完成的证书失败。）
-        externalTlsError = externalReachable ? false : this.facts.externalTlsError === true;
+        externalTlsReason = externalReachable ? undefined : this.facts.externalTlsReason;
       } catch (error) {
         externalReachable = false;
         if (error instanceof DshTlsError) {
-          externalTlsError = true;
+          externalTlsReason = error.reason;
           // 只在结论第一次翻成"证书错误"时记一行；错误态里的 5 秒心跳不再刷日志。
-          if (!this.facts.externalTlsError) {
+          if (!this.facts.externalTlsReason) {
             this.log(`[connect] 外部地址证书校验失败：${this.describeError(error)}`);
           }
         } else {
-          externalTlsError = this.facts.externalTlsError === true;
+          externalTlsReason = this.facts.externalTlsReason;
           this.log(`[connect] 外部地址探测异常（按不可达处理）：${this.describeError(error)}`);
         }
       }
@@ -1998,7 +2001,7 @@ export class ChatController implements vscode.Disposable {
       desktopConfigured,
       desktopRunning,
       desktopAttachable,
-      externalTlsError,
+      externalTlsReason,
     };
   }
 
@@ -3953,13 +3956,8 @@ export class ChatController implements vscode.Disposable {
       if (cookie) await this.secrets.store(sessionSecretKey(baseUrl), cookie);
     } catch (error) {
       if (error instanceof DshAuthError) this.setNeedsToken(true);
-      else if (error instanceof DshTlsError) {
-        // 手动验令牌时撞上证书错误：同样落到错误按钮态并清掉令牌入口；
-        // 已保存的会话 cookie 不因证书错误被删。
-        this.setNeedsToken(false);
-        this.attempts.markRetry(false);
-        this.setConnection("error", this.describeError(error));
-      }
+      // 手动验令牌是独立探测：TLS 失败只经下面的原生通知反馈，不改现有连接 / 重试 /
+      // needsToken 状态（正在工作的内部或桌面端连接不受影响，也不留半截错误态）。
       void vscode.window.showWarningMessage(
         vscode.l10n.t("Token check failed: {0}", resolveForVsCode(this.describeError(error))),
       );
@@ -4481,7 +4479,7 @@ export class ChatController implements vscode.Disposable {
       this.facts.internalConfigured !== facts.internalConfigured ||
       this.facts.externalConfigured !== facts.externalConfigured ||
       this.facts.externalReachable !== facts.externalReachable ||
-      (this.facts.externalTlsError ?? false) !== (facts.externalTlsError ?? false) ||
+      this.facts.externalTlsReason !== facts.externalTlsReason ||
       this.facts.desktopConfigured !== facts.desktopConfigured ||
       this.facts.desktopRunning !== facts.desktopRunning ||
       this.facts.desktopAttachable !== facts.desktopAttachable;
@@ -4756,6 +4754,12 @@ export class ChatController implements vscode.Disposable {
       `[connect] 自动选路（${describeFacts(facts)}）→ ${plan.target}` +
         `${plan.start ? (plan.target === "desktop" ? "（先拉起 DSH 桌面端）" : "（先拉起一套内部后台）") : ""}；此后只接上、不再自动拉起`,
     );
+    if (plan.target === "external" && facts.externalTlsReason !== undefined) {
+      // 选路时已经拿到了明确的证书错误：直接按这个原因落错误按钮态并停下，不再对同一
+      // 端点做第二次握手探测（第二次万一碰上网络抖动，等待循环就永远等不到证书结论）。
+      this.enterTlsError(new DshTlsError(facts.externalTlsReason));
+      return;
+    }
     await this.ensureConnected({ start: plan.start, target: plan.target });
   }
 

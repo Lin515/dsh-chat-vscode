@@ -822,7 +822,11 @@ function moduleHarness() {
     h.internals.connection === "error" && h.internals.connectionDetail === "@tlsUntrusted" && h.ensureCalls.length === 1,
     `${h.internals.connection} / ${String(h.internals.connectionDetail)} / ensure=${h.ensureCalls.length}`,
   );
-  check("证书错误态不再每拍探测同一个不受信外部端点", h.externalProbes() === probesBefore, `${probesBefore} → ${h.externalProbes()}`);
+  check(
+    "目标是内部时，错误态仍刷新外部按钮事实（只有已选外部的 TLS 终态才暂停）",
+    h.externalProbes() > probesBefore,
+    `${probesBefore} → ${h.externalProbes()}`,
+  );
 
   const again = h.controller.connectInternal();
   await flush();
@@ -864,6 +868,13 @@ function moduleHarness() {
   check("外部证书失败：不删已保存的 cookie", h.secrets.get("dshChat.session.https://external.example/") === "saved-cookie");
   check("外部证书失败：不置 needsToken、不自动重试", h.internals.needsToken === false && h.internals.attempts.retryable === false);
   check("外部证书失败：没有自动建第二个客户端", h.clients.length === 1 && h.clients[0].disposed === 1, `clients=${h.clients.length}`);
+  const probesBefore = h.externalProbes();
+  await h.heartbeat();
+  check(
+    "错误态不是「外部 TLS 终态」时仍刷新外部按钮事实（不一律暂停）",
+    h.externalProbes() > probesBefore,
+    `${probesBefore} → ${h.externalProbes()}`,
+  );
 }
 
 // ---------- 15. 已连接心跳的证书失败晚于停止 / 换目标：不许污染当前连接 ----------
@@ -915,6 +926,50 @@ function moduleHarness() {
   check("换目标后的那一轮仍然只按外部进行", h.ensureCalls.length === 2 && h.ensureCalls[1].target === "external", JSON.stringify(h.ensureCalls));
   h.resolveEnsure(1, EXTERNAL_INFO);
   await switching;
+  h.controller.stopReconnect();
+}
+
+// ---------- 16. setToken 手工验证的 TLS 失败是独立探测：不改现有连接 / 重试 / 令牌状态 ----------
+{
+  const h = makeHarness((client, token) => {
+    if (token === "entered-token") client.authFailure = new DshTlsError("caFile");
+  });
+  h.internals.promptForToken = async () => "entered-token";
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  const original = h.clients[0];
+  const before = {
+    connection: h.internals.connection,
+    detail: h.internals.connectionDetail,
+    retryable: h.internals.attempts.retryable,
+    autoReconnect: h.internals.attempts.autoReconnect,
+    needsToken: h.internals.needsToken,
+    ensureCalls: h.ensureCalls.length,
+    stops: h.stopCalls.length,
+  };
+  await h.controller.setToken();
+  check(
+    "setToken TLS 失败：现有内部连接仍是 connected、细节未变",
+    h.internals.connection === "connected" && h.internals.connectionDetail === undefined && h.internals.client === original,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+  check("setToken TLS 失败：现有客户端没有被收掉", original.disposed === 0, `disposed=${original.disposed}`);
+  check(
+    "setToken TLS 失败：重试闸 / needsToken / 管理器调用都没被改动",
+    h.internals.attempts.retryable === before.retryable &&
+      h.internals.attempts.autoReconnect === before.autoReconnect &&
+      h.internals.needsToken === before.needsToken &&
+      h.ensureCalls.length === before.ensureCalls &&
+      h.stopCalls.length === before.stops,
+    `retryable=${h.internals.attempts.retryable} auto=${h.internals.attempts.autoReconnect} needsToken=${h.internals.needsToken} ensure=${h.ensureCalls.length} stop=${h.stopCalls.length}`,
+  );
+  check(
+    "setToken TLS 失败：独立探测客户端自己收掉（不泄漏）",
+    h.clients.length === 2 && h.clients[1].disposed === 1 && h.clients[1].caFile === "/certs/ca.pem",
+    `clients=${h.clients.length} disposed=${h.clients[1]?.disposed}`,
+  );
   h.controller.stopReconnect();
 }
 

@@ -151,7 +151,7 @@ const cases: Array<{ facts: TargetFacts; target?: string; start?: boolean; why: 
   },
   // ---------- 外部地址的 TLS 证书错误：明确错误要选中外部展示并停下 ----------
   {
-    facts: factsOf({ externalConfigured: true, externalReachable: false, externalTlsError: true }),
+    facts: factsOf({ externalConfigured: true, externalReachable: false, externalTlsReason: "untrusted" }),
     target: "external",
     start: false,
     why: "外部证书明确错误：选中外部展示错误、停下，不能兜底启动内部",
@@ -160,7 +160,7 @@ const cases: Array<{ facts: TargetFacts; target?: string; start?: boolean; why: 
     facts: factsOf({
       externalConfigured: true,
       externalReachable: false,
-      externalTlsError: true,
+      externalTlsReason: "untrusted",
       desktopConfigured: true,
       desktopRunning: true,
       desktopAttachable: true,
@@ -170,13 +170,13 @@ const cases: Array<{ facts: TargetFacts; target?: string; start?: boolean; why: 
     why: "外部证书明确错误：不能落到可连接的桌面端",
   },
   {
-    facts: factsOf({ internalConfigured: false, externalConfigured: true, externalReachable: false, externalTlsError: true, desktopConfigured: true, desktopRunning: true, desktopAttachable: true }),
+    facts: factsOf({ internalConfigured: false, externalConfigured: true, externalReachable: false, externalTlsReason: "untrusted", desktopConfigured: true, desktopRunning: true, desktopAttachable: true }),
     target: "external",
     start: false,
     why: "内部轴不存在 + 外部证书错误：仍是外部，不能落桌面端",
   },
   {
-    facts: factsOf({ internalRunning: true, externalConfigured: true, externalReachable: false, externalTlsError: true }),
+    facts: factsOf({ internalRunning: true, externalConfigured: true, externalReachable: false, externalTlsReason: "untrusted" }),
     target: "internal",
     start: false,
     why: "内部已运行优先：外部证书错误不抢在内部前面",
@@ -238,8 +238,8 @@ check(
 );
 check(
   "外部证书校验失败 → 日志写「证书校验失败」（与普通不可达分得开）",
-  describeFacts(factsOf({ externalConfigured: true, externalTlsError: true })) === "内部=未运行，外部=证书校验失败",
-  describeFacts(factsOf({ externalConfigured: true, externalTlsError: true })),
+  describeFacts(factsOf({ externalConfigured: true, externalTlsReason: "untrusted" })) === "内部=未运行，外部=证书校验失败",
+  describeFacts(factsOf({ externalConfigured: true, externalTlsReason: "untrusted" })),
 );
 
 // ---------- 选路是纯函数：同一份输入永远给同一份输出（粘性目标的依据） ----------

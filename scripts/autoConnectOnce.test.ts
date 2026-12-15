@@ -39,6 +39,7 @@ process.on("unhandledRejection", (error) => {
 });
 
 const { ChatController } = await import("../src/dsh/controller");
+const { DshTlsError } = await import("../src/dsh/transport");
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = ""): void {
@@ -171,6 +172,7 @@ const fakeMemento = () => {
 /** 控制器内部字段（编译产物里没有 `private`；断言要读状态、也要按现场顺序摆位置）。 */
 interface ControllerInternals {
   connection: string;
+  connectionDetail: string | undefined;
   client: FakeClient | undefined;
   target: { kind: string; mayStart: boolean } | undefined;
   attempts: { autoReconnect: boolean; retryable: boolean };
@@ -194,6 +196,8 @@ interface Harness {
   autoConnectValues: boolean[];
   /** 两轴探测被执行了几次（"重复调用有没有重新选路"的判据）。 */
   probeCalls(): number;
+  /** 外部 HTTP 探测被执行了几次。 */
+  externalProbeCalls(): number;
   resolveEnsure(index: number, info: unknown): void;
   setSupervisorAlive(value: boolean): void;
   /** 管理器快照里那份"内部就绪"的记忆（心跳用它判端点变没变）。 */
@@ -231,6 +235,9 @@ function makeHarness(
     commandConfigured?: boolean;
     /** 桌面端那一轴：配了可执行文件 + 这一刻可连接（选路会落到它）。 */
     desktopAttachable?: boolean;
+    /** 外部地址配置（激活选路时用它；提供 probeExternal 可制造证书错误）。 */
+    externalUrl?: string;
+    probeExternal?: () => Promise<boolean>;
   } = {},
 ): Harness {
   const ensureCalls: { start?: boolean; target?: string }[] = [];
@@ -243,12 +250,13 @@ function makeHarness(
   let heartbeatHook: (() => void) | undefined;
   let holdNextProbe = false;
   let probeCount = 0;
+  let externalProbeCount = 0;
   const probeGates: Deferred[] = [];
   const desktopAttachable = options.desktopAttachable === true;
   let desktopUrl = "http://127.0.0.1:7777/";
 
   const server = {
-    externalUrl: undefined,
+    externalUrl: options.externalUrl,
     commandConfigured: options.commandConfigured ?? true,
     desktopConfigured: desktopAttachable,
     async probeRunning() {
@@ -262,7 +270,8 @@ function makeHarness(
       return { hasState: supervisorAlive, supervisorAlive, serverAlive: supervisorAlive, starting: false };
     },
     async probeExternal() {
-      return false;
+      externalProbeCount += 1;
+      return options.probeExternal ? options.probeExternal() : false;
     },
     async probeDesktop() {
       return desktopAttachable ? { kind: "attached", baseUrl: desktopUrl, cookie: "desktop-cookie" } : { kind: "not-running" };
@@ -316,6 +325,7 @@ function makeHarness(
     stopCalls,
     autoConnectValues,
     probeCalls: () => probeCount,
+    externalProbeCalls: () => externalProbeCount,
     resolveEnsure(index: number, info: unknown) {
       clientGates[index]?.resolve(info);
     },
@@ -881,6 +891,52 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
   check("旧客户端收掉、新客户端接上新端口", h.clients.length === 2 && h.clients[0].disposed === 1 && h.clients[1].baseUrl === "http://127.0.0.1:8888");
   check("换口后恢复已连接", h.internals.connection === "connected", h.internals.connection);
   h.controller.dispose();
+}
+
+// ---------- 十四、激活期外部探测拿到明确证书错误：直接展示并停下，不再做第二次握手 ----------
+{
+  let probeExternal: () => Promise<boolean> = async () => {
+    throw new DshTlsError("untrusted");
+  };
+  const h = makeHarness({
+    supervisorAlive: false,
+    externalUrl: "https://external.example/",
+    probeExternal: () => probeExternal(),
+  });
+  const activation = h.controller.autoConnect(true);
+  await activation;
+  await settle(4);
+  check(
+    "激活期外部证书错误：直接落 error + @tlsUntrusted（不二次 ensure 握手）",
+    h.internals.connection === "error" &&
+      h.internals.connectionDetail === "@tlsUntrusted" &&
+      h.ensureCalls.length === 0 &&
+      h.clients.length === 0,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)} / ensure=${JSON.stringify(h.ensureCalls)}`,
+  );
+  check("激活期外部证书错误：外部探测只做一次、目标粘在外部", h.externalProbeCalls() === 1 && h.internals.target?.kind === "external", `probes=${h.externalProbeCalls()} target=${h.internals.target?.kind}`);
+  check("激活期外部证书错误：不自动重试", h.internals.attempts.retryable === false);
+
+  await h.heartbeat();
+  check(
+    "外部 TLS 错误终态：心跳暂停打不受信端点，也不偷偷重连",
+    h.externalProbeCalls() === 1 && h.ensureCalls.length === 0 && h.internals.connection === "error",
+    `probes=${h.externalProbeCalls()} ensure=${h.ensureCalls.length}`,
+  );
+
+  probeExternal = async () => true; // 证书修好
+  const again = h.controller.connectExternal();
+  await settle(4);
+  check(
+    "证书修好后显式重连：重新探测并开一轮外部连接",
+    h.externalProbeCalls() > 1 && h.ensureCalls.length === 1 && h.ensureCalls[0].target === "external" && h.ensureCalls[0].start === false,
+    `probes=${h.externalProbeCalls()} ensure=${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.resolveEnsure(0, { baseUrl: "https://external.example/", ownership: "external" });
+  await again;
+  await settle(4);
+  check("证书修好后显式重连落地：回到 connected", h.internals.connection === "connected", h.internals.connection);
+  h.controller.stopReconnect();
 }
 
 if (failures > 0) {

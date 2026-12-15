@@ -26,6 +26,8 @@
  * （内部在/不在 × 外部配了/没配 × 可达/不可达 × 桌面端配了/没配 × 可连接/不可连接），
  * 放这里才能用断言把各种组合钉住。
  */
+import type { DshTlsErrorReason } from "./transport";
+
 export type DshTarget = "internal" | "external" | "desktop";
 
 export interface TargetFacts {
@@ -48,13 +50,14 @@ export interface TargetFacts {
   /** 那个外部地址此刻有应答（只在 `externalConfigured` 为真时有意义）。 */
   externalReachable: boolean;
   /**
-   * 外部地址的探测遇到了**明确的证书校验失败**（不是普通网络不通）。
+   * 外部地址的探测遇到了**明确的证书校验失败**（不是普通网络不通）时，给出原因。
    *
    * 与 `externalReachable` 放一起而不是把异常抛给选路：`chooseTarget` 仍是纯函数，而
    * "证书不对"同样证明那个地址上有服务在——它必须被选中并把错误摆到界面上，
    * 不能因为探测没拿到普通响应就落回桌面端或拉起内部后台（普通网络不通才按原策略回落）。
+   * 原因随选路结果带回，激活路径据此直接展示错误，不必再对同一端点做第二次握手探测。
    */
-  externalTlsError?: boolean;
+  externalTlsReason?: DshTlsErrorReason;
   /** 配了桌面端可执行文件（`dshChat.desktopExecutable` 非空）。 */
   desktopConfigured: boolean;
   /**
@@ -93,7 +96,7 @@ export function chooseTarget(facts: TargetFacts): TargetPlan | undefined {
   if (facts.internalConfigured && facts.internalRunning) return { target: "internal", start: false };
   // 证书校验失败也是"外部这个端点确实应答了"：选它，让连接流程把明确错误展示给用户并停下；
   // 若按"不可达"处理，下一步就会去接桌面端或拉起内部后台——那不是用户要的兜底。
-  if (facts.externalConfigured && (facts.externalReachable || facts.externalTlsError === true)) {
+  if (facts.externalConfigured && (facts.externalReachable || facts.externalTlsReason !== undefined)) {
     return { target: "external", start: false };
   }
   if (facts.desktopConfigured && facts.desktopAttachable) return { target: "desktop", start: false };
@@ -125,7 +128,7 @@ export function describeFacts(facts: TargetFacts): string {
       ? "外部=未配置"
       : externalStateOf(facts) === "reachable"
         ? "外部=可达"
-        : facts.externalTlsError === true
+        : facts.externalTlsReason !== undefined
           ? "外部=证书校验失败"
           : "外部=不可达";
   const parts = [internal, external];
