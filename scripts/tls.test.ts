@@ -7,7 +7,9 @@
  *  - `asTlsError()`：从 fetch 包装错误、原始 TLS 错误与嵌套 cause 中取回 DshTlsError，
  *    非 TLS 错误返回 undefined（即使业务 message 含 invalid certificate），已分类的 DshTlsError 原样返回。
  *  - `DshClient` 第 4 个参数 caFile：token 换 cookie、会话列表 RPC、读文件、上传都用同一 CA；
- *    带着换来的 cookie 的新客户端跳过令牌交换；不带 CA 的请求按证书错误失败。
+ *    带着换来的 cookie 的新客户端跳过令牌交换；不带 CA 的请求按证书错误失败；
+ *    getJson 成功；workspaceFiles/readBytes 的真实 multipart 响应经自定义 CA 的
+ *    undici Response.formData() 解出附件并回填字节（binaryRpc 的 Blob 检查兼容）。
  *  - HTTPS 跨源 307 重定向不把 RPC / 上传内容转发到第二个 origin。
  *  - WSS：受信 CA 下 `connect()` 能连上并完成 open/item 帧往返；证书失败时
  *    `onDidChangeState("disconnected", DshTlsError)` 且自动停止重连（观察窗口内无新状态、无新连接）。
@@ -155,33 +157,13 @@ async function expectClientTlsError(label: string, promise: Promise<unknown>, re
 // =====================================================================
 const pki = createTestPki();
 try {
-  // 2.1 HTTP 401 / 403 / 200 over HTTPS 都算可达（包括带 token 的根路径 401 场景）。
-  for (const status of [200, 401, 403]) {
+  // 2.1 任意 HTTP 响应（200 / 401 / 403 / 404）都算可达（包括带 token 的根路径 401 场景）。
+  for (const status of [200, 401, 403, 404]) {
     const s = await statusServer(pki, status);
     try {
       const transport = new DshTransport(s.baseUrl, pki.caFile);
       try {
         assert.strictEqual(await transport.probe(), true, `HTTPS ${status} 的 probe 应为 true`);
-      } finally {
-        transport.dispose();
-      }
-    } finally {
-      await s.close();
-    }
-  }
-
-  // 2.2 HTTP 层的 404 / 500 也是“服务器在说话”——不归为证书异常或网络失败。
-  //     （只要求不抛 DshTlsError；实现若以状态码判可达性，至少 200/401/403 已覆盖。）
-  {
-    const s = await statusServer(pki, 404);
-    try {
-      const transport = new DshTransport(s.baseUrl, pki.caFile);
-      try {
-        const result = await transport.probe().catch((error: unknown) => {
-          assert.strictEqual(asTlsError(error), undefined, "HTTPS 404 不应被归类为 TLS 错误");
-          return undefined;
-        });
-        if (result !== undefined) assert.strictEqual(result, true, "HTTPS 404 若返回布尔应为 true");
       } finally {
         transport.dispose();
       }
@@ -347,6 +329,8 @@ try {
   const wss = new WebSocketServer({ noServer: true });
   const uploaded = Buffer.from([0, 1, 2, 3, 250, 251, 252, 253, 254, 255]);
   const fileBytes = Buffer.from("file-content-bytes");
+  const rpcData = Buffer.from([9, 8, 7, 6, 5, 4, 3]);
+  const jsonValue = { status: "ok", nested: { items: [] } };
   const server = createHttpsServer({ cert: pki.serverCertPem, key: pki.serverKeyPem }, (req, res) => {
     const url = new URL(req.url ?? "/", "https://127.0.0.1");
     const cookie = req.headers.cookie;
@@ -378,6 +362,16 @@ try {
       }
       res.writeHead(200, { "content-type": "application/octet-stream" });
       res.end(fileBytes);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/state") {
+      if (cookie !== COOKIE) {
+        res.writeHead(401).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(jsonValue));
       return;
     }
 
@@ -418,6 +412,46 @@ try {
             },
           }),
         );
+      });
+      return;
+    }
+
+    // 二进制一元 RPC（workspaceFiles/readBytes）：metadata 带 null 占位，字节在 codec=bytes 的附件里。
+    // 响应由全局 FormData 编码成真正的 multipart/form-data；解码要经过自定义 CA 的 undici Response.formData()。
+    if (req.method === "POST" && url.pathname === "/api/workspaceFiles/readBytes") {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        record.body = Buffer.concat(chunks);
+        if (cookie !== COOKIE) {
+          res.writeHead(401).end();
+          return;
+        }
+        const sent = JSON.parse(record.body.toString("utf8")) as { rpcId?: string };
+        const form = new FormData();
+        form.append(
+          "metadata",
+          JSON.stringify({
+            type: "server-response",
+            rpcId: sent.rpcId,
+            result: {
+              ok: true,
+              value: {
+                absolutePath: "/w/a.bin",
+                version: "v1",
+                bytes: rpcData.length,
+                offset: 0,
+                data: null,
+                eof: true,
+              },
+            },
+            attachments: [{ codec: "bytes", part: "bytes-0", path: ["data"] }],
+          }),
+        );
+        form.append("bytes-0", new Blob([rpcData], { type: "application/octet-stream" }), "bytes-0");
+        const encoded = new Response(form);
+        res.writeHead(200, { "content-type": encoded.headers.get("content-type") ?? "" });
+        void encoded.arrayBuffer().then((body) => res.end(Buffer.from(body)));
       });
       return;
     }
@@ -519,6 +553,31 @@ try {
       assert.strictEqual(bytes!.mediaType, "application/octet-stream", "getBytes 应带 media type");
       const fileHit = hits.find((hit) => hit.pathname === "/api/file");
       assert.strictEqual(fileHit?.cookie, COOKIE, "读文件应带会话 cookie");
+
+      const json = await client.getJson("/api/state");
+      assert.deepStrictEqual(json, jsonValue, "getJson 走同一 HTTPS + CA 应成功");
+      const jsonHit = hits.find((hit) => hit.pathname === "/api/state");
+      assert.strictEqual(jsonHit?.cookie, COOKIE, "getJson 请求应带会话 cookie");
+
+      // 自定义 CA 的 undici Pool 返回的 multipart 响应：Response.formData() 的附件要能通过 binaryRpc 的
+      // `data instanceof Blob` 检查，并把原始字节回填到 data 占位。
+      const binary = await client.request<{
+        absolutePath: string;
+        version: string;
+        bytes: number;
+        offset: number;
+        data: Uint8Array;
+        eof: boolean;
+      }>("workspaceFiles/readBytes", { request: { sessionId: "session-1", path: "a.bin" } });
+      assert.ok(binary.data instanceof Uint8Array, "readBytes 的 data 应回填为 Uint8Array");
+      assert.deepStrictEqual(Buffer.from(binary.data), rpcData, "multipart 附件字节应完整回填到 data");
+      assert.strictEqual(binary.bytes, rpcData.length, "信封其余字段应保留");
+      assert.strictEqual(binary.offset, 0);
+      assert.strictEqual(binary.eof, true);
+      assert.strictEqual(binary.absolutePath, "/w/a.bin");
+      const binaryHit = hits.find((hit) => hit.pathname === "/api/workspaceFiles/readBytes");
+      assert.ok(binaryHit, "workspaceFiles/readBytes 应走 POST 一元 RPC");
+      assert.strictEqual(binaryHit!.cookie, COOKIE, "二进制 RPC 请求应带会话 cookie");
 
       // 4.2 WSS：真实升级、cookie 携带、open → item 帧往返。
       const items: unknown[] = [];
