@@ -227,6 +227,9 @@
 - [windowState.test.ts](<windowState.test.ts>) — 工作区窗口状态缓存的跨重启往返语义。
 - [readRange.test.ts](<readRange.test.ts>) — `read` 工具行号区间解析（meta 优先，整篇读取不标注）。
 - [sessionCookie.test.ts](<sessionCookie.test.ts>) — `DshClient` 会话 cookie 复用、凭据拒绝和登录 503 后的重试。
+- [tls.test.ts](<tls.test.ts>) — Issue #8 真实 TLS 离线回归（不连真实 DSH）：每次用 [tlsTestCerts.ts](<tlsTestCerts.ts>) 现场生成的临时 CA / 服务器证书起本地 HTTPS 与 WSS（不读固定私钥、不依赖 OpenSSL），覆盖 `DshTransport.probe()` 的 200 / 401 / 403、连接拒绝、CA 文件缺失或损坏、不受信、主机名不匹配、过期，`asTlsError()` 的错误形状（含普通业务错误 message 含 certificate 字样不误判），`DshClient` 带 `caFile` 的令牌换 cookie、会话列表 RPC、读字节、上传、cookie 复用、证书失败时的错误分类与 WSS 失败后停止重试，以及 HTTPS 跨源 307 重定向不转发 RPC / 上传内容。
+- [tlsConnection.test.ts](<tlsConnection.test.ts>) — HTTPS 外部目标在 `SupervisorManager` 上的 TLS 语义（本地 HTTPS 夹具，不启动真实 DSH）：带 `caFile` 的 `probeUrl` / `probeExternal` 与 `ensure({ target: "external" })` 可达；不带 CA、无关 CA、缺失 CA 文件分别抛 `DshTlsError` 的 `untrusted` / `caFile`；`caFile` 的 trim 与空白语义。
+- [supervisorAnnouncement.test.ts](<supervisorAnnouncement.test.ts>) — HTTPS / HTTP 公告解析与端口线索：IPv4 / IPv6、无 token、部署前缀、marker 隔离与 supervisor 诊断行过滤、`baseUrl` 不含 token、拒绝 userinfo，以及 `portOf` 与 `matchesListenerAddress` 的本地监听地址匹配。
 - [processRegistry.test.ts](<processRegistry.test.ts>) — 外部服务器令牌流程（本地 HTTP stub）+ 进程判活。
 - [previewFixture.test.ts](<previewFixture.test.ts>) — `test/preview.html` 夹具体检（键重复 / 语法错让预览静默显示旧内容的防线）；执行 write 真实夹具装载／正式工具帧接线，并跨生产解码接口检查累计前缀与来源锚点。
 

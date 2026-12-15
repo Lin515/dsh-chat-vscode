@@ -140,6 +140,12 @@ const entries = {
   // 变更路由的上下文隔离：驱真控制器 + 假客户端（成功先刷新、迟到不写当前域）
   "build/schedule-concurrency.test.mjs": "scripts/scheduleConcurrency.test.ts",
   "build/session-cookie.test.mjs": "scripts/sessionCookie.test.ts",
+  // Issue #8 真实 TLS（临时生成的 CA/服务器证书 + 本地 HTTPS/WSS；不连真实 DSH）：必须登记
+  "build/tls.test.mjs": "scripts/tls.test.ts",
+  // HTTPS 外部目标的 SupervisorManager 语义（caFile 正反例 / ensure external）：必须登记
+  "build/tls-connection.test.mjs": "scripts/tlsConnection.test.ts",
+  // HTTPS 公告解析与端口线索（IPv4/IPv6/无 token/部署前缀/marker 隔离/本地监听地址匹配）：必须登记
+  "build/supervisor-announcement.test.mjs": "scripts/supervisorAnnouncement.test.ts",
   "build/tool-view.test.mjs": "scripts/toolView.test.ts",
   "build/tool-card.test.mjs": "scripts/toolCard.test.ts",
   // 技能节点的文本事实（技能名 / 只取 SKILL 正文）：必须登记，否则 npm test 静默不跑
