@@ -7,8 +7,10 @@
  * seam 注入（VS Code 原生模态警告，见 ChatController.confirmPlaintextHttp）。
  *
  * 不保存任何永久许可：缓存只在内存里，且只覆盖同一个连接生命周期内、同目标同 origin
- * 的自动重试。显式断开 / 停止 / 换目标 / 换协议或端点由控制器调用 `invalidate()` 或
- * `observeEndpoint()` 清空。无凭据探活不经过这里（见 SupervisorManager.probeUrl）。
+ * 的自动重试。手输令牌显式确认且校验成功后，控制器用 `grantExplicit` 把本次许可交给
+ * 同一生命周期的同一外部端点，随后立即发起的连接不再重复询问。显式断开 / 停止 / 换目标 /
+ * 换协议或端点由控制器调用 `invalidate()` 或 `observeEndpoint()` 清空。无凭据探活不经过
+ * 这里（见 SupervisorManager.probeUrl）。
  *
  * 这个模块不 import vscode，也不做网络与落盘，便于离线断言。
  */
@@ -64,6 +66,8 @@ export type PlaintextHttpConfirm = (risk: PlaintextHttpRisk) => Promise<boolean>
  * - `isAuthorized`：只读当前连接已有的许可，不询问、不写入；
  * - `confirmExplicit`：手输令牌 / 浏览器带令牌这类独立入口使用，每次都要问，且**不写入**
  *   连接许可（避免失败的手输或未建连的独立确认污染之后的自动连接）；
+ * - `grantExplicit`：独立确认与随后的凭据校验都成功后，把这次许可记入指定生命周期与端点，
+ *   只供同一外部端点的后续连接复用；
  * - `observeEndpoint`：观察到目标 / 协议 / 端点（含路径）变化就作废旧许可；
  * - `invalidate`：显式断开、停止、换目标、重启、窗口释放等生命周期边界调用。
  *
@@ -101,6 +105,18 @@ export class PlaintextHttpConsent {
   /** 独立凭据入口：每次都询问，允许也只放行这一次，不写入连接许可。 */
   async confirmExplicit(risk: PlaintextHttpRisk): Promise<boolean> {
     return this.ask(risk, this.key(risk), false);
+  }
+
+  /**
+   * 独立确认与随后的凭据校验都成功后的交接：把本次许可记入发起确认时的生命周期与端点。
+   * 生命周期已变就不写入；已观察到不同端点时由 observeEndpoint 作废旧许可，并放弃交接。
+   */
+  grantExplicit(risk: PlaintextHttpRisk, baseUrl: string, lifecycle: number): void {
+    if (lifecycle !== this.epoch) return;
+    const seen = this.observedEndpoint;
+    this.observeEndpoint(risk.target, baseUrl);
+    if (seen !== undefined && seen !== this.observedEndpoint) return;
+    this.approved.add(this.key(risk));
   }
 
   /**

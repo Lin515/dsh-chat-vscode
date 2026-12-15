@@ -914,6 +914,72 @@ for (const ownership of ["self", "peer"] as const) {
   );
 }
 
+// ---------- 8c. setToken 尚无旧许可：成功后的同端点重连与 reconnectPeer 都只复用本次确认 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = async () => "entered";
+  h.internals.target = { kind: "external", mayStart: false };
+  const pending = h.controller.setToken();
+  await waitFor(() => h.ensureCalls.length === 1, "setToken 后重开连接");
+  h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
+  await pending;
+  await flush();
+  check(
+    "setToken 独立确认成功后，同生命周期同外部端点重连复用本次许可：只弹一次",
+    warningCalls.length === 1 && h.internals.connection === "connected" && h.clients.length === 2,
+    `warnings=${warningCalls.length} clients=${h.clients.length} ${h.internals.connection}`,
+  );
+  const peerReconnect = h.controller.reconnectPeer(EXTERNAL_HTTP_INFO);
+  await waitFor(() => h.ensureCalls.length === 2, "reconnectPeer 重接");
+  h.resolveEnsure(1, EXTERNAL_HTTP_INFO);
+  await peerReconnect;
+  await flush();
+  check(
+    "reconnectPeer 同端点自动重试保留许可、不重复弹窗",
+    warningCalls.length === 1 && h.internals.connection === "connected" && h.clients.length === 3,
+    `warnings=${warningCalls.length} clients=${h.clients.length} ${h.internals.connection}`,
+  );
+}
+
+// ---------- 8d. setToken 的令牌已返回但生命周期已变：不再用旧 cookie 请求 /api ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const authGate = deferred<void>();
+  let listCalls = 0;
+  const h = makeHarness({
+    externalUrl: EXTERNAL_HTTP,
+    configure: (client, token) => {
+      if (token !== "entered") return;
+      const authenticate = client.authenticate.bind(client);
+      client.authenticate = async () => {
+        await authGate.promise;
+        await authenticate();
+      };
+      client.listSessions = async () => {
+        listCalls += 1;
+        return { items: [] };
+      };
+    },
+  });
+  h.internals.promptForToken = async () => "entered";
+  h.internals.target = { kind: "external", mayStart: false };
+  h.internals.connection = "connecting";
+  const pending = h.controller.setToken();
+  await waitFor(() => h.clients.length === 1, "setToken 探测客户端");
+  h.controller.stopReconnect();
+  authGate.resolve();
+  await pending;
+  await flush();
+  check(
+    "旧轮令牌返回后已过期：不再请求 /api、不写 cookie、不重连",
+    listCalls === 0 && h.secretStore.size === 0 && h.ensureCalls.length === 0 && h.clients[0].disposed === 1,
+    `list=${listCalls} secrets=${h.secretStore.size} ensures=${h.ensureCalls.length} disposed=${h.clients[0]?.disposed}`,
+  );
+}
+
 // ---------- 9. openInBrowser：内外混合不带内部令牌；带令牌的明文打开先确认 ----------
 {
   resetWarnings();

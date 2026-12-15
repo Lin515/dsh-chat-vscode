@@ -2075,8 +2075,8 @@ export class ChatController implements vscode.Disposable {
     this.peerReconnect = true;
     try {
       this.log(`[server] 端点已变，按原目标重建连接：${info.baseUrl}`);
-      // 端点变了就是新生命周期：旧端点的明文 HTTP 许可与挂起应答不得沿用。
-      this.consent().invalidate();
+      // 同端点的自动重试不是新生命周期：不能在这里清掉许可。端点真的变了由 connectOnce
+      // 的 observeEndpoint 作废旧许可，旧弹窗也随轮次作废。
       // 与换目标同一条纪律：作废在途轮 + 收掉旧连接（含客户端自己的无限重连）
       this.attempts.retarget();
       // 后台是守护进程在管、此刻确实在跑：这里只接上，绝不因为"连不上"就自己拉起一套
@@ -3686,7 +3686,7 @@ export class ChatController implements vscode.Disposable {
           ? await this.openExternalClient(info, round, retry?.baseUrl === info.baseUrl ? retry.token : undefined)
           : info.ownership === "desktop"
             ? await this.openDesktopClient(info)
-            : await this.openOwnedClient(info);
+            : await this.openOwnedClient(info, round);
       // 换 cookie / 换令牌也要几秒，期间用户可能已经换了目标或点了停止
       if (round.stale()) {
         round.discard(client);
@@ -3889,12 +3889,13 @@ export class ChatController implements vscode.Disposable {
   }
 
   /** 自管服务器：启动令牌来自会合文件，认证失败只能如实报错。 */
-  private async openOwnedClient(info: ServerInfo): Promise<DshClient> {
+  private async openOwnedClient(info: ServerInfo, round: ConnectionRound): Promise<DshClient> {
     try {
       return await this.authenticateWithToken(info.baseUrl, info.token);
     } catch (error) {
       // 令牌可能刚好被换掉（守护进程在我们取令牌与换 cookie 的空档里重起了 dsh）。
       // 会合文件是**唯一权威**，重读一次再用，而不是把用户丢给「输入令牌」。
+      if (round.stale()) throw new WaitCancelledError();
       const fresh = this.server.freshToken(info.baseUrl);
       if (!(error instanceof DshAuthError) || !fresh || fresh === info.token) throw error;
       this.log("[auth] 会合文件里的启动令牌被拒，换用刚读到的那一份重试");
@@ -3949,6 +3950,7 @@ export class ChatController implements vscode.Disposable {
         client.dispose();
         if (!(error instanceof DshAuthError)) throw error;
         // 会话过期（默认 30 天）或服务端换了 DSH home：删掉，回落到令牌
+        if (round.stale()) throw new WaitCancelledError();
         await this.secrets.delete(key);
         this.log("[auth] 已保存的会话已失效，改用启动令牌");
       }
@@ -3962,6 +3964,8 @@ export class ChatController implements vscode.Disposable {
       const client = this.attempts.newClient(info.baseUrl, token, externalCaFile);
       try {
         await client.authenticate();
+        // 令牌换到 cookie 后若这一轮已经作废，不再拿它请求 /api。
+        if (round.stale()) throw new WaitCancelledError();
         // authenticate 只换 cookie；真正的鉴权探测要打一次 /api
         await client.listSessions();
         if (round.stale()) {
@@ -3977,6 +3981,7 @@ export class ChatController implements vscode.Disposable {
           this.loginRetry = { baseUrl: info.baseUrl, token };
         }
         if (!(error instanceof DshAuthError)) throw error;
+        if (round.stale()) throw new WaitCancelledError();
         const entered = await this.promptForToken(info.baseUrl, retry);
         // 等用户输入期间可能已经切目标 / 停止：旧应答不得继续发出凭据。
         if (round.stale()) throw new WaitCancelledError();
@@ -4095,6 +4100,11 @@ export class ChatController implements vscode.Disposable {
     let cookie: string | undefined;
     try {
       await probe.authenticate();
+      // 换到 cookie 后旧轮不得再拿它请求 /api：令牌校验与后续请求之间也要过 stale 闸。
+      if (stale()) {
+        this.log("[auth] 校验期间目标或连接生命周期已变化：丢弃这次手动令牌的结果");
+        return;
+      }
       await probe.listSessions();
       // 校验是异步的：期间切目标 / 停止后，旧结果不得写 secret，也不得重建任何连接。
       if (stale()) {
@@ -4121,6 +4131,11 @@ export class ChatController implements vscode.Disposable {
     if (stale()) {
       this.log("[auth] 保存会话期间目标或连接生命周期已变化：不重建连接");
       return;
+    }
+    // 显式确认与校验都成功，且仍是同一外部目标 / 生命周期 / 端点：把本次许可交给随后
+    // 立即发起的同端点重连复用；失败、取消、过期与其它目标都不写连接许可。
+    if (risk && this.target?.kind === "external") {
+      this.consent().grantExplicit(risk, baseUrl, lifecycle);
     }
 
     // 已建立的连接带着旧会话，重新走一遍连接流程（**用户显式动作**：允许拉起后台）
