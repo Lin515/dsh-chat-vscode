@@ -8,7 +8,7 @@
 
 ## 安装
 
-先安装 DSH `npm i -g @deepseek-ai/dsh` 或 [DSH 桌面端](https://www.deepseek.com/harness/) ，并按首次使用引导配置模型凭据。
+先安装 DSH `npm i -g @deepseek-ai/dsh@latest` 或 [DSH 桌面端](https://www.deepseek.com/harness/) ，并按首次使用引导配置模型凭据。
 
 扩展可从 [VSCode 扩展市场](https://marketplace.visualstudio.com/items?itemName=Lin515.dsh-chat) 直接安装，如需源码打包：
 
