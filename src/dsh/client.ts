@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { decodeBinaryRpcResponse } from "./binaryRpc";
+import { DshTlsError, DshTransport, asTlsError } from "./transport";
 import {
   METHODS,
   STREAMS,
@@ -109,8 +110,11 @@ interface StreamCallbacks {
  */
 export class DshClient {
   readonly baseUrl: string;
+  private readonly transport: DshTransport;
   private cookie = "";
   private ws: WebSocket | undefined;
+  private wsOpening = false;
+  private tlsFailure: DshTlsError | undefined;
   private disposed = false;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private retryDelay = 1_000;
@@ -129,17 +133,19 @@ export class DshClient {
   private readonly streams = new Map<string, StreamCallbacks>();
   private readonly pendingOpens: { streamId: string; endpoint: string; args: unknown }[] = [];
 
-  private stateListener: ((state: ConnectionState) => void) | undefined;
+  private stateListener: ((state: ConnectionState, error?: DshTlsError) => void) | undefined;
 
   constructor(
     baseUrl: string,
     private readonly launchToken: string | undefined,
     private readonly log: (line: string) => void,
+    caFile?: string,
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.transport = new DshTransport(this.baseUrl, caFile);
   }
 
-  onDidChangeState(listener: (state: ConnectionState) => void): void {
+  onDidChangeState(listener: (state: ConnectionState, error?: DshTlsError) => void): void {
     this.stateListener = listener;
   }
 
@@ -177,7 +183,7 @@ export class DshClient {
     }
     const url = new URL("/", new URL(this.baseUrl));
     url.searchParams.set("token", this.launchToken);
-    const res = await fetch(url, {
+    const res = await this.transport.fetch(url, {
       method: "GET",
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
@@ -216,7 +222,7 @@ export class DshClient {
     if (name) query.set("name", name);
     const headers: Record<string, string> = { "content-type": "application/octet-stream" };
     if (this.cookie) headers.cookie = this.cookie;
-    const response = await fetch(`${this.baseUrl}/api/session/uploadFileBinary?${query.toString()}`, {
+    const response = await this.transport.fetch(`${this.baseUrl}/api/session/uploadFileBinary?${query.toString()}`, {
       method: "POST",
       headers,
       // undici 接受 Uint8Array；TS 的 BodyInit 定义偏窄，这里收窄一次
@@ -269,7 +275,7 @@ export class DshClient {
   async getJson(path: string, timeoutMs = 30_000): Promise<unknown | undefined> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (this.cookie) headers.cookie = this.cookie;
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await this.transport.fetch(`${this.baseUrl}${path}`, {
       method: "GET",
       headers,
       signal: AbortSignal.timeout(timeoutMs),
@@ -307,13 +313,15 @@ export class DshClient {
     if (this.cookie) headers.cookie = this.cookie;
     const send = async (url: URL, redirect: "manual" | "error"): Promise<Response> => {
       try {
-        return await fetch(url, {
+        return await this.transport.fetch(url, {
           method: "GET",
           headers,
           redirect,
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {
+        const tlsError = asTlsError(error);
+        if (tlsError) throw tlsError;
         throw new DshApiError(
           "host/bytes",
           `GET ${path} 失败：${error instanceof Error ? error.message : String(error)}`,
@@ -393,7 +401,7 @@ export class DshClient {
       };
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (this.cookie) headers.cookie = this.cookie;
-      const res = await fetch(`${this.baseUrl}/api/${method}`, {
+      const res = await this.transport.fetch(`${this.baseUrl}/api/${method}`, {
         method: "POST",
         headers,
         body: JSON.stringify(message),
@@ -432,18 +440,97 @@ export class DshClient {
 
   /** 建立（或复用）底层 WebSocket；长活流断开后由调用方收到 onError 并重开。 */
   connect(): void {
-    if (this.disposed || this.ws) return;
+    if (this.disposed || this.ws || this.wsOpening || this.tlsFailure) return;
     this.stateListener?.("connecting");
     const url = new URL(this.baseUrl);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.pathname = "/api/remote.mux";
-    const ws = new WebSocket(url, {
-      handshakeTimeout: 8_000,
-      headers: this.cookie ? { cookie: this.cookie } : {},
-    });
-    this.ws = ws;
+    const start = (tlsOptions: { ca?: string[] }): void => {
+      this.wsOpening = false;
+      if (this.disposed || this.tlsFailure || this.ws) return;
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url, {
+          handshakeTimeout: 8_000,
+          headers: this.cookie ? { cookie: this.cookie } : {},
+          ...tlsOptions,
+        });
+      } catch (error) {
+        this.handleOpenFailure(error);
+        return;
+      }
+      this.ws = ws;
+      this.attachSocket(ws);
+    };
+    if (!this.transport.hasCustomCa) {
+      start({});
+      return;
+    }
+    this.wsOpening = true;
+    void this.transport.webSocketTlsOptions(url).then(
+      (options) => start(options),
+      (error) => {
+        this.wsOpening = false;
+        if (this.disposed) return;
+        this.handleOpenFailure(error);
+      },
+    );
+  }
+
+  private handleOpenFailure(error: unknown): void {
+    if (this.disposed || this.tlsFailure) return;
+    const tlsError = asTlsError(error);
+    if (tlsError) {
+      this.terminateWithTls(tlsError);
+      return;
+    }
+    this.log(`[ws] 打开失败：${error instanceof Error ? error.message : String(error)}`);
+    this.stateListener?.("disconnected");
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.tlsFailure || this.reconnectTimer) return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(delay * 2, 15_000);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      this.connect();
+    }, delay);
+  }
+
+  /**
+   * WSS 证书错误：以 `disconnected` + error 发一次并终结这条连接。
+   * 置 `tlsFailure` 后关闭事件不能再发状态、重连或重复清理；错误消息只用安全分类。
+   */
+  private terminateWithTls(error: DshTlsError, ws?: WebSocket): void {
+    if (this.disposed || this.tlsFailure) return;
+    this.tlsFailure = error;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    if (ws && this.ws === ws) this.ws = undefined;
+    this.log(`[ws] ${error.message}`);
+    this.stateListener?.("disconnected", error);
+    const streams = [...this.streams.values()];
+    this.streams.clear();
+    for (const stream of streams) {
+      stream.onError?.({ code: "stream/socket-closed", message: "连接已断开" });
+    }
+    if (ws) {
+      try {
+        ws.terminate();
+      } catch {
+        // 已经结束的握手不需要重复终止。
+      }
+    }
+  }
+
+  private attachSocket(ws: WebSocket): void {
 
     ws.on("open", () => {
+      if (this.disposed || this.tlsFailure || this.ws !== ws) return;
       this.retryDelay = 1_000;
       this.stateListener?.("connected");
       const pending = this.pendingOpens.splice(0);
@@ -472,22 +559,25 @@ export class DshClient {
     });
 
     ws.on("error", (error) => {
+      const tlsError = asTlsError(error);
+      if (tlsError) {
+        this.terminateWithTls(tlsError, ws);
+        return;
+      }
       this.log(`[ws] 错误：${error instanceof Error ? error.message : String(error)}`);
     });
 
     ws.on("close", () => {
       if (this.ws !== ws) return;
       this.ws = undefined;
-      if (this.disposed) return;
+      if (this.disposed || this.tlsFailure) return;
       this.stateListener?.("disconnected");
       const streams = [...this.streams.values()];
       this.streams.clear();
       for (const stream of streams) {
         stream.onError?.({ code: "stream/socket-closed", message: "连接已断开" });
       }
-      const delay = this.retryDelay;
-      this.retryDelay = Math.min(delay * 2, 15_000);
-      this.reconnectTimer = setTimeout(() => this.connect(), delay);
+      this.scheduleReconnect();
     });
   }
 
@@ -1161,10 +1251,26 @@ export class DshClient {
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.ws?.close();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    const ws = this.ws;
     this.ws = undefined;
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+        try {
+          ws.terminate();
+        } catch {
+          // socket 已结束。
+        }
+      }
+    }
+    this.transport.dispose();
   }
 }
 

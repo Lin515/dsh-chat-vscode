@@ -167,6 +167,7 @@ Apache-2.0 的义务说明：
 | `@js-temporal/polyfill` / `jsbi` | ISC / Apache-2.0 | 官方时间解析器使用的严格日历、时区与 DST 计算；随 webview 和宿主 bundle 分发 |
 | `rrule` / `tslib` | BSD-3-Clause / 0BSD | 官方有界 RRULE 解析器依赖；保留 rrule.js / python-dateutil 及 TypeScript helper 的归属与全文 |
 | `ws` | MIT | 宿主侧 WebSocket |
+| `undici` | MIT | 宿主侧自定义 CA 的局部 HTTPS dispatcher |
 | `esbuild` | MIT | 打包 |
 | `typescript` | Apache-2.0 | 类型检查 |
 | `@vscode/vsce` | MIT | 打包 vsix |
@@ -179,6 +180,10 @@ Apache-2.0 的义务说明：
 `createHighlighterCore`、JavaScript 正则引擎、CSS 变量主题与显式静态 grammar，
 不使用 Oniguruma WASM、全量语言包、CDN 或网络资源；主题颜色由本地 CSS 变量提供，
 未分发独立 TextMate 主题文件。MIT 许可证全文见「附录 A」。
+
+`undici` 以 MIT 发布（`Copyright (c) Matteo Collina and Undici contributors`），
+随宿主 bundle 分发，仅用于为 DSH 后端创建带自定义 CA 的局部 `fetch` dispatcher；
+不修改 Node 全局 dispatcher。MIT 许可证全文见「附录 A」。
 
 ### 4.1 KaTeX 字体（SIL OFL 1.1，不是 MIT）
 
