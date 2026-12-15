@@ -258,12 +258,14 @@ export interface ManagerOptions {
   /** 用户配置的外部地址（`dshChat.url`）；非空即外部模式。 */
   url: string;
   /**
-   * 用户配置的额外 CA 证书文件（`dshChat.caFile`）。
+   * 内部目标额外信任的 CA 证书文件（`dshChat.internalCaFile`）。
    *
-   * 只用于 HTTPS / WSS 的证书校验（内部、外部目标都走同一份传输）；空白 = 使用宿主默认信任。
+   * 只用于内部目标（含 peer 接入同一套后台）的 HTTPS / WSS 校验；空白 = 使用宿主默认信任。
    * 它不参与分组（分组只按内部启动命令辨认后台，证书路径不是后台身份）。
    */
-  caFile?: string;
+  internalCaFile?: string;
+  /** 外部目标额外信任的 CA 证书文件（`dshChat.externalCaFile`）；空白 = 使用宿主默认信任。 */
+  externalCaFile?: string;
   /** 启动命令（`dshChat.command`，原样执行、不追加参数）。 */
   command: string;
   /**
@@ -521,9 +523,15 @@ export class SupervisorManager {
     return url.replace(/\/+$/, "");
   }
 
-  /** 额外 CA 证书文件（`dshChat.caFile`）；空白 = 使用宿主默认信任（不保证纳入系统证书）。 */
-  get caFile(): string | undefined {
-    const value = this.options.caFile?.trim();
+  /** 内部目标的额外 CA 证书文件（`dshChat.internalCaFile`）；空白 = 使用宿主默认信任（不保证纳入系统证书）。 */
+  get internalCaFile(): string | undefined {
+    const value = this.options.internalCaFile?.trim();
+    return value ? value : undefined;
+  }
+
+  /** 外部目标的额外 CA 证书文件（`dshChat.externalCaFile`）；空白 = 使用宿主默认信任（不保证纳入系统证书）。 */
+  get externalCaFile(): string | undefined {
+    const value = this.options.externalCaFile?.trim();
     return value ? value : undefined;
   }
 
@@ -690,7 +698,7 @@ export class SupervisorManager {
     if (!url) return false;
     // 证书异常原样抛出：控制器据它决定"明确 TLS 错误，展示并停下"，
     // 而不是把它当普通不可达继续去接桌面端 / 启动内部。
-    return this.probeUrl(url);
+    return this.probeUrl(url, "external");
   }
 
   /**
@@ -920,13 +928,17 @@ export class SupervisorManager {
   }
 
   /**
-   * 会合文件里**现读**一份启动令牌。
+   * 会合文件里**现读**一份启动令牌，且只在本窗口要访问的地址与会合状态同 origin 时返回。
    *
-   * 用途只有一个：本窗口刚用过的那份令牌被服务端拒了（守护进程在我们换 cookie 的
-   * 空档里重起了 dsh、换了新令牌），重读一次再用，而不是把用户丢给"输入令牌"。
+   * 用途：本窗口刚用过的那份令牌被服务端拒了（守护进程在我们换 cookie 的空档里重起了
+   * dsh、换了新令牌），重读一次再用；以及「在浏览器中打开」。传入期望地址是必需的：
+   * 切到外部目标或内部地址已经换代时，绝不能把本机内部令牌带到别的 origin（尤其是
+   * 用户配置的外部地址）。地址不匹配、缺失或无法解析都按"没有令牌"处理。
    */
-  freshToken(): string | undefined {
-    return readState(this.directory)?.token;
+  freshToken(expectedBaseUrl: string): string | undefined {
+    const state = readState(this.directory);
+    if (!state?.token || !state.baseUrl || !sameOrigin(state.baseUrl, expectedBaseUrl)) return undefined;
+    return state.token;
   }
 
   /**
@@ -937,9 +949,13 @@ export class SupervisorManager {
    * 不跨探测缓存 TLS 上下文）。内部的纯 TCP 就绪/存活判据（`usable` / `probeRunning`）
    * 刻意不走这里：那是"进程/端口还在吗"的判据，不能掺入证书验证；内部 HTTPS 的证书在
    * 就绪后由 `DshClient` 的请求校验并报错。
+   *
+   * CA 按目标显式分开：内部用 `internalCaFile`（peer 接入同一套后台也属于内部），外部用
+   * `externalCaFile`，桌面端不读任何自定义 CA。无凭据探活本身不需要用户确认。
    */
-  async probeUrl(baseUrl: string): Promise<boolean> {
-    const transport = new DshTransport(baseUrl, this.caFile);
+  async probeUrl(baseUrl: string, target: DshTarget): Promise<boolean> {
+    const caFile = target === "internal" ? this.internalCaFile : target === "external" ? this.externalCaFile : undefined;
+    const transport = new DshTransport(baseUrl, caFile);
     try {
       return await transport.probe();
     } finally {
@@ -1943,7 +1959,7 @@ export class SupervisorManager {
     let announced = false;
     while (!signal.aborted) {
       // `probeUrl` 对证书异常直接抛出（不再重试到用户点停止）：明确 TLS 错误要立刻展示。
-      if (await this.probeUrl(baseUrl)) return true;
+      if (await this.probeUrl(baseUrl, "external")) return true;
       if (!announced) {
         announced = true;
         this.options.log(`[supervisor] ${baseUrl} 暂时连不上（外部服务器），继续重试到连上或用户点「停止连接」`);
@@ -1986,4 +2002,16 @@ const DESKTOP_LOG_TAIL_LINES = 20;
  */
 function redactSecrets(text: string): string {
   return text.replace(/([?&]token=)[^\s&"']+/gi, "$1<已隐去>");
+}
+
+/** 两个 http(s) 地址是否同 origin；无法解析一律不相等。 */
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    const left = new URL(a);
+    const right = new URL(b);
+    if (left.protocol !== "http:" && left.protocol !== "https:") return false;
+    return left.origin === right.origin;
+  } catch {
+    return false;
+  }
 }

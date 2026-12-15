@@ -1320,13 +1320,13 @@ export const MESSAGES = {
   // 每条对应一个独立的失败类别，均为无参数单行；命中后不再自动重试。
   tlsCaFile: {
     vscode: true,
-    zh: "无法读取或解析 dshChat.caFile。请填写扩展宿主上可读的 PEM CA 证书绝对路径（如 mkcert 的 rootCA.pem，不是私钥），重载窗口后重试。",
-    en: "Cannot read or parse dshChat.caFile. Set it to an absolute path on the extension host to a readable PEM CA (e.g. mkcert's rootCA.pem, not a private key) and reload the window.",
+    zh: "无法读取或解析已配置的 CA 证书（dshChat.internalCaFile 或 dshChat.externalCaFile）。请将对应设置填写为扩展宿主上可读的 PEM CA 证书的绝对路径（如 mkcert 的 rootCA.pem，不是私钥），然后重载窗口。",
+    en: "Cannot read or parse the configured CA certificate (dshChat.internalCaFile or dshChat.externalCaFile). Set the corresponding setting to an absolute path on the extension host to a readable PEM CA (e.g. mkcert's rootCA.pem, not a private key), then reload the window.",
   },
   tlsUntrusted: {
     vscode: true,
-    zh: "证书不受信任。请将 dshChat.caFile 设为签发该证书的 CA 文件的绝对路径（例如 mkcert 的 rootCA.pem），然后重载窗口。",
-    en: "Untrusted certificate. Set dshChat.caFile to the absolute path of the issuing CA certificate (e.g. mkcert’s rootCA.pem), then reload the window.",
+    zh: "证书不受信任。请将对应目标的设置（dshChat.internalCaFile 或 dshChat.externalCaFile）设为签发该证书的 CA 文件的绝对路径（例如 mkcert 的 rootCA.pem），然后重载窗口。",
+    en: "Untrusted certificate. Set dshChat.internalCaFile or dshChat.externalCaFile to the absolute path of the issuing CA certificate (e.g. mkcert’s rootCA.pem), then reload the window.",
   },
   tlsHostname: {
     vscode: true,

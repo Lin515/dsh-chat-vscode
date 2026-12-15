@@ -114,6 +114,11 @@ import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
 import { DshTlsError } from "./transport";
 import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
+import {
+  PlaintextHttpConsent,
+  plaintextHttpRisk,
+  type PlaintextHttpRisk,
+} from "./plaintextHttpConsent";
 import type { ProjectionBlockWire } from "./projectionStore";
 import { PendingInteractions, type HeldInteraction } from "./pendingInteractions";
 import type {
@@ -821,6 +826,13 @@ export class ChatController implements vscode.Disposable {
    * ——那会跑在参数属性赋值之前。
    */
   private readonly attempts: ConnectionAttempts;
+  /**
+   * 明文 HTTP 下发送凭据的确认账本（只在内存，不落盘）。
+   *
+   * 惰性建立：离线测试会用 `Object.create` 构造控制器并只填自己用到的字段，不能要求
+   * 构造器先跑过。生命周期仍由下面显式的 invalidate / observeEndpoint 控制。
+   */
+  private transportConsent: PlaintextHttpConsent | undefined;
   /**
    * 当前这条连接。控制器里一百多处 RPC 调用点读的就是这个字段，而它的**写路径**都由
    * `attempts` 经 `clientSlot` 经手（接管 / 收场都在那边按定死的顺序做，绕不过去）。
@@ -2036,8 +2048,13 @@ export class ChatController implements vscode.Disposable {
     // 后台那一份信息读**快照**（与 `connectionPatch` 同一个来源：不再有第二条读法）
     const info = this.server.snapshot().status.info;
     if (!active || !info) return { alive: false };
+    // CA 按这份就绪信息的归属传：self / peer 是内部目标（同一个 internalCaFile），
+    // external 用 externalCaFile，桌面端不读自定义 CA。不能只看粘性目标——切换与重启
+    // 期间 status.info 可能刚换代，而 client 还指着上一条连接。
+    const target: DshTarget =
+      info.ownership === "external" ? "external" : info.ownership === "desktop" ? "desktop" : "internal";
     // 与选路 / 外部等待共用传输：证书异常按 `DshTlsError` 抛出，由心跳转进错误按钮态。
-    return { alive: await this.server.probeUrl(active), info: { ...info } };
+    return { alive: await this.server.probeUrl(active, target), info: { ...info } };
   }
 
   /**
@@ -2058,6 +2075,8 @@ export class ChatController implements vscode.Disposable {
     this.peerReconnect = true;
     try {
       this.log(`[server] 端点已变，按原目标重建连接：${info.baseUrl}`);
+      // 端点变了就是新生命周期：旧端点的明文 HTTP 许可与挂起应答不得沿用。
+      this.consent().invalidate();
       // 与换目标同一条纪律：作废在途轮 + 收掉旧连接（含客户端自己的无限重连）
       this.attempts.retarget();
       // 后台是守护进程在管、此刻确实在跑：这里只接上，绝不因为"连不上"就自己拉起一套
@@ -3500,6 +3519,57 @@ export class ChatController implements vscode.Disposable {
 
   // ---------- 连接 ----------
 
+  private consent(): PlaintextHttpConsent {
+    return (this.transportConsent ??= new PlaintextHttpConsent((risk) => this.confirmPlaintextHttp(risk)));
+  }
+
+  /**
+   * 明文 HTTP + 自定义 CA 的原生模态警告。
+   *
+   * 首项是安全的「取消并检查设置」（只为该目标打开对应 CA 设置，不连接），最后一项才是
+   * 「仍使用 HTTP 连接」。两个 MessageItem 都不带 `isCloseAffordance`：VS Code 自己会再
+   * 附加取消（ESC 也取消），不能自己塞一个关闭项造成两个取消。只有用户明确点中允许那项
+   * 才放行；undefined、ESC 与首项都按取消处理。
+   */
+  private async confirmPlaintextHttp(risk: PlaintextHttpRisk): Promise<boolean> {
+    const checkSettings: vscode.MessageItem = { title: vscode.l10n.t("Cancel and Check Settings") };
+    const proceed: vscode.MessageItem = { title: vscode.l10n.t("Continue over HTTP") };
+    const targetLabel = vscode.l10n.t(risk.target === "internal" ? "internal DSH" : "external DSH");
+    const choice = await vscode.window.showWarningMessage(
+      vscode.l10n.t(
+        "The {1} target at {0} uses plain HTTP while a custom CA certificate is configured. Access tokens and session cookies sent over HTTP are unencrypted, and DSH session contents could be exposed or tampered with. Continue?",
+        risk.origin,
+        targetLabel,
+      ),
+      { modal: true },
+      checkSettings,
+      proceed,
+    );
+    if (choice === checkSettings) {
+      const setting = risk.target === "internal" ? "dshChat.internalCaFile" : "dshChat.externalCaFile";
+      // 设置查询串按片段拼：源码里的字面量 `@id:...` 会被宿主标记扫描误认成界面标记。
+      const settingsQuery = ["@", "id:", setting].join("");
+      try {
+        void Promise.resolve(vscode.commands.executeCommand("workbench.action.openSettings", settingsQuery)).catch(
+          () => undefined,
+        );
+      } catch {
+        // 打不开设置只影响这条辅助动作，仍按取消处理
+      }
+      return false;
+    }
+    return choice === proceed;
+  }
+
+  /** 当前地址在指定目标下是否有明文 HTTP + 对应 CA 的风险；桌面端恒为无。 */
+  private plaintextRisk(target: DshTarget | undefined, baseUrl: string | undefined): PlaintextHttpRisk | undefined {
+    if (!target) return undefined;
+    return plaintextHttpRisk(target, baseUrl, {
+      internalCaFile: this.server.internalCaFile,
+      externalCaFile: this.server.externalCaFile,
+    });
+  }
+
   /**
    * 建立（或恢复）与 dsh 的连接。
    *
@@ -3537,6 +3607,7 @@ export class ChatController implements vscode.Disposable {
       }
       return inFlight.finished;
     }
+    const previousTarget = this.target?.kind;
     // 许可按"这一轮里最宽的那个请求"算；目标按粘性目标（见 `target` 字段）。
     // **没定过目标时走同一套选路**（不再硬编码内部）：那条硬编码在"命令留空"的窗口里
     // 就是"拿空命令去连内部"（用户 2026-10-19 报的自动启动，一处来路就是它）。
@@ -3547,6 +3618,8 @@ export class ChatController implements vscode.Disposable {
       this.setConnection("stopped");
       return;
     }
+    // 换目标就是新的连接生命周期：明文 HTTP 的旧许可不能跨目标复用。
+    if (previousTarget !== undefined && previousTarget !== target) this.consent().invalidate();
     // 通用入口首次选路也要留下粘性目标：断线后心跳据此重新发现桌面端的新端口。
     this.target = { kind: target, mayStart: options.start === true };
     return this.attempts.run({ target, mayStart: options.start === true }, (round) => this.connectOnce(round));
@@ -3586,6 +3659,24 @@ export class ChatController implements vscode.Disposable {
       // 连接丢在后台——它还会继续回调状态（2026-09-19 修）。收跟随流与客户端是同一个动作，
       // 顺序由 `ConnectionAttempts.detach` 定。
       this.attempts.detach();
+      // 明文 HTTP + 已配置对应 CA：在发送任何凭据 / 创建客户端前确认。无凭据探活不经过这里
+      // （所以 401 探测、等待外部地址都不会弹窗）。peer 接入同一套后台算内部目标，桌面端无。
+      const credentialTarget: DshTarget | undefined =
+        info.ownership === "external" ? "external" : info.ownership === "desktop" ? undefined : "internal";
+      if (credentialTarget) {
+        // 协议 / origin / 路径任一变化都作废旧许可；同端点自动重试不改变端点。
+        this.consent().observeEndpoint(credentialTarget, info.baseUrl);
+        const risk = this.plaintextRisk(credentialTarget, info.baseUrl);
+        if (risk && !(await this.consent().authorize(risk))) {
+          // 弹窗期间换了目标 / 停止 / 作废了轮次：过期应答不得改写新状态。
+          if (round.stale()) return;
+          this.log(`[connect] 未确认在明文 HTTP 上向 ${risk.origin} 发送凭据：停止本轮并交还占用`);
+          // 刚取得的 supervisor / 等待占用要交还；取消不自动重试，下次显式动作照常重新询问。
+          return this.attempts.stopByUser();
+        }
+        if (round.stale()) return;
+        if (round.userStopped()) return this.attempts.abandon(round);
+      }
       // **认证链按"是不是外部服务器"分叉，不按"是不是本窗口拉起的"**（2026-09-14 修）：
       // peer（别的窗口拉起的、或窗口重载后接上的同一套）手里同样有会合文件里的启动
       // 令牌，必须走同一条令牌换 cookie 的路；此前它们被当成外部服务器处理，于是
@@ -3791,6 +3882,7 @@ export class ChatController implements vscode.Disposable {
     // 证书错误不是认证问题：不要把「输入令牌」留在界面上；更不碰已保存的 cookie。
     this.setNeedsToken(false);
     this.attempts.markRetry(false);
+    this.consent().invalidate();
     this.attempts.retarget();
     this.log(`[connect] 证书校验失败（需要用户动作，不再自动重试）：${detail}`);
     this.setConnection("error", detail);
@@ -3803,7 +3895,7 @@ export class ChatController implements vscode.Disposable {
     } catch (error) {
       // 令牌可能刚好被换掉（守护进程在我们取令牌与换 cookie 的空档里重起了 dsh）。
       // 会合文件是**唯一权威**，重读一次再用，而不是把用户丢给「输入令牌」。
-      const fresh = this.server.freshToken();
+      const fresh = this.server.freshToken(info.baseUrl);
       if (!(error instanceof DshAuthError) || !fresh || fresh === info.token) throw error;
       this.log("[auth] 会合文件里的启动令牌被拒，换用刚读到的那一份重试");
       return this.authenticateWithToken(info.baseUrl, fresh);
@@ -3813,7 +3905,8 @@ export class ChatController implements vscode.Disposable {
   /** 用启动令牌换会话 cookie（不成功就把客户端丢掉，别留着半条连接）。 */
   private async authenticateWithToken(baseUrl: string, token: string | undefined): Promise<DshClient> {
     // 客户端从 `attempts` 那道 seam 出（生产就是 `new DshClient`；测试换成假客户端）
-    const client = this.attempts.newClient(baseUrl, token, this.server.caFile);
+    // 自管（含 peer 接入同一套后台）一律用内部目标的 CA。
+    const client = this.attempts.newClient(baseUrl, token, this.server.internalCaFile);
     try {
       await client.authenticate();
       return client;
@@ -3834,14 +3927,21 @@ export class ChatController implements vscode.Disposable {
    */
   private async openExternalClient(info: ServerInfo, round: ConnectionRound, retryToken?: string): Promise<DshClient> {
     const key = sessionSecretKey(info.baseUrl);
+    // 外部目标用自己的 CA（即使地址是明文 HTTP，同意后也按对应目标传，证书本身不读）。
+    const externalCaFile = this.server.externalCaFile;
 
     // 1) 复用已保存的会话
     const saved = await this.secrets.get(key);
+    // 读 SecretStorage 也可能让出事件循环：切目标 / 停止之后，旧轮不得再用保存的 cookie。
+    if (round.stale()) throw new WaitCancelledError();
     if (saved) {
-      const client = this.attempts.newClient(info.baseUrl, undefined, this.server.caFile);
+      const client = this.attempts.newClient(info.baseUrl, undefined, externalCaFile);
       client.useSessionCookie(saved);
       try {
         await client.listSessions();
+        if (round.stale()) {
+          throw new WaitCancelledError();
+        }
         this.setNeedsToken(false);
         this.log("[auth] 复用已保存的会话 cookie");
         return client;
@@ -3858,11 +3958,15 @@ export class ChatController implements vscode.Disposable {
     let token = retryToken;
     let retry = token !== undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const client = this.attempts.newClient(info.baseUrl, token, this.server.caFile);
+      if (round.stale()) throw new WaitCancelledError();
+      const client = this.attempts.newClient(info.baseUrl, token, externalCaFile);
       try {
         await client.authenticate();
         // authenticate 只换 cookie；真正的鉴权探测要打一次 /api
         await client.listSessions();
+        if (round.stale()) {
+          throw new WaitCancelledError();
+        }
         const cookie = client.sessionCookie;
         if (cookie) await this.secrets.store(key, cookie);
         this.setNeedsToken(false);
@@ -3874,6 +3978,8 @@ export class ChatController implements vscode.Disposable {
         }
         if (!(error instanceof DshAuthError)) throw error;
         const entered = await this.promptForToken(info.baseUrl, retry);
+        // 等用户输入期间可能已经切目标 / 停止：旧应答不得继续发出凭据。
+        if (round.stale()) throw new WaitCancelledError();
         if (!entered) {
           this.setNeedsToken(true);
           throw error;
@@ -3898,7 +4004,7 @@ export class ChatController implements vscode.Disposable {
    */
   private async openDesktopClient(info: ServerInfo): Promise<DshClient> {
     const cookie = info.cookie;
-    // 桌面端内置服务不读取 `dshChat.caFile`（本机发现 + 自铸会话票的校验路径不变）。
+    // 桌面端内置服务不读取任何自定义 CA（本机发现 + 自铸会话票的校验路径不变）。
     const client = this.attempts.newClient(info.baseUrl, undefined, undefined);
     if (!cookie) {
       client.dispose();
@@ -3963,16 +4069,44 @@ export class ChatController implements vscode.Disposable {
       );
       return;
     }
+    // 手动输入令牌是独立入口：从等输入开始就记住当前生命周期，期间明确断开 / 停止 /
+    // 换目标后，旧应答绝不再发出凭据、也不得写 secret 或改其它连接。
+    const lifecycle = this.consent().revision;
+    const stale = () =>
+      this.disposed || this.consent().revision !== lifecycle || this.server.externalUrl !== baseUrl;
     const entered = await this.promptForToken(baseUrl, this.needsToken);
     if (!entered) return;
+    if (stale()) {
+      this.log("[auth] 等待输入令牌期间目标或连接生命周期已变化：放弃这次手动令牌校验");
+      return;
+    }
 
-    const probe = this.attempts.newClient(baseUrl, entered, this.server.caFile);
+    const risk = this.plaintextRisk("external", baseUrl);
+    if (risk && !(await this.consent().confirmExplicit(risk))) {
+      this.log(`[auth] 未确认在明文 HTTP 上向 ${risk.origin} 发送手动令牌`);
+      return;
+    }
+    if (stale()) {
+      this.log("[auth] 确认期间目标或连接生命周期已变化：放弃这次手动令牌校验");
+      return;
+    }
+
+    const probe = this.attempts.newClient(baseUrl, entered, this.server.externalCaFile);
+    let cookie: string | undefined;
     try {
       await probe.authenticate();
       await probe.listSessions();
-      const cookie = probe.sessionCookie;
-      if (cookie) await this.secrets.store(sessionSecretKey(baseUrl), cookie);
+      // 校验是异步的：期间切目标 / 停止后，旧结果不得写 secret，也不得重建任何连接。
+      if (stale()) {
+        this.log("[auth] 校验期间目标或连接生命周期已变化：丢弃这次手动令牌的结果");
+        return;
+      }
+      cookie = probe.sessionCookie;
     } catch (error) {
+      if (stale()) {
+        this.log("[auth] 校验期间目标或连接生命周期已变化：忽略这次手动令牌的结果");
+        return;
+      }
       if (error instanceof DshAuthError) this.setNeedsToken(true);
       // 手动验令牌是独立探测：TLS 失败只经下面的原生通知反馈，不改现有连接 / 重试 /
       // needsToken 状态（正在工作的内部或桌面端连接不受影响，也不留半截错误态）。
@@ -3982,6 +4116,11 @@ export class ChatController implements vscode.Disposable {
       return;
     } finally {
       probe.dispose();
+    }
+    if (cookie) await this.secrets.store(sessionSecretKey(baseUrl), cookie);
+    if (stale()) {
+      this.log("[auth] 保存会话期间目标或连接生命周期已变化：不重建连接");
+      return;
     }
 
     // 已建立的连接带着旧会话，重新走一遍连接流程（**用户显式动作**：允许拉起后台）
@@ -4551,6 +4690,8 @@ export class ChatController implements vscode.Disposable {
     if (!this.internalAxisExists("重启内部 DSH")) return;
     this.target = { kind: "internal", mayStart: true };
     this.userChoseConnection = true;
+    // 显式重启会断开再建立内部连接：明文 HTTP 的确认按新生命周期重新询问。
+    this.consent().invalidate();
     this.attempts.reopen();
     this.connectPhase = "connecting";
     // 接入的是**别的窗口**拉起的后台时，「重启内部 DSH」会打断所有窗口（supervisor 杀 dsh
@@ -4685,6 +4826,8 @@ export class ChatController implements vscode.Disposable {
    * 写不进状态，界面停住等用户动作。
    */
   private finalizeTerminalStop(detail?: string): void {
+    // 后台亲口告别（stop / idle）：这一条连接生命周期已经终结，明文 HTTP 的许可随内存作废。
+    this.consent().invalidate();
     if (this.client || this.attempts.retryable || this.attempts.autoReconnect) {
       this.log(`[connect] 后台已终结（${detail ?? "supervisor goodbye"}）：收掉连接与重连意图，界面给按钮`);
     }
@@ -4924,6 +5067,8 @@ export class ChatController implements vscode.Disposable {
   /** 所有连接入口共用的开场：换粘性目标、重新打开自动重连、进入"连接中"。 */
   private beginConnect(kind: DshTarget, mayStart: boolean, phase: ConnectPhase): void {
     this.loginRetry = undefined;
+    // 用户显式点了连接 / 启动按钮：新的连接生命周期，明文 HTTP 的旧许可不再复用。
+    this.consent().invalidate();
     this.attempts.reopen();
     this.target = { kind, mayStart };
     this.connectPhase = phase;
@@ -4972,6 +5117,8 @@ export class ChatController implements vscode.Disposable {
     this.userChoseConnection = true;
     if (this.connection !== "connecting" && this.connection !== "disconnected") return;
     this.log("[connect] 用户点了「停止连接」");
+    // 显式断开：作废旧许可，并让此时还在弹的确认应答失效（迟到的允许也不算数）。
+    this.consent().invalidate();
     // **真的停下来**：关闸 + 作废在途轮 + 中止管理器的等待 + 收跟随流 + dispose 客户端
     // （连带停掉它自己的无限重连）+ 交还内部后台的占用，全部按定死的顺序在模块里做。
     // 只改两个布尔量是不够的——`DshClient` 断线后会自动重连，它的回调会把界面反复拉回
@@ -5012,6 +5159,9 @@ export class ChatController implements vscode.Disposable {
       this.log("[server] 没有配置 dshChat.command（内部那一轴已关闭），「停止内部 DSH」忽略");
       return false;
     }
+    // 停的是内部那一套：内部目标 / 尚未定目标时作废旧许可；连外部或桌面端时不动其确认，
+    // 因为那条连接与本次停止无关。
+    if (this.target?.kind !== "external" && this.target?.kind !== "desktop") this.consent().invalidate();
     return this.attempts.stopInternal(this.target?.kind);
   }
 
@@ -15037,6 +15187,14 @@ export class ChatController implements vscode.Disposable {
 
   // ---------- 在浏览器中打开（官方 Web UI 的入口） ----------
 
+  /** 浏览器要打开的当前地址；目标是外部时优先用外部配置，不拿可能过期的内部 status 地址。 */
+  private browserBaseUrl(): string | undefined {
+    if (this.client?.baseUrl) return this.client.baseUrl;
+    return this.target?.kind === "external"
+      ? this.server.externalUrl
+      : this.server.activeBaseUrl ?? this.server.externalUrl;
+  }
+
   /**
    * 用**系统默认浏览器**打开这个 dsh web 服务器（带上启动令牌）。
    *
@@ -15056,14 +15214,36 @@ export class ChatController implements vscode.Disposable {
    * 打印的 URL）就仍然可用，否则让用户自己把令牌填进地址栏——他手里本来就有。
    */
   private async openInBrowser(): Promise<void> {
-    const baseUrl = this.client?.baseUrl ?? this.server.activeBaseUrl ?? this.server.externalUrl;
+    // 带不带令牌由「当前目标是不是内部 + 会合文件与即将打开的 origin 相符」共同决定。
+    const baseUrl = this.browserBaseUrl();
     if (!baseUrl) {
       // 「在浏览器中打开」是窗口级动作，不属于任何会话 → 共享通知（所有视图都看得到）
       this.notify({ level: "warn", kind: "openInBrowserOffline", text: "@openInBrowserOffline" });
       return;
     }
-    // 令牌**现读**会合文件：守护进程可能在我们换 cookie 之后重起过 dsh、换了一份令牌
-    const token = this.server.freshToken();
+    // 令牌只可能来自当前内部目标的会合文件，并且必须与即将打开的 origin 相符。切到外部
+    // 目标、地址已经换代或不是内部目标时 freshToken 一律返回 undefined（绝不放内部令牌
+    // 到外部 URL 上）。这是读取，尚未发送；无凭据打开不需要确认。
+    let token = this.target?.kind === "internal" ? this.server.freshToken(baseUrl) : undefined;
+    if (token) {
+      const risk = this.plaintextRisk("internal", baseUrl);
+      // 已授权的活跃端点直接复用；其余独立打开只做一次性确认，不写入连接许可。
+      if (risk && !this.consent().isAuthorized(risk) && !(await this.consent().confirmExplicit(risk))) {
+        this.log(`[browser] 未确认在明文 HTTP 上向 ${risk.origin} 携带令牌：取消打开`);
+        return;
+      }
+      if (this.disposed || this.target?.kind !== "internal" || this.browserBaseUrl() !== baseUrl) {
+        this.log("[browser] 确认期间目标或内部地址已变化：取消打开过期的浏览器地址");
+        return;
+      }
+      // 弹窗是异步的：期间地址可能换代，重新核对并取最新令牌，绝不拿旧应答 / 旧令牌放行。
+      const fresh = this.server.freshToken(baseUrl);
+      if (!fresh) {
+        this.log("[browser] 确认期间内部地址或令牌已变化：取消打开过期的浏览器地址");
+        return;
+      }
+      token = fresh;
+    }
     const url = new URL("/", baseUrl);
     if (token) url.searchParams.set("token", token);
     this.log(`[browser] 用默认浏览器打开 ${url.origin}/（token=${token ? "有" : "无"}）`);
@@ -15113,6 +15293,8 @@ export class ChatController implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    // 窗口释放：挂起的明文 HTTP 确认应答一律作废（迟到的允许不得再放行）。
+    this.transportConsent?.invalidate();
     this.loginRetry = undefined;
     this.selection.dispose();
     this.trajectoryResults.closeAll();
