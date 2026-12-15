@@ -502,7 +502,23 @@ export class SupervisorManager {
 
   get externalUrl(): string | undefined {
     const url = this.options.url?.trim();
-    return url ? url.replace(/\/+$/, "") : undefined;
+    if (!url) return undefined;
+    // 用户可能把官方启动链接（`/?token=…`）整条填进来。只对可解析的 http(s) 地址剥离
+    // 用户信息、query 与 hash：外部认证绝不能拿 URL 里的凭据/令牌，日志与诊断也不该带出去。
+    // 端口与路径前缀原样保留；不是合法 http(s) 的输入沿用旧的去尾斜杠处理。
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        parsed.username = "";
+        parsed.password = "";
+        parsed.search = "";
+        parsed.hash = "";
+        return parsed.href.replace(/\/+$/, "");
+      }
+    } catch {
+      // 非 URL 文本：保持旧口径（只去尾斜杠），由探测决定它是不是可用地址。
+    }
+    return url.replace(/\/+$/, "");
   }
 
   /** 额外 CA 证书文件（`dshChat.caFile`）；空白 = 使用宿主默认信任（不保证纳入系统证书）。 */

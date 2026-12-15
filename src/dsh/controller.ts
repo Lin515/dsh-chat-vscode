@@ -758,6 +758,23 @@ function connectionFieldsOf(input: ConnectionFieldsInput): ConnectionFields {
 }
 
 /**
+ * 当前错误详情是不是证书错误标记（五个原因一一对应，无参数）。
+ *
+ * 心跳暂停外部探测直接看这个实际进入 error 态的详情，而不是上一拍 `probeFacts` 的缓存；
+ * 迟到的探测完成改不动它。内部 / 桌面端的 TLS 错误同样有标记，但暂停判据还要求目标为
+ * 外部（见 `probeFacts`），不能拦住外部按钮的事实刷新。
+ */
+function isTlsConnectionDetail(detail: string | undefined): boolean {
+  return (
+    detail === "@tlsCaFile" ||
+    detail === "@tlsUntrusted" ||
+    detail === "@tlsHostname" ||
+    detail === "@tlsExpired" ||
+    detail === "@tlsInvalid"
+  );
+}
+
+/**
  * 回填 turn-start 全文时允许读取的当前文件字节上限。
  *
  * Host 的对比本身按 2 MB 截（超过判 `oversized`），但当前文件可能在本轮之后被换成
@@ -1956,13 +1973,14 @@ export class ChatController implements vscode.Disposable {
     const externalConfigured = this.server.externalUrl !== undefined;
     let externalReachable = this.facts.externalReachable;
     let externalTlsReason = this.facts.externalTlsReason;
-    // 只在"已经选了外部、且因证书错误停在终态"时暂停打同一个不受信端点；其它 error
-    // （认证 / 启动失败等）仍照常刷新外部按钮的事实。用户显式连接会先把状态切回
-    // connecting / 调 refreshFacts，届时照常重新探测（证书修好后能重新连上）。
+    // 只在"已经选了外部、且当前错误详情就是 TLS 标记"时暂停打同一个不受信端点。判据
+    // 直接读实际进入 error 态的 connectionDetail（覆盖外部探测 / 认证 HTTP / WSS / 已连接
+    // 心跳所有来源），不看上一拍 probeFacts 的缓存。其它 error（内部 / 桌面 / 非 TLS 认证 /
+    // 启动失败）仍照常刷新外部按钮的事实；显式连接会把状态切回 connecting 自然恢复。
     const externalProbeSuspended =
       this.connection === "error" &&
       this.target?.kind === "external" &&
-      externalTlsReason !== undefined;
+      isTlsConnectionDetail(this.connectionDetail);
     if (externalConfigured && this.connection !== "connected" && !externalProbeSuspended) {
       try {
         externalReachable = await this.server.probeExternal();

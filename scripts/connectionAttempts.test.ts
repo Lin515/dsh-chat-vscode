@@ -58,6 +58,7 @@ async function flush(): Promise<void> {
  */
 class FakeClient {
   disposed = 0;
+  readonly usedCookies: string[] = [];
   /** 非空时 `authenticate` 卡在这道闸上（模拟"换 cookie 要几秒"）。 */
   holdAuth: Promise<void> | undefined;
   /** 换 cookie 迟到失败（模拟"这一轮已经不作数了，auth 才 reject"）。 */
@@ -90,7 +91,9 @@ class FakeClient {
     return { items: [] };
   }
 
-  useSessionCookie(): void {}
+  useSessionCookie(cookie: string): void {
+    this.usedCookies.push(cookie);
+  }
 
   /** `onConnected` 要开三条流；这里给"开了就完事"的替身句柄。 */
   followControl(): { cancel(): void } {
@@ -140,6 +143,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   let teardowns = 0;
   let nextHold: Promise<void> | undefined;
   let probeUrlImpl: (url: string) => Promise<boolean> = async () => true;
+  let probeExternalImpl: () => Promise<boolean> = async () => false;
   let statusInfo: unknown;
   let externalProbes = 0;
   const secretStore = new Map<string, string>();
@@ -158,7 +162,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     probeRunning: async () => ({ supervisorAlive: true }),
     probeExternal: async () => {
       externalProbes += 1;
-      return false;
+      return probeExternalImpl();
     },
     probeUrl: (url: string) => probeUrlImpl(url),
     caFile: "/certs/ca.pem",
@@ -246,6 +250,9 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     },
     setProbeUrl(fn: (url: string) => Promise<boolean>) {
       probeUrlImpl = fn;
+    },
+    setProbeExternal(fn: () => Promise<boolean>) {
+      probeExternalImpl = fn;
     },
     secrets: secretStore,
     externalProbes: () => externalProbes,
@@ -865,15 +872,23 @@ function moduleHarness() {
     `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
   );
   check("外部认证 TLS 失败：外部客户端也拿到 caFile", h.clients[0].caFile === "/certs/ca.pem", `caFile=${String(h.clients[0].caFile)}`);
+  check(
+    "这个用例确实走了保存的会话 cookie（listSessions 在 saved-cookie 路径上失败）",
+    h.clients[0].usedCookies.includes("saved-cookie"),
+    JSON.stringify(h.clients[0].usedCookies),
+  );
   check("外部证书失败：不删已保存的 cookie", h.secrets.get("dshChat.session.https://external.example/") === "saved-cookie");
   check("外部证书失败：不置 needsToken、不自动重试", h.internals.needsToken === false && h.internals.attempts.retryable === false);
   check("外部证书失败：没有自动建第二个客户端", h.clients.length === 1 && h.clients[0].disposed === 1, `clients=${h.clients.length}`);
   const probesBefore = h.externalProbes();
   await h.heartbeat();
   check(
-    "错误态不是「外部 TLS 终态」时仍刷新外部按钮事实（不一律暂停）",
-    h.externalProbes() > probesBefore,
-    `${probesBefore} → ${h.externalProbes()}`,
+    "外部认证 TLS 终态（先前 probe 成功也没关系）：心跳暂停探测、不自动重试、保持错误",
+    h.externalProbes() === probesBefore &&
+      h.ensureCalls.length === 1 &&
+      h.internals.connection === "error" &&
+      h.internals.connectionDetail === "@tlsHostname",
+    `${probesBefore} → ${h.externalProbes()} / ${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
   );
 }
 
@@ -970,6 +985,130 @@ function moduleHarness() {
     h.clients.length === 2 && h.clients[1].disposed === 1 && h.clients[1].caFile === "/certs/ca.pem",
     `clients=${h.clients.length} disposed=${h.clients[1]?.disposed}`,
   );
+  h.controller.stopReconnect();
+}
+
+// ---------- 17. 外部非 TLS 认证错误：不触发外部 TLS 终态暂停，心跳仍刷新外部按钮事实 ----------
+{
+  const h = makeHarness((client) => {
+    client.listSessions = async () => {
+      throw new DshAuthError("需要登录");
+    };
+  });
+  h.internals.promptForToken = async () => undefined;
+  const pending = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_INFO);
+  await pending;
+  check(
+    "前置：外部认证失败进入 error + @authNeedsToken",
+    h.internals.connection === "error" &&
+      h.internals.connectionDetail === "@authNeedsToken" &&
+      h.internals.needsToken === true,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)} / needsToken=${h.internals.needsToken}`,
+  );
+  const probesBefore = h.externalProbes();
+  await h.heartbeat();
+  check(
+    "外部非 TLS 错误：心跳仍探测外部地址（不误开 TLS 终态暂停）、不自动重连",
+    h.externalProbes() > probesBefore && h.ensureCalls.length === 1 && h.internals.connection === "error",
+    `${probesBefore} → ${h.externalProbes()} / ensure=${h.ensureCalls.length}`,
+  );
+}
+
+// ---------- 18. 外部 WSS TLS 失败（先前 probe 成功）：心跳暂停探测，显式重连可恢复 ----------
+{
+  const h = makeHarness();
+  h.setProbeExternal(async () => true);
+  const pending = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_INFO);
+  await pending;
+  const ext = h.clients[0];
+  check("前置：外部连接正常，且探测成功过", h.internals.connection === "connected" && h.externalProbes() > 0, h.internals.connection);
+
+  ext.emit("disconnected", new DshTlsError("untrusted"));
+  check(
+    "外部 WSS TLS 失败：error + @tlsUntrusted，不依赖 facts 里的 probe 结论",
+    h.internals.connection === "error" &&
+      h.internals.connectionDetail === "@tlsUntrusted" &&
+      ext.disposed === 1 &&
+      h.internals.attempts.retryable === false,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+  const probesBefore = h.externalProbes();
+  await h.heartbeat();
+  check(
+    "外部 WSS TLS 终态：即使先前 probe 成功，后续心跳也暂停外部探测、不自动重连",
+    h.externalProbes() === probesBefore &&
+      h.ensureCalls.length === 1 &&
+      h.internals.connection === "error" &&
+      h.internals.connectionDetail === "@tlsUntrusted",
+    `${probesBefore} → ${h.externalProbes()} / ensure=${h.ensureCalls.length}`,
+  );
+
+  const again = h.controller.connectExternal();
+  await flush();
+  check(
+    "外部 TLS 终态后显式连接：撤销暂停、重新探测并开新一轮",
+    h.externalProbes() > probesBefore &&
+      h.ensureCalls.length === 2 &&
+      h.ensureCalls[1].target === "external" &&
+      h.ensureCalls[1].start === false,
+    `${probesBefore} → ${h.externalProbes()} / ${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.resolveEnsure(1, EXTERNAL_INFO);
+  await again;
+  await flush();
+  check("外部 TLS 终态后显式重连恢复 connected", h.internals.connection === "connected" && h.clients.length === 2, `${h.internals.connection} / clients=${h.clients.length}`);
+  h.controller.stopReconnect();
+}
+
+// ---------- 19. 外部已连接心跳 TLS 失败：同样形成外部 TLS 终态，暂停后续心跳探测 ----------
+{
+  const h = makeHarness();
+  h.setProbeExternal(async () => true);
+  const pending = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_INFO);
+  await pending;
+  const ext = h.clients[0];
+  h.setConnectedEndpoint(EXTERNAL_INFO.baseUrl);
+  h.setProbeUrl(async () => {
+    throw new DshTlsError("hostname");
+  });
+  await h.heartbeat();
+  check(
+    "外部已连接心跳 TLS 失败：error + @tlsHostname，客户端被收掉并停重试",
+    h.internals.connection === "error" &&
+      h.internals.connectionDetail === "@tlsHostname" &&
+      ext.disposed === 1 &&
+      h.internals.attempts.retryable === false,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+  const probesBefore = h.externalProbes();
+  await h.heartbeat();
+  check(
+    "外部已连接心跳 TLS 终态：后续心跳暂停外部探测、不自动重连",
+    h.externalProbes() === probesBefore &&
+      h.ensureCalls.length === 1 &&
+      h.internals.connection === "error" &&
+      h.internals.connectionDetail === "@tlsHostname",
+    `${probesBefore} → ${h.externalProbes()} / ensure=${h.ensureCalls.length}`,
+  );
+
+  h.setProbeUrl(async () => true);
+  const again = h.controller.connectExternal();
+  await flush();
+  check(
+    "心跳 TLS 终态后显式重连：重新探测并开新轮",
+    h.externalProbes() > probesBefore && h.ensureCalls.length === 2 && h.ensureCalls[1].target === "external",
+    `${probesBefore} → ${h.externalProbes()} / ${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.resolveEnsure(1, EXTERNAL_INFO);
+  await again;
+  await flush();
+  check("心跳 TLS 终态后显式重连恢复 connected", h.internals.connection === "connected" && h.clients.length === 2, `${h.internals.connection} / clients=${h.clients.length}`);
   h.controller.stopReconnect();
 }
 

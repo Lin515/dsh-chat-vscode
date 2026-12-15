@@ -284,6 +284,40 @@ try {
     check("activeBaseUrl = 外部地址", snap.activeBaseUrl === info.baseUrl, snap.activeBaseUrl ?? "（无）");
     manager.dispose();
   }
+  // ---------- 3b. 外部地址误填启动链接：只剥 HTTP(S) 的用户信息 / query / hash ----------
+  {
+    const host = new URL(background.baseUrl).host;
+    const raw = `http://user:pass@${host}/prefix/?token=secret-token#fragment`;
+    const expected = `http://${host}/prefix`;
+    const logs: string[] = [];
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group: "snapshot-external-sanitized",
+      url: raw,
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: { async launch() { return { ok: true as const }; } } as never,
+      log: (line) => logs.push(line),
+    });
+    managers.push(manager);
+    check("外部地址剥离用户信息 / query / hash，保留端口与路径前缀", manager.externalUrl === expected, manager.externalUrl ?? "（无）");
+    const info = await manager.ensure({ start: false, target: "external" });
+    const snap = manager.snapshot();
+    check(
+      "外部连接、快照与诊断地址都使用剥离后的地址，不把 URL 凭据当外部认证",
+      info.baseUrl === expected &&
+        snap.externalUrl === expected &&
+        snap.activeBaseUrl === expected &&
+        snap.status.info?.baseUrl === expected,
+      `${info.baseUrl} / ${String(snap.externalUrl)} / ${String(snap.activeBaseUrl)}`,
+    );
+    check(
+      "探测与日志不包含 token / query / 用户信息",
+      logs.every((line) => !line.includes("secret-token") && !line.includes("user:pass") && !line.includes("token=") && !line.includes("#fragment")),
+      logs.join(" | "),
+    );
+    manager.dispose();
+  }
   // ---------- 4. 桌面端目标：内部那套的兜底清理不许作废桌面端的就绪信息 ----------
   //
   // 桌面端那一轴就绪之后，目标不是内部，于是**每 5 秒**的心跳都会走「收掉陈旧内部连接」
