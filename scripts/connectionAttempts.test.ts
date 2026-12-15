@@ -26,6 +26,7 @@ import type { ConnectionRound } from "../src/dsh/connectionAttempts";
 const { ChatController } = await import("../src/dsh/controller");
 const { createConnectionAttempts } = await import("../src/dsh/connectionAttempts");
 const { DshAuthError, DshLoginUnavailableError } = await import("../src/dsh/client");
+const { DshTlsError } = await import("../src/dsh/transport");
 
 type StopCall = { release?: boolean; cancelWait?: boolean; askSupervisor?: boolean };
 
@@ -61,9 +62,9 @@ class FakeClient {
   holdAuth: Promise<void> | undefined;
   /** 换 cookie 迟到失败（模拟"这一轮已经不作数了，auth 才 reject"）。 */
   authFailure: unknown;
-  private readonly listeners: ((state: string) => void)[] = [];
+  private readonly listeners: ((state: string, error?: unknown) => void)[] = [];
 
-  constructor(readonly baseUrl: string) {}
+  constructor(readonly baseUrl: string, readonly caFile?: string) {}
 
   async authenticate(): Promise<void> {
     if (this.holdAuth) await this.holdAuth;
@@ -72,13 +73,13 @@ class FakeClient {
 
   connect(): void {}
 
-  onDidChangeState(listener: (state: string) => void): void {
+  onDidChangeState(listener: (state: string, error?: unknown) => void): void {
     this.listeners.push(listener);
   }
 
   /** 模拟服务端/传输层推来的状态（含被收掉之后迟到的那些）。 */
-  emit(state: string): void {
-    for (const listener of [...this.listeners]) listener(state);
+  emit(state: string, error?: unknown): void {
+    for (const listener of [...this.listeners]) listener(state, error);
   }
 
   async modelCatalog(): Promise<{ groups: unknown[] }> {
@@ -138,6 +139,10 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   let heartbeatHook: (() => void) | undefined;
   let teardowns = 0;
   let nextHold: Promise<void> | undefined;
+  let probeUrlImpl: (url: string) => Promise<boolean> = async () => true;
+  let statusInfo: unknown;
+  let externalProbes = 0;
+  const secretStore = new Map<string, string>();
 
   const server = {
     stop: (options: StopCall = {}) => {
@@ -151,10 +156,15 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
       return gate.promise;
     },
     probeRunning: async () => ({ supervisorAlive: true }),
-    probeExternal: async () => false,
+    probeExternal: async () => {
+      externalProbes += 1;
+      return false;
+    },
+    probeUrl: (url: string) => probeUrlImpl(url),
+    caFile: "/certs/ca.pem",
     snapshot: () => ({
       target: undefined,
-      status: { state: "stopped" },
+      status: statusInfo ? { state: "ready", info: statusInfo } : { state: "stopped" },
       connected: false,
       startAllowed: true,
       stoppedByUser: false,
@@ -169,7 +179,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     },
     externalUrl: "https://external.example/",
     commandConfigured: true,
-    activeBaseUrl: undefined,
+    activeBaseUrl: undefined as string | undefined,
     freshToken: () => undefined,
     setAutoConnect: () => undefined,
     restart: async () => undefined,
@@ -193,9 +203,17 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     () => undefined,
     memento() as never,
     memento() as never,
-    { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
-    (baseUrl: string, token?: string) => {
-      const client = new FakeClient(baseUrl);
+    {
+      delete: async (key: string) => {
+        secretStore.delete(key);
+      },
+      get: async (key: string) => secretStore.get(key),
+      store: async (key: string, value: string) => {
+        secretStore.set(key, value);
+      },
+    } as never,
+    (baseUrl: string, token?: string, caFile?: string) => {
+      const client = new FakeClient(baseUrl, caFile);
       configure?.(client, token);
       client.holdAuth = nextHold;
       clients.push(client);
@@ -221,6 +239,16 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
       nextHold = hold;
     },
     resolveEnsure: (index: number, info: unknown) => ensures[index].resolve(info),
+    /** 给已连接心跳摆好端点与探测结果。 */
+    setConnectedEndpoint(url: string) {
+      server.activeBaseUrl = url;
+      statusInfo = { baseUrl: url, token: "start-token", ownership: "self" };
+    },
+    setProbeUrl(fn: (url: string) => Promise<boolean>) {
+      probeUrlImpl = fn;
+    },
+    secrets: secretStore,
+    externalProbes: () => externalProbes,
     heartbeat: async () => {
       heartbeatHook?.();
       await flush();
@@ -762,6 +790,132 @@ function moduleHarness() {
   check("过期轮次被放弃：不把界面拉回按钮态", h.stoppedMarks() === 0, `marks=${h.stoppedMarks()}`);
   check("过期轮次被放弃：只收掉它自己那条旧客户端（不重复 dispose）", h.count("old") === 1, `old=${h.count("old")}`);
   void newRound;
+}
+
+// ---------- 13. 证书错误（WSS 回调）：进错误按钮态、停自动重试、旧回调不覆盖、显式能重连 ----------
+{
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  const client = h.clients[0];
+  check("前置：内部客户端已连上，且拿到 manager.caFile", h.internals.connection === "connected" && client.caFile === "/certs/ca.pem", `caFile=${String(client.caFile)}`);
+
+  client.emit("disconnected", new DshTlsError("untrusted"));
+  check(
+    "WSS 证书失败：进入 error 按钮态并给出对应 @tls 标记",
+    h.internals.connection === "error" && h.internals.connectionDetail === "@tlsUntrusted",
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+  check("证书失败：关自动重试意图", h.internals.attempts.retryable === false);
+  check("证书失败：当前客户端被收掉（不留下它继续退避重连）", client.disposed === 1, `disposed=${client.disposed}`);
+  check("证书失败：不留下 needsToken", h.internals.needsToken === false);
+  check("证书失败：没有自动发起下一轮", h.ensureCalls.length === 1, JSON.stringify(h.ensureCalls));
+
+  client.emit("connected");
+  client.emit("connecting");
+  const probesBefore = h.externalProbes();
+  await h.heartbeat();
+  check(
+    "错误态不被旧客户端迟到回调 / 心跳覆盖，也不自动重连",
+    h.internals.connection === "error" && h.internals.connectionDetail === "@tlsUntrusted" && h.ensureCalls.length === 1,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)} / ensure=${h.ensureCalls.length}`,
+  );
+  check("证书错误态不再每拍探测同一个不受信外部端点", h.externalProbes() === probesBefore, `${probesBefore} → ${h.externalProbes()}`);
+
+  const again = h.controller.connectInternal();
+  await flush();
+  check(
+    "修好后显式重连：新开一轮（start:true）",
+    h.ensureCalls.length === 2 && h.ensureCalls[1].start === true && h.ensureCalls[1].target === "internal",
+    JSON.stringify(h.ensureCalls),
+  );
+  h.resolveEnsure(1, INTERNAL_INFO);
+  await again;
+  check("显式重连落地：新客户端被接管、回到 connected", h.internals.connection === "connected" && h.clients.length === 2 && h.clients[1].disposed === 0, `clients=${h.clients.length}`);
+  client.emit("disconnected", new DshTlsError("expired"));
+  check(
+    "旧客户端的证书回调不再覆盖新连接",
+    h.internals.connection === "connected" && h.internals.connectionDetail === undefined,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+  h.controller.stopReconnect();
+}
+
+// ---------- 14. 证书错误（认证 HTTP）：报对应原因、不删已存 cookie、不弹令牌入口 ----------
+{
+  const h = makeHarness((client) => {
+    client.listSessions = async () => {
+      throw new DshTlsError("hostname");
+    };
+  });
+  h.secrets.set("dshChat.session.https://external.example/", "saved-cookie");
+  const pending = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_INFO);
+  await pending;
+  check(
+    "外部证书主机名不匹配：error + @tlsHostname",
+    h.internals.connection === "error" && h.internals.connectionDetail === "@tlsHostname",
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+  check("外部认证 TLS 失败：外部客户端也拿到 caFile", h.clients[0].caFile === "/certs/ca.pem", `caFile=${String(h.clients[0].caFile)}`);
+  check("外部证书失败：不删已保存的 cookie", h.secrets.get("dshChat.session.https://external.example/") === "saved-cookie");
+  check("外部证书失败：不置 needsToken、不自动重试", h.internals.needsToken === false && h.internals.attempts.retryable === false);
+  check("外部证书失败：没有自动建第二个客户端", h.clients.length === 1 && h.clients[0].disposed === 1, `clients=${h.clients.length}`);
+}
+
+// ---------- 15. 已连接心跳的证书失败晚于停止 / 换目标：不许污染当前连接 ----------
+{
+  const h = makeHarness();
+  const pending = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await pending;
+  h.setConnectedEndpoint(INTERNAL_INFO.baseUrl);
+  let failProbe!: (error: unknown) => void;
+  const probe = new Promise<boolean>((_resolve, reject) => {
+    failProbe = reject;
+  });
+  h.setProbeUrl(() => probe);
+  await h.heartbeat(); // 心跳卡在 probeUrl 上
+  await h.controller.stopServer(); // 用户停了内部后台
+  check("前置：停止后界面是按钮态", h.internals.connection === "stopped", h.internals.connection);
+  failProbe(new DshTlsError("untrusted"));
+  await flush();
+  check(
+    "心跳探测的迟到证书失败不把已停止的界面拉进错误态",
+    h.internals.connection === "stopped" && h.internals.connectionDetail === undefined,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+}
+{
+  const h = makeHarness();
+  const pending = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await pending;
+  h.setConnectedEndpoint(INTERNAL_INFO.baseUrl);
+  let failProbe!: (error: unknown) => void;
+  const probe = new Promise<boolean>((_resolve, reject) => {
+    failProbe = reject;
+  });
+  h.setProbeUrl(() => probe);
+  await h.heartbeat();
+  const switching = h.controller.connectExternal();
+  await flush();
+  failProbe(new DshTlsError("untrusted"));
+  await flush();
+  check(
+    "心跳探测的迟到证书失败不覆盖随后换上的外部目标（仍在连接中）",
+    h.internals.connection === "connecting" && h.internals.connectionDetail === undefined,
+    `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
+  );
+  check("换目标后的那一轮仍然只按外部进行", h.ensureCalls.length === 2 && h.ensureCalls[1].target === "external", JSON.stringify(h.ensureCalls));
+  h.resolveEnsure(1, EXTERNAL_INFO);
+  await switching;
+  h.controller.stopReconnect();
 }
 
 if (failures > 0) {

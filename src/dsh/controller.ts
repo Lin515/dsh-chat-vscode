@@ -111,6 +111,7 @@ import { normalizeTurnProcessThreshold } from "../shared/turnProcessThreshold";
 import { isBrowserOpenableFile } from "../shared/webFile";
 import { chooseTarget, describeFacts, externalStateOf, type TargetFacts } from "./connectTarget";
 import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
+import { DshTlsError } from "./transport";
 import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
 import type { ProjectionBlockWire } from "./projectionStore";
@@ -1775,7 +1776,9 @@ export class ChatController implements vscode.Disposable {
           this.adoptClient(client);
         },
       },
-      createClient: createClient ?? ((baseUrl, token) => new DshClient(baseUrl, token, log)),
+      createClient:
+        createClient ??
+        ((baseUrl, token, caFile) => new DshClient(baseUrl, token, log, caFile)),
       log,
     });
     this.toolbarPreference = normalizeToolbarPreference(this.state.get(TOOLBAR_PREFERENCE_KEY));
@@ -1820,6 +1823,7 @@ export class ChatController implements vscode.Disposable {
       desktopConfigured: this.server.desktopConfigured,
       desktopRunning: false,
       desktopAttachable: false,
+      externalTlsError: false,
     };
 
     // 心跳自检：只有控制器知道"当前连接还活着吗"。ServerManager 每 5 秒问一次，
@@ -1858,12 +1862,21 @@ export class ChatController implements vscode.Disposable {
     const facts = await this.probeFacts();
     this.setFacts(facts);
     if (this.connection === "connected") {
+      // 异步探测回来时，用户可能已经换了目标、点了停止或显式重连：这一拍只代表发起时的
+      // 那条连接，迟到的失败（尤其是证书错误）不许改写新的连接状态。
+      const targetKind = this.target?.kind;
+      const watchedClient = this.client;
+      const stale = () =>
+        this.connection !== "connected" ||
+        this.client !== watchedClient ||
+        this.target?.kind !== targetKind;
       // **桌面端目标**：它的端点每次启动都变（安装更新还会替换宿主，端口与凭据一起换），
       // 所以"端点变了没有"只能按**刚探到**的那一份比。管理器那份 `status.info` 是本窗口
       // `ensure()` 时写下的旧值，拿它比会永远"端点没变"，手里的客户端就会一直重连一个
       // 已经不存在的端口（用户看到的是一直"正在连接…"）。
       if (this.target?.kind === "desktop") {
         const current = await this.server.probeDesktop(false);
+        if (stale()) return;
         // 这一刻探不到（正在启动 / 刚被关掉）：什么都不发起，下个心跳重探；手里那条
         // 客户端自己退避重连（它连的正是刚消失的那个端点）
         if (current.kind !== "attached") return;
@@ -1873,7 +1886,19 @@ export class ChatController implements vscode.Disposable {
         await this.reconnectPeer({ baseUrl: current.baseUrl, owned: false, ownership: "desktop" });
         return;
       }
-      const probe = await this.probeConnection(this.server.activeBaseUrl);
+      let probe: { alive: boolean; info?: ServerInfo };
+      try {
+        probe = await this.probeConnection(this.server.activeBaseUrl);
+      } catch (error) {
+        if (stale()) return;
+        if (error instanceof DshTlsError) {
+          this.enterTlsError(error);
+          return;
+        }
+        this.log(`[connect] 心跳连接体检失败（按不可用处理）：${this.describeError(error)}`);
+        return;
+      }
+      if (stale()) return;
       if (probe.alive || !probe.info) return;
       // 端点没变：手里这条 ws 才是权威（这一次 HTTP 可能只是抖），让它自己退避重连恢复；
       // 这里再 ensure 一轮等于把一条还在重试的连接 dispose 掉、另起第二个。
@@ -1930,8 +1955,31 @@ export class ChatController implements vscode.Disposable {
   private async probeFacts(): Promise<TargetFacts> {
     const snapshot = await this.server.probeRunning();
     const externalConfigured = this.server.externalUrl !== undefined;
-    const externalReachable =
-      externalConfigured && this.connection !== "connected" ? await this.server.probeExternal() : this.facts.externalReachable;
+    let externalReachable = this.facts.externalReachable;
+    let externalTlsError = this.facts.externalTlsError ?? false;
+    // 已经停在错误态（含证书错误）时不再每拍都去打同一个不受信端点；用户显式连接会先把
+    // 状态切回 connecting / 调 refreshFacts，届时照常重新探测（证书修好后能重新连上）。
+    const externalProbeSuspended = this.connection === "error";
+    if (externalConfigured && this.connection !== "connected" && !externalProbeSuspended) {
+      try {
+        externalReachable = await this.server.probeExternal();
+        // 证书错误一旦明确，普通网络抖动（false）不能把它抹掉；只有真正拿到 HTTP 应答才清。
+        // （也避免并发探测里后完成的网络失败覆盖先完成的证书失败。）
+        externalTlsError = externalReachable ? false : this.facts.externalTlsError === true;
+      } catch (error) {
+        externalReachable = false;
+        if (error instanceof DshTlsError) {
+          externalTlsError = true;
+          // 只在结论第一次翻成"证书错误"时记一行；错误态里的 5 秒心跳不再刷日志。
+          if (!this.facts.externalTlsError) {
+            this.log(`[connect] 外部地址证书校验失败：${this.describeError(error)}`);
+          }
+        } else {
+          externalTlsError = this.facts.externalTlsError === true;
+          this.log(`[connect] 外部地址探测异常（按不可达处理）：${this.describeError(error)}`);
+        }
+      }
+    }
     const desktopConfigured = this.server.desktopConfigured;
     let desktopRunning = this.facts.desktopRunning;
     let desktopAttachable = this.facts.desktopAttachable;
@@ -1950,6 +1998,7 @@ export class ChatController implements vscode.Disposable {
       desktopConfigured,
       desktopRunning,
       desktopAttachable,
+      externalTlsError,
     };
   }
 
@@ -1966,21 +2015,8 @@ export class ChatController implements vscode.Disposable {
     // 后台那一份信息读**快照**（与 `connectionPatch` 同一个来源：不再有第二条读法）
     const info = this.server.snapshot().status.info;
     if (!active || !info) return { alive: false };
-    return { alive: await this.reachable(active), info: { ...info } };
-  }
-
-  /** 不带凭据探一下这个地址上有没有 HTTP 服务（401/403 也算活着）。 */
-  private async reachable(baseUrl: string): Promise<boolean> {
-    try {
-      await fetch(baseUrl, {
-        method: "GET",
-        redirect: "manual",
-        signal: AbortSignal.timeout(2_000),
-      });
-      return true;
-    } catch {
-      return false;
-    }
+    // 与选路 / 外部等待共用传输：证书异常按 `DshTlsError` 抛出，由心跳转进错误按钮态。
+    return { alive: await this.server.probeUrl(active), info: { ...info } };
   }
 
   /**
@@ -3544,7 +3580,7 @@ export class ChatController implements vscode.Disposable {
         round.discard(client);
         return;
       }
-      client.onDidChangeState((state) => {
+      client.onDidChangeState((state, error) => {
         // **旧 client 的回调不许写全局状态**：被换掉的那个客户端自己也带着无限重连，
         // 它的 connecting/disconnected 会把界面反复拉回"连接中"（2026-09-19 实测）。
         // 判据是"这一轮的账本里还是不是它"，而不是某个全局字段恰好等于它。
@@ -3556,6 +3592,12 @@ export class ChatController implements vscode.Disposable {
         }
         if (state === "connecting") {
           this.setConnection("connecting");
+          return;
+        }
+        // **WSS 证书失败**：明确要用户动作的错误，进错误按钮态并停掉自动重连；
+        // 不能当普通掉线一轮轮重试（传输层已终结这条连接）。
+        if (error instanceof DshTlsError) {
+          this.enterTlsError(error);
           return;
         }
         // 掉线 / 传输层报错：**连接类**，按粘性目标一轮轮接着试（不设自动停止时间，
@@ -3640,6 +3682,12 @@ export class ChatController implements vscode.Disposable {
       this.setConnection("stopped");
       return;
     }
+    // **证书校验失败**：明确需要用户动作（信任该 CA / 换证书），重试解决不了。传输层已经
+    // 判过原因，这里停止自动重连并保留错误原因；不能当成"要输入令牌"或普通网络抖动。
+    if (error instanceof DshTlsError) {
+      this.enterTlsError(error);
+      return;
+    }
     const detail = this.describeError(error);
     if (error instanceof DshAuthError) {
       // 认证链要到用户动作：外部服务器在连接条上给「输入令牌」入口
@@ -3687,6 +3735,46 @@ export class ChatController implements vscode.Disposable {
     );
   }
 
+  /**
+   * 证书错误的界面标记（按传输层给出的原因一一对应，无参数）。
+   *
+   * 文案固定由 `MESSAGES` 的 `@tls*` 条目翻译；每个原因一个**字面量**分支，i18n 的
+   * 发射点扫描才能看到它们。返回的标记同时用于连接条与经 `resolveForVsCode` 的原生通知。
+   */
+  private tlsMarker(reason: DshTlsError["reason"]): string {
+    switch (reason) {
+      case "caFile":
+        return "@tlsCaFile";
+      case "untrusted":
+        return "@tlsUntrusted";
+      case "hostname":
+        return "@tlsHostname";
+      case "expired":
+        return "@tlsExpired";
+      case "invalid":
+        break;
+    }
+    return "@tlsInvalid";
+  }
+
+  /**
+   * 进入证书错误态：作废这一轮、收掉当前客户端与跟随流、关门自动重试，然后落 `error`。
+   *
+   * 必须是同一个入口：HTTP 探测（显式连接 / 已连接心跳）、认证链、WSS 状态回调都从这里
+   * 收场，否则某条路径留下的旧 `DshClient` 会继续退避重连或迟到回调，把错误态覆盖回
+   * "连接中"甚至"已连接"。用户随后显式点连接按钮会开新轮、新客户端重新探测。
+   */
+  private enterTlsError(error: DshTlsError): void {
+    const detail = this.describeError(error);
+    this.loginRetry = undefined;
+    // 证书错误不是认证问题：不要把「输入令牌」留在界面上；更不碰已保存的 cookie。
+    this.setNeedsToken(false);
+    this.attempts.markRetry(false);
+    this.attempts.retarget();
+    this.log(`[connect] 证书校验失败（需要用户动作，不再自动重试）：${detail}`);
+    this.setConnection("error", detail);
+  }
+
   /** 自管服务器：启动令牌来自会合文件，认证失败只能如实报错。 */
   private async openOwnedClient(info: ServerInfo): Promise<DshClient> {
     try {
@@ -3704,7 +3792,7 @@ export class ChatController implements vscode.Disposable {
   /** 用启动令牌换会话 cookie（不成功就把客户端丢掉，别留着半条连接）。 */
   private async authenticateWithToken(baseUrl: string, token: string | undefined): Promise<DshClient> {
     // 客户端从 `attempts` 那道 seam 出（生产就是 `new DshClient`；测试换成假客户端）
-    const client = this.attempts.newClient(baseUrl, token);
+    const client = this.attempts.newClient(baseUrl, token, this.server.caFile);
     try {
       await client.authenticate();
       return client;
@@ -3729,7 +3817,7 @@ export class ChatController implements vscode.Disposable {
     // 1) 复用已保存的会话
     const saved = await this.secrets.get(key);
     if (saved) {
-      const client = this.attempts.newClient(info.baseUrl, undefined);
+      const client = this.attempts.newClient(info.baseUrl, undefined, this.server.caFile);
       client.useSessionCookie(saved);
       try {
         await client.listSessions();
@@ -3749,7 +3837,7 @@ export class ChatController implements vscode.Disposable {
     let token = retryToken;
     let retry = token !== undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const client = this.attempts.newClient(info.baseUrl, token);
+      const client = this.attempts.newClient(info.baseUrl, token, this.server.caFile);
       try {
         await client.authenticate();
         // authenticate 只换 cookie；真正的鉴权探测要打一次 /api
@@ -3789,7 +3877,8 @@ export class ChatController implements vscode.Disposable {
    */
   private async openDesktopClient(info: ServerInfo): Promise<DshClient> {
     const cookie = info.cookie;
-    const client = this.attempts.newClient(info.baseUrl, undefined);
+    // 桌面端内置服务不读取 `dshChat.caFile`（本机发现 + 自铸会话票的校验路径不变）。
+    const client = this.attempts.newClient(info.baseUrl, undefined, undefined);
     if (!cookie) {
       client.dispose();
       throw new DesktopCredentialError("missing");
@@ -3856,7 +3945,7 @@ export class ChatController implements vscode.Disposable {
     const entered = await this.promptForToken(baseUrl, this.needsToken);
     if (!entered) return;
 
-    const probe = this.attempts.newClient(baseUrl, entered);
+    const probe = this.attempts.newClient(baseUrl, entered, this.server.caFile);
     try {
       await probe.authenticate();
       await probe.listSessions();
@@ -3864,6 +3953,13 @@ export class ChatController implements vscode.Disposable {
       if (cookie) await this.secrets.store(sessionSecretKey(baseUrl), cookie);
     } catch (error) {
       if (error instanceof DshAuthError) this.setNeedsToken(true);
+      else if (error instanceof DshTlsError) {
+        // 手动验令牌时撞上证书错误：同样落到错误按钮态并清掉令牌入口；
+        // 已保存的会话 cookie 不因证书错误被删。
+        this.setNeedsToken(false);
+        this.attempts.markRetry(false);
+        this.setConnection("error", this.describeError(error));
+      }
       void vscode.window.showWarningMessage(
         vscode.l10n.t("Token check failed: {0}", resolveForVsCode(this.describeError(error))),
       );
@@ -4385,6 +4481,7 @@ export class ChatController implements vscode.Disposable {
       this.facts.internalConfigured !== facts.internalConfigured ||
       this.facts.externalConfigured !== facts.externalConfigured ||
       this.facts.externalReachable !== facts.externalReachable ||
+      (this.facts.externalTlsError ?? false) !== (facts.externalTlsError ?? false) ||
       this.facts.desktopConfigured !== facts.desktopConfigured ||
       this.facts.desktopRunning !== facts.desktopRunning ||
       this.facts.desktopAttachable !== facts.desktopAttachable;
@@ -4411,6 +4508,7 @@ export class ChatController implements vscode.Disposable {
    * `resolveForVsCode` 按 VS Code 自己的显示语言解析（见 `hostText.ts`）。
    */
   private describeError(error: unknown): string {
+    if (error instanceof DshTlsError) return this.tlsMarker(error.reason);
     if (error instanceof DshAuthError) {
       // 判据是**当前目标**而不是"配没配 url"（2026-09-18 改）：新机制下配了 url 也
       // 可能正连内部（内部优先），那时凭据来自会合文件、根本没有"输入令牌"这回事，
@@ -4551,7 +4649,9 @@ export class ChatController implements vscode.Disposable {
         this.finalizeTerminalStop(status.detail);
         return;
       }
-      if (!this.attempts.retryable) this.setConnection("stopped");
+      // 已经因证书校验失败停在 error 态时，一般失联（gone/replaced）不能把明确的错误
+      // 原因覆盖成按钮态；要重新连由用户显式动作发起。
+      if (!this.attempts.retryable && this.connection !== "error") this.setConnection("stopped");
     }
   }
 

@@ -51,11 +51,11 @@ import type { StopOptions } from "./supervisorManager";
 /**
  * 造客户端的 seam。
  *
- * 生产实现只有一处：`new DshClient(baseUrl, token, log)`；离线测试换成假客户端
+ * 生产实现只有一处：`new DshClient(baseUrl, token, log, caFile)`；离线测试换成假客户端
  * （按 `DshClient` 断言即可），于是「这一轮建了几个客户端、什么时候被 dispose、
  * dispose 了几次」都能当行为断言。
  */
-export type DshClientFactory = (baseUrl: string, token: string | undefined) => DshClient;
+export type DshClientFactory = (baseUrl: string, token: string | undefined, caFile?: string) => DshClient;
 
 /**
  * 「当前这条连接」的存放点。
@@ -125,7 +125,7 @@ export interface ConnectionAttemptsOptions {
   markStopped: () => void;
   /** 当前客户端的存放点（见 `ClientSlot`）。 */
   clientSlot: ClientSlot;
-  /** 造客户端（生产是 `new DshClient(baseUrl, token, log)`）。 */
+  /** 造客户端（生产是 `new DshClient(baseUrl, token, log, caFile)`）。 */
   createClient: DshClientFactory;
   /** 开发者可见的调试日志（输出通道）。 */
   log: (line: string) => void;
@@ -150,8 +150,8 @@ export interface ConnectionAttempts {
   /** 本轮的结算：连接类失败接着试，启动/认证类停下等用户。 */
   readonly retryable: boolean;
 
-  /** 造客户端：全控制器**唯一**的 `new DshClient` 出入口。 */
-  newClient(baseUrl: string, token: string | undefined): DshClient;
+  /** 造客户端：全控制器**唯一**的 `new DshClient` 出入口（`caFile` 仅内部 / 外部目标传）。 */
+  newClient(baseUrl: string, token: string | undefined, caFile?: string): DshClient;
 
   /** 显式动作 / 自动选路：打开自动路径的闸，并允许本轮接着试（用户要后台时不该被配置挡住）。 */
   reopen(): void;
@@ -334,8 +334,8 @@ export function createConnectionAttempts(options: ConnectionAttemptsOptions): Co
       return retries;
     },
 
-    newClient(baseUrl, token) {
-      return options.createClient(baseUrl, token);
+    newClient(baseUrl, token, caFile) {
+      return options.createClient(baseUrl, token, caFile);
     },
 
     reopen() {

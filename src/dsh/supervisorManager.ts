@@ -57,6 +57,7 @@ import {
   type DesktopLaunch,
 } from "./desktopAttach";
 import type { DshTarget } from "./connectTarget";
+import { DshTransport } from "./transport";
 
 /** 后台连接信息（沿用旧形状，controller 与界面不必跟着改）。 */
 export interface ServerInfo {
@@ -256,6 +257,13 @@ export interface ConnectSnapshot {
 export interface ManagerOptions {
   /** 用户配置的外部地址（`dshChat.url`）；非空即外部模式。 */
   url: string;
+  /**
+   * 用户配置的额外 CA 证书文件（`dshChat.caFile`）。
+   *
+   * 只用于 HTTPS / WSS 的证书校验（内部、外部目标都走同一份传输）；空白 = 使用宿主默认信任。
+   * 它不参与分组（分组只按内部启动命令辨认后台，证书路径不是后台身份）。
+   */
+  caFile?: string;
   /** 启动命令（`dshChat.command`，原样执行、不追加参数）。 */
   command: string;
   /**
@@ -497,6 +505,12 @@ export class SupervisorManager {
     return url ? url.replace(/\/+$/, "") : undefined;
   }
 
+  /** 额外 CA 证书文件（`dshChat.caFile`）；空白 = 使用宿主默认信任（不保证纳入系统证书）。 */
+  get caFile(): string | undefined {
+    const value = this.options.caFile?.trim();
+    return value ? value : undefined;
+  }
+
   /** 桌面端可执行文件（`dshChat.desktopExecutable`）；空白 = 整条桌面端支路关闭。 */
   get desktopExecutable(): string | undefined {
     const value = this.desktop.executable.trim();
@@ -658,7 +672,9 @@ export class SupervisorManager {
   async probeExternal(): Promise<boolean> {
     const url = this.externalUrl;
     if (!url) return false;
-    return this.reachable(url);
+    // 证书异常原样抛出：控制器据它决定"明确 TLS 错误，展示并停下"，
+    // 而不是把它当普通不可达继续去接桌面端 / 启动内部。
+    return this.probeUrl(url);
   }
 
   /**
@@ -897,13 +913,33 @@ export class SupervisorManager {
     return readState(this.directory)?.token;
   }
 
+  /**
+   * 探测一个 DSH 地址上有没有 HTTP(S) 服务（外部可达性与已连接心跳的唯一入口）。
+   *
+   * 401/403 也算有服务；网络不通返回 false；证书异常按 `DshTlsError` 抛出，由调用方
+   * 决定展示还是按不可用处理。每次探测独立构造传输并立即释放（证书路径可能被用户替换，
+   * 不跨探测缓存 TLS 上下文）。内部的纯 TCP 就绪/存活判据（`usable` / `probeRunning`）
+   * 刻意不走这里：那是"进程/端口还在吗"的判据，不能掺入证书验证；内部 HTTPS 的证书在
+   * 就绪后由 `DshClient` 的请求校验并报错。
+   */
+  async probeUrl(baseUrl: string): Promise<boolean> {
+    const transport = new DshTransport(baseUrl, this.caFile);
+    try {
+      return await transport.probe();
+    } finally {
+      transport.dispose();
+    }
+  }
+
   /** 异步探一个地址上有没有人监听（几毫秒级；失败即 false）。 */
   private tcpReachable(baseUrl: string, timeoutMs = 1_200): Promise<boolean> {
     let host: string;
     let port: number;
     try {
       const url = new URL(baseUrl);
-      host = url.hostname;
+      // URL.hostname 对 IPv6 字面量带方括号（如 `[::1]`），net.connect 只接受裸地址；
+      // 不去掉会让内部 HTTPS 的 IPv6 公告永远判成"端口不可达"。
+      host = url.hostname.replace(/^\[|\]$/gu, "");
       port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
     } catch {
       return Promise.resolve(false);
@@ -1890,7 +1926,8 @@ export class SupervisorManager {
   private async waitForHttp(baseUrl: string, signal: AbortSignal): Promise<boolean> {
     let announced = false;
     while (!signal.aborted) {
-      if (await this.reachable(baseUrl)) return true;
+      // `probeUrl` 对证书异常直接抛出（不再重试到用户点停止）：明确 TLS 错误要立刻展示。
+      if (await this.probeUrl(baseUrl)) return true;
       if (!announced) {
         announced = true;
         this.options.log(`[supervisor] ${baseUrl} 暂时连不上（外部服务器），继续重试到连上或用户点「停止连接」`);
@@ -1899,17 +1936,6 @@ export class SupervisorManager {
       await delay(300, undefined, { signal }).catch(() => undefined);
     }
     return false;
-  }
-
-  private async reachable(baseUrl: string): Promise<boolean> {
-    try {
-      await fetch(baseUrl, { redirect: "manual", signal: AbortSignal.timeout(2_000) });
-      return true;
-    } catch (error) {
-      // 401/403 也算"这个地址上有东西"（沿用旧实现的口径）
-      const cause = (error as { cause?: { code?: string } }).cause;
-      return cause?.code === "ECONNREFUSED" ? false : !/fetch failed/i.test(String(error));
-    }
   }
 }
 

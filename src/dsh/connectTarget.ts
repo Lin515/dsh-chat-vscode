@@ -47,6 +47,14 @@ export interface TargetFacts {
   externalConfigured: boolean;
   /** 那个外部地址此刻有应答（只在 `externalConfigured` 为真时有意义）。 */
   externalReachable: boolean;
+  /**
+   * 外部地址的探测遇到了**明确的证书校验失败**（不是普通网络不通）。
+   *
+   * 与 `externalReachable` 放一起而不是把异常抛给选路：`chooseTarget` 仍是纯函数，而
+   * "证书不对"同样证明那个地址上有服务在——它必须被选中并把错误摆到界面上，
+   * 不能因为探测没拿到普通响应就落回桌面端或拉起内部后台（普通网络不通才按原策略回落）。
+   */
+  externalTlsError?: boolean;
   /** 配了桌面端可执行文件（`dshChat.desktopExecutable` 非空）。 */
   desktopConfigured: boolean;
   /**
@@ -83,7 +91,11 @@ export interface TargetPlan {
  */
 export function chooseTarget(facts: TargetFacts): TargetPlan | undefined {
   if (facts.internalConfigured && facts.internalRunning) return { target: "internal", start: false };
-  if (facts.externalConfigured && facts.externalReachable) return { target: "external", start: false };
+  // 证书校验失败也是"外部这个端点确实应答了"：选它，让连接流程把明确错误展示给用户并停下；
+  // 若按"不可达"处理，下一步就会去接桌面端或拉起内部后台——那不是用户要的兜底。
+  if (facts.externalConfigured && (facts.externalReachable || facts.externalTlsError === true)) {
+    return { target: "external", start: false };
+  }
   if (facts.desktopConfigured && facts.desktopAttachable) return { target: "desktop", start: false };
   if (!facts.internalConfigured && facts.desktopConfigured) return { target: "desktop", start: true };
   // 内部那一轴不存在又没有桌面端可用：**没有可选项**（不是"启动内部"）
@@ -113,7 +125,9 @@ export function describeFacts(facts: TargetFacts): string {
       ? "外部=未配置"
       : externalStateOf(facts) === "reachable"
         ? "外部=可达"
-        : "外部=不可达";
+        : facts.externalTlsError === true
+          ? "外部=证书校验失败"
+          : "外部=不可达";
   const parts = [internal, external];
   // 桌面端那一轴只在**配了**的时候写出来：没配的用户不该在日志里多读半句
   if (facts.desktopConfigured) {

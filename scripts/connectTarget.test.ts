@@ -149,6 +149,38 @@ const cases: Array<{ facts: TargetFacts; target?: string; start?: boolean; why: 
     facts: factsOf({ internalConfigured: false, externalConfigured: true, externalReachable: false, desktopConfigured: false }),
     why: "没配命令 + 外部配了但不可达 + 没有桌面端：没有可选项（外部不可达不算数）",
   },
+  // ---------- 外部地址的 TLS 证书错误：明确错误要选中外部展示并停下 ----------
+  {
+    facts: factsOf({ externalConfigured: true, externalReachable: false, externalTlsError: true }),
+    target: "external",
+    start: false,
+    why: "外部证书明确错误：选中外部展示错误、停下，不能兜底启动内部",
+  },
+  {
+    facts: factsOf({
+      externalConfigured: true,
+      externalReachable: false,
+      externalTlsError: true,
+      desktopConfigured: true,
+      desktopRunning: true,
+      desktopAttachable: true,
+    }),
+    target: "external",
+    start: false,
+    why: "外部证书明确错误：不能落到可连接的桌面端",
+  },
+  {
+    facts: factsOf({ internalConfigured: false, externalConfigured: true, externalReachable: false, externalTlsError: true, desktopConfigured: true, desktopRunning: true, desktopAttachable: true }),
+    target: "external",
+    start: false,
+    why: "内部轴不存在 + 外部证书错误：仍是外部，不能落桌面端",
+  },
+  {
+    facts: factsOf({ internalRunning: true, externalConfigured: true, externalReachable: false, externalTlsError: true }),
+    target: "internal",
+    start: false,
+    why: "内部已运行优先：外部证书错误不抢在内部前面",
+  },
 ];
 
 for (const item of cases) {
@@ -203,6 +235,11 @@ check(
   "内部在跑但没配命令 → 仍写「未配置」（那一轴不存在，「运行中」会让日志自相矛盾）",
   describeFacts(cases[13].facts) === "内部=未配置，外部=未配置",
   describeFacts(cases[13].facts),
+);
+check(
+  "外部证书校验失败 → 日志写「证书校验失败」（与普通不可达分得开）",
+  describeFacts(factsOf({ externalConfigured: true, externalTlsError: true })) === "内部=未运行，外部=证书校验失败",
+  describeFacts(factsOf({ externalConfigured: true, externalTlsError: true })),
 );
 
 // ---------- 选路是纯函数：同一份输入永远给同一份输出（粘性目标的依据） ----------

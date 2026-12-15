@@ -69,6 +69,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const server = new SupervisorManager({
     group,
     url: config().get<string>("url") ?? "",
+    // 额外 CA 证书文件：只参与 HTTPS / WSS 校验，不进分组；留空使用宿主默认信任。
+    caFile: config().get<string>("caFile") ?? "",
     // 内部启动命令：**留空就是没有内部那一轴**（不启动、不连接、不选路、界面不给那两颗按钮）。
     // 这里刻意**不回落**默认命令：清单里的 `default` 已经覆盖了"用户从没写过"那一态，
     // 而用户显式清空是在说"我不要它"——回落会把这句意图悄悄吃掉（用户 2026-10-19 报的
@@ -502,7 +504,7 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       ) {
         controller.refreshAppearance();
       }
-      // 连接行为：`dshChat.url` / `dshChat.command` / `dshChat.desktopExecutable` 改了要
+      // 连接行为：`dshChat.url` / `dshChat.caFile` / `dshChat.command` / `dshChat.desktopExecutable` 改了要
       // **重载窗口**（它们只在激活期读一次，不重载的话用户改了 `dshChat.url`（启动命令、
       // 桌面端路径也一样）却仍连着旧目标。**连接配置不再就地热切换**（用户口径 2026-09-14：
       // 太复杂，改成重载窗口生效）。原地切需要"断干净 + 按新配置接上 + 换分组 + 别把别人的
@@ -510,6 +512,7 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       // 入口（README 里写明了这一条；配置项说明只写作用，不写"改完需重载"这类套话，见 AGENTS.md）。
       if (
         event.affectsConfiguration("dshChat.url") ||
+        event.affectsConfiguration("dshChat.caFile") ||
         event.affectsConfiguration("dshChat.command") ||
         event.affectsConfiguration("dshChat.desktopExecutable")
       ) {
