@@ -1320,28 +1320,28 @@ export const MESSAGES = {
   // 每条对应一个独立的失败类别，均为无参数单行；命中后不再自动重试。
   tlsCaFile: {
     vscode: true,
-    zh: "无法读取或解析 dshChat.caFile 指向的 CA 证书文件。请填写扩展宿主上的绝对路径，指向可读的 PEM CA 证书（例如 mkcert 的 rootCA.pem，不是私钥），重载窗口后重试。",
-    en: "Could not read or parse the CA certificate file at dshChat.caFile. Set it to an absolute path on the extension host pointing to a readable PEM CA certificate (for example mkcert's rootCA.pem, not a private key), reload the window, and try again.",
+    zh: "无法读取或解析 dshChat.caFile。请填写扩展宿主上可读的 PEM CA 证书绝对路径（如 mkcert 的 rootCA.pem，不是私钥），重载窗口后重试。",
+    en: "Cannot read or parse dshChat.caFile. Set it to an absolute path on the extension host to a readable PEM CA (e.g. mkcert's rootCA.pem, not a private key) and reload the window.",
   },
   tlsUntrusted: {
     vscode: true,
-    zh: "扩展宿主不信任服务器证书的签发机构。请将签发它的 CA 证书（例如 mkcert 的 rootCA.pem）配置到 dshChat.caFile 并重载窗口，或改用扩展宿主默认信任的证书。",
-    en: "The extension host does not trust the issuer of the server's certificate. Put the issuing CA certificate (for example mkcert's rootCA.pem) in dshChat.caFile and reload the window, or use a certificate the extension host trusts by default.",
+    zh: "证书不受信任。请将 dshChat.caFile 设为签发该证书的 CA 文件的绝对路径（例如 mkcert 的 rootCA.pem），然后重载窗口。",
+    en: "Untrusted certificate. Set dshChat.caFile to the absolute path of the issuing CA certificate (e.g. mkcert’s rootCA.pem), then reload the window.",
   },
   tlsHostname: {
     vscode: true,
-    zh: "服务器证书与所连接的地址不匹配。请使用与证书主机名一致的地址，或为该地址重签证书后重试。",
-    en: "The server certificate does not match the address being connected to. Use an address that matches the certificate's host name, or reissue the certificate for this address and try again.",
+    zh: "服务器证书与地址不匹配。请改用与证书主机名一致的地址，或为该地址重签证书。",
+    en: "Server certificate does not match this address. Use an address that matches its host name, or reissue the certificate for this address.",
   },
   tlsExpired: {
     vscode: true,
-    zh: "服务器证书已过期或尚未生效。请检查本机时间，或更新服务器证书后重试。",
-    en: "The server certificate has expired or is not yet valid. Check the system clock, or renew the server certificate and try again.",
+    zh: "服务器证书已过期或尚未生效。请检查本机时间，或更新服务器证书。",
+    en: "Server certificate expired or not yet valid. Check the system clock or renew the certificate.",
   },
   tlsInvalid: {
     vscode: true,
-    zh: "服务器证书无效或无法校验。请检查服务器证书链与 TLS 配置，或改用扩展宿主默认信任的有效证书。",
-    en: "The server certificate is invalid or could not be validated. Check the server's certificate chain and TLS configuration, or use a valid certificate the extension host trusts by default.",
+    zh: "TLS 握手或证书校验失败。请确认地址与端口支持 HTTPS，并检查服务器的证书链和 TLS 配置。",
+    en: "TLS handshake or certificate verification failed. Check that the address and port support HTTPS and check the server's certificate chain and TLS configuration.",
   },
   sharedRestarted: { zh: "共享后台已由本窗口接管并重启，其它窗口会自动重新接入。", en: "This window took over the shared server and restarted it; the other windows reconnect automatically." },
 
