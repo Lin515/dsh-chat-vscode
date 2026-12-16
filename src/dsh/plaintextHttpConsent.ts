@@ -14,7 +14,7 @@
  *
  * 这个模块不 import vscode，也不做网络与落盘，便于离线断言。
  */
-import type { DshTarget } from "./connectTarget";
+import { caFileForTarget, type DshTarget, type TargetCaFiles } from "./connectTarget";
 
 /** 只有内部与外部目标会携带 DSH 凭据；桌面端使用本机自铸票，不套用自定义 CA。 */
 export type PlaintextCredentialTarget = Exclude<DshTarget, "desktop">;
@@ -23,12 +23,6 @@ export type PlaintextCredentialTarget = Exclude<DshTarget, "desktop">;
 export interface PlaintextHttpRisk {
   readonly target: PlaintextCredentialTarget;
   readonly origin: string;
-}
-
-/** 两个 CA 配置（由管理者 trim 后给出；这里只判断是否非空）。 */
-export interface PlaintextCaFiles {
-  readonly internalCaFile?: string;
-  readonly externalCaFile?: string;
 }
 
 /**
@@ -40,11 +34,10 @@ export interface PlaintextCaFiles {
 export function plaintextHttpRisk(
   target: DshTarget,
   baseUrl: string | undefined,
-  ca: PlaintextCaFiles,
+  ca: TargetCaFiles,
 ): PlaintextHttpRisk | undefined {
+  if (!caFileForTarget(target, ca)) return undefined;
   if (target !== "internal" && target !== "external") return undefined;
-  const configured = target === "internal" ? ca.internalCaFile : ca.externalCaFile;
-  if (!configured || configured.trim().length === 0) return undefined;
   if (!baseUrl) return undefined;
   let url: URL;
   try {

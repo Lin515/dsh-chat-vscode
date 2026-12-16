@@ -65,15 +65,15 @@
 
 生命周期与按钮规则见[supervisor 设计](<../../docs/design-supervisor.md>)。
 
-- [supervisorManager.ts](<supervisorManager.ts>) — 指定目标的连接管理；进程生死由 supervisor 裁决。
+- [supervisorManager.ts](<supervisorManager.ts>) — 指定目标的连接管理；进程生死由 supervisor 裁决，探活的 CA 按 `connectTarget.caFileForTarget` 取。
 - [supervisorClient.ts](<supervisorClient.ts>) — 会合状态、启动器抽象与 socket 长连接。
 - [supervisorProtocol.ts](<supervisorProtocol.ts>) — 原子状态文件、启动锁、socket 寻址与统一解码。
 - [supervisorWire.ts](<supervisorWire.ts>) — 按行 JSON 的 hello / ping / control / 状态协议。
 - [supervisorRunner.ts](<supervisorRunner.ts>) — VS Code Node 的 detached + unref 启动器。
 - [supervisorErrors.ts](<supervisorErrors.ts>) — 互不阻断的文件 / 广播错误上报。
 - [runtimeResolve.ts](<runtimeResolve.ts>) — VS Code 自带 Node 定位，不依赖 PATH。
-- [connectTarget.ts](<connectTarget.ts>) — 内部优先、外部备用、桌面端可连接，以及目标粘性。
-- [connectionAttempts.ts](<connectionAttempts.ts>) — 轮次、客户端身份、四种收场意图与创建 seam。
+- [connectTarget.ts](<connectTarget.ts>) — 内部优先、外部备用、桌面端可连接，目标粘性；归属到目标的 `targetForOwnership` 与目标到自定义 CA 的 `caFileForTarget` / `TargetCaFiles`（桌面端无 CA）。
+- [connectionAttempts.ts](<connectionAttempts.ts>) — 轮次、客户端身份、四种收场意图与创建 seam；`newClient(target, baseUrl, token)` 按目标从 `caFiles` 取 CA，底层仍只用 `DshClientFactory`。
 - [plaintextHttpConsent.ts](<plaintextHttpConsent.ts>) — 明文 HTTP + 自定义 CA 时发送凭据前的确认判据、生命周期内许可缓存与过期应答作废；不 import vscode，不落盘。
 - [browserSession.ts](<browserSession.ts>) — 自铸浏览器会话凭据（名字推导、票构造、密钥扫描）。
 - [desktopSession.ts](<desktopSession.ts>) — 桌面端内置服务的认人（命令行签名）与找口（回环端口）。

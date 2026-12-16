@@ -45,15 +45,16 @@
  *   按「还有没有活连接」自己裁决（见 `docs/design-supervisor.md`）。
  */
 import type { DshClient } from "./client";
-import type { DshTarget } from "./connectTarget";
+import { caFileForTarget, type DshTarget, type TargetCaFiles } from "./connectTarget";
 import type { StopOptions } from "./supervisorManager";
 
 /**
  * 造客户端的 seam。
  *
- * 生产实现只有一处：`new DshClient(baseUrl, token, log, caFile)`；离线测试换成假客户端
+ * 底层生产实现只有一处：`new DshClient(baseUrl, token, log, caFile)`；离线测试换成假客户端
  * （按 `DshClient` 断言即可），于是「这一轮建了几个客户端、什么时候被 dispose、
- * dispose 了几次」都能当行为断言。
+ * dispose 了几次」都能当行为断言。调用方走 `newClient(target, baseUrl, token)`，
+ * 由账本按目标从 `caFiles` 选出 CA 后交给这个 seam。
  */
 export type DshClientFactory = (baseUrl: string, token: string | undefined, caFile?: string) => DshClient;
 
@@ -125,6 +126,10 @@ export interface ConnectionAttemptsOptions {
   markStopped: () => void;
   /** 当前客户端的存放点（见 `ClientSlot`）。 */
   clientSlot: ClientSlot;
+  /**
+   * 按目标分开的自定义 CA 证书文件；省略时各目标都不传 CA（兼容独立测试）。
+   */
+  caFiles?: TargetCaFiles;
   /** 造客户端（生产是 `new DshClient(baseUrl, token, log, caFile)`）。 */
   createClient: DshClientFactory;
   /** 开发者可见的调试日志（输出通道）。 */
@@ -150,8 +155,13 @@ export interface ConnectionAttempts {
   /** 本轮的结算：连接类失败接着试，启动/认证类停下等用户。 */
   readonly retryable: boolean;
 
-  /** 造客户端：全控制器**唯一**的 `new DshClient` 出入口（`caFile` 仅内部 / 外部目标传）。 */
-  newClient(baseUrl: string, token: string | undefined, caFile?: string): DshClient;
+  /**
+   * 造客户端：全控制器**唯一**的 `new DshClient` 出入口。
+   *
+   * 只给目标，不给裸的 CA 路径：内部 / 外部目标从 `options.caFiles` 取各自的 CA，
+   * 桌面端恒不传；调用方不再能按地址或归属另挑一份证书。
+   */
+  newClient(target: DshTarget, baseUrl: string, token: string | undefined): DshClient;
 
   /** 显式动作 / 自动选路：打开自动路径的闸，并允许本轮接着试（用户要后台时不该被配置挡住）。 */
   reopen(): void;
@@ -342,8 +352,8 @@ export function createConnectionAttempts(options: ConnectionAttemptsOptions): Co
       return retries;
     },
 
-    newClient(baseUrl, token, caFile) {
-      return options.createClient(baseUrl, token, caFile);
+    newClient(target, baseUrl, token) {
+      return options.createClient(baseUrl, token, caFileForTarget(target, options.caFiles ?? {}));
     },
 
     reopen() {

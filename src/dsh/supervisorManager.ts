@@ -56,7 +56,7 @@ import {
   type DesktopDeps,
   type DesktopLaunch,
 } from "./desktopAttach";
-import type { DshTarget } from "./connectTarget";
+import { caFileForTarget, type DshTarget } from "./connectTarget";
 import { DshTransport } from "./transport";
 
 /** 后台连接信息（沿用旧形状，controller 与界面不必跟着改）。 */
@@ -950,11 +950,12 @@ export class SupervisorManager {
    * 刻意不走这里：那是"进程/端口还在吗"的判据，不能掺入证书验证；内部 HTTPS 的证书在
    * 就绪后由 `DshClient` 的请求校验并报错。
    *
-   * CA 按目标显式分开：内部用 `internalCaFile`（peer 接入同一套后台也属于内部），外部用
-   * `externalCaFile`，桌面端不读任何自定义 CA。无凭据探活本身不需要用户确认。
+   * CA 按目标显式分开（`caFileForTarget`）：内部用 `internalCaFile`（peer 接入同一套后台
+   * 也属于内部），外部用 `externalCaFile`，桌面端不读任何自定义 CA。无凭据探活本身不需要
+   * 用户确认。
    */
   async probeUrl(baseUrl: string, target: DshTarget): Promise<boolean> {
-    const caFile = target === "internal" ? this.internalCaFile : target === "external" ? this.externalCaFile : undefined;
+    const caFile = caFileForTarget(target, this);
     const transport = new DshTransport(baseUrl, caFile);
     try {
       return await transport.probe();

@@ -26,9 +26,58 @@
  * （内部在/不在 × 外部配了/没配 × 可达/不可达 × 桌面端配了/没配 × 可连接/不可连接），
  * 放这里才能用断言把各种组合钉住。
  */
+import type { Ownership } from "./supervisorManager";
 import type { DshTlsErrorReason } from "./transport";
 
 export type DshTarget = "internal" | "external" | "desktop";
+
+/**
+ * 按目标分开的自定义 CA 证书文件（`dshChat.internalCaFile` / `dshChat.externalCaFile`）。
+ *
+ * 桌面端内置服务不读取自定义 CA，所以这里没有它的字段；空白视为未配置。
+ */
+export interface TargetCaFiles {
+  readonly internalCaFile?: string;
+  readonly externalCaFile?: string;
+}
+
+/**
+ * 归属 → 连接目标：`self` / `peer` 都是内部 DSH（同一套后台），其余同名。
+ *
+ * 归属描述「咱们与这套服务是什么关系」，目标才决定选路、认证与用哪份自定义 CA；
+ * 两种口径的换算只在这里做。
+ */
+export function targetForOwnership(ownership: Ownership): DshTarget {
+  switch (ownership) {
+    case "self":
+    case "peer":
+      return "internal";
+    case "external":
+      return "external";
+    case "desktop":
+      return "desktop";
+  }
+}
+
+/**
+ * 目标对应的额外 CA 证书文件：内部用 `internalCaFile`，外部用 `externalCaFile`，
+ * 桌面端不读自定义 CA。探测与客户端创建共用这一条映射，避免各自抄一份分支。
+ */
+export function caFileForTarget(target: DshTarget, files: TargetCaFiles): string | undefined {
+  switch (target) {
+    case "internal":
+      return nonEmpty(files.internalCaFile);
+    case "external":
+      return nonEmpty(files.externalCaFile);
+    case "desktop":
+      return undefined;
+  }
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
 
 export interface TargetFacts {
   /** 内部后台（守护进程）进程活着——判据见 `RunningSnapshot.supervisorAlive`。 */

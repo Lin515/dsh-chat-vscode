@@ -109,7 +109,7 @@ import { presetMatchNames } from "../webview/presetDisplay";
 import { resolveForVsCode } from "./hostText";
 import { normalizeTurnProcessThreshold } from "../shared/turnProcessThreshold";
 import { isBrowserOpenableFile } from "../shared/webFile";
-import { chooseTarget, describeFacts, externalStateOf, type TargetFacts } from "./connectTarget";
+import { chooseTarget, describeFacts, externalStateOf, targetForOwnership, type TargetFacts } from "./connectTarget";
 import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
 import { DshTlsError } from "./transport";
 import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
@@ -1805,6 +1805,7 @@ export class ChatController implements vscode.Disposable {
           this.adoptClient(client);
         },
       },
+      caFiles: this.server,
       createClient:
         createClient ??
         ((baseUrl, token, caFile) => new DshClient(baseUrl, token, log, caFile)),
@@ -2048,11 +2049,9 @@ export class ChatController implements vscode.Disposable {
     // 后台那一份信息读**快照**（与 `connectionPatch` 同一个来源：不再有第二条读法）
     const info = this.server.snapshot().status.info;
     if (!active || !info) return { alive: false };
-    // CA 按这份就绪信息的归属传：self / peer 是内部目标（同一个 internalCaFile），
-    // external 用 externalCaFile，桌面端不读自定义 CA。不能只看粘性目标——切换与重启
+    // 归属到目标只走 connectTarget.targetForOwnership；不能只看粘性目标——切换与重启
     // 期间 status.info 可能刚换代，而 client 还指着上一条连接。
-    const target: DshTarget =
-      info.ownership === "external" ? "external" : info.ownership === "desktop" ? "desktop" : "internal";
+    const target = targetForOwnership(info.ownership);
     // 与选路 / 外部等待共用传输：证书异常按 `DshTlsError` 抛出，由心跳转进错误按钮态。
     return { alive: await this.server.probeUrl(active, target), info: { ...info } };
   }
@@ -3569,10 +3568,7 @@ export class ChatController implements vscode.Disposable {
   /** 当前地址在指定目标下是否有明文 HTTP + 对应 CA 的风险；桌面端恒为无。 */
   private plaintextRisk(target: DshTarget | undefined, baseUrl: string | undefined): PlaintextHttpRisk | undefined {
     if (!target) return undefined;
-    return plaintextHttpRisk(target, baseUrl, {
-      internalCaFile: this.server.internalCaFile,
-      externalCaFile: this.server.externalCaFile,
-    });
+    return plaintextHttpRisk(target, baseUrl, this.server);
   }
 
   /**
@@ -3666,12 +3662,11 @@ export class ChatController implements vscode.Disposable {
       this.attempts.detach();
       // 明文 HTTP + 已配置对应 CA：在发送任何凭据 / 创建客户端前确认。无凭据探活不经过这里
       // （所以 401 探测、等待外部地址都不会弹窗）。peer 接入同一套后台算内部目标，桌面端无。
-      const credentialTarget: DshTarget | undefined =
-        info.ownership === "external" ? "external" : info.ownership === "desktop" ? undefined : "internal";
-      if (credentialTarget) {
+      const ownershipTarget = targetForOwnership(info.ownership);
+      if (ownershipTarget !== "desktop") {
         // 协议 / origin / 路径任一变化都作废旧许可；同端点自动重试不改变端点。
-        this.consent().observeEndpoint(credentialTarget, info.baseUrl);
-        const risk = this.plaintextRisk(credentialTarget, info.baseUrl);
+        this.consent().observeEndpoint(ownershipTarget, info.baseUrl);
+        const risk = this.plaintextRisk(ownershipTarget, info.baseUrl);
         if (risk && !(await this.consent().authorize(risk))) {
           // 弹窗期间换了目标 / 停止 / 作废了轮次：过期应答不得改写新状态。
           if (round.stale()) return;
@@ -3687,9 +3682,9 @@ export class ChatController implements vscode.Disposable {
       // 令牌，必须走同一条令牌换 cookie 的路；此前它们被当成外部服务器处理，于是
       // 弹「输入令牌」框——用户报的"内部启动后拿不到 token、连不上"就是这里。
       const client =
-        info.ownership === "external"
+        ownershipTarget === "external"
           ? await this.openExternalClient(info, round, retry?.baseUrl === info.baseUrl ? retry.token : undefined)
-          : info.ownership === "desktop"
+          : ownershipTarget === "desktop"
             ? await this.openDesktopClient(info)
             : await this.openOwnedClient(info, round);
       // 换 cookie / 换令牌也要几秒，期间用户可能已经换了目标或点了停止
@@ -3920,8 +3915,8 @@ export class ChatController implements vscode.Disposable {
   /** 用启动令牌换会话 cookie（不成功就把客户端丢掉，别留着半条连接）。 */
   private async authenticateWithToken(baseUrl: string, token: string | undefined): Promise<DshClient> {
     // 客户端从 `attempts` 那道 seam 出（生产就是 `new DshClient`；测试换成假客户端）
-    // 自管（含 peer 接入同一套后台）一律用内部目标的 CA。
-    const client = this.attempts.newClient(baseUrl, token, this.server.internalCaFile);
+    // 自管（含 peer 接入同一套后台）一律走内部目标，由账本按 caFiles 取 internalCaFile。
+    const client = this.attempts.newClient("internal", baseUrl, token);
     try {
       await client.authenticate();
       return client;
@@ -3942,15 +3937,12 @@ export class ChatController implements vscode.Disposable {
    */
   private async openExternalClient(info: ServerInfo, round: ConnectionRound, retryToken?: string): Promise<DshClient> {
     const key = sessionSecretKey(info.baseUrl);
-    // 外部目标用自己的 CA（即使地址是明文 HTTP，同意后也按对应目标传，证书本身不读）。
-    const externalCaFile = this.server.externalCaFile;
-
     // 1) 复用已保存的会话
     const saved = await this.secrets.get(key);
     // 读 SecretStorage 也可能让出事件循环：切目标 / 停止之后，旧轮不得再用保存的 cookie。
     if (round.stale()) throw new WaitCancelledError();
     if (saved) {
-      const client = this.attempts.newClient(info.baseUrl, undefined, externalCaFile);
+      const client = this.attempts.newClient("external", info.baseUrl, undefined);
       client.useSessionCookie(saved);
       try {
         await client.listSessions();
@@ -3975,7 +3967,7 @@ export class ChatController implements vscode.Disposable {
     let retry = token !== undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (round.stale()) throw new WaitCancelledError();
-      const client = this.attempts.newClient(info.baseUrl, token, externalCaFile);
+      const client = this.attempts.newClient("external", info.baseUrl, token);
       try {
         await client.authenticate();
         // 令牌换到 cookie 后若这一轮已经作废，不再拿它请求 /api。
@@ -4023,8 +4015,8 @@ export class ChatController implements vscode.Disposable {
    */
   private async openDesktopClient(info: ServerInfo): Promise<DshClient> {
     const cookie = info.cookie;
-    // 桌面端内置服务不读取任何自定义 CA（本机发现 + 自铸会话票的校验路径不变）。
-    const client = this.attempts.newClient(info.baseUrl, undefined, undefined);
+    // 桌面端内置服务不读取任何自定义 CA（由账本按 desktop 目标恒不传 CA）。
+    const client = this.attempts.newClient("desktop", info.baseUrl, undefined);
     if (!cookie) {
       client.dispose();
       throw new DesktopCredentialError("missing");
@@ -4110,7 +4102,7 @@ export class ChatController implements vscode.Disposable {
       return;
     }
 
-    const probe = this.attempts.newClient(baseUrl, entered, this.server.externalCaFile);
+    const probe = this.attempts.newClient("external", baseUrl, entered);
     let cookie: string | undefined;
     try {
       await probe.authenticate();

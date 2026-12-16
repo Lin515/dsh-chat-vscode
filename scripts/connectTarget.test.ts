@@ -23,7 +23,19 @@
  * 运行：npm test（已登记到 esbuild.scripts.mjs 的 entries）
  */
 import assert from "node:assert";
-import { chooseTarget, describeFacts, externalStateOf, type TargetFacts } from "../src/dsh/connectTarget";
+import {
+  caFileForTarget,
+  chooseTarget,
+  describeFacts,
+  externalStateOf,
+  targetForOwnership,
+  type DshTarget,
+  type TargetCaFiles,
+  type TargetFacts,
+} from "../src/dsh/connectTarget";
+import { createConnectionAttempts } from "../src/dsh/connectionAttempts";
+import type { DshClient } from "../src/dsh/client";
+import type { Ownership } from "../src/dsh/supervisorManager";
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = ""): void {
@@ -253,12 +265,60 @@ check(
   );
 }
 
+// ---------- 归属 / 目标 → CA 与工厂实参：共享表驱动 ----------
+{
+  const internalCaFile = "/certs/internal-ca.pem";
+  const externalCaFile = "/certs/external-ca.pem";
+  const both: TargetCaFiles = { internalCaFile, externalCaFile };
+  type Row = { ownership: Ownership; target: DshTarget; files: TargetCaFiles | undefined; caFile: string | undefined };
+  const rows: Row[] = [
+    { ownership: "self", target: "internal", files: both, caFile: internalCaFile },
+    { ownership: "peer", target: "internal", files: both, caFile: internalCaFile },
+    { ownership: "external", target: "external", files: both, caFile: externalCaFile },
+    { ownership: "desktop", target: "desktop", files: both, caFile: undefined },
+    { ownership: "self", target: "internal", files: { externalCaFile }, caFile: undefined },
+    { ownership: "external", target: "external", files: { internalCaFile }, caFile: undefined },
+    { ownership: "peer", target: "internal", files: { internalCaFile: "   " }, caFile: undefined },
+    { ownership: "external", target: "external", files: { externalCaFile: "" }, caFile: undefined },
+    { ownership: "self", target: "internal", files: undefined, caFile: undefined },
+    { ownership: "external", target: "external", files: undefined, caFile: undefined },
+    { ownership: "desktop", target: "desktop", files: undefined, caFile: undefined },
+  ];
+  for (const row of rows) {
+    const target = targetForOwnership(row.ownership);
+    check(`归属 ${row.ownership} → ${row.target}`, target === row.target, target);
+    const caFile = caFileForTarget(target, row.files ?? {});
+    check(`CA(${row.target}, ${JSON.stringify(row.files)}) → ${row.caFile ?? "无"}`, caFile === row.caFile, String(caFile));
+    const calls: Array<{ baseUrl: string; token: string | undefined; caFile: string | undefined }> = [];
+    const attempts = createConnectionAttempts({
+      stop: async () => false,
+      teardownFollows: () => undefined,
+      markStopped: () => undefined,
+      clientSlot: { get: () => undefined, set: () => undefined },
+      caFiles: row.files,
+      createClient: (baseUrl, token, factoryCaFile) => {
+        calls.push({ baseUrl, token, caFile: factoryCaFile });
+        return {} as unknown as DshClient;
+      },
+      log: () => undefined,
+    });
+    const baseUrl = `https://${row.target}.example/`;
+    const token = row.target === "internal" ? "start-token" : undefined;
+    attempts.newClient(target, baseUrl, token);
+    check(
+      `newClient(${row.target}) 交给工厂的实参`,
+      calls.length === 1 && calls[0].baseUrl === baseUrl && calls[0].token === token && calls[0].caFile === row.caFile,
+      JSON.stringify(calls),
+    );
+  }
+}
+
 if (failures > 0) {
   console.error(`\n✗ 选路：${failures} 项未通过`);
   process.exitCode = 1;
 } else {
   console.log(
-    "\n✓ 选路（内部优先 / 外部备用 / 桌面端可连接 / 都没有则启动内部 / 桌面端回落 / 内部未配置时没有可选项）全通过",
+    "\n✓ 选路（内部优先 / 外部备用 / 桌面端可连接 / 都没有则启动内部 / 桌面端回落 / 内部未配置时没有可选项）与归属 / CA 映射、newClient 传参全通过",
   );
   assert.ok(true);
 }
