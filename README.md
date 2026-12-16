@@ -44,24 +44,41 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ## 配置
 
+### 启动与连接
+
 | 键 | 默认 | 作用 |
 |---|---|---|
-| `dshChat.url` | `http://127.0.0.1:3080` | 外部 DSH 的 HTTP(S) 直连根地址（不要填登录链接或令牌） |
-| `dshChat.internalCaFile` | 空 | 仅为内部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
-| `dshChat.externalCaFile` | 空 | 仅为外部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
-| `dshChat.trustSystemCertificates` | `true` | 校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主系统证书库中的 CA；关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 文件 |
+| `dshChat.autoConnect` | `true` | 启动时自动连接，无可用连接时自动启动服务 |
 | `dshChat.command` | `dsh web --port 0 --no-open` | 内部 DSH 的启动命令，原样执行，不追加参数；留空 = 不使用内部 DSH |
+| `dshChat.url` | `http://127.0.0.1:3080` | 外部 DSH 的 HTTP(S) 直连根地址（不要填登录链接或令牌） |
 | `dshChat.desktopExecutable` | 空 | DSH 桌面端可执行文件路径，需与桌面端使用同一个 DSH 主目录（如果没有特别配置过 DSH 主目录，那么默认就是满足的） |
 | `dshChat.supervisorIdleSec` | `10` | 内部 DSH 在无 VSCode 窗口连接后的退出宽限期，5–600 秒 |
-| `dshChat.autoConnect` | `true` | 启动时自动连接，无可用连接时自动启动服务 |
+
+### 会话与输入
+
+| 键 | 默认 | 作用 |
+|---|---|---|
+| `dshChat.agentPreset` | 空 | 新会话预设 id 或中英文显示名；空值使用服务端默认预设 |
 | `dshChat.autoSelection` | `selection` | 发送时自动把编辑器选区附带为引用：`off` 关闭 / `selection` 仅引用选区 / `file` 无选区时引用整个文件 |
+
+### 聊天界面
+
+| 键 | 默认 | 作用 |
+|---|---|---|
 | `dshChat.diffLayout` | `auto` | 编辑 diff：窄单栏 / 宽双栏，或固定 `unified` / `split` |
 | `dshChat.language` | `auto` | 聊天语言：跟随 VS Code，或 `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | 整数 px；`0` 跟随 VS Code，非零值最小 8 px，基准为 13px。字体会直接使用设定值，整个界面会根据设定值与基准值的比例进行缩放 |
 | `dshChat.questionBatch` | `1` | 问卷一次展开的题数；超出时逐题作答，已答记录默认收起、点开后也逐题复看，`0` 始终显示全部 |
 | `dshChat.turnProcessThreshold` | `5` | 结束后的过程段达到该工具数才折叠；含子代理派发；`0` 不折，`1–2` 总是折叠，不过单个调用仍平铺 |
 | `dshChat.openRealFileOnClick` | `false` | 文件链接（Markdown 链接、行内代码与已发出的文件引用）单击直接打开可编辑的真实文件；本机不可达时回退只读副本并在通知中说明 |
-| `dshChat.agentPreset` | 空 | 新会话预设 id 或中英文显示名；空值使用服务端默认预设 |
+
+### 证书与信任
+
+| 键 | 默认 | 作用 |
+|---|---|---|
+| `dshChat.internalCaFile` | 空 | 仅为内部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
+| `dshChat.externalCaFile` | 空 | 仅为外部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
+| `dshChat.trustSystemCertificates` | `true` | 校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主系统证书库中的 CA；关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 文件 |
 
 ## 使用
 
@@ -175,24 +192,41 @@ The desktop app (Electron) already runs a DSH service of its own, and the extens
 
 ## Settings
 
+### Startup & Connections
+
 | Key | Default | Purpose |
 |---|---|---|
-| `dshChat.url` | `http://127.0.0.1:3080` | HTTP(S) direct root address of the external DSH (do not paste a login link or token) |
-| `dshChat.internalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for internal DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
-| `dshChat.externalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for external DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
-| `dshChat.trustSystemCertificates` | `true` | Also trust CA certificates in the extension host's system certificate store when verifying HTTPS/WSS server certificates; when off, only the runtime's built-in trusted CAs and the CA certificate files configured for the target are used |
+| `dshChat.autoConnect` | `true` | Connect at startup; start the service automatically when no connection is available |
 | `dshChat.command` | `dsh web --port 0 --no-open` | Internal DSH launch command, executed verbatim without extra arguments; empty means no internal DSH |
+| `dshChat.url` | `http://127.0.0.1:3080` | HTTP(S) direct root address of the external DSH (do not paste a login link or token) |
 | `dshChat.desktopExecutable` | empty | Path of the DSH desktop app executable; both sides must use the same DSH home (the default is fine unless you have customised it) |
 | `dshChat.supervisorIdleSec` | `10` | Exit grace period for internal DSH once no VS Code window is connected, 5–600 seconds |
-| `dshChat.autoConnect` | `true` | Connect at startup; start the service automatically when no connection is available |
+
+### Sessions & Input
+
+| Key | Default | Purpose |
+|---|---|---|
+| `dshChat.agentPreset` | empty | New-session preset id or Chinese/English display name; empty uses the server default |
 | `dshChat.autoSelection` | `selection` | Attach the editor selection as a reference when sending: `off` disables it / `selection` references selections only / `file` also references the whole file without a selection |
+
+### Chat Interface
+
+| Key | Default | Purpose |
+|---|---|---|
 | `dshChat.diffLayout` | `auto` | Narrow unified / wide split diff, or fixed `unified` / `split` |
 | `dshChat.language` | `auto` | Follow VS Code, or use `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | Integer px; `0` follows VS Code, nonzero values are at least 8 px, baseline 13px. The font uses the value directly and the whole UI scales by its ratio to the baseline |
 | `dshChat.questionBatch` | `1` | Number of questions shown together; larger sets use one question per page, including completed records when opened (collapsed by default); `0` always shows all |
 | `dshChat.turnProcessThreshold` | `5` | Fold a finished process segment at this many tool calls, including subagent dispatches; `0` never folds, `1–2` always folds, single-call segments stay flat |
 | `dshChat.openRealFileOnClick` | `false` | Open the editable real file instead of a read-only copy when clicking a file link (Markdown links, inline code, and sent file references); falls back to the read-only copy with a notice when it is unavailable locally |
-| `dshChat.agentPreset` | empty | New-session preset id or Chinese/English display name; empty uses the server default |
+
+### Certificates & Trust
+
+| Key | Default | Purpose |
+|---|---|---|
+| `dshChat.internalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for internal DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
+| `dshChat.externalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for external DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
+| `dshChat.trustSystemCertificates` | `true` | Also trust CA certificates in the extension host's system certificate store when verifying HTTPS/WSS server certificates; when off, only the runtime's built-in trusted CAs and the CA certificate files configured for the target are used |
 
 ## Use
 

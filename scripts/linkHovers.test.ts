@@ -187,10 +187,12 @@ console.log("linkHovers: 作者 title 与完整目标合成、空值不编标题
     "真实文件与浏览器提示必须中英各一条",
   );
   const manifest = JSON.parse(read("package.json")) as {
-    contributes?: { configuration?: { properties?: Record<string, unknown> } };
+    contributes?: { configuration?: { properties?: Record<string, unknown> }[] };
   };
   assert.ok(
-    manifest.contributes?.configuration?.properties?.["dshChat.openRealFileOnClick"] !== undefined,
+    manifest.contributes?.configuration?.some(
+      (section) => section.properties?.["dshChat.openRealFileOnClick"] !== undefined,
+    ),
     "单击档必须是一条真实存在的配置项（界面读的是宿主下发的值）",
   );
 }

@@ -361,9 +361,13 @@ console.log("turnProcess: 配置阈值驱动折叠（0 永不折 / 1·2 等价 /
 // ---------- 15. package.json 的配置项声明与代码里的默认值对拍（questionBatch 同款） ----------
 {
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
-    contributes?: { configuration?: { properties?: Record<string, { type?: string; minimum?: number; default?: unknown }> } };
+    contributes?: {
+      configuration?: { properties?: Record<string, { type?: string; minimum?: number; default?: unknown }> }[];
+    };
   };
-  const config = pkg.contributes?.configuration?.properties?.["dshChat.turnProcessThreshold"];
+  const config = pkg.contributes?.configuration
+    ?.flatMap((section) => Object.entries(section.properties ?? {}))
+    .find(([key]) => key === "dshChat.turnProcessThreshold")?.[1];
   assert.ok(config, "package.json 必须有 dshChat.turnProcessThreshold 配置项");
   assert.strictEqual(config.type, "integer", "配置项是整数");
   assert.strictEqual(config.minimum, 0, "限定参数 >= 0");

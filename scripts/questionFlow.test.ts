@@ -165,9 +165,13 @@ console.log("questionFlow: 提交闸门覆盖全部题目 ✓");
     "问卷收场（已作答 / 已撤回）后要清掉这份草稿",
   );
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
-    contributes: { configuration: { properties: Record<string, { type?: string; minimum?: number; default?: unknown }> } };
+    contributes: {
+      configuration: { properties?: Record<string, { type?: string; minimum?: number; default?: unknown }> }[];
+    };
   };
-  const config = pkg.contributes.configuration.properties["dshChat.questionBatch"];
+  const config = pkg.contributes.configuration
+    .flatMap((section) => Object.entries(section.properties ?? {}))
+    .find(([key]) => key === "dshChat.questionBatch")?.[1];
   assert.ok(config, "package.json 必须有 dshChat.questionBatch 配置项");
   assert.strictEqual(config.type, "integer", "配置项是整数");
   assert.strictEqual(config.minimum, 0, "限定参数 >= 0");

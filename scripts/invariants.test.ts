@@ -269,10 +269,27 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   //     信任宿主系统证书库（工作区里的设置文件就能把连接导向伪造的服务）。
   //     它们都必须是 `machine` 作用域：
   //     工作区（尤其是克隆来的别人的仓库）不许覆盖它们。
-  const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
-    contributes?: { configuration?: { properties?: Record<string, { scope?: string; type?: string; default?: unknown }> } };
+  type SettingSchema = { scope?: string; type?: string; default?: unknown; order?: number };
+  type SettingSection = {
+    title?: string;
+    order?: number;
+    properties?: Record<string, SettingSchema>;
   };
-  const properties = manifest.contributes?.configuration?.properties ?? {};
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
+    contributes?: { configuration?: SettingSection[] };
+  };
+  const sections = manifest.contributes?.configuration;
+  assert.ok(
+    Array.isArray(sections) && sections.length > 0,
+    "configuration 必须是分成多个对象的数组，VS Code 才会在扩展设置下显示分组子菜单",
+  );
+  const settingEntries = sections.flatMap((section) => Object.entries(section.properties ?? {}));
+  assert.strictEqual(
+    new Set(settingEntries.map(([key]) => key)).size,
+    settingEntries.length,
+    "同一个配置键不能出现在多个分组里，否则 VS Code 会按先注册的形状显示并丢弃另一份",
+  );
+  const properties = Object.fromEntries(settingEntries) as Record<string, SettingSchema>;
   for (const key of [
     "dshChat.command",
     "dshChat.url",
@@ -299,6 +316,74 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     properties["dshChat.trustSystemCertificates"]?.default,
     true,
     "dshChat.trustSystemCertificates 必须默认开启",
+  );
+  const categoryOrders = sections.map((section) => section.order);
+  assert.ok(
+    categoryOrders.every((order) => typeof order === "number" && Number.isInteger(order)),
+    "每个配置分组都必须声明整数 order；未声明的分组会被 VS Code 排在已声明分组之后",
+  );
+  assert.strictEqual(
+    new Set(categoryOrders).size,
+    sections.length,
+    "配置分组的 order 必须唯一，否则同序分组会按标题重新排列",
+  );
+  const settingsUiGroups = [...sections]
+    .sort((a, b) => (a.order as number) - (b.order as number))
+    .map((section) => {
+      const settings = Object.entries(section.properties ?? {}).map(([key, schema]) => ({
+        key,
+        order: schema.order,
+      }));
+      assert.ok(
+        settings.every(({ order }) => typeof order === "number" && Number.isInteger(order)),
+        `${section.title} 的每个配置项都必须声明整数 order；未声明的项会被 VS Code 按字母排在已声明项之后`,
+      );
+      assert.strictEqual(
+        new Set(settings.map(({ order }) => order)).size,
+        settings.length,
+        `${section.title} 的配置项 order 必须唯一，否则同序项会按配置键名重新排列`,
+      );
+      return {
+        title: section.title,
+        keys: settings
+          .sort((a, b) => (a.order as number) - (b.order as number) || a.key.localeCompare(b.key))
+          .map(({ key }) => key),
+      };
+    });
+  assert.deepStrictEqual(
+    settingsUiGroups,
+    [
+      {
+        title: "%config.section.startupConnection%",
+        keys: [
+          "dshChat.autoConnect",
+          "dshChat.command",
+          "dshChat.url",
+          "dshChat.desktopExecutable",
+          "dshChat.supervisorIdleSec",
+        ],
+      },
+      {
+        title: "%config.section.sessionInput%",
+        keys: ["dshChat.agentPreset", "dshChat.autoSelection"],
+      },
+      {
+        title: "%config.section.chatInterface%",
+        keys: [
+          "dshChat.diffLayout",
+          "dshChat.language",
+          "dshChat.fontSize",
+          "dshChat.questionBatch",
+          "dshChat.turnProcessThreshold",
+          "dshChat.openRealFileOnClick",
+        ],
+      },
+      {
+        title: "%config.section.certificatesTrust%",
+        keys: ["dshChat.internalCaFile", "dshChat.externalCaFile", "dshChat.trustSystemCertificates"],
+      },
+    ],
+    `VS Code 设置界面须依次显示启动与连接、会话与输入、聊天界面、证书与信任四组，组内按声明顺序排列：${JSON.stringify(settingsUiGroups)}`,
   );
   assert.strictEqual(
     properties["dshChat.caFile"],

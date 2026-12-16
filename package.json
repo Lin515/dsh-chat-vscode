@@ -198,133 +198,170 @@
         }
       ]
     },
-    "configuration": {
-      "title": "DSH Chat",
-      "properties": {
-        "dshChat.autoConnect": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.autoConnect%"
-        },
-        "dshChat.autoSelection": {
-          "type": "string",
-          "enum": [
-            "off",
-            "selection",
-            "file"
-          ],
-          "default": "selection",
-          "markdownDescription": "%config.autoSelection%",
-          "enumDescriptions": [
-            "%config.autoSelection.off%",
-            "%config.autoSelection.selection%",
-            "%config.autoSelection.file%"
-          ]
-        },
-        "dshChat.command": {
-          "type": "string",
-          "scope": "machine",
-          "default": "dsh web --port 0 --no-open",
-          "markdownDescription": "%config.command%"
-        },
-        "dshChat.internalCaFile": {
-          "type": "string",
-          "scope": "machine",
-          "default": "",
-          "markdownDescription": "%config.internalCaFile%"
-        },
-        "dshChat.desktopExecutable": {
-          "type": "string",
-          "scope": "machine",
-          "default": "",
-          "markdownDescription": "%config.desktopExecutable%"
-        },
-        "dshChat.supervisorIdleSec": {
-          "type": "number",
-          "default": 10,
-          "minimum": 5,
-          "maximum": 600,
-          "markdownDescription": "%config.supervisorIdleSec%"
-        },
-        "dshChat.url": {
-          "type": "string",
-          "scope": "machine",
-          "default": "http://127.0.0.1:3080",
-          "markdownDescription": "%config.url%"
-        },
-        "dshChat.externalCaFile": {
-          "type": "string",
-          "scope": "machine",
-          "default": "",
-          "markdownDescription": "%config.externalCaFile%"
-        },
-        "dshChat.trustSystemCertificates": {
-          "type": "boolean",
-          "scope": "machine",
-          "default": true,
-          "description": "%config.trustSystemCertificates%"
-        },
-        "dshChat.diffLayout": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "unified",
-            "split"
-          ],
-          "default": "auto",
-          "enumDescriptions": [
-            "%config.diffLayout.auto%",
-            "%config.diffLayout.unified%",
-            "%config.diffLayout.split%"
-          ],
-          "markdownDescription": "%config.diffLayout%"
-        },
-        "dshChat.language": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "zh-cn",
-            "en"
-          ],
-          "default": "auto",
-          "enumDescriptions": [
-            "%config.language.auto%",
-            "%config.language.zh%",
-            "%config.language.en%"
-          ],
-          "markdownDescription": "%config.language%"
-        },
-        "dshChat.fontSize": {
-          "type": "integer",
-          "default": 0,
-          "minimum": 0,
-          "markdownDescription": "%config.fontSize%"
-        },
-        "dshChat.questionBatch": {
-          "type": "integer",
-          "default": 1,
-          "minimum": 0,
-          "markdownDescription": "%config.questionBatch%"
-        },
-        "dshChat.turnProcessThreshold": {
-          "type": "integer",
-          "default": 5,
-          "minimum": 0,
-          "markdownDescription": "%config.turnProcessThreshold%"
-        },
-        "dshChat.openRealFileOnClick": {
-          "type": "boolean",
-          "default": false,
-          "description": "%config.openRealFileOnClick%"
-        },
-        "dshChat.agentPreset": {
-          "type": "string",
-          "scope": "machine",
-          "default": "",
-          "markdownDescription": "%config.agentPreset%"
+    "configuration": [
+      {
+        "title": "%config.section.startupConnection%",
+        "order": 10,
+        "properties": {
+          "dshChat.autoConnect": {
+            "order": 10,
+            "type": "boolean",
+            "default": true,
+            "description": "%config.autoConnect%"
+          },
+          "dshChat.command": {
+            "order": 20,
+            "type": "string",
+            "scope": "machine",
+            "default": "dsh web --port 0 --no-open",
+            "markdownDescription": "%config.command%"
+          },
+          "dshChat.url": {
+            "order": 30,
+            "type": "string",
+            "scope": "machine",
+            "default": "http://127.0.0.1:3080",
+            "markdownDescription": "%config.url%"
+          },
+          "dshChat.desktopExecutable": {
+            "order": 40,
+            "type": "string",
+            "scope": "machine",
+            "default": "",
+            "markdownDescription": "%config.desktopExecutable%"
+          },
+          "dshChat.supervisorIdleSec": {
+            "order": 50,
+            "type": "number",
+            "default": 10,
+            "minimum": 5,
+            "maximum": 600,
+            "markdownDescription": "%config.supervisorIdleSec%"
+          }
+        }
+      },
+      {
+        "title": "%config.section.sessionInput%",
+        "order": 20,
+        "properties": {
+          "dshChat.agentPreset": {
+            "order": 10,
+            "type": "string",
+            "scope": "machine",
+            "default": "",
+            "markdownDescription": "%config.agentPreset%"
+          },
+          "dshChat.autoSelection": {
+            "order": 20,
+            "type": "string",
+            "enum": [
+              "off",
+              "selection",
+              "file"
+            ],
+            "default": "selection",
+            "markdownDescription": "%config.autoSelection%",
+            "enumDescriptions": [
+              "%config.autoSelection.off%",
+              "%config.autoSelection.selection%",
+              "%config.autoSelection.file%"
+            ]
+          }
+        }
+      },
+      {
+        "title": "%config.section.chatInterface%",
+        "order": 30,
+        "properties": {
+          "dshChat.diffLayout": {
+            "order": 10,
+            "type": "string",
+            "enum": [
+              "auto",
+              "unified",
+              "split"
+            ],
+            "default": "auto",
+            "enumDescriptions": [
+              "%config.diffLayout.auto%",
+              "%config.diffLayout.unified%",
+              "%config.diffLayout.split%"
+            ],
+            "markdownDescription": "%config.diffLayout%"
+          },
+          "dshChat.language": {
+            "order": 20,
+            "type": "string",
+            "enum": [
+              "auto",
+              "zh-cn",
+              "en"
+            ],
+            "default": "auto",
+            "enumDescriptions": [
+              "%config.language.auto%",
+              "%config.language.zh%",
+              "%config.language.en%"
+            ],
+            "markdownDescription": "%config.language%"
+          },
+          "dshChat.fontSize": {
+            "order": 30,
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "markdownDescription": "%config.fontSize%"
+          },
+          "dshChat.questionBatch": {
+            "order": 40,
+            "type": "integer",
+            "default": 1,
+            "minimum": 0,
+            "markdownDescription": "%config.questionBatch%"
+          },
+          "dshChat.turnProcessThreshold": {
+            "order": 50,
+            "type": "integer",
+            "default": 5,
+            "minimum": 0,
+            "markdownDescription": "%config.turnProcessThreshold%"
+          },
+          "dshChat.openRealFileOnClick": {
+            "order": 60,
+            "type": "boolean",
+            "default": false,
+            "description": "%config.openRealFileOnClick%"
+          }
+        }
+      },
+      {
+        "title": "%config.section.certificatesTrust%",
+        "order": 40,
+        "properties": {
+          "dshChat.internalCaFile": {
+            "order": 10,
+            "type": "string",
+            "scope": "machine",
+            "default": "",
+            "markdownDescription": "%config.internalCaFile%"
+          },
+          "dshChat.externalCaFile": {
+            "order": 20,
+            "type": "string",
+            "scope": "machine",
+            "default": "",
+            "markdownDescription": "%config.externalCaFile%"
+          },
+          "dshChat.trustSystemCertificates": {
+            "order": 30,
+            "type": "boolean",
+            "scope": "machine",
+            "default": true,
+            "description": "%config.trustSystemCertificates%"
+          }
         }
       }
-    }
+    ]
   },
   "scripts": {
     "build": "node esbuild.mjs --production",
