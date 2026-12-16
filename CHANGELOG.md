@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.17.0（2026-12-16）
+
+### 中文
+
+- 新增：内部与外部 DSH 连接可分别额外信任自定义 PEM CA 证书，以连接使用私有 CA 的 HTTPS/WSS 服务。
+- 改进：授权卡的风险说明改为提示使用本扩展的停止按钮或「DSH: 停止生成」命令停止自动化操作。
+- 修复：手动输入访问令牌后若会话凭据无法保存，明确提示保存失败并保持原连接不变，不再误报为令牌校验失败。
+
+### English
+
+- Added: Internal and external DSH connections can each trust an additional PEM CA certificate to connect to HTTPS/WSS servers that use a private CA.
+- Improved: The permission card's risk notice now points to this extension's stop button and the “DSH: Stop Generating” command.
+- Fixed: If the session credential obtained from a manually entered access token cannot be saved, the extension now clearly reports the save failure and leaves the current connection unchanged instead of misreporting it as a token check failure.
+
 ## 0.16.0（2026-12-14）
 
 ### 中文
