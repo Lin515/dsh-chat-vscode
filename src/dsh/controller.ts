@@ -3523,6 +3523,11 @@ export class ChatController implements vscode.Disposable {
     return (this.transportConsent ??= new PlaintextHttpConsent((risk) => this.confirmPlaintextHttp(risk)));
   }
 
+  /** 明文许可的生命周期边界：终态、显式新连接 / 重启或窗口释放。端点变化由 observeEndpoint 管。 */
+  private resetPlaintextConsent(): void {
+    this.transportConsent?.invalidate();
+  }
+
   /**
    * 明文 HTTP + 自定义 CA 的原生模态警告。
    *
@@ -3618,8 +3623,8 @@ export class ChatController implements vscode.Disposable {
       this.setConnection("stopped");
       return;
     }
-    // 换目标就是新的连接生命周期：明文 HTTP 的旧许可不能跨目标复用。
-    if (previousTarget !== undefined && previousTarget !== target) this.consent().invalidate();
+    // 换目标就是新的连接生命周期：在等待 ensure 之前就作废旧许可与旧应答。
+    if (previousTarget !== undefined && previousTarget !== target) this.resetPlaintextConsent();
     // 通用入口首次选路也要留下粘性目标：断线后心跳据此重新发现桌面端的新端口。
     this.target = { kind: target, mayStart: options.start === true };
     return this.attempts.run({ target, mayStart: options.start === true }, (round) => this.connectOnce(round));
@@ -3726,8 +3731,12 @@ export class ChatController implements vscode.Disposable {
       // `adoptClient` 已经按连接世代整体作废旧缓存，这里只清当前这几条待用记录。
       this.workspaceRegistrations.clear();
       client.connect();
-      await this.loadModels();
-      await this.refreshSessions();
+      await this.loadModels(round);
+      if (round.stale()) {
+        round.discard();
+        return;
+      }
+      await this.refreshSessions(round);
       // 用户在这一轮跑着的时候按了「停止连接」，或已换了目标：**刚建好的连接也要收掉**。
       // 到这里才收，是因为上面几步（换 cookie、拉模型、拉会话）都要一两秒，而"停止"
       // 恰恰可能落在这个窗口里；漏掉的话，用户按了停止却照样被连上，而且连上之后
@@ -3740,6 +3749,9 @@ export class ChatController implements vscode.Disposable {
         this.attempts.abandon(round);
         return;
       }
+      // 用户显式动作（start:true）真正建起连接后，重新打开自动重连意图；只在这一轮
+      // 仍然有效且成功时做，过期或自动路径不得借此复活被叫停的连接。
+      if (round.mayStart) this.attempts.reopen();
       this.setConnection("connected");
       // 不再自动建会话：每个窗口的会话由它自己的首次动作（发消息/新建/切会话）
       // 按需建立，空窗口保持空态——多窗口各自为政，互不同步。
@@ -3797,7 +3809,7 @@ export class ChatController implements vscode.Disposable {
     // **证书校验失败**：明确需要用户动作（信任该 CA / 换证书），重试解决不了。传输层已经
     // 判过原因，这里停止自动重连并保留错误原因；不能当成"要输入令牌"或普通网络抖动。
     if (error instanceof DshTlsError) {
-      this.enterTlsError(error);
+      this.enterTlsError(error, roundTarget);
       return;
     }
     const detail = this.describeError(error);
@@ -3876,16 +3888,18 @@ export class ChatController implements vscode.Disposable {
    * 收场，否则某条路径留下的旧 `DshClient` 会继续退避重连或迟到回调，把错误态覆盖回
    * "连接中"甚至"已连接"。用户随后显式点连接按钮会开新轮、新客户端重新探测。
    */
-  private enterTlsError(error: DshTlsError): void {
+  private enterTlsError(error: DshTlsError, target: DshTarget | undefined = this.target?.kind): void {
     const detail = this.describeError(error);
     this.loginRetry = undefined;
     // 证书错误不是认证问题：不要把「输入令牌」留在界面上；更不碰已保存的 cookie。
     this.setNeedsToken(false);
     this.attempts.markRetry(false);
-    this.consent().invalidate();
     this.attempts.retarget();
     this.log(`[connect] 证书校验失败（需要用户动作，不再自动重试）：${detail}`);
     this.setConnection("error", detail);
+    // 内部目标在 retarget 已中止等待后还要单独交还 supervisor 占用；收场档位与失败
+    // 兜底归连接账本，且先落 error 后管理器推送的 stopped(gone) 不会覆盖终态标记。
+    this.attempts.releaseAfterTlsFailure(target);
   }
 
   /** 自管服务器：启动令牌来自会合文件，认证失败只能如实报错。 */
@@ -4127,14 +4141,31 @@ export class ChatController implements vscode.Disposable {
     } finally {
       probe.dispose();
     }
-    if (cookie) await this.secrets.store(sessionSecretKey(baseUrl), cookie);
+    if (cookie) {
+      try {
+        await this.secrets.store(sessionSecretKey(baseUrl), cookie);
+      } catch {
+        // 过期动作静默；当前动作只提示保存失败，不把令牌 / cookie / 底层错误原文带进通知或日志。
+        if (stale()) return;
+        this.log("[auth] 保存 DSH 会话 cookie 失败：不重连、不写入明文许可");
+        void vscode.window.showErrorMessage(
+          vscode.l10n.t(
+            "Could not save the DSH session cookie securely. The connection was not restarted; check that VS Code SecretStorage is available and try again.",
+          ),
+        );
+        return;
+      }
+    }
     if (stale()) {
       this.log("[auth] 保存会话期间目标或连接生命周期已变化：不重建连接");
       return;
     }
     // 显式确认与校验都成功，且仍是同一外部目标 / 生命周期 / 端点：把本次许可交给随后
     // 立即发起的同端点重连复用；失败、取消、过期与其它目标都不写连接许可。
-    if (risk && this.target?.kind === "external") {
+    // 尚无粘性目标（autoConnect 关闭）时按即刻选路结果判断：只有随后确实连外部才交接，
+    // 不能把这次外部确认写进内部或其它目标的许可。
+    const reconnectTarget = this.target?.kind ?? this.preferredTarget();
+    if (risk && reconnectTarget === "external") {
       this.consent().grantExplicit(risk, baseUrl, lifecycle);
     }
 
@@ -4620,6 +4651,9 @@ export class ChatController implements vscode.Disposable {
   }
 
   private setConnection(state: "connecting" | "connected" | "disconnected" | "error" | "stopped", detail?: string): void {
+    // 终态就是连接生命周期的终结：明文许可与挂起确认一并作废。即使状态早已是同一终态，
+    // 也要让其间新启动的显式动作（如 setToken 等待输入 / 确认）的迟到应答失效。
+    if (state === "error" || state === "stopped") this.resetPlaintextConsent();
     // 自动重连的断线窗口里，旧 HTTP 请求可能先于下一次 connected 回调返回。
     if (this.connection === "connected" && state !== "connected") {
       // 不能等到 onConnected 重开流：同一 client 的旧回执和重试定时器此刻就须失效。
@@ -4706,7 +4740,7 @@ export class ChatController implements vscode.Disposable {
     this.target = { kind: "internal", mayStart: true };
     this.userChoseConnection = true;
     // 显式重启会断开再建立内部连接：明文 HTTP 的确认按新生命周期重新询问。
-    this.consent().invalidate();
+    this.resetPlaintextConsent();
     this.attempts.reopen();
     this.connectPhase = "connecting";
     // 接入的是**别的窗口**拉起的后台时，「重启内部 DSH」会打断所有窗口（supervisor 杀 dsh
@@ -4841,8 +4875,6 @@ export class ChatController implements vscode.Disposable {
    * 写不进状态，界面停住等用户动作。
    */
   private finalizeTerminalStop(detail?: string): void {
-    // 后台亲口告别（stop / idle）：这一条连接生命周期已经终结，明文 HTTP 的许可随内存作废。
-    this.consent().invalidate();
     if (this.client || this.attempts.retryable || this.attempts.autoReconnect) {
       this.log(`[connect] 后台已终结（${detail ?? "supervisor goodbye"}）：收掉连接与重连意图，界面给按钮`);
     }
@@ -5083,7 +5115,7 @@ export class ChatController implements vscode.Disposable {
   private beginConnect(kind: DshTarget, mayStart: boolean, phase: ConnectPhase): void {
     this.loginRetry = undefined;
     // 用户显式点了连接 / 启动按钮：新的连接生命周期，明文 HTTP 的旧许可不再复用。
-    this.consent().invalidate();
+    this.resetPlaintextConsent();
     this.attempts.reopen();
     this.target = { kind, mayStart };
     this.connectPhase = phase;
@@ -5132,8 +5164,6 @@ export class ChatController implements vscode.Disposable {
     this.userChoseConnection = true;
     if (this.connection !== "connecting" && this.connection !== "disconnected") return;
     this.log("[connect] 用户点了「停止连接」");
-    // 显式断开：作废旧许可，并让此时还在弹的确认应答失效（迟到的允许也不算数）。
-    this.consent().invalidate();
     // **真的停下来**：关闸 + 作废在途轮 + 中止管理器的等待 + 收跟随流 + dispose 客户端
     // （连带停掉它自己的无限重连）+ 交还内部后台的占用，全部按定死的顺序在模块里做。
     // 只改两个布尔量是不够的——`DshClient` 断线后会自动重连，它的回调会把界面反复拉回
@@ -5174,9 +5204,6 @@ export class ChatController implements vscode.Disposable {
       this.log("[server] 没有配置 dshChat.command（内部那一轴已关闭），「停止内部 DSH」忽略");
       return false;
     }
-    // 停的是内部那一套：内部目标 / 尚未定目标时作废旧许可；连外部或桌面端时不动其确认，
-    // 因为那条连接与本次停止无关。
-    if (this.target?.kind !== "external" && this.target?.kind !== "desktop") this.consent().invalidate();
     return this.attempts.stopInternal(this.target?.kind);
   }
 
@@ -5222,7 +5249,7 @@ export class ChatController implements vscode.Disposable {
    * （没有打开文件夹时，窗口有目录就只看那条 cwd 下的会话，停空态则只看未分组，
    * 见 `visibleForView`）。
    */
-  async refreshSessions(): Promise<void> {
+  async refreshSessions(round?: ConnectionRound): Promise<void> {
     if (!this.client) return;
     try {
       const { value, applied, generation, requestSeq, activityChanges, timingChanges } =
@@ -5360,6 +5387,9 @@ export class ChatController implements vscode.Disposable {
       // 血缘索引来自同一份列表：已绑定的窗口（含子代理页）都可能是第一次拿到完整的树
       this.redeliverSubagentTrees();
     } catch (error) {
+      // 建立连接时的初始化刷新属于当前那一轮：TLS 终态不能像普通业务错误一样被吞掉，
+      // 否则初始化结束仍会把连接标成 connected。其他后台刷新不传 round，继续容错。
+      if (round && error instanceof DshTlsError) throw error;
       this.log(`[sessions] 列表获取失败：${this.describeError(error)}`);
     }
   }
@@ -10154,7 +10184,7 @@ export class ChatController implements vscode.Disposable {
     return this.imageCaps.get(`${provider}:${model}`) ?? true;
   }
 
-  private async refreshImageCaps(): Promise<void> {
+  private async refreshImageCaps(round?: ConnectionRound): Promise<void> {
     if (!this.client) return;
     try {
       const described = await this.client.settingsDescribe();
@@ -10217,11 +10247,12 @@ export class ChatController implements vscode.Disposable {
       // 服务端不再表态，只剩这一条来源）。它一变会重折算预设目录并推帧。
       this.applyDeveloperTools(described.namespaces ?? []);
     } catch (error) {
+      if (round && error instanceof DshTlsError) throw error;
       this.log(`[models] 图片输入能力读取失败：${this.describeError(error)}`);
     }
   }
 
-  private async loadModels(): Promise<void> {
+  private async loadModels(round?: ConnectionRound): Promise<void> {
     if (!this.client) return;
     try {
       const catalog = await this.client.modelCatalog();
@@ -10239,7 +10270,7 @@ export class ChatController implements vscode.Disposable {
       // 模型目录是全局共享的；「当前模型」是会话级状态，各域各自推给绑定它的窗口
       this.emitAll({ type: "models", groups: this.models });
       // 图片能力来自设置命名空间，在选定默认/当前模型前刷新
-      await this.refreshImageCaps();
+      await this.refreshImageCaps(round);
       // 部署默认模型可能早已被读成「裸 id、没有档位表」的缓存——`loadDefaults` 不挑
       // 时机（重载窗口恢复会话的 baseline 那条路就会在目录到达前触发），而
       // `defaultsLoaded` 一旦置位就不再重读。目录到手就在这里把展示名 / 思考档位 /
@@ -10265,8 +10296,9 @@ export class ChatController implements vscode.Disposable {
         );
         replayed = true;
       }
-      if (!replayed) await this.loadDefaults();
+      if (!replayed) await this.loadDefaults(round);
     } catch (error) {
+      if (round && error instanceof DshTlsError) throw error;
       this.log(`[models] 目录获取失败：${this.describeError(error)}`);
     }
   }
@@ -10300,7 +10332,7 @@ export class ChatController implements vscode.Disposable {
    * 两个默认同源同读（`defaultsLoaded` 闸住重复 RPC），读完各自铺开：
    * 域走 `applyDefaultModelToScopes`，空态窗口走 `refreshPendingDefaults`。
    */
-  private async loadDefaults(): Promise<void> {
+  private async loadDefaults(round?: ConnectionRound): Promise<void> {
     if (!this.client) return;
     if (this.defaultsLoaded) {
       this.applyDefaultModelToScopes();
@@ -10328,6 +10360,7 @@ export class ChatController implements vscode.Disposable {
       this.applyDefaultModelToScopes();
       this.refreshPendingDefaults();
     } catch (error) {
+      if (round && error instanceof DshTlsError) throw error;
       this.log(`[models] 部署默认读取失败：${this.describeError(error)}`);
     }
   }
@@ -15309,7 +15342,7 @@ export class ChatController implements vscode.Disposable {
   dispose(): void {
     this.disposed = true;
     // 窗口释放：挂起的明文 HTTP 确认应答一律作废（迟到的允许不得再放行）。
-    this.transportConsent?.invalidate();
+    this.resetPlaintextConsent();
     this.loginRetry = undefined;
     this.selection.dispose();
     this.trajectoryResults.closeAll();

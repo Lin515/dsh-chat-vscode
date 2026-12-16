@@ -24,6 +24,7 @@
   "The token cannot be empty": "令牌不能为空",
   "No external DSH server is configured (dshChat.url): the extension starts the server itself, so the token is obtained automatically and does not need to be entered.": "当前没有配置外部 DSH 服务器（dshChat.url）：服务器由扩展自行启动，令牌会自动获取，无需填写。",
   "Token check failed: {0}": "令牌校验失败：{0}",
+  "Could not save the DSH session cookie securely. The connection was not restarted; check that VS Code SecretStorage is available and try again.": "无法安全保存 DSH 会话 cookie，连接未重新建立。请确认 VS Code 的 SecretStorage 可用后重试。",
   "The DSH server has been restarted.": "DSH 服务器已重启。",
   "This session is running and cannot be deleted.": "该会话正在运行，无法删除。",
   "Cannot delete the session you are currently viewing; switch to another session first.": "不能删除当前正在查看的会话，请先切换到其他会话。",

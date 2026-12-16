@@ -68,7 +68,7 @@
 - [desktopOpen.test.ts](<desktopOpen.test.ts>) — 顶栏「打开 DSH 桌面端」的宿主接线（真 `ChatController`）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上，其余一律保持浏览器）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时给一条共享通知、没配可执行文件时不 spawn。
 - [connectSnapshot.test.ts](<connectSnapshot.test.ts>) — `SupervisorManager.snapshot()` 只读快照；其中一组钉住「收掉内部连接只作废内部那一份，外部与桌面端的就绪信息留着」（`status.info.ownership` 是界面那颗「打开」按钮的判据）。
 - [connectionStop.test.ts](<connectionStop.test.ts>) — 连接收场的**接线**：档位只在一个地方拼（控制器不直接调管理器的停止入口）、四个落点各走哪个收场意图、回调身份判据走轮次、两道闸归账本；另一半是管理器侧的心跳兜底顺序与 `release` 同时断与挡。
-- [connectionAttempts.test.ts](<connectionAttempts.test.ts>) — 连接收场的**行为**（真 `ChatController` + 假客户端 / 假服务端）：等待中停止、换目标留着同后台占用、旧客户端迟到回调不许写状态、收场不重复 dispose、迟到完成不覆盖新连接、外部目标下停内部后台不动本窗口连接、叫停后心跳不接回、显式动作重连，以及模块面的终止顺序与「放弃一轮不动不属于它的连接」。
+- [connectionAttempts.test.ts](<connectionAttempts.test.ts>) — 连接收场的**行为**（真 `ChatController` + 假客户端 / 假服务端）：等待中停止、换目标留着同后台占用、旧客户端迟到回调不许写状态、收场不重复 dispose、迟到完成不覆盖新连接、外部目标下停内部后台不动本窗口连接、叫停后心跳不接回、显式动作重连，以及模块面的终止顺序与「放弃一轮不动不属于它的连接」；另覆盖内部认证成功后首次模型目录 / 会话列表的证书终态不被吞、普通业务错误仍容错、旧轮迟到不污染新轮，以及内部 self / peer 的 HTTP 认证或 WSS 证书终态交还 supervisor 占用而外部不额外交还。
 - [clientDispose.test.ts](<clientDispose.test.ts>) — `DshClient.dispose()` 真能停掉自己的无限重连。
 - [modelCatalogRoute.test.ts](<modelCatalogRoute.test.ts>) — 端点换代的双读：模型目录（`models/catalog` ↔ `session/modelCatalog`）与原生桌面打开（`desktopFiles/*` ↔ `session/canOpenWorkspacePath` / `openWorkspacePath`）新名优先、仅「端点不在」才回退并记住可用代，传输失败不回退。
 - [autoConnectConfig.test.ts](<autoConnectConfig.test.ts>) — `dshChat.autoConnect` 改动即时生效、只更新自动路径的许可，不提示重载窗口，也不再触发连接。

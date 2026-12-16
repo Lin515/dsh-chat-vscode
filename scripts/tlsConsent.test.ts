@@ -25,6 +25,7 @@
 import type { DshClient } from "../src/dsh/client";
 import {
   executedCommands,
+  nativeErrors,
   openedExternalUrls,
   resetWarnings,
   setWarningResponder,
@@ -186,6 +187,11 @@ interface Internals {
   connectionDetail: string | undefined;
   client: { baseUrl: string } | undefined;
   target: { kind: string; mayStart: boolean } | undefined;
+  facts: { internalRunning: boolean; internalConfigured: boolean; externalReachable: boolean };
+  consent: () => {
+    revision: number;
+    isAuthorized(risk: { target: string; origin: string }): boolean;
+  };
   attempts: { autoReconnect: boolean; retryable: boolean; inFlight: unknown };
   teardownStreams: () => void;
 }
@@ -206,6 +212,7 @@ function makeHarness(options: HarnessOptions = {}) {
   let statusInfo: unknown;
   let externalProbes = 0;
   let freshTokenImpl: (expectedBaseUrl: string) => string | undefined = () => undefined;
+  let storeSecretImpl: ((key: string, value: string) => Promise<void>) | undefined;
   const secretStore = new Map<string, string>();
 
   const server = {
@@ -284,6 +291,10 @@ function makeHarness(options: HarnessOptions = {}) {
       },
       get: async (key: string) => secretStore.get(key),
       store: async (key: string, value: string) => {
+        if (storeSecretImpl) {
+          await storeSecretImpl(key, value);
+          return;
+        }
         secretStore.set(key, value);
       },
     } as never,
@@ -309,6 +320,9 @@ function makeHarness(options: HarnessOptions = {}) {
     freshTokenCalls,
     setFreshToken(fn: (expectedBaseUrl: string) => string | undefined) {
       freshTokenImpl = fn;
+    },
+    setSecretStoreImpl(fn: ((key: string, value: string) => Promise<void>) | undefined) {
+      storeSecretImpl = fn;
     },
     resolveEnsure(index: number, info: unknown) {
       ensures[index].resolve(info);
@@ -977,6 +991,306 @@ for (const ownership of ["self", "peer"] as const) {
     "旧轮令牌返回后已过期：不再请求 /api、不写 cookie、不重连",
     listCalls === 0 && h.secretStore.size === 0 && h.ensureCalls.length === 0 && h.clients[0].disposed === 1,
     `list=${listCalls} secrets=${h.secretStore.size} ensures=${h.ensureCalls.length} disposed=${h.clients[0]?.disposed}`,
+  );
+}
+
+// ---------- 8e. 外部认证终态（取消输入令牌）后，显式动作必须重新询问明文许可 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  let prompts = 0;
+  let firstTokenClient = true;
+  const h = makeHarness({
+    externalUrl: EXTERNAL_HTTP,
+    configure: (client, token) => {
+      if (token === undefined && firstTokenClient) {
+        firstTokenClient = false;
+        client.listSessions = async () => {
+          throw new DshAuthError("需要登录");
+        };
+      }
+    },
+  });
+  h.internals.promptForToken = async () => {
+    prompts += 1;
+    return undefined;
+  };
+  const first = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
+  await first;
+  await flush();
+  check(
+    "外部明文允许后取消输入令牌：进入需用户动作的终态",
+    warningCalls.length === 1 && prompts === 1 && h.internals.connection === "error" && h.internals.needsToken === true,
+    `warnings=${warningCalls.length} prompts=${prompts} ${h.internals.connection} needsToken=${h.internals.needsToken}`,
+  );
+  check(
+    "取消输入令牌的终态作废刚取得的明文许可",
+    !h.internals.consent().isAuthorized({ target: "external", origin: "http://external.example" }),
+  );
+  h.internals.promptForToken = async () => "entered";
+  const explicit = h.controller.ensureConnected({ start: true });
+  await flush();
+  h.resolveEnsure(1, EXTERNAL_HTTP_INFO);
+  await waitFor(() => warningCalls.length === 2, "显式动作重新确认明文许可");
+  await explicit;
+  await flush();
+  check(
+    "认证终态后的新显式连接重新询问明文许可并连接成功",
+    warningCalls.length === 2 && h.internals.connection === "connected",
+    `warnings=${warningCalls.length} ${h.internals.connection}`,
+  );
+}
+
+// ---------- 8f. 取消明文确认后，成功的显式重连重新开启自动重连意图 ----------
+{
+  resetWarnings();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = async () => "entered";
+  const first = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
+  await first;
+  await flush();
+  check(
+    "前置：取消明文确认后停在按钮态且自动重连意图关闭",
+    warningCalls.length === 1 && h.internals.connection === "stopped" && h.internals.attempts.autoReconnect === false,
+    `warnings=${warningCalls.length} ${h.internals.connection} auto=${h.internals.attempts.autoReconnect}`,
+  );
+  allowWarningByDefault();
+  const pending = h.controller.setToken();
+  await waitFor(() => h.ensureCalls.length === 2, "setToken 重新连接");
+  h.resolveEnsure(1, EXTERNAL_HTTP_INFO);
+  await pending;
+  await flush();
+  const current = h.clients[h.clients.length - 1];
+  check(
+    "setToken 成功重连后重新开启自动重连意图且不重复问明文许可",
+    h.internals.connection === "connected" &&
+      h.internals.attempts.autoReconnect === true &&
+      h.internals.attempts.retryable === true &&
+      warningCalls.length === 2,
+    `warnings=${warningCalls.length} ${h.internals.connection} auto=${h.internals.attempts.autoReconnect} retry=${h.internals.attempts.retryable}`,
+  );
+  current.emit("disconnected");
+  await flush();
+  check(
+    "重新开启后当前客户端掉线进入重连态，而不是停在 connected",
+    h.internals.connection === "connecting" && h.internals.attempts.retryable === true,
+    `${h.internals.connection} retry=${h.internals.attempts.retryable}`,
+  );
+}
+
+// ---------- 8i. 已处 stopped 的再次终态收场、以及 ensureConnected 目标切换，都让等待中的显式动作过期 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const tokenGate = deferred<string | undefined>();
+  let prompts = 0;
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = () => {
+    prompts += 1;
+    return tokenGate.promise;
+  };
+  h.internals.target = undefined;
+  h.internals.connection = "stopped";
+  const pending = h.controller.setToken();
+  await waitFor(() => prompts === 1, "setToken 等待输入令牌");
+  await h.controller.stopServer();
+  await flush();
+  tokenGate.resolve("entered");
+  await pending;
+  await flush();
+  check(
+    "已在 stopped 时显式停止内部：等待输入的 setToken 旧应答作废",
+    warningCalls.length === 0 &&
+      h.clients.length === 0 &&
+      h.ensureCalls.length === 0 &&
+      h.secretStore.size === 0,
+    `warnings=${warningCalls.length} clients=${h.clients.length} ensures=${h.ensureCalls.length} secrets=${h.secretStore.size}`,
+  );
+}
+
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const tokenGate = deferred<string | undefined>();
+  let prompts = 0;
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = () => {
+    prompts += 1;
+    return tokenGate.promise;
+  };
+  h.internals.target = { kind: "external", mayStart: false };
+  h.internals.connection = "stopped";
+  const pending = h.controller.setToken();
+  await waitFor(() => prompts === 1, "setToken 等待输入令牌（目标切换前）");
+  const switching = h.controller.ensureConnected({ start: true, target: "desktop" });
+  await waitFor(
+    () => h.ensureCalls.length === 1 && h.ensureCalls[0].target === "desktop",
+    "切到 desktop 等待 ensure",
+  );
+  tokenGate.resolve("entered");
+  await pending;
+  await flush();
+  check(
+    "ensureConnected 目标切到 desktop 后，等待输入的 setToken 旧应答在 ensure 返回前就作废",
+    warningCalls.length === 0 &&
+      h.clients.length === 0 &&
+      h.secretStore.size === 0 &&
+      h.internals.target?.kind === "desktop",
+    `warnings=${warningCalls.length} clients=${h.clients.length} secrets=${h.secretStore.size} target=${h.internals.target?.kind}`,
+  );
+  h.resolveEnsure(0, { baseUrl: "http://desktop.example/", cookie: "desktop-cookie", ownership: "desktop" });
+  await switching;
+  await flush();
+  check(
+    "目标切换后的连接照常建立，旧 setToken 没有建客户端、写 secret 或弹确认",
+    warningCalls.length === 0 &&
+      h.clients.length === 1 &&
+      h.clients[0].usedCookies.includes("desktop-cookie") &&
+      h.secretStore.size === 0 &&
+      h.internals.connection === "connected",
+    `warnings=${warningCalls.length} clients=${h.clients.length} secrets=${h.secretStore.size} ${h.internals.connection}`,
+  );
+}
+
+// ---------- 8g. setToken 尚无 target 且选路为外部：同一外部端点只问一次，不误授权其它目标 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = async () => "entered";
+  h.internals.target = undefined;
+  h.internals.connection = "stopped";
+  h.internals.facts.internalRunning = false;
+  h.internals.facts.internalConfigured = true;
+  h.internals.facts.externalReachable = true;
+  const pending = h.controller.setToken();
+  await waitFor(() => h.ensureCalls.length === 1, "setToken 按选路重连外部");
+  check(
+    "尚无 target 时按 preferredTarget 选外部并发起显式重连",
+    h.ensureCalls[0].target === "external" && h.ensureCalls[0].start === true,
+    JSON.stringify(h.ensureCalls[0]),
+  );
+  h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
+  await pending;
+  await flush();
+  const consent = h.internals.consent();
+  check(
+    "验证成功后立即同外部端点重连复用本次许可：只问一次",
+    warningCalls.length === 1 && h.internals.connection === "connected" && h.clients.length === 2,
+    `warnings=${warningCalls.length} clients=${h.clients.length} ${h.internals.connection}`,
+  );
+  check(
+    "交接的许可只覆盖已选外部端点，不授权内部或其它外部 origin",
+    consent.isAuthorized({ target: "external", origin: "http://external.example" }) &&
+      !consent.isAuthorized({ target: "internal", origin: "http://external.example" }) &&
+      !consent.isAuthorized({ target: "external", origin: "http://other.example" }),
+  );
+}
+
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = async () => "entered";
+  h.internals.target = undefined;
+  h.internals.connection = "stopped";
+  h.internals.facts.internalRunning = true;
+  h.internals.facts.internalConfigured = true;
+  h.internals.facts.externalReachable = true;
+  const pending = h.controller.setToken();
+  await waitFor(() => h.ensureCalls.length === 1, "setToken 按选路重连内部");
+  check(
+    "尚无 target 但选路为内部：setToken 仍按既有路径重连内部",
+    h.ensureCalls[0].target === "internal",
+    JSON.stringify(h.ensureCalls[0]),
+  );
+  h.resolveEnsure(0, INTERNAL_HTTPS_INFO);
+  await pending;
+  await flush();
+  const consent = h.internals.consent();
+  check(
+    "选路不是外部时不把外部明文许可写入连接账本",
+    warningCalls.length === 1 &&
+      !consent.isAuthorized({ target: "external", origin: "http://external.example" }) &&
+      !consent.isAuthorized({ target: "internal", origin: "http://external.example" }),
+    `warnings=${warningCalls.length} external=${consent.isAuthorized({ target: "external", origin: "http://external.example" })} internal=${consent.isAuthorized({ target: "internal", origin: "http://external.example" })}`,
+  );
+}
+
+// ---------- 8h. setToken 保存会话失败：本地化原生错误、不泄密、不重连不写授权；过期静默 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  const token = "manual-secret-token";
+  h.internals.promptForToken = async () => token;
+  h.internals.target = { kind: "external", mayStart: false };
+  h.internals.connection = "stopped";
+  h.setSecretStoreImpl(async (_key, value) => {
+    throw new Error(`secret store failed for ${token} / ${value}`);
+  });
+  const errorsBefore = nativeErrors.length;
+  await h.controller.setToken();
+  await flush();
+  const shown = nativeErrors.slice(errorsBefore);
+  check(
+    "setToken 保存会话失败：弹原生错误提示且不泄露令牌 / cookie / 底层错误原文",
+    shown.length === 1 &&
+      shown[0].includes("Could not save the DSH session cookie securely") &&
+      !shown[0].includes(token) &&
+      !shown[0].includes("issued-cookie") &&
+      !shown[0].includes("secret store failed"),
+    JSON.stringify(shown),
+  );
+  check(
+    "setToken 保存会话失败：不重连、不保留授权、探测客户端已收掉",
+    h.ensureCalls.length === 0 &&
+      h.secretStore.size === 0 &&
+      h.clients.length === 1 &&
+      h.clients[0].disposed === 1 &&
+      h.internals.connection === "stopped" &&
+      !h.internals.consent().isAuthorized({ target: "external", origin: "http://external.example" }),
+    `ensures=${h.ensureCalls.length} secrets=${h.secretStore.size} clients=${h.clients.length} disposed=${h.clients[0]?.disposed} ${h.internals.connection}`,
+  );
+}
+
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = async () => "entered";
+  h.internals.target = { kind: "external", mayStart: false };
+  h.internals.connection = "connecting";
+  const started = deferred<void>();
+  const release = deferred<void>();
+  h.setSecretStoreImpl(async () => {
+    started.resolve();
+    await release.promise;
+    throw new Error("secret store failed after lifecycle changed");
+  });
+  const errorsBefore = nativeErrors.length;
+  const pending = h.controller.setToken();
+  let storeStarted = false;
+  void started.promise.then(() => {
+    storeStarted = true;
+  });
+  await waitFor(() => storeStarted, "setToken 进入会话保存");
+  h.controller.stopReconnect();
+  release.resolve();
+  await pending;
+  await flush();
+  check(
+    "过期的 setToken 保存失败静默：不弹提示、不重连、不写 secret / 授权",
+    nativeErrors.length === errorsBefore &&
+      h.ensureCalls.length === 0 &&
+      h.secretStore.size === 0 &&
+      h.internals.connection === "stopped" &&
+      !h.internals.consent().isAuthorized({ target: "external", origin: "http://external.example" }),
+    `errors=${nativeErrors.length - errorsBefore} ensures=${h.ensureCalls.length} secrets=${h.secretStore.size} ${h.internals.connection}`,
   );
 }
 

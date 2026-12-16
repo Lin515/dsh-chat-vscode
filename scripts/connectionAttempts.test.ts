@@ -25,7 +25,7 @@ import type { ConnectionRound } from "../src/dsh/connectionAttempts";
 
 const { ChatController } = await import("../src/dsh/controller");
 const { createConnectionAttempts } = await import("../src/dsh/connectionAttempts");
-const { DshAuthError, DshLoginUnavailableError } = await import("../src/dsh/client");
+const { DshApiError, DshAuthError, DshLoginUnavailableError } = await import("../src/dsh/client");
 const { DshTlsError } = await import("../src/dsh/transport");
 
 type StopCall = { release?: boolean; cancelWait?: boolean; askSupervisor?: boolean };
@@ -36,12 +36,14 @@ function check(label: string, ok: boolean, detail = ""): void {
   if (!ok) failures++;
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
     resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 /** 等排下的微任务跑完（替身的 promise 都是立刻 settle 的）。 */
@@ -249,7 +251,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     },
     resolveEnsure: (index: number, info: unknown) => ensures[index].resolve(info),
     /** 给已连接心跳摆好端点与探测结果。 */
-    setConnectedEndpoint(url: string, ownership: "self" | "external" = "self") {
+    setConnectedEndpoint(url: string, ownership: "self" | "peer" | "external" = "self") {
       server.activeBaseUrl = url;
       statusInfo = { baseUrl: url, token: "start-token", ownership };
     },
@@ -268,6 +270,53 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     },
     teardowns: () => teardowns,
   };
+}
+
+type Harness = ReturnType<typeof makeHarness>;
+type Surface = "modelCatalog" | "listSessions";
+const SURFACES: readonly Surface[] = ["modelCatalog", "listSessions"];
+
+function stubSurface(client: FakeClient, surface: Surface, handler: () => Promise<unknown>): void {
+  (client as unknown as Record<Surface, () => Promise<unknown>>)[surface] = handler;
+}
+
+function stateOf(h: Harness): string {
+  return `${h.internals.connection} / ${String(h.internals.connectionDetail)}`;
+}
+
+/** 交还占用的那次 stop 不能同时 cancelWait：管理器会先按取消等待返回，不释放占用。 */
+function releasesOccupancy(h: Harness): boolean {
+  return h.stopCalls.some((call) => call.release === true && call.cancelWait !== true);
+}
+
+function asksSupervisorToStop(h: Harness): boolean {
+  return h.stopCalls.some((call) => call.askSupervisor === true);
+}
+
+/** 证书终态：错误态、客户端收场、交还占用、无自动重试，心跳后仍保持。 */
+async function verifyTlsTerminal(h: Harness, label: string, detail: string, client: FakeClient): Promise<void> {
+  check(
+    `${label}：保留 error/${detail}、收掉当前客户端、关自动重试且不落 connected`,
+    h.internals.connection === "error" &&
+      h.internals.connectionDetail === detail &&
+      h.internals.client === undefined &&
+      client.disposed === 1 &&
+      h.internals.attempts.retryable === false,
+    `${stateOf(h)} / client=${h.internals.client === undefined ? "none" : "kept"} / disposed=${client.disposed} retryable=${h.internals.attempts.retryable}`,
+  );
+  check(
+    `${label}：交还 supervisor 占用（release 不同时带 cancelWait），不 askSupervisor`,
+    releasesOccupancy(h) && !asksSupervisorToStop(h),
+    JSON.stringify(h.stopCalls),
+  );
+  await h.heartbeat();
+  check(
+    `${label}：心跳保持错误、不自动重试`,
+    h.internals.connection === "error" &&
+      h.internals.connectionDetail === detail &&
+      h.ensureCalls.length === 1,
+    `${stateOf(h)} / ensure=${h.ensureCalls.length}`,
+  );
 }
 
 // 外部登录 503：原地址心跳重试不再弹框；停止或地址变更后不转交输入过的令牌。
@@ -307,13 +356,13 @@ for (const mode of ["retry", "stop", "change"]) {
 
   h.controller.stopReconnect();
   check(
-    "等待中停止：收场落到管理器上（cancelWait 让位 + release 交还占用）",
-    h.stopCalls.some((call) => call.cancelWait === true) && h.stopCalls.some((call) => call.release === true),
+    "等待中停止：收场落到管理器上（cancelWait 让位 + release 交还占用且不同时带 cancelWait）",
+    h.stopCalls.some((call) => call.cancelWait === true) && releasesOccupancy(h),
     JSON.stringify(h.stopCalls),
   );
   check(
     "等待中停止：不请守护进程收场（进程一个都不动）",
-    !h.stopCalls.some((call) => call.askSupervisor === true),
+    !asksSupervisorToStop(h),
     JSON.stringify(h.stopCalls),
   );
 
@@ -404,7 +453,7 @@ for (const mode of ["retry", "stop", "change"]) {
   const pending = h.controller.connectExternal();
   await flush();
   h.controller.stopReconnect();
-  check("停止连接：交还占用（release 那一档）", h.stopCalls.some((call) => call.release === true));
+  check("停止连接：交还占用（release 那一档，且不同时带 cancelWait）", releasesOccupancy(h), JSON.stringify(h.stopCalls));
 
   const ensureBefore = h.ensureCalls.length;
   await h.heartbeat();
@@ -579,7 +628,7 @@ for (const mode of ["retry", "stop", "change"]) {
   check("放弃一轮：它什么都没建起来，就不收跟随流", teardowns === 0, `teardowns=${teardowns}`);
   check(
     "放弃一轮：仍然幂等地再交还一次占用（叫停之后那一轮可能已经把连接建起来了）",
-    stopCalls.some((call) => call.release === true),
+    stopCalls.some((call) => call.release === true && call.cancelWait !== true),
     JSON.stringify(stopCalls),
   );
   check("放弃一轮：这一轮已经结束", attempts.inFlight === undefined);
@@ -894,6 +943,11 @@ function moduleHarness() {
   check("外部证书失败：不删已保存的 cookie", h.secrets.get("dshChat.session.https://external.example/") === "saved-cookie");
   check("外部证书失败：不置 needsToken、不自动重试", h.internals.needsToken === false && h.internals.attempts.retryable === false);
   check("外部证书失败：没有自动建第二个客户端", h.clients.length === 1 && h.clients[0].disposed === 1, `clients=${h.clients.length}`);
+  check(
+    "外部 HTTP 认证 TLS 终态：不额外交还内部占用（无 release、无 askSupervisor）",
+    !h.stopCalls.some((call) => call.release === true) && !asksSupervisorToStop(h),
+    JSON.stringify(h.stopCalls),
+  );
   const probesBefore = h.externalProbes();
   await h.heartbeat();
   check(
@@ -1055,6 +1109,11 @@ function moduleHarness() {
       h.internals.attempts.retryable === false,
     `${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
   );
+  check(
+    "外部 WSS TLS 终态：不额外交还内部占用（无 release、无 askSupervisor）",
+    !h.stopCalls.some((call) => call.release === true) && !asksSupervisorToStop(h),
+    JSON.stringify(h.stopCalls),
+  );
   const probesBefore = h.externalProbes();
   await h.heartbeat();
   check(
@@ -1134,6 +1193,137 @@ function moduleHarness() {
   await flush();
   check("心跳 TLS 终态后显式重连恢复 connected", h.internals.connection === "connected" && h.clients.length === 2, `${h.internals.connection} / clients=${h.clients.length}`);
   h.controller.stopReconnect();
+}
+
+// ---------- 20. 内部认证成功后首次 modelCatalog / listSessions 报证书过期：不许被吞成 connected ----------
+for (const surface of SURFACES) {
+  const h = makeHarness((client) => {
+    stubSurface(client, surface, async () => {
+      throw new DshTlsError("expired");
+    });
+  });
+  const round = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await round;
+  await verifyTlsTerminal(h, `内部首次 ${surface} 报证书过期`, "@tlsExpired", h.clients[0]);
+}
+
+// ---------- 21. 首次 modelCatalog / listSessions 的普通业务错误仍容错 ----------
+for (const surface of SURFACES) {
+  const h = makeHarness((client) => {
+    stubSurface(client, surface, async () => {
+      throw new DshApiError("surface/unavailable", "普通业务失败");
+    });
+  });
+  const round = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await round;
+  const client = h.clients[0];
+  check(
+    `普通业务错误（${surface}）：不升级为证书终态，连接仍 connected`,
+    h.internals.connection === "connected" &&
+      h.internals.connectionDetail === undefined &&
+      h.internals.client === client,
+    stateOf(h),
+  );
+  check(
+    `普通业务错误（${surface}）：当前客户端不被收掉、不按终态交还占用、不重开一轮`,
+    client.disposed === 0 &&
+      !h.stopCalls.some((call) => call.release === true) &&
+      !asksSupervisorToStop(h) &&
+      h.ensureCalls.length === 1,
+    `disposed=${client.disposed} stops=${JSON.stringify(h.stopCalls)} ensure=${h.ensureCalls.length}`,
+  );
+}
+
+// ---------- 22. 旧轮迟到的证书过期不许污染已经让位的新轮 ----------
+for (const surface of SURFACES) {
+  const gate = deferred<void>();
+  let entered = 0;
+  let firstClient = true;
+  const h = makeHarness((client) => {
+    if (!firstClient) return;
+    firstClient = false;
+    stubSurface(client, surface, async () => {
+      entered += 1;
+      await gate.promise;
+      return surface === "modelCatalog" ? { groups: [] } : { items: [] };
+    });
+  });
+  const staleRound = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await flush();
+  const staleClient = h.clients[0];
+  check(
+    `旧轮（${surface}）前置：内部客户端已接管并卡在首个 ${surface}`,
+    entered === 1 && h.clients.length === 1 && h.internals.client === staleClient && staleClient.disposed === 0,
+    `entered=${entered} clients=${h.clients.length} disposed=${staleClient.disposed}`,
+  );
+
+  const next = h.controller.connectExternal();
+  await flush();
+  gate.reject(new DshTlsError("expired"));
+  await flush();
+  await staleRound;
+  check(
+    `旧轮 ${surface} 迟到证书过期：不写进新轮的 connecting / 错误详情、不关新轮重试`,
+    h.internals.connection === "connecting" &&
+      h.internals.connectionDetail === undefined &&
+      h.internals.attempts.retryable === true &&
+      h.ensureCalls.length === 2 &&
+      h.ensureCalls[1].target === "external",
+    `${stateOf(h)} / retryable=${h.internals.attempts.retryable} / ${JSON.stringify(h.ensureCalls)}`,
+  );
+  check(
+    `旧轮 ${surface} 迟到证书过期：只收自己一次，不为旧轮交还占用、不请 supervisor`,
+    staleClient.disposed === 1 &&
+      !h.stopCalls.some((call) => call.release === true) &&
+      !asksSupervisorToStop(h),
+    `disposed=${staleClient.disposed} stops=${JSON.stringify(h.stopCalls)}`,
+  );
+  h.resolveEnsure(1, EXTERNAL_INFO);
+  await next;
+  await flush();
+  const freshClient = h.clients[1];
+  check(
+    `旧轮 ${surface} 迟到证书过期后，新轮仍接上且不被误收`,
+    h.internals.connection === "connected" &&
+      h.internals.connectionDetail === undefined &&
+      h.internals.client === freshClient &&
+      freshClient.disposed === 0,
+    `${stateOf(h)} / fresh=${freshClient.disposed}`,
+  );
+}
+
+// ---------- 23. 内部 self / peer 的 HTTP 认证或 WSS 证书终态交还本窗口 supervisor 占用 ----------
+for (const ownership of ["self", "peer"] as const) {
+  for (const stage of ["http", "wss"] as const) {
+    const info = { ...INTERNAL_INFO, ownership };
+    const h = makeHarness(
+      stage === "http"
+        ? (client: FakeClient) => {
+            client.authFailure = new DshTlsError("expired");
+          }
+        : undefined,
+    );
+    h.setConnectedEndpoint(info.baseUrl, ownership);
+    const round = h.controller.connectInternal();
+    await flush();
+    h.resolveEnsure(0, info);
+    await round;
+    const client = h.clients[0];
+    const label = `内部 ${ownership} ${stage === "http" ? "HTTP 认证" : "WSS"} 证书终态`;
+    let detail = "@tlsExpired";
+    if (stage === "wss") {
+      check(`${label} 前置：已经 connected`, h.internals.connection === "connected" && h.internals.client === client, stateOf(h));
+      client.emit("disconnected", new DshTlsError("untrusted"));
+      detail = "@tlsUntrusted";
+    }
+    await verifyTlsTerminal(h, label, detail, client);
+  }
 }
 
 if (failures > 0) {

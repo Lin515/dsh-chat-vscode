@@ -176,6 +176,14 @@ export interface ConnectionAttempts {
    * `target` 由这里判：目标不是内部时本窗口这条连接一个字都不动。
    */
   stopInternal(target: DshTarget | undefined): Promise<boolean>;
+  /**
+   * 证书校验失败后的收场补步：只有内部目标需要额外把 supervisor 占用交还。
+   *
+   * `retarget()` 只中止等待、不收占用（马上要接上的可能还是同一套后台）；终态若不再
+   * 重试，就必须由这里单独走 `release` 档，且不能和 `cancelWait` 拼进同一次调用
+   * （管理器那一档会提前返回）。交还失败只记安全日志，不把异常抛回状态收场。
+   */
+  releaseAfterTlsFailure(target: DshTarget | undefined): void;
   /** 窗口释放：作废在途轮（迟到的完成一律静默让位）+ 收掉本窗口的连接。 */
   dispose(): void;
 }
@@ -432,6 +440,13 @@ export function createConnectionAttempts(options: ConnectionAttemptsOptions): Co
       terminateRound();
       options.markStopped();
       return options.stop({ cancelWait: true, askSupervisor: true });
+    },
+
+    releaseAfterTlsFailure(target) {
+      if (target !== "internal") return;
+      void options.stop({ release: true }).catch(() => {
+        options.log("[connect] 证书错误后交还内部后台占用失败");
+      });
     },
 
     dispose() {
