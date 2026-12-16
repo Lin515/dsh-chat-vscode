@@ -60,6 +60,13 @@ const TLS_ERROR_CODES = new Map<string, DshTlsErrorReason>(
 const MAX_TLS_CAUSES = 8;
 
 /**
+ * OpenSSL 明确发出的 TLS alert 才是握手/证书失败；不按 message 或宽泛前缀猜测。
+ * Node 24 的 OpenSSL 3.5 把部分 alert 改名为 `ERR_SSL_SSL/TLS_ALERT_*`、`ERR_SSL_TLSV13_ALERT_*`，
+ * 旧版本与旧 OpenSSL 则使用 `ERR_SSL_SSLV3_ALERT_*`、`ERR_SSL_TLSV1_ALERT_*`，两种都保留。
+ */
+const TLS_ALERT_CODE = /^ERR_SSL_(?:SSL\/TLS|SSLV3|TLSV1|TLSV13)_ALERT_([A-Z0-9_]+)$/;
+
+/**
  * 归一 Node/undici/ws 的证书错误：只沿有界的 `cause` 与 AggregateError `errors`
  * 查看明确的 TLS 错误码。网络错误、普通 Error 与业务 DshApiError/DshAuthError
  * （即使 message 含 "certificate"）都返回 undefined。
@@ -90,6 +97,12 @@ export function asTlsError(error: unknown): DshTlsError | undefined {
       const mapped = TLS_ERROR_CODES.get(code);
       if (mapped) return new DshTlsError(mapped);
       if (code.startsWith("ERR_OSSL_X509_V_ERR_")) return new DshTlsError("invalid");
+      const alert = TLS_ALERT_CODE.exec(code);
+      if (alert) {
+        if (alert[1] === "CERTIFICATE_EXPIRED") return new DshTlsError("expired");
+        if (alert[1] === "UNKNOWN_CA") return new DshTlsError("untrusted");
+        return new DshTlsError("invalid");
+      }
     }
     if (Array.isArray(errors)) {
       for (let i = errors.length - 1; i >= 0 && queue.length < budget; i--) queue.push(errors[i]);
@@ -172,6 +185,56 @@ function rethrowNonTls(error: unknown): never {
   throw error;
 }
 
+const MAX_HTTPS_REDIRECTS = 20;
+const HTTPS_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const REQUEST_BODY_HEADERS = [
+  "content-encoding",
+  "content-language",
+  "content-location",
+  "content-type",
+  "content-length",
+];
+
+function hasUrlCredentials(url: URL): boolean {
+  return url.username !== "" || url.password !== "";
+}
+
+/** 每一跳都必须仍是同一个 HTTPS origin 且不含 userinfo；拒绝时只给安全文案。 */
+function assertSameOriginHttps(url: URL, origin: string, kind: "request" | "redirect"): void {
+  if (hasUrlCredentials(url)) {
+    throw new Error(`refusing a ${kind} with URL credentials`);
+  }
+  if (url.protocol !== "https:" || url.origin !== origin) {
+    throw new Error(`refusing a ${kind} outside the DSH backend origin`);
+  }
+}
+
+/** 释放中间重定向响应，避免未被消费的响应体占住连接；释放失败不掩盖原结论。 */
+async function releaseResponse(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // 连接已被对端关闭或流已不可取消时无需再处理。
+  }
+}
+
+function isReplayableBody(body: RequestInit["body"]): boolean {
+  if (body === undefined || body === null || typeof body === "string") return true;
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return true;
+  if (typeof Blob !== "undefined" && body instanceof Blob) return true;
+  if (typeof FormData !== "undefined" && body instanceof FormData) return true;
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return true;
+  return false;
+}
+
+/** 301/302/303 把 POST（或 303 的非 GET/HEAD）改为 GET 时，同时剥掉请求体头。 */
+function stripRequestBodyHeaders(headers: RequestInit["headers"]): RequestInit["headers"] {
+  if (!headers) return headers;
+  const next = new Headers(headers);
+  for (const name of REQUEST_BODY_HEADERS) next.delete(name);
+  return next;
+}
+
 interface CustomTlsConfig {
   readonly origin: string;
   readonly host: string;
@@ -185,7 +248,8 @@ export interface DshWebSocketTlsOptions {
 /**
  * DSH 后端专用传输：只在 HTTPS 时把一个带自定义 CA 的局部 Pool 用于该 origin。
  * 配置了 CA 的明文 HTTP 只把请求限制在 baseUrl 的同一 origin，不读取 CA 文件。
- * 不修改全局 dispatcher，不关闭证书或主机名校验；默认拒绝重定向（保留 manual/error）。
+ * 不修改全局 dispatcher，不关闭证书或主机名校验。HTTPS 默认逐跳校验并跟随同源 HTTPS
+ * 重定向（manual/error 原样保留）；明文 HTTP 保持各自原有策略。
  */
 export class DshTransport {
   readonly baseUrl: string;
@@ -211,8 +275,8 @@ export class DshTransport {
     }
   }
 
-  /** 自定义 CA 只配置在 HTTPS 后端上；HTTP 与未配置保持原路径。 */
-  get hasCustomCa(): boolean {
+  /** 只有带自定义 CA 的 HTTPS 后端为 true；HTTP 配置了 CA 也走明文 HTTP 路径。 */
+  get usesCustomHttpsCa(): boolean {
     return this.customTls !== undefined;
   }
 
@@ -255,17 +319,74 @@ export class DshTransport {
   }
 
   /**
+   * HTTPS 默认跟随重定向：只走同源 HTTPS，逐跳校验目标（禁止跨源、降级与 userinfo），
+   * 有界循环，释放中间响应，透传取消信号，按 301/302/303/307/308 语义改写方法与请求体。
+   * 调用方显式传入的 manual/error 不进入循环，原样交给底层 fetch。
+   */
+  private async followHttpsRedirects(
+    initialUrl: URL,
+    init: RequestInit | undefined,
+    send: (url: URL, init: RequestInit) => Promise<Response>,
+  ): Promise<Response> {
+    assertSameOriginHttps(initialUrl, initialUrl.origin, "request");
+    if (init?.redirect === "manual" || init?.redirect === "error") {
+      return send(initialUrl, init);
+    }
+    const origin = initialUrl.origin;
+    const signal = init?.signal;
+    signal?.throwIfAborted();
+    let url = initialUrl;
+    let requestInit: RequestInit = { ...init, redirect: "manual" };
+    let replayableBody = isReplayableBody(requestInit.body);
+    for (let redirects = 0; ; redirects++) {
+      signal?.throwIfAborted();
+      const response = await send(url, requestInit);
+      if (!HTTPS_REDIRECT_STATUSES.has(response.status)) return response;
+      const location = response.headers.get("location");
+      if (location === null) return response;
+      // 先释放中间响应再解析目标；非法 Location 只抛安全文案，不回显原始值。
+      await releaseResponse(response);
+      let next: URL;
+      try {
+        next = new URL(location, url);
+      } catch {
+        throw new Error("refusing an invalid redirect target");
+      }
+      assertSameOriginHttps(next, origin, "redirect");
+      if (redirects >= MAX_HTTPS_REDIRECTS) {
+        throw new Error("too many HTTPS redirects");
+      }
+      const method = (requestInit.method ?? "GET").toUpperCase();
+      const becomesGet =
+        (response.status === 303 && method !== "GET" && method !== "HEAD") ||
+        ((response.status === 301 || response.status === 302) && method === "POST");
+      if (becomesGet) {
+        requestInit = {
+          ...requestInit,
+          method: "GET",
+          body: undefined,
+          headers: stripRequestBodyHeaders(requestInit.headers),
+        };
+        replayableBody = true;
+      } else if (requestInit.body !== undefined && requestInit.body !== null && !replayableBody) {
+        throw new Error("cannot replay a streaming request body across an HTTPS redirect");
+      }
+      url = next;
+    }
+  }
+
+  /**
    * 与全局 `fetch` 同形。未配置 CA 的明文 HTTP 原样走全局 fetch；配置了 CA 的明文 HTTP
    * 只允许 baseUrl 的同一 origin，且不读取 CA 文件。HTTPS 即使未配置 CA 也在传输层
-   * 归类证书错误，默认 `redirect: "error"` 防止服务端把 POST / 上传数据带到其他源或
-   * 降级，现有调用显式传入的 `manual` / `error` 保留。HTTPS 证书错误统一抛 `DshTlsError`。
+   * 归类证书错误；默认重定向逐跳校验并只跟随同源 HTTPS，显式 `manual` / `error` 保留。
+   * 明文 HTTP 的既定重定向策略不变。HTTPS 证书错误统一抛 `DshTlsError`。
    */
   fetch(input: string | URL, init?: RequestInit): Promise<Response> {
     const config = this.customTls;
     if (!config) {
       let url: URL;
       try {
-        url = input instanceof URL ? input : new URL(input);
+        url = new URL(input);
       } catch (error) {
         if (this.httpOrigin) return Promise.reject(error);
         return fetch(input, init);
@@ -277,31 +398,28 @@ export class DshTransport {
         return fetch(input, this.redirectSafe(init));
       }
       if (url.protocol !== "https:") return fetch(input, init);
-      return fetch(input, this.redirectSafe(init)).catch(rethrowNonTls);
+      return this.followHttpsRedirects(url, init, (target, requestInit) => fetch(target, requestInit)).catch(rethrowNonTls);
     }
-    const requestInit = this.redirectSafe(init);
     if (this.disposed) return Promise.reject(new Error("DSH transport has been disposed"));
     let url: URL;
     try {
-      url = input instanceof URL ? input : new URL(input);
+      url = new URL(input);
     } catch (error) {
       return Promise.reject(error);
     }
     if (url.protocol !== "https:" || url.origin !== config.origin) {
       return Promise.reject(new Error("refusing a request outside the DSH backend origin"));
     }
-    return this.prepareHttp()
-      .then(({ pool, fetch }) => {
-        if (this.disposed) throw new Error("DSH transport has been disposed");
-        return fetch(url.href, {
-          ...(requestInit as UndiciRequestInit),
-          dispatcher: pool,
-        });
-      })
-      .then(
-        (response) => response as unknown as Response,
-        rethrowNonTls,
-      );
+    const send = async (target: URL, requestInit: RequestInit): Promise<Response> => {
+      const { pool, fetch: undiciFetch } = await this.prepareHttp();
+      if (this.disposed) throw new Error("DSH transport has been disposed");
+      const response = await undiciFetch(target.href, {
+        ...(requestInit as UndiciRequestInit),
+        dispatcher: pool,
+      });
+      return response as unknown as Response;
+    };
+    return this.followHttpsRedirects(url, init, send).catch(rethrowNonTls);
   }
 
   /**

@@ -19,10 +19,11 @@
  * 运行：npm test（登记在 esbuild.scripts.mjs 的 entries）。
  */
 import assert from "node:assert";
-import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
+import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { Buffer } from "node:buffer";
 import { setTimeout as delay } from "node:timers/promises";
+import * as tls from "node:tls";
 import { WebSocketServer } from "ws";
 import { DshApiError, DshAuthError, DshClient } from "../src/dsh/client";
 import { DshTlsError, DshTransport, asTlsError } from "../src/dsh/transport";
@@ -73,6 +74,26 @@ async function certServer(certPem: string, keyPem: string): Promise<{ baseUrl: s
     res.end("ok");
   });
   // 证书被拒时客户端会中止握手，这里吞掉服务端的 tlsClientError 噪声即可。
+  server.on("tlsClientError", () => undefined);
+  const port = await listen(server);
+  return { baseUrl: `https://127.0.0.1:${port}`, close: () => closeServer(server) };
+}
+
+/** 合法的临时证书 + 仅 PSK 套件的 TLS 1.2 服务器：客户端没有 PSK，会收到握手失败 alert。 */
+async function noSharedCipherServer(pki: TestPki): Promise<{ baseUrl: string; close(): Promise<void> }> {
+  const server = createHttpsServer(
+    {
+      cert: pki.serverCertPem,
+      key: pki.serverKeyPem,
+      maxVersion: "TLSv1.2",
+      ciphers: "PSK-AES128-GCM-SHA256",
+    },
+    (_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("ok");
+    },
+  );
+  // 服务端同样因 no shared cipher 发出握手失败 alert；这个回调只是吞掉服务端噪声。
   server.on("tlsClientError", () => undefined);
   const port = await listen(server);
   return { baseUrl: `https://127.0.0.1:${port}`, close: () => closeServer(server) };
@@ -286,7 +307,32 @@ try {
     }
   }
 
-  console.log("tls: HTTPS probe（200/401/403、CA 文件、untrusted、hostname、expired）✓");
+  // 2.8 证书链本身有效、但 TLS 1.2 没有共同套件：服务端发 handshake_failure alert。
+  //     Node 24 / OpenSSL 3.5 的原始错误码是 ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE；
+  //     probe 必须归类为 TLS 终态（invalid），不能当作网络不可达返回 false。
+  {
+    const s = await noSharedCipherServer(pki);
+    try {
+      await expectProbeTlsError("无共同套件（无 CA）", s.baseUrl, undefined, "invalid");
+      await expectProbeTlsError("无共同套件（正确 CA）", s.baseUrl, pki.caFile, "invalid");
+      const client = new DshClient(s.baseUrl, TOKEN, () => undefined);
+      try {
+        await expectClientTlsError("无共同套件的 authenticate 无 CA", client.authenticate(), "invalid");
+      } finally {
+        client.dispose();
+      }
+      const caClient = new DshClient(s.baseUrl, TOKEN, () => undefined, pki.caFile);
+      try {
+        await expectClientTlsError("无共同套件的 authenticate 带 CA", caClient.authenticate(), "invalid");
+      } finally {
+        caClient.dispose();
+      }
+    } finally {
+      await s.close();
+    }
+  }
+
+  console.log("tls: HTTPS probe（200/401/403、CA 文件、untrusted、hostname、expired、handshake alert）✓");
 
   // ===================================================================
   // 三、asTlsError 的错误形状
@@ -326,11 +372,60 @@ try {
     // 普通连接重置与超时属于网络错误，不得误判为 TLS。
     const wrongVersion = Object.assign(new Error("wrong version number"), { code: "ERR_SSL_WRONG_VERSION_NUMBER" });
     assert.strictEqual(asTlsError(wrongVersion)?.reason, "invalid", "ERR_SSL_WRONG_VERSION_NUMBER 归为 invalid");
+    // Node 24 / OpenSSL 3.5 改用 SSL/TLS_ALERT、TLSV13_ALERT 命名；旧版与旧 OpenSSL 的
+    // SSLV3_ALERT、TLSV1_ALERT 仍要兼容。证书过期、未知 CA 保留各自原因，其余严格命中
+    // alert 码格式的一律 invalid；普通网络/超时与宽泛 ERR_SSL_* 不得误判。
+    const handshakeAlerts = [
+      "ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE",
+      "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE",
+      "ERR_SSL_TLSV1_ALERT_HANDSHAKE_FAILURE",
+      "ERR_SSL_SSL/TLS_ALERT_BAD_CERTIFICATE",
+      "ERR_SSL_SSL/TLS_ALERT_CERTIFICATE_REVOKED",
+      "ERR_SSL_SSL/TLS_ALERT_UNSUPPORTED_CERTIFICATE",
+      "ERR_SSL_SSL/TLS_ALERT_UNRECOGNIZED_NAME",
+      "ERR_SSL_TLSV1_ALERT_UNRECOGNIZED_NAME",
+      "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
+      "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED",
+      "ERR_SSL_TLSV13_ALERT_MISSING_EXTENSION",
+    ];
+    for (const code of handshakeAlerts) {
+      assert.strictEqual(
+        asTlsError(Object.assign(new Error("tls alert"), { code }))?.reason,
+        "invalid",
+        `${code} 应归为 invalid`,
+      );
+    }
+    for (const code of [
+      "ERR_SSL_SSL/TLS_ALERT_CERTIFICATE_EXPIRED",
+      "ERR_SSL_SSLV3_ALERT_CERTIFICATE_EXPIRED",
+      "ERR_SSL_TLSV1_ALERT_CERTIFICATE_EXPIRED",
+    ]) {
+      assert.strictEqual(
+        asTlsError(Object.assign(new Error("tls alert"), { code }))?.reason,
+        "expired",
+        `${code} 应归为 expired`,
+      );
+    }
+    for (const code of [
+      "ERR_SSL_SSL/TLS_ALERT_UNKNOWN_CA",
+      "ERR_SSL_SSLV3_ALERT_UNKNOWN_CA",
+      "ERR_SSL_TLSV1_ALERT_UNKNOWN_CA",
+    ]) {
+      assert.strictEqual(
+        asTlsError(Object.assign(new Error("tls alert"), { code }))?.reason,
+        "untrusted",
+        `${code} 应归为 untrusted`,
+      );
+    }
     const weakCa = Object.assign(new Error("CA signature digest algorithm too weak"), {
       code: "ERR_OSSL_X509_V_ERR_CA_MD_TOO_WEAK",
     });
     assert.strictEqual(asTlsError(weakCa)?.reason, "invalid", "未单列的 ERR_OSSL_X509_V_ERR_* 归为 invalid");
-    for (const code of ["ECONNRESET", "ETIMEDOUT"]) {
+    for (const code of [
+      "ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "ENOTFOUND", "EPIPE",
+      "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT",
+      "ERR_SOCKET_TIMEOUT", "ERR_SSL_ALERT_NOT_LISTED", "ERR_SSL_FOO",
+    ]) {
       assert.strictEqual(
         asTlsError(Object.assign(new Error(code), { code })),
         undefined,
@@ -890,7 +985,12 @@ try {
   try {
     const transport = new DshTransport(plainBaseUrl, unreadCaFile);
     try {
-      assert.strictEqual(transport.hasCustomCa, false, "HTTP 不启用自定义 CA 传输，hasCustomCa 保持原语义");
+      assert.strictEqual(
+        transport.usesCustomHttpsCa,
+        false,
+        "HTTP 不启用自定义 HTTPS CA 传输，usesCustomHttpsCa 反映其只针对 HTTPS 的语义",
+      );
+      assert.strictEqual("hasCustomCa" in transport, false, "旧的 hasCustomCa 名称已移除");
       const ok = await transport.fetch(`${plainBaseUrl}/ok`);
       assert.strictEqual(ok.status, 200, "同一 origin 的明文请求应成功");
       assert.strictEqual(await ok.text(), "ok");
@@ -946,6 +1046,233 @@ try {
   } finally {
     await closeServer(approvedServer);
     await closeServer(plainTrap);
+  }
+}
+
+// =====================================================================
+// 六、HTTPS 默认 fetch 的安全同源重定向（未配 CA 的全局 fetch 与配 CA 的 undici 池）
+// =====================================================================
+{
+  const redirectPki = createTestPki();
+  const defaultCaBefore = tls.getCACertificates("default");
+  const fs = await import("node:fs");
+  tls.setDefaultCACertificates([...defaultCaBefore, fs.readFileSync(redirectPki.caFile, "utf8")]);
+  type Hit = { method: string; path: string; tag: string | null; v: string | null; step: string | null; cookie: string | null; type: string | null; x: string | null; body: string };
+  type Trap = { method: string; url: string; cookie: string | undefined; body: string };
+  const hits: Hit[] = [], openClosed: string[] = [], trapHits: Trap[] = [], downgradeHits: Trap[] = [];
+  let trapConnections = 0;
+  const bodyOf = (req: IncomingMessage): Promise<string> => new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+  });
+  const redirectServer = createHttpsServer({ cert: redirectPki.serverCertPem, key: redirectPki.serverKeyPem }, async (req, res) => {
+    const url = new URL(req.url ?? "/", "https://redirect.test");
+    const body = await bodyOf(req);
+    const tag = url.searchParams.get("tag");
+    hits.push({ method: req.method ?? "GET", path: url.pathname, tag, v: url.searchParams.get("v"), step: url.searchParams.get("step"), cookie: req.headers.cookie ?? null, type: req.headers["content-type"] ?? null, x: req.headers["x-keep"] ?? null, body });
+    if (url.pathname === "/chain") {
+      const step = Number(url.searchParams.get("step") ?? "1");
+      if (step < 3) res.writeHead(302, { location: `/chain?step=${step + 1}&tag=${encodeURIComponent(tag ?? "")}` }).end("next");
+      else res.writeHead(200, { "content-type": "text/plain" }).end("chain-ok");
+    } else if (url.pathname === "/loop") {
+      res.writeHead(302, { location: `${url.pathname}${url.search}` }).end();
+    } else if (url.pathname === "/redirect") {
+      const location = url.searchParams.get("to");
+      res.writeHead(Number(url.searchParams.get("status")), location === null ? {} : { location }).end("redirect-body");
+    } else if (url.pathname === "/redirect-open") {
+      res.writeHead(302, { location: `/echo?tag=${encodeURIComponent(tag ?? "")}` }).write("partial");
+      res.on("close", () => { if (!res.writableEnded) openClosed.push(tag ?? ""); });
+    } else if (url.pathname === "/echo") {
+      res.writeHead(200, { "content-type": "application/json" });
+      if (req.method === "HEAD") res.end();
+      else res.end(JSON.stringify({ method: req.method, body, cookie: req.headers.cookie ?? null }));
+    } else if (url.pathname === "/slow") {
+      // 保持响应未完成，等待客户端取消。
+    } else if (url.pathname === "/api/file") {
+      if (url.searchParams.get("v") !== "2") {
+        const next = new URL("/api/file", "https://redirect.test");
+        next.searchParams.set("path", url.searchParams.get("path") ?? "x");
+        next.searchParams.set("v", "2");
+        if (tag !== null) next.searchParams.set("tag", tag);
+        res.writeHead(302, { location: `${next.pathname}${next.search}` }).end();
+      } else if (req.headers.cookie !== COOKIE) res.writeHead(401).end();
+      else res.writeHead(200, { "content-type": "application/octet-stream" }).end("https-redirect-bytes");
+    } else if (url.pathname === "/api/redirect-cross") {
+      res.writeHead(302, { location: url.searchParams.get("to") ?? "/" }).end();
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  redirectServer.on("tlsClientError", () => undefined);
+  const trapServer = createHttpsServer({ cert: redirectPki.serverCertPem, key: redirectPki.serverKeyPem }, async (req, res) => {
+    const body = await bodyOf(req);
+    trapHits.push({ method: req.method ?? "GET", url: req.url ?? "/", cookie: req.headers.cookie, body });
+    res.writeHead(200, { "content-type": "text/plain" }).end("trap");
+  });
+  trapServer.on("connection", () => { trapConnections++; });
+  trapServer.on("tlsClientError", () => undefined);
+  const downgradeServer = createHttpServer(async (req, res) => {
+    const body = await bodyOf(req);
+    downgradeHits.push({ method: req.method ?? "GET", url: req.url ?? "/", cookie: req.headers.cookie, body });
+    res.writeHead(200, { "content-type": "text/plain" }).end("downgrade-trap");
+  });
+  const port = await listen(redirectServer);
+  const baseUrl = `https://127.0.0.1:${port}`;
+  const trapBase = `https://127.0.0.1:${await listen(trapServer)}`;
+  const downgradeBase = `http://127.0.0.1:${await listen(downgradeServer)}`;
+  const redirectUrl = (status: number, to: string, tag: string): string => `${baseUrl}/redirect?tag=${encodeURIComponent(tag)}&status=${status}&to=${encodeURIComponent(to)}`;
+  try {
+    const variants: { label: string; tag: string; caFile: string | undefined }[] = [
+      { label: "HTTPS 未配 CA", tag: "global", caFile: undefined },
+      { label: "HTTPS 配自定义 CA", tag: "ca", caFile: redirectPki.caFile },
+    ];
+    for (const { label, tag, caFile } of variants) {
+      const transport = new DshTransport(baseUrl, caFile);
+      try {
+        // 同源多跳 + URL 对象快照。
+        {
+          const chainTag = `chain-${tag}`;
+          const snapshot = new URL(`${baseUrl}/chain?step=1&tag=${chainTag}`);
+          const pending = transport.fetch(snapshot, { headers: { cookie: COOKIE } });
+          snapshot.pathname = "/outside";
+          snapshot.search = "?tag=mutated";
+          const response = await pending;
+          assert.strictEqual(response.status, 200, `${label}：同源链应跟到 200`);
+          assert.strictEqual(await response.text(), "chain-ok", `${label}：同源链应取到最终响应体`);
+          const chainHits = hits.filter((hit) => hit.path === "/chain" && hit.tag === chainTag);
+          assert.deepStrictEqual(chainHits.map((hit) => hit.step), ["1", "2", "3"], `${label}：同源链逐跳跟随`);
+          assert.ok(chainHits.every((hit) => hit.cookie === COOKIE), `${label}：同源跳转保留 cookie`);
+        }
+        // follow / manual / error。
+        {
+          const followTag = `follow-${tag}`;
+          const follow = await transport.fetch(redirectUrl(307, `/echo?tag=${followTag}`, `follow-r-${tag}`), { method: "POST", headers: { "content-type": "text/plain", cookie: COOKIE }, body: "follow-body", redirect: "follow" });
+          assert.strictEqual(follow.status, 200, `${label}：显式 follow 跟到 200`);
+          const info = (await follow.json()) as { method: string; body: string; cookie: string };
+          assert.deepStrictEqual({ method: info.method, body: info.body, cookie: info.cookie }, { method: "POST", body: "follow-body", cookie: COOKIE }, `${label}：follow 保留 307 方法与请求体`);
+          const manualTag = `manual-${tag}`;
+          const manual = await transport.fetch(redirectUrl(302, `/echo?tag=${manualTag}`, `manual-r-${tag}`), { redirect: "manual" });
+          assert.strictEqual(manual.status, 302, `${label}：manual 返回 302`);
+          assert.strictEqual(manual.headers.get("location"), `/echo?tag=${manualTag}`, `${label}：manual 保留 Location`);
+          await manual.body?.cancel();
+          assert.ok(!hits.some((hit) => hit.tag === manualTag), `${label}：manual 不跟下一跳`);
+          const errorTag = `error-${tag}`;
+          await assert.rejects(() => transport.fetch(redirectUrl(302, `/echo?tag=${errorTag}`, `error-r-${tag}`), { redirect: "error" }), Error, `${label}：error 拒绝重定向`);
+          assert.ok(!hits.some((hit) => hit.tag === errorTag), `${label}：error 不跟下一跳`);
+        }
+        // 301/302/303/307/308 方法与请求体。
+        const methodCases: [number, string, string, string | undefined, boolean][] = [
+          [301, "POST", "GET", "p301", false], [302, "POST", "GET", "p302", false], [303, "POST", "GET", "p303", false],
+          [307, "POST", "POST", "p307", true], [308, "POST", "POST", "p308", true],
+          [301, "PUT", "PUT", "u301", true], [302, "PUT", "PUT", "u302", true], [303, "PUT", "GET", "u303", false],
+          [307, "PUT", "PUT", "u307", true], [308, "PUT", "PUT", "u308", true],
+          [303, "HEAD", "HEAD", undefined, false], [303, "GET", "GET", undefined, false],
+        ];
+        for (const [status, method, expectedMethod, body, keep] of methodCases) {
+          const echoTag = `m-${status}-${method}-${tag}`;
+          const response = await transport.fetch(redirectUrl(status, `/echo?tag=${echoTag}`, `r-${echoTag}`), { method, headers: { "content-type": "text/plain", cookie: COOKIE, "x-keep": "yes" }, ...(body === undefined ? {} : { body }) });
+          assert.strictEqual(response.status, 200, `${label}：${status} ${method} 跟到 200`);
+          await response.arrayBuffer();
+          const hit = hits.find((entry) => entry.path === "/echo" && entry.tag === echoTag);
+          assert.ok(hit, `${label}：${status} ${method} 到达 /echo`);
+          assert.strictEqual(hit!.method, expectedMethod, `${label}：${method} ${status} 方法`);
+          if (body !== undefined) {
+            assert.strictEqual(hit!.body, keep ? body : "", `${label}：${method} ${status} 请求体`);
+            assert.strictEqual(hit!.type, keep ? "text/plain" : null, `${label}：${method} ${status} 请求体头`);
+          }
+          assert.strictEqual(hit!.cookie, COOKIE, `${label}：${status} ${method} 同源保留 cookie`);
+          assert.strictEqual(hit!.x, "yes", `${label}：${status} ${method} 保留非请求体头`);
+        }
+        // 流式体：303 丢弃体可继续；307 需重放而不可重放时明确拒绝，首跳原样发送。
+        {
+          const dropTag = `stream-drop-${tag}`;
+          const dropStream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode("drop-me")); controller.close(); } });
+          const drop = await transport.fetch(redirectUrl(303, `/echo?tag=${dropTag}`, `stream-r-${tag}`), { method: "POST", headers: { "content-type": "text/plain" }, body: dropStream as unknown as BodyInit, duplex: "half" } as RequestInit);
+          assert.strictEqual(drop.status, 200, `${label}：流式体 303 应跟到 200`);
+          await drop.arrayBuffer();
+          const dropped = hits.find((hit) => hit.path === "/echo" && hit.tag === dropTag);
+          assert.deepStrictEqual({ method: dropped?.method, body: dropped?.body }, { method: "GET", body: "" }, `${label}：303 丢弃流式请求体并改 GET`);
+          const replayTag = `stream-replay-${tag}`, replayRequestTag = `stream-r2-${tag}`;
+          const replayStream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode("first-hop-only")); controller.close(); } });
+          await assert.rejects(() => transport.fetch(redirectUrl(307, `/echo?tag=${replayTag}`, replayRequestTag), { method: "POST", headers: { "content-type": "text/plain" }, body: replayStream as unknown as BodyInit, duplex: "half" } as RequestInit), /cannot replay a streaming request body/, `${label}：307 流式请求体不可重放应明确拒绝`);
+          assert.strictEqual(hits.find((hit) => hit.tag === replayRequestTag)?.body, "first-hop-only", `${label}：首跳流式体原样发送`);
+          assert.ok(!hits.some((hit) => hit.tag === replayTag), `${label}：不可重放时不得请求下一跳`);
+        }
+        // 跨源、降级、userinfo、非法 Location。
+        for (const status of [301, 302, 303, 307, 308]) {
+          await assert.rejects(() => transport.fetch(redirectUrl(status, `${trapBase}/capture?tag=cross-${status}-${tag}`, `cross-r-${tag}`)), /outside the DSH backend origin/, `${label}：${status} 跨源拒绝`);
+          await assert.rejects(() => transport.fetch(redirectUrl(status, `${downgradeBase}/downgrade?status=${status}`, `down-r-${tag}`)), /outside the DSH backend origin/, `${label}：${status} 降级拒绝`);
+        }
+        await assert.rejects(() => transport.fetch(redirectUrl(307, `${trapBase}/capture`, `secret-r-${tag}`), { method: "POST", headers: { cookie: COOKIE }, body: `TOP-SECRET-${tag}` }), /outside the DSH backend origin/, `${label}：307 跨源拒绝`);
+        await assert.rejects(() => transport.fetch(redirectUrl(307, `${downgradeBase}/downgrade`, `downgrade-secret-r-${tag}`), { method: "POST", headers: { cookie: COOKIE }, body: `DOWNGRADE-SECRET-${tag}` }), /outside the DSH backend origin/, `${label}：307 降级拒绝`);
+        {
+          const userTag = `userinfo-${tag}`, target = `https://user:secret@127.0.0.1:${port}/echo?tag=${userTag}`;
+          await assert.rejects(() => transport.fetch(redirectUrl(302, target, `userinfo-r-${tag}`)), /URL credentials/, `${label}：userinfo 重定向拒绝`);
+          const before = hits.length;
+          await assert.rejects(() => transport.fetch(target), /URL credentials/, `${label}：userinfo 初始 URL 拒绝`);
+          await assert.rejects(() => transport.fetch(target, { redirect: "manual" }), /URL credentials/, `${label}：manual 的 userinfo 初始 URL 拒绝`);
+          assert.strictEqual(hits.length, before, `${label}：userinfo 不发出请求`);
+          assert.ok(!hits.some((hit) => hit.tag === userTag), `${label}：userinfo 目标不收到请求`);
+          const raw = `raw-secret-location-${tag}`;
+          await assert.rejects(() => transport.fetch(redirectUrl(302, `http://[${raw}`, `invalid-r-${tag}`)), (error: unknown) => error instanceof Error && /invalid redirect target/.test(error.message) && !error.message.includes(raw), `${label}：非法 Location 仅抛安全文案`);
+        }
+        await delay(120);
+        assert.deepStrictEqual(trapHits, [], `${label}：跨源目标不收到请求或请求体`);
+        assert.strictEqual(trapConnections, 0, `${label}：跨源目标不收到连接`);
+        assert.deepStrictEqual(downgradeHits, [], `${label}：降级目标不收到请求或请求体`);
+        // 循环上限、释放中间响应、取消。
+        {
+          const loopTag = `loop-${tag}`, countLoop = (): number => hits.filter((hit) => hit.path === "/loop" && hit.tag === loopTag).length;
+          const before = countLoop();
+          await assert.rejects(() => transport.fetch(`${baseUrl}/loop?tag=${loopTag}`), /too many HTTPS redirects/, `${label}：循环重定向拒绝`);
+          assert.strictEqual(countLoop() - before, 21, `${label}：最多跟随 20 次重定向`);
+          const openTag = `open-${tag}`;
+          const open = await transport.fetch(`${baseUrl}/redirect-open?tag=${openTag}`);
+          assert.strictEqual(open.status, 200, `${label}：挂起中间响应仍跟到最终 200`);
+          assert.ok((await open.text()).includes('"method":"GET"'), `${label}：返回最终响应`);
+          await waitFor(() => openClosed.includes(openTag), 2_000, `${label} 释放中间重定向响应`);
+          const controller = new AbortController(), reason = new Error(`pre-abort-${tag}`);
+          controller.abort(reason);
+          const cancelBefore = hits.length;
+          await assert.rejects(() => transport.fetch(`${baseUrl}/echo?tag=pre-abort-${tag}`, { signal: controller.signal }), (error: unknown) => error === reason, `${label}：预取消保留原因`);
+          assert.strictEqual(hits.length, cancelBefore, `${label}：预取消不发出请求`);
+          const midController = new AbortController(), midReason = new Error(`mid-abort-${tag}`), slowTag = `slow-${tag}`;
+          const outcome = transport.fetch(redirectUrl(302, `/slow?tag=${slowTag}`, `slow-r-${tag}`), { signal: midController.signal }).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error }));
+          await waitFor(() => hits.some((hit) => hit.tag === slowTag), 3_000, `${label} 到达第二跳 /slow`);
+          midController.abort(midReason);
+          const result = await outcome;
+          assert.strictEqual(result.ok, false, `${label}：中途取消拒绝`);
+          assert.strictEqual(result.ok ? undefined : result.error, midReason, `${label}：中途取消原因透传`);
+        }
+      } finally {
+        transport.dispose();
+      }
+      // 字节读取仍显式 manual（同源仅由 getBytes 跟一次，跨源拒绝）。
+      const client = new DshClient(baseUrl, undefined, () => undefined, caFile);
+      try {
+        client.useSessionCookie(COOKIE);
+        const bytesTag = `bytes-${tag}`;
+        const bytes = await client.getBytes(`/api/file?path=x&tag=${bytesTag}`);
+        assert.strictEqual(Buffer.from(bytes!.bytes).toString("utf8"), "https-redirect-bytes", `${label}：getBytes 字节完整`);
+        const byteHits = hits.filter((hit) => hit.path === "/api/file" && hit.tag === bytesTag);
+        assert.deepStrictEqual(byteHits.map((hit) => hit.v), [null, "2"], `${label}：getBytes 显式跟同源一次`);
+        assert.deepStrictEqual(byteHits.map((hit) => hit.cookie), [COOKIE, COOKIE], `${label}：getBytes 同源保留 cookie`);
+        const crossTag = `cross-bytes-${tag}`;
+        await assert.rejects(() => client.getBytes(`/api/redirect-cross?tag=${crossTag}&to=${encodeURIComponent(`${trapBase}/capture-bytes?tag=${crossTag}`)}`), (error: unknown) => error instanceof DshApiError, `${label}：getBytes 跨源 302 拒绝`);
+        await delay(80);
+        assert.deepStrictEqual(trapHits, [], `${label}：getBytes 不向跨源目标发请求`);
+      } finally {
+        client.dispose();
+      }
+    }
+    console.log("tls: HTTPS 同源重定向（两种传输：链路/manual/error/方法与体/跨源降级userinfo/上限释放取消/字节 manual）✓");
+  } finally {
+    tls.setDefaultCACertificates(defaultCaBefore);
+    await closeServer(redirectServer);
+    await closeServer(trapServer);
+    await closeServer(downgradeServer);
+    redirectPki.dispose();
   }
 }
 

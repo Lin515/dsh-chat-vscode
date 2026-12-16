@@ -462,7 +462,7 @@ export class DshClient {
       this.ws = ws;
       this.attachSocket(ws);
     };
-    if (!this.transport.hasCustomCa) {
+    if (!this.transport.usesCustomHttpsCa) {
       start({});
       return;
     }
