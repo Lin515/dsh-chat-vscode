@@ -1175,9 +1175,10 @@ export const MESSAGES = {
   planReviewDiscuss: { zh: "去聊天里说", en: "Chat about it" },
   // 授权卡（`intent.kind === "approval"`，Computer Use 的应用 / 系统输入）：
   // 动作 label 由服务端逐字给出（回给服务端的就是它），这几条只是卡片自己的固定文案。
-  // 官方 `ui-approval` 的 `waiting` / `rememberChoice*` 与
-  // `cua` 的 `approvalRisks*` 逐字对齐（见 `dsh-client-ui-approval/src/client/locales.ts`
-  // 与 `cua/src/client/locales.ts`）。
+  // 官方 `ui-approval` 的 `waiting` / `rememberChoice*` 与 `cua` 的
+  // `approvalRisks*` 标题、前两段逐字对齐（见 `dsh-client-ui-approval/src/client/locales.ts`
+  // 与 `cua/src/client/locales.ts`）。风险说明最后一句是扩展语境改写：官方引导去
+  // DeepSeek Harness 点停止按钮，这里会话和停止入口都在扩展内，要指向本扩展。
   approvalQuestionAria: { zh: "操作授权", en: "Permission request" },
   approvalQuestionWaiting: { zh: "等待授权", en: "Waiting for approval" },
   approvalRejectAlways: { zh: "始终拒绝", en: "Always deny" },
@@ -1187,8 +1188,8 @@ export const MESSAGES = {
   approvalRiskLabel: { zh: "风险提示", en: "Risks" },
   approvalRiskTitle: { zh: "自动电脑操作风险提示", en: "Computer use risks" },
   approvalRiskNotice: {
-    zh: "智能体只能访问你已授权的应用，并可在后台读取应用内容、操作应用。\n\n网络游戏、即时通讯等应用可能对自动化操作有所限制。违反相关规则可能导致你在该应用中的账号被暂停使用或封禁。\n\n请自行承担使用风险。如需停止自动化操作，可随时点击 DeepSeek Harness 中的停止按钮。",
-    en: "The agent can access only apps you approve, and can read and control them in the background.\n\nOnline games, messaging apps, and other apps may restrict automation. Violating their rules could result in your account with that app being suspended or banned.\n\nProceed at your own risk. To stop automated control at any time, press Stop in DeepSeek Harness.",
+    zh: "智能体只能访问你已授权的应用，并可在后台读取应用内容、操作应用。\n\n网络游戏、即时通讯等应用可能对自动化操作有所限制。违反相关规则可能导致你在该应用中的账号被暂停使用或封禁。\n\n请自行承担使用风险。如需停止自动化操作，可随时点击本扩展中的停止按钮，或运行命令“DSH: 停止生成”。",
+    en: "The agent can access only apps you approve, and can read and control them in the background.\n\nOnline games, messaging apps, and other apps may restrict automation. Violating their rules could result in your account with that app being suspended or banned.\n\nProceed at your own risk. To stop automated control at any time, click the stop button in this extension or run the “DSH: Stop Generating” command.",
   },
 
   copy: { zh: "复制", en: "Copy" },

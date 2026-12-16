@@ -2,7 +2,7 @@
  * 授权意图卡的渲染断言（服务端渲染，无浏览器）。
  *
  * 用 `renderToStaticMarkup` 钉住用户**真能看见**的东西：目标名、范围、允许 / 拒绝两个
- * 明确动作、可选的记忆勾选框、官方风险说明，以及双语下这些文案都走词典 / 服务端
+ * 明确动作、可选的记忆勾选框、官方风险说明（停止入口指向本扩展），以及双语下这些文案都走词典 / 服务端
  * 本地化文案。还钉住两件安全口径：
  *
  * 1. 默认不勾记忆（`checked` 不出现在首帧 HTML 里）；
@@ -70,6 +70,8 @@ const render = (item: QuestionItemView, locale: "zh" | "en"): string => {
   assert.ok(!/type="checkbox"[^>]*checked/.test(html), "记忆默认不勾选");
   assert.ok(html.includes("自动电脑操作风险提示"), "应用授权带官方风险标题");
   assert.ok(html.includes("网络游戏、即时通讯等应用可能对自动化操作有所限制"), "风险正文可见");
+  assert.ok(html.includes("点击本扩展中的停止按钮，或运行命令“DSH: 停止生成”"), "停止入口指向扩展内的按钮与命令");
+  assert.ok(!html.includes("DeepSeek Harness 中的停止按钮"), "不引导用户去已连接的后端或桌面端停止");
   assert.ok(!html.includes(CUA_SUBJECT_ICON_URL), "远端图标 URL 不得出现在产出里");
   assert.ok(!/<img/i.test(html), "不渲染任何目标图标");
   assert.ok(html.includes("card-copy-actions"), "保留问卷题头的复制入口");
@@ -86,6 +88,8 @@ console.log("approvalQuestionRender: 中文应用授权卡（目标 / 范围 / �
   assert.ok(html.includes("Remember my choice for this app"));
   assert.ok(html.includes("Computer use risks"));
   assert.ok(html.includes("Online games, messaging apps, and other apps may restrict automation."));
+  assert.ok(html.includes("click the stop button in this extension or run the “DSH: Stop Generating” command"));
+  assert.ok(!html.includes("press Stop in DeepSeek Harness"), "英文不再指向后端或桌面端");
 }
 console.log("approvalQuestionRender: 英文应用授权卡 ✓");
 
