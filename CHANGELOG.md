@@ -3,6 +3,18 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.17.1（2026-12-17）
+
+### 中文
+
+- 新增：HTTPS/WSS 连接默认同时信任扩展宿主操作系统证书库中的 CA，可在扩展设置中关闭，只使用运行时内置根证书与相应连接配置的 CA 文件。
+- 改进：扩展设置按启动与连接、会话与输入、聊天界面、证书与信任分组，启动与连接相关设置优先显示。
+
+### English
+
+- Added: HTTPS/WSS connections now trust CA certificates from the extension host's operating system certificate store by default; this can be turned off to use only the runtime's built-in roots and CA files configured for the connection.
+- Improved: Extension settings are grouped into Startup & Connections, Sessions & Input, Chat Interface, and Certificates & Trust, with startup and connection settings shown first.
+
 ## 0.17.0（2026-12-16）
 
 ### 中文
