@@ -32,7 +32,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 - 在内部 DSH 模式下，相同启动命令的 VS Code 窗口共用后台；最后一个窗口断开后默认空闲 10 秒才退出。在此宽限期内重载不会中断后台。
 - `dshChat.url` 填 DSH 服务的 HTTP(S) 直连根地址，例如 `https://100.64.0.1:3080`；只填根地址，不要粘贴登录链接或令牌，修改后请重载窗口。
-- HTTPS 证书须由扩展宿主默认信任的 CA 签发，或由对应目标配置的额外 CA 签发：内部 DSH 用 `dshChat.internalCaFile`，外部 DSH 用 `dshChat.externalCaFile`。两项都取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），只增加对应目标的信任锚，服务器证书仍须与所连接的地址匹配；两项互不继承，留空只用默认信任，修改后请重载窗口。桌面端内置服务不使用这两项配置。
+- HTTPS 证书须由受信的 CA 签发。默认信任运行时内置的根证书以及扩展宿主系统证书库中的 CA（由 `dshChat.trustSystemCertificates` 控制，默认开启）；也可按目标额外信任 CA：内部 DSH 用 `dshChat.internalCaFile`，外部 DSH 用 `dshChat.externalCaFile`。两项都取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），只增加对应目标的信任锚，服务器证书仍须与所连接的地址匹配；两项互不继承，留空不追加，修改后请重载窗口。关闭 `dshChat.trustSystemCertificates` 后，不再并入系统证书库，只使用运行时内置根证书与启动环境已有的额外 CA。桌面端内置服务不使用这两项 CA 文件配置。
 - TLS 证书校验失败会停下并说明原因与处理方式，不会无限重试，也不会降级为明文 HTTP。自动选路仍优先连接已在运行的内部 DSH；选中外部服务器后若证书校验失败，不会自动回退去启动内部 DSH 或桌面端。其它连接失败的处理保持不变。
 - 配置了额外 CA 的目标若实际以明文 HTTP 连接，在发送凭据之前会提示明文风险，默认取消，只有明确同意才继续本次连接；对同一端点的自动重试不再重复提示。不携带凭据的匿名探活可用。
 
@@ -49,6 +49,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | `dshChat.url` | `http://127.0.0.1:3080` | 外部 DSH 的 HTTP(S) 直连根地址（不要填登录链接或令牌） |
 | `dshChat.internalCaFile` | 空 | 仅为内部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
 | `dshChat.externalCaFile` | 空 | 仅为外部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
+| `dshChat.trustSystemCertificates` | `true` | 校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主系统证书库中的 CA；关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 文件 |
 | `dshChat.command` | `dsh web --port 0 --no-open` | 内部 DSH 的启动命令，原样执行，不追加参数；留空 = 不使用内部 DSH |
 | `dshChat.desktopExecutable` | 空 | DSH 桌面端可执行文件路径，需与桌面端使用同一个 DSH 主目录（如果没有特别配置过 DSH 主目录，那么默认就是满足的） |
 | `dshChat.supervisorIdleSec` | `10` | 内部 DSH 在无 VSCode 窗口连接后的退出宽限期，5–600 秒 |
@@ -162,7 +163,7 @@ With `dshChat.autoConnect` enabled, the extension connects automatically **once*
 
 - In internal DSH mode, VS Code windows with the same launch command share a backend. It exits after the last connection has been idle for 10 seconds by default; reloading within that grace period leaves it running.
 - Set `dshChat.url` to the HTTP(S) direct root address of the DSH service, for example `https://100.64.0.1:3080`. Enter only the root address—do not paste a login link or token. Reload the window after changing it.
-- HTTPS certificates must be issued by a CA the extension host trusts by default or by the additional CA configured for that target: `dshChat.internalCaFile` for internal DSH and `dshChat.externalCaFile` for external DSH. Both are absolute paths on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key) and only add a trust anchor for their own target; the server certificate must still match the address being connected to. Neither inherits from the other; empty uses the default trust, and reload after changing either setting. The desktop app's built-in service uses neither setting.
+- HTTPS certificates must be issued by a trusted CA. By default, the trust includes the runtime's built-in root certificates and CA certificates in the extension host's system certificate store (controlled by `dshChat.trustSystemCertificates`, on by default). You can also trust an additional CA per target: `dshChat.internalCaFile` for internal DSH and `dshChat.externalCaFile` for external DSH. Both are absolute paths on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key) and only add a trust anchor for their own target; the server certificate must still match the address being connected to. Neither inherits from the other; empty adds nothing, and reload after changing either setting. When `dshChat.trustSystemCertificates` is off, the system certificate store is not included and only the runtime's built-in roots and extra CAs from the startup environment are used. The desktop app's built-in service does not use either CA file setting.
 - TLS certificate verification failures stop with an explanation and a suggested action instead of retrying indefinitely, and never downgrade to plain HTTP. Automatic routing still prefers a running internal DSH; if it selects the external server and certificate verification fails, it does not fall back to starting the internal DSH or the desktop app. Other connection failures behave as before.
 - When a target has an additional CA configured but actually connects over plain HTTP, credentials are sent only after a plaintext-risk prompt: the default is cancel, and only explicit consent continues that connection. Automatic retries to the same endpoint do not ask again. Anonymous reachability probes without credentials remain available.
 
@@ -179,6 +180,7 @@ The desktop app (Electron) already runs a DSH service of its own, and the extens
 | `dshChat.url` | `http://127.0.0.1:3080` | HTTP(S) direct root address of the external DSH (do not paste a login link or token) |
 | `dshChat.internalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for internal DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
 | `dshChat.externalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for external DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
+| `dshChat.trustSystemCertificates` | `true` | Also trust CA certificates in the extension host's system certificate store when verifying HTTPS/WSS server certificates; when off, only the runtime's built-in trusted CAs and the CA certificate files configured for the target are used |
 | `dshChat.command` | `dsh web --port 0 --no-open` | Internal DSH launch command, executed verbatim without extra arguments; empty means no internal DSH |
 | `dshChat.desktopExecutable` | empty | Path of the DSH desktop app executable; both sides must use the same DSH home (the default is fine unless you have customised it) |
 | `dshChat.supervisorIdleSec` | `10` | Exit grace period for internal DSH once no VS Code window is connected, 5–600 seconds |

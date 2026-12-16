@@ -22,11 +22,12 @@ import assert from "node:assert";
 import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import * as tls from "node:tls";
 import { WebSocketServer } from "ws";
 import { DshApiError, DshAuthError, DshClient } from "../src/dsh/client";
-import { DshTlsError, DshTransport, asTlsError } from "../src/dsh/transport";
+import { DshTlsError, DshTransport, asTlsError, trustedCaCertificates } from "../src/dsh/transport";
 import { createTestPki, issueTestServerCert, type TestPki } from "./tlsTestCerts";
 
 const COOKIE = "dsh-auth-test=sig";
@@ -192,6 +193,10 @@ async function expectClientTlsError(label: string, promise: Promise<unknown>, re
 // 二、真实 HTTPS 的 probe：受信 / 拒绝 / 网络失败 / 证书异常
 // =====================================================================
 const pki = createTestPki();
+const pkiCaPem = readFileSync(pki.caFile, "utf8");
+/** 只把临时 CA 放进“系统证书库”这一来源，其余类型仍读本机运行时；不修改真实系统库。 */
+const systemStoreWithPki = (kind: "default" | "system" | "bundled" | "extra"): readonly string[] =>
+  kind === "system" ? [pkiCaPem] : tls.getCACertificates(kind);
 try {
   // 2.1 任意 HTTP 响应（200 / 401 / 403 / 404）都算可达（包括带 token 的根路径 401 场景）。
   for (const status of [200, 401, 403, 404]) {
@@ -268,6 +273,74 @@ try {
     } finally {
       await s.close();
     }
+  }
+
+  // 2.4b 信任列表 = 运行时默认根 + 可选系统证书库 + 额外 CA；关闭开关不再并入系统库。
+  {
+    const fake = (kind: "default" | "system" | "bundled" | "extra"): readonly string[] =>
+      ({ default: ["D"], system: ["S"], bundled: ["B"], extra: ["E"] })[kind];
+    assert.deepStrictEqual(
+      trustedCaCertificates(["F"], true, fake),
+      ["D", "B", "E", "S", "F"],
+      "开启时并入 default / bundled / extra-from-env / system 与额外文件 CA",
+    );
+    assert.deepStrictEqual(
+      trustedCaCertificates(["F"], undefined, fake),
+      ["D", "B", "E", "S", "F"],
+      "未指定开关时默认开启系统证书库",
+    );
+    assert.deepStrictEqual(
+      trustedCaCertificates(["F"], false, fake),
+      ["B", "E", "F"],
+      "关闭时不取可能含系统根的 default 与 system，只保留内置根、环境额外 CA 与额外文件 CA",
+    );
+    assert.deepStrictEqual(
+      trustedCaCertificates(["B"], true, () => ["B", "B"]),
+      ["B"],
+      "多个来源中的同一 CA 应去重",
+    );
+
+    const s = await statusServer(pki, 200);
+    try {
+      const systemOn = new DshTransport(s.baseUrl, undefined, { caCertificates: systemStoreWithPki });
+      try {
+        assert.strictEqual(systemOn.usesHttpsTrust, true, "未配置额外 CA 的 HTTPS 也走带信任列表的传输");
+        assert.strictEqual(await systemOn.probe(), true, "默认开启：系统证书库里的临时 CA 应被信任");
+      } finally {
+        systemOn.dispose();
+      }
+      const systemOff = new DshTransport(s.baseUrl, undefined, {
+        trustSystemCertificates: false,
+        caCertificates: systemStoreWithPki,
+      });
+      try {
+        await assert.rejects(
+          () => systemOff.probe(),
+          (error: unknown) => error instanceof DshTlsError && error.reason === "untrusted",
+          "关闭系统证书库后，其中的 CA 不再被默认信任",
+        );
+      } finally {
+        systemOff.dispose();
+      }
+      const offWithFile = new DshTransport(s.baseUrl, pki.caFile, {
+        trustSystemCertificates: false,
+        caCertificates: systemStoreWithPki,
+      });
+      try {
+        assert.strictEqual(await offWithFile.probe(), true, "关闭系统证书库不影响显式配置的额外 CA 文件");
+      } finally {
+        offWithFile.dispose();
+      }
+      const onWithFile = new DshTransport(s.baseUrl, pki.caFile, { caCertificates: systemStoreWithPki });
+      try {
+        assert.strictEqual(await onWithFile.probe(), true, "开启系统证书库时额外 CA 文件仍然生效");
+      } finally {
+        onWithFile.dispose();
+      }
+    } finally {
+      await s.close();
+    }
+    console.log("tls: 系统证书库开关（默认开启、关闭后拒绝、显式 CA 文件不受影响、信任列表去重）✓");
   }
 
   // 2.5 主机名不匹配（证书 SAN 只有 wrong.example，连接的是 127.0.0.1）。
@@ -760,6 +833,39 @@ try {
       }
     }
 
+    // 4.3b 系统证书库开关走 DshClient：未配置 CA 文件时 HTTPS 与 WSS 都使用其 CA；关闭则拒绝。
+    {
+      const states: { state: string; error: DshTlsError | undefined }[] = [];
+      const viaSystem = new DshClient(baseUrl, undefined, () => {}, undefined, {
+        caCertificates: systemStoreWithPki,
+      });
+      viaSystem.onDidChangeState((state, error) => states.push({ state, error }));
+      try {
+        viaSystem.useSessionCookie(COOKIE);
+        await viaSystem.listSessions();
+        viaSystem.connect();
+        await waitFor(() => states.some((entry) => entry.state === "connected"), 8_000, "WSS 系统证书库 connected");
+        assert.strictEqual(
+          states.find((entry) => entry.state === "connected")?.error,
+          undefined,
+          "系统证书库 CA 连接 WSS 成功且不带 TLS 错误",
+        );
+      } finally {
+        viaSystem.dispose();
+      }
+      const systemOff = new DshClient(baseUrl, undefined, () => {}, undefined, {
+        trustSystemCertificates: false,
+        caCertificates: systemStoreWithPki,
+      });
+      try {
+        systemOff.useSessionCookie(COOKIE);
+        await expectClientTlsError("关闭系统证书库后 listSessions", systemOff.listSessions(), "untrusted");
+      } finally {
+        systemOff.dispose();
+      }
+      console.log("tls: DshClient 默认开启系统证书库时 HTTPS / WSS 使用其中的 CA，关闭后 untrusted ✓");
+    }
+
     // 4.4 反例：DshClient 的请求、认证、上传在不带 CA / 无效 CA 时都按对应 TLS 原因失败。
     {
       const noCa = new DshClient(baseUrl, TOKEN, () => {});
@@ -986,9 +1092,9 @@ try {
     const transport = new DshTransport(plainBaseUrl, unreadCaFile);
     try {
       assert.strictEqual(
-        transport.usesCustomHttpsCa,
+        transport.usesHttpsTrust,
         false,
-        "HTTP 不启用自定义 HTTPS CA 传输，usesCustomHttpsCa 反映其只针对 HTTPS 的语义",
+        "HTTP 不启用 HTTPS 信任列表传输，usesHttpsTrust 反映其只针对 HTTPS 的语义",
       );
       assert.strictEqual("hasCustomCa" in transport, false, "旧的 hasCustomCa 名称已移除");
       const ok = await transport.fetch(`${plainBaseUrl}/ok`);

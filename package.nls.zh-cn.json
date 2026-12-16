@@ -25,6 +25,7 @@
   "config.url": "外部 DSH 服务的备用 HTTP(S) 直连根地址，例如 http://127.0.0.1:3080。只填根地址，不要粘贴登录链接或令牌。",
   "config.internalCaFile": "仅为内部 DSH 额外信任的 PEM CA 证书。填写扩展宿主上的绝对路径，不要填写私钥。留空使用默认信任。配置后，明文 HTTP 连接须经确认。",
   "config.externalCaFile": "仅为外部 DSH 额外信任的 PEM CA 证书。填写扩展宿主上的绝对路径，不要填写私钥。留空使用默认信任。配置后，明文 HTTP 连接须经确认。",
+  "config.trustSystemCertificates": "校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主操作系统证书库中安装的 CA 证书。关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 证书文件。",
   "config.autoConnect": "VSCode 启动时自动连接一次：内部 DSH 优先，其次是外部 Url 与桌面端，都没有则启动内部 DSH（内部启动命令留空时启动桌面端）。关掉后只显示连接按钮，等用户操作。",
   "config.autoSelection": "发送时自动把编辑器选区附带为引用（手动 `@` 不受影响）。",
   "config.autoSelection.off": "关闭——不做自动引用。",

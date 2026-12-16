@@ -258,6 +258,12 @@
           "default": "",
           "markdownDescription": "%config.externalCaFile%"
         },
+        "dshChat.trustSystemCertificates": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": true,
+          "description": "%config.trustSystemCertificates%"
+        },
         "dshChat.diffLayout": {
           "type": "string",
           "enum": [

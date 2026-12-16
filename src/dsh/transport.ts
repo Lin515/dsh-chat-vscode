@@ -160,22 +160,38 @@ async function readCaCertificates(file: string): Promise<string[]> {
   }
 }
 
-/** 默认受信 CA 只追加、不替换；新版 Node 的 default 含系统/额外 CA，旧版回退内置根。 */
-function defaultCaCertificates(): string[] {
+export type CaCertificateKind = "default" | "system" | "bundled" | "extra";
+export type CaCertificatesReader = (kind: CaCertificateKind) => readonly string[];
+
+/**
+ * 读运行时 CA：新版 Node 按类型取列表，非字符串条目会被过滤；没有 getCACertificates
+ * 的旧宿主退回内置根。任何读取失败都只忽略对应来源，绝不让坏数据进入信任列表。
+ */
+function readTlsCaCertificates(kind: CaCertificateKind): readonly string[] {
+  const get = (tls as typeof tls & { getCACertificates?: (type?: string) => string[] }).getCACertificates;
+  if (typeof get !== "function") return kind === "bundled" || kind === "default" ? tls.rootCertificates : [];
   try {
-    const get = (tls as typeof tls & { getCACertificates?: (type?: string) => string[] }).getCACertificates;
-    if (typeof get === "function") {
-      const list = get.call(tls, "default");
-      if (Array.isArray(list) && list.length > 0) return list;
-    }
+    const list = get.call(tls, kind);
+    return Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
   } catch {
-    // 老宿主没有该 API：使用内置根证书。
+    return kind === "bundled" || kind === "default" ? tls.rootCertificates : [];
   }
-  return [...tls.rootCertificates];
 }
 
-function trustedCaCertificates(extra: readonly string[]): string[] {
-  return [...new Set([...defaultCaCertificates(), ...extra])];
+/**
+ * 受信 CA 只追加、不替换：运行时内置根 + 可选系统证书库 + 额外 CA 文件与环境注入。
+ * 关闭系统证书库时不取可能已被运行时并入系统根的 default，只保留内置根与额外 CA。
+ */
+export function trustedCaCertificates(
+  extra: readonly string[],
+  trustSystemCertificates = true,
+  read: CaCertificatesReader = readTlsCaCertificates,
+): string[] {
+  const all: string[] = trustSystemCertificates ? [...read("default")] : [];
+  all.push(...read("bundled"), ...read("extra"));
+  if (trustSystemCertificates) all.push(...read("system"));
+  all.push(...extra);
+  return [...new Set(all)];
 }
 
 /** 把 TLS 错误归一为 DshTlsError；网络与其他错误原样抛出。 */
@@ -235,39 +251,50 @@ function stripRequestBodyHeaders(headers: RequestInit["headers"]): RequestInit["
   return next;
 }
 
-interface CustomTlsConfig {
+interface HttpsTrustConfig {
   readonly origin: string;
   readonly host: string;
-  readonly caFile: string;
+  readonly caFile?: string;
 }
 
 export interface DshWebSocketTlsOptions {
   ca?: string[];
 }
 
+export interface DshTransportOptions {
+  /** 是否把扩展宿主的系统证书库并入 HTTPS/WSS 的默认信任（缺省开启）。 */
+  trustSystemCertificates?: boolean;
+  /** 离线测试 seam：按类型返回 CA；生产不传，使用 node:tls 的默认读取。 */
+  caCertificates?: CaCertificatesReader;
+}
+
 /**
- * DSH 后端专用传输：只在 HTTPS 时把一个带自定义 CA 的局部 Pool 用于该 origin。
+ * DSH 后端专用传输：HTTPS 使用按 origin 的局部 Pool，信任列表由运行时默认根、
+ * 可选的系统证书库与对应目标配置的额外 CA 合并而成；WSS 共用同一列表。
  * 配置了 CA 的明文 HTTP 只把请求限制在 baseUrl 的同一 origin，不读取 CA 文件。
  * 不修改全局 dispatcher，不关闭证书或主机名校验。HTTPS 默认逐跳校验并跟随同源 HTTPS
  * 重定向（manual/error 原样保留）；明文 HTTP 保持各自原有策略。
  */
 export class DshTransport {
   readonly baseUrl: string;
-  private readonly customTls: CustomTlsConfig | undefined = undefined;
+  private readonly https: HttpsTrustConfig | undefined = undefined;
   private readonly httpOrigin: string | undefined = undefined;
+  private readonly trustSystemCertificates: boolean;
+  private readonly caCertificates: CaCertificatesReader | undefined;
   private trustPromise: Promise<string[]> | undefined;
   private httpPromise: Promise<{ pool: UndiciPool; fetch: UndiciFetch }> | undefined;
   private disposed = false;
 
-  constructor(baseUrl: string, caFile?: string) {
+  constructor(baseUrl: string, caFile?: string, options: DshTransportOptions = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.trustSystemCertificates = options.trustSystemCertificates ?? true;
+    this.caCertificates = options.caCertificates;
     const file = typeof caFile === "string" ? caFile.trim() : "";
-    if (!file) return;
     try {
       const url = new URL(this.baseUrl);
       if (url.protocol === "https:") {
-        this.customTls = { origin: url.origin, host: url.host, caFile: file };
-      } else if (url.protocol === "http:") {
+        this.https = { origin: url.origin, host: url.host, ...(file ? { caFile: file } : {}) };
+      } else if (url.protocol === "http:" && file) {
         this.httpOrigin = url.origin;
       }
     } catch {
@@ -275,27 +302,31 @@ export class DshTransport {
     }
   }
 
-  /** 只有带自定义 CA 的 HTTPS 后端为 true；HTTP 配置了 CA 也走明文 HTTP 路径。 */
-  get usesCustomHttpsCa(): boolean {
-    return this.customTls !== undefined;
+  /** HTTPS 后端（无论是否配置额外 CA）都需要把显式信任列表传给 WSS；HTTP 不需要。 */
+  get usesHttpsTrust(): boolean {
+    return this.https !== undefined;
   }
 
-  /** 默认 CA + 自定义 CA 的完整信任列表；并发调用共享一次异步读取。 */
+  /** 默认 CA（含可选系统库）+ 目标额外 CA 的完整信任列表；并发调用共享一次读取。 */
   private loadTrust(): Promise<string[]> {
     if (!this.trustPromise) {
-      const config = this.customTls!;
-      this.trustPromise = readCaCertificates(config.caFile).then((extra) => trustedCaCertificates(extra));
+      const config = this.https!;
+      const extra =
+        config.caFile === undefined ? Promise.resolve([] as string[]) : readCaCertificates(config.caFile);
+      this.trustPromise = extra.then((file) =>
+        trustedCaCertificates(file, this.trustSystemCertificates, this.caCertificates),
+      );
     }
     return this.trustPromise;
   }
 
   /**
-   * 仅在自定义 CA 的 HTTPS fetch 真正需要时加载 undici：避免扩展激活/普通 HTTP
-   * 路径在导入 transport.ts 时触发它的全局 dispatcher 初始化。WSS 只用 CA，不加载它。
+   * 仅在 HTTPS fetch 真正需要时加载 undici：避免扩展激活/普通 HTTP 路径在导入 transport.ts
+   * 时触发它的全局 dispatcher 初始化。WSS 只用 CA 列表，不加载它。
    */
   private prepareHttp(): Promise<{ pool: UndiciPool; fetch: UndiciFetch }> {
     if (!this.httpPromise) {
-      const config = this.customTls!;
+      const config = this.https!;
       this.httpPromise = this.loadTrust().then(async (ca) => {
         const { Pool, fetch } = await import("undici");
         const pool = new Pool(config.origin, { connect: { ca } });
@@ -376,37 +407,28 @@ export class DshTransport {
   }
 
   /**
-   * 与全局 `fetch` 同形。未配置 CA 的明文 HTTP 原样走全局 fetch；配置了 CA 的明文 HTTP
-   * 只允许 baseUrl 的同一 origin，且不读取 CA 文件。HTTPS 即使未配置 CA 也在传输层
-   * 归类证书错误；默认重定向逐跳校验并只跟随同源 HTTPS，显式 `manual` / `error` 保留。
-   * 明文 HTTP 的既定重定向策略不变。HTTPS 证书错误统一抛 `DshTlsError`。
+   * 与全局 `fetch` 同形。明文 HTTP：未配置 CA 时原样走全局 fetch；配置了 CA 时只允许
+   * baseUrl 的同一 origin，且不读取 CA 文件。HTTPS 始终用含系统证书库（可关）与额外
+   * 文件 CA 的局部 Pool，并在传输层归类证书错误；默认重定向逐跳校验并只跟随同源 HTTPS，
+   * 显式 `manual` / `error` 保留。明文 HTTP 的既定重定向策略不变。
    */
   fetch(input: string | URL, init?: RequestInit): Promise<Response> {
-    const config = this.customTls;
-    if (!config) {
-      let url: URL;
-      try {
-        url = new URL(input);
-      } catch (error) {
-        if (this.httpOrigin) return Promise.reject(error);
-        return fetch(input, init);
-      }
-      if (this.httpOrigin) {
-        if (url.origin !== this.httpOrigin) {
-          return Promise.reject(new Error("refusing a request outside the DSH backend origin"));
-        }
-        return fetch(input, this.redirectSafe(init));
-      }
-      if (url.protocol !== "https:") return fetch(input, init);
-      return this.followHttpsRedirects(url, init, (target, requestInit) => fetch(target, requestInit)).catch(rethrowNonTls);
-    }
-    if (this.disposed) return Promise.reject(new Error("DSH transport has been disposed"));
     let url: URL;
     try {
       url = new URL(input);
     } catch (error) {
-      return Promise.reject(error);
+      if (this.https || this.httpOrigin) return Promise.reject(error);
+      return fetch(input, init);
     }
+    if (this.httpOrigin) {
+      if (url.origin !== this.httpOrigin) {
+        return Promise.reject(new Error("refusing a request outside the DSH backend origin"));
+      }
+      return fetch(input, this.redirectSafe(init));
+    }
+    const config = this.https;
+    if (!config) return fetch(input, init);
+    if (this.disposed) return Promise.reject(new Error("DSH transport has been disposed"));
     if (url.protocol !== "https:" || url.origin !== config.origin) {
       return Promise.reject(new Error("refusing a request outside the DSH backend origin"));
     }
@@ -427,7 +449,7 @@ export class DshTransport {
    * 避免异步返回裸 socket 时错过 error 事件。CA 与 HTTP 池共享同一次读取。
    */
   async webSocketTlsOptions(url: URL): Promise<DshWebSocketTlsOptions> {
-    const config = this.customTls;
+    const config = this.https;
     if (!config) return {};
     if (this.disposed) throw new Error("DSH transport has been disposed");
     if (url.protocol !== "wss:" || url.host !== config.host) {

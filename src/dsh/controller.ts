@@ -1808,7 +1808,10 @@ export class ChatController implements vscode.Disposable {
       caFiles: this.server,
       createClient:
         createClient ??
-        ((baseUrl, token, caFile) => new DshClient(baseUrl, token, log, caFile)),
+        ((baseUrl, token, caFile) =>
+          new DshClient(baseUrl, token, log, caFile, {
+            trustSystemCertificates: this.server.trustSystemCertificates,
+          })),
       log,
     });
     this.toolbarPreference = normalizeToolbarPreference(this.state.get(TOOLBAR_PREFERENCE_KEY));

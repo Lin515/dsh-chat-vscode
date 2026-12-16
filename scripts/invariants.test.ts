@@ -265,11 +265,12 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   // 5.1 `dshChat.command` 是要**经 shell 执行**的字符串，`dshChat.url` 决定
   //     令牌与聊天内容发到哪个 origin，`dshChat.desktopExecutable` 是**要被拉起的可执行文件**
   //     （且它决定扩展去连哪一份本机服务），`dshChat.internalCaFile` / `dshChat.externalCaFile`
-  //     分别决定内部 / 外部目标额外信任哪个 CA（工作区里的设置文件就能把连接导向伪造的服务）。
+  //     分别决定内部 / 外部目标额外信任哪个 CA，`dshChat.trustSystemCertificates` 决定是否
+  //     信任宿主系统证书库（工作区里的设置文件就能把连接导向伪造的服务）。
   //     它们都必须是 `machine` 作用域：
   //     工作区（尤其是克隆来的别人的仓库）不许覆盖它们。
   const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
-    contributes?: { configuration?: { properties?: Record<string, { scope?: string }> } };
+    contributes?: { configuration?: { properties?: Record<string, { scope?: string; type?: string; default?: unknown }> } };
   };
   const properties = manifest.contributes?.configuration?.properties ?? {};
   for (const key of [
@@ -278,21 +279,58 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "dshChat.desktopExecutable",
     "dshChat.internalCaFile",
     "dshChat.externalCaFile",
+    "dshChat.trustSystemCertificates",
   ]) {
     assert.strictEqual(
       properties[key]?.scope,
       "machine",
       `${key} 必须是 "scope": "machine"——否则工作区的 .vscode/settings.json 就能覆盖它` +
         `（command 是经 shell 执行的命令，url 决定凭据发到哪个服务器，desktopExecutable 是要拉起的可执行文件，` +
-        `internalCaFile / externalCaFile 决定对应目标额外信任哪个 TLS CA）`,
+        `internalCaFile / externalCaFile 决定对应目标额外信任哪个 TLS CA，` +
+        `trustSystemCertificates 决定是否信任宿主系统证书库）`,
     );
   }
+  assert.strictEqual(
+    properties["dshChat.trustSystemCertificates"]?.type,
+    "boolean",
+    "dshChat.trustSystemCertificates 必须是布尔开关",
+  );
+  assert.strictEqual(
+    properties["dshChat.trustSystemCertificates"]?.default,
+    true,
+    "dshChat.trustSystemCertificates 必须默认开启",
+  );
   assert.strictEqual(
     properties["dshChat.caFile"],
     undefined,
     "dshChat.caFile 已被按目标拆分的 internalCaFile / externalCaFile 替换，不得保留旧配置键作兼容",
   );
-  console.log("invariants: 会执行命令 / 决定凭据去向 / 额外信任 CA 的配置项锁在 machine 作用域 ✓");
+  console.log("invariants: 会执行命令 / 决定凭据去向 / 决定 TLS 信任的配置项锁在 machine 作用域，系统证书库开关默认开启 ✓");
+
+  // 5.1b 系统证书库开关只在激活期读一次：扩展传给管理器，探测与管理器造出的客户端都拿到同一个值。
+  const extensionSource = readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8");
+  assert.match(
+    extensionSource,
+    /trustSystemCertificates:\s*config\(\)\.get<boolean>\("trustSystemCertificates"\)\s*\?\?\s*true/,
+    "extension.ts 必须读取 dshChat.trustSystemCertificates 并把默认值设为 true",
+  );
+  assert.match(
+    extensionSource,
+    /event\.affectsConfiguration\("dshChat\.trustSystemCertificates"\)/,
+    "改系统证书库开关必须像其它连接配置一样提示重载窗口",
+  );
+  const controllerForTrust = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
+  assert.match(
+    controllerForTrust,
+    /new DshClient\(baseUrl, token, log, caFile, \{\s*trustSystemCertificates: this\.server\.trustSystemCertificates,?\s*\}\)/,
+    "控制器创建客户端时必须把管理器的当前系统证书库开关交给传输层",
+  );
+  const manager = readFileSync(join(process.cwd(), "src", "dsh", "supervisorManager.ts"), "utf8");
+  assert.match(
+    manager,
+    /new DshTransport\(baseUrl, caFile, \{\s*trustSystemCertificates: this\.trustSystemCertificates,?\s*\}\)/,
+    "管理器的 probeUrl 必须按当前开关构造传输",
+  );
 
   // 5.2 删除会话 = `rmSync(recursive)`，而会话 id 是**服务端给的**。
   const controller = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");

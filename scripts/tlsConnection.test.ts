@@ -14,10 +14,11 @@
  */
 import assert from "node:assert";
 import { createServer as createHttpsServer } from "node:https";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import * as tls from "node:tls";
 import { DshTlsError, asTlsError } from "../src/dsh/transport";
 import { SupervisorManager } from "../src/dsh/supervisorManager";
 import { STATE_VERSION, socketPathIn, supervisorDirectory, writeState } from "../src/dsh/supervisorProtocol";
@@ -84,7 +85,12 @@ process.env.DSH_CHAT_SUPERVISOR_DIR = isolatedRoot;
 let serial = 0;
 
 function manager(
-  options: { internalCaFile?: string; externalCaFile?: string; url?: string } = {},
+  options: {
+    internalCaFile?: string;
+    externalCaFile?: string;
+    trustSystemCertificates?: boolean;
+    url?: string;
+  } = {},
 ): SupervisorManager {
   serial++;
   return new SupervisorManager({
@@ -94,6 +100,7 @@ function manager(
     group: `tls-connection-${process.pid}-${serial}`,
     internalCaFile: options.internalCaFile,
     externalCaFile: options.externalCaFile,
+    trustSystemCertificates: options.trustSystemCertificates,
     log: () => undefined,
   });
 }
@@ -152,6 +159,50 @@ try {
       legacy.dispose();
     }
     console.log("tlsConnection: internalCaFile / externalCaFile getter、trim 与旧 caFile 删除 ✓");
+  }
+
+  // ---- 系统证书库开关：默认开启，关闭后 probeUrl 不再取运行时 default / system，额外 CA 文件不受影响 ----
+  {
+    const defaultBefore = tls.getCACertificates("default");
+    const pkiCaPem = readFileSync(pki.caFile, "utf8");
+    tls.setDefaultCACertificates([...defaultBefore, pkiCaPem]);
+    try {
+      const on = manager();
+      try {
+        assert.strictEqual(on.trustSystemCertificates, true, "未传开关时默认开启系统证书库");
+        assert.strictEqual(
+          await on.probeUrl(baseUrl, "internal"),
+          true,
+          "默认开启时 probeUrl 使用含运行时 default CA 的信任列表",
+        );
+      } finally {
+        on.dispose();
+      }
+      const off = manager({ trustSystemCertificates: false });
+      try {
+        assert.strictEqual(off.trustSystemCertificates, false, "关闭开关后 getter 返回 false");
+        assert.strictEqual(
+          await tlsReason(off.probeUrl(baseUrl, "internal")),
+          "untrusted",
+          "关闭后 probeUrl 不再信任只存在于运行时 default 的 CA",
+        );
+      } finally {
+        off.dispose();
+      }
+      const offWithFile = manager({ trustSystemCertificates: false, internalCaFile: pki.caFile });
+      try {
+        assert.strictEqual(
+          await offWithFile.probeUrl(baseUrl, "internal"),
+          true,
+          "关闭系统证书库后对应目标配置的额外 CA 文件仍生效",
+        );
+      } finally {
+        offWithFile.dispose();
+      }
+    } finally {
+      tls.setDefaultCACertificates(defaultBefore);
+    }
+    console.log("tlsConnection: trustSystemCertificates 默认开启、关闭后 probeUrl 不取 default / system，额外 CA 文件仍生效 ✓");
   }
 
   // ---- 同一 URL + 不同 CA：internal / external / desktop 三条目标路径互相隔离 ----

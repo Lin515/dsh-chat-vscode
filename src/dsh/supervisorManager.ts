@@ -260,12 +260,17 @@ export interface ManagerOptions {
   /**
    * 内部目标额外信任的 CA 证书文件（`dshChat.internalCaFile`）。
    *
-   * 只用于内部目标（含 peer 接入同一套后台）的 HTTPS / WSS 校验；空白 = 使用宿主默认信任。
+   * 只用于内部目标（含 peer 接入同一套后台）的 HTTPS / WSS 校验；空白 = 不追加目标专用 CA。
    * 它不参与分组（分组只按内部启动命令辨认后台，证书路径不是后台身份）。
    */
   internalCaFile?: string;
-  /** 外部目标额外信任的 CA 证书文件（`dshChat.externalCaFile`）；空白 = 使用宿主默认信任。 */
+  /** 外部目标额外信任的 CA 证书文件（`dshChat.externalCaFile`）；空白 = 不追加目标专用 CA。 */
   externalCaFile?: string;
+  /**
+   * 校验 HTTPS / WSS 服务器证书时是否同时信任扩展宿主的系统证书库
+   * （`dshChat.trustSystemCertificates`，默认 true）。
+   */
+  trustSystemCertificates?: boolean;
   /** 启动命令（`dshChat.command`，原样执行、不追加参数）。 */
   command: string;
   /**
@@ -523,16 +528,21 @@ export class SupervisorManager {
     return url.replace(/\/+$/, "");
   }
 
-  /** 内部目标的额外 CA 证书文件（`dshChat.internalCaFile`）；空白 = 使用宿主默认信任（不保证纳入系统证书）。 */
+  /** 内部目标的额外 CA 证书文件（`dshChat.internalCaFile`）；空白 = 不追加目标专用 CA。 */
   get internalCaFile(): string | undefined {
     const value = this.options.internalCaFile?.trim();
     return value ? value : undefined;
   }
 
-  /** 外部目标的额外 CA 证书文件（`dshChat.externalCaFile`）；空白 = 使用宿主默认信任（不保证纳入系统证书）。 */
+  /** 外部目标的额外 CA 证书文件（`dshChat.externalCaFile`）；空白 = 不追加目标专用 CA。 */
   get externalCaFile(): string | undefined {
     const value = this.options.externalCaFile?.trim();
     return value ? value : undefined;
+  }
+
+  /** 是否把系统证书库并入 HTTPS / WSS 信任列表（`dshChat.trustSystemCertificates`，默认开启）。 */
+  get trustSystemCertificates(): boolean {
+    return this.options.trustSystemCertificates ?? true;
   }
 
   /** 桌面端可执行文件（`dshChat.desktopExecutable`）；空白 = 整条桌面端支路关闭。 */
@@ -951,12 +961,14 @@ export class SupervisorManager {
    * 就绪后由 `DshClient` 的请求校验并报错。
    *
    * CA 按目标显式分开（`caFileForTarget`）：内部用 `internalCaFile`（peer 接入同一套后台
-   * 也属于内部），外部用 `externalCaFile`，桌面端不读任何自定义 CA。无凭据探活本身不需要
-   * 用户确认。
+   * 也属于内部），外部用 `externalCaFile`，桌面端不读任何自定义 CA；系统证书库按
+   * `trustSystemCertificates` 对所有目标统一启用或关闭。无凭据探活本身不需要用户确认。
    */
   async probeUrl(baseUrl: string, target: DshTarget): Promise<boolean> {
     const caFile = caFileForTarget(target, this);
-    const transport = new DshTransport(baseUrl, caFile);
+    const transport = new DshTransport(baseUrl, caFile, {
+      trustSystemCertificates: this.trustSystemCertificates,
+    });
     try {
       return await transport.probe();
     } finally {

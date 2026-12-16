@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { decodeBinaryRpcResponse } from "./binaryRpc";
-import { DshTlsError, DshTransport, asTlsError } from "./transport";
+import { DshTlsError, DshTransport, asTlsError, type DshTransportOptions } from "./transport";
 import {
   METHODS,
   STREAMS,
@@ -140,9 +140,10 @@ export class DshClient {
     private readonly launchToken: string | undefined,
     private readonly log: (line: string) => void,
     caFile?: string,
+    transportOptions: DshTransportOptions = {},
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
-    this.transport = new DshTransport(this.baseUrl, caFile);
+    this.transport = new DshTransport(this.baseUrl, caFile, transportOptions);
   }
 
   onDidChangeState(listener: (state: ConnectionState, error?: DshTlsError) => void): void {
@@ -462,7 +463,7 @@ export class DshClient {
       this.ws = ws;
       this.attachSocket(ws);
     };
-    if (!this.transport.usesCustomHttpsCa) {
+    if (!this.transport.usesHttpsTrust) {
       start({});
       return;
     }

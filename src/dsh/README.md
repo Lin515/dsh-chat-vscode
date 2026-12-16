@@ -7,7 +7,7 @@
 - [controller.ts](<controller.ts>) — 会话域生命周期、IPC 接线、状态合流、单流失败重开与回调身份守卫。
 - [adapter.ts](<adapter.ts>) — durable 事件折为聊天 MessageView；工具打开目标、本轮产物与终端目录按 `shared/toolPath` 的独立判据结算，并保留参数别名与事件坐标；交付申报按事件累积，同一路径的显示去重在界面侧完成。
 - [client.ts](<client.ts>) — RPC / WebSocket 流；业务、认证与端点不存在的错误分类，WSS 证书错误终结连接并上报安全分类。
-- [transport.ts](<transport.ts>) — DSH 后端专用传输：自定义 CA 的 HTTPS / WSS、证书错误分类、HTTP 探活与局部 dispatcher 释放。
+- [transport.ts](<transport.ts>) — DSH 后端专用传输：HTTPS / WSS 信任列表（运行时默认根、可关闭的系统证书库、分目标额外 CA）、证书错误分类、HTTP 探活与局部 dispatcher 释放。
 - [protocol.ts](<protocol.ts>) — 客户端消费的线格式类型。
 - [assistantStream.ts](<assistantStream.ts>) — activeAttempt 紧凑记录展开、首 token 时刻复原与重开 follow 恢复。
 - [scope.ts](<scope.ts>) — 会话投影、适配器与视图装配容器。
@@ -65,7 +65,7 @@
 
 生命周期与按钮规则见[supervisor 设计](<../../docs/design-supervisor.md>)。
 
-- [supervisorManager.ts](<supervisorManager.ts>) — 指定目标的连接管理；进程生死由 supervisor 裁决，探活的 CA 按 `connectTarget.caFileForTarget` 取。
+- [supervisorManager.ts](<supervisorManager.ts>) — 指定目标的连接管理；进程生死由 supervisor 裁决，探活的额外 CA 按 `connectTarget.caFileForTarget` 取，系统证书库开关按 `trustSystemCertificates` 传给传输。
 - [supervisorClient.ts](<supervisorClient.ts>) — 会合状态、启动器抽象与 socket 长连接。
 - [supervisorProtocol.ts](<supervisorProtocol.ts>) — 原子状态文件、启动锁、socket 寻址与统一解码。
 - [supervisorWire.ts](<supervisorWire.ts>) — 按行 JSON 的 hello / ping / control / 状态协议。

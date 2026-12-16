@@ -25,6 +25,7 @@
   "config.url": "Fallback HTTP(S) direct root address of an external DSH service, e.g. http://127.0.0.1:3080. Enter only the root address, not a login link or token.",
   "config.internalCaFile": "PEM CA certificate additionally trusted for internal DSH only. Enter an absolute path on the extension host; do not enter a private key. Empty uses the default trust. When set, plain HTTP connections require confirmation.",
   "config.externalCaFile": "PEM CA certificate additionally trusted for external DSH only. Enter an absolute path on the extension host; do not enter a private key. Empty uses the default trust. When set, plain HTTP connections require confirmation.",
+  "config.trustSystemCertificates": "When verifying HTTPS/WSS server certificates, also trust CA certificates installed in the extension host's system certificate store. When off, only the runtime's built-in trusted CAs and the CA certificate files configured for the target are used.",
   "config.autoConnect": "Connect once when VS Code starts: a running internal DSH first, then the external URL, then the desktop app; if none is usable it starts the internal DSH (or the desktop app when no internal launch command is set). When off, only the connection buttons are shown and the extension waits for you.",
   "config.autoSelection": "Attach the editor selection as a reference automatically when sending (manual `@` references are not affected).",
   "config.autoSelection.off": "Off — no automatic references.",

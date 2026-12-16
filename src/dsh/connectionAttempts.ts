@@ -51,7 +51,8 @@ import type { StopOptions } from "./supervisorManager";
 /**
  * 造客户端的 seam。
  *
- * 底层生产实现只有一处：`new DshClient(baseUrl, token, log, caFile)`；离线测试换成假客户端
+ * 底层生产实现只有一处：`new DshClient(baseUrl, token, log, caFile, { trustSystemCertificates })`；
+ * 离线测试换成假客户端
  * （按 `DshClient` 断言即可），于是「这一轮建了几个客户端、什么时候被 dispose、
  * dispose 了几次」都能当行为断言。调用方走 `newClient(target, baseUrl, token)`，
  * 由账本按目标从 `caFiles` 选出 CA 后交给这个 seam。
@@ -130,7 +131,7 @@ export interface ConnectionAttemptsOptions {
    * 按目标分开的自定义 CA 证书文件；省略时各目标都不传 CA（兼容独立测试）。
    */
   caFiles?: TargetCaFiles;
-  /** 造客户端（生产是 `new DshClient(baseUrl, token, log, caFile)`）。 */
+  /** 造客户端（生产是 `new DshClient(baseUrl, token, log, caFile, { trustSystemCertificates })`）。 */
   createClient: DshClientFactory;
   /** 开发者可见的调试日志（输出通道）。 */
   log: (line: string) => void;

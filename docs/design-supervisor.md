@@ -240,7 +240,8 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 ### HTTPS 与额外信任的 CA
 
 - 外部 `dshChat.url` 填 HTTP(S) 直连根地址，不填登录链接或令牌；修改后与其它连接配置一样提示重载。内部 DSH 的启动公告按官方 `dsh web:` 行解析：解析层接受 `http://`、`https://`、IPv4 / IPv6 主机、不带 token 以及带部署前缀的公告；能解析不等于全链路对用户承诺这些直连方式，用户说明只写 HTTP(S) 直连根地址与额外 CA。`baseUrl` 只保留 origin 与 pathname，查询串（尤其是 token）不进入 `baseUrl`；token 仍由单独的字段承载，供登录时换取 cookie。带 userinfo 的公告不接受。公告必须先匹配本次启动写入日志的 marker，并且跳过 supervisor 自己的诊断行与尾部回显；日志尾部、错误详情等展示路径继续经 `redactSecrets` 脱敏。
-- `dshChat.internalCaFile` 与 `dshChat.externalCaFile` 都是 machine 作用域配置，分别只作用于内部与外部目标，互不继承。每项取扩展宿主上的绝对路径，读取 PEM 格式的 CA 证书，在扩展宿主默认信任的 CA 之外额外信任。它们只增加信任锚，不关闭证书与主机名校验：服务器证书仍须与所连接的地址匹配。填写 CA 证书（例如 mkcert 的 `rootCA.pem`），不填私钥。留空时该目标只使用宿主默认信任；修改后提示重载。桌面端内置服务走自己的本地凭据通道，不读取这两项配置。
+- `dshChat.internalCaFile` 与 `dshChat.externalCaFile` 都是 machine 作用域配置，分别只作用于内部与外部目标，互不继承。每项取扩展宿主上的绝对路径，读取 PEM 格式的 CA 证书，作为对应目标额外信任锚。它们只增加信任锚，不关闭证书与主机名校验：服务器证书仍须与所连接的地址匹配。填写 CA 证书（例如 mkcert 的 `rootCA.pem`），不填私钥。留空时该目标不追加额外 CA；修改后提示重载。桌面端内置服务走自己的本地凭据通道，不读取这两项 CA 文件配置。
+- `dshChat.trustSystemCertificates` 是 machine 作用域布尔开关，默认开启：HTTPS/WSS 的默认信任在运行时默认根（含启动环境注入的额外 CA）之外并入扩展宿主的系统证书库（运行时支持 `tls.getCACertificates("system")` 时，旧宿主退回内置根）。关闭时不取可能已被运行时并入系统根的 `default` 列表，只保留内置根与启动环境注入的额外 CA。无论是否配置额外 CA 文件，HTTPS 都使用按 origin 的局部 Pool、WSS 使用同一 `ca` 列表；不修改进程全局默认 CA，不关闭证书链与主机名校验。修改后提示重载。
 - 给某个目标配置了额外 CA 后，若该目标实际连接使用明文 HTTP，在发送凭据之前提示明文风险并默认取消，只有明确同意才继续本次连接。许可仅限本次连接生命周期：同一目标、同一端点的自动重试不重复询问；停止、换目标或端点、认证或 TLS 终态后作废，下一次连接重新询问。手输令牌先经独立的明文确认；确认且令牌校验成功后，若随后实际选择的外部端点仍是同一端点且生命周期未变，只为这次同端点连接复用该许可，不重复询问；取消、校验失败或端点变化不保留许可。不携带凭据的匿名探活可用。
 - TLS 握手协商或证书校验失败（证书链不受信任、主机名不匹配、证书过期或尚未生效、证书无效、协议 / 密码套件协商失败、协议不匹配或该端口未启用 HTTPS，或配置的 CA 文件无法读取 / 解析）是需用户处理的终态：展示对应原因与可操作提示，不进入无限重试，也不降级为明文 HTTP。内部 self / peer 在 HTTP 认证或 WSS 证书终态中，除收掉当前客户端与跟随流外，还须交还本窗口对 supervisor 的占用（`stop({release:true})`），不能只取消等待，也不请 supervisor 收场或停止后台；错误态保持，心跳与自动重试不接回，下一次显式动作才开新轮。外部目标命中证书终态不额外交还内部占用。自动选路规则不变：已在运行的内部 DSH 仍优先；若外部探测命中 TLS 握手或证书错误（`externalReachable` 为 false，但 `externalTlsReason` 有值），仍选中外部并在激活阶段报错停下，不执行 `ensure()`，不自动回退去启动内部 DSH 或桌面端。网络不可达等其它失败仍按原有重试与选路行为处理。
 - HTTPS 普通请求（未显式要求 `manual` / `error` 的）可在有界跳数内跟随同源 HTTPS 重定向，不跨源、不降级到 HTTP；调用方显式传入 `redirect: "manual"` / `"error"` 时保持其语义。认证字节路由不适用上述放宽：`getBytes` 只按[文件路径](<design-paths.md>)的约定自行跟随一次同源且仍在部署前缀 `/api/` 下的重定向，第二次不再跟随。
@@ -299,7 +300,7 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 
 ## 配置生效
 
-url / command / desktopExecutable / internalCaFile / externalCaFile 改动提示重载，不热切服务器。autoConnect 热改只更新默认许可，不触发连接、不打断已建连接，新值用于下一次宿主激活那趟自动连接。idleSec 热读。
+url / command / desktopExecutable / internalCaFile / externalCaFile / trustSystemCertificates 改动提示重载，不热切服务器。autoConnect 热改只更新默认许可，不触发连接、不打断已建连接，新值用于下一次宿主激活那趟自动连接。idleSec 热读。
 
 `dshChat.command` 留空表示没有内部轴，不探测会合状态、不接入、不启动，也不提供内部按钮，与 `dshChat.desktopExecutable` 留空同口径。扩展不给它回落默认命令；清单 default 只用于从未设置过的用户，不能抹掉用户清空配置表达的意图。
 
