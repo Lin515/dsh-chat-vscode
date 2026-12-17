@@ -1712,6 +1712,7 @@ export class ChatController implements vscode.Disposable {
     internalRunning: false,
     internalConfigured: false,
     externalConfigured: false,
+    externalExplicit: false,
     externalReachable: false,
     desktopConfigured: false,
     desktopRunning: false,
@@ -1852,6 +1853,7 @@ export class ChatController implements vscode.Disposable {
       internalRunning: false,
       internalConfigured: this.server.commandConfigured,
       externalConfigured: this.server.externalUrl !== undefined,
+      externalExplicit: this.server.externalExplicit,
       externalReachable: false,
       desktopConfigured: this.server.desktopConfigured,
       desktopRunning: false,
@@ -2031,6 +2033,7 @@ export class ChatController implements vscode.Disposable {
       internalRunning: this.server.commandConfigured && snapshot.supervisorAlive,
       internalConfigured: this.server.commandConfigured,
       externalConfigured,
+      externalExplicit: this.server.externalExplicit,
       externalReachable,
       desktopConfigured,
       desktopRunning,
@@ -4679,6 +4682,7 @@ export class ChatController implements vscode.Disposable {
       this.facts.internalRunning !== facts.internalRunning ||
       this.facts.internalConfigured !== facts.internalConfigured ||
       this.facts.externalConfigured !== facts.externalConfigured ||
+      this.facts.externalExplicit !== facts.externalExplicit ||
       this.facts.externalReachable !== facts.externalReachable ||
       this.facts.externalTlsReason !== facts.externalTlsReason ||
       this.facts.desktopConfigured !== facts.desktopConfigured ||

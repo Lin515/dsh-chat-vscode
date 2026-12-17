@@ -39,6 +39,38 @@ function leaseGroupKey(config: () => vscode.WorkspaceConfiguration): string {
   return groupForConfig(command);
 }
 
+/**
+ * `dshChat.url` 是否由用户显式填写（非空），而不是清单默认值。
+ *
+ * 各作用域里用户写下的非空值（本地或 Remote 机器设置都落在 globalValue）算显式；有效值
+ * 与清单 `defaultValue` 不同时也算显式（兜底 Remote 设置经由其它层落到 get 的情况）。
+ * 默认值只是「内部 DSH 不可用时的备用地址」，保留原有「内部优先、外部备用」选路；用户
+ * 自己填的 URL 表示直连那台 DSH，优先选它且不自动拉起内部 DSH。
+ */
+function hasExplicitUrl(
+  inspected:
+    | {
+        defaultValue?: unknown;
+        globalValue?: unknown;
+        workspaceValue?: unknown;
+        workspaceFolderValue?: unknown;
+      }
+    | undefined,
+  value: string,
+): boolean {
+  const written = [inspected?.globalValue, inspected?.workspaceValue, inspected?.workspaceFolderValue].some(
+    (entry) => typeof entry === "string" && entry.trim().length > 0,
+  );
+  if (written) return true;
+  // 兜底：有效值与清单默认值不同（例如远程机设置经由 inspect 之外的层落到 get）也算显式。
+  const effective = value.trim();
+  return (
+    effective.length > 0 &&
+    typeof inspected?.defaultValue === "string" &&
+    effective !== inspected.defaultValue.trim()
+  );
+}
+
 function outputChannel(): vscode.OutputChannel {
   output ??= vscode.window.createOutputChannel("DSH Chat");
   return output;
@@ -69,6 +101,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const server = new SupervisorManager({
     group,
     url: config().get<string>("url") ?? "",
+    // 用户在设置里显式填写的外部地址（而不是清单默认值）优先于内部 DSH：直连该地址，
+    // 不因内部守护进程残留或外部暂时不可达就回落去拉起会撞固定端口的内部 DSH。
+    urlExplicit: hasExplicitUrl(config().inspect<string>("url"), config().get<string>("url") ?? ""),
     // 两个目标各自的额外 CA 证书文件：只参与对应目标的 HTTPS / WSS 校验，不进分组，
     // 互不继承；留空不追加目标专用 CA。
     internalCaFile: config().get<string>("internalCaFile") ?? "",

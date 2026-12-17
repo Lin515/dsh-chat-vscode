@@ -25,6 +25,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 | 条件 | 行为 |
 |---|---|
+| 显式填写了 `dshChat.url`（非默认值） | 直连该外部地址，不自动启动内部 DSH；内部 DSH 在跑或外部暂时不可达时也不改选、不回落 |
 | 内部 DSH 已运行 | 连接扩展托管的守护进程与内部 DSH，自动取得启动令牌 |
 | 内部未运行、外部可达 | 连接 `dshChat.url`；需要授权时输入启动 URL 的 `?token=` 值，也可用 VSCode 命令「DSH: 输入访问令牌」 |
 | 内部未运行、外部不可达、DSH 桌面端的内置服务可连接 | 接入 DSH 桌面端**已经在内置运行**的那套服务，继续它正开着的会话 |
@@ -33,7 +34,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 在内部 DSH 模式下，相同启动命令的 VS Code 窗口共用后台；最后一个窗口断开后默认空闲 10 秒才退出。在此宽限期内重载不会中断后台。
 - `dshChat.url` 填 DSH 服务的 HTTP(S) 直连根地址，例如 `https://100.64.0.1:3080`；只填根地址，不要粘贴登录链接或令牌，修改后请重载窗口。
 - HTTPS 证书须由受信的 CA 签发。默认信任运行时内置的根证书以及扩展宿主系统证书库中的 CA（由 `dshChat.trustSystemCertificates` 控制，默认开启）；也可按目标额外信任 CA：内部 DSH 用 `dshChat.internalCaFile`，外部 DSH 用 `dshChat.externalCaFile`。两项都取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），只增加对应目标的信任锚，服务器证书仍须与所连接的地址匹配；两项互不继承，留空不追加，修改后请重载窗口。关闭 `dshChat.trustSystemCertificates` 后，不再并入系统证书库，只使用运行时内置根证书与启动环境已有的额外 CA。桌面端内置服务不使用这两项 CA 文件配置。
-- TLS 证书校验失败会停下并说明原因与处理方式，不会无限重试，也不会降级为明文 HTTP。自动选路仍优先连接已在运行的内部 DSH；选中外部服务器后若证书校验失败，不会自动回退去启动内部 DSH 或桌面端。其它连接失败的处理保持不变。
+- TLS 证书校验失败会停下并说明原因与处理方式，不会无限重试，也不会降级为明文 HTTP。未显式配置 `dshChat.url` 时，自动选路仍优先连接已在运行的内部 DSH；显式配置后优先直连该外部地址，外部暂时不可达时持续重试到恢复或用户停止，不回落去启动内部 DSH 或桌面端（DSH 的 TLS webserver 常绑定固定 host/port，另起一套内部 DSH 只会端口冲突）。
 - 配置了额外 CA 的目标若实际以明文 HTTP 连接，在发送凭据之前会提示明文风险，默认取消，只有明确同意才继续本次连接；对同一端点的自动重试不再重复提示。不携带凭据的匿名探活可用。
 
 ## DSH 桌面端
@@ -43,6 +44,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - `dshChat.desktopExecutable` 指向桌面端可执行文件（机器作用域）；留空则整条支路关闭。两边必须用**同一个 DSH 主目录**，否则凭据会被拒。
 
 ## 配置
+
+连接、TLS 与后台生命周期相关设置（`dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable`、`dshChat.autoConnect`、`dshChat.supervisorIdleSec`、`dshChat.internalCaFile`、`dshChat.externalCaFile`、`dshChat.trustSystemCertificates`、`dshChat.agentPreset`）为 VS Code 的 **machine** 作用域：Remote-SSH 窗口里从「Remote」设置页填写，保存在远程机（如 `~/.vscode-server/data/Machine/settings.json`），与本地设置、其它远程机互不影响。界面类设置（语言、字号、自动引用等）为 window 作用域，随窗口共享。CA 文件路径按**扩展宿主所在机器**解析：本地窗口填本机路径，Remote-SSH 窗口填远程机上的路径。
 
 ### 启动与连接
 
@@ -173,6 +176,7 @@ With `dshChat.autoConnect` enabled, the extension connects automatically **once*
 
 | Condition | Action |
 |---|---|
+| `dshChat.url` is explicitly set (not the default) | Connect directly to that external address; never start internal DSH, and do not switch or fall back while internal DSH is running or the external server is temporarily unreachable |
 | Internal DSH is running | Connect to the extension-managed supervisor and internal DSH; obtain the launch token automatically |
 | No internal DSH, external is reachable | Connect to `dshChat.url`; when required, enter the launch URL's `?token=` value, or use the VS Code command **DSH: Enter Access Token** |
 | No internal DSH, external unreachable, the DSH desktop app's built-in service is attachable | Attach to the service the desktop app **already runs**, continuing the sessions it has open |
@@ -181,7 +185,7 @@ With `dshChat.autoConnect` enabled, the extension connects automatically **once*
 - In internal DSH mode, VS Code windows with the same launch command share a backend. It exits after the last connection has been idle for 10 seconds by default; reloading within that grace period leaves it running.
 - Set `dshChat.url` to the HTTP(S) direct root address of the DSH service, for example `https://100.64.0.1:3080`. Enter only the root address—do not paste a login link or token. Reload the window after changing it.
 - HTTPS certificates must be issued by a trusted CA. By default, the trust includes the runtime's built-in root certificates and CA certificates in the extension host's system certificate store (controlled by `dshChat.trustSystemCertificates`, on by default). You can also trust an additional CA per target: `dshChat.internalCaFile` for internal DSH and `dshChat.externalCaFile` for external DSH. Both are absolute paths on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key) and only add a trust anchor for their own target; the server certificate must still match the address being connected to. Neither inherits from the other; empty adds nothing, and reload after changing either setting. When `dshChat.trustSystemCertificates` is off, the system certificate store is not included and only the runtime's built-in roots and extra CAs from the startup environment are used. The desktop app's built-in service does not use either CA file setting.
-- TLS certificate verification failures stop with an explanation and a suggested action instead of retrying indefinitely, and never downgrade to plain HTTP. Automatic routing still prefers a running internal DSH; if it selects the external server and certificate verification fails, it does not fall back to starting the internal DSH or the desktop app. Other connection failures behave as before.
+- TLS certificate verification failures stop with an explanation and a suggested action instead of retrying indefinitely, and never downgrade to plain HTTP. When `dshChat.url` is left at its default, automatic routing still prefers a running internal DSH; when it is explicitly set, that external address is preferred and, while temporarily unreachable, is retried until it recovers or the user stops—without falling back to starting internal DSH or the desktop app (DSH TLS webservers usually bind a fixed host/port, so a second internal DSH would only collide on that port).
 - When a target has an additional CA configured but actually connects over plain HTTP, credentials are sent only after a plaintext-risk prompt: the default is cancel, and only explicit consent continues that connection. Automatic retries to the same endpoint do not ask again. Anonymous reachability probes without credentials remain available.
 
 ## DSH desktop app
@@ -191,6 +195,8 @@ The desktop app (Electron) already runs a DSH service of its own, and the extens
 - `dshChat.desktopExecutable` points at the app's executable (machine-scoped); empty disables the branch. Both sides must use the **same DSH home**, otherwise the credential is rejected.
 
 ## Settings
+
+Connection, TLS and background-lifecycle settings (`dshChat.command`, `dshChat.url`, `dshChat.desktopExecutable`, `dshChat.autoConnect`, `dshChat.supervisorIdleSec`, `dshChat.internalCaFile`, `dshChat.externalCaFile`, `dshChat.trustSystemCertificates`, `dshChat.agentPreset`) use VS Code's **machine** scope: in a Remote-SSH window set them on the **Remote** settings page, stored on the remote machine (for example `~/.vscode-server/data/Machine/settings.json`), separate from local settings and other remotes. UI settings (language, font size, auto-selection, etc.) use window scope and are shared with the window. CA file paths resolve on the **extension host**: use a local path in a local window and a remote-machine path in a Remote-SSH window.
 
 ### Startup & Connections
 
