@@ -28,7 +28,7 @@ import type {
 export type ConnectionState = "connecting" | "ready" | "error" | "stopped";
 
 /**
- * 这一轮连哪个 DSH（用户 2026-09-18 口径：**内部优先、外部备用**；2026-10-18 加桌面端）。
+ * 本轮连接目标。自动选路优先连接可达的外部 DSH。
  *
  * 判定与"粘性"（自动路径选一次就不再换）见 `dsh/connectTarget.ts` 与
  * `docs/design-supervisor.md`「选路与粘性目标」；桌面端那一支见 `docs/design-desktop.md`。
@@ -1595,10 +1595,20 @@ export interface ChatState {
   /**
    * 内部后台（守护进程）此刻是不是在跑。
    *
-   * 与 `connection` 正交：按钮态 + `internalRunning` 表示"内部那套在跑，但没连，
-   * 用户可以点「连接内部 DSH」"；不在了就是「启动内部 DSH」。
+   * 与 `connection` 正交：按钮态 + `internalRunning` 表示"内部那套在跑，但本窗口没连，
+   * 用户可以点「连接内部 DSH」"；不在了就是「启动内部 DSH」。`internalControlled === true`
+   * 时即使这里尚未刷新为真，界面也按存活处理——控制连接本身就是证据。
    */
   internalRunning?: boolean;
+  /**
+   * 本窗口此刻是否持有内部后台的**控制连接**。
+   *
+   * 与 `internalRunning` 正交：守护进程可能在跑（别的窗口在用），但本窗口没有接入。
+   * 只有控制连接有效时才允许界面显示「重启内部 DSH」——它会中断所有共用该后台的窗口，
+   * 没有控制连接的窗口不能仅凭探测结论显示这枚破坏性按钮。控制连接本身也证明内部存活：
+   * 它为真时即使探测的 `internalRunning` 尚未刷新，界面仍按内部在跑渲染。
+   */
+  internalControlled?: boolean;
   /**
    * 内部那一轴存不存在：配了启动命令（`dshChat.command` 非空）才算。
    *
@@ -1608,7 +1618,7 @@ export interface ChatState {
    * 没配命令的窗口没有属于它的那一套。
    */
   internalConfigured?: boolean;
-  /** 外部备用地址的探测结论（决定连接条右半句与「连接外部 DSH」是否可点）。 */
+  /** 外部地址的探测结论（决定连接条右半句与「连接外部 DSH」是否可点）。 */
   externalState?: ExternalState;
   /** 配置里的外部地址（连接中条上写"正在连接外部 DSH（<地址>）…"用）。 */
   externalAddress?: string;

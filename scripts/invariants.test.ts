@@ -266,7 +266,8 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   //     令牌与聊天内容发到哪个 origin，`dshChat.desktopExecutable` 是**要被拉起的可执行文件**
   //     （且它决定扩展去连哪一份本机服务），`dshChat.internalCaFile` / `dshChat.externalCaFile`
   //     分别决定内部 / 外部目标额外信任哪个 CA，`dshChat.trustSystemCertificates` 决定是否
-  //     信任宿主系统证书库（工作区里的设置文件就能把连接导向伪造的服务）。
+  //     信任宿主系统证书库（工作区里的设置文件就能把连接导向伪造的服务）；
+  //     `dshChat.supervisorIdleSec` 决定内部守护进程无控制连接时多久自动退场。
   //     它们都必须是 `machine` 作用域：
   //     工作区（尤其是克隆来的别人的仓库）不许覆盖它们。
   type SettingSchema = { scope?: string; type?: string; default?: unknown; order?: number };
@@ -297,6 +298,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "dshChat.internalCaFile",
     "dshChat.externalCaFile",
     "dshChat.trustSystemCertificates",
+    "dshChat.supervisorIdleSec",
   ]) {
     assert.strictEqual(
       properties[key]?.scope,
@@ -304,9 +306,20 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
       `${key} 必须是 "scope": "machine"——否则工作区的 .vscode/settings.json 就能覆盖它` +
         `（command 是经 shell 执行的命令，url 决定凭据发到哪个服务器，desktopExecutable 是要拉起的可执行文件，` +
         `internalCaFile / externalCaFile 决定对应目标额外信任哪个 TLS CA，` +
-        `trustSystemCertificates 决定是否信任宿主系统证书库）`,
+        `trustSystemCertificates 决定是否信任宿主系统证书库，` +
+        `supervisorIdleSec 决定内部守护进程无控制连接时的自动退场等待）`,
     );
   }
+  assert.strictEqual(
+    properties["dshChat.autoConnect"]?.scope,
+    "window",
+    "dshChat.autoConnect 保持 window 作用域：它只约束自动路径，不是机器级安全配置",
+  );
+  assert.strictEqual(
+    properties["dshChat.url"]?.default,
+    "http://127.0.0.1:3080",
+    "dshChat.url 的默认值保持 http://127.0.0.1:3080，并与显式配置的 URL 同一选路口径",
+  );
   assert.strictEqual(
     properties["dshChat.trustSystemCertificates"]?.type,
     "boolean",
@@ -417,6 +430,23 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "管理器的 probeUrl 必须按当前开关构造传输",
   );
 
+  // 5.1c 命令面板只有一个内部动作上下文键；扩展负责初始化、随控制器变化同步，并把
+  // 管理器的控制连接变化转给控制器。
+  assert.match(
+    extensionSource,
+    /executeCommand\(\s*"setContext",\s*"dshChat\.internalAction",\s*controller\.internalAction/,
+    "extension.ts 激活时必须用 controller.internalAction 初始化 dshChat.internalAction 上下文",
+  );
+  assert.match(
+    extensionSource,
+    /controller\.onDidChangeInternalAction\(/,
+    "extension.ts 必须订阅 controller.onDidChangeInternalAction 以刷新命令面板上下文",
+  );
+  assert.match(
+    extensionSource,
+    /server\.onDidChangeControlConnection\(\(\) => controller\.onControlConnectionChanged\(\)\)/,
+    "extension.ts 必须把管理器的 onDidChangeControlConnection 转给 controller.onControlConnectionChanged",
+  );
   // 5.2 删除会话 = `rmSync(recursive)`，而会话 id 是**服务端给的**。
   const controller = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
   assert.ok(

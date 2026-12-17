@@ -13,12 +13,14 @@
  * |---|---|---|---|
  * | `ready` | 连上了 | — | 整条不渲染 |
  * | `connecting` | 首轮、掉线重试、外部地址的等待 | 目标 + 阶段；有失败详情时详情优先 | 停止连接 + 查看日志 |
- * | 按钮态（`stopped` / `error`） | 关掉自动连接 / 用户点过停止 / 内部不在且外部不可用（stopped）；启动类、认证类失败（error，文案改用原因） | 两轴短语併一行（` · `） | 内部在跑 → 连接内部 DSH，不在 → 启动内部 DSH；连接外部 DSH（恒显，没配 url 时置灰 + 提示）；内部在跑 → 重启内部 DSH；`needsToken` → 输入令牌；查看日志（恒显） |
+ * | 按钮态（`stopped` / `error`） | 关掉自动连接 / 用户点过停止 / 内部不在且外部不可用（stopped）；启动类、认证类失败（error，文案改用原因） | 两轴短语併一行（` · `） | 内部在跑 → 连接内部 DSH，不在 → 启动内部 DSH；连接外部 DSH（恒显，没配 url 时置灰 + 提示）；本窗口持有控制连接且内部在跑 → 重启内部 DSH；`needsToken` → 输入令牌；查看日志（恒显） |
  *
- * 另有三条**不许动**的口径（矩阵栏目留的两条硬约束 + 「停止连接」语义）：
+ * 另有四条**不许动**的口径（矩阵栏目留的两条硬约束 + 「停止连接」语义 + 重启条件）：
  * 1. 「停止连接」只要正在连接就得给（首轮连接同样可能卡在"等就绪"上没有时长上限）；
  * 2. 「查看日志」恒显（每一档都可能是"连不上但说不清"）；
  * 3. 连接中**只**给这两个按钮——不许冒出启动/连接/重启按钮。
+ * 4. 「重启内部 DSH」只在 `internalControlled === true`（本窗口确实持有控制连接）时给；
+ *    只有探测结论而没有控制连接时不给，但继续提供连接/启动等纠正入口。
  *
  * 2026-10-19 补一档：**内部那一轴不存在**（`dshChat.command` 留空 = 没有内部 DSH）时，
  * 左半句写「内部 DSH：未配置」，内部那三颗按钮一颗都不给，主按钮位让给唯一还有意义的轴
@@ -97,7 +99,7 @@ function check(label: string, ok: boolean, detail = ""): void {
 
 // ---------- 2. `connecting`：目标 + 阶段写在文案里，按钮**只有**停止 + 日志（矩阵） ----------
 {
-  const internalStarting = view({ connection: "connecting", connectTarget: "internal", connectPhase: "starting" });
+  const internalStarting = view({ connection: "connecting", connectTarget: "internal", connectPhase: "starting", internalControlled: true });
   check("连接中 + 内部 + starting → 文案是「正在启动内部 DSH…」", internalStarting.text === TEXTS.startingInternal, internalStarting.text);
   check(
     "连接中只给「停止连接」+「查看日志」（顺序也是它）",
@@ -184,7 +186,7 @@ function check(label: string, ok: boolean, detail = ""): void {
 
 // ---------- 4. 按钮态 `stopped` + 内部在跑：连接内部（主）+ 外部（可点）+ 重启内部 ----------
 {
-  const running = view({ connection: "stopped", internalRunning: true, externalState: "reachable" });
+  const running = view({ connection: "stopped", internalRunning: true, internalControlled: true, externalState: "reachable" });
   check(
     "内部在跑 → 文案「运行中 · 外部可达」",
     running.text === `${TEXTS.statusInternalRunning}${TEXTS.statusSeparator}${TEXTS.statusExternalReachable}`,
@@ -199,11 +201,75 @@ function check(label: string, ok: boolean, detail = ""): void {
   const externalOn = buttonOf(running, "connectExternal");
   check("配了 url 且可达 → 「连接外部 DSH」可点、没有置灰提示", externalOn?.disabled !== true && externalOn?.tip === undefined);
 
-  const unreachable = view({ connection: "stopped", internalRunning: true, externalState: "unreachable" });
+  const unreachable = view({ connection: "stopped", internalRunning: true, internalControlled: true, externalState: "unreachable" });
   check("外部不可达 → 右半句说「不可达」，但按钮**照样可点**（连接失败写进日志）", (() => {
     const b = buttonOf(unreachable, "connectExternal");
     return unreachable.text === `${TEXTS.statusInternalRunning}${TEXTS.statusSeparator}${TEXTS.statusExternalUnreachable}` && b?.disabled !== true;
   })(), unreachable.text);
+}
+
+// ---------- 4a. 「重启内部 DSH」只在本窗口持有控制连接时出现 ----------
+//
+// 守护进程可能在跑（别的窗口在用），但本窗口没有控制连接时不能只凭探测结论显示一枚
+// 会打断所有共用窗口的按钮；原有「连接内部 DSH」仍要在，用来纠正连接。
+{
+  const runningNoControl = view({
+    connection: "stopped",
+    internalRunning: true,
+    internalControlled: false,
+    externalState: "reachable",
+  });
+  check(
+    "内部在跑但本窗口无控制连接 → 有连接内部 DSH，没有重启内部 DSH",
+    ids(runningNoControl) === "connectInternal,connectExternal,showLogs",
+    ids(runningNoControl),
+  );
+  check(
+    "无控制连接时「连接内部 DSH」仍占主按钮位（可纠正连接）",
+    buttonOf(runningNoControl, "connectInternal")?.variant === "primary",
+  );
+
+  const unknownControl = view({
+    connection: "stopped",
+    internalRunning: true,
+    externalState: "reachable",
+  });
+  check(
+    "缺少 internalControlled 字段同样不给重启（只认 === true）",
+    ids(unknownControl) === "connectInternal,connectExternal,showLogs",
+    ids(unknownControl),
+  );
+
+  const errorNoControl = view({
+    connection: "error",
+    connectionDetail: "@connectionLost",
+    internalRunning: true,
+    internalControlled: false,
+    externalState: "reachable",
+  });
+  check(
+    "error 档无控制连接 → 保留连接内部 DSH 与外部入口，不给重启",
+    ids(errorNoControl) === "connectInternal,connectExternal,showLogs",
+    ids(errorNoControl),
+  );
+
+  const controlledButNotRunning = view({
+    connection: "stopped",
+    internalRunning: false,
+    internalControlled: true,
+    externalState: "reachable",
+  });
+  check(
+    "internalControlled=true 但 internalRunning=false → 以控制连接证明存活，给连接与重启",
+    ids(controlledButNotRunning) === "connectInternal,connectExternal,restartInternal,showLogs",
+    ids(controlledButNotRunning),
+  );
+  check(
+    "控制连接证明存活时，状态短语也按「运行中」渲染",
+    controlledButNotRunning.text ===
+      `${TEXTS.statusInternalRunning}${TEXTS.statusSeparator}${TEXTS.statusExternalReachable}`,
+    controlledButNotRunning.text,
+  );
 }
 
 // ---------- 4b. 桌面端那一颗：配了才出现，措辞按认人结论二分 ----------
@@ -289,7 +355,7 @@ function check(label: string, ok: boolean, detail = ""): void {
 
   // 「内部在跑但没配命令」是不可能的组合（探测层已短路），界面按未配置渲染即可；
   // 这条钉的是**判据只看 `internalConfigured`**，不会被一个残留的 `internalRunning` 带回旧样子
-  const staleRunning = view({ connection: "stopped", internalConfigured: false, internalRunning: true, externalState: "unconfigured" });
+  const staleRunning = view({ connection: "stopped", internalConfigured: false, internalRunning: true, internalControlled: true, externalState: "unconfigured" });
   check(
     "内部未配置时即便 internalRunning 为真也不给内部那两颗（判据只看 internalConfigured）",
     !/startInternal|connectInternal|restartInternal/.test(ids(staleRunning)),
@@ -311,6 +377,7 @@ function check(label: string, ok: boolean, detail = ""): void {
     connectionDetail: "@authNeedsToken",
     needsToken: true,
     internalRunning: true,
+    internalControlled: true,
     externalState: "unreachable",
   });
   check("error → kind=error（要用户动作的失败，与按钮态分开渲染）", authError.kind === "error", authError.kind);
@@ -341,13 +408,13 @@ function check(label: string, ok: boolean, detail = ""): void {
     check(`${connection} 这一档「查看日志」恒显（且永远排在最后）`, current.buttons.at(-1)?.id === "showLogs", ids(current));
   }
 
-  const input = stateOf({ connection: "stopped", internalRunning: true, externalState: "reachable", connectTarget: "internal" });
+  const input = stateOf({ connection: "stopped", internalRunning: true, internalControlled: true, externalState: "reachable", connectTarget: "internal" });
   const first = connectViewOf(input, TEXTS, resolve);
   const second = connectViewOf(input, TEXTS, resolve);
   check("纯函数：同一份输入两次调用结果完全相同", JSON.stringify(first) === JSON.stringify(second));
   check(
     "纯函数：不改调用方给的 state（快照式读取，不写回）",
-    JSON.stringify(input) === JSON.stringify(stateOf({ connection: "stopped", internalRunning: true, externalState: "reachable", connectTarget: "internal" })),
+    JSON.stringify(input) === JSON.stringify(stateOf({ connection: "stopped", internalRunning: true, internalControlled: true, externalState: "reachable", connectTarget: "internal" })),
   );
 }
 

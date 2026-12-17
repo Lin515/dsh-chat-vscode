@@ -677,7 +677,7 @@ export type WebviewToHost =
   /** 「连接内部 DSH」：有就接上、没有就起一套（与「启动内部 DSH」同一套逻辑）。 */
   | { type: "connectInternal" }
   /**
-   * 「连接外部 DSH」：去连 `dshChat.url`（备用地址）。
+   * 「连接外部 DSH」：去连 `dshChat.url`（外部地址，默认 URL 与显式配置同一口径）。
    *
    * 地址没配时界面上这枚按钮是置灰的（点击不会到宿主），连接失败只进日志与连接条。
    */

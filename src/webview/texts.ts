@@ -775,15 +775,15 @@ export interface Texts {
   connectionFailed: string;
   /** 连接条按钮：用户显式拉起一套**内部**后台（内部不存在时的主动作）。 */
   startInternal: string;
-  /** 连接条按钮：接上**已经在跑**的内部后台（不负责拉起）。 */
+  /** 连接条按钮：连内部后台——有则接上、无则拉起（与「启动内部 DSH」同一套逻辑）。 */
   connectInternal: string;
-  /** 连接条按钮：连 `dshChat.url` 那个备用地址。 */
+  /** 连接条按钮：连 `dshChat.url` 那个外部地址。 */
   connectExternal: string;
   /** 连接条按钮：桌面端**不在跑**时拉起它（配了 `dshChat.desktopExecutable` 才出现）。 */
   startDesktop: string;
   /** 连接条按钮：桌面端**已在跑**，接上它内置的那套服务。 */
   connectDesktop: string;
-  /** 连接条按钮：让守护进程把内部 dsh 重起一个（外部目标没有"重启"可言）。 */
+  /** 连接条按钮：让守护进程把内部 dsh 重起一个（仅本窗口持有控制连接时出现）。 */
   restartInternal: string;
   /** 「连接外部 DSH」置灰时的悬停提示（没配 `dshChat.url`）。 */
   externalDisabledHint: string;
@@ -791,7 +791,7 @@ export interface Texts {
   startingInternal: string;
   /** 连接条：正在连已经在跑的内部后台。 */
   connectingInternal: string;
-  /** 连接条：正在连外部备用地址（带地址）。 */
+  /** 连接条：正在连外部地址（带地址）。 */
   connectingExternal: (baseUrl: string) => string;
   /** 连接条：正在**拉起** DSH 桌面端（桌面端不在跑时的那一档）。 */
   startingDesktop: string;

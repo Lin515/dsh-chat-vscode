@@ -24,9 +24,10 @@ let output: vscode.OutputChannel | undefined;
  * **不同窗口的 `dshChat.command` 可能不同**——那就该各用各的内部后台，不能互相抢；
  * 内部 DSH 也正是按各自的命令行辨认的（见 `docs/design-supervisor.md`）。
  *
- * `dshChat.url`（外部备用地址）**不进分组键**（2026-09-18 改）：它只是内部不可用时的
- * 备用目标，而会合目录是**内部后台**的身份。若还算进去，配了 url 的窗口会去另一个目录
- * 找内部后台 → 判成"内部不存在" → 自己再起一套；用户改一次 url 也会与既有后台失联。
+ * `dshChat.url`（外部直连地址，默认 URL 与显式配置同一口径）**不进分组键**
+ * （2026-09-18 改）：它参与自动选路，但会合目录是**内部后台**的身份。若还算进去，
+ * 配了 url 的窗口会去另一个目录找内部后台 → 判成"内部不存在" → 自己再起一套；
+ * 用户改一次 url 也会与既有后台失联。
  *
  * 命令**留空**时（= 用户选择"没有内部 DSH"）就照空串算：分组键与别的窗口不同无所谓，
  * 那条轴整个不存在，谁也不会拿这个键去会合。
@@ -168,6 +169,35 @@ interface Contributions {
 function registerContributions(context: vscode.ExtensionContext, host: Contributions): void {
   const { controller, provider, secondaryProvider, server } = host;
 
+  // 命令面板的内部 DSH 命令只按**一个**上下文键互斥展示：disabled（未配置）全隐；
+  // start（未发现守护进程）只给启动；connect（守护进程在、本窗口无控制连接）只给连接；
+  // stop（本窗口已持有控制连接）给停止与重启。判定归控制器，这里只同步给 VS Code。
+  const publishInternalAction = (): void => {
+    void vscode.commands.executeCommand(
+      "setContext",
+      "dshChat.internalAction",
+      controller.internalAction,
+    );
+  };
+  publishInternalAction();
+
+  /**
+   * 旧命令（快捷键 / API 直接调用）的共用防线：只有本窗口已持有内部控制连接
+   * （`controller.internalAction === "stop"`）才允许停止或重启。同步返回，提示用 void
+   * 发出，不在校验与控制之间 await，避免等待期间状态变化后误操作。
+   */
+  const allowInternalControlCommand = (action: string): boolean => {
+    const current = controller.internalAction;
+    if (current === "stop") return true;
+    log(`[server] 未持有内部 DSH 控制连接（${current}），「${action}」忽略`);
+    void vscode.window.showInformationMessage(
+      current === "disabled"
+        ? vscode.l10n.t("Internal DSH is disabled because dshChat.command is empty.")
+        : vscode.l10n.t("Connect to the internal DSH in this window before stopping or restarting it."),
+    );
+    return false;
+  };
+
   let selectionSourceEditor: vscode.TextEditor | undefined;
   const selectionMode = () => parseAutoSelectionMode(host.config().get<unknown>("autoSelection"));
   const clearEditorSelection = (reason: string) => {
@@ -222,6 +252,9 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
     // （不再杀任何进程——dsh 的生死由 supervisor 按"还有几个窗口连着"自己裁决）
     server,
     server.onDidChangeStatus((status) => controller.onServerStatus(status)),
+    // 管理器的控制连接一变化就让控制器刷新内部命令状态、webview 与命令面板上下文。
+    server.onDidChangeControlConnection(() => controller.onControlConnectionChanged()),
+    controller.onDidChangeInternalAction(() => publishInternalAction()),
 
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -296,29 +329,24 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
     // 从不拉起任何东西（地址没配时报一条日志）
     vscode.commands.registerCommand("dshChat.connectInternal", () => controller.connectInternal()),
     vscode.commands.registerCommand("dshChat.connectExternal", () => controller.connectExternal()),
-    vscode.commands.registerCommand("dshChat.restartServer", () => controller.restart()),
-    // 「停止内部 DSH」：请 supervisor 把 dsh 一起收场并退出（**扩展自己不 taskkill**），
-    // 同时收掉本窗口的连接——只发停止请求不收连接的话，客户端会在 dsh 消失后一直重连，
-    // 界面反复跳回"连接中"（见 `ChatController.stopServer`）
+    // 旧命令键仍可被快捷键 / API 直接执行：没有控制连接时不能重启，否则会打断别的窗口
+    // 正在共用的后台。命令面板已经由 context key 隐藏，这里由共用防线给原生双语提示。
+    vscode.commands.registerCommand("dshChat.restartServer", () => {
+      if (!allowInternalControlCommand("重启内部 DSH")) return;
+      return controller.restart();
+    }),
+    // 「停止内部 DSH」：只有本窗口已持有内部控制连接时才允许执行（共用防线）。
+    // 请 supervisor 把 dsh 一起收场并退出（**扩展自己不 taskkill**），同时收掉本窗口的连接
+    // ——只发停止请求不收连接的话，客户端会在 dsh 消失后一直重连，界面反复跳回"连接中"
+    // （见 `ChatController.stopServer`）。
     vscode.commands.registerCommand("dshChat.stopServer", async () => {
-      // **本窗口没有内部那一轴**（`dshChat.command` 留空）：直接忽略。不同的内部 DSH 是按
-      // 各自的命令行辨认的，别的窗口那套不是本窗口的，也没有"本窗口的内部 DSH"可停
-      // （用户 2026-10-19 口径）。回执必须说清是"没配"而不是"没在运行"——后者会让用户以为
-      // 自己那套真的已经没了。
-      if (!server.commandConfigured) {
-        log("[server] 没有配置 dshChat.command（内部那一轴已关闭），「停止内部 DSH」忽略");
-        await vscode.window.showInformationMessage(
-          vscode.l10n.t("dshChat.command is not set, so this window has no internal DSH to stop."),
-        );
-        return;
-      }
+      if (!allowInternalControlCommand("停止内部 DSH")) return;
       const stopped = await controller.stopServer();
-      // 回执必须**如实**：目标是外部时这条命令停的是内部那套，而内部守护进程不在时
-      // 其实什么都没停——这时说"已停止"就是在骗人（2026-09-19）
+      // 回执必须**如实**：控制器没有执行停止时不能声称"已停止"。
       await vscode.window.showInformationMessage(
         stopped
-          ? vscode.l10n.t("Stopped the DSH server and its supervisor process.")
-          : vscode.l10n.t("The internal DSH server is not running."),
+          ? vscode.l10n.t("Requested shutdown of internal DSH and its supervisor.")
+          : vscode.l10n.t("Could not send the shutdown request to the internal DSH supervisor."),
       );
     }),
     // 外部服务器（dshChat.url）要求授权时，令牌从这里输入
@@ -334,8 +362,8 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       const message = [
         vscode.l10n.t("Server state: {0}", status.state),
         // 「我现在连的到底是哪一个」——这一行就是诊断要回答的首要问题（2026-09-19 加）：
-        // 从前它只能从"地址/是不是本扩展启动的"间接推，内部优先之后配了 url 也可能连内部，
-        // 光看那两行会读错（用户实测：连着外部，诊断里却写着内部那一套）。
+        // 从前它只能从"地址/是不是本扩展启动的"间接推，自动选路接入内部时即便配了 url 也可能
+        // 连内部，光看那两行会读错（用户实测：连着外部，诊断里却写着内部那一套）。
         target === "external"
           ? vscode.l10n.t("Connection target: {0}", vscode.l10n.t("external DSH (dshChat.url)"))
           : target === "desktop"
@@ -593,9 +621,11 @@ function startup(
     .finally(() => {
       // 自动连接的决策全在控制器里，而且**一个扩展宿主只做一次**
       // （闸在 `ChatController.autoConnect`：重复调用只返回同一条链）：
-      // - `autoConnect` 开着：**选一次路**（内部在跑 → 内部；否则外部配了且可达 → 外部；
-      //   都没有 → 拉起一套内部），此后目标粘住不放、只接上不拉起（使用途中的断线也照这条
-      //   走：按原目标继续重连，不重新选路；后台明确终结或用户停止才回按钮态）；
+      // - `autoConnect` 开着：**选一次路**（外部地址可达 → 外部；外部 TLS 校验失败仍按终止
+      //   错误处理、不回落。之后依次：内部已配置且守护进程存活、TCP 可达 → 内部；可接入的
+      //   桌面端 → 桌面端；仅内部守护进程存活 → 内部；都没有 → 启动内部，未配置内部启动
+      //   命令时启动桌面端）。前四档只接入、不启动；此后目标粘住不放、只接上不拉起（使用
+      //   途中的断线也照这条走：按原目标继续重连，不重新选路；后台明确终结或用户停止才回按钮态）；
       // - 关着：完全不自动连——只探测两轴、把连接条切到按钮态等用户点。
       // 这一次要等文档锁清完（上面那串异步），所以窗口的 `ready` / 恢复可能先到：那一刻
       // 控制器不自己连接，把"上次开着哪条会话"留着，等这一趟连上后由 `onConnected` 接回。

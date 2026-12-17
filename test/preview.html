@@ -1057,6 +1057,8 @@
           connection,
           connectionDetail: query.get("detail") || undefined,
           internalRunning: flag("internal"),
+          /** 本窗口持有控制连接（`?controlled=1`）时才给「重启内部 DSH」。 */
+          internalControlled: flag("controlled"),
           /** `external=reachable|unreachable`；不给就是 unconfigured（「连接外部 DSH」置灰）。 */
           externalState: query.get("external") || "unconfigured",
           externalAddress: query.get("url") || undefined,

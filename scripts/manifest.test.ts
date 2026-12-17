@@ -24,6 +24,7 @@ const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "u
   engines?: { node?: string };
   contributes?: {
     commands?: { command: string; icon?: unknown }[];
+    menus?: Record<string, { command: string; when?: string }[]>;
   };
 };
 
@@ -88,6 +89,31 @@ for (const [name, fill] of [
 }
 
 console.log("manifest: newSessionInGroup / newSessionBeside = 同一只鲸鱼图标（两份单色 SVG，与品牌鲸同形）✓");
+
+// ---------- 2b. 内部 DSH 命令在命令面板按单个 context key 互斥展示 ----------
+//
+// 未配置时四条命令全部隐藏；已配置没有守护进程只显示启动；守护进程在但没有控制连接
+// 只显示连接；本窗口已持有控制连接才显示停止与重启。判定在控制器，清单只按同一个
+// context key 的取值门控。
+{
+  const entries = manifest.contributes?.menus?.commandPalette ?? [];
+  const expected = new Map([
+    ["dshChat.startServer", "start"],
+    ["dshChat.connectInternal", "connect"],
+    ["dshChat.stopServer", "stop"],
+    ["dshChat.restartServer", "stop"],
+  ]);
+  for (const [command, action] of expected) {
+    const matches = entries.filter((entry) => entry.command === command);
+    assert.strictEqual(matches.length, 1, `${command} 在 commandPalette 中必须有且仅有一条门控`);
+    assert.strictEqual(
+      matches[0].when,
+      `dshChat.internalAction == ${action}`,
+      `${command} 必须只在 dshChat.internalAction == ${action} 时出现在命令面板`,
+    );
+  }
+}
+console.log("manifest: 内部 DSH 命令按单个 context key 互斥出现在命令面板 ✓");
 
 // ---------- 3. 发布包用白名单 ----------
 //

@@ -19,7 +19,8 @@
  * 3. **按钮态（`stopped` / `error`）**：内部在跑 → 「连接内部 DSH」，不在 → 「启动内部 DSH」，
  *    外加恒显的「连接外部 DSH」（没配 `dshChat.url` 时置灰 + 悬停提示）、配了
  *    `dshChat.desktopExecutable` 时的「启动 / 连接 DSH 桌面端」（措辞按认人结论二分）、
- *    内部在跑时的「重启内部 DSH」、需要令牌时的「输入令牌」，最后是恒显的「查看日志」。
+ *    本窗口持有控制连接且内部在跑时的「重启内部 DSH」、需要令牌时的「输入令牌」，
+ *    最后是恒显的「查看日志」。
  *    **内部那一轴没配**（`dshChat.command` 留空 = 没有内部 DSH，用户 2026-10-19 口径）时
  *    这四颗里跟内部有关的三颗一颗都不给，主按钮位让给唯一还有意义的那条轴。
  *
@@ -108,6 +109,14 @@ export interface ConnectTexts {
   showLogs: string;
 }
 
+/**
+ * 内部 DSH 是否按存活渲染：探测结论为准，但本窗口已持有的控制连接同样证明它活着
+ * （探测结果可能晚一拍刷新）。
+ */
+function internalAlive(state: ChatState): boolean {
+  return state.internalRunning === true || state.internalControlled === true;
+}
+
 /** 连接条那行字：按钮态的**两轴短语**（「内部 DSH：未运行 · 外部 DSH：可达」）。 */
 function statusText(state: ChatState, texts: ConnectTexts): string {
   // 内部那半句是**三态**：没配命令（整条轴关闭）与"配了但没在跑"必须在界面上分得开
@@ -115,7 +124,7 @@ function statusText(state: ChatState, texts: ConnectTexts): string {
   const internal =
     state.internalConfigured === false
       ? texts.statusInternalUnconfigured
-      : state.internalRunning === true
+      : internalAlive(state)
         ? texts.statusInternalRunning
         : texts.statusInternalNotRunning;
   const external =
@@ -166,7 +175,7 @@ export function connectViewOf(
   if (state.connection === "ready") return { kind: "hidden", text: "", buttons: [] };
 
   const connecting = state.connection === "connecting";
-  const internalRunning = state.internalRunning === true;
+  const internalRunning = internalAlive(state);
   const externalConfigured = state.externalState !== "unconfigured";
   // 详情优先：`error` 或是连接中被判定"连不上"时，原因是用户最需要看的东西
   const detail = state.connectionDetail ? resolve(state.connectionDetail) : undefined;
@@ -182,7 +191,7 @@ export function connectViewOf(
 
   if (connecting) {
     // 连接中**唯一**的主动作：停下来由用户说了算（重连没有总超时）。
-    // 目标由系统自己选（内部优先、外部备用），所以这里**不摆**启动/连接按钮。
+    // 目标由系统自己的选路决定，所以这里**不摆**启动/连接按钮。
     return {
       kind: "connecting",
       text,
@@ -196,8 +205,8 @@ export function connectViewOf(
     buttons.push({ id: "enterToken", label: texts.enterToken, icon: "key", variant: "plain" });
   }
   // 内部那一轴存不存在：**没配 `dshChat.command` 就没有它**（用户 2026-10-19 口径）——
-  // 不给那两颗按钮，也不给「重启内部 DSH」（下面那颗本来只在"在跑"时给）。少了这个判据，
-  // 一颗点下去只会拿空命令去 spawn 的按钮就永远摆在最显眼的位置上。
+  // 不给那两颗按钮，也不给「重启内部 DSH」（后者只在持有控制连接且内部存活时给）。
+  // 少了这个判据，一颗点下去只会拿空命令去 spawn 的按钮就永远摆在最显眼的位置上。
   const internalConfigured = state.internalConfigured !== false;
   // 主按钮位：内部那一轴在就归它；它不存在时归**唯一还有意义的那条轴**（先桌面端，
   // 那正是"只想用桌面端"的配法；再退到外部）。按钮集里总得有一个主动作。
@@ -252,9 +261,8 @@ export function connectViewOf(
           },
     );
   }
-  // 「重启内部 DSH」只在内部那套在跑时给（外部目标没有"重启"可言）；内部那一轴不存在时
-  // 更不该给——没有那一套可重启（探测层已经把 `internalRunning` 压成假，这里是第二道）
-  if (internalConfigured && internalRunning) {
+  // 重启会打断所有共享窗口；单靠进程探测不能授权。
+  if (internalConfigured && state.internalControlled === true) {
     buttons.push({ id: "restartInternal", label: texts.restartInternal, icon: "refresh", variant: "plain" });
   }
   buttons.push(logButton);

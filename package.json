@@ -172,6 +172,24 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "dshChat.connectInternal",
+          "when": "dshChat.internalAction == connect"
+        },
+        {
+          "command": "dshChat.startServer",
+          "when": "dshChat.internalAction == start"
+        },
+        {
+          "command": "dshChat.restartServer",
+          "when": "dshChat.internalAction == stop"
+        },
+        {
+          "command": "dshChat.stopServer",
+          "when": "dshChat.internalAction == stop"
+        }
+      ],
       "editor/title": [
         {
           "command": "dshChat.newSessionInGroup",
@@ -206,6 +224,7 @@
           "dshChat.autoConnect": {
             "order": 10,
             "type": "boolean",
+            "scope": "window",
             "default": true,
             "description": "%config.autoConnect%"
           },
@@ -233,6 +252,7 @@
           "dshChat.supervisorIdleSec": {
             "order": 50,
             "type": "number",
+            "scope": "machine",
             "default": 10,
             "minimum": 5,
             "maximum": 600,
