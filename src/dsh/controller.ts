@@ -1756,7 +1756,7 @@ export class ChatController implements vscode.Disposable {
    * **为什么它不读快照的 `target`**：管理器那份是"上一轮 `ensure()` 记下的目标"，
    * 它**回不到 `undefined`**；而"从没定过目标"正是控制器判断"这次自动选路还没做过"的判据。
    */
-  private target?: { kind: DshTarget; mayStart: boolean };
+  private target?: { kind: DshTarget; mayStart: boolean; restarting?: boolean };
   /**
    * 激活期那一次自动连接（`startup()` → `autoConnect()`）的闸与在飞结果。
    *
@@ -1977,6 +1977,8 @@ export class ChatController implements vscode.Disposable {
   private async handleHeartbeat(): Promise<void> {
     const facts = await this.probeFacts();
     this.setFacts(facts);
+    // 发起重启的窗口由 restart 等待新端点。心跳仍刷新探测结果，但不能抢先接回旧地址。
+    if (this.target?.restarting) return;
     if (this.connection === "connected") {
       // 异步探测回来时，用户可能已经换了目标、点了停止或显式重连：这一拍只代表发起时的
       // 那条连接，迟到的失败（尤其是证书错误）不许改写新的连接状态。
@@ -4820,7 +4822,7 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     this.userChoseConnection = true;
-    const restartTarget = { kind: "internal" as const, mayStart: true };
+    const restartTarget = { kind: "internal" as const, mayStart: true, restarting: true };
     this.target = restartTarget;
     // 显式重启会断开再建立内部连接：明文 HTTP 的确认按新生命周期重新询问。
     this.resetPlaintextConsent();
@@ -4853,6 +4855,8 @@ export class ChatController implements vscode.Disposable {
       // 只清理本次重启的等待提示，不覆盖管理器已发出的具体错误。
       if (this.connection === "connecting") this.setConnection("connecting");
       throw error;
+    } finally {
+      restartTarget.restarting = false;
     }
     if (!isCurrentRestart()) return;
     // 「重启内部 DSH」是用户显式动作：允许拉起一套（关掉自动连接时也算数）

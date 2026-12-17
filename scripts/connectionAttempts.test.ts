@@ -1595,6 +1595,12 @@ for (const ownership of ["self", "peer"] as const) {
       h.internals.connectionDetail === "@restartingInternal",
     `restarts=${JSON.stringify(h.restartCalls)} disposed=${original.disposed} ${stateOf(h)}`,
   );
+  await h.heartbeat();
+  check(
+    "重启等待跨过心跳时，不抢先连旧端点或取代重启后的恢复轮",
+    h.ensureCalls.length === 1 && h.internals.connectionDetail === "@restartingInternal",
+    JSON.stringify(h.ensureCalls),
+  );
   gate.resolve();
   await flush();
   await flush();
