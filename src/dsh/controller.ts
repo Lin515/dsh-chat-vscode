@@ -3695,6 +3695,10 @@ export class ChatController implements vscode.Disposable {
       if (targetChanged) this.attempts.cancelWait();
       if ((options.start && !inFlight.mayStart) || targetChanged) {
         await inFlight.finished;
+        // 等待期间这一轮被账本作废（重启 / 停止 / 换目标 / 窗口释放）：作废会立即结算它的
+        // `finished`，这里不能让旧请求借补跑再起一轮——那会抢先于重启的新生命周期，
+        // 或在停止 / 释放之后把连接复活。自然结束（没被作废）的旧轮才按新许可补跑。
+        if (inFlight.stale()) return;
         return this.ensureConnected(options);
       }
       return inFlight.finished;
@@ -3991,7 +3995,7 @@ export class ChatController implements vscode.Disposable {
   /** 自管服务器：启动令牌来自会合文件，认证失败只能如实报错。 */
   private async openOwnedClient(info: ServerInfo, round: ConnectionRound): Promise<DshClient> {
     try {
-      return await this.authenticateWithToken(info.baseUrl, info.token);
+      return await this.authenticateWithToken(info.baseUrl, info.token, round);
     } catch (error) {
       // 令牌可能刚好被换掉（守护进程在我们取令牌与换 cookie 的空档里重起了 dsh）。
       // 会合文件是**唯一权威**，重读一次再用，而不是把用户丢给「输入令牌」。
@@ -3999,17 +4003,20 @@ export class ChatController implements vscode.Disposable {
       const fresh = this.server.freshToken(info.baseUrl);
       if (!(error instanceof DshAuthError) || !fresh || fresh === info.token) throw error;
       this.log("[auth] 会合文件里的启动令牌被拒，换用刚读到的那一份重试");
-      return this.authenticateWithToken(info.baseUrl, fresh);
+      // 重读令牌后的第二次认证仍属于同一轮：沿用同一个取消信号，旧轮作废时一并取消并回收。
+      return this.authenticateWithToken(info.baseUrl, fresh, round);
     }
   }
 
   /** 用启动令牌换会话 cookie（不成功就把客户端丢掉，别留着半条连接）。 */
-  private async authenticateWithToken(baseUrl: string, token: string | undefined): Promise<DshClient> {
+  private async authenticateWithToken(baseUrl: string, token: string | undefined, round: ConnectionRound): Promise<DshClient> {
+    if (round.signal.aborted) throw new WaitCancelledError();
     // 客户端从 `attempts` 那道 seam 出（生产就是 `new DshClient`；测试换成假客户端）
     // 自管（含 peer 接入同一套后台）一律走内部目标，由账本按 caFiles 取 internalCaFile。
     const client = this.attempts.newClient("internal", baseUrl, token);
     try {
-      await client.authenticate();
+      // 账本在这一轮被作废时触发信号：认证在传输层真正中止旧端点的请求（不只是丢弃结果）。
+      await client.authenticate(round.signal);
       return client;
     } catch (error) {
       client.dispose();
@@ -4828,13 +4835,15 @@ export class ChatController implements vscode.Disposable {
     this.resetPlaintextConsent();
     this.attempts.reopen();
     this.connectPhase = "connecting";
+    // 门禁已通过（内部目标 + 已配置 + 实际持有活控制连接）：在发出重启请求**之前**立即
+    // 作废所有旧的连接尝试——旧认证的取消信号、等待、跟随流与客户端都在账本里收掉。
+    // 用 `retarget()` 而不是 `detach()`：只收本窗口的连接，不交还 supervisor 占用，
+    // 也不碰管理器已持有的控制 socket——它正是这次重启请求的发送通道。
+    this.attempts.retarget();
     // 接入的是**别的窗口**拉起的后台时，「重启内部 DSH」会打断所有窗口（supervisor 杀 dsh
     // 再拉起一个，端口通常会变）——那是一次对所有人的中断，必须说出来，不能静默
     const wasPeer = this.server.snapshot().status.info?.ownership === "peer";
     this.log(wasPeer ? "[server] 重启（后台由别的窗口拉起，会打断所有窗口）" : "[server] 重启");
-    // 这一次要的是「只收连接」：不作废轮次、不中止等待（`server.restart` 自己会叫醒等待），
-    // 也不交还占用——重启完还要接上同一套后台
-    this.attempts.detach();
     // 发起窗口**知道**这次断线是自己造成的：给一条「正在重启」的专用文案，不走
     // `connectionLost`（旁观窗口才是被动掉线，那条文案归它们）。从前这里只改
     // `connectPhase` 而不动 `connection`，整个等待期连接条仍是隐藏的，看起来毫无反应。
@@ -4988,9 +4997,9 @@ export class ChatController implements vscode.Disposable {
    * 闸与在飞结果都落在 `activationConnect` 上：重复调用（激活期清文档锁的 `finally` 迟到、
    * 或别处误叫）一律忽略并返回同一条链——不会再重新选路，更不会拉起第二套后台。
    *
-   * `dshChat.autoConnect` 开着：**选一次路**——内部后台在跑就接内部；否则外部地址配了
-   * 且此刻可达就连外部；两者都没有就拉起一套内部。选完**粘住**（见 `target` 字段），
-   * 之后所有自动路径只认这一个目标、且只许接上、不许再拉起（见 `handleHeartbeat`）。
+   * `dshChat.autoConnect` 开着：**选一次路**——目标与是否允许拉起由 `chooseTarget(facts)`
+   * 决定；这里只执行那一次结论并**粘住**（见 `target` 字段）。之后所有自动路径只认这一个
+   * 目标、且只许接上、不许再拉起（见 `handleHeartbeat`）。
    *
    * 关着：**完全不自动连**——只刷新两轴探测结论，把界面切到按钮态等用户点
    * （用户 2026-09-18 口径：这是 `autoStart` 改名 `autoConnect` 后的新含义）。

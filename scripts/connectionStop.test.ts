@@ -144,8 +144,31 @@ function check(label: string, ok: boolean, detail = ""): void {
     /this\.attempts\.cancelWait\(\)/u.test(bodyOf("ensureConnected")),
   );
   check(
-    "restart 走 `detach()`（只收本窗口这条连接，不碰轮次与等待）",
-    /this\.attempts\.detach\(\)/u.test(bodyOf("restart")),
+    "restart 门禁通过后先走 `retarget()` 作废旧轮（取消等待与旧认证、收跟随流与客户端，不交还占用），再请求管理器重启",
+    /this\.attempts\.retarget\(\)/u.test(restartBody) &&
+      restartBody.indexOf("this.internalAction") < restartBody.indexOf("this.attempts.retarget()") &&
+      restartBody.indexOf("this.attempts.retarget()") < restartBody.indexOf("this.server.restart(") &&
+      !/this\.attempts\.detach\(\)/u.test(restartBody),
+    "只 detach 不收轮次：旧认证会继续占据 inFlight，并可能在重启完成后写回旧状态 / 被新请求合并",
+  );
+  check(
+    "restart 的作废档位不释放内部占用（重启后仍要用已有控制 socket 与新服务重新认证）",
+    !/this\.attempts\.(stopByUser|stopInternal|dispose)\(\)/u.test(restartBody),
+    "释放占用会断掉发送 restart 的控制 socket",
+  );
+  check(
+    "ensureConnected 等旧轮结束后先看它是否已被作废，再决定是否补跑（重启 / 停止 / 释放优先）",
+    /await inFlight\.finished;[\s\S]{0,600}?if \(inFlight\.stale\(\)\) return;[\s\S]{0,120}?return this\.ensureConnected\(options\);/u.test(
+      bodyOf("ensureConnected"),
+    ),
+    "少了这道闸：旧轮被 retarget 后，等它的显式请求会补跑并抢占重启的新轮或在停止后复活",
+  );
+  check(
+    "内部认证把轮次取消信号传给 authenticateWithToken（含重读令牌的再次尝试）",
+    /authenticateWithToken\(info\.baseUrl, info\.token, round\)/u.test(bodyOf("openOwnedClient")) &&
+      /authenticateWithToken\(info\.baseUrl, fresh, round\)/u.test(bodyOf("openOwnedClient")) &&
+      /round\.signal/u.test(bodyOf("authenticateWithToken")),
+    "只丢结果不中止请求：旧认证会一直占着传输层，且无法及时回收客户端",
   );
   check(
     "dispose 走 `attempts.dispose()`（窗口释放 = 作废在途轮 + 收连接）",

@@ -3,7 +3,7 @@
  *
  * 「一次连接尝试」（下称**一轮**；注意与 CONTEXT 里的「轮次」不是一回事——那是用户对话
  * 生成的一轮）从发起到收场要做的事，原本散在控制器连接区域的几个落点上：作废在途轮、
- * 中止管理器那侧的等待、收掉跟随流、dispose 客户端、交还内部后台的占用、请守护进程收场。
+ * 触发本轮认证的取消信号、中止管理器那侧的等待、收掉跟随流、dispose 客户端、交还内部后台的占用、请守护进程收场。
  * 每个落点各挑其中几件，**挑错或漏挑都不报错**，只会在用户那里表现为「点了停止过一会儿
  * 又连上了」「点了停止还在转圈」或「停止内部 DSH 把外部那条连接也收掉了」。
  *
@@ -87,6 +87,13 @@ export interface ConnectionRound {
   readonly mayStart: boolean;
   /** 这一轮结束（成功或抛错）的 promise：并发合并时调用方等的就是它。 */
   readonly finished: Promise<void>;
+  /**
+   * 这一轮的取消信号：账本作废这一轮（换目标 / 重启 / 停止 / 窗口释放）时同步触发。
+   *
+   * 认证在传输层用它真正中止旧轮的请求；旧轮的结果与回收仍由 `stale()` / `isCurrent()`
+   * 守卫兜住，不会因为信号被忽略而在恢复后覆盖新连接。
+   */
+  readonly signal: AbortSignal;
 
   /** 这一轮已经被顶掉了吗（换目标 / 用户停止 / 窗口释放）。 */
   stale(): boolean;
@@ -208,6 +215,7 @@ export interface ConnectionAttempts {
  */
 class RoundImplementation implements ConnectionRound {
   readonly finished: Promise<void>;
+  private readonly abort = new AbortController();
   private held: DshClient | undefined;
   private settle!: () => void;
   private fail!: (error: unknown) => void;
@@ -230,6 +238,10 @@ class RoundImplementation implements ConnectionRound {
 
   userStopped(): boolean {
     return !this.ledger.autoPath() && !this.mayStart;
+  }
+
+  get signal(): AbortSignal {
+    return this.abort.signal;
   }
 
   hasClient(): boolean {
@@ -262,8 +274,14 @@ class RoundImplementation implements ConnectionRound {
 
   /** 私有能力：作废这一轮，把它手里的客户端交回账本（dispose 由账本按定死顺序做）。 */
   invalidate(): DshClient | undefined {
+    // 取消信号先落下：认证还在传输层等响应时，这一下让它真正放弃旧端点的请求。
+    this.abort.abort();
     const held = this.held;
     this.held = undefined;
+    // 对等待这一轮结束的调用方而言，作废即结束：不能让他们再等 body 里不可取消的旧认证
+    // （否则 `ensureConnected` 的合并/补跑会被一条已经不作数的轮次卡住）。body 之后的
+    // 迟到收尾仍由 `stale()` 守卫静默让位，重复的 `finish` 不会改写已结算的 promise。
+    this.settle();
     return held;
   }
 
@@ -328,7 +346,8 @@ export function createConnectionAttempts(options: ConnectionAttemptsOptions): Co
   const invalidateOf = new WeakMap<ConnectionRound, () => DshClient | undefined>();
 
   /**
-   * 一轮终止的**定死顺序**：作废在途轮 → 中止在途等待 → 收跟随流 → 收客户端。
+   * 一轮终止的**定死顺序**：作废在途轮（触发取消信号并立即清在途记账）→ 中止在途等待 →
+   * 收跟随流 → 收客户端。
    *
    * 顺序不是风格问题：先中止等待才能把「正挂在没有时长上限的等待里」的那一轮叫醒；
    * 先收跟随流再 dispose 客户端，才不会留下按域重开的流。收场意图的差异一律在这四步
@@ -337,6 +356,9 @@ export function createConnectionAttempts(options: ConnectionAttemptsOptions): Co
   const terminateRound = (): void => {
     roundId += 1;
     const held = flying?.invalidate();
+    // 作废的在途轮立即退出并发合并的视野：旧认证即使迟迟不返回，也不许阻塞或并入下一轮。
+    // 旧 body 的迟到结束只清它自己（见 `finishRound` 的身份比较），不会碰新轮。
+    flying = undefined;
     void options.stop({ cancelWait: true });
     options.teardownFollows();
     const client = held ?? options.clientSlot.get();
@@ -456,8 +478,11 @@ export function createConnectionAttempts(options: ConnectionAttemptsOptions): Co
     dispose() {
       if (released) return; // 重复清理幂等（窗口释放路径可能被走两遍）
       released = true;
+      // 窗口释放同样立即取消旧认证并清掉在途记账；等待者醒来后看到 `released` 判据即让位。
+      const held = flying?.invalidate();
+      flying = undefined;
       options.teardownFollows();
-      const client = options.clientSlot.get();
+      const client = held ?? options.clientSlot.get();
       if (client) closure.release(client);
     },
   };

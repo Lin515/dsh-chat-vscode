@@ -54,6 +54,12 @@ async function flush(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
+function abortError(): Error {
+  const error = new Error("authenticate aborted");
+  error.name = "AbortError";
+  return error;
+}
+
 /**
  * 假客户端：**不镜像 `DshClient`**，只在适配处按用到的面接上（`as unknown as DshClient`）。
  *
@@ -67,12 +73,36 @@ class FakeClient {
   holdAuth: Promise<void> | undefined;
   /** 换 cookie 迟到失败（模拟"这一轮已经不作数了，auth 才 reject"）。 */
   authFailure: unknown;
+  /** 每次 authenticate 收到的取消信号（凭此断言账本把同一轮的信号交给认证与重读重试）。 */
+  readonly authSignals: (AbortSignal | undefined)[] = [];
+  /** 为真时像真实 DshClient 一样在信号触发后迅速拒绝，而不是等 holdAuth 结束。 */
+  honorAbort = false;
   private readonly listeners: ((state: string, error?: unknown) => void)[] = [];
 
   constructor(readonly baseUrl: string, readonly caFile?: string) {}
 
-  async authenticate(): Promise<void> {
-    if (this.holdAuth) await this.holdAuth;
+  async authenticate(signal?: AbortSignal): Promise<void> {
+    this.authSignals.push(signal);
+    if (signal?.aborted) throw abortError();
+    if (this.holdAuth) {
+      if (this.honorAbort && signal) {
+        let onAbort: (() => void) | undefined;
+        try {
+          await Promise.race([
+            this.holdAuth,
+            new Promise<never>((_resolve, reject) => {
+              onAbort = () => reject(abortError());
+              signal.addEventListener("abort", onAbort, { once: true });
+            }),
+          ]);
+        } finally {
+          if (onAbort) signal.removeEventListener("abort", onAbort);
+        }
+      } else {
+        await this.holdAuth;
+      }
+    }
+    if (this.honorAbort && signal?.aborted) throw abortError();
     if (this.authFailure !== undefined) throw this.authFailure;
   }
 
@@ -131,7 +161,7 @@ interface Internals {
   connection: string;
   connectionDetail: string | undefined;
   client: unknown;
-  target: { kind: string; mayStart: boolean } | undefined;
+  target: { kind: string; mayStart: boolean; restarting?: boolean } | undefined;
   facts: {
     internalRunning: boolean;
     internalReady: boolean;
@@ -144,6 +174,7 @@ interface Internals {
 }
 
 const INTERNAL_INFO = { baseUrl: "https://127.0.0.1:41001/", token: "start-token", ownership: "self" };
+const NEW_INTERNAL_INFO = { baseUrl: "https://127.0.0.1:41002/", token: "restarted-token", ownership: "self" };
 const EXTERNAL_INFO = { baseUrl: "https://external.example/", token: undefined, ownership: "external" };
 
 function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
@@ -161,8 +192,10 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   let connected = false;
   let restartImpl: (options: { target?: string }) => Promise<unknown> = async () => undefined;
   let externalProbes = 0;
+  let freshTokenImpl: (baseUrl: string) => string | undefined = () => undefined;
   const probeUrlCalls: { url: string; target?: string }[] = [];
   const secretStore = new Map<string, string>();
+  const clientTokens: (string | undefined)[] = [];
 
   const server = {
     stop: (options: StopCall = {}) => {
@@ -207,7 +240,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     externalUrl: "https://external.example/",
     commandConfigured: true,
     activeBaseUrl: undefined as string | undefined,
-    freshToken: () => undefined,
+    freshToken: (baseUrl: string) => freshTokenImpl(baseUrl),
     setAutoConnect: () => undefined,
     restart: (options: { target?: string } = {}) => {
       restartCalls.push({ ...options });
@@ -244,8 +277,9 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     } as never,
     (baseUrl: string, token?: string, caFile?: string) => {
       const client = new FakeClient(baseUrl, caFile);
-      configure?.(client, token);
       client.holdAuth = nextHold;
+      configure?.(client, token);
+      clientTokens.push(token);
       clients.push(client);
       return client as unknown as DshClient;
     },
@@ -284,6 +318,9 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     setRestart(fn: (options: { target?: string }) => Promise<unknown>) {
       restartImpl = fn;
     },
+    setFreshToken(fn: (baseUrl: string) => string | undefined) {
+      freshTokenImpl = fn;
+    },
     /** 给已连接心跳摆好端点与探测结果。 */
     setConnectedEndpoint(url: string, ownership: "self" | "peer" | "external" = "self") {
       server.activeBaseUrl = url;
@@ -296,6 +333,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
       probeExternalImpl = fn;
     },
     secrets: secretStore,
+    tokens: clientTokens,
     externalProbes: () => externalProbes,
     probeUrlCalls,
     heartbeat: async () => {
@@ -552,6 +590,8 @@ for (const mode of ["retry", "stop", "change"]) {
 
   h.controller.stopReconnect();
   gate.resolve();
+  // 作废会立即结算旧轮的 finished；旧 body 的回收仍在它自己的异步尾巴里完成。
+  await flush();
   await round;
   check("迟到的客户端恰好收一次（不 double dispose）", h.clients[0].disposed === 1, `disposed=${h.clients[0].disposed}`);
   check("迟到的客户端不被接管", h.internals.client === undefined);
@@ -689,6 +729,7 @@ for (const mode of ["retry", "stop", "change"]) {
 
   h.controller.stopReconnect();
   gate.resolve();
+  await flush();
   await round;
 
   check("旧轮的迟到失败不改界面（停在按钮态，不进错误档）", h.internals.connection === "stopped", h.internals.connection);
@@ -1710,6 +1751,538 @@ for (const outcome of ["success", "cancel"] as const) {
     `${stateOf(h)} ensure=${h.ensureCalls.length} clients=${h.clients.length}`,
   );
   h.controller.dispose();
+}
+
+// ---------- 30. 持有控制但旧认证尚未结束即重启：立即作废旧轮，老结果先到 / 晚到 / 失败 / 不返回都不影响新服务 ----------
+for (const outcome of ["success-early", "failure-early", "success-late", "failure-late", "never"] as const) {
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  const original = h.clients[0];
+  check(
+    `[${outcome}] 前置：本窗口持有内部控制连接`,
+    h.internals.connection === "connected" && h.internals.client === original && h.controller.internalAction === "stop",
+    `${stateOf(h)} action=${h.controller.internalAction}`,
+  );
+
+  // 旧连接掉线后，一轮自动重试已经开始认证旧服务（可能卡在没有时限的换 cookie / 令牌请求上）。
+  original.emit("disconnected");
+  const oldAuth = deferred<void>();
+  h.holdNextAuth(oldAuth.promise);
+  const retry = h.controller.ensureConnected({ start: false, target: "internal" });
+  await flush();
+  h.resolveEnsure(1, INTERNAL_INFO);
+  await flush();
+  const oldClient = h.clients[1];
+  const oldRound = h.internals.attempts.inFlight as ConnectionRound | undefined;
+  const signal = oldClient.authSignals[0];
+  check(
+    `[${outcome}] 前置：旧认证正持有这一轮的取消信号且尚未结束`,
+    oldRound !== undefined &&
+      signal !== undefined &&
+      signal === oldRound.signal &&
+      signal.aborted === false &&
+      oldClient.disposed === 0 &&
+      original.disposed === 1,
+    `round=${oldRound?.id ?? "none"} signal=${signal !== undefined} aborted=${signal?.aborted} disposed=${oldClient.disposed}/${original.disposed}`,
+  );
+  await h.heartbeat();
+  check(
+    `[${outcome}] 普通心跳在旧认证在途时只合并进这一轮，不另建客户端或新轮`,
+    h.ensureCalls.length === 2 && h.internals.attempts.inFlight === oldRound && h.clients.length === 2,
+    `ensure=${h.ensureCalls.length} inFlight=${String(h.internals.attempts.inFlight === oldRound)} clients=${h.clients.length}`,
+  );
+  // 后续新一轮不能继续被只给旧轮设的 holdAuth 卡住。
+  h.holdNextAuth(Promise.resolve());
+  const teardownsBeforeRestart = h.teardowns();
+  const restartGate = deferred<void>();
+  h.setRestart(async () => {
+    await restartGate.promise;
+    return { ...NEW_INTERNAL_INFO };
+  });
+
+  const restarting = h.controller.restart();
+  await flush();
+  check(
+    `[${outcome}] 重启门禁通过后立即作废旧轮：触发取消信号、清空 inFlight、收掉旧客户端，且不交还控制占用`,
+    h.restartCalls.length === 1 &&
+      h.restartCalls[0].target === "internal" &&
+      signal?.aborted === true &&
+      h.internals.attempts.inFlight === undefined &&
+      h.internals.connection === "connecting" &&
+      h.internals.connectionDetail === "@restartingInternal" &&
+      !h.stopCalls.some((call) => call.release === true || call.askSupervisor === true) &&
+      h.clients.length === 2 &&
+      h.teardowns() === teardownsBeforeRestart + 1,
+    `restarts=${JSON.stringify(h.restartCalls)} aborted=${signal?.aborted} inFlight=${String(h.internals.attempts.inFlight)} ${stateOf(h)} stops=${JSON.stringify(h.stopCalls)} teardowns=${h.teardowns() - teardownsBeforeRestart}`,
+  );
+  // 被作废的旧轮立即结算 finished：等它的调用方不再被旧认证拖住。
+  let oldRunSettled = false;
+  void retry.then(() => {
+    oldRunSettled = true;
+  });
+  await flush();
+  check(`[${outcome}] 作废后旧轮 finished 立即结算（旧认证不返回也不阻塞等待者）`, oldRunSettled === true);
+
+  if (outcome.endsWith("-early")) {
+    if (outcome.startsWith("success")) oldAuth.resolve();
+    else oldAuth.reject(new DshAuthError("旧令牌认证失败"));
+    await flush();
+    check(
+      `[${outcome}] 旧结果早到：只回收旧客户端，不改写重启等待态、目标与两道闸`,
+      oldClient.disposed === 1 &&
+        h.internals.target?.restarting === true &&
+        h.internals.connection === "connecting" &&
+        h.internals.connectionDetail === "@restartingInternal" &&
+        h.internals.attempts.autoReconnect === true &&
+        h.internals.attempts.retryable === true &&
+        h.ensureCalls.length === 2 &&
+        h.clients.length === 2 &&
+        h.internals.client === undefined,
+      `disposed=${oldClient.disposed} ${stateOf(h)} ensure=${h.ensureCalls.length} clients=${h.clients.length}`,
+    );
+  }
+
+  restartGate.resolve();
+  await flush();
+  check(
+    `[${outcome}] 新服务就绪后按 start:true 重新认证内部`,
+    h.ensureCalls.length === 3 &&
+      h.ensureCalls[2].start === true &&
+      h.ensureCalls[2].target === "internal" &&
+      h.clients.length === 2,
+    `ensure=${JSON.stringify(h.ensureCalls)} clients=${h.clients.length}`,
+  );
+  h.resolveEnsure(2, NEW_INTERNAL_INFO);
+  await restarting;
+  await flush();
+  const fresh = h.clients[2];
+  check(
+    `[${outcome}] 旧认证未结束时仍能先连上新服务：新客户端接管、旧客户端不被误收`,
+    h.internals.connection === "connected" &&
+      h.internals.client === fresh &&
+      fresh.disposed === 0 &&
+      fresh.baseUrl === NEW_INTERNAL_INFO.baseUrl &&
+      h.internals.target?.kind === "internal" &&
+      h.internals.target?.restarting !== true,
+    `${stateOf(h)} fresh=${fresh?.baseUrl} disposed=${fresh?.disposed}`,
+  );
+
+  if (outcome.endsWith("-late")) {
+    if (outcome.startsWith("success")) oldAuth.resolve();
+    else oldAuth.reject(new DshAuthError("旧令牌认证失败"));
+    await flush();
+  }
+  // 旧客户端（已接管过的原连接与被作废的认证轮）的迟到回调也不能改写新连接。
+  original.emit("disconnected");
+  original.emit("connected");
+  await flush();
+  check(
+    `[${outcome}] 老结果迟到 / 失败 / 不返回都不覆盖新连接、不触发再一轮、不复活错误态`,
+    h.internals.connection === "connected" &&
+      h.internals.client === fresh &&
+      fresh.disposed === 0 &&
+      h.internals.connectionDetail === undefined &&
+      h.internals.attempts.autoReconnect === true &&
+      h.internals.attempts.retryable === true &&
+      h.ensureCalls.length === 3 &&
+      h.clients.length === 3 &&
+      (outcome === "never" || oldClient.disposed === 1),
+    `${stateOf(h)} client=${h.internals.client === fresh ? "fresh" : "other"} oldDisposed=${oldClient.disposed} ensure=${h.ensureCalls.length} clients=${h.clients.length}`,
+  );
+
+  // 新连接上的普通心跳只按新端点体检，不重建、不回到旧端点。
+  h.setConnectedEndpoint(NEW_INTERNAL_INFO.baseUrl, "self");
+  await h.heartbeat();
+  check(
+    `[${outcome}] 重启恢复后的心跳保持新连接（不新建、不接回旧端点）`,
+    h.internals.connection === "connected" &&
+      h.internals.client === fresh &&
+      h.ensureCalls.length === 3 &&
+      h.clients.length === 3 &&
+      h.internals.attempts.inFlight === undefined,
+    `${stateOf(h)} ensure=${h.ensureCalls.length} clients=${h.clients.length}`,
+  );
+  h.controller.dispose();
+}
+
+// ---------- 30b. 重启取消旧认证：响应取消信号的客户端在旧请求返回前就被回收 ----------
+{
+  let abortOld = false;
+  const h = makeHarness((client) => {
+    if (abortOld) client.honorAbort = true;
+  });
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  const original = h.clients[0];
+  original.emit("disconnected");
+  abortOld = true;
+  const never = deferred<void>();
+  h.holdNextAuth(never.promise);
+  const retry = h.controller.ensureConnected({ start: false, target: "internal" });
+  await flush();
+  h.resolveEnsure(1, INTERNAL_INFO);
+  await flush();
+  const oldClient = h.clients[1];
+  const signal = oldClient.authSignals[0];
+  check(
+    "前置：旧认证可响应取消信号且正卡在请求上",
+    oldClient.honorAbort === true && signal !== undefined && signal.aborted === false && oldClient.disposed === 0,
+    `honorAbort=${oldClient.honorAbort} aborted=${signal?.aborted} disposed=${oldClient.disposed}`,
+  );
+  h.holdNextAuth(Promise.resolve());
+  const restartGate = deferred<void>();
+  h.setRestart(async () => {
+    await restartGate.promise;
+    return { ...NEW_INTERNAL_INFO };
+  });
+  const restarting = h.controller.restart();
+  await flush();
+  await retry;
+  await flush();
+  check(
+    "重启触发取消后，旧认证客户端在旧请求 promise 返回前即被回收一次，且不写错误态",
+    signal?.aborted === true &&
+      oldClient.disposed === 1 &&
+      original.disposed === 1 &&
+      h.internals.connection === "connecting" &&
+      h.internals.connectionDetail === "@restartingInternal" &&
+      h.internals.attempts.inFlight === undefined,
+    `aborted=${signal?.aborted} disposed=${oldClient.disposed}/${original.disposed} ${stateOf(h)}`,
+  );
+  restartGate.resolve();
+  await flush();
+  h.resolveEnsure(2, NEW_INTERNAL_INFO);
+  await restarting;
+  await flush();
+  const fresh = h.clients[2];
+  check(
+    "取消旧认证后仍能接上新服务，旧客户端不二次回收",
+    h.internals.connection === "connected" &&
+      h.internals.client === fresh &&
+      fresh.disposed === 0 &&
+      oldClient.disposed === 1 &&
+      h.ensureCalls.length === 3,
+    `${stateOf(h)} oldDisposed=${oldClient.disposed} freshDisposed=${fresh?.disposed}`,
+  );
+  never.resolve();
+  await flush();
+  check("旧请求残留 promise 结算后不重复回收、不改新状态", oldClient.disposed === 1 && h.internals.connection === "connected");
+  h.controller.dispose();
+}
+
+// ---------- 31. 重启后，等旧轮结束的显式补跑请求不得抢先建连、覆盖重启或复活 ----------
+{
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  const original = h.clients[0];
+  original.emit("disconnected");
+  const oldAuth = deferred<void>();
+  h.holdNextAuth(oldAuth.promise);
+  const retry = h.controller.ensureConnected({ start: false, target: "internal" });
+  await flush();
+  h.resolveEnsure(1, INTERNAL_INFO);
+  await flush();
+  const oldClient = h.clients[1];
+  const oldRound = h.internals.attempts.inFlight as ConnectionRound;
+  h.holdNextAuth(Promise.resolve());
+
+  // 显式 start:true 请求撞上一轮没有启动许可的旧轮：旧实现会等旧轮结束再补跑。
+  const explicit = h.controller.ensureConnected({ start: true, target: "internal" });
+  await flush();
+  await h.heartbeat();
+  check(
+    "前置：显式补跑请求与心跳都合并在旧认证轮上，尚未另发 ensure",
+    h.ensureCalls.length === 2 && h.internals.attempts.inFlight === oldRound && oldClient.disposed === 0,
+    `ensure=${h.ensureCalls.length} disposed=${oldClient.disposed}`,
+  );
+
+  const restartGate = deferred<void>();
+  h.setRestart(async () => {
+    await restartGate.promise;
+    return { ...NEW_INTERNAL_INFO };
+  });
+  const restarting = h.controller.restart();
+  await flush();
+  check(
+    "重启立即作废旧轮：信号中止、inFlight 清空，旧认证客户端尚未返回",
+    oldRound.signal.aborted === true && h.internals.attempts.inFlight === undefined && oldClient.disposed === 0,
+    `aborted=${oldRound.signal.aborted} inFlight=${String(h.internals.attempts.inFlight)} disposed=${oldClient.disposed}`,
+  );
+  // 旧认证迟到成功，唤醒等它结束的显式补跑请求。
+  oldAuth.resolve();
+  await flush();
+  await retry;
+  await explicit;
+  await flush();
+  check(
+    "旧轮作废后，等它的显式补跑请求不启动新一轮、不覆盖重启目标",
+    h.ensureCalls.length === 2 &&
+      h.clients.length === 2 &&
+      h.internals.target?.restarting === true &&
+      h.internals.connection === "connecting" &&
+      h.internals.connectionDetail === "@restartingInternal" &&
+      h.internals.attempts.autoReconnect === true &&
+      oldClient.disposed === 1,
+    `ensure=${JSON.stringify(h.ensureCalls)} clients=${h.clients.length} target=${JSON.stringify(h.internals.target)} ${stateOf(h)} oldDisposed=${oldClient.disposed}`,
+  );
+
+  restartGate.resolve();
+  await flush();
+  check(
+    "重启等待新服务结束后才由重启自己发起 start:true 内部轮",
+    h.ensureCalls.length === 3 && h.ensureCalls[2].start === true && h.ensureCalls[2].target === "internal",
+    JSON.stringify(h.ensureCalls),
+  );
+  h.resolveEnsure(2, NEW_INTERNAL_INFO);
+  await restarting;
+  await flush();
+  const fresh = h.clients[2];
+  check(
+    "显式补跑请求既未抢占也未复活：最终只有重启恢复的新连接",
+    h.internals.connection === "connected" &&
+      h.internals.client === fresh &&
+      fresh.disposed === 0 &&
+      h.ensureCalls.length === 3 &&
+      h.clients.length === 3,
+    `${stateOf(h)} ensure=${h.ensureCalls.length} clients=${h.clients.length}`,
+  );
+  h.controller.dispose();
+}
+
+// ---------- 32. 等待旧轮的显式补跑请求：停止 / 窗口释放优先，旧认证迟到结束不得把连接复活 ----------
+for (const mode of ["stop", "dispose"] as const) {
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  const original = h.clients[0];
+  original.emit("disconnected");
+  const oldAuth = deferred<void>();
+  h.holdNextAuth(oldAuth.promise);
+  const retry = h.controller.ensureConnected({ start: false, target: "internal" });
+  await flush();
+  h.resolveEnsure(1, INTERNAL_INFO);
+  await flush();
+  const oldClient = h.clients[1];
+  const oldRound = h.internals.attempts.inFlight as ConnectionRound;
+  h.holdNextAuth(Promise.resolve());
+  const explicit = h.controller.ensureConnected({ start: true, target: "internal" });
+  await flush();
+  check(
+    `[${mode}] 前置：显式补跑请求正等待旧认证轮结束`,
+    h.ensureCalls.length === 2 && h.internals.attempts.inFlight === oldRound,
+    `ensure=${h.ensureCalls.length}`,
+  );
+
+  if (mode === "stop") h.controller.stopReconnect();
+  else h.controller.dispose();
+  await flush();
+  check(
+    `[${mode}] 立即触发旧轮取消信号并清空 inFlight`,
+    oldRound.signal.aborted === true && h.internals.attempts.inFlight === undefined,
+    `aborted=${oldRound.signal.aborted} inFlight=${String(h.internals.attempts.inFlight)}`,
+  );
+  // 真实取消之外的兜底：即使旧认证实现忽略信号、迟到返回成功，也不得接管或重启。
+  oldAuth.resolve();
+  await flush();
+  await retry;
+  await explicit;
+  await flush();
+  check(
+    `[${mode}] 旧认证迟到结果不覆盖停止 / 释放、不补跑、不建新客户端，旧客户端只收一次`,
+    h.ensureCalls.length === 2 &&
+      h.clients.length === 2 &&
+      oldClient.disposed === 1 &&
+      (mode === "stop"
+        ? h.internals.connection === "stopped" &&
+          h.internals.connectionDetail === undefined &&
+          h.internals.attempts.autoReconnect === false &&
+          h.internals.attempts.retryable === false
+        : h.internals.client === undefined),
+    `${stateOf(h)} ensure=${h.ensureCalls.length} clients=${h.clients.length} disposed=${oldClient.disposed} auto=${h.internals.attempts.autoReconnect}`,
+  );
+  if (mode === "stop") h.controller.dispose();
+}
+
+// ---------- 33. 内部令牌重读重试：同一轮取消信号贯穿两次 authenticate，作废时真实取消并回收 ----------
+{
+  // 成功路径：第一次令牌被拒，重读会合令牌后第二次认证成功，两次拿到同一个信号。
+  const h = makeHarness((client, token) => {
+    if (token === "start-token") client.authFailure = new DshAuthError("启动令牌已被轮换");
+  });
+  h.setFreshToken((baseUrl) => (baseUrl === INTERNAL_INFO.baseUrl ? "fresh-token" : undefined));
+  const connecting = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await connecting;
+  await flush();
+  const firstAttempt = h.clients[0];
+  const secondAttempt = h.clients[1];
+  check(
+    "内部认证首次被拒后重读令牌重试：两次 authenticate 收到同一轮的同一个取消信号",
+    h.tokens.length === 2 &&
+      h.tokens[0] === "start-token" &&
+      h.tokens[1] === "fresh-token" &&
+      firstAttempt.authSignals.length === 1 &&
+      secondAttempt.authSignals.length === 1 &&
+      firstAttempt.authSignals[0] !== undefined &&
+      firstAttempt.authSignals[0] === secondAttempt.authSignals[0] &&
+      firstAttempt.authSignals[0].aborted === false,
+    `tokens=${JSON.stringify(h.tokens)} signals=${firstAttempt.authSignals.length}/${secondAttempt.authSignals.length}`,
+  );
+  check(
+    "令牌重读重试成功：第一次客户端回收一次、第二次客户端接管",
+    firstAttempt.disposed === 1 &&
+      secondAttempt.disposed === 0 &&
+      h.internals.connection === "connected" &&
+      h.internals.client === secondAttempt,
+    `disposed=${firstAttempt.disposed}/${secondAttempt.disposed} ${stateOf(h)}`,
+  );
+  h.controller.dispose();
+}
+{
+  // 取消路径：第二次认证卡在旧令牌请求上时停止连接——信号触发真实取消，客户端只回收一次。
+  const gate = deferred<void>();
+  const h = makeHarness((client, token) => {
+    if (token === "start-token") client.authFailure = new DshAuthError("启动令牌已被轮换");
+    if (token === "fresh-token") {
+      client.holdAuth = gate.promise;
+      client.honorAbort = true;
+    }
+  });
+  h.setFreshToken((baseUrl) => (baseUrl === INTERNAL_INFO.baseUrl ? "fresh-token" : undefined));
+  const connecting = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await flush();
+  const firstAttempt = h.clients[0];
+  const secondAttempt = h.clients[1];
+  const round = h.internals.attempts.inFlight as ConnectionRound;
+  const signal = secondAttempt.authSignals[0];
+  check(
+    "前置：令牌重读后的第二次认证正等待，且持有与第一轮相同的未中止信号",
+    h.clients.length === 2 &&
+      round !== undefined &&
+      signal !== undefined &&
+      signal === round.signal &&
+      signal === firstAttempt.authSignals[0] &&
+      signal.aborted === false &&
+      firstAttempt.disposed === 1 &&
+      secondAttempt.disposed === 0,
+    `clients=${h.clients.length} aborted=${signal?.aborted} disposed=${firstAttempt.disposed}/${secondAttempt.disposed}`,
+  );
+  h.controller.stopReconnect();
+  await flush();
+  await connecting;
+  await flush();
+  check(
+    "重读令牌重试途中停止：取消信号立即中止第二次认证、回收客户端，不写成错误态也不复活",
+    signal?.aborted === true &&
+      secondAttempt.disposed === 1 &&
+      firstAttempt.disposed === 1 &&
+      h.ensureCalls.length === 1 &&
+      h.clients.length === 2 &&
+      h.internals.connection === "stopped" &&
+      h.internals.connectionDetail === undefined &&
+      h.internals.attempts.autoReconnect === false &&
+      h.internals.attempts.retryable === false &&
+      h.internals.attempts.inFlight === undefined,
+    `aborted=${signal?.aborted} disposed=${firstAttempt.disposed}/${secondAttempt.disposed} ensure=${h.ensureCalls.length} ${stateOf(h)}`,
+  );
+  gate.resolve();
+  await flush();
+  check(
+    "取消已落定后旧认证的残留 promise 结算不再回收第二次、不改状态",
+    secondAttempt.disposed === 1 && h.internals.connection === "stopped" && h.clients.length === 2,
+    `disposed=${secondAttempt.disposed} ${stateOf(h)}`,
+  );
+  h.controller.dispose();
+}
+
+// ---------- 34. 模块面：作废 / 停止 / 释放立即触发取消信号并清掉 inFlight；旧轮迟到完成不碰新轮 ----------
+{
+  const h = moduleHarness();
+  const oldGate = deferred<void>();
+  let oldRound: ConnectionRound | undefined;
+  const oldRun = h.attempts.run({ target: "internal", mayStart: false }, async (round) => {
+    oldRound = round;
+    await oldGate.promise;
+  });
+  check(
+    "前置：轮次有未触发的取消信号且正在 inFlight",
+    oldRound !== undefined && oldRound.signal.aborted === false && h.attempts.inFlight === oldRound,
+  );
+  h.attempts.retarget();
+  check("retarget 同步触发旧轮的取消信号", oldRound?.signal.aborted === true);
+  check("retarget 立即清掉在途记账（不等旧 body 结束）", h.attempts.inFlight === undefined);
+  let oldFinished = false;
+  void oldRun.then(() => {
+    oldFinished = true;
+  });
+  await flush();
+  check("作废即结算旧轮 finished：等它的并发调用方不被永不返回的旧认证卡住", oldFinished === true);
+
+  const newGate = deferred<void>();
+  const newClient = h.client("new");
+  let newRound: ConnectionRound | undefined;
+  const newRun = h.attempts.run({ target: "internal", mayStart: true }, async (round) => {
+    newRound = round;
+    round.adopt(newClient);
+    await newGate.promise;
+  });
+  check("作废后立即可起新轮（旧 body 仍在跑也不阻塞）", h.attempts.inFlight === newRound && newRound?.stale() === false);
+  oldGate.resolve();
+  await flush();
+  await oldRun;
+  check(
+    "旧轮迟到结束不清新轮的 inFlight，也不动新轮接管的客户端",
+    h.attempts.inFlight === newRound && h.slot() === newClient && h.count("new") === 0,
+    `inFlight=${String(h.attempts.inFlight === newRound)} slot=${String(h.slot() === newClient)} disposed=${h.count("new")}`,
+  );
+  newGate.resolve();
+  await newRun;
+  check("新轮正常结束后仍保留当前连接（只清 inFlight，不像旧轮那样被误收）", h.slot() === newClient && h.count("new") === 0);
+
+  const stopped = moduleHarness();
+  const stopGate = deferred<void>();
+  let stopRound: ConnectionRound | undefined;
+  const stopRun = stopped.attempts.run({ target: "internal", mayStart: false }, async (round) => {
+    stopRound = round;
+    await stopGate.promise;
+  });
+  stopped.attempts.stopByUser();
+  check(
+    "stopByUser 同步触发取消信号并清空 inFlight",
+    stopRound?.signal.aborted === true && stopped.attempts.inFlight === undefined,
+    `aborted=${stopRound?.signal.aborted} inFlight=${String(stopped.attempts.inFlight)}`,
+  );
+  stopGate.resolve();
+  await stopRun;
+
+  const released = moduleHarness();
+  const releaseGate = deferred<void>();
+  let releaseRound: ConnectionRound | undefined;
+  const releaseRun = released.attempts.run({ target: "internal", mayStart: false }, async (round) => {
+    releaseRound = round;
+    await releaseGate.promise;
+  });
+  released.attempts.dispose();
+  check(
+    "dispose 同步触发取消信号并清空 inFlight（窗口释放不再等旧认证）",
+    releaseRound?.signal.aborted === true && released.attempts.inFlight === undefined,
+    `aborted=${releaseRound?.signal.aborted} inFlight=${String(released.attempts.inFlight)}`,
+  );
+  releaseGate.resolve();
+  await releaseRun;
 }
 
 if (failures > 0) {
