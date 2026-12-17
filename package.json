@@ -206,6 +206,7 @@
           "dshChat.autoConnect": {
             "order": 10,
             "type": "boolean",
+            "scope": "machine",
             "default": true,
             "description": "%config.autoConnect%"
           },
@@ -233,6 +234,7 @@
           "dshChat.supervisorIdleSec": {
             "order": 50,
             "type": "number",
+            "scope": "machine",
             "default": 10,
             "minimum": 5,
             "maximum": 600,

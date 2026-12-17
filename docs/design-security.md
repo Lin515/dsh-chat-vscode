@@ -4,7 +4,7 @@
 
 ## 命令、认证与进程身份
 
-- 执行命令、凭据去向与 TLS 信任配置 `command` / `url` / `desktopExecutable` / `internalCaFile` / `externalCaFile` / `trustSystemCertificates` 必须使用 machine 作用域，禁止工作区覆盖。
+- 执行命令、凭据去向、TLS 信任与主机侧后台生命周期配置 `command` / `url` / `desktopExecutable` / `autoConnect` / `supervisorIdleSec` / `internalCaFile` / `externalCaFile` / `trustSystemCertificates` / `agentPreset` 必须使用 machine 作用域，禁止工作区覆盖；Remote-SSH 下按远程机分别保存。
 - HTTPS/WSS 的信任列表由运行时内置根、扩展宿主的系统证书库（`trustSystemCertificates`，默认开启）与对应目标的额外 CA 合并而成，只追加信任锚，不关闭证书链与主机名校验。关闭 `trustSystemCertificates` 后不采用 `tls.getCACertificates("default")`（其中可能已并入系统根），只取运行时内置根与启动环境注入的额外 CA。`internalCaFile` / `externalCaFile` 按目标分别生效、互不继承：各自只接受扩展宿主上的绝对路径并读取 PEM CA 证书，不读取私钥；两者都不适用于桌面端内置服务。传输不得修改进程级全局默认 CA（避免影响同进程其它扩展）。TLS 握手协商或证书校验失败（含协议 / 密码套件协商失败、协议不匹配或端口未启用 HTTPS）是需用户处理的终态，不无限重试，也不降级为明文 HTTP；内部 self / peer 的 HTTP 认证或 WSS 证书终态还须交还本窗口对 supervisor 的占用，不能只取消等待或请求 supervisor 收场，错误态不得被心跳或自动重试接回；外部命中这类失败时不自动回退启动内部 DSH 或桌面端，也不额外交还内部占用。
 - 配置了对应额外 CA 的目标若实际以明文 HTTP 连接，扩展在发送凭据之前必须提示明文风险，默认取消，只有明确同意才继续本次连接；该许可仅在本次连接生命周期内、同目标同端点的自动重试中复用，停止、换目标或端点、认证或 TLS 终态后作废并重新询问。手输令牌独立确认且校验成功后，若随后实际选择的是同一外部端点且生命周期未变，只为这次同端点连接复用许可，不重复询问；取消、失败或端点变化不保留。不携带凭据的匿名探活可用。
 - HTTPS 普通请求可在有界跳数内跟随同源 HTTPS 重定向，不跨源、不降级为 HTTP；显式指定 `redirect: "manual"` / `"error"` 的调用保持其语义。认证字节路由不适用上述普通请求放宽，只允许其自身的单次同源 `/api/` 跟随（见下文）。

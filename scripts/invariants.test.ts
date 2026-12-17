@@ -294,6 +294,8 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "dshChat.command",
     "dshChat.url",
     "dshChat.desktopExecutable",
+    "dshChat.autoConnect",
+    "dshChat.supervisorIdleSec",
     "dshChat.internalCaFile",
     "dshChat.externalCaFile",
     "dshChat.trustSystemCertificates",
@@ -301,8 +303,10 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     assert.strictEqual(
       properties[key]?.scope,
       "machine",
-      `${key} 必须是 "scope": "machine"——否则工作区的 .vscode/settings.json 就能覆盖它` +
+      `${key} 必须是 "scope": "machine"——否则工作区的 .vscode/settings.json 就能覆盖它，` +
+        `或 Remote-SSH 里本地与远程机的配置无法分开保存` +
         `（command 是经 shell 执行的命令，url 决定凭据发到哪个服务器，desktopExecutable 是要拉起的可执行文件，` +
+        `autoConnect / supervisorIdleSec 控制该主机上的内部 DSH 是否自动拉起与退出宽限，` +
         `internalCaFile / externalCaFile 决定对应目标额外信任哪个 TLS CA，` +
         `trustSystemCertificates 决定是否信任宿主系统证书库）`,
     );

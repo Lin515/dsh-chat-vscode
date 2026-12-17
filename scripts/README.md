@@ -62,7 +62,7 @@
 
 ### 连接与后台（supervisor / 连接条 / 队列 / 后台任务）
 
-- [connectTarget.test.ts](<connectTarget.test.ts>) — 内部 / 外部 DSH 选路的分支组合（内部优先、外部备用须可达、目标粘性）。
+- [connectTarget.test.ts](<connectTarget.test.ts>) — 内部 / 外部 DSH 选路的分支组合（显式 url 优先、默认 url 下内部优先、外部备用须可达、目标粘性）。
 - [browserSession.test.ts](<browserSession.test.ts>) — 自铸浏览器会话凭据：票名（按 authority 算的固定向量）、v1 载荷与 HMAC 口径（独立重算）、有效期上限阶梯，以及从 `.credentials.yaml` 里扫签名密钥（块作用域、记录缺失、格式非法、别的记录里的 `secret` 不误取）。
 - [desktopAttach.test.ts](<desktopAttach.test.ts>) — DSH 桌面端内置服务的发现与接入：认人（命令行签名 + 可执行文件收窄）、找口（回环筛选 / 多端口逐个确认 / 四个平台解析器）、发现与鉴权的四种结论、有效期阶梯、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出）、启动前及发现中的取消优先于副作用和迟到成功，以及给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等换角色的变量）。
 - [desktopOpen.test.ts](<desktopOpen.test.ts>) — 顶栏「打开 DSH 桌面端」的宿主接线（真 `ChatController`）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上，其余一律保持浏览器）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时给一条共享通知、没配可执行文件时不 spawn。

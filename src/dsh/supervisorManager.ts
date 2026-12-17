@@ -258,6 +258,13 @@ export interface ManagerOptions {
   /** 用户配置的外部地址（`dshChat.url`）；非空即外部模式。 */
   url: string;
   /**
+   * 外部地址是用户显式配置的（`dshChat.url` 用户设置里有值，不是清单默认值）。
+   *
+   * 传给选路：显式外部地址优先于内部 DSH，避免设置好 HTTPS 地址后仍去拉起/接入内部
+   * 守护进程（固定 host/port 的 TLS webserver 会 EADDRINUSE）。省缺按 false 处理。
+   */
+  urlExplicit?: boolean;
+  /**
    * 内部目标额外信任的 CA 证书文件（`dshChat.internalCaFile`）。
    *
    * 只用于内部目标（含 peer 接入同一套后台）的 HTTPS / WSS 校验；空白 = 不追加目标专用 CA。
@@ -526,6 +533,11 @@ export class SupervisorManager {
       // 非 URL 文本：保持旧口径（只去尾斜杠），由探测决定它是不是可用地址。
     }
     return url.replace(/\/+$/, "");
+  }
+
+  /** 外部地址是否来自用户显式配置（而非清单默认值）；空地址恒为 false。 */
+  get externalExplicit(): boolean {
+    return this.options.urlExplicit === true && this.externalUrl !== undefined;
   }
 
   /** 内部目标的额外 CA 证书文件（`dshChat.internalCaFile`）；空白 = 不追加目标专用 CA。 */

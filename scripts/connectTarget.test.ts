@@ -17,6 +17,10 @@
  * 「内部在跑」不再有资格选内部（那可能是别的窗口那套，本窗口按命令行辨认，跟它没关系）、
  * 没有可选项时也**不许**兜底成"启动内部"（那会拿空命令去 spawn）。
  *
+ * 2026-12-17（HTTPS 直连）：用户**显式配置** `dshChat.url` 时它优先于内部 DSH，即使内部
+ * 守护进程在跑、或外部地址暂时不可达，也不回落内部/桌面端或另起一套会撞固定端口的
+ * 内部 DSH；只有未显式配置（用清单默认地址）时才保持「内部优先、外部备用」。
+ *
  * 两条容易搞反的判据各自钉一条：「进程在跑」不等于「可连接」（选路看后者），
  * 「配了路径」不等于「服务可用」（配了但不可连接要回落到启动内部）。
  *
@@ -49,6 +53,7 @@ function factsOf(patch: Partial<TargetFacts> = {}): TargetFacts {
     internalRunning: false,
     internalConfigured: true,
     externalConfigured: false,
+    externalExplicit: false,
     externalReachable: false,
     desktopConfigured: false,
     desktopRunning: false,
@@ -192,6 +197,51 @@ const cases: Array<{ facts: TargetFacts; target?: string; start?: boolean; why: 
     target: "internal",
     start: false,
     why: "内部已运行优先：外部证书错误不抢在内部前面",
+  },
+  // ---------- 显式配置的外部地址（HTTPS 直连）：优先外部，不回落内部/桌面端 ----------
+  {
+    facts: factsOf({
+      internalRunning: true,
+      externalConfigured: true,
+      externalExplicit: true,
+      externalReachable: true,
+      desktopConfigured: true,
+      desktopAttachable: true,
+    }),
+    target: "external",
+    start: false,
+    why: "显式外部地址 + 内部在跑 + 外部可达：直连外部，不接内部残留守护进程",
+  },
+  {
+    facts: factsOf({ internalRunning: true, externalConfigured: true, externalExplicit: true, externalReachable: false }),
+    target: "external",
+    start: false,
+    why: "显式外部地址 + 外部暂时不可达：仍选外部等待它恢复，不回落内部或另起一套",
+  },
+  {
+    facts: factsOf({
+      externalConfigured: true,
+      externalExplicit: true,
+      externalReachable: false,
+      desktopConfigured: true,
+      desktopRunning: true,
+      desktopAttachable: true,
+    }),
+    target: "external",
+    start: false,
+    why: "显式外部地址 + 外部不可达 + 桌面端可连：仍选外部，不落桌面端",
+  },
+  {
+    facts: factsOf({
+      internalRunning: true,
+      externalConfigured: true,
+      externalExplicit: true,
+      externalReachable: false,
+      externalTlsReason: "untrusted",
+    }),
+    target: "external",
+    start: false,
+    why: "显式外部地址 + 证书错误：即使内部在跑也选外部展示 TLS 终态",
   },
 ];
 

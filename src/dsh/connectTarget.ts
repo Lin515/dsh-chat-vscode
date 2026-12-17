@@ -96,6 +96,14 @@ export interface TargetFacts {
   internalConfigured: boolean;
   /** 配了外部地址（`dshChat.url` 非空）。 */
   externalConfigured: boolean;
+  /**
+   * 外部地址是用户显式配置的（不是清单默认值）。
+   *
+   * 显式指定的外部 DSH 就是用户要直连的那台服务器：优先于内部 DSH，且不因它暂时不可达
+   * 就回落去拉起内部 DSH（DSH 的 TLS webserver 常绑定固定 host/port，另起一套只会撞端口）。
+   * 未显式配置时沿用「内部优先、外部备用」的旧选路口径。
+   */
+  externalExplicit?: boolean;
   /** 那个外部地址此刻有应答（只在 `externalConfigured` 为真时有意义）。 */
   externalReachable: boolean;
   /**
@@ -142,6 +150,9 @@ export interface TargetPlan {
  * 由调用方落到按钮态并在日志里说明。**绝不能返回"启动内部"**：那会拿空命令去 spawn。
  */
 export function chooseTarget(facts: TargetFacts): TargetPlan | undefined {
+  // 用户显式指定了外部服务器：直连它，不因内部守护进程残留/在跑或外部暂时不可达而改选
+  // 内部或另起一套（启动后由 ensure 等待它恢复，或由用户点停止/显式连接内部）。
+  if (facts.externalConfigured && facts.externalExplicit) return { target: "external", start: false };
   if (facts.internalConfigured && facts.internalRunning) return { target: "internal", start: false };
   // 证书校验失败也是"外部这个端点确实应答了"：选它，让连接流程把明确错误展示给用户并停下；
   // 若按"不可达"处理，下一步就会去接桌面端或拉起内部后台——那不是用户要的兜底。
