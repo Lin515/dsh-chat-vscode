@@ -187,7 +187,7 @@ interface Internals {
   connectionDetail: string | undefined;
   client: { baseUrl: string } | undefined;
   target: { kind: string; mayStart: boolean } | undefined;
-  facts: { internalRunning: boolean; internalConfigured: boolean; externalReachable: boolean };
+  facts: { internalRunning: boolean; internalReady: boolean; internalConfigured: boolean; externalReachable: boolean };
   consent: () => {
     revision: number;
     isAuthorized(risk: { target: string; origin: string }): boolean;
@@ -1171,13 +1171,14 @@ for (const ownership of ["self", "peer"] as const) {
   h.internals.promptForToken = async () => "entered";
   h.internals.target = undefined;
   h.internals.connection = "stopped";
-  h.internals.facts.internalRunning = false;
+  h.internals.facts.internalRunning = true;
+  h.internals.facts.internalReady = true;
   h.internals.facts.internalConfigured = true;
   h.internals.facts.externalReachable = true;
   const pending = h.controller.setToken();
   await waitFor(() => h.ensureCalls.length === 1, "setToken 按选路重连外部");
   check(
-    "尚无 target 时按 preferredTarget 选外部并发起显式重连",
+    "尚无 target 且内部已就绪时，优先重连可达的外部端点",
     h.ensureCalls[0].target === "external" && h.ensureCalls[0].start === true,
     JSON.stringify(h.ensureCalls[0]),
   );
@@ -1206,12 +1207,13 @@ for (const ownership of ["self", "peer"] as const) {
   h.internals.target = undefined;
   h.internals.connection = "stopped";
   h.internals.facts.internalRunning = true;
+  h.internals.facts.internalReady = true;
   h.internals.facts.internalConfigured = true;
-  h.internals.facts.externalReachable = true;
+  h.internals.facts.externalReachable = false;
   const pending = h.controller.setToken();
   await waitFor(() => h.ensureCalls.length === 1, "setToken 按选路重连内部");
   check(
-    "尚无 target 但选路为内部：setToken 仍按既有路径重连内部",
+    "尚无 target 且最近一次外部探测不可达时，重连已就绪的内部端点",
     h.ensureCalls[0].target === "internal",
     JSON.stringify(h.ensureCalls[0]),
   );
