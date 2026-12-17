@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.17.2（2026-12-17）
+
+### 中文
+
+- 改进：自动连接优先选择可达的外部 DSH，外部不可达时依次考虑已就绪的内部服务、可接入的桌面端和仍存活的内部服务，最后按配置启动内部服务或桌面端，而明确的证书错误直接提示，不切换到其他目标。
+- 改进：内部后台的空闲退出时间按所在机器设置，自动连接开关仍按窗口设置；补充 Remote-SSH 与纯外部连接的说明。
+- 改进：命令面板和连接条中的内部启动、连接、停止、重启入口会根据当前配置和本窗口实际持有的内部连接显示，没有内部连接时不再为停止或重启临时建立连接。
+- 修复：重启内部 DSH 时立即取消尚未完成的旧连接尝试，即使新服务沿用原进程号也能识别并接入新地址，不再停留在旧连接或一直显示正在重启。
+
+### English
+
+- Improved: Auto-connect now prefers a reachable external DSH; if none is reachable, it selects a ready internal service, a connectable desktop app, or an existing internal service that is waiting to become ready, then starts the configured internal service or desktop app, in that order, while definite certificate errors are reported without switching targets.
+- Improved: The internal background service's idle-exit timeout is now configured per machine while auto-connect stays per window, with documentation for Remote-SSH and external-only setups.
+- Improved: Internal start, connect, stop, and restart actions are shown according to the current configuration and the control connection held by this window; stop and restart no longer open a temporary connection first.
+- Fixed: Restarting the internal DSH cancels unfinished old connection attempts immediately and connects to the new address even when the new service reuses the same process ID, instead of keeping the old connection or remaining on “Restarting”.
+
 ## 0.17.1（2026-12-17）
 
 ### 中文
