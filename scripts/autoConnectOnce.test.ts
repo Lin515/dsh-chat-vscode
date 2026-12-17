@@ -29,6 +29,11 @@
  * 只有管理器与客户端是假的：`createClient` 是控制器里唯一的造客户端 seam（见
  * `connectionAttempts.ts`）。全程离线、不起真实 DSH、不发真实模型消息、不消耗 token。
  *
+ * 选路断言把 `supervisorAlive` 与 `serverAlive` 作为两个独立事实注入，让真
+ * `autoConnect` 走 `probeFacts` → `chooseTarget`，不用合成的 `internalReady` 代替探测：
+ * 守护进程活着但 TCP 不通时不得选成"内部已就绪"，而桌面端可接则走桌面、否则等待内部；
+ * 内部 TCP 可达时优先于桌面端，外部可达仍优先一切，且这些接入都不允许拉起进程。
+ *
  * 运行：npm test（必须登记到 `esbuild.scripts.mjs` 的 entries，否则静默不跑）
  */
 import assert from "node:assert";
@@ -200,6 +205,8 @@ interface Harness {
   externalProbeCalls(): number;
   resolveEnsure(index: number, info: unknown): void;
   setSupervisorAlive(value: boolean): void;
+  /** 只改内部服务端口是否 TCP 可达，不改守护进程存活。 */
+  setServerAlive(value: boolean): void;
   /** 管理器快照里那份"内部就绪"的记忆（心跳用它判端点变没变）。 */
   setStatusInfo(info: unknown): void;
   setDesktopUrl(url: string): void;
@@ -230,10 +237,15 @@ function deferred(): Deferred {
 function makeHarness(
   options: {
     seed?: { sessionId: string; blank?: boolean }[];
+    /** 内部守护进程进程是否存活（`probeRunning().supervisorAlive`）。 */
     supervisorAlive?: boolean;
+    /** 内部服务端口是否 TCP 可达（`probeRunning().serverAlive`）；与守护进程存活独立注入，不按它推导。 */
+    serverAlive?: boolean;
     /** 内部那一轴存不存在（`dshChat.command` 留空时为 false，用户 2026-10-19 口径）。 */
     commandConfigured?: boolean;
-    /** 桌面端那一轴：配了可执行文件 + 这一刻可连接（选路会落到它）。 */
+    /** 桌面端那一轴是否配置（默认跟随 `desktopAttachable`，两者分开可表示"配了但接不上"）。 */
+    desktopConfigured?: boolean;
+    /** 桌面端这一刻可连接（选路会落到它）；未配置时即使 true 也不选桌面端。 */
     desktopAttachable?: boolean;
     /** 外部地址配置（激活选路时用它；提供 probeExternal 可制造证书错误）。 */
     externalUrl?: string;
@@ -246,6 +258,7 @@ function makeHarness(
   const clientGates: Deferred[] = [];
   const clients: FakeClient[] = [];
   let supervisorAlive = options.supervisorAlive ?? false;
+  let serverAlive = options.serverAlive ?? false;
   let statusInfo: unknown;
   let connected = false;
   let heartbeatHook: (() => void) | undefined;
@@ -254,12 +267,13 @@ function makeHarness(
   let externalProbeCount = 0;
   const probeGates: Deferred[] = [];
   const desktopAttachable = options.desktopAttachable === true;
+  const desktopConfigured = options.desktopConfigured ?? desktopAttachable;
   let desktopUrl = "http://127.0.0.1:7777/";
 
   const server = {
     externalUrl: options.externalUrl,
     commandConfigured: options.commandConfigured ?? true,
-    desktopConfigured: desktopAttachable,
+    desktopConfigured,
     async probeRunning() {
       probeCount += 1;
       if (holdNextProbe) {
@@ -268,7 +282,7 @@ function makeHarness(
         probeGates.push(gate);
         await gate.promise;
       }
-      return { hasState: supervisorAlive, supervisorAlive, serverAlive: supervisorAlive, starting: false };
+      return { hasState: supervisorAlive, supervisorAlive, serverAlive, starting: false };
     },
     async probeExternal() {
       externalProbeCount += 1;
@@ -335,6 +349,9 @@ function makeHarness(
     },
     setSupervisorAlive(value: boolean) {
       supervisorAlive = value;
+    },
+    setServerAlive(value: boolean) {
+      serverAlive = value;
     },
     setWorkspaceDir(dir: string) {
       (controller as unknown as { newSessionCwd?: string }).newSessionCwd = dir;
@@ -940,12 +957,125 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
   h.controller.stopReconnect();
 }
 
+// ---------- 十五、激活期选路：守护进程存活与 TCP 可达独立注入，按真实探测事实选目标 ----------
+//
+// 把关的是整条生产链：`autoConnect` → `probeFacts` → `chooseTarget` →
+// `ensureConnected`。`probeRunning()` 分别交回守护进程存活与端口 TCP 可达，像真管理器
+// 那样"守护进程还在，但服务还没起来"只表示 internalRunning，不等于 internalReady：
+// 这时桌面端可接就走桌面，接不上就等内部（只接不拉起）；内部 TCP 可达则优先于桌面，
+// 外部可达仍排在它们前面。每一档都不允许 `start:true`，重复调用也不能再探一轮或再起一轮。
+{
+  const EXTERNAL_URL = "https://external.example/";
+  type RoutedTarget = "internal" | "external" | "desktop";
+  const routedInfo = (target: RoutedTarget): unknown => {
+    switch (target) {
+      case "internal":
+        return INTERNAL_INFO;
+      case "external":
+        return { baseUrl: EXTERNAL_URL, ownership: "external" };
+      case "desktop":
+        return { baseUrl: "http://127.0.0.1:7777/", cookie: "desktop-cookie", ownership: "desktop" };
+    }
+  };
+
+  async function expectActivationRoute(
+    label: string,
+    options: Parameters<typeof makeHarness>[0],
+    expected: RoutedTarget,
+  ): Promise<void> {
+    const h = makeHarness(options);
+    const activation = h.controller.autoConnect(true);
+    await settle(4);
+    check(
+      `${label} → 选 ${expected} 且只接入（start:false）`,
+      h.ensureCalls.length === 1 && h.ensureCalls[0]?.target === expected && h.ensureCalls[0]?.start === false,
+      JSON.stringify(h.ensureCalls),
+    );
+    check(
+      `${label}：目标粘在 ${expected}，不允许自动拉起`,
+      h.internals.target?.kind === expected && h.internals.target?.mayStart === false,
+      JSON.stringify(h.internals.target),
+    );
+    check(
+      `${label}：首轮只探测一次、只 ensure 一次`,
+      h.probeCalls() === 1 && h.ensureCalls.length === 1,
+      `probe=${h.probeCalls()} ensure=${h.ensureCalls.length}`,
+    );
+
+    const duplicate = h.controller.autoConnect(true);
+    await settle(2);
+    check(
+      `${label}：重复调用不重新探测、不新增 ensure`,
+      h.probeCalls() === 1 && h.ensureCalls.length === 1,
+      `probe=${h.probeCalls()} ensure=${JSON.stringify(h.ensureCalls)}`,
+    );
+
+    h.resolveEnsure(0, routedInfo(expected));
+    await activation;
+    await duplicate;
+    await settle();
+    check(
+      `${label}：唯一那轮落地为 connected，且只有一条客户端`,
+      h.internals.connection === "connected" && h.clients.length === 1,
+      `${h.internals.connection} clients=${h.clients.length}`,
+    );
+    h.controller.stopReconnect();
+    await settle(2);
+  }
+
+  await expectActivationRoute(
+    "外部不可达 + 守护存活但内部 TCP 不通 + 桌面可接",
+    {
+      externalUrl: EXTERNAL_URL,
+      supervisorAlive: true,
+      serverAlive: false,
+      desktopConfigured: true,
+      desktopAttachable: true,
+    },
+    "desktop",
+  );
+  await expectActivationRoute(
+    "外部不可达 + 守护存活但内部 TCP 不通 + 桌面已配置但不可接 → 等待内部",
+    {
+      externalUrl: EXTERNAL_URL,
+      supervisorAlive: true,
+      serverAlive: false,
+      desktopConfigured: true,
+      desktopAttachable: false,
+    },
+    "internal",
+  );
+  await expectActivationRoute(
+    "外部不可达 + 守护存活且内部 TCP 可达 + 桌面可接 → 优先内部",
+    {
+      externalUrl: EXTERNAL_URL,
+      supervisorAlive: true,
+      serverAlive: true,
+      desktopConfigured: true,
+      desktopAttachable: true,
+    },
+    "internal",
+  );
+  await expectActivationRoute(
+    "外部可达 + 守护存活且内部 TCP 可达 + 桌面可接 → 仍优先外部",
+    {
+      externalUrl: EXTERNAL_URL,
+      probeExternal: async () => true,
+      supervisorAlive: true,
+      serverAlive: true,
+      desktopConfigured: true,
+      desktopAttachable: true,
+    },
+    "external",
+  );
+}
+
 if (failures > 0) {
   console.error(`\n✗ 自动连接只在扩展启动时做一次：${failures} 项未通过`);
   process.exitCode = 1;
 } else {
   console.log(
-    "\n✓ 自动连接只在扩展启动时做一次（重复调用只一条链 / 关掉不自动连 / 迟到选路让位 / 用户先停则一次都不连 / 普通断连按原目标接着接、绝不重建与拉起 / 热配置不触发连接 / 已知终结才回按钮态 / 换端点才重建 / ready 早于连接仍能接回历史会话 / 自动补壳不压用户动作 / 迟到的恢复作废 / 空命令时连内部那一档都不碰）全通过",
+    "\n✓ 自动连接只在扩展启动时做一次（重复调用只一条链 / 关掉不自动连 / 迟到选路让位 / 用户先停则一次都不连 / 普通断连按原目标接着接、绝不重建与拉起 / 热配置不触发连接 / 已知终结才回按钮态 / 换端点才重建 / ready 早于连接仍能接回历史会话 / 自动补壳不压用户动作 / 迟到的恢复作废 / 空命令时连内部那一档都不碰 / 守护存活与 TCP 可达分别注入时外部、内部、桌面选路优先级正确且只接不拉起）全通过",
   );
   assert.ok(true);
 }
