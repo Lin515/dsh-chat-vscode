@@ -22,11 +22,13 @@
 import assert from "node:assert";
 import type { DshClient } from "../src/dsh/client";
 import type { ConnectionRound } from "../src/dsh/connectionAttempts";
+import { jsonSafeFrame, mergeWirePatch } from "../src/shared/wire";
 
 const { ChatController } = await import("../src/dsh/controller");
 const { createConnectionAttempts } = await import("../src/dsh/connectionAttempts");
 const { DshApiError, DshAuthError, DshLoginUnavailableError } = await import("../src/dsh/client");
 const { DshTlsError } = await import("../src/dsh/transport");
+const { WaitCancelledError } = await import("../src/dsh/supervisorManager");
 
 type StopCall = { release?: boolean; cancelWait?: boolean; askSupervisor?: boolean };
 
@@ -129,6 +131,14 @@ interface Internals {
   connection: string;
   connectionDetail: string | undefined;
   client: unknown;
+  target: { kind: string; mayStart: boolean } | undefined;
+  facts: {
+    internalRunning: boolean;
+    internalReady: boolean;
+    internalConfigured: boolean;
+    externalReachable: boolean;
+  };
+  userChoseConnection: boolean;
   attempts: { autoReconnect: boolean; retryable: boolean; inFlight: unknown };
   teardownStreams: () => void;
 }
@@ -139,6 +149,7 @@ const EXTERNAL_INFO = { baseUrl: "https://external.example/", token: undefined, 
 function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   const clients: FakeClient[] = [];
   const stopCalls: StopCall[] = [];
+  const restartCalls: { target?: string }[] = [];
   const ensureCalls: { start?: boolean; target?: string }[] = [];
   const ensures: { resolve: (info: unknown) => void }[] = [];
   let heartbeatHook: (() => void) | undefined;
@@ -147,6 +158,8 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   let probeUrlImpl: (url: string, target?: string) => Promise<boolean> = async () => true;
   let probeExternalImpl: () => Promise<boolean> = async () => false;
   let statusInfo: unknown;
+  let connected = false;
+  let restartImpl: (options: { target?: string }) => Promise<unknown> = async () => undefined;
   let externalProbes = 0;
   const probeUrlCalls: { url: string; target?: string }[] = [];
   const secretStore = new Map<string, string>();
@@ -154,6 +167,9 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   const server = {
     stop: (options: StopCall = {}) => {
       stopCalls.push({ ...options });
+      // 管理器的 release 会断开占用，askSupervisor 会关掉这条控制连接；
+      // cancelWait 只叫醒等待，不动连接（快照的 connected 保持原样）。
+      if (options.askSupervisor === true || options.release === true) connected = false;
       return Promise.resolve(options.askSupervisor === true);
     },
     ensure: (options: { start?: boolean; target?: string }) => {
@@ -162,7 +178,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
       ensures.push({ resolve: gate.resolve });
       return gate.promise;
     },
-    probeRunning: async () => ({ supervisorAlive: true }),
+    probeRunning: async () => ({ supervisorAlive: true, serverAlive: true }),
     probeExternal: async () => {
       externalProbes += 1;
       return probeExternalImpl();
@@ -176,7 +192,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     snapshot: () => ({
       target: undefined,
       status: statusInfo ? { state: "ready", info: statusInfo } : { state: "stopped" },
-      connected: false,
+      connected,
       startAllowed: true,
       stoppedByUser: false,
       detachedByUser: false,
@@ -193,7 +209,10 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     activeBaseUrl: undefined as string | undefined,
     freshToken: () => undefined,
     setAutoConnect: () => undefined,
-    restart: async () => undefined,
+    restart: (options: { target?: string } = {}) => {
+      restartCalls.push({ ...options });
+      return restartImpl(options);
+    },
     dispose: () => undefined,
   };
 
@@ -244,12 +263,27 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     internals,
     clients,
     stopCalls,
+    restartCalls,
     ensureCalls,
     /** 让下一个建出来的客户端卡在换 cookie 上。 */
     holdNextAuth: (hold: Promise<void>) => {
       nextHold = hold;
     },
-    resolveEnsure: (index: number, info: unknown) => ensures[index].resolve(info),
+    resolveEnsure: (index: number, info: unknown) => {
+      const ownership = (info as { ownership?: unknown } | undefined)?.ownership;
+      // 真实管理器的内部 ensure 会建立 supervisor 控制连接；外部 / 桌面端不持有内部连接。
+      connected = ownership === "self" || ownership === "peer";
+      ensures[index].resolve(info);
+    },
+    setConnected(value: boolean) {
+      connected = value;
+    },
+    setCommandConfigured(value: boolean) {
+      server.commandConfigured = value;
+    },
+    setRestart(fn: (options: { target?: string }) => Promise<unknown>) {
+      restartImpl = fn;
+    },
     /** 给已连接心跳摆好端点与探测结果。 */
     setConnectedEndpoint(url: string, ownership: "self" | "peer" | "external" = "self") {
       server.activeBaseUrl = url;
@@ -411,7 +445,7 @@ for (const mode of ["retry", "stop", "change"]) {
   );
 }
 
-// ---------- 3. 目标是外部时，「停止内部 DSH」一个字都不许动本窗口的连接 ----------
+// ---------- 3. 目标是外部时，「停止内部 DSH」是纯 no-op：不发请求、不动任何东西 ----------
 {
   const h = makeHarness();
   const first = h.controller.connectInternal();
@@ -424,16 +458,22 @@ for (const mode of ["retry", "stop", "change"]) {
   await second;
   const external = h.clients[1];
   const teardownsBefore = h.teardowns();
+  const stopsBefore = h.stopCalls.length;
+  const ensureBefore = h.ensureCalls.length;
+  const targetBefore = h.internals.target;
 
   const requested = await h.controller.stopServer();
 
-  const last = h.stopCalls[h.stopCalls.length - 1];
   check(
-    "停内部后台：请求照发（cancelWait + askSupervisor）",
-    last?.cancelWait === true && last?.askSupervisor === true,
-    JSON.stringify(last),
+    "非内部目标停止：返回 false，不向管理器发任何停止请求（不再为外部目标转发）",
+    requested === false && h.stopCalls.length === stopsBefore,
+    `requested=${requested} stops=${JSON.stringify(h.stopCalls.slice(stopsBefore))}`,
   );
-  check("回执如实：请求真的发出去了", requested === true);
+  check(
+    "非内部目标停止：不补连接、不改等待或目标",
+    h.ensureCalls.length === ensureBefore && h.internals.target === targetBefore,
+    `ensure=${h.ensureCalls.length} target=${JSON.stringify(h.internals.target)}`,
+  );
   check("外部目标下不收本窗口的客户端", external.disposed === 0, `disposed=${external.disposed}`);
   check("外部目标下不收跟随流", h.teardowns() === teardownsBefore, `teardowns=${h.teardowns() - teardownsBefore}`);
   check("外部目标下界面不被拉回按钮态", h.internals.connection === "connected", h.internals.connection);
@@ -1324,6 +1364,346 @@ for (const ownership of ["self", "peer"] as const) {
     }
     await verifyTlsTerminal(h, label, detail, client);
   }
+}
+
+// ---------- 24. 内部命令动作与投影共用「内部目标 + 已配置 + 实际控制连接」判据 ----------
+{
+  const h = makeHarness();
+  const actions: string[] = [];
+  let view: { internalControlled?: boolean } = {};
+  const actionSub = h.controller.onDidChangeInternalAction((action) => actions.push(action));
+  const frameSub = h.controller.subscribe((_target, frame) => {
+    if (frame.type === "patch" && "internalControlled" in frame.patch) {
+      // 模拟 VS Code 序列化：断开时若丢失清空字段，界面会一直保留重启入口。
+      view = mergeWirePatch(view, JSON.parse(JSON.stringify(jsonSafeFrame(frame))).patch);
+    }
+  });
+  check("已配置且无守护 → start", h.controller.internalAction === "start", h.controller.internalAction);
+  const round = h.controller.connectInternal();
+  await flush();
+  check(
+    "有守护但未持有控制连接 → connect，且动作监听收到通知",
+    h.controller.internalAction === "connect" && actions.at(-1) === "connect",
+    `${h.controller.internalAction} / ${JSON.stringify(actions)}`,
+  );
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await round;
+  check("实际持有控制连接后 getter 立即 → stop", h.controller.internalAction === "stop", h.controller.internalAction);
+  h.internals.facts.internalRunning = false;
+  check("facts 滞后为无守护也不清掉 stop（控制连接证明已运行）", h.controller.internalAction === "stop", h.controller.internalAction);
+  h.controller.onControlConnectionChanged();
+  check(
+    "onControlConnectionChanged 通知 stop 并刷新 webview 的 internalControlled:true",
+    actions.at(-1) === "stop" && view.internalControlled === true,
+    `${JSON.stringify(actions)} / ${String(view.internalControlled)}`,
+  );
+  const switching = h.controller.connectExternal();
+  await flush();
+  h.controller.onControlConnectionChanged();
+  check(
+    "目标切到外部后即使快照连接仍在，internalControlled 也为空且动作不是 stop",
+    view.internalControlled === undefined && h.controller.internalAction !== "stop",
+    `${String(view.internalControlled)} / ${h.controller.internalAction}`,
+  );
+  h.resolveEnsure(1, EXTERNAL_INFO);
+  await switching;
+  h.controller.onControlConnectionChanged();
+  check("外部目标连上后 internalControlled 继续为空", view.internalControlled === undefined, String(view.internalControlled));
+  actionSub.dispose();
+  const count = actions.length;
+  h.internals.facts.internalRunning = true;
+  h.controller.onControlConnectionChanged();
+  check("dispose 后不再收到内部动作通知", actions.length === count, `${count} → ${actions.length}`);
+  frameSub.dispose();
+  h.controller.dispose();
+}
+{
+  const h = makeHarness();
+  h.setCommandConfigured(false);
+  check("未配置内部命令 → disabled", h.controller.internalAction === "disabled", h.controller.internalAction);
+  const round = h.controller.connectInternal();
+  await round;
+  check("disabled 时 connectInternal 不发起管理器连接", h.ensureCalls.length === 0 && h.clients.length === 0, JSON.stringify(h.ensureCalls));
+  h.controller.dispose();
+}
+{
+  const h = makeHarness();
+  const round = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await round;
+  const projected: (boolean | undefined)[] = [];
+  const frameSub = h.controller.subscribe((_target, frame) => {
+    if (frame.type === "patch" && "internalControlled" in frame.patch) {
+      projected.push((frame.patch as { internalControlled?: boolean }).internalControlled);
+    }
+  });
+  h.setCommandConfigured(false);
+  h.controller.onControlConnectionChanged();
+  check(
+    "命令未配置时即使目标内部且快照连接仍在，也不投影 internalControlled 且动作 disabled",
+    projected.at(-1) === undefined && h.controller.internalAction === "disabled",
+    `${String(projected.at(-1))} / ${h.controller.internalAction}`,
+  );
+  frameSub.dispose();
+  h.controller.dispose();
+}
+
+// ---------- 25. 停止门禁：无控制连接是纯 no-op；实际持有才收场 ----------
+{
+  const h = makeHarness();
+  const round = h.controller.connectInternal();
+  await flush();
+  const targetBefore = h.internals.target;
+  const autoBefore = h.internals.attempts.autoReconnect;
+  const retryBefore = h.internals.attempts.retryable;
+  const stopsBefore = h.stopCalls.length;
+  const requested = await h.controller.stopServer();
+  check(
+    "目标内部但尚未持有控制连接：stopServer 返回 false，不发停止请求",
+    requested === false && h.stopCalls.length === stopsBefore,
+    `requested=${requested} stops=${JSON.stringify(h.stopCalls.slice(stopsBefore))}`,
+  );
+  check(
+    "失效停止不影响在途等待 / 客户端 / 目标 / 两道闸",
+    h.internals.target === targetBefore &&
+      h.internals.attempts.autoReconnect === autoBefore &&
+      h.internals.attempts.retryable === retryBefore &&
+      h.clients.length === 0 &&
+      h.ensureCalls.length === 1,
+    `target=${JSON.stringify(h.internals.target)} auto=${h.internals.attempts.autoReconnect} clients=${h.clients.length}`,
+  );
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await round;
+  const owned = h.clients[0];
+  check("前置：等待之后仍照常接上内部连接", h.internals.connection === "connected" && h.internals.client === owned, stateOf(h));
+  const stopped = await h.controller.stopServer();
+  const last = h.stopCalls[h.stopCalls.length - 1];
+  check(
+    "目标内部且实际持有控制连接：stopServer 返回 true，按 cancelWait + askSupervisor 请求",
+    stopped === true && last?.cancelWait === true && last?.askSupervisor === true,
+    `stopped=${stopped} stops=${JSON.stringify(h.stopCalls)}`,
+  );
+  check(
+    "有效停止：收掉客户端、关自动重连与重试、回按钮态",
+    owned.disposed === 1 &&
+      h.internals.connection === "stopped" &&
+      h.internals.attempts.autoReconnect === false &&
+      h.internals.attempts.retryable === false,
+    `${stateOf(h)} disposed=${owned.disposed}`,
+  );
+  h.controller.dispose();
+}
+{
+  const h = makeHarness();
+  const round = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await round;
+  const owned = h.clients[0];
+  h.setCommandConfigured(false);
+  const targetBefore = h.internals.target;
+  const stopsBefore = h.stopCalls.length;
+  const stopped = await h.controller.stopServer();
+  await h.controller.restart();
+  check(
+    "命令未配置：即使目标内部且快照连接仍在，停止 / 重启均为 no-op",
+    stopped === false &&
+      h.stopCalls.length === stopsBefore &&
+      h.restartCalls.length === 0 &&
+      owned.disposed === 0 &&
+      h.internals.connection === "connected" &&
+      h.internals.target === targetBefore,
+    `stopped=${stopped} stops=${h.stopCalls.length} restarts=${h.restartCalls.length} state=${stateOf(h)}`,
+  );
+  h.controller.dispose();
+}
+
+// ---------- 26. 重启门禁：无目标 / 非内部 / 无控制连接都不动任何状态 ----------
+{
+  const h = makeHarness();
+  await h.controller.restart();
+  check(
+    "没有目标与控制连接：restart 不发管理器请求、不补连接",
+    h.restartCalls.length === 0 && h.ensureCalls.length === 0 && h.stopCalls.length === 0 && h.internals.target === undefined,
+    `restart=${h.restartCalls.length} ensure=${h.ensureCalls.length}`,
+  );
+  const external = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_INFO);
+  await external;
+  const ext = h.clients[0];
+  await h.controller.restart();
+  check(
+    "外部目标：restart 不调用管理器、不改已连接的外部客户端与目标",
+    h.restartCalls.length === 0 &&
+      h.ensureCalls.length === 1 &&
+      h.internals.connection === "connected" &&
+      h.internals.client === ext &&
+      ext.disposed === 0 &&
+      h.internals.target?.kind === "external",
+    `restarts=${h.restartCalls.length} ensures=${h.ensureCalls.length} ${stateOf(h)}`,
+  );
+  h.controller.dispose();
+}
+{
+  const h = makeHarness();
+  const round = h.controller.connectInternal();
+  await flush();
+  const targetBefore = h.internals.target;
+  const autoBefore = h.internals.attempts.autoReconnect;
+  const retryBefore = h.internals.attempts.retryable;
+  const stopsBefore = h.stopCalls.length;
+  await h.controller.restart();
+  check(
+    "内部目标但未持有控制连接：restart 是 no-op，不干扰在途等待 / 客户端 / 目标 / 两道闸",
+    h.restartCalls.length === 0 &&
+      h.stopCalls.length === stopsBefore &&
+      h.clients.length === 0 &&
+      h.internals.target === targetBefore &&
+      h.internals.attempts.autoReconnect === autoBefore &&
+      h.internals.attempts.retryable === retryBefore,
+    `restart=${h.restartCalls.length} stops=${h.stopCalls.length} clients=${h.clients.length}`,
+  );
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await round;
+  check("前置在途等待随后照常完成", h.internals.connection === "connected", stateOf(h));
+  h.controller.dispose();
+}
+
+// ---------- 27. 正常成功重启：旧客户端收掉，完成后仍允许 start:true 接回内部 ----------
+{
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  const original = h.clients[0];
+  const gate = deferred<void>();
+  h.setRestart(async () => {
+    await gate.promise;
+    return INTERNAL_INFO;
+  });
+  const restarting = h.controller.restart();
+  await flush();
+  check(
+    "持有内部控制的正常路径：发出 target=internal 的重启请求并只收旧客户端",
+    h.restartCalls.length === 1 &&
+      h.restartCalls[0].target === "internal" &&
+      original.disposed === 1 &&
+      h.internals.connection === "connecting" &&
+      h.internals.connectionDetail === "@restartingInternal",
+    `restarts=${JSON.stringify(h.restartCalls)} disposed=${original.disposed} ${stateOf(h)}`,
+  );
+  gate.resolve();
+  await flush();
+  await flush();
+  check(
+    "重启成功后仍显式按 start:true 接回内部",
+    h.ensureCalls.length === 2 && h.ensureCalls[1].start === true && h.ensureCalls[1].target === "internal",
+    JSON.stringify(h.ensureCalls),
+  );
+  h.resolveEnsure(1, INTERNAL_INFO);
+  await restarting;
+  await flush();
+  const fresh = h.clients[1];
+  check(
+    "重启成功落地：新客户端 connected 且未被误收",
+    h.internals.connection === "connected" && h.internals.client === fresh && fresh.disposed === 0,
+    `${stateOf(h)} fresh=${fresh?.disposed}`,
+  );
+  h.controller.dispose();
+}
+
+// ---------- 28. 重启途中切到外部：旧轮迟到（成功或取消）不覆盖新目标、不再接回内部 ----------
+for (const outcome of ["success", "cancel"] as const) {
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  let release!: (error?: unknown) => void;
+  h.setRestart(
+    () =>
+      new Promise((resolve, reject) => {
+        release = (error?: unknown) => (error === undefined ? resolve(INTERNAL_INFO) : reject(error));
+      }),
+  );
+  const restarting = h.controller.restart();
+  await flush();
+  const switching = h.controller.connectExternal();
+  await flush();
+  const ensureBefore = h.ensureCalls.length;
+  release(outcome === "cancel" ? new WaitCancelledError() : undefined);
+  await restarting;
+  await flush();
+  check(
+    `重启途中切到外部（旧轮 ${outcome === "cancel" ? "取消迟到" : "成功迟到"}）：不改写新目标的连接中与两道闸`,
+    h.internals.connection === "connecting" &&
+      h.internals.connectionDetail === undefined &&
+      h.internals.target?.kind === "external" &&
+      h.internals.attempts.autoReconnect === true &&
+      h.internals.attempts.retryable === true,
+    `${stateOf(h)} target=${h.internals.target?.kind} auto=${h.internals.attempts.autoReconnect} retry=${h.internals.attempts.retryable}`,
+  );
+  check(
+    `重启途中切到外部（旧轮 ${outcome === "cancel" ? "取消迟到" : "成功迟到"}）：不自动再发起内部 start:true`,
+    h.ensureCalls.length === ensureBefore &&
+      h.ensureCalls[ensureBefore - 1]?.target === "external" &&
+      h.restartCalls.length === 1 &&
+      h.clients.length === 1,
+    `ensure=${JSON.stringify(h.ensureCalls)} clients=${h.clients.length}`,
+  );
+  h.resolveEnsure(1, EXTERNAL_INFO);
+  await switching;
+  await flush();
+  check(
+    `切换后的外部轮照常落地（旧轮 ${outcome === "cancel" ? "取消迟到" : "成功迟到"}）`,
+    h.internals.connection === "connected" && h.internals.client === h.clients[1],
+    stateOf(h),
+  );
+  h.controller.dispose();
+}
+
+// ---------- 29. 重启途中用户停止：旧轮迟到不覆盖停止态、不补内部连接 ----------
+{
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  let rejectRestart!: (error: unknown) => void;
+  h.setRestart(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectRestart = reject;
+      }),
+  );
+  const restarting = h.controller.restart();
+  await flush();
+  h.controller.stopReconnect();
+  await flush();
+  check(
+    "重启途中停止连接：回按钮态并关闭自动重连",
+    h.internals.connection === "stopped" &&
+      h.internals.attempts.autoReconnect === false &&
+      h.internals.attempts.retryable === false,
+    `${stateOf(h)} auto=${h.internals.attempts.autoReconnect} retry=${h.internals.attempts.retryable}`,
+  );
+  const ensureBefore = h.ensureCalls.length;
+  rejectRestart(new WaitCancelledError());
+  await restarting;
+  await flush();
+  check(
+    "用户停止后旧轮迟到：保持停止态、不补内部连接、不再请求管理器",
+    h.internals.connection === "stopped" &&
+      h.internals.connectionDetail === undefined &&
+      h.ensureCalls.length === ensureBefore &&
+      h.clients.length === 1 &&
+      h.restartCalls.length === 1,
+    `${stateOf(h)} ensure=${h.ensureCalls.length} clients=${h.clients.length}`,
+  );
+  h.controller.dispose();
 }
 
 if (failures > 0) {

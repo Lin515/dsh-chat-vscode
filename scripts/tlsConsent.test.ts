@@ -226,7 +226,7 @@ function makeHarness(options: HarnessOptions = {}) {
       ensures.push({ resolve: gate.resolve });
       return gate.promise;
     },
-    probeRunning: async () => ({ supervisorAlive: true }),
+    probeRunning: async () => ({ supervisorAlive: true, serverAlive: true }),
     probeExternal: async () => {
       externalProbes += 1;
       return false;
@@ -1097,13 +1097,20 @@ for (const ownership of ["self", "peer"] as const) {
   h.internals.connection = "stopped";
   const pending = h.controller.setToken();
   await waitFor(() => prompts === 1, "setToken 等待输入令牌");
-  await h.controller.stopServer();
+  const stopped = await h.controller.stopServer();
+  check(
+    "无目标且已处 stopped：stopServer 是失效 no-op，不提前作废等待中的 setToken",
+    stopped === false,
+    `stopped=${stopped}`,
+  );
+  // 真正过期等待的是已知终结（守护进程亲口告别），不是没有控制连接时的无效停止调用。
+  h.controller.onServerStatus({ state: "stopped", detail: "supervisor stop", cause: "stop" } as never);
   await flush();
   tokenGate.resolve("entered");
   await pending;
   await flush();
   check(
-    "已在 stopped 时显式停止内部：等待输入的 setToken 旧应答作废",
+    "守护进程已知终结后：等待输入的 setToken 旧应答作废",
     warningCalls.length === 0 &&
       h.clients.length === 0 &&
       h.ensureCalls.length === 0 &&

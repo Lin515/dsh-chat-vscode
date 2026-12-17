@@ -247,6 +247,7 @@ function makeHarness(
   const clients: FakeClient[] = [];
   let supervisorAlive = options.supervisorAlive ?? false;
   let statusInfo: unknown;
+  let connected = false;
   let heartbeatHook: (() => void) | undefined;
   let holdNextProbe = false;
   let probeCount = 0;
@@ -277,7 +278,7 @@ function makeHarness(
       return desktopAttachable ? { kind: "attached", baseUrl: desktopUrl, cookie: "desktop-cookie" } : { kind: "not-running" };
     },
     snapshot() {
-      return { target: undefined, status: { state: "stopped", info: statusInfo }, connected: false, startAllowed: true };
+      return { target: undefined, status: { state: "stopped", info: statusInfo }, connected, startAllowed: true };
     },
     onHeartbeat(hook: () => void) {
       heartbeatHook = hook;
@@ -296,6 +297,7 @@ function makeHarness(
     },
     async stop(options: Record<string, unknown> = {}) {
       stopCalls.push({ ...options });
+      if (options.askSupervisor === true || options.release === true) connected = false;
       return false;
     },
     async restart() {
@@ -327,6 +329,8 @@ function makeHarness(
     probeCalls: () => probeCount,
     externalProbeCalls: () => externalProbeCount,
     resolveEnsure(index: number, info: unknown) {
+      const ownership = (info as { ownership?: unknown } | undefined)?.ownership;
+      connected = ownership === "self" || ownership === "peer";
       clientGates[index]?.resolve(info);
     },
     setSupervisorAlive(value: boolean) {
@@ -687,28 +691,25 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
   await settle(2);
 }
 
-// ---------- 九、用户在激活期选路落地前就停过：迟到的自动选路让位 ----------
+// ---------- 九、激活期前的失效停止调用不干扰自动选路；真正的「停止连接」仍让位 ----------
 {
-  // 甲：停止发生在激活期那次调用**之前**（`startup()` 要等清文档锁，用户手更快）
+  // 甲：没有控制连接时的 stopServer 是纯 no-op，不能把激活期那次自动选路挡掉
   const h = makeHarness({ supervisorAlive: false });
-  h.controller.stopServer();
+  const requested = await h.controller.stopServer();
   await settle(2);
+  check(
+    "激活前无控制连接：停止内部 DSH 返回 false 且不记为「用户已选连接」",
+    requested === false && h.internals.userChoseConnection === false,
+    `requested=${requested} userChose=${h.internals.userChoseConnection}`,
+  );
   const activation = h.controller.autoConnect(true);
   await settle(4);
   check(
-    "用户抢先停过：迟到的激活期选路让位（一次 ensure 都没有，绝不把刚停的后台拉回来）",
-    h.ensureCalls.length === 0,
-    JSON.stringify(h.ensureCalls),
-  );
-  const again = h.controller.connectInternal();
-  await settle(2);
-  check(
-    "……用户随后显式连接内部仍照常发起（start:true）",
-    h.ensureCalls.length === 1 && h.ensureCalls[0].start === true,
+    "失效停止不影响激活期选路：仍按内部 start:true 发起唯一一轮",
+    h.ensureCalls.length === 1 && h.ensureCalls[0].start === true && h.ensureCalls[0].target === "internal",
     JSON.stringify(h.ensureCalls),
   );
   h.resolveEnsure(0, INTERNAL_INFO);
-  await again;
   await activation;
   await settle(4);
   h.controller.stopReconnect();

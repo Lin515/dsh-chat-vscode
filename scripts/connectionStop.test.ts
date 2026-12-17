@@ -26,6 +26,8 @@ import { join } from "node:path";
 const source = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
 /** 管理器那一份（心跳兜底顺序与旧入口薄壳在这边）。 */
 const managerSource = readFileSync(join(process.cwd(), "src", "dsh", "supervisorManager.ts"), "utf8");
+/** 收场账本：非内部目标不再转发停止请求。 */
+const attemptsSource = readFileSync(join(process.cwd(), "src", "dsh", "connectionAttempts.ts"), "utf8");
 
 /**
  * 取一个方法的**完整函数体**。
@@ -117,10 +119,25 @@ function check(label: string, ok: boolean, detail = ""): void {
     /this\.attempts\.stopByUser\(\)/u.test(bodyOf("stopReconnect")),
     "自己拼 `stop({...})` = 档位又回到调用点上，少一样就是「点了停止还在连」",
   );
+  const stopBody = bodyOf("stopServer");
   check(
-    "stopServer 把当前目标交给模块判（`stopInternal(this.target?.kind)`），不自己判目标、不自己拼 flag",
-    /return this\.attempts\.stopInternal\(this\.target\?\.kind\)/u.test(bodyOf("stopServer")),
-    "外部目标那一档（本窗口连接一个字都不动）归模块，控制器这层只做转发",
+    "stopServer 用共享判据门禁（内部目标 + 已配置命令 + 实际控制连接），通过后交给无参 `stopInternal()`",
+    stopBody.includes('this.internalAction !== "stop"') &&
+      /return this\.attempts\.stopInternal\(\)/u.test(stopBody) &&
+      !/stopInternal\([^)]/u.test(stopBody),
+    "失效调用必须是纯 no-op：不转发非内部目标的停止请求，不改等待 / 客户端 / 目标",
+  );
+  check(
+    "stopServer 门禁通过后才落下显式让位标记",
+    stopBody.indexOf("this.userChoseConnection = true") > stopBody.indexOf("this.internalAction"),
+    "先置位会让无控制连接的失效调用挡住激活期自动选路",
+  );
+  const restartBody = bodyOf("restart");
+  check(
+    "restart 用同一共享判据门禁，且门禁早于请求管理器重启与任何收场动作",
+    restartBody.includes('this.internalAction !== "stop"') &&
+      restartBody.indexOf("this.internalAction") < restartBody.indexOf("this.server.restart("),
+    "未配置、目标不是内部或未实际持有控制连接时不得补连接或重启",
   );
   check(
     "ensureConnected 连接中换目标只 `cancelWait()`（马上要接上的可能是同一个后台）",
@@ -133,6 +150,11 @@ function check(label: string, ok: boolean, detail = ""): void {
   check(
     "dispose 走 `attempts.dispose()`（窗口释放 = 作废在途轮 + 收连接）",
     /this\.attempts\.dispose\(\)/u.test(bodyOf("dispose")),
+  );
+  check(
+    "connectionAttempts.stopInternal 不再接收目标、也不再保留「非内部仍发停止」分支",
+    /async stopInternal\(\)/u.test(attemptsSource) && !/stopInternal\(target/u.test(attemptsSource),
+    "非内部目标的前置门禁只在控制器；模块只收场本窗口已确认持有的内部连接",
   );
 }
 
@@ -277,9 +299,9 @@ function check(label: string, ok: boolean, detail = ""): void {
     /this\.stop\(\s*\{\s*cancelWait:\s*true,\s*askSupervisor:\s*true\s*\}\s*\)/u.test(bodyOf("stopAndExit", managerSource)),
   );
   check(
-    "「请守护进程收场」按「手里有没有活连接」决定要不要短暂接入（不是按目标）",
-    /connection\?\.connected !== true/u.test(bodyOf("askSupervisorToStop", managerSource)),
-    "少了它：交还占用后「停止内部 DSH」会静默空转并谎报没有在运行",
+    "停止内部后台只用已有连接，不新建控制连接",
+    !/new SupervisorConnection|\.open\(/u.test(stopEntry + bodyOf("askSupervisorToStop", managerSource)),
+    "守护进程存活不代表本窗口拥有控制权",
   );
 }
 

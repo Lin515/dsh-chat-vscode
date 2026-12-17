@@ -372,6 +372,15 @@ function sameEndpoint(left: string, right: string): boolean {
 }
 
 /**
+ * 本窗口是否**实际持有当前内部目标的控制连接**：目标为内部、命令已配置、管理器快照
+ * 确认连接仍在。`internalControlled`、内部命令动作与停止 / 重启门禁共用这一条判据；
+ * 控制连接本身就是 supervisor 仍在运行的肯定证据，不依赖可能滞后的探测 facts。
+ */
+function holdsInternalControl(target: DshTarget | undefined, commandConfigured: boolean, connected: boolean): boolean {
+  return target === "internal" && commandConfigured && connected === true;
+}
+
+/**
  * 界面语言（`dshChat.language`）。
  *
  * `auto` 交给 VS Code 的显示语言；否则固定。返回的是**语言标识**（不是一个
@@ -643,6 +652,8 @@ type IngestSource = "button" | "drop" | "paste";
 interface ConnectionFieldsInput {
   /** `SupervisorManager.snapshot()`：目标、外部地址、两道闸、活连接数…… */
   snapshot: ConnectSnapshot;
+  /** 当前配置是否启用了内部 DSH（与控制器门禁同源的权威读法）。 */
+  commandConfigured: boolean;
   /** 两轴探测结论（5 秒心跳 / 显式动作时刷新）。 */
   facts: TargetFacts;
   /** 本窗口那一轮的状态机（`DshClient` 回调与失败分类写进来的）。 */
@@ -658,6 +669,9 @@ interface ConnectionFieldsInput {
   serverUrl: string | undefined;
 }
 
+/** 内部 DSH 相关命令此刻允许的动作（命令上下文与命令门禁共用这一份判据）。 */
+export type InternalAction = "disabled" | "start" | "connect" | "stop";
+
 /** 连接那组字段（首帧快照与增量 patch 共用的那一份）。 */
 type ConnectionFields = Pick<
   ChatState,
@@ -665,6 +679,7 @@ type ConnectionFields = Pick<
   | "connectionDetail"
   | "internalRunning"
   | "internalConfigured"
+  | "internalControlled"
   | "externalState"
   | "externalAddress"
   | "desktopConfigured"
@@ -735,7 +750,15 @@ function connectionFieldsOf(input: ConnectionFieldsInput): ConnectionFields {
      * 与外部那半句的三态口径一致（用户 2026-10-19 口径）。
      */
     internalConfigured: facts.internalConfigured,
-    /** 外部备用地址的状态：`unconfigured` 时「连接外部 DSH」置灰。 */
+    /**
+     * 本窗口当前是否真的握着内部 supervisor 的控制连接。
+     *
+     * 只有当前目标为内部、命令已配置且管理器快照确认连接仍在时才为真；
+     * 与 `internalAction` 的 stop 档及停止 / 重启门禁共用同一条判据。
+     */
+    internalControlled:
+      holdsInternalControl(round.target, input.commandConfigured, snapshot.connected) || undefined,
+    /** 外部地址的状态：`unconfigured` 时「连接外部 DSH」置灰。 */
     externalState: externalStateOf(facts),
     /** 外部地址本身（连接中那条文案要写出"在连哪个地址"）——**来自快照**。 */
     externalAddress: snapshot.externalUrl,
@@ -1694,7 +1717,7 @@ export class ChatController implements vscode.Disposable {
   /** 心跳触发的共享后台切换正在跑（去重，见 `reconnectPeer`）。 */
   private peerReconnect = false;
   /**
-   * **探测结论**：内部守护进程在不在跑、外部备用地址可不可达、桌面端内置服务在不在/可不可连
+   * **探测结论**：内部守护进程在不在跑、外部地址可不可达、桌面端内置服务在不在/可不可连
    * （同一次心跳刷新）。
    *
    * 这是**本窗口的观测**，不是管理器快照的镜像：快照里没有这几个值（内部那一轴要
@@ -1702,7 +1725,8 @@ export class ChatController implements vscode.Disposable {
    * 与凭据，都是异步的，见 `docs/design-supervisor.md`「存在性判据」）。它们只在
    * `probeFacts()` / `setFacts()` / `setInternalRunning()` 三处写入，界面侧由
    * `connectionFieldsOf` 一次映射成 `internalRunning` / `internalConfigured` / `externalState` /
-   * `desktopConfigured` / `desktopRunning`。
+   * `desktopConfigured` / `desktopRunning`；实际是否持有 supervisor 控制连接另由快照直接
+   * 投影成 `internalControlled`，并参与内部命令动作的判定。
    *
    * 此前是两个字段（`internalRunning` / `externalReachable`）各自被赋值的：一个值两处
    * 镜像，"改了内部忘了外部"就会让按钮态那半句与按钮集各说各话。现在只有这一份，
@@ -1710,6 +1734,7 @@ export class ChatController implements vscode.Disposable {
    */
   private facts: TargetFacts = {
     internalRunning: false,
+    internalReady: false,
     internalConfigured: false,
     externalConfigured: false,
     externalReachable: false,
@@ -1749,6 +1774,14 @@ export class ChatController implements vscode.Disposable {
   private userChoseConnection = false;
   /** 连接阶段：条上"正在启动内部 DSH…"与"正在连接内部 DSH…"的区别。 */
   private connectPhase: ConnectPhase = "connecting";
+  /**
+   * 内部操作命令（启动 / 连接 / 停止 / 重启）当前可用的动作及其监听器。
+   *
+   * `facts`、粘性目标和管理器实际控制连接任一变化都可能改变动作；由控制器统一比对后
+   * 通知扩展更新 context key，扩展不自行拼接这些判据。
+   */
+  private readonly internalActionListeners = new Set<(action: InternalAction) => void>();
+  private lastInternalAction: InternalAction | undefined;
   private disposed = false;
 
   /**
@@ -1850,6 +1883,7 @@ export class ChatController implements vscode.Disposable {
     // 并把「连接外部 DSH」置灰，直到第一轮探测回来。
     this.facts = {
       internalRunning: false,
+      internalReady: false,
       internalConfigured: this.server.commandConfigured,
       externalConfigured: this.server.externalUrl !== undefined,
       externalReachable: false,
@@ -1877,11 +1911,61 @@ export class ChatController implements vscode.Disposable {
   /**
    * 当前粘性目标（诊断命令用；`autoConnect` 关掉且用户还没点过按钮时为 undefined）。
    *
-   * 诊断必须读**这一份**而不是"配没配 url"：内部优先之后，配了 url 也可能正连着内部，
+   * 诊断必须读**这一份**而不是"配没配 url"：配了 url 也可能按选路连着内部或桌面端，
    * 而用户打开诊断要回答的恰恰是"我现在连的到底是哪一个"。
    */
   get connectTarget(): DshTarget | undefined {
     return this.target?.kind;
+  }
+
+  /**
+   * 内部 DSH 相关命令此刻可执行的动作：
+   * 未配置 → `disabled`；没有存活的内部守护进程 → `start`；
+   * 有守护进程但尚未由本窗口实际持有当前内部目标的控制连接 → `connect`；
+   * 当前目标是内部且确实持有控制连接 → `stop`（也才允许重启）。
+   */
+  get internalAction(): InternalAction {
+    if (!this.server.commandConfigured) return "disabled";
+    // 控制连接证明内部正在运行：先按共享判据给 stop，不受一次滞后的进程探测影响。
+    if (holdsInternalControl(this.target?.kind, this.server.commandConfigured, this.server.snapshot().connected)) {
+      return "stop";
+    }
+    if (!this.facts.internalRunning) return "start";
+    return "connect";
+  }
+
+  /** 订阅内部操作动作变化（命令上下文据此刷新）。 */
+  onDidChangeInternalAction(listener: (action: InternalAction) => void): { dispose(): void } {
+    this.internalActionListeners.add(listener);
+    if (this.lastInternalAction === undefined) this.lastInternalAction = this.internalAction;
+    return {
+      dispose: () => {
+        this.internalActionListeners.delete(listener);
+      },
+    };
+  }
+
+  /** 动作变化时通知监听器；值没变不重复通知。 */
+  private syncInternalAction(): void {
+    const action = this.internalAction;
+    if (this.lastInternalAction === action) return;
+    this.lastInternalAction = action;
+    for (const listener of [...this.internalActionListeners]) {
+      try {
+        listener(action);
+      } catch (error) {
+        this.log(`[connect] 内部操作状态监听失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  /**
+   * 管理器报告控制连接变化时由扩展转发：通知命令监听并刷新 webview 的
+   * `internalControlled` 投影。连接尝试自身也会在状态变化时刷新同一组字段。
+   */
+  onControlConnectionChanged(): void {
+    if (this.disposed) return;
+    this.emitConnection();
   }
 
   /**
@@ -2029,6 +2113,8 @@ export class ChatController implements vscode.Disposable {
       // 没配启动命令 = 没有内部那一轴，**恒为假**（探测层已经短路，这里是第二道：
       // 界面据此不给那两颗按钮，选路据此不选内部）
       internalRunning: this.server.commandConfigured && snapshot.supervisorAlive,
+      internalReady:
+        this.server.commandConfigured && snapshot.supervisorAlive && snapshot.serverAlive,
       internalConfigured: this.server.commandConfigured,
       externalConfigured,
       externalReachable,
@@ -4633,6 +4719,7 @@ export class ChatController implements vscode.Disposable {
   private connectionPatch(): ConnectionFields {
     return connectionFieldsOf({
       snapshot: this.server.snapshot(),
+      commandConfigured: this.server.commandConfigured,
       facts: this.facts,
       round: {
         connection: this.connection,
@@ -4665,6 +4752,7 @@ export class ChatController implements vscode.Disposable {
   /** 把连接相关的字段整组推给所有窗口。 */
   private emitConnection(): void {
     this.emitAll({ type: "patch", patch: this.connectionPatch() });
+    this.syncInternalAction();
   }
 
   /**
@@ -4677,6 +4765,7 @@ export class ChatController implements vscode.Disposable {
   private setFacts(facts: TargetFacts): void {
     const changed =
       this.facts.internalRunning !== facts.internalRunning ||
+      this.facts.internalReady !== facts.internalReady ||
       this.facts.internalConfigured !== facts.internalConfigured ||
       this.facts.externalConfigured !== facts.externalConfigured ||
       this.facts.externalReachable !== facts.externalReachable ||
@@ -4690,8 +4779,9 @@ export class ChatController implements vscode.Disposable {
 
   /** 只更新内部轴（守护进程退场这类"确定"事件用，不必再探一次外部）。 */
   private setInternalRunning(running: boolean): void {
-    if (this.facts.internalRunning === running) return;
-    this.facts = { ...this.facts, internalRunning: running };
+    const internalReady = running ? this.facts.internalReady : false;
+    if (this.facts.internalRunning === running && this.facts.internalReady === internalReady) return;
+    this.facts = { ...this.facts, internalRunning: running, internalReady };
     this.emitConnection();
   }
 
@@ -4709,9 +4799,9 @@ export class ChatController implements vscode.Disposable {
   private describeError(error: unknown): string {
     if (error instanceof DshTlsError) return this.tlsMarker(error.reason);
     if (error instanceof DshAuthError) {
-      // 判据是**当前目标**而不是"配没配 url"（2026-09-18 改）：新机制下配了 url 也
-      // 可能正连内部（内部优先），那时凭据来自会合文件、根本没有"输入令牌"这回事，
-      // 按 url 判会给外部用户的文案，把内部失败也说成"要令牌"。
+      // 判据是**当前目标**而不是"配没配 url"：配了 url 也可能按选路连着内部或桌面端，
+      // 那时凭据来自会合文件或桌面端票据、根本没有"输入令牌"这回事；按 url 判会把
+      // 内部失败也说成"要令牌"。
       return this.target?.kind === "external" ? "@authNeedsToken" : "@authTokenRejected";
     }
     if (error instanceof DshApiError) return `${error.message}（${error.code}）`;
@@ -4721,19 +4811,17 @@ export class ChatController implements vscode.Disposable {
   /**
    * 「重启内部 DSH」：请守护进程把 dsh 重起一个（详见 `SupervisorManager.restart`）。
    *
-   * 只对**内部**目标有意义：外部那台服务器与桌面端内置的那套都不归本扩展管，界面
-   * （`internalRunning` 为假时不显示这枚按钮）与命令面板两道都拦在这里。
+   * 仅当本窗口当前目标是内部、配置了内部启动命令且实际持有 supervisor 控制连接时
+   * 才执行。其余调用是纯 no-op，不改等待、客户端、目标，也不补连接。
    */
   async restart(): Promise<void> {
-    if (this.target?.kind === "external" || this.target?.kind === "desktop") {
-      this.log(`[server] 当前目标是${this.target.kind === "desktop" ? "DSH 桌面端" : "外部 DSH"}，「重启内部 DSH」不适用`);
+    if (this.internalAction !== "stop") {
+      this.log("[server] 本窗口无权重启内部 DSH，忽略请求");
       return;
     }
-    // 内部那一轴不存在时同样不适用：命令面板那一条也要拦在这里，否则会拿一条空命令去"重启"
-    // （用户 2026-10-19 口径）。
-    if (!this.internalAxisExists("重启内部 DSH")) return;
-    this.target = { kind: "internal", mayStart: true };
     this.userChoseConnection = true;
+    const restartTarget = { kind: "internal" as const, mayStart: true };
+    this.target = restartTarget;
     // 显式重启会断开再建立内部连接：明文 HTTP 的确认按新生命周期重新询问。
     this.resetPlaintextConsent();
     this.attempts.reopen();
@@ -4749,26 +4837,34 @@ export class ChatController implements vscode.Disposable {
     // `connectionLost`（旁观窗口才是被动掉线，那条文案归它们）。从前这里只改
     // `connectPhase` 而不动 `connection`，整个等待期连接条仍是隐藏的，看起来毫无反应。
     this.setConnection("connecting", "@restartingInternal");
+    // 这次重启的生命周期身份：新一轮会用新的目标对象取代它；停止连接会把自动重连闸关掉。
+    // 不拿界面提示文案当判据，也不让旧轮在 finally / 成功回执阶段改写新生命周期。
+    const isCurrentRestart = () =>
+      !this.disposed && this.target === restartTarget && this.attempts.autoReconnect;
     try {
-      // 显式传目标：manager 记的上一次目标可能是外部（用户正连着备用），不传的话
-      // 「重启」会在那一侧变成静默空转（见 `SupervisorManager.restart`）
       await this.server.restart({ target: "internal" });
     } catch (error) {
-      // 用户在"等新地址"期间按了「停止连接」/「停止服务器」：这是一条用户指令，不是重启失败
+      if (!isCurrentRestart()) return;
       if (error instanceof WaitCancelledError) {
-        this.log("[server] 重启被用户中止（「停止连接」/「停止服务器」）");
         this.attempts.markRetry(false);
         this.setConnection("stopped");
         return;
       }
+      // 只清理本次重启的等待提示，不覆盖管理器已发出的具体错误。
+      if (this.connection === "connecting") this.setConnection("connecting");
       throw error;
-    } finally {
-      // 正常完成时下面 `ensureConnected` 会立刻改写这句；失败时别把「正在重启」留在条上。
-      // 管理器若在这期间已落成 `error`（连接条上是更准确的失败原因），判据不成立，不覆盖它。
-      if (this.connectionDetail === "@restartingInternal") this.setConnection("connecting");
     }
+    if (!isCurrentRestart()) return;
     // 「重启内部 DSH」是用户显式动作：允许拉起一套（关掉自动连接时也算数）
     await this.ensureConnected({ start: true, target: "internal" });
+    // ensureConnected 会把粘性目标换成一个新的目标对象（这是正常成功路径），所以成功回执
+    // 不能拿 restartTarget 身份比较；核对它仍归属内部且自动重连开着、未释放。
+    const completedCurrent =
+      !this.disposed &&
+      this.attempts.autoReconnect &&
+      this.target?.kind === "internal" &&
+      this.connection === "connected";
+    if (!completedCurrent) return;
     if (wasPeer) {
       // 共享后台的重启：本窗口接管了重起这件事，而**别的窗口**看不到这个动作
       // （它们没有发起，界面也不会变）——这是绿色「重要变化」，共享归属（用户 2026-10-18 口径）。
@@ -4825,7 +4921,11 @@ export class ChatController implements vscode.Disposable {
     // 或错误态，看起来就像"切到外部之后还在跟内部守护进程打交道"。内部那一轴（按钮文案用）
     // 由 5 秒心跳的探测结论刷新，不靠这条推送（`detachInternal` 之后管理器还会报一次
     // stopped，那只是"我断开了"，不是"内部后台不在了"）。
-    if (this.target?.kind === "external" || this.target?.kind === "desktop") return;
+    if (this.target?.kind === "external" || this.target?.kind === "desktop") {
+      // 内部那套的推送仍可能伴生控制连接变化；界面字段不动，但命令上下文要跟着刷新。
+      this.syncInternalAction();
+      return;
+    }
     if (status.state === "failed" && status.detail) {
       // 启动类失败（spawn 不起来、等不出可用状态）：**不自动重试**，退回按钮态 + 原因
       this.attempts.markRetry(false);
@@ -5059,7 +5159,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 「连接外部 DSH」：去连 `dshChat.url`（备用地址）。
+   * 「连接外部 DSH」：去连 `dshChat.url`（外部地址）。
    *
    * 没配地址时界面把这枚按钮置灰，正常到不了这里；真到了（命令面板）就记一条日志、
    * 把界面留在按钮态——而不是随便找个别的东西连。
@@ -5177,29 +5277,22 @@ export class ChatController implements vscode.Disposable {
    * 顺带**收掉本窗口与内部那套的连接**：只发停止请求、不收连接的话，客户端会在 dsh
    * 消失后一直重连、界面反复跳回"连接中"。后台的生死照旧归守护进程，这里只收自己的连接。
    *
-   * **当前目标是外部时例外**（2026-09-19）：这条命令停的是**内部**那套，与外部服务器
-   * 无关——本窗口连着外部的那条连接（客户端 + 跟随流）一个字都不动，界面也不该被拉回
-   * 按钮态。这一档的判据与动作全在 `ConnectionAttempts.stopInternal(target)` 里
-   * （管理器会临时接入内部守护进程把请求发出去，见 `stopDetachedInternal`）。
+   * 仅当本窗口当前目标是内部、配置了内部启动命令且实际持有 supervisor 控制连接时
+   * 才执行。未配置、目标不是内部或没有真实控制连接时直接返回 `false`：失效调用是
+   * 纯 no-op，不影响任何等待、客户端、目标，也不补连接或替别的窗口停止。
+   * 通过门禁后，收场顺序交给 `ConnectionAttempts.stopInternal()`。
    *
-   * 返回"停止请求有没有真的发出去"：调用方据此给用户哪句回执（只有 `askSupervisor`
-   * 那一档会发控制帧）。
-   *
-   * **本窗口没有内部那一轴时（`dshChat.command` 留空）直接忽略、返回 `false`**（用户
-   * 2026-10-19 口径）：不同的内部 DSH 是按各自的命令行辨认的，别的窗口跑着的那套不是本窗口
-   * 的，也没有"本窗口的内部 DSH"可停——不去替别人收场，也不走"临时接入去停别的窗口的后台"
-   * 那条路（空命令的窗口连会合分组都与别人不同，本来也接不上）。回执由命令面板按这个
-   * `false` 给，并**不许**说成"内部 DSH 没有在运行"（那是另一回事，见 `extension.ts`）。
+   * 返回"停止请求有没有真的发出去"：调用方据此给用户哪句回执。门禁未通过时
+   * 返回 `false`，原生提示由扩展按 `internalAction` 区分，不把"未执行"说成已停止。
    */
   async stopServer(): Promise<boolean> {
-    // 同上：这是一次显式表态。`stopInternal` 只管作废在途轮与关自动重连，管不住**还没发起**
-    // 的激活期自动选路——那一次回来照样会按 `start:true` 拉起一套用户刚停掉的后台。
-    this.userChoseConnection = true;
-    if (!this.server.commandConfigured) {
-      this.log("[server] 没有配置 dshChat.command（内部那一轴已关闭），「停止内部 DSH」忽略");
+    if (this.internalAction !== "stop") {
+      this.log("[server] 本窗口无权停止内部 DSH，忽略请求");
       return false;
     }
-    return this.attempts.stopInternal(this.target?.kind);
+    // 这是一次显式表态：通过门禁后才让位给用户动作，并由账本按定死的顺序收场。
+    this.userChoseConnection = true;
+    return this.attempts.stopInternal();
   }
 
   // ---------- 会话 ----------
@@ -15366,6 +15459,7 @@ export class ChatController implements vscode.Disposable {
     // 停用（关窗 / 重载 / 退出）时把窗口状态缓存刷盘：这一次写基本就是
     // 「下次打开工作区」要用的那份，等不到防抖到点
     this.windowState.dispose();
+    this.internalActionListeners.clear();
   }
 }
 

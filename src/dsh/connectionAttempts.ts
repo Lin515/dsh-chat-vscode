@@ -39,8 +39,8 @@
  *   有人用，内部 dsh 不按空闲退场。
  * - **放弃一轮要幂等地再交还一次**：一轮排队／重试可能在叫停之后才走到管理器的 `bringUp`
  *   （它会清掉用户叫停那道闸）并把连接建起来，而控制器随后放弃了这一轮。
- * - **停内部后台时目标不是内部就一个字都不动**：要停的是内部那一套，与外部服务器无关；
- *   本窗口连外部的那条连接（客户端 + 跟随流）与界面状态都不受影响，只有请求照发。
+ * - **停内部后台只处理本窗口内部目标且已持有控制连接的情形**：这层不再替非内部目标
+ *   发停止请求；控制器在调用前校验当前目标与真实控制连接，失效调用是纯 no-op。
  * - 后台（守护进程 + dsh）的生死不在这里：这里收的只有**本窗口的连接**，进程归守护进程
  *   按「还有没有活连接」自己裁决（见 `docs/design-supervisor.md`）。
  */
@@ -184,9 +184,10 @@ export interface ConnectionAttempts {
   /**
    * 「停止内部 DSH」：请守护进程连 dsh 一起收场，返回「请求到底有没有发出去」。
    *
-   * `target` 由这里判：目标不是内部时本窗口这条连接一个字都不动。
+   * 只供控制器确认「当前目标是内部且持有控制连接」后调用；本模块不再为非内部目标
+   * 转发停止请求。
    */
-  stopInternal(target: DshTarget | undefined): Promise<boolean>;
+  stopInternal(): Promise<boolean>;
   /**
    * 证书校验失败后的收场补步：只有内部目标需要额外把 supervisor 占用交还。
    *
@@ -437,15 +438,7 @@ export function createConnectionAttempts(options: ConnectionAttemptsOptions): Co
       options.markStopped();
     },
 
-    async stopInternal(target) {
-      if (target === "external" || target === "desktop") {
-        // 要停的是**内部**那一套，与外部服务器 / 桌面端内置服务都无关：本窗口那条连接
-        // （客户端 + 跟随流）与界面状态一个字都不动，只有停止请求照发
-        options.log(
-          `[server] 当前目标是${target === "desktop" ? "DSH 桌面端" : "外部 DSH"}：「停止内部 DSH」只停内部后台，这条连接不动`,
-        );
-        return options.stop({ cancelWait: true, askSupervisor: true });
-      }
+    async stopInternal() {
       autoPath = false;
       retries = false;
       terminateRound();
