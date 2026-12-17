@@ -15,6 +15,8 @@
  * 3. **闸与在飞状态如实**：`release` 之后 `detachedByUser` 为真、`stopping` 在飞时为真。
  * 4. **控制连接变化通知**：`onDidChangeControlConnection` 在建立 / 丢失 / 释放 / 退出时通知
  *    （回调里读快照即可判断 `connected`）；迟到未挂回的异步连接不通知、不泄漏。
+ *    同一组还核对替换 / 告别 / 停止各只通知一次、通知时状态顺序不变，旧连接迟到回调不误清
+ *    新连接与世代。
  *
  * 运行：npm test（**新增文件必须登记到 esbuild.scripts.mjs 的 entries**，否则静默不跑）
  */
@@ -23,6 +25,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ServerMessage } from "../src/dsh/supervisorWire";
 
 // 必须排在最前面：把会合根目录指到本次断言专用的临时目录（模块求值期读一次）
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "dsh-chat-snapshot-"));
@@ -30,6 +33,7 @@ process.env.DSH_CHAT_SUPERVISOR_DIR = TEST_ROOT;
 const { SupervisorManager, WaitCancelledError } = await import("../src/dsh/supervisorManager");
 const { SupervisorConnection } = await import("../src/dsh/supervisorClient");
 const { STATE_VERSION, socketPathIn, supervisorDirectory, writeState } = await import("../src/dsh/supervisorProtocol");
+const { encodeMessage } = await import("../src/dsh/supervisorWire");
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = ""): void {
@@ -66,6 +70,7 @@ async function listenDaemon(path: string): Promise<{
   opened: () => number;
   /** 模拟守护进程侧断线：摧毁它这一端的所有客户端 socket。 */
   dropClients: () => void;
+  send: (message: ServerMessage) => void;
 }> {
   let live = 0;
   let opened = 0;
@@ -90,6 +95,11 @@ async function listenDaemon(path: string): Promise<{
     opened: () => opened,
     dropClients: () => {
       for (const socket of sockets) socket.destroy();
+    },
+    send: (message) => {
+      for (const socket of sockets) {
+        if (!socket.destroyed && socket.writable) socket.write(encodeMessage(message));
+      }
     },
     close: () =>
       new Promise<void>((resolve) => {
@@ -428,6 +438,163 @@ try {
     } finally {
       releaseOpen();
       SupervisorConnection.prototype.open = originalOpen;
+      subscription.dispose();
+      manager.dispose();
+      await daemon.close();
+    }
+  }
+
+  // ---------- 2d. 按连接身份清理：替换 / 告别 / 停止 / 释放 / 退出各通知一次，旧回调不误清新连接 ----------
+  {
+    const group = "snapshot-control-identity";
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    publishState(group, { baseUrl: background.baseUrl, token: "identity-token", socket });
+    const daemon = await listenDaemon(socket);
+    daemons.push(daemon);
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: { async launch() { return { ok: true as const }; } } as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    const events: Array<{ connected: boolean; state: string; cause?: string }> = [];
+    const subscription = manager.onDidChangeControlConnection(() => {
+      const status = manager.getStatus();
+      events.push({ connected: manager.snapshot().connected, state: status.state, cause: status.cause });
+    });
+    type ConnectionInternals = {
+      connection?: SupervisorConnection & {
+        handlers: {
+          onClosed: (reason: string) => void;
+          onGoodbye: (reason: "stop" | "idle" | "replaced") => void;
+        };
+      };
+      connectionGeneration?: string;
+    };
+    const internals = manager as unknown as ConnectionInternals;
+    try {
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      check(
+        "前置：已建立第一条内部连接并只通知一次（建立通知先于发布 ready，保持原顺序）",
+        events.length === 1 && events[0].connected === true && events[0].state === "starting",
+        JSON.stringify(events),
+      );
+      const oldConnection = internals.connection;
+      const oldGeneration = internals.connectionGeneration;
+      assert.ok(oldConnection && oldGeneration, "前置需要一条活的受管连接");
+      const oldHandlers = oldConnection.handlers;
+
+      // 让旧对象仍在管理器手里但已不可用，再走 ensure 真实的"连接替换"分支。
+      oldConnection.close();
+      await waitFor(() => manager.snapshot().connected === false);
+      check(
+        "前置：旧连接已关闭但管理器仍持有旧对象，尚未通知",
+        internals.connection === oldConnection && events.length === 1,
+        `events=${events.length}`,
+      );
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1 && manager.snapshot().connected);
+      const newConnection = internals.connection;
+      check(
+        "替换连接：旧连接卸下与建立新连接各通知一次，顺序为先 false 后 true",
+        newConnection !== undefined &&
+          newConnection !== oldConnection &&
+          events.length === 3 &&
+          events[1].connected === false &&
+          events[2].connected === true,
+        JSON.stringify(events),
+      );
+      check(
+        "替换后新连接保留了同一世代",
+        internals.connectionGeneration === oldGeneration,
+        `${String(internals.connectionGeneration)} / ${oldGeneration}`,
+      );
+
+      // 旧连接的迟到回调即使仍被外部持有，也不能清掉已经换上的新连接或再发通知。
+      oldHandlers.onClosed("旧连接迟到断开");
+      oldHandlers.onGoodbye("stop");
+      check(
+        "旧连接迟到回调不误清新连接 / 世代 / 状态，也不重复通知",
+        internals.connection === newConnection &&
+          internals.connectionGeneration === oldGeneration &&
+          manager.snapshot().connected === true &&
+          manager.getStatus().state === "ready" &&
+          events.length === 3,
+        `connected=${manager.snapshot().connected} state=${manager.getStatus().state} events=${events.length}`,
+      );
+
+      daemon.send({ t: "goodbye", reason: "replaced" });
+      await waitFor(() => !manager.snapshot().connected && manager.getStatus().state === "stopped");
+      check(
+        "告别：清掉连接与世代、状态先落 stopped/replaced，再只通知一次",
+        internals.connection === undefined &&
+          internals.connectionGeneration === undefined &&
+          events.length === 4 &&
+          events[3].connected === false &&
+          events[3].state === "stopped" &&
+          events[3].cause === "replaced",
+        JSON.stringify(events),
+      );
+
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1 && manager.snapshot().connected);
+      check(
+        "告别后重新建立连接：只通知一次 true（建立通知先于发布 ready）",
+        events.length === 5 &&
+          events[4].connected === true &&
+          events[4].state === "starting" &&
+          manager.getStatus().state === "ready",
+        JSON.stringify(events),
+      );
+
+      const stopSent = await manager.stop({ askSupervisor: true });
+      await waitFor(() => daemon.clients() === 0);
+      check(
+        "停止：只通知一次 false，通知时状态已落 stopped/stop",
+        stopSent === true &&
+          manager.snapshot().connected === false &&
+          events.length === 6 &&
+          events[5].connected === false &&
+          events[5].state === "stopped" &&
+          events[5].cause === "stop",
+        `sent=${stopSent} events=${JSON.stringify(events)}`,
+      );
+
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1 && manager.snapshot().connected);
+      await manager.stop({ release: true });
+      await waitFor(() => daemon.clients() === 0);
+      check(
+        "释放：只通知一次 false，通知时状态已落 stopped/gone",
+        events.length === 8 &&
+          events[7].connected === false &&
+          events[7].state === "stopped" &&
+          events[7].cause === "gone",
+        JSON.stringify(events),
+      );
+      await manager.stop({ release: true });
+      check("重复释放没有当前连接可清，不再通知", events.length === 8, `events=${events.length}`);
+
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1 && manager.snapshot().connected);
+      manager.dispose();
+      manager.dispose();
+      check(
+        "退出：只关闭一次、只通知一次 false，之后 disposed 为真且无当前连接",
+        events.length === 10 &&
+          events[9].connected === false &&
+          manager.snapshot().disposed === true &&
+          internals.connection === undefined &&
+          internals.connectionGeneration === undefined,
+        `events=${JSON.stringify(events)} disposed=${manager.snapshot().disposed}`,
+      );
+    } finally {
       subscription.dispose();
       manager.dispose();
       await daemon.close();

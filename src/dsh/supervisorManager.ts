@@ -538,6 +538,22 @@ export class SupervisorManager {
     }
   }
 
+  /**
+   * 按连接身份卸下当前控制连接，并清掉它代表的世代。
+   *
+   * 旧连接迟到的 onGoodbye / onClosed 或停止收尾拿的是旧对象：先关它自己的 socket，
+   * 但只有它仍是 `this.connection` 时才允许清空，绝不能误清已经换上的新连接。这里不
+   * 发通知：调用方按既有顺序先落状态 / 闸等，再只通知一次；epoch 仍由各入口按原语义推进。
+   */
+  private clearControlConnection(connection: SupervisorConnection | undefined): boolean {
+    if (!connection) return false;
+    connection.close();
+    if (this.connection !== connection) return false;
+    this.connection = undefined;
+    this.connectionGeneration = undefined;
+    return true;
+  }
+
   get externalUrl(): string | undefined {
     const url = this.options.url?.trim();
     if (!url) return undefined;
@@ -1121,11 +1137,27 @@ export class SupervisorManager {
       return this.status.info;
     }
     if (options.start ?? this.canStart()) this.startAllowed = true;
-    this.ensurePromise ??= this.bringUp().finally(() => {
-      this.ensurePromise = undefined;
-      this.startAllowed = false;
-    });
+    if (!this.ensurePromise) {
+      const tracked = this.bringUp().finally(() => {
+        // 重启可能已经摘掉这一轮并启动了新的恢复轮；旧轮迟到只清自己那一份引用与许可。
+        if (this.ensurePromise !== tracked) return;
+        this.ensurePromise = undefined;
+        this.startAllowed = false;
+      });
+      this.ensurePromise = tracked;
+    }
     return this.ensurePromise;
+  }
+
+  /**
+   * 已获准执行的重启取代旧的 bringUp：摘下引用并中止它自己的内部等待，避免恢复轮
+   * 复用已经取消的旧 promise。旧轮 finalizer 靠 promise 身份比较，不会清掉新的轮次。
+   */
+  private retirePendingEnsure(): void {
+    if (!this.ensurePromise) return;
+    this.ensurePromise = undefined;
+    this.startAllowed = false;
+    this.internalWait?.abort();
   }
 
   /**
@@ -1154,11 +1186,9 @@ export class SupervisorManager {
    * 保留它们只是为了不给"排查时读日志/诊断"添堵。
    */
   private detachConnection(reason: string, detail = "internal detached"): void {
-    const held = this.connection !== undefined || this.state !== undefined;
-    const hadConnection = this.connection !== undefined;
-    this.connection?.close();
-    this.connection = undefined;
-    this.connectionGeneration = undefined;
+    const connection = this.connection;
+    const held = connection !== undefined || this.state !== undefined;
+    const cleared = this.clearControlConnection(connection);
     this.connectionEpoch += 1;
     this.state = undefined;
     this.launched = false;
@@ -1180,7 +1210,7 @@ export class SupervisorManager {
         `[supervisor] ${reason}：已断开与守护进程的连接（内部后台交回守护进程按"有没有人用"自己裁决）`,
       );
     }
-    if (hadConnection) this.notifyControlConnection();
+    if (cleared) this.notifyControlConnection();
   }
 
   /**
@@ -1527,12 +1557,7 @@ export class SupervisorManager {
     // 新一轮连接开始：更早发起但更晚返回的 open 完成时不得覆盖它，也不得泄漏 socket。
     const epoch = ++this.connectionEpoch;
     const previous = this.connection;
-    if (previous) {
-      previous.close();
-      this.connection = undefined;
-      this.connectionGeneration = undefined;
-      this.notifyControlConnection();
-    }
+    if (this.clearControlConnection(previous)) this.notifyControlConnection();
     const connection = new SupervisorConnection(
       state.socket,
       {
@@ -1548,9 +1573,7 @@ export class SupervisorManager {
         },
         onGoodbye: (reason) => {
           this.options.log(`[supervisor] supervisor 告别（${reason}）`);
-          if (this.connection !== connection) return;
-          this.connection = undefined;
-          this.connectionGeneration = undefined;
+          if (!this.clearControlConnection(connection)) return;
           if (this.target !== "internal") {
             this.notifyControlConnection();
             return;
@@ -1561,9 +1584,7 @@ export class SupervisorManager {
         },
         onClosed: (reason) => {
           this.options.log(`[supervisor] 与 supervisor 的连接断开：${reason}`);
-          if (this.connection !== connection) return;
-          this.connection = undefined;
-          this.connectionGeneration = undefined;
+          if (!this.clearControlConnection(connection)) return;
           this.notifyControlConnection();
         },
         onError: (kind, message) => {
@@ -1758,6 +1779,7 @@ export class SupervisorManager {
     const previousBaseUrl = before?.baseUrl;
     this.options.log("[supervisor] 重启请求：交给 supervisor 执行");
     if (!connection.control("restart")) throw new WaitCancelledError();
+    this.retirePendingEnsure();
     this.setStatus({ state: "starting", detail: "restarting server" });
     // **刻意不断开这条连接**（踩过）：断开会立刻变成"0 个窗口在用"——`--idle-sec` 一过
     // supervisor 就自己退场，而重起 dsh 要 5~8 秒，于是它会在半路把自己收走
@@ -1906,11 +1928,8 @@ export class SupervisorManager {
   private async askSupervisorToStop(connection: SupervisorConnection): Promise<boolean> {
     this.options.log("[supervisor] 停止请求：交给 supervisor 执行");
     const sent = connection.control("stop");
-    connection.close();
-    const dropped = this.connection === connection;
+    const dropped = this.clearControlConnection(connection);
     if (dropped) {
-      this.connection = undefined;
-      this.connectionGeneration = undefined;
       this.connectionEpoch += 1;
       // 后台已经被要求收场了：手里那份"内部就绪"的记忆一并作废（否则 `peekState()` 与诊断
       // 还会把它当成现行的后台列出来，而它马上就不在了）
@@ -1943,15 +1962,12 @@ export class SupervisorManager {
    */
   dispose(): void {
     this.disposed = true;
-    const hadConnection = this.connection !== undefined;
+    const connection = this.connection;
     this.connectionEpoch += 1;
     // 在途的等待没有时长上限：本窗口要走了就别再留着它空转（只停等待，不碰后台）
     this.abortWaits();
     this.stopHeartbeat();
-    this.connection?.close();
-    this.connection = undefined;
-    this.connectionGeneration = undefined;
-    if (hadConnection) this.notifyControlConnection();
+    if (this.clearControlConnection(connection)) this.notifyControlConnection();
   }
 
   /**

@@ -25,6 +25,9 @@
  * - **停止与重启只用已有的内部活控制连接**（第 9/9b/10/11/12 组）：没有活连接时拒绝，
  *   不临时接入、不切换目标、不打断外部等待、不写停止记账；有活连接时 `stoppedGeneration`
  *   必须记 stop 实际发给的那一代，并发连点也不许用第二次读到的代覆盖在飞请求的记账。
+ * - **同 PID 重启换代与恢复**（第 9d/9e/9f 组）：旧端点仍可答也不能提前返回；非空令牌 /
+ *   地址变化可作换代证据；新端点不可达时继续等，取消有界收场；重启取消后的恢复不复用
+ *   旧的 `ensurePromise`。
  * - **退场状态既不可就绪、也不得当作"不存在"**（第 13/14 组）：等待途中同代转 `stopping`
  *   不能发布 ready（仍可叫停）；`ensureSupervisor` 的决策窗口出现退场状态时，宁可等它，
  *   也不另起第二套。
@@ -1386,6 +1389,117 @@ try {
       if (restarted) await settleWithin(restarted, 1_000);
       await daemon.close();
       await oldUrl.close();
+    }
+  }
+
+  // ---------- 9f. 重启开始时旧 ensurePromise 在取消后不得被新恢复错误复用 ----------
+  //
+  // 用一条仍连着控制 socket、但旧 bringUp 卡在可用性查询里的 ensure 构造真实冲突；
+  // 重启获准后取消等待，旧 ensure 仍被自己的异步查询挂住。恢复轮必须新建 bringUp
+  // 并拿到新端点，旧轮迟到只能以取消收场，不能清掉新轮的 promise / 许可或状态。
+  {
+    const group = "policy-restart-retire-ensure";
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    const oldUrl = await listen();
+    const newUrl = await listen();
+    const oldToken = "policy-ensure-old-token";
+    const newToken = "policy-ensure-new-token";
+    const startedAt = 1_000;
+    const serverPid = 4242;
+    publishState(group, { baseUrl: oldUrl.baseUrl, token: oldToken, socket, serverPid, startedAt });
+    const daemon = await listenDaemon(socket, (action) => {
+      if (action !== "restart") return;
+      publishState(group, { baseUrl: newUrl.baseUrl, token: newToken, socket, serverPid, startedAt });
+    });
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: fakeLauncher().launcher as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    let releaseUsable!: (value: boolean) => void;
+    const usableGate = new Promise<boolean>((resolve) => { releaseUsable = resolve; });
+    let enteredResolve!: () => void;
+    const entered = new Promise<void>((resolve) => { enteredResolve = resolve; });
+    const probe = manager as unknown as { usable: (state: unknown) => Promise<boolean> };
+    const originalUsable = probe.usable.bind(manager);
+    let gated = false;
+    probe.usable = async (state: unknown) => {
+      if (!gated) {
+        gated = true;
+        enteredResolve();
+        return usableGate;
+      }
+      return originalUsable(state as never);
+    };
+    let oldEnsure: Promise<Awaited<ReturnType<SupervisorManager["ensure"]>>> | undefined;
+    let restarting: Promise<Awaited<ReturnType<SupervisorManager["restart"]>>> | undefined;
+    try {
+      oldEnsure = manager.ensure({ start: false, target: "internal" });
+      void oldEnsure.catch(() => undefined);
+      await entered;
+      await waitFor(() => daemon.clients() === 1);
+      const internals = manager as unknown as { ensurePromise?: Promise<unknown> };
+      const pendingEnsure = internals.ensurePromise;
+      check(
+        "前置：旧 ensurePromise 在飞，且真实控制 socket 已连上",
+        pendingEnsure !== undefined &&
+          manager.snapshot().connected &&
+          daemon.clients() === 1,
+        `connected=${manager.snapshot().connected} clients=${daemon.clients()}`,
+      );
+
+      restarting = manager.restart({ target: "internal" });
+      void restarting.catch(() => undefined);
+      await waitFor(() => readState(directory)?.token === newToken, 1_500);
+      check(
+        "前置：假守护收到重启并发布同 PID / 新令牌 / 新端口",
+        readState(directory)?.token === newToken && daemon.controls().join(",") === "restart",
+        `controls=${daemon.controls().join(",")}`,
+      );
+      manager.cancelWaiting();
+      const cancelledRestart = await settleWithin(restarting, 1_000);
+      check(
+        "重启等待取消后有界以 WaitCancelledError 收场",
+        cancelledRestart.status === "rejected" && cancelledRestart.reason instanceof WaitCancelledError,
+        `status=${cancelledRestart.status}`,
+      );
+
+      const recovered = await settleWithin(manager.ensure({ start: true, target: "internal" }), 1_200);
+      check(
+        "取消后的新恢复新建 bringUp，拿到新端点而不是复用旧 ensurePromise",
+        recovered.status === "fulfilled" &&
+          recovered.value.baseUrl === newUrl.baseUrl &&
+          recovered.value.token === newToken &&
+          pendingEnsure !== undefined &&
+          internals.ensurePromise !== pendingEnsure,
+        `status=${recovered.status} url=${recovered.status === "fulfilled" ? recovered.value.baseUrl : "（无）"}`,
+      );
+
+      releaseUsable(false);
+      const oldOutcome = await settleWithin(oldEnsure, 1_000);
+      check(
+        "被取代的旧 bringUp 迟到只以取消收场，不清掉新就绪",
+        oldOutcome.status === "rejected" &&
+          oldOutcome.reason instanceof WaitCancelledError &&
+          manager.snapshot().status.state === "ready" &&
+          manager.snapshot().status.info?.baseUrl === newUrl.baseUrl &&
+          manager.snapshot().status.info?.token === newToken,
+        `status=${oldOutcome.status} state=${manager.snapshot().status.state} url=${String(manager.snapshot().status.info?.baseUrl)}`,
+      );
+    } finally {
+      releaseUsable(false);
+      manager.dispose();
+      if (restarting) await settleWithin(restarting, 1_000);
+      if (oldEnsure) await settleWithin(oldEnsure, 1_000);
+      await daemon.close();
+      await oldUrl.close();
+      await newUrl.close();
     }
   }
 
