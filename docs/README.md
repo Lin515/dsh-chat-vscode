@@ -15,7 +15,7 @@
 
 | 文档 | 修改什么时读 |
 |---|---|
-| [后台与连接](<design-supervisor.md>) | supervisor 生命周期、启动许可、粘性选路、认证与停止 |
+| [后台与连接](<design-supervisor.md>) | supervisor 生命周期、激活选路与粘性、控制连接边界、配置作用域、认证与停止 |
 | [DSH 桌面端接入](<design-desktop.md>) | 复用桌面端内置服务：端点发现、自铸会话 cookie、桌面端按钮与失败回落 |
 | [投影与面板](<design-projections.md>) | 投影水位、执行目录、模型 / 计划 / 目标 / 权限 / 用量、子代理目录与任务 |
 | [自动化任务](<design-schedules.md>) | 全局目录与会话过滤、代际判定、编辑基线与重放、迟到帧隔离、立即运行的确认与限制 |

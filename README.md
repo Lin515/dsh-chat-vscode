@@ -17,24 +17,43 @@ npm install
 npm run package  # Releases/dsh-chat-<version>.vsix
 ```
 
-然后请从扩展设置中配置连接方式，共有三种连接 DSH 的方式：内部 DSH、外部 DSH、桌面端 DSH，分别对应配置项：`dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable`，需启用哪一种方式，则配置哪一项即可；使用 HTTPS 时可通过 `dshChat.internalCaFile` / `dshChat.externalCaFile` 分别为内部或外部连接额外信任 CA 证书，修改连接设置后请重载窗口。
+扩展可连接三种 DSH：内部 DSH、外部 DSH 与 DSH 桌面端，分别由 `dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable` 配置。三种目标可以同时保留，激活时按下方优先级选择；把对应配置留空可关闭该目标。使用 HTTPS 时可通过 `dshChat.internalCaFile` / `dshChat.externalCaFile` 分别为内部或外部连接额外信任 CA 证书。连接设置的修改生效方式见[配置](#配置)。
 
 ## 连接
 
-开启 `dshChat.autoConnect` 时，扩展启动后自动连接**一次**，选路为：
+开启 `dshChat.autoConnect` 时，扩展宿主每次激活只自动连接**一次**，按以下优先级选路：
 
-| 条件 | 行为 |
+| 优先级条件 | 行为 |
 |---|---|
-| 内部 DSH 已运行 | 连接扩展托管的守护进程与内部 DSH，自动取得启动令牌 |
-| 内部未运行、外部可达 | 连接 `dshChat.url`；需要授权时输入启动 URL 的 `?token=` 值，也可用 VSCode 命令「DSH: 输入访问令牌」 |
-| 内部未运行、外部不可达、DSH 桌面端的内置服务可连接 | 接入 DSH 桌面端**已经在内置运行**的那套服务，继续它正开着的会话 |
-| 以上均不可用 | 按`dshChat.command`启动内部 DSH，若`dshChat.command`为空，则会以`dshChat.desktopExecutable`启动 DSH 桌面端。 |
+| 外部 DSH 已配置且可达 | 连接 `dshChat.url`；需要授权时输入启动 URL 的 `?token=` 值，也可用命令「DSH: 输入访问令牌」 |
+| 内部 DSH 正在运行且可连接 | 连接扩展托管的内部 DSH，自动取得启动令牌 |
+| DSH 桌面端的内置服务可接入 | 连接该服务，继续桌面端已有的会话 |
+| 只有内部守护进程在运行，DSH 尚未就绪（例如正在启动或重启） | 选择已有的内部 DSH 并等待就绪，不另起一套 |
+| 没有可接入的服务，内部 DSH 已配置 | 按 `dshChat.command` 启动内部 DSH |
+| 内部 DSH 未配置，DSH 桌面端已配置 | 以 `dshChat.desktopExecutable` 启动桌面端 |
 
-- 在内部 DSH 模式下，相同启动命令的 VS Code 窗口共用后台；最后一个窗口断开后默认空闲 10 秒才退出。在此宽限期内重载不会中断后台。
-- `dshChat.url` 填 DSH 服务的 HTTP(S) 直连根地址，例如 `https://100.64.0.1:3080`；只填根地址，不要粘贴登录链接或令牌，修改后请重载窗口。
-- HTTPS 证书须由受信的 CA 签发。默认信任运行时内置的根证书以及扩展宿主系统证书库中的 CA（由 `dshChat.trustSystemCertificates` 控制，默认开启）；也可按目标额外信任 CA：内部 DSH 用 `dshChat.internalCaFile`，外部 DSH 用 `dshChat.externalCaFile`。两项都取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），只增加对应目标的信任锚，服务器证书仍须与所连接的地址匹配；两项互不继承，留空不追加，修改后请重载窗口。关闭 `dshChat.trustSystemCertificates` 后，不再并入系统证书库，只使用运行时内置根证书与启动环境已有的额外 CA。桌面端内置服务不使用这两项 CA 文件配置。
-- TLS 证书校验失败会停下并说明原因与处理方式，不会无限重试，也不会降级为明文 HTTP。自动选路仍优先连接已在运行的内部 DSH；选中外部服务器后若证书校验失败，不会自动回退去启动内部 DSH 或桌面端。其它连接失败的处理保持不变。
+外部地址不可达时，扩展继续尝试下一项。如果检测到证书校验失败等明确的 TLS 错误，扩展会显示错误并停止，不切换目标，也不降级为明文 HTTP。没有可选目标时，只显示连接入口。
+
+- `dshChat.url` 默认为 `http://127.0.0.1:3080`，与显式填写同一地址等效；留空关闭外部目标。
+- 断线后只重连原目标，不会自动切换到后来可用的其他服务。仍有窗口使用内部 DSH 时，守护进程会在 DSH 意外退出后重启它。
+- **只使用外部 DSH**：清空 `dshChat.command` 和 `dshChat.desktopExecutable`，填写 `dshChat.url`。外部不可达时不会启动内部 DSH 或桌面端，只保留连接入口。
+- **只使用桌面端**：清空 `dshChat.command` 和 `dshChat.url`，配置 `dshChat.desktopExecutable`；否则可达的外部地址会优先于桌面端。
+- 在内部 DSH 模式下，相同启动命令的 VS Code 窗口共用后台；最后一个窗口断开后，整套后台默认空闲 10 秒才退出。在此宽限期内重载不会中断后台。
+- `dshChat.url` 填 DSH 服务的 HTTP(S) 直连根地址，例如 `https://100.64.0.1:3080`；只填根地址，不要粘贴登录链接或令牌。修改后请重载窗口。
+- HTTPS 证书须由受信的 CA 签发。默认信任运行时内置的根证书以及扩展宿主系统证书库中的 CA（由 `dshChat.trustSystemCertificates` 控制，默认开启）；也可按目标额外信任 CA：内部 DSH 用 `dshChat.internalCaFile`，外部 DSH 用 `dshChat.externalCaFile`。两项都取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），只增加对应目标的信任锚，服务器证书仍须与所连接的地址匹配；两项互不继承，留空不追加，修改后请重载窗口。Remote-SSH 中，这些路径按远端扩展宿主解释，不要填本机路径。关闭 `dshChat.trustSystemCertificates` 后，不再并入系统证书库，只使用运行时内置根证书与启动环境已有的额外 CA。桌面端内置服务不使用这两项 CA 文件配置。
 - 配置了额外 CA 的目标若实际以明文 HTTP 连接，在发送凭据之前会提示明文风险，默认取消，只有明确同意才继续本次连接；对同一端点的自动重试不再重复提示。不携带凭据的匿名探活可用。
+
+### 内部 DSH 的启动、停止与重启
+
+清空 `dshChat.command` 后，命令面板隐藏全部内部 DSH 命令。配置后，命令取决于本窗口与守护进程的连接状态：
+
+| 状态 | 可用命令 |
+|---|---|
+| 守护进程未运行 | DSH: 启动内部 DSH |
+| 守护进程已运行，本窗口尚未连接 | DSH: 连接内部 DSH |
+| 本窗口已与守护进程建立控制连接 | DSH: 停止内部 DSH、DSH: 重启内部 DSH |
+
+连接条的「停止连接」只断开本窗口。「停止内部 DSH」会关闭共享后台，其他使用它的窗口也会断开；「重启内部 DSH」保留守护进程，只重新启动 DSH。停止和重启必须使用已有的控制连接，连接条上的重启按钮也受此限制。
 
 ## DSH 桌面端
 
@@ -44,15 +63,21 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ## 配置
 
+### 配置作用域与 Remote-SSH
+
+`dshChat.autoConnect` 是 `window` 作用域，可按窗口设置；`dshChat.supervisorIdleSec` 与连接地址、启动命令、可执行文件、证书信任设置一样是 `machine` 作用域，禁止工作区覆盖。
+
+在 Remote-SSH 窗口中，扩展运行在远端扩展宿主。请在对应主机的远程设置（例如「远程 [SSH: 主机]」）中配置 `dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable`、`dshChat.supervisorIdleSec`、`dshChat.internalCaFile`、`dshChat.externalCaFile` 和 `dshChat.trustSystemCertificates`。命令在远端执行，外部地址从远端访问，默认 `http://127.0.0.1:3080` 也指远端主机的回环地址；`dshChat.desktopExecutable` 和两个 CA 文件路径须是远端扩展宿主上的路径，系统证书库也取远端主机的，不能填本机路径。
+
 ### 启动与连接
 
-| 键 | 默认 | 作用 |
-|---|---|---|
-| `dshChat.autoConnect` | `true` | 启动时自动连接，无可用连接时自动启动服务 |
-| `dshChat.command` | `dsh web --port 0 --no-open` | 内部 DSH 的启动命令，原样执行，不追加参数；留空 = 不使用内部 DSH |
-| `dshChat.url` | `http://127.0.0.1:3080` | 外部 DSH 的 HTTP(S) 直连根地址（不要填登录链接或令牌） |
-| `dshChat.desktopExecutable` | 空 | DSH 桌面端可执行文件路径，需与桌面端使用同一个 DSH 主目录（如果没有特别配置过 DSH 主目录，那么默认就是满足的） |
-| `dshChat.supervisorIdleSec` | `10` | 内部 DSH 在无 VSCode 窗口连接后的退出宽限期，5–600 秒 |
+| 键 | 默认 | 作用域 | 作用 |
+|---|---|---|---|
+| `dshChat.autoConnect` | `true` | `window` | 扩展宿主激活时自动连接一次；关闭后只探测并显示连接入口，显式操作仍可用。热改不触发连接 |
+| `dshChat.command` | `dsh web --port 0 --no-open` | `machine` | 内部 DSH 的启动命令，原样执行，不追加参数；留空关闭内部 DSH |
+| `dshChat.url` | `http://127.0.0.1:3080` | `machine` | 外部 DSH 的 HTTP(S) 直连根地址（不要填登录链接或令牌）；留空关闭外部目标 |
+| `dshChat.desktopExecutable` | 空 | `machine` | DSH 桌面端可执行文件路径，需与桌面端使用同一个 DSH 主目录（如果没有特别配置过 DSH 主目录，那么默认就是满足的）；留空关闭桌面端目标 |
+| `dshChat.supervisorIdleSec` | `10` | `machine` | 无 VS Code 窗口保持与内部守护进程的控制连接后，整套后台的退出宽限期，5–600 秒 |
 
 ### 会话与输入
 
@@ -74,11 +99,11 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ### 证书与信任
 
-| 键 | 默认 | 作用 |
-|---|---|---|
-| `dshChat.internalCaFile` | 空 | 仅为内部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
-| `dshChat.externalCaFile` | 空 | 仅为外部 DSH 额外信任的 PEM CA 证书绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
-| `dshChat.trustSystemCertificates` | `true` | 校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主系统证书库中的 CA；关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 文件 |
+| 键 | 默认 | 作用域 | 作用 |
+|---|---|---|---|
+| `dshChat.internalCaFile` | 空 | `machine` | 仅为内部 DSH 额外信任的 PEM CA 证书的扩展宿主绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
+| `dshChat.externalCaFile` | 空 | `machine` | 仅为外部 DSH 额外信任的 PEM CA 证书的扩展宿主绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
+| `dshChat.trustSystemCertificates` | `true` | `machine` | 校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主系统证书库中的 CA；关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 文件 |
 
 ## 使用
 
@@ -165,24 +190,43 @@ npm install
 npm run package  # Releases/dsh-chat-<version>.vsix
 ```
 
-Then configure the connection method in the extension settings. DSH can be connected in three ways — internal DSH, external DSH and the desktop app — configured by `dshChat.command`, `dshChat.url` and `dshChat.desktopExecutable` respectively; set only the one you want to use. For HTTPS, optionally set `dshChat.internalCaFile` or `dshChat.externalCaFile` to trust an additional CA certificate for the internal or external connection respectively, and reload the window after changing connection settings.
+The extension can connect to three DSH targets: internal DSH, external DSH and the DSH desktop app, configured by `dshChat.command`, `dshChat.url` and `dshChat.desktopExecutable` respectively. The targets can coexist and are chosen by the priority below; clear a setting to disable its target. For HTTPS, optionally set `dshChat.internalCaFile` or `dshChat.externalCaFile` to trust an additional CA certificate for the internal or external connection respectively. See [Settings](#settings) for when connection changes take effect.
 
 ## Connection
 
-With `dshChat.autoConnect` enabled, the extension connects automatically **once** after startup:
+With `dshChat.autoConnect` enabled, the extension connects automatically **once** each time the extension host activates, using this priority:
 
-| Condition | Action |
+| Priority condition | Action |
 |---|---|
-| Internal DSH is running | Connect to the extension-managed supervisor and internal DSH; obtain the launch token automatically |
-| No internal DSH, external is reachable | Connect to `dshChat.url`; when required, enter the launch URL's `?token=` value, or use the VS Code command **DSH: Enter Access Token** |
-| No internal DSH, external unreachable, the DSH desktop app's built-in service is attachable | Attach to the service the desktop app **already runs**, continuing the sessions it has open |
-| None of the above | Start internal DSH using `dshChat.command`; if it is empty, launch the DSH desktop app using `dshChat.desktopExecutable`. |
+| External DSH is configured and reachable | Connect to `dshChat.url`; when required, enter the launch URL's `?token=` value, or use the command **DSH: Enter Access Token** |
+| Internal DSH is running and reachable | Connect to the extension-managed internal DSH; obtain the launch token automatically |
+| The desktop app's built-in service is available | Connect to that service and continue existing desktop sessions |
+| Only the internal supervisor is running, and DSH is not ready yet (for example, starting or restarting) | Select the existing internal DSH and wait for readiness; do not start a second instance |
+| No service is available to attach and internal DSH is configured | Start internal DSH using `dshChat.command` |
+| Internal DSH is not configured and the DSH desktop app is configured | Launch the desktop app using `dshChat.desktopExecutable` |
 
-- In internal DSH mode, VS Code windows with the same launch command share a backend. It exits after the last connection has been idle for 10 seconds by default; reloading within that grace period leaves it running.
+If the external address is unreachable, the extension tries the next option. If it detects a TLS error such as a certificate verification failure, it reports the error and stops without switching targets or downgrading to plain HTTP. If no target is available, it shows the connection buttons.
+
+- `dshChat.url` defaults to `http://127.0.0.1:3080`. Setting that address explicitly has the same effect. An empty value disables the external target.
+- After a disconnect, the extension retries only the original target. It does not switch when another service becomes available. If internal DSH exits unexpectedly while a window is using it, the supervisor restarts it.
+- **External DSH only:** clear `dshChat.command` and `dshChat.desktopExecutable`, and set `dshChat.url`. When external is unreachable, neither internal DSH nor the desktop app is started; only the connection actions remain.
+- **Desktop app only:** clear `dshChat.command` and `dshChat.url`, and configure `dshChat.desktopExecutable`; otherwise a reachable external address takes priority over the desktop app.
+- In internal DSH mode, VS Code windows with the same launch command share a backend. After the last window disconnects, the backend exits after an idle grace period of 10 seconds by default; reloading within that period leaves it running.
 - Set `dshChat.url` to the HTTP(S) direct root address of the DSH service, for example `https://100.64.0.1:3080`. Enter only the root address—do not paste a login link or token. Reload the window after changing it.
-- HTTPS certificates must be issued by a trusted CA. By default, the trust includes the runtime's built-in root certificates and CA certificates in the extension host's system certificate store (controlled by `dshChat.trustSystemCertificates`, on by default). You can also trust an additional CA per target: `dshChat.internalCaFile` for internal DSH and `dshChat.externalCaFile` for external DSH. Both are absolute paths on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key) and only add a trust anchor for their own target; the server certificate must still match the address being connected to. Neither inherits from the other; empty adds nothing, and reload after changing either setting. When `dshChat.trustSystemCertificates` is off, the system certificate store is not included and only the runtime's built-in roots and extra CAs from the startup environment are used. The desktop app's built-in service does not use either CA file setting.
-- TLS certificate verification failures stop with an explanation and a suggested action instead of retrying indefinitely, and never downgrade to plain HTTP. Automatic routing still prefers a running internal DSH; if it selects the external server and certificate verification fails, it does not fall back to starting the internal DSH or the desktop app. Other connection failures behave as before.
+- HTTPS certificates must be issued by a trusted CA. By default, the trust includes the runtime's built-in root certificates and CA certificates in the extension host's system certificate store (controlled by `dshChat.trustSystemCertificates`, on by default). You can also trust an additional CA per target: `dshChat.internalCaFile` for internal DSH and `dshChat.externalCaFile` for external DSH. Both are absolute paths on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key) and only add a trust anchor for their own target; the server certificate must still match the address being connected to. Neither inherits from the other; empty adds nothing, and reload after changing either setting. Over Remote-SSH, these paths are on the remote extension host—do not enter paths from your local machine. When `dshChat.trustSystemCertificates` is off, the system certificate store is not included and only the runtime's built-in roots and extra CAs from the startup environment are used. The desktop app's built-in service does not use either CA file setting.
 - When a target has an additional CA configured but actually connects over plain HTTP, credentials are sent only after a plaintext-risk prompt: the default is cancel, and only explicit consent continues that connection. Automatic retries to the same endpoint do not ask again. Anonymous reachability probes without credentials remain available.
+
+### Starting, stopping and restarting internal DSH
+
+The Command Palette hides all internal DSH commands when `dshChat.command` is empty. Otherwise, the available commands depend on this window's connection to the supervisor:
+
+| State | Available commands |
+|---|---|
+| Supervisor not running | DSH: Start Internal DSH |
+| Supervisor running, this window not connected | DSH: Connect to Internal DSH |
+| This window has a live control connection to the supervisor | DSH: Stop Internal DSH, DSH: Restart Internal DSH |
+
+**Stop connection** disconnects only this window. **Stop Internal DSH** shuts down the shared backend and disconnects other windows using it. **Restart Internal DSH** restarts DSH but keeps the supervisor running. Both operations require an existing control connection, including when you use the restart button in the connection bar.
 
 ## DSH desktop app
 
@@ -192,15 +236,21 @@ The desktop app (Electron) already runs a DSH service of its own, and the extens
 
 ## Settings
 
+### Setting scopes and Remote-SSH
+
+`dshChat.autoConnect` is `window`-scoped and can differ per window. `dshChat.supervisorIdleSec`, the connection address, launch command, executable path and certificate-trust settings are `machine`-scoped and cannot be overridden by a workspace.
+
+In a Remote-SSH window the extension runs in the remote extension host. Configure `dshChat.command`, `dshChat.url`, `dshChat.desktopExecutable`, `dshChat.supervisorIdleSec`, `dshChat.internalCaFile`, `dshChat.externalCaFile` and `dshChat.trustSystemCertificates` in that host's Remote settings (for example **Remote [SSH: host]**). The command runs remotely, the external address is reached from the remote host, and the default `http://127.0.0.1:3080` also refers to the remote host's loopback address. `dshChat.desktopExecutable` and both CA file paths must be paths on the remote extension host, and the system certificate store is the remote host's; do not enter local paths.
+
 ### Startup & Connections
 
-| Key | Default | Purpose |
-|---|---|---|
-| `dshChat.autoConnect` | `true` | Connect at startup; start the service automatically when no connection is available |
-| `dshChat.command` | `dsh web --port 0 --no-open` | Internal DSH launch command, executed verbatim without extra arguments; empty means no internal DSH |
-| `dshChat.url` | `http://127.0.0.1:3080` | HTTP(S) direct root address of the external DSH (do not paste a login link or token) |
-| `dshChat.desktopExecutable` | empty | Path of the DSH desktop app executable; both sides must use the same DSH home (the default is fine unless you have customised it) |
-| `dshChat.supervisorIdleSec` | `10` | Exit grace period for internal DSH once no VS Code window is connected, 5–600 seconds |
+| Key | Default | Scope | Purpose |
+|---|---|---|---|
+| `dshChat.autoConnect` | `true` | `window` | Connect automatically once when the extension host activates; when off, only probe and show connection actions, while explicit actions remain available. Changing it does not trigger a connection |
+| `dshChat.command` | `dsh web --port 0 --no-open` | `machine` | Internal DSH launch command, executed verbatim without extra arguments; empty disables internal DSH |
+| `dshChat.url` | `http://127.0.0.1:3080` | `machine` | HTTP(S) direct root address of external DSH (do not paste a login link or token); empty disables the external target |
+| `dshChat.desktopExecutable` | empty | `machine` | Path of the DSH desktop app executable; both sides must use the same DSH home (the default is fine unless you have customised it); empty disables the desktop target |
+| `dshChat.supervisorIdleSec` | `10` | `machine` | Exit grace period for the whole backend after no VS Code window keeps a control connection to the internal supervisor, 5–600 seconds |
 
 ### Sessions & Input
 
@@ -222,11 +272,11 @@ The desktop app (Electron) already runs a DSH service of its own, and the extens
 
 ### Certificates & Trust
 
-| Key | Default | Purpose |
-|---|---|---|
-| `dshChat.internalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for internal DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
-| `dshChat.externalCaFile` | empty | Absolute path to a PEM CA certificate additionally trusted for external DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
-| `dshChat.trustSystemCertificates` | `true` | Also trust CA certificates in the extension host's system certificate store when verifying HTTPS/WSS server certificates; when off, only the runtime's built-in trusted CAs and the CA certificate files configured for the target are used |
+| Key | Default | Scope | Purpose |
+|---|---|---|---|
+| `dshChat.internalCaFile` | empty | `machine` | Absolute path on the extension host to a PEM CA certificate additionally trusted for internal DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
+| `dshChat.externalCaFile` | empty | `machine` | Absolute path on the extension host to a PEM CA certificate additionally trusted for external DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
+| `dshChat.trustSystemCertificates` | `true` | `machine` | Also trust CA certificates in the extension host's system certificate store when verifying HTTPS/WSS server certificates; when off, only the runtime's built-in trusted CAs and the CA certificate files configured for the target are used |
 
 ## Use
 

@@ -62,19 +62,19 @@
 
 ### 连接与后台（supervisor / 连接条 / 队列 / 后台任务）
 
-- [connectTarget.test.ts](<connectTarget.test.ts>) — 内部 / 外部 DSH 选路的分支组合（内部优先、外部备用须可达、目标粘性）。
+- [connectTarget.test.ts](<connectTarget.test.ts>) — 三目标激活选路的组合测试：可达外部优先，外部 TLS 错误不回退，可接入桌面端排在已就绪内部与仅存活的内部守护进程之间；另测启动许可、目标归属与 CA 映射。
 - [browserSession.test.ts](<browserSession.test.ts>) — 自铸浏览器会话凭据：票名（按 authority 算的固定向量）、v1 载荷与 HMAC 口径（独立重算）、有效期上限阶梯，以及从 `.credentials.yaml` 里扫签名密钥（块作用域、记录缺失、格式非法、别的记录里的 `secret` 不误取）。
 - [desktopAttach.test.ts](<desktopAttach.test.ts>) — DSH 桌面端内置服务的发现与接入：认人（命令行签名 + 可执行文件收窄）、找口（回环筛选 / 多端口逐个确认 / 四个平台解析器）、发现与鉴权的四种结论、有效期阶梯、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出）、启动前及发现中的取消优先于副作用和迟到成功，以及给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等换角色的变量）。
 - [desktopOpen.test.ts](<desktopOpen.test.ts>) — 顶栏「打开 DSH 桌面端」的宿主接线（真 `ChatController`）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上，其余一律保持浏览器）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时给一条共享通知、没配可执行文件时不 spawn。
 - [connectSnapshot.test.ts](<connectSnapshot.test.ts>) — `SupervisorManager.snapshot()` 只读快照；其中一组钉住「收掉内部连接只作废内部那一份，外部与桌面端的就绪信息留着」（`status.info.ownership` 是界面那颗「打开」按钮的判据）。
-- [connectionStop.test.ts](<connectionStop.test.ts>) — 连接收场的**接线**：档位只在一个地方拼（控制器不直接调管理器的停止入口）、四个落点各走哪个收场意图、回调身份判据走轮次、两道闸归账本；另一半是管理器侧的心跳兜底顺序与 `release` 同时断与挡。
-- [connectionAttempts.test.ts](<connectionAttempts.test.ts>) — 连接收场的**行为**（真 `ChatController` + 假客户端 / 假服务端）：等待中停止、换目标留着同后台占用、旧客户端迟到回调不许写状态、收场不重复 dispose、迟到完成不覆盖新连接、外部目标下停内部后台不动本窗口连接、叫停后心跳不接回、显式动作重连，以及模块面的终止顺序与「放弃一轮不动不属于它的连接」；另覆盖内部认证成功后首次模型目录 / 会话列表的证书终态不被吞、普通业务错误仍容错、旧轮迟到不污染新轮，以及内部 self / peer 的 HTTP 认证或 WSS 证书终态交还 supervisor 占用而外部不额外交还。
+- [connectionStop.test.ts](<connectionStop.test.ts>) — 连接收场的**接线**：档位只在控制器账本拼（控制器不直接调管理器的停止入口）、回调身份判据走轮次、两道闸归账本；另一半是管理器侧的心跳兜底顺序与 `release` 同时断与挡，以及无活内部控制连接时不停止、不重启。
+- [connectionAttempts.test.ts](<connectionAttempts.test.ts>) — 连接收场的**行为**（真 `ChatController` + 假客户端 / 假服务端）：等待中停止、换目标留着同后台占用、旧客户端迟到回调不许写状态、收场不重复 dispose、迟到完成不覆盖新连接、叫停后心跳不接回、显式动作重连、停止与重启只走本窗口已有的活内部控制连接，以及模块面的终止顺序与「放弃一轮不动不属于它的连接」；另覆盖内部认证成功后首次模型目录 / 会话列表的证书终态不被吞、普通业务错误仍容错、旧轮迟到不污染新轮，以及内部 self / peer 的 HTTP 认证或 WSS 证书终态交还 supervisor 占用而外部不额外交还。
 - [clientDispose.test.ts](<clientDispose.test.ts>) — `DshClient.dispose()` 真能停掉自己的无限重连。
 - [modelCatalogRoute.test.ts](<modelCatalogRoute.test.ts>) — 端点换代的双读：模型目录（`models/catalog` ↔ `session/modelCatalog`）与原生桌面打开（`desktopFiles/*` ↔ `session/canOpenWorkspacePath` / `openWorkspacePath`）新名优先、仅「端点不在」才回退并记住可用代，传输失败不回退。
 - [autoConnectConfig.test.ts](<autoConnectConfig.test.ts>) — `dshChat.autoConnect` 改动即时生效、只更新自动路径的许可，不提示重载窗口，也不再触发连接。
 - [autoConnectOnce.test.ts](<autoConnectOnce.test.ts>) — **自动连接只在扩展启动时做一次**（真 `ChatController` + 假客户端 / 假服务端）：重复调用只一条链、关掉不自动连、迟到的激活期选路给用户动作让位、心跳只接上（`start: false`）不拉起、改开关不触发连接、`ready` / 恢复早于激活期连接时先留着 hint 并在连上后接回历史会话；首次手动新建保存桌面端粘性目标，换端口后只接上新端点、不启动。
-- [supervisorPolicy.test.ts](<supervisorPolicy.test.ts>) — 启动 / 重连决策：没许可不许拉起、复用优先；等待途中排除退场状态，启动决策遇到仍存活的退场后台不另起；停止世代绑定实际发送对象，并发合并不改记账、同代不回连而新代可接入；切桌面端立即交还内部 socket；身份查询、启动复查、决策等待与 socket 收尾均不能越过取消、释放或目标切换，取消后释放启动锁；桌面端初始发现期间停止 / 释放后的迟到结果不得启动应用或发布就绪，释放后不能复活。
-- [supervisorNoRespawn.test.ts](<supervisorNoRespawn.test.ts>) — 管理器级**不被自动拉起**（真 socket 假守护进程、假启动器、隔离会合目录）：多窗口同生共死（A 窗口 `stop()` 后 B 收到 `goodbye(stop)` 且三轮心跳 0 次 spawn）、socket 瞬断只复接现有那套、后台终结后回按钮态不复活、许可与显式 `start: true` 语义不变。
+- [supervisorPolicy.test.ts](<supervisorPolicy.test.ts>) — 启动 / 重连决策：没许可不许拉起、复用优先；等待途中排除退场状态，启动决策遇到仍存活的退场后台不另起；无活内部控制连接时不临时接入停止或重启，停止世代绑定该活连接，并发合并不改记账、同代不回连而新代可接入；切桌面端立即交还内部 socket；身份查询、启动复查、决策等待与 socket 收尾均不能越过取消、释放或目标切换，取消后释放启动锁；桌面端初始发现期间停止 / 释放后的迟到结果不得启动应用或发布就绪，释放后不能复活。
+- [supervisorNoRespawn.test.ts](<supervisorNoRespawn.test.ts>) — 管理器级**不被自动拉起**（真 socket 假守护进程、假启动器、隔离会合目录）：多窗口同生共死（A 窗口经活控制连接请求停止后 B 收到 `goodbye(stop)` 且三轮心跳 0 次 spawn）、socket 瞬断只复接现有那套、后台终结后回按钮态不复活、许可与显式 `start: true` 语义不变。
 - [supervisorProtocol.test.ts](<supervisorProtocol.test.ts>) — supervisor 会合协议（状态文件 / 启动锁 / socket 寻址）与运行时解析。
 - [supervisorClose.test.ts](<supervisorClose.test.ts>) — 控制连接主动关闭先冲刷写队列：真 socket 验证 hello 后的 stop 完整送达，且不触发意外断线回调。
 - [supervisorErrors.test.ts](<supervisorErrors.test.ts>) — 守护进程错误上报器的三条纪律（两处都发、互不影响）。

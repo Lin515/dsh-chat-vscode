@@ -72,8 +72,8 @@
 - [supervisorRunner.ts](<supervisorRunner.ts>) — VS Code Node 的 detached + unref 启动器。
 - [supervisorErrors.ts](<supervisorErrors.ts>) — 互不阻断的文件 / 广播错误上报。
 - [runtimeResolve.ts](<runtimeResolve.ts>) — VS Code 自带 Node 定位，不依赖 PATH。
-- [connectTarget.ts](<connectTarget.ts>) — 内部优先、外部备用、桌面端可连接，目标粘性；归属到目标的 `targetForOwnership` 与目标到自定义 CA 的 `caFileForTarget` / `TargetCaFiles`（桌面端无 CA）。
-- [connectionAttempts.ts](<connectionAttempts.ts>) — 轮次、客户端身份、四种收场意图与创建 seam；`newClient(target, baseUrl, token)` 按目标从 `caFiles` 取 CA，底层仍只用 `DshClientFactory`。
+- [connectTarget.ts](<connectTarget.ts>) — 激活选路：可达外部优先（外部 TLS 错误选外部且不回退），其后是 DSH TCP 可达的内部、可接入桌面端、仅存活内部守护进程，最后按内部到桌面端启动；目标粘性。归属到目标的 `targetForOwnership` 与目标到自定义 CA 的 `caFileForTarget` / `TargetCaFiles`（桌面端无 CA）。
+- [connectionAttempts.ts](<connectionAttempts.ts>) — 轮次、客户端身份、收场意图与创建 seam；`newClient(target, baseUrl, token)` 按目标从 `caFiles` 取 CA，底层仍只用 `DshClientFactory`。
 - [plaintextHttpConsent.ts](<plaintextHttpConsent.ts>) — 明文 HTTP + 自定义 CA 时发送凭据前的确认判据、生命周期内许可缓存与过期应答作废；不 import vscode，不落盘。
 - [browserSession.ts](<browserSession.ts>) — 自铸浏览器会话凭据（名字推导、票构造、密钥扫描）。
 - [desktopSession.ts](<desktopSession.ts>) — 桌面端内置服务的认人（命令行签名）与找口（回环端口）。
