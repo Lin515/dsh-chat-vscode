@@ -1750,8 +1750,12 @@ export class SupervisorManager {
       this.options.log("[supervisor] 重启请求：本窗口没有内部活控制连接，拒绝（不临时接入、不改目标）");
       throw new Error("restart requires a live internal supervisor connection");
     }
-    // 保存重启前的进程号，避免误认尚未刷新的旧地址。
-    const previous = this.state?.serverPid;
+    // 保存重启前的进程号、非空启动令牌与地址，避免把尚未刷新的旧就绪误认成新代。
+    // 令牌只用于本地比较，不进入日志或错误详情。
+    const before = readState(this.directory) ?? this.state;
+    const previousPid = before?.serverPid;
+    const previousToken = before?.token;
+    const previousBaseUrl = before?.baseUrl;
     this.options.log("[supervisor] 重启请求：交给 supervisor 执行");
     if (!connection.control("restart")) throw new WaitCancelledError();
     this.setStatus({ state: "starting", detail: "restarting server" });
@@ -1773,7 +1777,7 @@ export class SupervisorManager {
       const cancelled = () =>
         signal.aborted || this.disposed || this.target !== "internal" || this.detachedByUser;
       while (!cancelled()) {
-        await delay(500);
+        await delay(500, undefined, { signal }).catch(() => undefined);
         if (cancelled()) break;
         const state = readState(this.directory);
         if (!state?.baseUrl) {
@@ -1781,13 +1785,25 @@ export class SupervisorManager {
           continue;
         }
         if (state.starting) continue;
-        if (!sawReset && state.serverPid === previous) continue; // 还没开始重起，等
+        // Windows 会复用 PID，dsh 也可能换令牌/端口而不经过"清空"那一帧。除了亲眼看过的
+        // 清空与进程号变化，前后都非空的启动令牌变化、地址变化同样是明确换代证据。
+        // 旧就绪即使仍可应答，也不能仅因它可用就提前返回。
+        const replaced =
+          sawReset ||
+          state.serverPid !== previousPid ||
+          (Boolean(previousToken) && Boolean(state.token) && state.token !== previousToken) ||
+          (Boolean(previousBaseUrl) && state.baseUrl !== previousBaseUrl);
+        if (!replaced) continue;
         const serving = await this.usable(state);
         // `usable` 内部有异步进程查询 / TCP 探测：返回后再核对一次取消与目标，过了这一道
         // 才允许恢复连接。
         if (cancelled()) break;
         if (serving) {
           this.options.log(`[supervisor] 重启完成：${state.baseUrl}（server=${state.serverPid ?? "?"}）`);
+          // 等待期间旧连接的状态推送可能又把 cached ready 写回旧端点；先清掉这份就绪，
+          // 让下面的恢复真正按新代状态收尾，而不是命中 `ensure()` 的旧 ready 快路径。
+          this.state = state;
+          this.setStatus({ state: "starting", detail: "restarting server" });
           return this.ensure({ start: true, target: "internal" });
         }
       }

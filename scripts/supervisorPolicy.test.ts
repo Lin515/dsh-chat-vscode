@@ -36,12 +36,12 @@
  */
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
-import { createServer, type Server } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // 纯协议模块（只 `import type` 会合协议，运行时不读环境变量），可以静态引入
-import { decodeClientMessage } from "../src/dsh/supervisorWire";
+import { decodeClientMessage, encodeMessage, type ServerMessage } from "../src/dsh/supervisorWire";
 import { DesktopStartError, type DesktopDeps } from "../src/dsh/desktopAttach";
 // 必须排在最前面：把会合根目录指到本次断言专用的临时目录（模块求值期读一次）
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "dsh-chat-policy-"));
@@ -150,14 +150,22 @@ function socketFor(name: string): string {
 async function listenDaemon(
   path: string,
   onControl?: (action: string) => void,
-): Promise<{ close: () => Promise<void>; clients: () => number; opened: () => number; controls: () => string[] }> {
+): Promise<{
+  close: () => Promise<void>;
+  clients: () => number;
+  opened: () => number;
+  controls: () => string[];
+  sendState: (message: ServerMessage) => void;
+}> {
   let live = 0;
   /** 累计**开过**几条连接（不只是"现在几条"）：第 10 组要靠它区分"用手里那条"与"没有连接时不新开"。 */
   let opened = 0;
   const controls: string[] = [];
+  const sockets = new Set<Socket>();
   const server: Server = createServer((socket) => {
     live += 1;
     opened += 1;
+    sockets.add(socket);
     let buffer = "";
     socket.on("data", (chunk: string) => {
       buffer += chunk;
@@ -174,6 +182,7 @@ async function listenDaemon(
     });
     socket.on("close", () => {
       live -= 1;
+      sockets.delete(socket);
     });
     socket.on("error", () => undefined);
   });
@@ -185,6 +194,11 @@ async function listenDaemon(
     clients: () => live,
     opened: () => opened,
     controls: () => [...controls],
+    sendState: (message) => {
+      for (const socket of sockets) {
+        if (!socket.destroyed && socket.writable) socket.write(encodeMessage(message));
+      }
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -193,6 +207,30 @@ async function listenDaemon(
         setTimeout(resolve, 1_000).unref?.();
       }),
   };
+}
+
+type Settled<T> =
+  | { status: "pending" }
+  | { status: "fulfilled"; value: T }
+  | { status: "rejected"; reason: unknown };
+
+/**
+ * 有界等待一个 promise：先挂上拒绝处理（超时后它再失败也不会变成未处理拒绝），
+ * 到点仍未结束就返回 pending，让失败断言能继续走清理，而不是把整套测试挂住。
+ */
+async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<Settled<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<Settled<T>>((resolve) => {
+    timer = setTimeout(() => resolve({ status: "pending" }), timeoutMs);
+    timer.unref?.();
+  });
+  const settled = promise.then<Settled<T>>(
+    (value) => ({ status: "fulfilled", value }),
+    (reason) => ({ status: "rejected", reason }),
+  );
+  const result = await Promise.race([settled, timeout]);
+  if (timer) clearTimeout(timer);
+  return result;
 }
 
 /** 等一个真实事件到达（连接断开是异步的，不能立刻断言）。 */
@@ -1173,6 +1211,184 @@ try {
       await externalUrl.close();
     }
   }
+  // ---------- 9d. Windows 同 PID 且没看见清空：前后非空令牌 / 地址变化也是换代证据 ----------
+  //
+  // 重启控制帧发出后旧连接可能还会推一份尚未变化的状态，把 status 写回旧 ready；
+  // 假守护随后直接换令牌与端口（PID、启动时刻都复用，不发布清空或 starting）。
+  // 旧端点始终可答：它既不能被当成新代提前返回，也不能在恢复时被 cached ready 交出去。
+  {
+    const group = "policy-restart-same-pid-new-token";
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    const oldUrl = await listen();
+    const newUrl = await listen();
+    const oldToken = "policy-restart-old-token";
+    const newToken = "policy-restart-new-token";
+    const startedAt = 1_000;
+    const serverPid = 4242;
+    publishState(group, { baseUrl: oldUrl.baseUrl, token: oldToken, socket, serverPid, startedAt });
+    const logs: string[] = [];
+    const daemon = await listenDaemon(socket, (action) => {
+      if (action !== "restart") return;
+      // 让旧状态推送在 restart 已把状态置为 starting 之后到达，制造旧 cached ready。
+      setTimeout(() => {
+        const oldState = readState(directory);
+        if (oldState?.token === oldToken) daemon.sendState({ t: "state", state: oldState, clients: 1 });
+      }, 150);
+      // 不经过 baseUrl 清空 / starting：同 PID、同启动时刻，只换启动令牌和端口。
+      setTimeout(() => {
+        publishState(group, { baseUrl: newUrl.baseUrl, token: newToken, socket, serverPid, startedAt });
+      }, 1_400);
+    });
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: fakeLauncher().launcher as never,
+      log: (line) => logs.push(line),
+    });
+    managers.push(manager);
+    let restarted: Promise<Awaited<ReturnType<SupervisorManager["restart"]>>> | undefined;
+    try {
+      const initial = await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      check(
+        "前置：已接上旧端点，持有真实控制连接",
+        initial.baseUrl === oldUrl.baseUrl &&
+          initial.token === oldToken &&
+          daemon.clients() === 1 &&
+          manager.snapshot().connected,
+        `initial=${initial.baseUrl} clients=${daemon.clients()}`,
+      );
+
+      restarted = manager.restart({ target: "internal" });
+      void restarted.catch(() => undefined);
+      const early = await settleWithin(restarted, 650);
+      const oldResponse = await fetch(oldUrl.baseUrl);
+      const oldBody = await oldResponse.text();
+      check(
+        "旧端点仍可答时，同 PID / 旧令牌不能提前算重启完成",
+        early.status === "pending" &&
+          oldResponse.ok &&
+          oldBody === "ok" &&
+          daemon.controls().join(",") === "restart",
+        `status=${early.status} oldOk=${oldResponse.ok} controls=${daemon.controls().join(",")}`,
+      );
+
+      const outcome = await settleWithin(restarted, 3_500);
+      const completed = outcome.status === "fulfilled" ? outcome.value : undefined;
+      check(
+        "同 PID 直接换代（新令牌、不同端口）在有界等待内完成",
+        completed?.baseUrl === newUrl.baseUrl &&
+          completed?.token === newToken &&
+          daemon.controls().join(",") === "restart",
+        `status=${outcome.status} url=${completed?.baseUrl ?? "（无）"} controls=${daemon.controls().join(",")}`,
+      );
+      const snap = manager.snapshot();
+      check(
+        "重启结果与管理器就绪状态都是新端点，不是旧 cached ready",
+        snap.status.state === "ready" &&
+          snap.status.info?.baseUrl === newUrl.baseUrl &&
+          snap.status.info?.token === newToken &&
+          snap.activeBaseUrl === newUrl.baseUrl,
+        `state=${snap.status.state} url=${snap.status.info?.baseUrl ?? "（无）"}`,
+      );
+      const recovered = await settleWithin(manager.ensure({ start: true, target: "internal" }), 1_000);
+      check(
+        "controller 随后的 ensure 也同样拿到新端点",
+        recovered.status === "fulfilled" &&
+          recovered.value.baseUrl === newUrl.baseUrl &&
+          recovered.value.token === newToken,
+        `status=${recovered.status} url=${recovered.status === "fulfilled" ? recovered.value.baseUrl : "（无）"}`,
+      );
+      check(
+        "重启恢复沿用原控制连接（不新开 socket），新代可达性核对通过",
+        daemon.opened() === 1 &&
+          daemon.clients() === 1 &&
+          manager.snapshot().connected &&
+          oldResponse.ok,
+        `opened=${daemon.opened()} clients=${daemon.clients()} connected=${manager.snapshot().connected}`,
+      );
+      check(
+        "重启日志不包含新旧启动令牌",
+        logs.every((line) => !line.includes(oldToken) && !line.includes(newToken)),
+        `${logs.length} 行日志`,
+      );
+    } finally {
+      manager.dispose();
+      if (restarted) await settleWithin(restarted, 1_000);
+      await daemon.close();
+      await oldUrl.close();
+      await newUrl.close();
+    }
+  }
+
+  // ---------- 9e. 新令牌已出现但新端点不可达：旧端点可答也不退回去，取消有界收场 ----------
+  {
+    const group = "policy-restart-new-token-unreachable";
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    const oldUrl = await listen();
+    const deadUrl = await listen();
+    const newBaseUrl = deadUrl.baseUrl;
+    await deadUrl.close();
+    const oldToken = "policy-unreachable-old-token";
+    const newToken = "policy-unreachable-new-token";
+    const startedAt = 1_000;
+    const serverPid = 4242;
+    publishState(group, { baseUrl: oldUrl.baseUrl, token: oldToken, socket, serverPid, startedAt });
+    const daemon = await listenDaemon(socket, (action) => {
+      if (action !== "restart") return;
+      setTimeout(() => {
+        publishState(group, { baseUrl: newBaseUrl, token: newToken, socket, serverPid, startedAt });
+      }, 200);
+    });
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: fakeLauncher().launcher as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    let restarted: Promise<Awaited<ReturnType<SupervisorManager["restart"]>>> | undefined;
+    try {
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      restarted = manager.restart({ target: "internal" });
+      void restarted.catch(() => undefined);
+      const waiting = await settleWithin(restarted, 1_300);
+      const oldResponse = await fetch(oldUrl.baseUrl);
+      const oldBody = await oldResponse.text();
+      check(
+        "新令牌已发布但新端点不可达：旧端点仍可答也不算就绪，继续等待",
+        waiting.status === "pending" &&
+          oldResponse.ok &&
+          oldBody === "ok" &&
+          daemon.clients() === 1 &&
+          manager.snapshot().status.state !== "ready",
+        `status=${waiting.status} oldOk=${oldResponse.ok} state=${manager.snapshot().status.state}`,
+      );
+
+      manager.cancelWaiting();
+      const cancelled = await settleWithin(restarted, 2_500);
+      check(
+        "对不可达新代的重启等待可由取消有界结束",
+        cancelled.status === "rejected" && cancelled.reason instanceof WaitCancelledError,
+        `status=${cancelled.status} reason=${cancelled.status === "rejected" ? String(cancelled.reason) : "（无）"}`,
+      );
+    } finally {
+      manager.dispose();
+      if (restarted) await settleWithin(restarted, 1_000);
+      await daemon.close();
+      await oldUrl.close();
+    }
+  }
+
   // ---------- 10. 停止入口收敛：一个 `stop(options)`，旧入口全是薄壳（2026-09-19 第二轮） ----------
   //
   // 这一组钉的是**收敛后的映射与并发**，不是"某一句写在哪个函数里"：
