@@ -1,30 +1,17 @@
 /**
  * 「这次连内部 DSH、外部 DSH 还是桌面端内置服务」的**选路**（纯函数，可离线断言）。
  *
- * 用户 2026-09-18 口径（取代旧的"`dshChat.url` 非空 = 外部模式、内部配置全失效"），
- * 2026-10-19 补上内部那一轴的存在性判据：
+ * 外部优先：`dshChat.url` 的默认值与显式配置同一口径。外部已配置且可达，或探测命中明确
+ * TLS 校验失败（同样选中外部终止，不回落、不降级明文、不跳过校验）时选外部；之后依次为
+ * 已配置且 supervisor 存活、TCP 可达的内部，可连接的桌面端，仅 supervisor 存活的内部，
+ * 启动内部，启动桌面，都没有则 `undefined`（绝不拿空命令去 spawn）。前四档只接入
+ * （`start: false`）。内部那一轴以 `internalConfigured` 为准：命令留空就不选、不探测、
+ * 不拿它兜底。
  *
- * - **内部那一轴要配了启动命令才存在**（`dshChat.command` 留空 = 没有内部 DSH）：
- *   不选它、不探测它、也**不拿它兜底**——用户可以把"只想用桌面端"配成一条显式选择；
- * - **内部优先**：内部后台（守护进程）已经在跑，就连内部；
- * - **外部是备用**：内部不在、而外部地址配了且**此刻确实有应答**，就连外部；
- * - **桌面端也是"已在跑的服务"**（用户 2026-10-18 口径）：内部不在、外部不算数，而配置了
- *   `dshChat.desktopExecutable` 且那套服务**真的可连接**（发现与鉴权都通过）→ 接它。
- *   桌面端的服务随应用启动即跑、与登录无关，扩展连的是同一个服务进程，所以能继续桌面端
- *   正开着的会话（见 `docs/design-desktop.md`）；
- * - **都没有**：拉起一套内部后台；内部那一轴不存在而配了桌面端 → 拉起桌面端；
- *   两者都不存在 → **没有可选项**（`undefined`，界面落按钮态，绝不拿空命令去 spawn）。
- *
- * 判据里只有"外部可达"与"桌面端可连接"需要真实探测（见 `SupervisorManager.probeExternal`
- * 与 `probeDesktop`）：配了地址/路径不等于那个服务活着，而"备用"只有在能用的时候才算数。
- *
- * **选路只发生一次**（激活期自动路径，或用户点按钮）：目标是**粘性**的，
- * 自动重试永远重试同一个目标，不会因为"另一个后来起来了"就换——换目标意味着换服务器、
- * 换会话列表、丢掉正在跑的轮次（用户 2026-09-18 定）。
- *
- * 之所以把它做成纯函数而不是塞进控制器：这套判定是本次改动里唯一"有分支组合"的逻辑
- * （内部在/不在 × 外部配了/没配 × 可达/不可达 × 桌面端配了/没配 × 可连接/不可连接），
- * 放这里才能用断言把各种组合钉住。
+ * 外部可达、内部服务 TCP 可达与桌面端可连接都来自真实探测（见 `SupervisorManager.probeExternal` /
+ * `probeRunning` 与 `probeDesktop`），配了地址或路径不等于服务活着；字段语义见 `TargetFacts`。
+ * **选路只发生一次**（激活期自动路径，或用户点按钮），目标是**粘性**的：自动重试不会因
+ * 另一个目标后来可用就换（换目标意味着换服务器、会话列表并丢掉正在跑的轮次，用户 2026-09-18 定）。
  */
 import type { Ownership } from "./supervisorManager";
 import type { DshTlsErrorReason } from "./transport";
@@ -80,8 +67,13 @@ function nonEmpty(value: string | undefined): string | undefined {
 }
 
 export interface TargetFacts {
-  /** 内部后台（守护进程）进程活着——判据见 `RunningSnapshot.supervisorAlive`。 */
+  /** 内部后台（守护进程）进程活着（`RunningSnapshot.supervisorAlive`），不保证服务 TCP 可达。 */
   internalRunning: boolean;
+  /**
+   * 内部已配置、supervisor 存活且服务端口 TCP 可达
+   * （`internalConfigured && internalRunning && serverAlive`，见 `SupervisorManager.probeRunning`）。
+   */
+  internalReady: boolean;
   /**
    * 内部那一轴存不存在：配了启动命令（`dshChat.command` 非空）才算存在。
    *
@@ -103,8 +95,8 @@ export interface TargetFacts {
    *
    * 与 `externalReachable` 放一起而不是把异常抛给选路：`chooseTarget` 仍是纯函数，而
    * "证书不对"同样证明那个地址上有服务在——它必须被选中并把错误摆到界面上，
-   * 不能因为探测没拿到普通响应就落回桌面端或拉起内部后台（普通网络不通才按原策略回落）。
-   * 原因随选路结果带回，激活路径据此直接展示错误，不必再对同一端点做第二次握手探测。
+   * 不能因为探测没拿到普通响应就落回内部、桌面端或拉起内部后台（普通网络不通才回落）。
+   * 明确 TLS 失败是终止态，安全策略由传输层保持；原因随选路结果带回，供激活路径直接展示错误。
    */
   externalTlsReason?: DshTlsErrorReason;
   /** 配了桌面端可执行文件（`dshChat.desktopExecutable` 非空）。 */
@@ -127,32 +119,28 @@ export interface TargetFacts {
 
 export interface TargetPlan {
   target: DshTarget;
-  /** 本次是否允许"目标不存在就拉起一套"（只有"都没有"那两支为真）。 */
+  /** 本次是否允许"目标不存在就拉起一套"（只有启动内部 / 启动桌面两支为真）。 */
   start: boolean;
 }
 
 /**
  * 自动路径的选路（`dshChat.autoConnect` 开着时，激活期调一次）。
  *
- * 前**三**支都是"接入已经在跑的服务"（`start: false`）：内部 → 外部 → 桌面端。
- * 后两支才是启动：内部优先（它是扩展自己拉起的、不弹 GUI），内部不可用才交给桌面端。
- *
- * **没配启动命令时内部那一轴不存在**（用户 2026-10-19 口径）：既不选它，也不拿它兜底
- * ——所以这条轴未配时，最后那一档不是"启动内部"，而是 `undefined`（"没有任何可选项"），
- * 由调用方落到按钮态并在日志里说明。**绝不能返回"启动内部"**：那会拿空命令去 spawn。
+ * 按文件头的外部优先规则选路；前四档只接入（`start: false`），只有启动内部 / 启动桌面
+ * 两支允许拉起一套。内部未配置时不兜底启动内部。
  */
 export function chooseTarget(facts: TargetFacts): TargetPlan | undefined {
-  if (facts.internalConfigured && facts.internalRunning) return { target: "internal", start: false };
-  // 证书校验失败也是"外部这个端点确实应答了"：选它，让连接流程把明确错误展示给用户并停下；
-  // 若按"不可达"处理，下一步就会去接桌面端或拉起内部后台——那不是用户要的兜底。
+  // 默认 URL 与显式 URL 同等；TLS 明确错误也选外部终止，不落回其它目标。
   if (facts.externalConfigured && (facts.externalReachable || facts.externalTlsReason !== undefined)) {
     return { target: "external", start: false };
   }
+  if (facts.internalConfigured && facts.internalReady) return { target: "internal", start: false };
   if (facts.desktopConfigured && facts.desktopAttachable) return { target: "desktop", start: false };
-  if (!facts.internalConfigured && facts.desktopConfigured) return { target: "desktop", start: true };
-  // 内部那一轴不存在又没有桌面端可用：**没有可选项**（不是"启动内部"）
-  if (!facts.internalConfigured) return undefined;
-  return { target: "internal", start: true };
+  // 服务端口未就绪但 supervisor 仍存活：接入而不重启。
+  if (facts.internalConfigured && facts.internalRunning) return { target: "internal", start: false };
+  if (facts.internalConfigured) return { target: "internal", start: true };
+  if (facts.desktopConfigured) return { target: "desktop", start: true };
+  return undefined;
 }
 
 /** 外部轴的界面状态（连接条上那句"外部 DSH：…"）。 */
@@ -165,13 +153,14 @@ export function externalStateOf(facts: TargetFacts): ExternalState {
 
 /** 日志里那半句人类可读的探测结论（诊断用，不面向界面）。 */
 export function describeFacts(facts: TargetFacts): string {
-  // 三态：**没配**（整条轴关闭）与"配了但没在跑"必须在日志里分得开——用户报的就是
-  // "我都没配，它怎么起来了"，日志里得能一眼看出是"未配置"还是"未运行"。
+  // 四态：未配置 / 已就绪 / 仅守护进程存活 / 未运行；`internalReady` 与 supervisor 存活不能混写。
   const internal = !facts.internalConfigured
     ? "内部=未配置"
-    : facts.internalRunning
-      ? "内部=运行中"
-      : "内部=未运行";
+    : facts.internalReady
+      ? "内部=已就绪"
+      : facts.internalRunning
+        ? "内部=仅守护进程存活"
+        : "内部=未运行";
   const external =
     externalStateOf(facts) === "unconfigured"
       ? "外部=未配置"
