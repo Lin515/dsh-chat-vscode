@@ -20,6 +20,8 @@
  *   7) **切到外部之后，内部那套必须自己退场**（2026-09-19 修的那个 bug 的端到端验收）：
  *      起一套内部后台 → 目标切到外部 → 本窗口一断开，守护进程就没有活连接了，于是它按
  *      空闲阈值连 dsh 一起收场（会合文件消失、端口关闭）。判据全是真事件，不看日志。
+ *   8) 交还占用之后**没有内部活控制连接**：`restart({target:"internal"})` 必须拒绝，
+ *      不临时接入、不发 restart（会合文件里的 dsh 原样不变）；
  *
  * 用法：node build/supervisor-manager-probe.mjs [日志文件]
  */
@@ -230,26 +232,37 @@ try {
   })();
   check("「停止连接」之后：内部后台自己退场（会合文件消失、dsh 端口关闭）", retiredAfterStop, `端口 ${dPort}`);
 
-  say("\n8) 窗口 E：交还占用之后再点「重启内部 DSH」→ 必须**真的重起 dsh**（不是只接上）…");
-  // 这条路径在"用户点过「停止连接」"之后是常态（连接是空的）。从前的实现只接上、一个控制帧
-  // 都不发，界面却照旧弹"已重启"；判据用**令牌变了**（dsh 每次启动新铸随机值，见第 4 步）。
+  say("\n8) 窗口 E：交还占用之后再点「重启内部 DSH」→ 必须拒绝，且不临时接入…");
+  // 「停止连接」之后本窗口手里没有内部活控制连接；停止与重启只允许走已有活连接。
+  // 正确的表现是立即拒绝、不新开连接、不发 restart：会合文件里的令牌必须原样不变。
   const winE = makeWindow("E");
   windowE = winE;
   const infoE = await winE.ensure({ start: true, target: "internal" });
   check("E 拉起一套内部后台", Boolean(infoE.baseUrl && infoE.token), infoE.baseUrl ?? "");
 
   winE.releaseInternal(); // =「停止连接」
+  await delay(300);
   const beforeRestartDetached = readState(supervisorDirectory(GROUP));
-  const restarted = await winE.restart({ target: "internal" });
+  let rejected = false;
+  try {
+    await winE.restart({ target: "internal" });
+  } catch {
+    rejected = true;
+  }
+  await delay(1_500);
   const afterRestartDetached = readState(supervisorDirectory(GROUP));
   check(
-    "交还占用之后再重启：dsh 确实换了新进程（令牌变了）",
-    Boolean(beforeRestartDetached?.token) &&
-      Boolean(afterRestartDetached?.token) &&
-      beforeRestartDetached?.token !== afterRestartDetached?.token,
+    "交还占用之后再重启：没有活控制连接时明确拒绝",
+    rejected && winE.snapshot().connected === false,
+    `rejected=${rejected} connected=${winE.snapshot().connected}`,
+  );
+  check(
+    "被拒绝的重启没有临时接入、没有换掉 dsh（令牌与会合状态原样）",
+    beforeRestartDetached?.token !== undefined &&
+      afterRestartDetached?.token === beforeRestartDetached.token &&
+      afterRestartDetached?.serverPid === beforeRestartDetached.serverPid,
     `token ${beforeRestartDetached?.token ? "旧有" : "旧无"} → ${afterRestartDetached?.token ? "新有" : "新无"}`,
   );
-  check("交还占用之后再重启：新地址在服务", await portListening(Number(new URL(restarted.baseUrl).port)), restarted.baseUrl);
 } catch (error) {
   failures++;
   say(`探针失败：${error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error)}`);
@@ -268,7 +281,7 @@ try {
   }
   say(
     failures === 0
-      ? "\n✓ 扩展侧管理器（ensure/接入/心跳/重启/停止/切到外部与停止连接后内部退场/交还后重启仍是真重启）全通"
+      ? "\n✓ 扩展侧管理器（ensure/接入/心跳/重启/停止/切到外部与停止连接后内部退场/交还后重启拒绝且不临时接入）全通"
       : `\n✗ ${failures} 项未通过`,
   );
   process.exitCode = failures === 0 ? 0 : 1;

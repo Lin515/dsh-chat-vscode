@@ -3,6 +3,9 @@
  *
  * 不直接杀进程，restart / stop 只请求独立 supervisor 执行。
  * 外部目标不得保留内部 socket / 状态；停止连接须交还占用并挡心跳接回。
+ * 「停止内部 DSH」与「重启内部 DSH」只使用本窗口已经握着的内部活控制连接；没有连接时
+ * 如实拒绝，不临时接入、不切换目标、不打断外部等待。控制连接的建立 / 丢失 / 释放 /
+ * 停止由 onDidChangeControlConnection 通知（status 的语义不变）。
  * autoConnect 只作 ensure() 省略 start 时的默认值；显式 internal/start:true 可启动，
  * 外部永不启动。心跳只接入已在跑的那一套，任何情况下都不自己拉起一套（自动连接只在
  * 扩展启动时做一次，见 ChatController.autoConnect）。
@@ -187,19 +190,12 @@ export interface StopOptions {
    * 请守护进程连 dsh 一起收场并退出（「停止内部 DSH」那一档）。
    *
    * 它**天然要求** `cancelWait` 与"收掉本窗口连接"：请求都发出去了，再等一个不会来的就绪
-   * 没有意义；而那条连接留着就等于"我在用"（守护进程据此不肯退场）。手里没有活连接时走
-   * **临时接入**那条路（见 `stopDetachedInternal`），判据是"有没有活连接"而不是"目标是不是内部"。
+   * 没有意义；而那条连接留着就等于"我在用"（守护进程据此不肯退场）。只允许走本窗口
+   * **已有的内部活控制连接**：没有活连接时拒绝（返回 false），绝不临时接入、不置停止记账、
+   * 不取消其他等待，也不碰当前目标或外部连接。
    */
   askSupervisor?: boolean;
 }
-
-/**
- * **这一次 stop 请求实际发给谁**：`stop()` 创建发送任务时同步选定，`stoppedGeneration`
- * 与发送共用这一份。活连接优先（即使磁盘已换代）；没有活连接才用磁盘快照走临时接入。
- */
-type StopSendTarget =
-  | { kind: "connection"; connection: SupervisorConnection }
-  | { kind: "detached"; state: SupervisorState | undefined };
 
 /**
  * **本窗口与「这一套后台」现在是什么关系**的只读快照（`snapshot()`）。
@@ -238,7 +234,7 @@ export interface ConnectSnapshot {
   state?: SupervisorState;
   /** 当前生效的地址。= `activeBaseUrl`（也就是 `status.info?.baseUrl`）。 */
   activeBaseUrl?: string;
-  /** 用户配置的外部备用地址。= `externalUrl`。 */
+  /** 用户配置的外部地址。= `externalUrl`。 */
   externalUrl?: string;
   /** 这一套上还有几个窗口在用（守护进程报的活连接数）。= `sharedSummary()?.hostCount`。 */
   hostCount?: number;
@@ -313,8 +309,8 @@ export interface ManagerOptions {
 /**
  * 分组指纹：由**有效配置**算出来（与 `extension.ts` 的 `leaseGroupKey` 同构）。
  *
- * 2026-09-18 起**只按 `command`**：`url` 已经退化成"外部备用地址"，不再参与内部后台的
- * 身份。若还把 url 算进去，配了 url 的窗口会去另一个会合目录找内部后台 → 判成"内部不存在"
+ * 2026-09-18 起**只按 `command`**：`url` 是外部地址，不再参与内部后台的身份。
+ * 若还把 url 算进去，配了 url 的窗口会去另一个会合目录找内部后台 → 判成"内部不存在"
  * → 自己再起一套（同一台机器上就有了两个内部 dsh）；用户改一次 url 也会与既有后台失联。
  *
  * 单独放这里是为了让探针也能用同一套算法——它们只给命令而不给分组，
@@ -329,7 +325,16 @@ export function groupForConfig(command: string): string {
 export class SupervisorManager {
   private status: ServerStatus = { state: "stopped" };
   private readonly listeners = new Set<(status: ServerStatus) => void>();
+  /** 控制连接（本窗口与 supervisor 的活 socket）建立 / 丢失 / 释放 / 停止时通知。 */
+  private readonly controlConnectionListeners = new Set<() => void>();
   private connection: SupervisorConnection | undefined;
+  /**
+   * 每次主动收掉控制连接、退出或发起新一轮连接时递增。
+   *
+   * 异步 `open()` 返回时只有轮次未变且仍未取消才能挂回管理器；迟到连接必须自行关闭，
+   * 不能覆盖已建立的连接、泄漏 socket，也不能发出连接变化通知。
+   */
+  private connectionEpoch = 0;
   private heartbeatHook: (() => void) | undefined;
   private heartbeatTimer: NodeJS.Timeout | undefined;
   private ensurePromise: Promise<ServerInfo> | undefined;
@@ -337,9 +342,9 @@ export class SupervisorManager {
    * 在飞的「请守护进程收场」（`stop({ askSupervisor: true })`）：**连点合并**。
    *
    * 没有它就会重复发控制帧，而且第二次调用还会**改错回执**：第一条 `stop` 已经把连接关了、
-   * 守护进程也收到了，第二条走的是"手里没有活连接"那一支 → 临时接入 → 对面此时可能已经开始
-   * 收场 → 连不上或收不到回应 → 如实报 `false`，于是命令面板对一次**成功**的停止说
-   * 「内部 DSH 没有在运行」。有它在，第二条直接复用同一个 promise 与同一个结论。
+   * 守护进程也收到了，第二条在下一轮再调用时已经看不到活连接（按新纪律直接拒绝），而同一轮
+   * 连点应复用同一个结论。有它在，在途期间的调用直接复用同一个 promise，不会对一次**成功**
+   * 的停止给出相反的回执。
    */
   private stopPromise: Promise<boolean> | undefined;
   /**
@@ -505,6 +510,32 @@ export class SupervisorManager {
   onDidChangeStatus(listener: (status: ServerStatus) => void): { dispose(): void } {
     this.listeners.add(listener);
     return { dispose: () => this.listeners.delete(listener) };
+  }
+
+  /**
+   * 订阅**本窗口内部活控制连接**的变化：建立、丢失、释放、停止（以及退出）时同步通知。
+   *
+   * 它与 `onDidChangeStatus` 是两件事：status 仍只表达后台状态；停止 / 重启入口是否可用
+   * 取决于手里有没有那条内部活控制连接（`snapshot().connected`），不能靠 status 猜。
+   * 监听者自己抛错不影响管理器；迟到后没有挂回管理器的异步连接不会触发通知。
+   */
+  onDidChangeControlConnection(listener: () => void): { dispose(): void } {
+    this.controlConnectionListeners.add(listener);
+    return {
+      dispose: () => {
+        this.controlConnectionListeners.delete(listener);
+      },
+    };
+  }
+
+  private notifyControlConnection(): void {
+    for (const listener of [...this.controlConnectionListeners]) {
+      try {
+        listener();
+      } catch {
+        // 监听者自己出错不该影响管理器
+      }
+    }
   }
 
   get externalUrl(): string | undefined {
@@ -1124,9 +1155,11 @@ export class SupervisorManager {
    */
   private detachConnection(reason: string, detail = "internal detached"): void {
     const held = this.connection !== undefined || this.state !== undefined;
+    const hadConnection = this.connection !== undefined;
     this.connection?.close();
     this.connection = undefined;
     this.connectionGeneration = undefined;
+    this.connectionEpoch += 1;
     this.state = undefined;
     this.launched = false;
     this.clientCount = 1;
@@ -1147,6 +1180,7 @@ export class SupervisorManager {
         `[supervisor] ${reason}：已断开与守护进程的连接（内部后台交回守护进程按"有没有人用"自己裁决）`,
       );
     }
+    if (hadConnection) this.notifyControlConnection();
   }
 
   /**
@@ -1490,7 +1524,15 @@ export class SupervisorManager {
    */
   private async connect(state: SupervisorState, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted || this.disposed || this.target !== "internal" || this.detachedByUser) return;
-    this.connection?.close();
+    // 新一轮连接开始：更早发起但更晚返回的 open 完成时不得覆盖它，也不得泄漏 socket。
+    const epoch = ++this.connectionEpoch;
+    const previous = this.connection;
+    if (previous) {
+      previous.close();
+      this.connection = undefined;
+      this.connectionGeneration = undefined;
+      this.notifyControlConnection();
+    }
     const connection = new SupervisorConnection(
       state.socket,
       {
@@ -1509,15 +1551,20 @@ export class SupervisorManager {
           if (this.connection !== connection) return;
           this.connection = undefined;
           this.connectionGeneration = undefined;
-          if (this.target !== "internal") return;
+          if (this.target !== "internal") {
+            this.notifyControlConnection();
+            return;
+          }
           // `reason` 本身就是那一档：stop / idle 是终结，replaced 只是被顶掉
           this.setStatus({ state: "stopped", detail: `supervisor ${reason}`, cause: reason });
+          this.notifyControlConnection();
         },
         onClosed: (reason) => {
           this.options.log(`[supervisor] 与 supervisor 的连接断开：${reason}`);
           if (this.connection !== connection) return;
           this.connection = undefined;
           this.connectionGeneration = undefined;
+          this.notifyControlConnection();
         },
         onError: (kind, message) => {
           // 守护进程内部异常：它自己的日志用户在
@@ -1535,8 +1582,15 @@ export class SupervisorManager {
       return;
     }
     // 异步连接返回时，这一轮可能已取消、退出、交还占用或切换目标。迟到连接必须自行关闭，
-    // 不能再挂回管理器，否则后台会误以为本窗口仍在使用它。
-    if (signal?.aborted || this.disposed || this.target !== "internal" || this.detachedByUser) {
+    // 不能再挂回管理器，否则后台会误以为本窗口仍在使用它；也不能泄漏或发连接变化通知。
+    if (
+      epoch !== this.connectionEpoch ||
+      signal?.aborted ||
+      this.disposed ||
+      this.target !== "internal" ||
+      this.detachedByUser ||
+      this.connection?.connected
+    ) {
       connection.close();
       return;
     }
@@ -1545,6 +1599,7 @@ export class SupervisorManager {
     // 不能被随后读磁盘的 `this.state` 覆写（见字段注释）。
     this.connectionGeneration = generationOf(state);
     this.startHeartbeat();
+    this.notifyControlConnection();
   }
 
   private onStatePush(next: SupervisorState | null, clients?: number): void {
@@ -1612,7 +1667,7 @@ export class SupervisorManager {
     } catch (error) {
       this.options.log(`[supervisor] 心跳自检失败：${error instanceof Error ? error.message : String(error)}`);
     }
-    // 目标不是内部（外部备用、或还没定过）→ **一个手指头都不碰 supervisor**：
+    // 目标不是内部（外部 / 桌面端，或还没定过）→ **一个手指头都不碰 supervisor**：
     // "要不要重试外部"是控制器那侧按粘性目标决定的（本文件只有内部那套的运维知识）。
     // 而且手里**一条内部连接都不该留**（见 `detachInternal`）——这条是兜底：换目标的
     // 入口已经会断开，但"还没连上那一轮"、`dshChat.autoConnect` 关掉这类路径也可能留下
@@ -1678,44 +1733,28 @@ export class SupervisorManager {
    *
    * 与旧实现的关键差别：旧的是扩展自己 `taskkill` + 自己起进程；现在是**请求**，
    * 由唯一持有者执行。代价是其余窗口会短暂断连（它们的心跳会发现新地址并重连）。
+   *
+   * 只允许走本窗口**已有的内部活控制连接**：没有这条连接就直接拒绝，不临时接入、不在
+   * 这里 ensure 拉起一套、不改粘性目标，也不碰外部连接与在途等待。控制器先用
+   * `snapshot().connected` 判可否提供入口；旧调用 `restart({ target: "internal" })` 仍兼容，
+   * 但无连接时同样拒绝。
    */
   async restart(options: { target?: DshTarget } = {}): Promise<ServerInfo> {
-    // 判据是**当前目标**而不是"配没配 url"：新机制下配了 url 也可能正跑着内部那套
-    // （内部优先），那时「重启」照样该重起内部 dsh。反过来，目标是外部时本扩展
-    // 没有任何可重启的东西（那台服务器不归它管），如实记一条日志就好。
-    //
-    // `options.target` 由控制器显式传入：界面上「重启内部 DSH」在**内部那套在跑**时就给，
-    // 哪怕当前连的是外部备用——点它就是"切到内部并把它重起一个"。不接这个参数的话，
-    // 管理器记的上一次目标（external）会把这次重启变成静默空转。
-    this.target = options.target ?? this.target;
-    if (this.target !== "internal") {
+    // 显式传入的目标只能用来核对，不得借重启切换当前目标。
+    if (this.target !== "internal" || (options.target !== undefined && options.target !== this.target)) {
       this.options.log("[supervisor] 当前目标不是内部 DSH，「重启」不适用（外部服务器不归本扩展管）");
-      if (this.status.info) return this.status.info;
       throw new Error("restart is only available for the internal DSH");
     }
-    // **连接不在时：先接上，再照旧把重启请求发出去**（2026-09-19 修）。
-    //
-    // 这条路径在"用户点过「停止连接」"之后是**常态**（那时占用已经交还，`connection` 是空的），
-    // 而「重启内部 DSH」是**用户显式动作**——它必须真的把 dsh 重起一个。从前这里直接
-    // `return this.ensure(...)`：只接上、**一个控制帧都没发**，而控制器与扩展照旧弹
-    // "DSH 服务器已重启。"——一句谎话。
-    if (!this.connection?.connected) {
-      this.options.log("[supervisor] 重启请求：连接不在（可能刚被「停止连接」交还占用），先接上再交给 supervisor 执行");
-      // 「重启服务器」是**用户显式动作**：允许拉起一套（关掉自动连接时也算数）
-      await this.ensure({ start: true, target: "internal" });
+    const connection = this.connection?.connected === true ? this.connection : undefined;
+    if (!connection) {
+      this.options.log("[supervisor] 重启请求：本窗口没有内部活控制连接，拒绝（不临时接入、不改目标）");
+      throw new Error("restart requires a live internal supervisor connection");
     }
-    if (!this.connection?.connected) {
-      // 还是没连上（例如用户在这中间又点了「停止连接」）：如实报"没起来"，别谎称已重启
-      throw this.startFailure(this.state);
-    }
-    // **`previous` 必须在接上之后读**（同一次修）：早读的话 `this.state` 还是空的，
-    // `previous` 就是 undefined，下面那句"还没开始重起就接着等"的判据
-    // （`state.serverPid === previous`）永远不成立，于是会把**旧地址**当成"重启完成"报出去
-    // （症状：令牌没变、地址照旧）。
+    // 保存重启前的进程号，避免误认尚未刷新的旧地址。
     const previous = this.state?.serverPid;
     this.options.log("[supervisor] 重启请求：交给 supervisor 执行");
+    if (!connection.control("restart")) throw new WaitCancelledError();
     this.setStatus({ state: "starting", detail: "restarting server" });
-    this.connection.control("restart");
     // **刻意不断开这条连接**（踩过）：断开会立刻变成"0 个窗口在用"——`--idle-sec` 一过
     // supervisor 就自己退场，而重起 dsh 要 5~8 秒，于是它会在半路把自己收走
     // （实测：会合文件被删、新地址只出现在日志里）。连接本身也是"我还在用"的凭据。
@@ -1729,9 +1768,13 @@ export class SupervisorManager {
       // 否则会在它还没开始重起时读到**旧的**那一份（时间上完全可能：控制消息才刚发出去），
       // 于是"重启完成"返回的其实是旧后台（实测偶发，表现为令牌没变、地址照旧）。
       let sawReset = false;
-      while (!signal.aborted) {
+      // 等待期间用户叫停、释放占用、切换目标或窗口退出，都不能在异步探测返回后由
+      // `ensure({start:true})` 把内部后台重新拉起来。
+      const cancelled = () =>
+        signal.aborted || this.disposed || this.target !== "internal" || this.detachedByUser;
+      while (!cancelled()) {
         await delay(500);
-        if (signal.aborted) break;
+        if (cancelled()) break;
         const state = readState(this.directory);
         if (!state?.baseUrl) {
           sawReset = true;
@@ -1740,12 +1783,19 @@ export class SupervisorManager {
         if (state.starting) continue;
         if (!sawReset && state.serverPid === previous) continue; // 还没开始重起，等
         const serving = await this.usable(state);
+        // `usable` 内部有异步进程查询 / TCP 探测：返回后再核对一次取消与目标，过了这一道
+        // 才允许恢复连接。
+        if (cancelled()) break;
         if (serving) {
           this.options.log(`[supervisor] 重启完成：${state.baseUrl}（server=${state.serverPid ?? "?"}）`);
           return this.ensure({ start: true, target: "internal" });
         }
       }
-      this.options.log("[supervisor] 等新地址被用户中止（「停止连接」）");
+      this.options.log(
+        signal.aborted || this.detachedByUser
+          ? "[supervisor] 等新地址被用户中止（「停止连接」）"
+          : "[supervisor] 等新地址期间目标已切换或窗口已释放，不再恢复内部连接",
+      );
       throw new WaitCancelledError();
     } finally {
       this.endWait(wait);
@@ -1763,13 +1813,14 @@ export class SupervisorManager {
    *    今天还有调用点（`scripts/smoke.ts`、若干探针的 `server.stop()`），而它的语义是"请守护进程
    *    连 dsh 一起收场"——新签名把 `options` 设成可选，若把"不给参数"也按三个默认 `false` 解释，
    *    等于把这些调用点请守护进程收场的那一步**静默删掉**。要"只收连接"请显式写 `stop({})`；
-   * 2. **闸与等待先落，且不受并发合并影响**：它们都不发控制帧、都幂等，所以无论这一轮是被合并
-   *    掉的还是真正执行的那一个，`detachedByUser` / `stoppedByUser` / 中止等待都一定生效
-   *    （否则"连点两次、第二次只复用 promise"会漏掉第二组 flag）。`stoppedGeneration` 是例外：
-   *    它必须绑定**这一条实际要发出去的请求**，所以只在真正创建 `stopPromise` 的那一次记账，
-   *    被合并的调用不拿自己读到的另一代去覆盖它。
+   * 2. **「请守护进程收场」只走本窗口已有的内部活控制连接**：没有活连接时如实返回 `false`，
+   *    不临时接入、不置 `stoppedByUser` / `stoppedGeneration`、不中止在途等待，也不碰当前
+   *    目标、外部连接与状态（旧的分离态临时接入路径已删除）。有活连接时，`stoppedGeneration`
+   *    绑定**这条连接自己的世代**（`this.state` 可能已被轮询覆写）；`release` 的闸与
+   *    `cancelWait` 的等待中止照旧先落且幂等。`stopPromise` 在飞时同轮连点复用同一结论，
+   *    不会重复发帧，也不会用第二次读到的另一代覆盖在途请求的记账。
    * 3. **返回值的语义与旧 `stopAndExit()` 是同一句**："停止请求有没有真的发出去"。不收连接、
-   *    也没请守护进程收场的那些档没有请求可发，如实给 `false`。
+   *    没请守护进程收场或没有活控制连接的档没有请求可发，如实给 `false`。
    *
    * **`stop({})`（三个 flag 全 false）在快照上的口径**（这是新 API 的语义，写下来免得靠猜）：
    * 它就是旧 `detachInternal()` 那一档——**收连接，但不置任何闸**（"置闸与杀进程都不做"是那个
@@ -1787,40 +1838,29 @@ export class SupervisorManager {
     const resolved: StopOptions = options ?? { cancelWait: true, askSupervisor: true };
     const release = resolved.release === true;
     const askSupervisor = resolved.askSupervisor === true;
-    // `askSupervisor` **天然要求**取消在途等待（定稿语义）：请求都发出去了，再等一个不会来的
-    // 就绪没有意义。
-    const cancelWait = resolved.cancelWait === true || askSupervisor;
 
-    // ① 两道闸 + 在途等待：幂等、不发控制帧，先落（见上面第 2 条）。
-    if (askSupervisor) this.stoppedByUser = true;
+    // ① 「停止连接」那道闸：置位并只中止内部启动等待，保持原有语义（不发控制帧、不碰进程）。
     if (release) {
       this.detachedByUser = true;
       this.internalWait?.abort();
     }
-    if (cancelWait) this.abortWaits();
 
-    // ② 「请守护进程收场」：唯一会发控制帧的一支，**整段合并**（连点只发一条，理由见
-    //    `stopPromise` 字段注释）。合并只覆盖这一段，所以第 ① 步不会因为被合并而漏掉。
+    // ② 「请守护进程收场」：唯一会发控制帧的一支，且**只走本窗口已有的内部活控制连接**。
     if (askSupervisor) {
-      // 已经被合并：不要再按本轮读到的状态改写 `stoppedGeneration`——真正要发的请求
-      // 属于在飞的那一趟，记账必须继续指向它的发送对象。
+      // 已经被合并：同轮连点复用同一结论；不要改写在途请求的 `stoppedGeneration`。
+      // 注意这里必须排在"有没有活连接"之前：第一条 stop 已同步把连接关掉了。
       if (this.stopPromise) return this.stopPromise;
-      // **在这里同步选定实际发送对象**，并只按它记账：
-      // - 有活连接：用这条连接自己的世代（`this.state` 可能已被轮询读盘覆写成别的代）；
-      // - 没有活连接：快照一次磁盘状态，临时接入就用这一份，不再另读。
-      // 没有状态时记 undefined：没有可指的世代，不凭猜测挡掉将来出现的后台。
       const connection = this.connection?.connected === true ? this.connection : undefined;
-      const detached = connection ? undefined : readState(this.directory);
-      this.stoppedGeneration = connection
-        ? // 只用连接自己的世代：`this.state` 可能已被轮询读盘覆写成另一代，不能拿来兜底。
-          this.connectionGeneration
-        : detached
-          ? generationOf(detached)
-          : undefined;
-      const target: StopSendTarget = connection
-        ? { kind: "connection", connection }
-        : { kind: "detached", state: detached };
-      this.stopPromise = this.askSupervisorToStop(target).finally(() => {
+      if (this.target !== "internal" || !connection) {
+        // 没有活控制连接：如实拒绝。不临时接入、不切换目标、不取消任何等待、不改状态与闸。
+        this.options.log("[supervisor] 「停止内部 DSH」：本窗口没有内部活控制连接，不发送停止请求");
+        return false;
+      }
+      // 取消在途等待，并只按**实际发送对象**的世代记账。
+      this.abortWaits();
+      this.stoppedByUser = true;
+      this.stoppedGeneration = this.connectionGeneration;
+      this.stopPromise = this.askSupervisorToStop(connection).finally(() => {
         this.stopPromise = undefined;
       });
       return this.stopPromise;
@@ -1828,7 +1868,10 @@ export class SupervisorManager {
 
     // ③ **只**中止等待那一档（旧 `cancelWaiting()` 的全部语义）：**不收连接**——理由见
     //    `StopOptions.cancelWait`（那一档的调用点是控制器 `prepareRound`，它必须留着 socket）。
-    if (cancelWait) return false;
+    if (resolved.cancelWait === true) {
+      this.abortWaits();
+      return false;
+    }
 
     // ④ 收连接那一档（旧 `detachInternal()` / `releaseInternal()`）：**不碰任何进程**。
     this.detachConnection(release ? "用户点了「停止连接」" : "收掉与守护进程的连接");
@@ -1840,28 +1883,19 @@ export class SupervisorManager {
    *
    * 本窗口只发请求 + 关连接；**不自己 taskkill**（那条纪律的落点）。
    *
-   * 手里**没有**内部连接时（目标是外部、用户点过「停止连接」把占用交还了、或本窗口压根
-   * 没连过）走 `stopDetachedInternal()`：**短暂接入**一次把请求发出去——判据是"有没有
-   * 活连接"而不是"目标是不是内部"：**"没连着"不等于"没有可停的东西"**（守护进程可能
-   * 正被别的窗口用着，也可能刚刚被本窗口交还、还在空闲窗口里活着）。
-   * 少了这一条，命令面板上写着「停止内部 DSH」却什么都不做，回执还会谎报"没有在运行"。
-   *
-   * `target` 是 `stop()` 创建发送任务时**同步选定的同一份对象**：连接或会合状态是哪个，
-   * `stoppedGeneration` 就记哪个，这里不再重新读盘/重新挑连接。
+   * **只接受本窗口当前这条活控制连接**（`stop()` 已同步选定并同步记账）。没有活连接时
+   * 不发任何帧、不临时接入（旧的分离态临时停服务路径已删除），如实返回 `false`。
+   * **心跳继续跑**：别的窗口把后台重新起起来时，本窗口仍能按原规则自动接上。
    */
-  private async askSupervisorToStop(target: StopSendTarget): Promise<boolean> {
-    // **心跳继续跑**（不 stopHeartbeat）：别的窗口把后台重新起起来时，本窗口要能自动接上。
-    // `stop()` 顺带置 `stoppedByUser`（只进日志与快照，见字段注释）。
-    const connection = target.kind === "connection" ? target.connection : undefined;
-    if (connection?.connected !== true) {
-      return this.stopDetachedInternal(target.kind === "detached" ? target.state : undefined);
-    }
+  private async askSupervisorToStop(connection: SupervisorConnection): Promise<boolean> {
     this.options.log("[supervisor] 停止请求：交给 supervisor 执行");
-    connection.control("stop");
+    const sent = connection.control("stop");
     connection.close();
-    if (this.connection === connection) {
+    const dropped = this.connection === connection;
+    if (dropped) {
       this.connection = undefined;
       this.connectionGeneration = undefined;
+      this.connectionEpoch += 1;
       // 后台已经被要求收场了：手里那份"内部就绪"的记忆一并作废（否则 `peekState()` 与诊断
       // 还会把它当成现行的后台列出来，而它马上就不在了）
       this.state = undefined;
@@ -1869,61 +1903,19 @@ export class SupervisorManager {
     }
     // `stop`：本窗口请守护进程连 dsh 一起收场——对控制器而言与它的告别同档（已知终结）
     this.setStatus({ state: "stopped", detail: "stopped by user", cause: "stop" });
-    return true;
+    if (dropped) this.notifyControlConnection();
+    return sent;
   }
 
   /**
    * 「停止内部 DSH」：请 supervisor 连 dsh 一起收场并退出。
    *
    * **薄壳**：本体就是 `stop({ cancelWait: true, askSupervisor: true })`（= 旧 `stopAndExit()`）；
-   * 行为语义、返回值与"没有活连接时走临时接入"那一支都在 `stop()` / `askSupervisorToStop()` 里。
+   * 行为语义与返回值都在 `stop()` / `askSupervisorToStop()` 里；没有内部活控制连接时
+   * 如实返回 `false`，不临时接入。
    */
   async stopAndExit(): Promise<boolean> {
     return this.stop({ cancelWait: true, askSupervisor: true });
-  }
-
-  /**
-   * 分离态下「停止内部 DSH」的落点：**短暂接入**内部守护进程，把 stop 请求发出去就立刻断开。
-   *
-   * 为什么要接入：内部后台的生死只有守护进程能执行，而本窗口此刻手里没有任何连接。
-   * 不接入的话，这条命令只能记一条日志、什么也停不掉。
-   *
-   * 为什么必须断开：这条连接只是"去发一个请求"，**不是"我在用"**——留着它，守护进程又会
-   * 被本窗口拎住不放（正是本次要修的那个 bug）。所以它不写进 `this.connection`、
-   * `onState` 也是空实现：一条临时连接不许改任何状态。
-   *
-   * 它就是 `stop({ askSupervisor: true })` 在"手里没有活连接"那一支的**执行体**
-   * （`askSupervisorToStop` 直接调它）；旧名字原样保留，并行进行的探针重写还在用它。
-   *
-   * `state` 由 `stop()` 在选定发送对象时快照传入，**这里不再重新读盘**：`stoppedGeneration`
-   * 记的就是这一份。没有状态（或状态里的守护进程已死）就是没有可停的东西，回执给 `false`；
-   * 临时连接打不开时请求没发出去，但仍保留刚记下的世代——用户确实要求停那一代，
-   * 不让心跳把它接回来，才留得出空闲退场的兜底窗口。
-   */
-  private async stopDetachedInternal(state: SupervisorState | undefined): Promise<boolean> {
-    if (!state || !(await this.supervisorAlive(state))) {
-      this.options.log("[supervisor] 「停止内部 DSH」：内部守护进程不在，没有可停的东西");
-      return false;
-    }
-    const connection = new SupervisorConnection(
-      state.socket,
-      {
-        onState: () => undefined,
-        onGoodbye: (reason) => this.options.log(`[supervisor] 「停止内部 DSH」：守护进程告别（${reason}）`),
-        onClosed: (reason) => this.options.log(`[supervisor] 「停止内部 DSH」：临时连接断开（${reason}）`),
-        log: this.options.log,
-      },
-      { hostId: this.hostId, workspace: this.options.workspace },
-    );
-    if (!(await connection.open())) {
-      this.options.log("[supervisor] 「停止内部 DSH」：连不上守护进程的 socket，停止请求没能发出去");
-      return false;
-    }
-    this.options.log("[supervisor] 「停止内部 DSH」：临时接入守护进程并发 stop（本窗口不保留这条连接）");
-    connection.control("stop");
-    // 控制帧交给 close() 冲刷：它只 end()，排队的 stop 会先写到对端再断开。
-    connection.close();
-    return true;
   }
 
   /**
@@ -1935,12 +1927,15 @@ export class SupervisorManager {
    */
   dispose(): void {
     this.disposed = true;
+    const hadConnection = this.connection !== undefined;
+    this.connectionEpoch += 1;
     // 在途的等待没有时长上限：本窗口要走了就别再留着它空转（只停等待，不碰后台）
     this.abortWaits();
     this.stopHeartbeat();
     this.connection?.close();
     this.connection = undefined;
     this.connectionGeneration = undefined;
+    if (hadConnection) this.notifyControlConnection();
   }
 
   /**

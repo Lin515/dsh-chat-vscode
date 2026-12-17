@@ -6,18 +6,20 @@
  * `generation`，外加三个私有字段），控制器只能**自己镜像**一份（`target` / `connection` /
  * `internalRunning` / `autoReconnect` …）——两处状态必然各说各话。快照把这些**同源值**一次给全。
  *
- * 这一组钉三件事，都是"形状/一致性"层面的（真行为由 `supervisorPolicy.test.ts` 第 10 组用
+ * 这一组钉下面几件事，都是"形状/一致性"层面的（真行为由 `supervisorPolicy.test.ts` 用
  * 真 socket 覆盖）：
  *
  * 1. **够用**：控制器要的字段都在（目标、状态、连接在不在、两道闸、许可、活连接数、会合状态），
  *    且每个字段**等于**它对应的老读法（不是第二份实现）；
  * 2. **只读**：全是普通值、没有方法，且 `status` / `status.info` 是拷贝——改快照改不坏管理器；
  * 3. **闸与在飞状态如实**：`release` 之后 `detachedByUser` 为真、`stopping` 在飞时为真。
+ * 4. **控制连接变化通知**：`onDidChangeControlConnection` 在建立 / 丢失 / 释放 / 退出时通知
+ *    （回调里读快照即可判断 `connected`）；迟到未挂回的异步连接不通知、不泄漏。
  *
  * 运行：npm test（**新增文件必须登记到 esbuild.scripts.mjs 的 entries**，否则静默不跑）
  */
 import assert from "node:assert";
-import { createServer, type Server } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +27,8 @@ import { join } from "node:path";
 // 必须排在最前面：把会合根目录指到本次断言专用的临时目录（模块求值期读一次）
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "dsh-chat-snapshot-"));
 process.env.DSH_CHAT_SUPERVISOR_DIR = TEST_ROOT;
-const { SupervisorManager } = await import("../src/dsh/supervisorManager");
+const { SupervisorManager, WaitCancelledError } = await import("../src/dsh/supervisorManager");
+const { SupervisorConnection } = await import("../src/dsh/supervisorClient");
 const { STATE_VERSION, socketPathIn, supervisorDirectory, writeState } = await import("../src/dsh/supervisorProtocol");
 
 let failures = 0;
@@ -57,13 +60,24 @@ async function listen(): Promise<{ baseUrl: string; close: () => Promise<void> }
 }
 
 /** 起一个**真的守护进程 socket 服务端**（"手里还握着连接吗"只能这样测，见 supervisorPolicy）。 */
-async function listenDaemon(path: string): Promise<{ close: () => Promise<void>; clients: () => number }> {
+async function listenDaemon(path: string): Promise<{
+  close: () => Promise<void>;
+  clients: () => number;
+  opened: () => number;
+  /** 模拟守护进程侧断线：摧毁它这一端的所有客户端 socket。 */
+  dropClients: () => void;
+}> {
   let live = 0;
+  let opened = 0;
+  const sockets = new Set<Socket>();
   const server: Server = createServer((socket) => {
     live += 1;
+    opened += 1;
+    sockets.add(socket);
     socket.on("data", () => undefined);
     socket.on("close", () => {
       live -= 1;
+      sockets.delete(socket);
     });
     socket.on("error", () => undefined);
   });
@@ -73,6 +87,10 @@ async function listenDaemon(path: string): Promise<{ close: () => Promise<void>;
   });
   return {
     clients: () => live,
+    opened: () => opened,
+    dropClients: () => {
+      for (const socket of sockets) socket.destroy();
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -260,6 +278,160 @@ try {
     manager.dispose();
     check("dispose 之后 disposed 为真（快照是最新的事实，不是缓存）", manager.snapshot().disposed === true);
     await daemon.close();
+  }
+
+  // ---------- 2b. onDidChangeControlConnection：建立 / 丢失 / 释放 / 退出都及时通知（不改 status 语义） ----------
+  {
+    const group = "snapshot-control-events";
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    publishState(group, { baseUrl: background.baseUrl, token: "events-token", socket });
+    const daemon = await listenDaemon(socket);
+    daemons.push(daemon);
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: { async launch() { return { ok: true as const }; } } as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    /** 每次回调里读到的 `snapshot().connected`（监听者就是在回调里判断入口是否可用）。 */
+    const events: boolean[] = [];
+    const subscription = manager.onDidChangeControlConnection(() => {
+      events.push(manager.snapshot().connected);
+    });
+    try {
+      check("订阅控制连接变化不伪造连接、也不立即触发事件", events.length === 0 && manager.snapshot().connected === false);
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      check(
+        "内部活控制连接建立时及时通知，回调里快照 connected 已为 true",
+        events.length === 1 && events[0] === true,
+        `events=[${events.join(",")}]`,
+      );
+
+      manager.releaseInternal();
+      await waitFor(() => daemon.clients() === 0);
+      check(
+        "「停止连接」释放占用时通知，回调里 connected=false",
+        events.length === 2 && events[1] === false,
+        `events=[${events.join(",")}]`,
+      );
+
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      check(
+        "释放后重新接上再次通知 true",
+        events.length === 3 && events[2] === true,
+        `events=[${events.join(",")}]`,
+      );
+
+      daemon.dropClients();
+      await waitFor(() => manager.snapshot().connected === false && events.length >= 4);
+      check(
+        "守护进程侧断开（连接丢失）时通知，回调里 connected=false",
+        events.length === 4 && events[3] === false,
+        `events=[${events.join(",")}]`,
+      );
+
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      check(
+        "断线后再接上再次通知 true",
+        events.length === 5 && events[4] === true,
+        `events=[${events.join(",")}]`,
+      );
+
+      manager.dispose();
+      check(
+        "dispose 关闭控制连接时通知 false（disposed 同时已为 true）",
+        events.length === 6 && events[5] === false && manager.snapshot().disposed === true,
+        `events=[${events.join(",")}] disposed=${manager.snapshot().disposed}`,
+      );
+      subscription.dispose();
+      check("订阅 dispose 后可安全重复释放（幂等）", subscription.dispose() === undefined);
+    } finally {
+      subscription.dispose();
+      manager.dispose();
+      await daemon.close();
+    }
+  }
+
+  // ---------- 2c. 迟到的异步 open：释放 / 退出后不得挂回、不得泄漏 socket、不得通知 ----------
+  for (const action of ["release", "dispose"] as const) {
+    const group = `snapshot-control-late-${action}`;
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    publishState(group, { baseUrl: background.baseUrl, token: "late-token", socket });
+    const daemon = await listenDaemon(socket);
+    daemons.push(daemon);
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: { async launch() { return { ok: true as const }; } } as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    const events: boolean[] = [];
+    const subscription = manager.onDidChangeControlConnection(() => {
+      events.push(manager.snapshot().connected);
+    });
+
+    // 把 open() 卡在"socket 已连上之前"：ensure 已发起连接，但异步结果还没返回。
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    let openCalls = 0;
+    const originalOpen = SupervisorConnection.prototype.open;
+    SupervisorConnection.prototype.open = async function (this: SupervisorConnection): Promise<boolean> {
+      openCalls += 1;
+      await openGate;
+      return originalOpen.call(this);
+    };
+    try {
+      const pending = manager.ensure({ start: false, target: "internal" }).then(
+        () => "resolved" as const,
+        (error: unknown) => error,
+      );
+      await waitFor(() => openCalls === 1);
+      check(
+        `前置（${action}）：内部 ensure 已卡在异步 open 返回前`,
+        openCalls === 1 && daemon.opened() === 0,
+        `openCalls=${openCalls} opened=${daemon.opened()}`,
+      );
+
+      if (action === "release") await manager.stop({ release: true });
+      else manager.dispose();
+      releaseOpen();
+      const outcome = await pending;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      check(
+        `迟到的 open 在 ${action} 后以取消收场（没有发布 ready/建立占用）`,
+        outcome instanceof WaitCancelledError,
+        String(outcome),
+      );
+      check(
+        `迟到的 open 在 ${action} 后连上即被关闭：未挂回管理器、未泄漏 socket`,
+        daemon.opened() === 1 && daemon.clients() === 0 && manager.snapshot().connected === false,
+        `opened=${daemon.opened()} clients=${daemon.clients()} connected=${manager.snapshot().connected}`,
+      );
+      check(
+        `迟到的 open 在 ${action} 后不触发控制连接变化通知`,
+        events.length === 0,
+        `events=[${events.join(",")}]`,
+      );
+    } finally {
+      releaseOpen();
+      SupervisorConnection.prototype.open = originalOpen;
+      subscription.dispose();
+      manager.dispose();
+      await daemon.close();
+    }
   }
 
   // ---------- 3. 外部目标：快照要能回答"我连的是哪一个" ----------

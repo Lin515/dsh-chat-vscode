@@ -10,8 +10,8 @@
  * - **有许可才拉起**：用户显式动作（`ensure({start:true})`）必须能起一套，不管配置；
  * - **守护进程还活着就只接入、不另起**（重复 spawn 出来的 supervisor 会因管道被占用
  *   自杀，而父进程的 spawn 开销已经付掉了）；
- * - **目标由调用方给定**（选路在控制器那侧，见 `connectTarget.ts`）：配了 `url` 不再
- *   等于"这一轮连外部"——内部优先、外部备用，所以外部那一轮必须显式传 `target`；
+ * - **目标由调用方显式给定**（选路在控制器那侧，见 `connectTarget.ts`）：管理器只执行
+ *   这一轮传入的目标，不再按是否配了 `url` 自行推断；
  * - **令牌/地址来自会合文件**：这是"多窗口复用同一个后台"的唯一凭据（认证链部分由
  *   `build/auth-chain-probe.mjs` 用真实 dsh 覆盖，这里覆盖"值有没有传出来"）；
  * - **等就绪没有时长上限、且用户能中断**（用户 2026-09-14 口径）：后台在起的时候
@@ -22,9 +22,9 @@
  * - **换目标是彻底的**（2026-09-19，第 7 组）：切到外部时，本窗口与内部守护进程之间的
  *   连接必须**真的断开**（判据是"对面看到几条活连接"，所以这里起一个真的 socket 服务端来数
  *   ——那条连接只要在，守护进程就会一直把 dsh 拎着不放，诊断里也还是内部那一套）。
- * - **停止世代绑定实际发送对象**（第 11/12 组）：缓存旧代、磁盘新代、或活连接与缓存分属
- *   不同代时，`stoppedGeneration` 必须记 stop 实际发给的那一代；临时接入不再另读磁盘，
- *   并发连点也不许用第二次读到的代覆盖在飞请求的记账。
+ * - **停止与重启只用已有的内部活控制连接**（第 9/9b/10/11/12 组）：没有活连接时拒绝，
+ *   不临时接入、不切换目标、不打断外部等待、不写停止记账；有活连接时 `stoppedGeneration`
+ *   必须记 stop 实际发给的那一代，并发连点也不许用第二次读到的代覆盖在飞请求的记账。
  * - **退场状态既不可就绪、也不得当作"不存在"**（第 13/14 组）：等待途中同代转 `stopping`
  *   不能发布 ready（仍可叫停）；`ensureSupervisor` 的决策窗口出现退场状态时，宁可等它，
  *   也不另起第二套。
@@ -152,7 +152,7 @@ async function listenDaemon(
   onControl?: (action: string) => void,
 ): Promise<{ close: () => Promise<void>; clients: () => number; opened: () => number; controls: () => string[] }> {
   let live = 0;
-  /** 累计**开过**几条连接（不只是"现在几条"）：第 10 组要靠它区分"用手里那条"与"新开一条临时连接"。 */
+  /** 累计**开过**几条连接（不只是"现在几条"）：第 10 组要靠它区分"用手里那条"与"没有连接时不新开"。 */
   let opened = 0;
   const controls: string[] = [];
   const server: Server = createServer((socket) => {
@@ -706,8 +706,8 @@ try {
     });
     managers.push(manager);
     let settled: Error | "resolved" | undefined;
-    // 目标必须显式给"外部"：配了 url 不再等于"这一轮就连外部"（2026-09-18 新口径，
-    // 内部优先、外部备用），选路是控制器的事，管理器只执行给定目标。
+    // 目标必须显式给"外部"：配了 url 不再等于"这一轮就连外部"，选路是控制器的事，
+    // 管理器只执行给定目标。
     const pending = manager.ensure({ target: "external" }).then(
       () => {
         settled = "resolved";
@@ -925,16 +925,11 @@ try {
     await internalUrl.close();
   }
 
-  // ---------- 9. 「停止连接」之后再点「重启内部 DSH」：**必须真的重启**（2026-09-19） ----------
+  // ---------- 9. 「停止连接」之后再点「重启内部 DSH」：无活控制连接必须拒绝，不临时接入 ----------
   //
-  // 交还占用之后 `connection` 是空的，而这正是"停止连接过"之后的常态。重启在这条路径上
-  // 原来直接 `return this.ensure(...)`——只接上、**一个控制帧都没发**，界面却照旧弹
-  // "DSH 服务器已重启。"。这条断言数两件事：
-  // ① 守护进程真的收到了 `restart` 控制帧；
-  // ② 返回的是**新地址**——那句 `state.serverPid === previous` 的 `previous` 一旦读早了
-  //    （交还后 `this.state` 是空的 → undefined），"还没开始重起就接着等"就永远不成立，
-  //    于是会把**旧地址**当成"重启完成"报出去。假守护进程故意留 700ms 才写新状态，
-  //    就是为了让那个旧读法在这条断言上显形。
+  // 停止与重启只允许走本窗口**已有的**内部活控制连接。「停止连接」交还占用之后
+  // `connection` 是空的；`restart({target:"internal"})` 仍兼容这一调用形状，但必须拒绝：
+  // 不临时开连接、不发 restart 控制帧、不改目标、不去等新地址。
   {
     const group = "policy-restart-detached";
     const directory = supervisorDirectory(group);
@@ -961,28 +956,222 @@ try {
     managers.push(manager);
 
     await manager.ensure({ start: false, target: "internal" });
+    const restarted = await manager.restart({ target: "internal" });
+    check(
+      "持有控制连接时沿用原连接重启，等到新地址和令牌才返回",
+      daemon.opened() === 1 && daemon.controls().join(",") === "restart" &&
+        restarted.baseUrl === newUrl.baseUrl && restarted.token === "new-token",
+      `opened=${daemon.opened()} controls=${daemon.controls().join(",")} url=${restarted.baseUrl}`,
+    );
     manager.releaseInternal(); // = 界面上的「停止连接」
     await waitFor(() => daemon.clients() === 0);
     check("前置：交还占用之后对面 0 条连接", daemon.clients() === 0, `clients=${daemon.clients()}`);
 
-    const info = await manager.restart({ target: "internal" });
+    const controlsBefore = daemon.controls().length;
+    const openedBefore = daemon.opened();
+    let rejected: unknown;
+    try {
+      await manager.restart({ target: "internal" });
+    } catch (error) {
+      rejected = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
     check(
-      "「停止连接」之后再重启：控制帧真的发给了守护进程（不是「只接上」）",
-      daemon.controls().includes("restart"),
-      daemon.controls().join(",") || "（一个 control 都没收到）",
+      "「停止连接」之后再重启：无活控制连接时明确拒绝",
+      rejected instanceof Error,
+      String(rejected),
     );
     check(
-      "「停止连接」之后再重启：拿到的是**新**地址（旧的那份不算「重启完成」）",
-      info.baseUrl === newUrl.baseUrl,
-      `${info.baseUrl}（旧地址=${oldUrl.baseUrl}）`,
+      "「停止连接」之后再重启：不临时接入、不发 restart 控制帧",
+      daemon.opened() === openedBefore && daemon.controls().length === controlsBefore,
+      `opened=${daemon.opened() - openedBefore} controls=${daemon.controls().slice(controlsBefore).join(",") || "（无）"}`,
     );
-    await waitFor(() => daemon.clients() === 1);
-    check("重启期间连接保持（断了守护进程会半路空闲退场）", daemon.clients() === 1, `clients=${daemon.clients()}`);
+    check(
+      "被拒绝的重启没有重新占用连接（对面 0 条、快照 connected=false）",
+      daemon.clients() === 0 && manager.snapshot().connected === false,
+      `clients=${daemon.clients()} connected=${manager.snapshot().connected}`,
+    );
 
     manager.dispose();
     await daemon.close();
     await oldUrl.close();
     await newUrl.close();
+  }
+
+  // ---------- 9b. 没有内部活连接时拒绝 stop / restart，不打断外部等待、不改目标 ----------
+  {
+    const group = "policy-stop-restart-refusal-external";
+    const dead = await listen();
+    const externalUrl = dead.baseUrl;
+    await dead.close();
+    const launcher = fakeLauncher();
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: externalUrl,
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: launcher.launcher as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    let settled: unknown;
+    const externalWait = manager.ensure({ start: false, target: "external" }).then(
+      () => {
+        settled = "resolved";
+      },
+      (error: unknown) => {
+        settled = error;
+      },
+    );
+    await waitFor(
+      () => manager.snapshot().target === "external" && manager.snapshot().status.state === "starting",
+    );
+
+    const stopped = await manager.stop({ askSupervisor: true });
+    let rejected: unknown;
+    try {
+      await manager.restart({ target: "internal" });
+    } catch (error) {
+      rejected = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const snap = manager.snapshot();
+    check(
+      "无内部活控制连接时 stop({askSupervisor:true}) 与 restart({target:'internal'}) 都拒绝",
+      stopped === false && rejected instanceof Error,
+      `stop=${stopped} restart=${String(rejected)}`,
+    );
+    check(
+      "拒绝不切换目标、不记停止闸、不启动内部、不改外部等待状态",
+      snap.target === "external" &&
+        snap.status.state === "starting" &&
+        snap.stoppedByUser === false &&
+        snap.detachedByUser === false &&
+        launcher.calls() === 0,
+      `target=${String(snap.target)} status=${snap.status.state} stopped=${snap.stoppedByUser} launched=${launcher.calls()}`,
+    );
+    check("拒绝不打断外部在途等待", settled === undefined, String(settled));
+
+    manager.cancelWaiting();
+    await externalWait;
+    check("外部等待仍只由明确的等待取消结束", settled instanceof WaitCancelledError, String(settled));
+    manager.dispose();
+  }
+
+  // ---------- 9c. 重启等新地址的异步探测返回时已停止 / 已换目标：不能由恢复路径复活内部连接 ----------
+  for (const action of ["release", "external"] as const) {
+    const group = `policy-restart-race-${action}`;
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    const oldUrl = await listen();
+    const newUrl = await listen();
+    const externalUrl = await listen();
+    publishState(group, { baseUrl: oldUrl.baseUrl, token: "old-token", socket, serverPid: 4242, startedAt: 1_000 });
+    const daemon = await listenDaemon(socket, (received) => {
+      if (received !== "restart") return;
+      publishState(group, {
+        baseUrl: newUrl.baseUrl,
+        token: "new-token",
+        socket,
+        serverPid: 9001,
+        startedAt: 2_000,
+      });
+    });
+    const launcher = fakeLauncher();
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: action === "external" ? externalUrl.baseUrl : "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: launcher.launcher as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    let releaseProbe!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseProbe = resolve; });
+    let enteredResolve!: () => void;
+    const entered = new Promise<void>((resolve) => { enteredResolve = resolve; });
+    try {
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      const probe = manager as unknown as { usable: (state: unknown) => Promise<boolean> };
+      const originalUsable = probe.usable.bind(manager);
+      let gated = false;
+      probe.usable = async (state: unknown) => {
+        const result = await originalUsable(state as never);
+        if (!gated) {
+          gated = true;
+          enteredResolve();
+          await gate;
+        }
+        return result;
+      };
+
+      let restarted: unknown;
+      const restarting = manager.restart().then(
+        () => { restarted = "resolved"; },
+        (error: unknown) => { restarted = error; },
+      );
+      await entered;
+      if (action === "release") {
+        await manager.stop({ release: true });
+      } else {
+        const info = await manager.ensure({ start: false, target: "external" });
+        check(
+          `重启异步探测期间切到外部（${action}）：外部连接正常建立`,
+          info.baseUrl === externalUrl.baseUrl && manager.snapshot().target === "external",
+          `${info.baseUrl} / ${String(manager.snapshot().target)}`,
+        );
+      }
+      await waitFor(() => daemon.clients() === 0);
+      const openedAtCancel = daemon.opened();
+      const controlsAtCancel = daemon.controls().length;
+      releaseProbe();
+      await restarting;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      check(
+        `重启异步探测返回时已${action === "release" ? "停止" : "换目标"}：以取消收场，不调用 ensure 恢复`,
+        restarted instanceof WaitCancelledError,
+        String(restarted),
+      );
+      check(
+        `重启异步探测返回时已${action === "release" ? "停止" : "换目标"}：未复活内部连接、未新开 socket、未再启动`,
+        daemon.opened() === openedAtCancel &&
+          daemon.controls().length === controlsAtCancel &&
+          daemon.clients() === 0 &&
+          launcher.calls() === 0 &&
+          manager.snapshot().connected === false,
+        `opened=${daemon.opened() - openedAtCancel} frames=${daemon.controls().length - controlsAtCancel} clients=${daemon.clients()} launches=${launcher.calls()} connected=${manager.snapshot().connected}`,
+      );
+      if (action === "release") {
+        check(
+          "重启异步探测返回时已释放：粘性目标仍是内部、没有被恢复路径改回就绪",
+          manager.snapshot().target === "internal" &&
+            manager.snapshot().detachedByUser === true &&
+            manager.snapshot().status.state !== "ready" &&
+            manager.snapshot().activeBaseUrl === undefined,
+          `target=${String(manager.snapshot().target)} status=${manager.snapshot().status.state} detached=${manager.snapshot().detachedByUser}`,
+        );
+      } else {
+        check(
+          "重启异步探测返回时已换目标：仍是外部目标与外部分就绪状态，没有被恢复路径切回内部",
+          manager.snapshot().target === "external" &&
+            manager.snapshot().status.state === "ready" &&
+            manager.snapshot().status.info?.ownership === "external" &&
+            manager.snapshot().activeBaseUrl === externalUrl.baseUrl,
+          `target=${String(manager.snapshot().target)} status=${manager.snapshot().status.state} ownership=${String(manager.snapshot().status.info?.ownership)}`,
+        );
+      }
+    } finally {
+      releaseProbe();
+      manager.dispose();
+      await daemon.close();
+      await oldUrl.close();
+      await newUrl.close();
+      await externalUrl.close();
+    }
   }
   // ---------- 10. 停止入口收敛：一个 `stop(options)`，旧入口全是薄壳（2026-09-19 第二轮） ----------
   //
@@ -1136,35 +1325,32 @@ try {
       `${manager.snapshot().stoppedByUser} / ${manager.getStatus().state}`,
     );
 
-    // ⑥ 分离态下的 `askSupervisor`：走**临时接入**那条路（旧 `stopDetachedInternal()`）
-    const beforeTemp = stopFrames();
-    const openedBeforeTemp = daemon.opened();
-    const temp = await manager.stop({ askSupervisor: true });
-    const framesTemp = await expectStopFrames(beforeTemp + 1);
+    // ⑥ 已经没有内部活控制连接：再要求「停止内部 DSH」必须拒绝，**不临时接入**。
+    //    上一步的 stop() 已经把连接关了；这里只允许原样返回 false，不开新连接、不发帧。
+    const beforeNoConn = stopFrames();
+    const openedBeforeNoConn = daemon.opened();
+    const refused = await manager.stop({ askSupervisor: true });
+    await new Promise((resolve) => setTimeout(resolve, 300));
     check(
-      "分离态下 stop({askSupervisor:true}) 新开一条临时连接，并真的发出 stop",
-      temp === true && framesTemp === beforeTemp + 1 && daemon.opened() === openedBeforeTemp + 1,
-      `ret=${temp} 帧=${framesTemp - beforeTemp} opened=${daemon.opened() - openedBeforeTemp}`,
+      "无活控制连接时 stop({askSupervisor:true}) 不临时接入、不发 stop 帧、返回 false",
+      refused === false && stopFrames() === beforeNoConn && daemon.opened() === openedBeforeNoConn,
+      `ret=${refused} 帧=${stopFrames() - beforeNoConn} opened=${daemon.opened() - openedBeforeNoConn}`,
     );
-    await waitFor(() => daemon.clients() === 0);
-    check("临时接入发完就断（本窗口不保留它：对面 0 条）", daemon.clients() === 0, `clients=${daemon.clients()}`);
 
-    // 这一支是**真的异步**（要先建连接）：没有在飞标记就会开出两条连接、发出两条帧
+    // 同轮连点在没有活连接时同样只得到 false，且不会因为并发而开出任何临时连接/控制帧。
     const beforeDouble = stopFrames();
     const openedBeforeDouble = daemon.opened();
     const [doubleA, doubleB] = await Promise.all([
       manager.stop({ askSupervisor: true }),
       manager.stop({ askSupervisor: true }),
     ]);
-    const framesDouble = await expectStopFrames(beforeDouble + 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
     check(
-      "分离态下连点两次只开一条临时连接、只发**一条**控制帧（并发合并；两个调用拿到同一个结论）",
-      framesDouble === beforeDouble + 1 &&
-        daemon.opened() === openedBeforeDouble + 1 &&
-        doubleA === true &&
-        doubleB === true,
-      `帧=${framesDouble - beforeDouble} opened=${daemon.opened() - openedBeforeDouble} a=${doubleA} b=${doubleB}`,
+      "无活连接时连点两次都拒绝：不开连接、不重复发帧（两个调用都拿到 false）",
+      stopFrames() === beforeDouble && daemon.opened() === openedBeforeDouble && doubleA === false && doubleB === false,
+      `帧=${stopFrames() - beforeDouble} opened=${daemon.opened() - openedBeforeDouble} a=${doubleA} b=${doubleB}`,
     );
+    check("拒绝之后没有把连接接回来（对面 0 条）", daemon.clients() === 0, `clients=${daemon.clients()}`);
 
     // ⑦ `stop({ cancelWait: true })` 单独给出时**不收连接**（连接着也一样）
     await manager.ensure({ start: false, target: "internal" });
@@ -1191,6 +1377,82 @@ try {
     manager.dispose();
     await daemon.close();
     await url.close();
+  }
+
+  // ---------- 10c. release + askSupervisor 同时给出：两个 flag 各司其职，不因另一个被拒绝而丢失 ----------
+  {
+    const group = "policy-stop-release-ask";
+    const directory = supervisorDirectory(group);
+    const socket = socketPathIn(directory, group);
+    const url = await listen();
+    publishState(group, { baseUrl: url.baseUrl, token: "combo-token", socket });
+    const daemon = await listenDaemon(socket);
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined,
+      group,
+      url: "",
+      command: "dsh web --port 0 --no-open",
+      autoConnect: false,
+      launcher: fakeLauncher().launcher as never,
+      log: () => undefined,
+    });
+    managers.push(manager);
+    const stopFrames = () => daemon.controls().filter((action) => action === "stop").length;
+    try {
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      const openedBefore = daemon.opened();
+      const framesBefore = stopFrames();
+      const combo = await manager.stop({ release: true, askSupervisor: true });
+      await waitFor(() => stopFrames() === framesBefore + 1);
+      const afterConnectedCombo = manager.snapshot();
+      check(
+        "有活连接时 release+askSupervisor：仍走手里那条连接发出一条 stop（不新开连接）并返回 true",
+        combo === true &&
+          stopFrames() === framesBefore + 1 &&
+          daemon.opened() === openedBefore,
+        `ret=${combo} 帧=${stopFrames() - framesBefore} opened=${daemon.opened() - openedBefore}`,
+      );
+      check(
+        "有活连接时 release+askSupervisor：交还占用 + 停止记账 + 停止档三者一起生效（两者都不吞）",
+        afterConnectedCombo.detachedByUser === true &&
+          afterConnectedCombo.stoppedByUser === true &&
+          afterConnectedCombo.connected === false &&
+          afterConnectedCombo.status.state === "stopped",
+        `detached=${afterConnectedCombo.detachedByUser} stopped=${afterConnectedCombo.stoppedByUser} connected=${afterConnectedCombo.connected} status=${afterConnectedCombo.status.state}`,
+      );
+
+      // 再次显式接上（清掉两道闸），先只做 release，然后把组合 flag 用在**没有活连接**这一档。
+      await manager.ensure({ start: false, target: "internal" });
+      await waitFor(() => daemon.clients() === 1);
+      await manager.stop({ release: true });
+      await waitFor(() => daemon.clients() === 0);
+      const beforeDetachedCombo = manager.snapshot();
+      const framesBeforeDetached = stopFrames();
+      const openedBeforeDetached = daemon.opened();
+      const detachedCombo = await manager.stop({ release: true, askSupervisor: true });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const afterDetachedCombo = manager.snapshot();
+      check(
+        "无活连接时 release+askSupervisor：停止请求被拒绝（false），不临时接入也不发帧",
+        detachedCombo === false &&
+          stopFrames() === framesBeforeDetached &&
+          daemon.opened() === openedBeforeDetached,
+        `ret=${detachedCombo} 帧=${stopFrames() - framesBeforeDetached} opened=${daemon.opened() - openedBeforeDetached}`,
+      );
+      check(
+        "无活连接时 release+askSupervisor：release 的闸仍生效，askSupervisor 不写停止记账",
+        beforeDetachedCombo.stoppedByUser === false &&
+          afterDetachedCombo.detachedByUser === true &&
+          afterDetachedCombo.stoppedByUser === false &&
+          afterDetachedCombo.connected === false,
+        `before.stopped=${beforeDetachedCombo.stoppedByUser} after.detached=${afterDetachedCombo.detachedByUser} after.stopped=${afterDetachedCombo.stoppedByUser}`,
+      );
+    } finally {
+      manager.dispose();
+      await daemon.close();
+      await url.close();
+    }
   }
 
   // ---------- 10b. 用户停止后：心跳不许把**同一代**接回来 ----------
@@ -1236,22 +1498,19 @@ try {
     await internalUrl.close();
   }
 
-  // ---------- 11. 停止记账绑定**实际发送对象**（缓存 G1 / 磁盘 G2，且没活连接） ----------
+  // ---------- 11. 缓存 G1 / 磁盘 G2 且没有活控制连接：stop 拒绝，不临时接入、不写停止记账 ----------
   //
-  // 旧实现先按 `this.state ?? readState()` 记 `stoppedGeneration`，临时发送路径却另读
-  // 一次磁盘：缓存 G1、磁盘 G2 时会记 G1 却把 stop 发给 G2，于是心跳误放行 G2 —— 请求
-  // 实际没生效，客户端却马上又接回去，空闲退场永远等不到。
+  // 旧实现会临时接入磁盘上的 G2 并把 `stoppedGeneration` 记成发送对象；新纪律下没有
+  // 活控制连接就不发 stop、不开连接、不记停止世代。随后心跳仍按磁盘最新代（G2）正常
+  // 接回，证明这次拒绝没有留下跨代副作用、也没有把内部这一轴焊死。
   {
     const group = "policy-stop-generation-detached";
     const g1Socket = socketFor("policy-stop-generation-detached-g1");
     const g2Socket = socketFor("policy-stop-generation-detached-g2");
-    const g3Socket = socketFor("policy-stop-generation-detached-g3");
     const g1Url = await listen();
     const g2Url = await listen();
-    const g3Url = await listen();
     const daemon1 = await listenDaemon(g1Socket);
     const daemon2 = await listenDaemon(g2Socket);
-    const daemon3 = await listenDaemon(g3Socket);
     const manager = new SupervisorManager({
       supervisorCommandLines: async () => undefined,
       group,
@@ -1277,37 +1536,39 @@ try {
       // 磁盘换成 G2（显式世代，不靠 Date.now 碰巧不同）。
       publishState(group, { baseUrl: g2Url.baseUrl, token: "g2", socket: g2Socket, startedAt: 2_000 });
       const stopped = await manager.stop();
-      await waitFor(() => daemon2.controls().includes("stop"));
-      check(
-        "(a) 缓存 G1 / 磁盘 G2 且无常驻连接：stop 实际发给磁盘上的 G2",
-        stopped === true && daemon2.controls().includes("stop"),
-        `ret=${stopped} g2=${daemon2.controls().join(",") || "（无）"}`,
-      );
-      check("(a) 没有误发给缓存的旧代 G1", !daemon1.controls().includes("stop"), daemon1.controls().join(",") || "（无）");
-      await waitFor(() => daemon2.clients() === 0);
-
-      // 假守护进程只记录、不执行停止：请求未生效时，心跳不能把**实际发送的 G2** 接回来。
-      await (manager as unknown as { heartbeatTick(): Promise<void> }).heartbeatTick();
       await new Promise((resolve) => setTimeout(resolve, 300));
       check(
-        "(a) G2 未处理 stop：心跳仍不回连 G2（记账的是实际发送代）",
-        daemon2.clients() === 0,
-        `clients=${daemon2.clients()}`,
+        "(a) 缓存 G1 / 磁盘 G2 且无活控制连接：stop() 返回 false",
+        stopped === false,
+        `ret=${stopped}`,
+      );
+      check(
+        "(a) 不临时接入 G2、也不误发给 G1（零新连接、零控制帧）",
+        daemon2.opened() === 0 &&
+          !daemon2.controls().includes("stop") &&
+          !daemon1.controls().includes("stop"),
+        `g2 opened=${daemon2.opened()} g2=${daemon2.controls().join(",") || "（无）"} g1=${daemon1.controls().join(",") || "（无）"}`,
+      );
+      check(
+        "(a) 拒绝不写停止记账（stoppedByUser / stopping 都仍为 false）",
+        manager.snapshot().stoppedByUser === false && manager.snapshot().stopping === false,
+        `stopped=${manager.snapshot().stoppedByUser} stopping=${manager.snapshot().stopping}`,
       );
 
-      // 但「停止内部这一轴」不是被焊死：后来启动的**真新代** G3 仍可自动接入。
-      publishState(group, { baseUrl: g3Url.baseUrl, token: "g3", socket: g3Socket, startedAt: 3_000 });
+      // 假守护进程只记录、不执行停止；拒绝之后心跳按磁盘最新代正常接回。
       await (manager as unknown as { heartbeatTick(): Promise<void> }).heartbeatTick();
-      await waitFor(() => daemon3.clients() === 1);
-      check("(a) 之后的新代 G3 仍可接入（挡的是同一代，不是内部轴）", daemon3.clients() === 1, `clients=${daemon3.clients()}`);
+      await waitFor(() => daemon2.clients() === 1);
+      check(
+        "(a) 随后心跳仍能接上磁盘新代 G2（拒绝没有挡掉真新代）",
+        daemon2.clients() === 1 && manager.snapshot().connected,
+        `clients=${daemon2.clients()} connected=${manager.snapshot().connected}`,
+      );
     } finally {
       manager.dispose();
       await daemon1.close();
       await daemon2.close();
-      await daemon3.close();
       await g1Url.close();
       await g2Url.close();
-      await g3Url.close();
     }
   }
 
@@ -1498,7 +1759,7 @@ if (failures > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    "\n✓ supervisor 启动/重连决策（许可 / 空命令即没有内部那一轴 / 复用与退场中不另起 / 令牌来自会合文件 / 只读探测 / 等待可中断且不把 stopping 当就绪 / 外部也等到底 / 换目标彻底断开 / 停止连接交还占用且心跳不接回 / 交还后重启仍是真重启 / 停止入口收敛、并发只发一条控制帧且停止世代绑定实际发送对象）全通过",
+    "\n✓ supervisor 启动/重连决策（许可 / 空命令即没有内部那一轴 / 复用与退场中不另起 / 令牌来自会合文件 / 只读探测 / 等待可中断且不把 stopping 当就绪 / 外部也等到底 / 换目标彻底断开 / 停止连接交还占用且心跳不接回 / 无活控制连接时停止与重启拒绝且不打断外部等待 / 停止入口收敛、并发只发一条控制帧且停止世代绑定实际发送对象）全通过",
   );
   assert.ok(true);
 }

@@ -153,12 +153,14 @@ export class SupervisorConnection {
     return true;
   }
 
-  /** 发一条控制请求（restart / stop）。 */
-  control(action: "restart" | "stop"): void {
+  /** 返回控制帧是否已交给 socket，不代表守护进程已执行。 */
+  control(action: "restart" | "stop"): boolean {
+    if (!this.socket || !this.connected) return false;
     try {
-      this.socket?.write(encodeMessage({ t: "control", action }));
+      this.socket.write(encodeMessage({ t: "control", action }));
+      return true;
     } catch {
-      // 忽略：连接没了会有 close 事件
+      return false;
     }
   }
 
@@ -172,7 +174,7 @@ export class SupervisorConnection {
     // **不要 end() 之后立刻 destroy()**：控制帧（stop / restart）刚写进 socket，
     // 紧接着的 destroy 会把排队中的第二次 write 丢掉——实测（命名管道，500 次）
     // 先 hello 再 stop 时，对端 500/500 只收到 hello，stop 永远到不了守护进程，
-    // 于是「停止内部 DSH」看似成功、后台却一直活着，新窗口又按「内部优先」连上它。
+    // 于是「停止内部 DSH」看似成功、后台却一直活着。
     // `end()` 会先冲刷排队数据再发 FIN；对端若迟迟不关，再由定时器兜底收掉句柄。
     let force: NodeJS.Timeout | undefined;
     const clearForce = (): void => {
@@ -191,7 +193,7 @@ export class SupervisorConnection {
   }
 
   get connected(): boolean {
-    return this.socket !== undefined && !this.closed;
+    return !this.closed && this.socket?.writable === true && !this.socket.destroyed;
   }
 
   private onData(chunk: string): void {

@@ -72,9 +72,10 @@ try {
   check("连上迷你服务端", await connection.open());
 
   // 与「停止内部 DSH」同一条路径：先写 hello（open 已经写了），再发 stop，然后断开
-  connection.control("stop");
+  check("已有控制连接可发送停止请求", connection.control("stop"));
   connection.close();
   check("本窗口侧立刻认为自己不再连着（`connected === false`）", !connection.connected);
+  check("关闭后不能继续发送控制请求", !connection.control("stop") && !connection.control("restart"));
 
   const deadline = Date.now() + 2_000;
   while (Date.now() < deadline && !received.some((lines) => lines.some((line) => isStop(line)))) {
