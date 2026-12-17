@@ -173,8 +173,15 @@ export class DshClient {
     this.cookie = cookie;
   }
 
-  /** 用启动令牌换取签名 cookie；旧版无认证时静默通过。 */
-  async authenticate(): Promise<void> {
+  /**
+   * 用启动令牌换取签名 cookie；旧版无认证时静默通过。
+   *
+   * 可选的外部 `signal` 与原有的 10 秒超时合成同一个取消信号：调用方可以在重启或
+   * 停止时立即作废尚未完成的令牌交换。取消沿用 `signal.reason`，且不写入迟到的
+   * 会话 cookie；未传入 `signal` 的调用保持原样。
+   */
+  async authenticate(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     // 已经带着会话 cookie（复用上次换来的）：不必再走令牌交换
     if (this.cookie) return;
     if (!this.launchToken) {
@@ -184,11 +191,15 @@ export class DshClient {
     }
     const url = new URL("/", new URL(this.baseUrl));
     url.searchParams.set("token", this.launchToken);
+    const deadline = AbortSignal.timeout(10_000);
+    const cancel = signal ? AbortSignal.any([deadline, signal]) : deadline;
     const res = await this.transport.fetch(url, {
       method: "GET",
       redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
+      signal: cancel,
     });
+    // 响应与取消可能在同一轮事件循环里到达；取消已发出时，迟到的响应不得写入 cookie。
+    signal?.throwIfAborted();
     if (res.status === 401 || res.status === 403) {
       throw new DshAuthError(
         "服务器拒绝了启动令牌（令牌每次启动都会刷新，请用 dsh web 最新打印的 URL）。",

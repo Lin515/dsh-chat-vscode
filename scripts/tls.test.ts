@@ -1000,6 +1000,59 @@ try {
       }
     }
 
+    // 4.8b 私有 CA 的 HTTPS 认证也透传外部取消：令牌交换挂起时 abort 应断开连接且不写 cookie。
+    {
+      let exchangeStarted = false;
+      let exchangeAborted = false;
+      const heldServer = createHttpsServer(
+        { cert: pki.serverCertPem, key: pki.serverKeyPem },
+        (_req, res) => {
+          exchangeStarted = true;
+          res.on("close", () => {
+            if (!res.writableEnded) exchangeAborted = true;
+          });
+        },
+      );
+      heldServer.on("tlsClientError", () => undefined);
+      const heldPort = await listen(heldServer);
+      const controller = new AbortController();
+      const logs: string[] = [];
+      const canceled = new DshClient(
+        `https://127.0.0.1:${heldPort}`,
+        TOKEN,
+        (line) => logs.push(line),
+        pki.caFile,
+      );
+      try {
+        const auth = canceled.authenticate(controller.signal);
+        const authRejected = assert.rejects(
+          Promise.race([
+            auth,
+            delay(3_000, undefined, { ref: false }).then(() => {
+              throw new Error("等待超时：HTTPS 取消后 authenticate 未立即拒绝");
+            }),
+          ]),
+          (error: unknown) => {
+            assert.strictEqual(error, controller.signal.reason, "HTTPS 取消应沿用 signal.reason");
+            return true;
+          },
+        );
+        await waitFor(() => exchangeStarted, 3_000, "HTTPS 令牌交换请求到达本地 stub");
+        controller.abort();
+        await authRejected;
+        await waitFor(() => exchangeAborted, 3_000, "HTTPS 令牌交换连接因外部取消而关闭");
+        assert.strictEqual(canceled.sessionCookie, "", "HTTPS 上被取消的认证不得写入会话 cookie");
+        assert.ok(
+          !logs.some((line) => line.includes("已取得")),
+          "HTTPS 上被取消的认证不得记录成功",
+        );
+      } finally {
+        canceled.dispose();
+        await closeServer(heldServer);
+      }
+      console.log("tls: 私有 CA 的 HTTPS 认证透传外部取消且不写入 cookie ✓");
+    }
+
     console.log("tls: DshClient HTTPS（token→cookie、RPC、上传、读字节、cookie 复用、反例）与 WSS 失败停止重试 ✓");
 
     // 4.9 服务端关掉后，受信 CA 的 probe 回到网络失败 false。

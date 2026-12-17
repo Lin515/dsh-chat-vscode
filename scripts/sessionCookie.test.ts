@@ -5,10 +5,12 @@
  *  - 启动令牌是 `randomBytes(32)`，每次 `dsh web` 启动都会刷新 → 存它没用；
  *  - cookie 的签名密钥在服务端凭据库里 → cookie 跨重启有效（默认 30 天）。
  *
- * 所以宿主应该存 cookie。这个测试锁定客户端侧的三件事：
+ * 所以宿主应该存 cookie。这个测试锁定客户端侧的这些事：
  *  1. 带着 cookie 时 `authenticate()` **不做令牌交换**（不该再打 `/?token=`）；
  *  2. `sessionCookie` 只给 `name=value`，不含 `Max-Age/Path/HttpOnly` 等属性；
  *  3. cookie 被服务端拒绝时抛 `DshAuthError`（宿主据此回落到令牌输入）。
+ *  4. `authenticate(signal?)` 支持外部取消：请求中取消立即中断且不写入 cookie，
+ *     已取消的 signal 不发请求，未取消时正常认证，无 signal 时仍保留原 10 秒超时。
  *
  * 运行：npm test
  */
@@ -25,6 +27,8 @@ interface Hit {
 
 interface StubOptions {
   unavailableOnce?: boolean;
+  /** 保留令牌交换响应直到客户端取消，用来观察取消是否真正传到传输层。 */
+  holdExchange?: boolean;
   /** 根路径的令牌是否有效（决定换 cookie 是否成功）。 */
   acceptToken?: (token: string | undefined) => boolean;
   /** /api 请求是否接受（真实服务端只看 cookie）。 */
@@ -33,11 +37,37 @@ interface StubOptions {
   issueCookie?: boolean;
 }
 
+/** 给离线断言加一道超时闸，避免取消未生效时把整个测试进程一直挂着。 */
+function within<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`等待超时：${label}`)), timeoutMs);
+    timer.unref();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function stub(options: StubOptions = {}) {
   const hits: Hit[] = [];
   const acceptToken = options.acceptToken ?? ((token) => token === "good");
   const acceptCookie = options.acceptCookie ?? ((cookie) => Boolean(cookie?.startsWith("dsh-auth-")));
   const issueCookie = options.issueCookie ?? true;
+  let markStarted = () => {};
+  let markAborted = () => {};
+  const exchangeStarted = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const exchangeAborted = new Promise<void>((resolve) => {
+    markAborted = resolve;
+  });
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -47,6 +77,13 @@ async function stub(options: StubOptions = {}) {
 
     // 令牌交换：GET /?token=... → 303 + Set-Cookie
     if (url.pathname === "/") {
+      if (options.holdExchange) {
+        markStarted();
+        res.on("close", () => {
+          if (!res.writableEnded) markAborted();
+        });
+        return;
+      }
       if (options.unavailableOnce && hits.length === 1) {
         res.writeHead(503, { "set-cookie": "dsh-auth-invalid=ignored" }).end();
         return;
@@ -98,6 +135,8 @@ async function stub(options: StubOptions = {}) {
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     hits,
+    exchangeStarted,
+    exchangeAborted,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections?.();
@@ -120,6 +159,25 @@ async function stub(options: StubOptions = {}) {
   client.dispose();
   await s.close();
   console.log("sessionCookie: 令牌交换后只留 name=value ✓");
+}
+
+// ---------- 1b. 传入未取消的 signal：认证仍正常完成 ----------
+{
+  const s = await stub();
+  const client = new DshClient(s.baseUrl, "good", () => {});
+  const controller = new AbortController();
+  try {
+    await client.authenticate(controller.signal);
+    assert.strictEqual(
+      client.sessionCookie,
+      "dsh-auth-ABC123=sig.payload.value",
+      "未取消的外部 signal 不应改变正常令牌交换",
+    );
+  } finally {
+    client.dispose();
+    await s.close();
+  }
+  console.log("sessionCookie: 带未取消 signal 正常完成令牌交换 ✓");
 }
 
 // ---------- 2. 带 cookie 时不做令牌交换 ----------
@@ -189,5 +247,102 @@ async function stub(options: StubOptions = {}) {
     await s.close();
   }
 }
+
+// ---------- 6. 认证请求中外部取消：立即中断、不写 cookie、不误报成功 ----------
+{
+  const s = await stub({ holdExchange: true });
+  const logs: string[] = [];
+  const client = new DshClient(s.baseUrl, "good", (line) => logs.push(line));
+  const controller = new AbortController();
+  try {
+    const auth = client.authenticate(controller.signal);
+    const authRejected = assert.rejects(auth, (error: unknown) => {
+      assert.strictEqual(error, controller.signal.reason, "取消应沿用 signal.reason");
+      assert.strictEqual((error as { name?: unknown }).name, "AbortError");
+      return true;
+    });
+    await within(s.exchangeStarted, 2_000, "令牌交换请求到达本地 stub");
+    controller.abort();
+    await within(authRejected, 2_000, "请求中取消后 authenticate 立即拒绝");
+    await within(s.exchangeAborted, 2_000, "服务端观察到取消关闭了令牌交换连接");
+    assert.strictEqual(client.sessionCookie, "", "被取消的交换不得写入会话 cookie");
+    assert.ok(
+      !logs.some((line) => line.includes("已取得")),
+      "被取消的交换不得记录认证成功",
+    );
+  } finally {
+    client.dispose();
+    await s.close();
+  }
+  console.log("sessionCookie: 请求中取消立即中断且不写入 cookie ✓");
+}
+
+// ---------- 7. 已取消的 signal：不发起令牌交换 ----------
+{
+  const s = await stub();
+  const logs: string[] = [];
+  const client = new DshClient(s.baseUrl, "good", (line) => logs.push(line));
+  const controller = new AbortController();
+  const reason = new Error("重启时已取消旧认证");
+  controller.abort(reason);
+  try {
+    await within(
+      assert.rejects(client.authenticate(controller.signal), (error: unknown) => error === reason),
+      2_000,
+      "已取消的 signal 使 authenticate 直接拒绝",
+    );
+    assert.strictEqual(s.hits.length, 0, "已取消的认证不得发出令牌交换请求");
+    assert.strictEqual(client.sessionCookie, "", "已取消的认证不得写入会话 cookie");
+    assert.ok(
+      !logs.some((line) => line.includes("已取得")),
+      "已取消的认证不得记录认证成功",
+    );
+  } finally {
+    client.dispose();
+    await s.close();
+  }
+  console.log("sessionCookie: 已取消的 signal 不发起请求 ✓");
+}
+
+// ---------- 8. 无 signal 与带 signal 两种调用都保留原 10 秒超时 ----------
+// 离线测试桩接管 AbortSignal.timeout 的触发时机：记录传入的 10_000 毫秒，并验证
+// deadline 到期会经传输层取消 fetch；无需在每次离线测试里等待真实的 10 秒墙钟。
+for (const withExternalSignal of [false, true]) {
+  const s = await stub({ holdExchange: true });
+  const timeoutApi = AbortSignal as unknown as { timeout: (delay: number) => AbortSignal };
+  const originalTimeout = timeoutApi.timeout;
+  const deadline = new AbortController();
+  const external = new AbortController();
+  let timeoutDelay: number | undefined;
+  const logs: string[] = [];
+  const client = new DshClient(s.baseUrl, "good", (line) => logs.push(line));
+  try {
+    timeoutApi.timeout = (delay) => {
+      timeoutDelay = delay;
+      return deadline.signal;
+    };
+    const auth = client.authenticate(withExternalSignal ? external.signal : undefined);
+    const authRejected = assert.rejects(auth, (error: unknown) => {
+      assert.strictEqual(error, deadline.signal.reason, "超时应沿用 deadline signal 的原因");
+      assert.strictEqual((error as { name?: unknown }).name, "TimeoutError");
+      return true;
+    });
+    await within(s.exchangeStarted, 2_000, "令牌交换请求到达本地 stub");
+    assert.strictEqual(timeoutDelay, 10_000, "认证请求必须仍带 10 秒超时");
+    deadline.abort(new DOMException("认证超时（离线替换了 deadline 触发时刻）", "TimeoutError"));
+    await within(authRejected, 2_000, "deadline 到期后 authenticate 立即拒绝");
+    await within(s.exchangeAborted, 2_000, "服务端观察到超时关闭了令牌交换连接");
+    assert.strictEqual(client.sessionCookie, "", "超时的交换不得写入会话 cookie");
+    assert.ok(
+      !logs.some((line) => line.includes("已取得")),
+      "超时的交换不得记录认证成功",
+    );
+  } finally {
+    timeoutApi.timeout = originalTimeout;
+    client.dispose();
+    await s.close();
+  }
+}
+console.log("sessionCookie: 无 signal 与带 signal 均保留 10 秒超时 ✓");
 
 console.log("\nsessionCookie: all assertions passed");
