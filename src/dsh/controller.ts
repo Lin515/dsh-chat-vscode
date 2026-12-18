@@ -903,7 +903,7 @@ export class ChatController implements vscode.Disposable {
    * 的**原始行**（`projections.values.agentPreset`）。
    *
    * 与 `this.sessions` 的分工和 `sessionCwds` 同一套：那份是界面该看见的历史，这份只
-   * 回答「这条会话的日志记着哪个预设」。用它的地方只有一处：**指名认领一条已有空壳**
+   * 回答「这条会话的日志记着哪个预设」。用于判断是否需要修复失效预设，以及**指名认领一条已有空壳**
    * （`adoptBlankShell`）时把它照原样报给服务端——服务端发现目标与现状相同就什么都不
    * 记（`preset.select` 的早退分支），这条会话「自己的预设」因此原封不动；只有在服务端
    * 认不出它（定义已被删掉）时，才退回部署默认再认领一次。
@@ -911,7 +911,7 @@ export class ChatController implements vscode.Disposable {
    * 为什么读**投影**而不是 header：服务端重建一条会话读的就是 `agentPreset` 投影
    * （`agent-preset-registry` 的 `session.ts`：header 只是创建事实，空壳期改过预设要
    * 靠 `agent-preset/selected` 事件）。列表里的投影值是**提示**（可能比活会话旧），所以
-   * 它只用来「照原样再报一次」，权威判定留给服务端。
+   * 即使目录中找不到它也要「照原样再报一次」，权威判定留给服务端。
    *
    * 生命周期与 `sessionCwds` 逐条相同：`refreshSessions` 整份替换，换连接时在
    * `teardownStreams` 里清空。
@@ -3033,6 +3033,8 @@ export class ChatController implements vscode.Disposable {
     }
     this.log(`[restore] 窗口=${viewId} 接回会话=${sessionId}`);
     await this.openSession(viewId, sessionId);
+    const scope = this.scopeOfView(viewId);
+    if (scope?.sessionId === sessionId) void this.repairBlankPreset(scope);
   }
 
   /**
@@ -4370,11 +4372,15 @@ export class ChatController implements vscode.Disposable {
    * 记下来，折算与发帧统一走 `publishAgentPresets`。
    */
   private async loadAgentPresets(): Promise<void> {
-    if (!this.client) return;
+    const client = this.client;
+    if (!client) return;
+    const generation = this.connectionGeneration;
+    this.agentPresetRoster = undefined;
     let value: unknown;
     try {
-      value = await this.client.listAgentPresets();
+      value = await client.listAgentPresets();
     } catch (error) {
+      if (client !== this.client || generation !== this.connectionGeneration) return;
       if (error instanceof DshApiError && error.code === "gateway/invocation-unavailable") {
         // 插件没装 = 这个部署没有预设目录，按「空目录」折算（形状认不出时
         // `agentPresetsFromList` 给的正是 `{options: [], selectable: false}`）
@@ -4385,6 +4391,7 @@ export class ChatController implements vscode.Disposable {
       this.log(`[preset] 预设目录获取失败：${this.describeError(error)}`);
       return;
     }
+    if (client !== this.client || generation !== this.connectionGeneration) return;
     this.agentPresetRoster = value;
     this.publishAgentPresets();
   }
@@ -4544,6 +4551,13 @@ export class ChatController implements vscode.Disposable {
     let inFlight: SessionScope["presetSelection"];
     let target = id;
     try {
+      const repair = this.repairBlankPreset(scope);
+      if (repair) {
+        await repair;
+        if (!this.followIsCurrent(scope, client, generation) || scope.presetQueued !== queued || scope.running) return;
+        target = queued.id;
+        if (target === scope.agentPreset) return;
+      }
       for (;;) {
         inFlight = { generation };
         scope.presetSelection = inFlight;
@@ -4624,6 +4638,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 跟随流失效时撤销在途请求、末次目标和只读组装值，保留已记录的预设。 */
   private resetFollowPreset(scope: SessionScope): void {
+    scope.presetRepair = undefined;
     scope.presetSelection = undefined;
     scope.presetQueued = undefined;
     if (scope.composedPreset) {
@@ -6349,7 +6364,7 @@ export class ChatController implements vscode.Disposable {
     if (!scope) return false;
     this.bindViewToSession(viewId, sessionId, scope);
     this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
-    this.adoptBlankInBackground(sessionId);
+    void this.adoptBlankInBackground(scope);
     return true;
   }
 
@@ -6552,8 +6567,7 @@ export class ChatController implements vscode.Disposable {
    * `reuseOrCreateBlank` 的扫描见 `reusableBlank`）。
    *
    * 两条路都要**过服务端**（新建与认领都是 `session/create`，认领见 `adoptBlankShell`）：
-   * 自己把一条已有会话绑上是不够的——服务端不会为它激活 Agent，而 `agentPresets/select`、
-   * 第一条消息这些 RPC 都要求那条会话活着。
+   * 这里是新建意图，允许后台在不能复用时另建；打开指定历史会话不能走这条路。
    *
    * 两条路的差别只在「要不要落实空态页上的待建参数」：
    *
@@ -6753,12 +6767,7 @@ export class ChatController implements vscode.Disposable {
    * （官方 `ui-workspace` 的 `createInWorkspace` 复用现成空壳、`restoreBlank` 重开保存过的
    * 空壳，两条都这么走）。
    *
-   * 为什么非走这一趟不可：服务端**只为它在册的会话激活 Agent**，而
-   * - `agentPresets/select`（空态页那枚预设胶囊）的 `agent` 形参是**只认活 Agent** 的查找
-   *   （`packages/core/agent` 的 `lookups.register('agent', …)` → `agents.get`）；
-   * - 客户端过去只把这条会话绑上，激活全靠 follow 流的**后台提升**（`promote`）。
-   *
-   * 那条后台提升在「会话日志里记着的预设已经不存在」时必然失败：服务端重建一条会话要按
+   * 普通历史会话走 follow 激活即可。若日志里记着的预设已经不存在，服务端重建一条会话要按
    * `agentPreset` 投影组装（`agent-preset-registry` 的 `session.ts`），解析不到就整条 resume
    * 失败。于是这条会话看得见、用不了——点预设胶囊弹「切换失败」，第一条消息也发不出去
    * （用户 2026-10-16 报障）。官方那两条路用**显式 create** 激活，绕开了这个死局。
@@ -6782,37 +6791,45 @@ export class ChatController implements vscode.Disposable {
     sessionId: string,
     target?: SessionTarget,
   ): Promise<{ sessionId: string; agentPreset?: string }> {
-    if (!this.client) throw new Error("no client");
+    const client = this.client;
+    if (!client) throw new Error("no client");
     const cwd = this.sessionCwds.get(sessionId) ?? target?.path ?? this.workspacePath();
     const recorded = this.sessionPresets.get(sessionId);
     const request = { cwd, ...(recorded === undefined ? {} : { agentPreset: recorded }) };
     try {
-      return await this.client.createSession(request, sessionId);
+      return await client.createSession(request, sessionId);
     } catch (error) {
       // 认不出被点名的预设：它对应的定义已经从部署里删掉了（或装不起来 / 注册表整个不在）。
       // 这是**正常的一种结局**（不是异常状态）：会话日志里那个 id 是过去某次的选择，会话不可能
       // 再按它组装。不带预设再认领一次，服务端按部署默认组装。
       const code = error instanceof DshApiError ? error.code : undefined;
-      if (recorded === undefined || !PRESET_UNAVAILABLE_CODES.has(code ?? "")) throw error;
+      if (this.client !== client || recorded === undefined || !PRESET_UNAVAILABLE_CODES.has(code ?? "")) throw error;
       this.log(`[preset] 空壳 ${sessionId} 记着的预设「${recorded}」已经用不了（${code}），退回部署默认认领`);
-      return await this.client.createSession({ cwd }, sessionId);
+      return await client.createSession({ cwd }, sessionId);
     }
   }
 
-  /**
-   * 后台认领一条**已经绑上**的空壳（`switchToBlankSync` / `openSession` 两条路用）。
-   *
-   * 那两条路都是「界面先到、往返在后」（同步换绑是 2026-10-01 的口径：点「+」不许等
-   * 落壳的往返），所以认领只能排在他们之后——但**必须发**：少了它，这条会话的 Agent 永远
-   * 不会活，预设切不动（见 `adoptBlankShell`）。
-   *
-   * 认领结果里服务端可能改掉了预设（日志里那个已经不存在 → 退回了部署默认），那就把域上的
-   * 值与界面同步一次。**失败只记日志**：界面上已经在这条会话上，把用户推走或不推都不对，
-   * 而它「活不过来」这件事由用户下一次动作（切预设 / 发消息）如实报出来。
-   */
-  private adoptBlankInBackground(sessionId: string): void {
+  /** 只有原预设已从可用目录中消失才需要额外激活。界面隐藏选项或目录未知不算失效。 */
+  private repairBlankPreset(scope: SessionScope): Promise<void> | undefined {
+    if (scope.presetRepair) return scope.presetRepair;
+    const id = scope.sessionId;
+    const recorded = this.sessionPresets.get(id);
+    if (!recorded || scope.running || !this.isBlankShell(id) || this.presetGeneration(scope) === undefined ||
+        (scope.agentPreset && scope.agentPreset !== recorded)) return;
+    const roster = agentPresetsFromList(this.agentPresetRoster);
+    if (!roster.selectable || roster.options.some(option => option.id === recorded)) return;
+    return this.adoptBlankInBackground(scope);
+  }
+
+  /** 「+」同步换绑或修复失效预设。只接受原会话的结果，失败由后续操作如实报告。 */
+  private adoptBlankInBackground(scope: SessionScope): Promise<void> | undefined {
+    if (scope.presetRepair) return scope.presetRepair;
+    const { sessionId } = scope;
     if (!this.isBlankShell(sessionId)) return;
-    void this.adoptBlankShell(sessionId)
+    const client = this.client;
+    const generation = this.followGenerations.get(sessionId);
+    if (!client || generation === undefined) return;
+    const repair = this.adoptBlankShell(sessionId)
       .then((created) => {
         if (created.sessionId !== sessionId) {
           // 服务端没认这条（它已经不是空壳了）而是另铸了一条：那条新会话没人绑，留在
@@ -6820,8 +6837,8 @@ export class ChatController implements vscode.Disposable {
           this.log(`[preset] 认领空壳 ${sessionId} 被服务端拒绝，另铸了 ${created.sessionId}（窗口不动）`);
           return;
         }
-        const scope = this.scopes.get(sessionId);
-        if (!scope || created.agentPreset === undefined || scope.agentPreset === created.agentPreset) return;
+        if (!this.followIsCurrent(scope, client, generation) ||
+            created.agentPreset === undefined || scope.agentPreset === created.agentPreset) return;
         scope.agentPreset = created.agentPreset;
         this.deliver(sessionId, {
           type: "patch",
@@ -6830,7 +6847,12 @@ export class ChatController implements vscode.Disposable {
       })
       .catch((error: unknown) => {
         this.log(`[preset] 认领空壳 ${sessionId} 失败：${this.describeError(error)}`);
+      })
+      .finally(() => {
+        if (scope.presetRepair === repair) scope.presetRepair = undefined;
       });
+    scope.presetRepair = repair;
+    return repair;
   }
 
   /**
@@ -7240,10 +7262,8 @@ export class ChatController implements vscode.Disposable {
    * `subagent` 给出时目标是一个**子代理会话**（不进会话列表、只能用子代理地址
    * 打开）：面包屑返回父会话、切换下拉换兄弟、恢复路径都走这条。不带时是普通
    * 会话——包括从子代理页点面包屑回来那一刻。
-   * 目标是一条**空壳**（还没开始过对话）时，绑上之后由 `adoptBlankInBackground` 补一次
-   * 指名认领：窗口状态缓存把窗口接回一条空壳（`restoreViewSession` 走的也是这里）时，
-   * 少了它这条会话的 Agent 不会活——预设切不动、消息发不出去（见 `adoptBlankShell`）。
-   * 认领是往返，排在**推完快照之后**（先切、后建那条口径的同一件事）。
+   * 指定历史会话只通过 `session/follow` 激活。不能并发补发 `session/create`：跟随流
+   * 已获取写锁但尚未发布 Agent 时，即使指名的是原空壳，服务端也可能另建一条。
    *
    * **空壳与内容会话一样共享**：别的窗口正停在一条空壳上时，这里照常把本窗口绑上去
    * （用户 2026-11-02 口径：不再按标签各占一条空壳）。
@@ -7278,8 +7298,6 @@ export class ChatController implements vscode.Disposable {
     // 收不到——不补快照，它的内容就永远是空的。域是刚建的时快照近似为空，
     // follow 流开帧随后回填，两条路径行为一致。
     this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
-    // 子代理会话没有「空壳」这个概念（它不进会话列表，`isBlankShell` 也查不到它）
-    if (!subagent) this.adoptBlankInBackground(sessionId);
   }
 
   /**
@@ -12138,6 +12156,13 @@ export class ChatController implements vscode.Disposable {
     let wasRunning = false;
     let authorityAtSubmit = 0;
     try {
+      const repair = this.repairBlankPreset(scope);
+      if (repair) {
+        const client = this.client;
+        const generation = this.followGenerations.get(scope.sessionId);
+        await repair;
+        if (generation === undefined || !this.followIsCurrent(scope, client, generation)) return false;
+      }
       // 发送前应用待生效的模型选择（切换即时生效于"下一轮"）
       await this.applyPendingModel(scope);
       // 切换焦点不取消已按下的发送，但在等待 RPC 时原连接、会话绑定或执行目录可能变了。

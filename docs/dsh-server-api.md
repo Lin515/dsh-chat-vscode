@@ -526,7 +526,7 @@ POST /api/session/create
 export interface SessionCreateRequest {
     readonly workspaceId?: WorkspaceId;
     readonly cwd?: string;
-    readonly sessionId?: SessionId;     // 传入即"幂等收养"一个已知 id
+    readonly sessionId?: SessionId;     // 请求复用指定空壳，不保证返回同一 id
     readonly agentPreset?: string;
 }
 export interface SessionCreateValue { readonly sessionId: SessionId; readonly agentPreset?: string; }
@@ -534,7 +534,7 @@ export interface SessionCreateValue { readonly sessionId: SessionId; readonly ag
 
 响应：`{"ok":true,"value":{"sessionId":"01J...","agentPreset":"standard"}}`
 
-`sessionId` 是创建响应里唯一的会话身份来源——`create` 之后**必须**用它来发 prompt。
+创建新会话以响应的 `sessionId` 为准。指定的会话已开轮、归档、不符合工作区归属或写锁被占用时，服务端可能另建一条。**仅打开指定历史会话用 `session/follow`，不要用 `session/create` 激活**，也不能把发给原会话的消息改投新 id。
 
 ### 3.3 `session/prompt` —— 发送用户消息
 

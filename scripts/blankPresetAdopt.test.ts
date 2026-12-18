@@ -160,6 +160,10 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
         presets: ROSTER.map((id) => ({ id, ...(id === DEFAULT_PRESET ? { isDefault: true } : {}) })),
       };
     },
+    async prompt(sessionId: string) {
+      calls.push({ method: "session/prompt", params: { sessionId, active: live.has(sessionId) } });
+      return {};
+    },
     async listSessions() {
       return {
         items: rows.map((row) => ({
@@ -394,7 +398,7 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   assert.strictEqual(c.viewSessions.get("v1"), SHELL, "窗口落在它上面");
 }
 
-// ---------- 三、打开 / 恢复一条空壳（不走「+」的复用扫描）也要认领 ----------
+// ---------- 三、恢复失效预设；手动浏览历史不发创建请求 ----------
 //
 // 窗口状态缓存把窗口接回一条空壳（`restoreViewSession` → `openSession`）是另一条入口：
 // 少了这一步，重载 VS Code 之后那条会话照样是死的。
@@ -411,6 +415,41 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   assert.ok(client.live.has(SHELL), "打开一条空壳也要让它活过来（否则「能看不能用」）");
   assert.strictEqual(client.presetOf(SHELL), DEFAULT_PRESET, "记着的预设没了就退回部署默认");
   assert.strictEqual(c.viewSessions.get("v1"), SHELL, "窗口仍在这条会话上（认领不换会话）");
+}
+
+{
+  const { c, client, frames } = makeController([{ sessionId: SHELL, preset: GONE }]);
+  c.bindView("v1");
+  await c.refreshSessions();
+  await c.handle({ type: "openSession", sessionId: SHELL }, "v1");
+  await settle();
+  assert.ok(!client.methods().includes("session/create"), "旧预设失效也不在浏览历史时认领");
+  await c.handle({ type: "setAgentPreset", id: "ptc", sessionId: SHELL }, "v1");
+  await settle();
+  assert.strictEqual(client.presetOf(SHELL), "ptc", "用户改选时仍能从已删除的预设恢复");
+  assert.deepStrictEqual(warnings(frames), []);
+}
+
+{
+  const { c, client } = makeController([{ sessionId: SHELL, preset: GONE }]);
+  c.bindView("v1");
+  await c.refreshSessions();
+  await c.openSession("v1", SHELL);
+  await settle();
+  assert.ok(!client.methods().includes("session/create"));
+  await c.handle({ type: "send", text: "第一条", gesture: "enter" }, "v1");
+  await settle();
+  assert.deepStrictEqual(client.calls.filter(call => call.method === "session/prompt").map(call => call.params),
+    [{ sessionId: SHELL, active: true }], "首次发送前恢复失效预设，只向原会话提交一次");
+}
+
+{
+  const { c, client } = makeController([{ sessionId: SHELL, preset: "ptc" }]);
+  c.bindView("v1");
+  await c.restoreViewSession("v1", SHELL);
+  await settle();
+  assert.strictEqual(c.viewSessions.get("v1"), SHELL);
+  assert.ok(!client.methods().includes("session/create"), "恢复正常空壳只依赖跟随流激活");
 }
 
 // ---------- 四、已经在空壳上再点「+」：**完全 no-op**，不删目录、不换 id ----------

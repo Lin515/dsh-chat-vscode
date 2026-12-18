@@ -85,6 +85,7 @@ function fakeClient(
   const follows: { sessionId: string; handler: { onItem(value: unknown): void } }[] = [];
   const controls: { onItem(value: unknown): void }[] = [];
   const workspaces = new Map<string, string>();
+  const activating = new Set<string>();
   const cwdFor = (target: { workspaceId?: string; cwd?: string }): string =>
     target.workspaceId === undefined ? target.cwd ?? CWD : workspaces.get(target.workspaceId) ?? CWD;
   const rowOf = (sessionId: unknown) => rows.find((row) => row.sessionId === String(sessionId));
@@ -156,6 +157,7 @@ function fakeClient(
     commands,
     follows,
     controls,
+    activating,
     workspaces,
     rowOf,
     methods: () => calls.map((call) => call.method),
@@ -177,8 +179,8 @@ function fakeClient(
       calls.push({ method: "session/create", params: { ...target, ...(reuse === undefined ? {} : { sessionId: reuse }) } });
       if (reuse !== undefined) {
         const row = rowOf(reuse);
-        if (row && row.blank) return { sessionId: row.sessionId, ...(target.agentPreset === undefined ? {} : { agentPreset: target.agentPreset }) };
-        // 点名的那条已经不是空壳（或不存在）：服务端另铸一条（真服务端的 `claim` 语义）
+        // 模拟 follow 激活已持有写锁、Agent 尚未发布：此时 claim 也会另建一条。
+        if (row?.blank && !activating.has(row.sessionId)) return { sessionId: row.sessionId, ...(target.agentPreset === undefined ? {} : { agentPreset: target.agentPreset }) };
         const minted = `session-minted-${rows.length + 1}`;
         rows.push({ sessionId: minted, cwd: cwdFor(target), blank: true, running: false, updatedAt: Date.now() + rows.length });
         logs.set(minted, []);
@@ -622,6 +624,23 @@ console.log("blankSessionNoop: 停在空壳上点「+」完全 no-op（驱动真
   assert.strictEqual(client.rowOf(landed)?.blank, true, "落到的是空壳");
   assert.strictEqual(client.rows.length, 2, "内容会话保留，另落一条空壳");
   assert.ok(!c.deletedSessionIds.has("chat-1"), "内容会话的日志目录不删");
+}
+
+// 点选历史不是新建。旧空壳未删除、未归档、没有标题，follow 激活期间仍在列表里。
+{
+  const id = "old-blank";
+  const { c, client } = makeController([{ sessionId: "chat", blank: false }, { sessionId: id }]);
+  c.bindView("v1");
+  await c.refreshSessions();
+  await c.handle({ type: "openSession", sessionId: "chat" }, "v1");
+  await settle();
+  client.activating.add(id);
+  await c.handle({ type: "openSession", sessionId: id }, "v1");
+  await settle();
+  assert.ok(client.follows.some((entry) => entry.sessionId === id), "跟随原会话");
+  assert.strictEqual(c.viewSessions.get("v1"), id, "保持用户点选的历史 ID");
+  assert.deepStrictEqual(client.rows.map((row) => row.sessionId), ["chat", id], "打开历史空壳不得多出一条会话");
+  assert.ok(!client.methods().includes("session/create"), "只打开，不以创建请求激活历史空壳");
 }
 
 // ---------- 七、空壳由窗口共享：第二个窗口接回同一条 ----------
