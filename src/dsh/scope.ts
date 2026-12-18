@@ -209,8 +209,8 @@ export class SessionScope {
    */
   agentPreset: string | undefined;
   agentPresetChoice: ChatState["agentPresetChoice"];
-  /** 同一跟随流的恢复、改选与首次发送共享失效预设的修复。 */
-  presetRepair?: Promise<void>;
+  /** 同一跟随流上的空壳认领（「+」复用或失效预设修复），改选和发送等待同一笔。 */
+  blankAdoption?: Promise<void>;
   /** 仅作显示的活 Agent 身份，按跟随流隔离；请求在途时也占位去重。 */
   composedPreset?: { generation: number; id?: string };
   /**

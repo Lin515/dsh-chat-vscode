@@ -17,8 +17,8 @@
  * 于是按部署默认重新组装，那条会话就活了（`restoreBlank` 的注释逐字如此）。
  *
  * 本断言钉住五件事：
- * 1. 接回一条空壳必须**指名认领**（`session/create` 带 `sessionId`），否则它的 Agent
- *    永远不会被服务端激活；
+ * 1. 点「+」复用空壳要指名认领；手动打开历史只跟随原会话，失效预设在恢复窗口、
+ *    改选或首次发送时按需处理；
  * 2. 认领时**先照日志里记着的预设报一次**（还在的话服务端什么都不改——「复用不动它的
  *    预设」这条口径不许被顺手改掉）；不在了才退回部署默认；
  * 3. 修好之后**预设切得动**（用户报的那件事本身）；
@@ -27,8 +27,7 @@
  * 5. 两个窗口进空态**共用**同一条空壳（用户 2026-11-02 口径：空壳由窗口共享）。
  *
  * vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、
- * 无 token、亚秒级）；假的 `session/create` / `agentPresets/select` 按真服务端那两条
- * 规则写：**指名认领才会激活**、**认不出记着的预设就整条失败**。
+ * 无 token、亚秒级）。夹具不自动模拟跟随流激活，以便单独验证认领和预设回退。
  */
 import assert from "node:assert";
 
@@ -83,7 +82,7 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
     preset: row.preset ?? DEFAULT_PRESET,
     updatedAt: Date.now() + index,
   }));
-  /** 服务端内存里**活着**的 Agent（只有认领 / 新建才会激活；`agent` 查找只认它）。 */
+  /** 模拟服务端已激活的 Agent。需要模拟跟随流激活时，由用例显式加入。 */
   const live = new Set<string>();
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const methods = () => calls.map((call) => call.method);
@@ -352,7 +351,7 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   );
   assert.ok(
     adopts.length >= 1,
-    "接回一条已有空壳必须走 `session/create` 指名认领（`sessionId`）——不走这一步，服务端永远不会激活它的 Agent",
+    "点「+」复用已有空壳时应通过 `session/create` 指名认领",
   );
   assert.strictEqual(
     adopts[0].params.agentPreset,
@@ -400,8 +399,7 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
 
 // ---------- 三、恢复失效预设；手动浏览历史不发创建请求 ----------
 //
-// 窗口状态缓存把窗口接回一条空壳（`restoreViewSession` → `openSession`）是另一条入口：
-// 少了这一步，重载 VS Code 之后那条会话照样是死的。
+// 自动恢复窗口时，只有可用目录明确缺少原预设，才在跟随原会话后补发认领。
 {
   const { c, client } = makeController([{ sessionId: SHELL, preset: GONE }]);
   c.bindView("v1");
@@ -412,7 +410,7 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   console.log(
     `  调用序列：${client.methods().join(" → ")} 预设=${client.presetOf(SHELL)} 活着=${client.live.has(SHELL)}`,
   );
-  assert.ok(client.live.has(SHELL), "打开一条空壳也要让它活过来（否则「能看不能用」）");
+  assert.ok(client.live.has(SHELL), "自动恢复时应激活预设已失效的空壳");
   assert.strictEqual(client.presetOf(SHELL), DEFAULT_PRESET, "记着的预设没了就退回部署默认");
   assert.strictEqual(c.viewSessions.get("v1"), SHELL, "窗口仍在这条会话上（认领不换会话）");
 }

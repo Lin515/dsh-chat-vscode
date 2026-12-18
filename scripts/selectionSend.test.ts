@@ -1201,6 +1201,70 @@ for (const [path, cwd, expected, reason] of [
 }
 console.log("selectionSend: 执行世界的 POSIX、盘符与 UNC 路径按语法折算，不猜路径身份 ✓");
 
+// 「+」接回已有空壳，第二个窗口共用它。故意推迟认领回执，观察首次发送等待期间的输入。
+for (const scenario of ["typing", "switch", "disconnect"] as const) {
+  const { controller, c, client, frames } = makeController();
+  c.bindView("v1");
+  await c.handle({ type: "ready" }, "v1");
+  const shell = c.scopeOfView("v1")!.sessionId;
+  const inner = c as unknown as {
+    drafts: Map<string, string>;
+    pendingMessages: Map<string, { requestId: string; text: string; status: string }[]>;
+    setConnection(state: string): void;
+  };
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  client.createSession = async () => {
+    await gate;
+    return { sessionId: shell };
+  };
+  c.bindView("v2");
+  await controller.newSession("v2");
+  assert.strictEqual(c.scopeOfView("v2"), c.scopeOfView("v1"));
+  c.noteActiveView("v1");
+  const chip = scenario === "disconnect" ? await showSelection(c, frames, "v1") : undefined;
+  if (scenario === "switch") {
+    c.putAttachment("v1", { id: "first", kind: "file", name: "first.txt", upload: { status: "ready", receiptId: "r1" } });
+  }
+  const sending = c.handle(send("第一条", chip), "v1");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(client.prompts.length, 0, "认领完成前不能提交");
+  const echo = inner.pendingMessages.get(shell)?.[0];
+  assert.ok(echo && echo.status === "sending");
+  if (scenario === "disconnect") {
+    assert.strictEqual(echo.text, `第一条\n\n${REF}`, "前置：本次发送确实附带了引用");
+    inner.setConnection("connecting");
+  } else {
+    if (scenario === "switch") await controller.openSession("v1", "other");
+    await c.handle({ type: "setDraft", text: "下一条" }, "v1");
+    c.putAttachment("v1", { id: "next", kind: "file", name: "next.txt" });
+  }
+  release();
+  await sending;
+  if (scenario === "disconnect") {
+    assert.strictEqual(client.prompts.length, 0);
+    const failed = inner.pendingMessages.get(shell)?.[0];
+    assert.ok(failed && failed.status === "failed");
+    assert.strictEqual(failed.text, "第一条", "未提交的引用不能留在失败行里");
+    inner.setConnection("connected");
+    await c.handle({ type: "resendPending", requestId: failed.requestId }, "v1");
+    assert.strictEqual(promptText(client), "第一条", "重发不携带旧引用");
+  } else {
+    const key = scenario === "switch" ? "other" : shell;
+    assert.strictEqual(inner.drafts.get(key), "下一条", "不得清空认领期间输入的草稿");
+    assert.deepStrictEqual(c.attachmentIds("v1"), ["next"], "新附件不属于上一笔提交");
+    if (scenario === "switch") {
+      assert.strictEqual(client.prompts.length, 0, "来源窗口改绑后取消这次发送");
+      assert.strictEqual(inner.drafts.get(shell), "第一条", "原稿归还原会话");
+      assert.deepStrictEqual(c.attachmentIds("v2"), ["first"], "原附件随原稿归还");
+      assert.strictEqual(inner.pendingMessages.get(shell)?.length ?? 0, 0, "已回填的消息不再留失败行");
+    } else {
+      assert.strictEqual(promptText(client), "第一条");
+    }
+  }
+}
+console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑取消，断线重发不带旧引用 ✓");
+
 // ---------- 11. 连接失败、从未交给 transport 的自动引用不能随「重发」重放 ----------
 {
   const { c, client, frames } = makeController();

@@ -180,11 +180,11 @@ console.log("composerDraft: 连不上后台时那一行标成失败 ✓");
 //
 // 四个调用点（用户按发送 / 失败行上的重发 / ESC 后把排队消息接着发出去 / 摘不动队列时的回滚）
 // 共用 `submitMessage` 一条通道；`source` 只回答「这段内容是谁的」：
-// - `composer` = 输入框里那份 ⇒ 提交即清空（`beginSend` 与 `send` 里的复述都只对它做）；
+// - `composer` = 输入框里那份 ⇒ 只在 `beginSend` 同步清空一次；
 // - `retry` / `queue` = 失败那一行 / 排队区里那份 ⇒ **一个字都不许动输入框**：用户此刻
 //   可能正打着另一句话，清它就是数据丢失。
 {
-  // ① 清空两处都 gate 在 composer 上
+  // ① 清空只允许在 beginSend 的 composer 分支发生
   const begin = bodyOf("private beginSend(");
   const beginGate = begin.indexOf('if (source === "composer") {');
   const beginCommit = begin.indexOf("this.commitDraft(viewId)");
@@ -193,11 +193,10 @@ console.log("composerDraft: 连不上后台时那一行标成失败 ✓");
     "beginSend 的「提交即清空」必须在 `source === \"composer\"` 门内（重发 / 排队重发不许清）",
   );
   const send = bodyOf("private async send(");
-  const sendGate = send.indexOf('if (source === "composer") {');
-  const sendClear = send.indexOf("this.drafts.set(key, \"\")");
-  assert.ok(
-    sendGate >= 0 && sendClear > sendGate,
-    "send 里那处按会话键的「复述清空」同样只在输入框来源下发生",
+  assert.doesNotMatch(
+    send,
+    /this\.(?:commitDraft|commitAttachments|drafts\.set|attachments\.detach)\(/,
+    "send 不得再次清空草稿或把新附件移入上一笔提交",
   );
 
   // ② 重发走 `retry` 来源（它不是输入框里那份）

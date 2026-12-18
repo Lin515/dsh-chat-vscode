@@ -4551,9 +4551,9 @@ export class ChatController implements vscode.Disposable {
     let inFlight: SessionScope["presetSelection"];
     let target = id;
     try {
-      const repair = this.repairBlankPreset(scope);
-      if (repair) {
-        await repair;
+      const adoption = this.repairBlankPreset(scope);
+      if (adoption) {
+        await adoption;
         if (!this.followIsCurrent(scope, client, generation) || scope.presetQueued !== queued || scope.running) return;
         target = queued.id;
         if (target === scope.agentPreset) return;
@@ -4638,7 +4638,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 跟随流失效时撤销在途请求、末次目标和只读组装值，保留已记录的预设。 */
   private resetFollowPreset(scope: SessionScope): void {
-    scope.presetRepair = undefined;
+    scope.blankAdoption = undefined;
     scope.presetSelection = undefined;
     scope.presetQueued = undefined;
     if (scope.composedPreset) {
@@ -6353,7 +6353,7 @@ export class ChatController implements vscode.Disposable {
    * （那里绑完后推的也是同一份 `snapshotFor`）。
    *
    * 空壳的值由投影帧回填（这条路上不落实任何待建参数，理由见 `reuseOrCreateBlank`）。
-   * 认领（让服务端激活它、顺带弄清它记着的预设还在不在）由 `adoptBlankInBackground`
+   * 认领（让服务端激活它、顺带弄清它记着的预设还在不在）由 `adoptBlankForScope`
    * 随后补上——它是一趟往返，绝不能挡在切换前面。
    *
    * @returns 换绑成功 → true；拿不到域（客户端已经不在了）→ false，调用方退回异步那条路。
@@ -6364,7 +6364,7 @@ export class ChatController implements vscode.Disposable {
     if (!scope) return false;
     this.bindViewToSession(viewId, sessionId, scope);
     this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
-    void this.adoptBlankInBackground(scope);
+    void this.adoptBlankForScope(scope);
     return true;
   }
 
@@ -6809,27 +6809,27 @@ export class ChatController implements vscode.Disposable {
     }
   }
 
-  /** 只有原预设已从可用目录中消失才需要额外激活。界面隐藏选项或目录未知不算失效。 */
+  /** 复用在途认领；仅当可用目录明确缺少原预设时才发起修复。 */
   private repairBlankPreset(scope: SessionScope): Promise<void> | undefined {
-    if (scope.presetRepair) return scope.presetRepair;
+    if (scope.blankAdoption) return scope.blankAdoption;
     const id = scope.sessionId;
     const recorded = this.sessionPresets.get(id);
     if (!recorded || scope.running || !this.isBlankShell(id) || this.presetGeneration(scope) === undefined ||
         (scope.agentPreset && scope.agentPreset !== recorded)) return;
     const roster = agentPresetsFromList(this.agentPresetRoster);
     if (!roster.selectable || roster.options.some(option => option.id === recorded)) return;
-    return this.adoptBlankInBackground(scope);
+    return this.adoptBlankForScope(scope);
   }
 
   /** 「+」同步换绑或修复失效预设。只接受原会话的结果，失败由后续操作如实报告。 */
-  private adoptBlankInBackground(scope: SessionScope): Promise<void> | undefined {
-    if (scope.presetRepair) return scope.presetRepair;
+  private adoptBlankForScope(scope: SessionScope): Promise<void> | undefined {
+    if (scope.blankAdoption) return scope.blankAdoption;
     const { sessionId } = scope;
     if (!this.isBlankShell(sessionId)) return;
     const client = this.client;
     const generation = this.followGenerations.get(sessionId);
     if (!client || generation === undefined) return;
-    const repair = this.adoptBlankShell(sessionId)
+    const adoption = this.adoptBlankShell(sessionId)
       .then((created) => {
         if (created.sessionId !== sessionId) {
           // 服务端没认这条（它已经不是空壳了）而是另铸了一条：那条新会话没人绑，留在
@@ -6849,10 +6849,10 @@ export class ChatController implements vscode.Disposable {
         this.log(`[preset] 认领空壳 ${sessionId} 失败：${this.describeError(error)}`);
       })
       .finally(() => {
-        if (scope.presetRepair === repair) scope.presetRepair = undefined;
+        if (scope.blankAdoption === adoption) scope.blankAdoption = undefined;
       });
-    scope.presetRepair = repair;
-    return repair;
+    scope.blankAdoption = adoption;
+    return adoption;
   }
 
   /**
@@ -12156,29 +12156,29 @@ export class ChatController implements vscode.Disposable {
     let wasRunning = false;
     let authorityAtSubmit = 0;
     try {
-      const repair = this.repairBlankPreset(scope);
-      if (repair) {
+      const adoption = this.repairBlankPreset(scope);
+      if (adoption) {
         const client = this.client;
         const generation = this.followGenerations.get(scope.sessionId);
-        await repair;
-        if (generation === undefined || !this.followIsCurrent(scope, client, generation)) return false;
+        await adoption;
+        // 共享空壳时，原跟随流还在不代表发送窗口仍绑定它。取消时只归还原会话。
+        if (source === "composer" && this.scopeOfView(viewId) !== scope) {
+          this.retireEcho(requestId, "adoption-target-changed");
+          this.appendDraftForSession(scope.sessionId, draft, attachments, requestId);
+          return false;
+        }
+        if (generation === undefined || !this.followIsCurrent(scope, client, generation)) {
+          // 尚未提交。finally 会标记失败，重发不得把旧自动引用当成正文。
+          if (autoReference) this.rewriteEchoToDraft(requestId, draft);
+          return false;
+        }
       }
       // 发送前应用待生效的模型选择（切换即时生效于"下一轮"）
       await this.applyPendingModel(scope);
       // 切换焦点不取消已按下的发送，但在等待 RPC 时原连接、会话绑定或执行目录可能变了。
-      // 在清草稿、写提交记录和 normal/subagent prompt 之前收回失效引用的这次提交。
+      // 在写提交记录和 normal/subagent prompt 之前收回失效引用的这次提交。
       if (this.cancelStaleSelectionSubmit(autoReference, scope, viewId, draft, attachments, requestId)) {
         return false;
-      }
-      // 草稿与附件在 beginSend 里已清（空态那一步清的是窗口键，绑定后由
-      // `bindViewToSession` 迁到会话键）；这里按会话键复述一次，不依赖迁移链路的细节。
-      // **只对输入框来源做**：重发 / 排队重发的内容不是输入框里那份，清它等于擦掉用户的草稿。
-      // 附件这一次**并入同一个租约、不下发**：beginSend 那道移走已经把「空」推给界面了，
-      // 这里防的是「共享空壳：别的窗口的芯片在迁移合并时并进来」，没有新变化可广播。
-      if (source === "composer") {
-        const key = this.keyForView(viewId);
-        this.commitAttachments(viewId, requestId, { publish: false });
-        this.drafts.set(key, "");
       }
       // 子代理会话不收文件附件（官方同一条硬规则：`subagent/attachment-invalid`，
       // 「subagent continuation does not accept files」）——有文件芯片就直接不发，
@@ -13246,6 +13246,7 @@ export class ChatController implements vscode.Disposable {
         ...this.echoAnchorField(viewId),
       });
     }
+    // 只在按下发送时清一次。等待认领或模型切换期间新增的草稿和附件不属于本次提交。
     if (source === "composer") {
       this.commitDraft(viewId);
       this.commitAttachments(viewId, requestId);
@@ -13664,13 +13665,10 @@ export class ChatController implements vscode.Disposable {
    * **移走而不是销毁**（见 `dsh/attachmentLifecycle.ts`）：字节与在飞那一次上传都留着，
    * 失败回填（`appendDraft`）能把原来那些对象整份还回输入框；成功 / 撤回 / 命令 / 无回显的
    * 提交成功才由 `releaseLease` 最终释放。
-   *
-   * `publish: false` 给 `send` 里那次按会话键的复述：`beginSend` 已经下发过「空」了，
-   * 那次只是防「共享空壳：别的窗口的芯片在迁移合并时并进来」，没有新变化要广播。
    */
-  private commitAttachments(viewId: string, requestId: string, options?: { publish?: boolean }): void {
+  private commitAttachments(viewId: string, requestId: string): void {
     const key = this.keyForView(viewId);
-    const leased = this.attachments.detach(key, requestId, options);
+    const leased = this.attachments.detach(key, requestId);
     if (!leased) return;
     const echo = this.echoFor(requestId);
     if (echo) echo.attachments = [...leased];
