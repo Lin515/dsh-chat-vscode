@@ -90,6 +90,20 @@ console.log("styles: 选区引用从左侧省略，保留移除按钮 ✓");
 }
 console.log("styles: 弹层宽度视口感知 ✓");
 
+// ---------- 1a. 空态目录菜单：贴着按钮展开，但保留整列宽度 ----------
+//
+// 只把 Popover 改成相对按钮的 inline-flex 锚点时，`.popover.center` 的 `100%`
+// 会把菜单压成胶囊一样窄（420 宽预览实测 132px），根目录名和路径全被挤成省略号。
+// 因此定位容器只收窄高度（包住目录胶囊），宽度仍占满元信息列。
+{
+  assert.match(rule(".anchor"), /position:\s*relative/, "目录胶囊的锚点容器必须是定位基准");
+  const workspaceAnchor = rule(".empty-meta .meta-workspace-anchor");
+  assert.match(workspaceAnchor, /width:\s*100%/, "目录菜单的锚点容器必须占满元信息列");
+  assert.match(workspaceAnchor, /max-width:\s*100%/, "目录菜单的锚点容器不能撑出元信息列");
+  assert.match(workspaceAnchor, /justify-content:\s*center/, "目录胶囊在锚点容器里居中，菜单中心才与按钮重合");
+}
+console.log("styles: 目录菜单紧贴目录胶囊且保留整列宽度 ✓");
+
 // ---------- 1a. 自动化任务：窄侧栏下工具条 / 保存栏必须能收缩、按钮不被裁 ----------
 //
 // 320 宽的真实旧代夹具预览（`?width=320`）实测：工具条与保存栏都不横向溢出。关键

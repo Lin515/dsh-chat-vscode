@@ -122,7 +122,7 @@ function WorkspaceChip({ workspace }: { workspace?: WorkspaceView }) {
   }
 
   return (
-    <>
+    <span className="anchor meta-workspace-anchor">
       <button
         className="meta-chip"
         title={chosen ? `${chosen}\n${texts.dirSwitchRoot}` : texts.dirSwitchRoot}
@@ -133,12 +133,13 @@ function WorkspaceChip({ workspace }: { workspace?: WorkspaceView }) {
         {body}
         <IconChevronDown size={9} />
       </button>
-      {/* 向下展开、并相对**这一块**居中：与 agent 预设菜单同一套落位（`.empty-meta`
-          是定位祖先）；窄侧栏里菜单不会按触发按钮的对齐方向被裁掉一边。 */}
+      {/* 定位基准是只包着目录胶囊的锚点容器，不是整块元信息：容器高度等于按钮高度，
+          菜单因此紧贴按钮下方展开；容器宽度占满元信息列，菜单沿用原有宽度并相对
+          按钮居中，不会像直接挂在按钮窄盒上那样把根目录名和路径挤成省略号。 */}
       <Popover open={open} onClose={() => setOpen(false)} align="center" drop="down">
         <WorkspaceMenu view={view} onClose={() => setOpen(false)} />
       </Popover>
-    </>
+    </span>
   );
 }
 

@@ -4070,7 +4070,8 @@ button.changes-card-head:hover .changes-card-chevron,
    **一行一个**（用户 2026-09-22 口径）：这一页上下都是空的，两段信息挤在一行
    只会互相抢宽度——分开之后各自都能完整读，英文下也不会互相挤省略。
    `position: relative` 是给预设弹层用的**定位祖先**：菜单比那枚胶囊宽得多，
-   要对齐的是这一整块（见 primitives.tsx 的 `Popover`）。 */
+   要对齐的是这一整块（见 primitives.tsx 的 `Popover`）。工作目录菜单不跟整块走，
+   它以只包住目录胶囊的 `.anchor` 为定位基准，紧贴按钮下方展开。 */
 .empty-meta {
   position: relative;
   display: flex;
@@ -4084,6 +4085,15 @@ button.changes-card-head:hover .changes-card-chevron,
   width: min(100%, calc(340 * var(--dp)));
   max-width: 100%;
   min-width: 0;
+}
+
+/* 目录菜单的定位容器：高度只包目录胶囊，让菜单紧贴按钮下方展开；宽度占满
+   元信息列，让 Popover 的 `.center` 仍取得与预设菜单相同的可用宽度与居中基准
+   （胶囊在这块里居中，菜单中心与按钮中心重合）。 */
+.empty-meta .meta-workspace-anchor {
+  width: 100%;
+  max-width: 100%;
+  justify-content: center;
 }
 
 /* 一行元信息：文件夹 / 预设图标 + 一段可收缩的文字（+ 可改时的下箭头）。

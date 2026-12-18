@@ -223,6 +223,11 @@ for (const lang of ["zh", "en"] as const) {
   assert.ok(/post\(\{ type: "switchRoot", path \}\)/.test(source), "根目录点选发 switchRoot");
   assert.ok(/post\(\{ type: "pickOtherRoot" \}\)/.test(source), "「选择其他文件夹…」发 pickOtherRoot");
   assert.ok(/aria-haspopup="menu"/.test(source), "根目录形态是菜单入口（有 aria-haspopup）");
+  assert.match(
+    source,
+    /<span className="anchor meta-workspace-anchor">\s*<button[\s\S]*?<Popover open=\{open\} onClose=\{\(\) => setOpen\(false\)\} align="center" drop="down">/,
+    "目录菜单锚定在只包住目录胶囊的锚点容器上，紧贴按钮下方展开",
+  );
   const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
   const emptyGate = app.indexOf("state.messages.length === 0");
   const emptyState = app.indexOf("<EmptyState state={state} />");
