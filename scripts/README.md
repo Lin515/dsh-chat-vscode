@@ -177,7 +177,7 @@
 - [escapeOwner.test.ts](<escapeOwner.test.ts>) — ESC 归属链：手写事件链驱动真处理器（轨迹绘图区 `timelineEscape` + window 兜底 `escapeFallbackListener`），钉住菜单 > 原图 > 抽屉 > 并列浮层的先后、元素层消费后不停止生成、**只有会话页占据前景才停止**（轨迹页与抽屉在前景时不中止会话）、兜底唯一挂点与注销清理；原生 / 合成事件组字标记均放行，不关闭浮层、不停止、不阻止输入法默认行为。
 - [blankSessionReuse.test.ts](<blankSessionReuse.test.ts>) — 「空态必有壳、首条消息发给谁」：`reusableBlank` 的本地 blank 位（不许把已经说过话的会话当空壳接回来）、空壳上选的模型留得住、已经在一条空壳上再点「+」是完全 no-op、**空壳由窗口共享**（第二个窗口接回同一条，并发进入也只落一条）。
 - [blankSessionNoop.test.ts](<blankSessionNoop.test.ts>) — 历史空壳跟随流持有写锁时不额外创建会话；已停在空壳上点「+」完全 no-op，不清草稿、不修改选择、不发 RPC；无壳 / 内容会话则复用或新建，支持窗口共享。
-- [blankPresetAdopt.test.ts](<blankPresetAdopt.test.ts>) — 空壳认领、窗口共享与失效预设恢复（手动浏览不认领，改选或首次发送时修复）；历史会话的实际预设查询、切换、锁定与迟到回执隔离。
+- [blankPresetAdopt.test.ts](<blankPresetAdopt.test.ts>) — 空壳认领、窗口共享与失效预设恢复；写锁竞争导致认领返回其他 ID 时，窗口绑定与消息目标不变；历史会话的实际预设查询、切换、锁定与迟到回执隔离。
 - [subagentPanel.test.ts](<subagentPanel.test.ts>) — 子代理切换入口在标题上：标题点击展开「顶层会话 + 多层子代理树」，计数提示保留，当前行不可再点。
 - [subagentSwitch.test.ts](<subagentSwitch.test.ts>) — 子代理页切换的行为级回归：兄弟 / 多层树任意一层都能切，目标父会话与真实模式来自血缘索引，父目录随行且回收后回填到屏；树行显示名（list-only 标题 / 真 label 优先 / 后续标题变化）、索引节点完成未读与读后消除的最后一帧 wire patch，以及旧连接迟到的父目录 / 目录 RPC 不回填索引。
 - [subagentTree.test.ts](<subagentTree.test.ts>) — 子代理树的组装与界面计数：先序 / 层级、父链断开与环截断、当前会话多层后代计数、`subagentTree` 走会话状态片段。

@@ -84,6 +84,8 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
   }));
   /** 模拟服务端已激活的 Agent。需要模拟跟随流激活时，由用例显式加入。 */
   const live = new Set<string>();
+  /** 跟随流已持有写锁、尚未发布 Agent 的会话，由用例控制竞争窗口。 */
+  const activating = new Set<string>();
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const methods = () => calls.map((call) => call.method);
   const rowOf = (sessionId: unknown) => rows.find((row) => row.sessionId === String(sessionId));
@@ -93,6 +95,7 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
     get follow() { return follow; },
     rows,
     live,
+    activating,
     calls,
     methods,
     composedAgentPreset: DshClient.prototype.composedAgentPreset,
@@ -112,11 +115,6 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
     ) {
       calls.push({ method: "session/create", params: { ...target, ...(reuse === undefined ? {} : { sessionId: reuse }) } });
       if (reuse !== undefined) {
-        const row = rowOf(reuse);
-        // 真服务端：指名的那条已经开始过对话 / 写者不放手 / 归档了 → 另铸一条新的
-        if (!row || !row.blank) {
-          return { sessionId: `session-minted-${rows.length + 1}`, agentPreset: target.agentPreset ?? DEFAULT_PRESET };
-        }
         // 真服务端：认不出被点名的预设就整条失败（`agent-preset-registry` 的 `resolve`）
         if (target.agentPreset !== undefined && !ROSTER.includes(target.agentPreset)) {
           throw new DshApiError("agent-preset/not-found", `Unknown agent preset: ${target.agentPreset}`, {
@@ -124,10 +122,13 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
             available: ROSTER,
           });
         }
-        // 认领成功：Agent 就此活着；预设按请求走，没点名就是部署默认（服务端 `defaultId`）
-        row.preset = target.agentPreset ?? DEFAULT_PRESET;
-        live.add(row.sessionId);
-        return { sessionId: row.sessionId, agentPreset: row.preset };
+        // 跟随流持有写锁时，即使仍是空壳也不能复用，走下方的新建分支。
+        const row = rowOf(reuse);
+        if (row?.blank && !activating.has(reuse)) {
+          row.preset = target.agentPreset ?? DEFAULT_PRESET;
+          live.add(row.sessionId);
+          return { sessionId: row.sessionId, agentPreset: row.preset };
+        }
       }
       const sessionId = `session-new-${rows.length + 1}`;
       rows.push({
@@ -439,6 +440,27 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   await settle();
   assert.deepStrictEqual(client.calls.filter(call => call.method === "session/prompt").map(call => call.params),
     [{ sessionId: SHELL, active: true }], "首次发送前恢复失效预设，只向原会话提交一次");
+}
+
+// 对照上一例：默认预设兜底认领遇到写锁，服务端返回其他 ID。只验证路由，不假定原 Agent 已激活。
+{
+  const { c, client } = makeController([{ sessionId: SHELL, preset: GONE }]);
+  c.bindView("v1");
+  await c.refreshSessions();
+  client.activating.add(SHELL);
+  await c.openSession("v1", SHELL);
+  await settle();
+  assert.ok(!client.methods().includes("session/create"), "浏览历史本身不触发认领");
+  await c.handle({ type: "send", text: "第一条", gesture: "enter" }, "v1");
+  await settle();
+
+  const minted = client.rows.find(row => row.sessionId !== SHELL);
+  assert.ok(minted && client.live.has(minted.sessionId), "前置：写锁阻止复用，夹具确实另建了可用会话");
+  assert.strictEqual(minted.preset, DEFAULT_PRESET, "另建的会话使用兜底预设");
+  assert.strictEqual(client.presetOf(SHELL), GONE, "兜底预设不能写到未认领的原会话");
+  assert.strictEqual(c.viewSessions.get("v1"), SHELL, "认领返回其他 ID 不得改变窗口绑定");
+  assert.deepStrictEqual(client.calls.filter(call => call.method === "session/prompt").map(call => call.params.sessionId),
+    [SHELL], "只向原会话提交一次，不向另建的会话发送消息");
 }
 
 {
