@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.17.3（2026-12-19）
+
+### 中文
+
+- 修复：从历史记录打开空会话时，不再额外创建空对话。
+- 修复：在空会话中等待首条消息发送时，新输入的草稿和附件不会被清空，切换会话后未发送的内容会退回原会话。
+- 修复：首条消息提交前断线时，重发不再附带原先自动引用的编辑器选区。
+- 改进：新对话页的工作目录菜单紧贴目录按钮下方展开。
+
+### English
+
+- Fixed: Opening an empty conversation from history no longer creates an extra conversation.
+- Fixed: While the first message is waiting to send, new draft text and attachments are preserved, and switching conversations returns the unsent message to the original conversation.
+- Fixed: If the connection drops before the first message is submitted, retrying no longer includes the editor selection that was automatically attached.
+- Improved: The working directory menu on the new chat page now opens directly below the directory button.
+
 ## 0.17.2（2026-12-17）
 
 ### 中文
