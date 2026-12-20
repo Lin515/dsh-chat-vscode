@@ -545,6 +545,16 @@ function renderBody(view: ExtraToolView, tool: ToolCallView, texts = zh): string
   assert.deepStrictEqual(heading, { title: "Code" }, "源码行标题 Code，无摘要，无图标覆盖");
   assert.deepStrictEqual(extraHeading(toolWith(running), zh), { title: "代码" });
 
+  // 官方 ProgramCallRow：程序行的标题是参数里的 description（首行），不是通用「代码」。
+  const described = extraToolOf(
+    facts("cua_run_code", { description: "Capture the window\nMore detail", code }, { settled: false }),
+  );
+  assert.ok(described && described.kind === "cua_run_code");
+  assert.strictEqual(described.description, "Capture the window", "description 只取首行");
+  assert.deepStrictEqual(extraHeading(toolWith(described, { status: "running" }), en), { title: "Capture the window" });
+  assert.deepStrictEqual(extraHeading(toolWith(described), zh), { title: "Capture the window" });
+  assert.strictEqual(extraHeading(toolWith(described), zh)?.detail, undefined, "成功 / 运行中的程序行不带摘要");
+
   const ok = extraToolOf(
     facts("cua_run_code", { code }, {
       output: "clicked\nnext",
@@ -568,6 +578,18 @@ function renderBody(view: ExtraToolView, tool: ToolCallView, texts = zh): string
   assert.ok(failed && failed.kind === "cua_run_code");
   assert.strictEqual(failed.state, "error");
   assert.strictEqual(extraHeading(toolWith(failed, { status: "error" }), en)?.detail, "TypeError: bad");
+  const failedDescribed = extraToolOf(
+    facts("cua_run_code", { description: "Capture the window", code }, {
+      isError: true,
+      output: "TypeError: bad\n    at line 2",
+      content: [{ type: "text", text: "TypeError: bad\n    at line 2" }],
+    }),
+  );
+  assert.ok(failedDescribed && failedDescribed.kind === "cua_run_code");
+  assert.deepStrictEqual(extraHeading(toolWith(failedDescribed, { status: "error" }), en), {
+    title: "Capture the window",
+    detail: "TypeError: bad",
+  });
 
   const stopped = extraToolOf(facts("cua_run_code", { code }, { interrupted: true }));
   assert.ok(stopped && stopped.kind === "cua_run_code");
@@ -578,6 +600,7 @@ function renderBody(view: ExtraToolView, tool: ToolCallView, texts = zh): string
   const noCode = extraToolOf(facts("cua_run_code", { description: "x" }));
   assert.ok(noCode && noCode.kind === "cua_run_code");
   assert.strictEqual(noCode.body, '{\n  "description": "x"\n}');
+  assert.strictEqual(noCode.description, "x");
   const partial = extraToolOf(facts("cua_run_code", {}, { argsRaw: '{"code":"const x', settled: false }));
   assert.ok(partial && partial.kind === "cua_run_code");
   assert.strictEqual(partial.body, '{"code":"const x');
@@ -598,6 +621,12 @@ function renderBody(view: ExtraToolView, tool: ToolCallView, texts = zh): string
   assert.ok(withImage && withImage.kind === "cua_run_code");
   const tool = toolWith(withImage, { images: ["data:image/png;base64,AAA"] });
   const html = renderBody(withImage, tool, zh);
+  assert.ok(html.includes("extra-code-nested"), "源码与输出缩进在官方 nested 引导线内");
+  assert.ok(html.includes("extra-code-heading") && html.includes("源代码"), "展开体直接显示「源代码」说明行，不依赖额外点击");
+  const headingAt = html.indexOf("extra-code-heading");
+  const codeAt = html.indexOf("extra-code-scroll");
+  const outAt = html.indexOf("extra-io-card");
+  assert.ok(headingAt >= 0 && codeAt > headingAt && outAt > codeAt, "顺序为说明行 → 源码块 → OUT 卡");
   assert.ok(html.includes("extra-code-scroll"), "源码块在展开体里");
   assert.ok(html.includes("typescript"), "源码块语言为 typescript");
   assert.ok(html.includes("const app = await cua.getApp"), "代码正文保留");
@@ -637,12 +666,17 @@ const RECEIPT: TimelineTaskReceipt = {
   assert.deepStrictEqual(heading, { title: "更新任务进展", detail: "Ship release · 25.00% → 75.00%" });
   assert.strictEqual(extraHeading(toolWith(view), en)?.title, "Update task progress");
   assert.strictEqual(extraHeading(toolWith(view), en)?.detail, "Ship release · 25.00% → 75.00%");
+  // 展开后行头只保留标题，不再重复任务名与百分比（官方 TaskCard 的展开态）。
+  assert.deepStrictEqual(extraHeading(toolWith(view), zh, true), { title: "更新任务进展" });
+  assert.strictEqual(extraHeading(toolWith(view), en, true)?.detail, undefined);
+  assert.deepStrictEqual(extraHeading(toolWith(view), en, true), { title: "Update task progress" });
 
   // 相同显示精度只显示后值。
   const same = { ...RECEIPT, before: 0.50011, after: 0.50012 };
   const sameView = extraToolOf(facts("timeline_tasks", {}, { meta: { timeline: same } }));
   assert.ok(sameView && sameView.kind === "timeline_tasks");
   assert.strictEqual(extraHeading(toolWith(sameView), zh)?.detail, "Ship release · 50.01%");
+  assert.strictEqual(extraHeading(toolWith(sameView), zh, true)?.detail, undefined);
 
   // trim 后的 id 是解析值。
   const trimmed = extraToolOf(
@@ -928,12 +962,19 @@ const RECEIPT: TimelineTaskReceipt = {
   assert.ok(!selectors.includes("row-body.tool-special"), "公共去框由 shell 的全局样式负责，不在这里重复写");
   assert.ok(!css.includes("--dsw-"), "只用扩展 tokens，不引用官方主题变量");
   assert.ok(/\.extra-io-card\s*\{[^}]*grid-template-columns:\s*max-content minmax\(0,\s*1fr\)/s.test(css));
+  assert.ok(/\.extra-io-card\s*\{[^}]*margin:\s*calc\(4 \* var\(--dp\)\) 0 calc\(4 \* var\(--dp\)\) calc\(4 \* var\(--dp\)\)/s.test(css), "IN/OUT 卡对齐官方 ioCard 的 4px 左缩进与上下间距");
+  assert.ok(/\.extra-io-card\s*\{[^}]*border-radius:\s*var\(--radius\)/s.test(css), "IN/OUT 卡用大一级圆角对齐官方 ioCard");
   assert.ok(/\.extra-io-section\s*\{[^}]*grid-template-columns:\s*subgrid/s.test(css));
   assert.ok(/\.extra-io-section\s*\{[^}]*max-height:/s.test(css), "IN/OUT 各段各自限高滚动");
   assert.ok(/\.extra-io-text\s*\{[^}]*white-space:\s*pre-wrap/s.test(css));
   assert.ok(/\.extra-io-text\[data-error\]\s*\{[^}]*color:\s*var\(--error\)/s.test(css));
   assert.ok(/\.extra-code-scroll\s*\{[^}]*max-height:\s*calc\(260 \* var\(--dp\)\)/s.test(css));
   assert.ok(/\.extra-code-scroll\s*\{[^}]*overflow-y:\s*auto/s.test(css));
+  assert.ok(/\.extra-code-nested\s*\{[^}]*margin:\s*calc\(4 \* var\(--dp\)\) 0 calc\(2 \* var\(--dp\)\) calc\(22 \* var\(--dp\)\)/s.test(css), "源码区缩进到官方 nested 的 22px 引导线");
+  assert.ok(/\.extra-code-nested\s*\{[^}]*padding-left:\s*calc\(8 \* var\(--dp\)\)/s.test(css));
+  assert.ok(/\.extra-code-nested\s*\{[^}]*border-left:\s*0\.5px solid var\(--border\)/s.test(css));
+  assert.ok(/\.extra-code-heading\s*\{[^}]*display:\s*flex/s.test(css));
+  assert.ok(!/\.extra-code-heading\s*\{[^}]*cursor:\s*pointer/s.test(css), "「源代码」说明行不是无功能按钮");
   assert.ok(/\.extra-timeline-task\s*\{/.test(css) && !/\.extra-timeline-task\s*\{[^}]*cursor:\s*pointer/s.test(css), "只读任务行没有手型光标");
   assert.ok(!css.includes("timeline-card-open"), "不放打开任务树的按钮样式");
   assert.ok(!css.includes(".extra-timeline-task:hover"), "只读任务行没有悬停底色");

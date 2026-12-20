@@ -597,6 +597,8 @@ export type ExtraToolView =
   | {
       kind: "cua_run_code";
       state: ExtraToolState;
+      /** 程序描述（参数里的 description 首行）；行头标题优先用它，缺失时回退到通用代码标题。 */
+      description?: string;
       /** 源码正文（参数里的 code；参数未完整时是格式化后的原始 JSON / 原文）。 */
       body?: string;
       /** 结果内容块（text / image 元数据 / other）；运行中为空。 */
@@ -663,11 +665,19 @@ function cuaViewOf(facts: ToolCardFacts): ExtraToolView {
 function cuaCodeViewOf(facts: ToolCardFacts): ExtraToolView {
   const state = stateOf(facts);
   let body: string | undefined;
+  let description: string | undefined;
   if (facts.argsRaw !== "") {
     try {
       const parsed = JSON.parse(facts.argsRaw) as unknown;
-      if (isRecord(parsed) && typeof parsed.code === "string" && parsed.code !== "") {
-        body = parsed.code;
+      if (isRecord(parsed)) {
+        if (typeof parsed.description === "string" && parsed.description !== "") {
+          description = firstLine(parsed.description);
+        }
+        if (typeof parsed.code === "string" && parsed.code !== "") {
+          body = parsed.code;
+        } else {
+          body = JSON.stringify(parsed, null, 2);
+        }
       } else {
         body = JSON.stringify(parsed, null, 2);
       }
@@ -678,6 +688,7 @@ function cuaCodeViewOf(facts: ToolCardFacts): ExtraToolView {
   return {
     kind: "cua_run_code",
     state,
+    ...(description === undefined ? {} : { description }),
     ...(body === undefined ? {} : { body }),
     result: facts.settled ? resultPartsOf(facts.content, facts.output) : [],
   };

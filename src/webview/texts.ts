@@ -1024,6 +1024,8 @@ export interface Texts {
   /** `others` 变体的兜底标题（官方 `tool.title.generic`）。 */
   toolGeneric: string;
   toolCode: string;
+  /** 程序调用展开体里源码行的标题（官方 `tool.title.code`）。 */
+  toolSourceCode: string;
   /** `skill` 工具的自有标题（官方 `SkillRow` 的 `row.title`）。 */
   toolSkill: string;
   /** `apply_patch` 的自有标题（官方 `tool.title.applyPatch`）。 */

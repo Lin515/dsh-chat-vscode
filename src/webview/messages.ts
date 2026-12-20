@@ -1649,6 +1649,8 @@ export const MESSAGES = {
   toolRemoveCordis: { zh: "移除插件", en: "Remove plugin" },
   toolGeneric: { zh: "工具调用", en: "Tool call" },
   toolCode: { zh: "代码", en: "Code" },
+  /** 程序调用展开体里源码行的标题（官方 `tool.title.code`）。 */
+  toolSourceCode: { zh: "源代码", en: "Source code" },
   /** `skill` 工具节点自有标题（官方 `SkillRow` 的 `row.title`）。 */
   toolSkill: { zh: "加载技能", en: "Skill" },
   /** `apply_patch` 的自有标题（官方 `tool.title.applyPatch`）。 */

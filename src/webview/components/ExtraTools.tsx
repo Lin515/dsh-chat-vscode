@@ -25,7 +25,7 @@ import type {
 import { keyChord, keyPlatformOf, modifiedLabel, type CuaKeyPlatform } from "../../shared/cuaKeys";
 import { textsLocale, useTexts, type Texts } from "../texts";
 import { dpLength } from "../uiScale";
-import { IconCheck, IconChevronRight, IconClock } from "../icons";
+import { IconCheck, IconChevronRight, IconClock, IconCodeOutline } from "../icons";
 import { CodeBlock } from "./CodeBlock";
 import { ImageGallery } from "./Images";
 
@@ -194,11 +194,13 @@ function timelineStatusLabel(status: TimelineTaskStatus, texts: Texts): string {
  * 专用工具的行头（标题 / 摘要 / 图标）。
  * @param tool - 工具调用视图；读取其中的 `extra`。
  * @param texts - 当前语言词典。
+ * @param open - 该行是否已展开；展开时 timeline 行头不重复任务摘要（官方 `DisclosureRow` 只保留标题）。
  * @returns 覆盖后的行头；没有专用视图时返回 undefined。
  */
 export function extraHeading(
   tool: ToolCallView,
   texts: Texts,
+  open = false,
 ): { title: string; detail?: string; icon?: ReactNode } | undefined {
   const extra = tool.extra;
   if (!extra) return undefined;
@@ -235,7 +237,8 @@ export function extraHeading(
       return { title, icon: cuaActionIcon(extra.action), ...(detail === "" ? {} : { detail }) };
     }
     case "cua_run_code": {
-      const title = texts.toolCode;
+      // 官方 `ProgramCallRow`：无子调用的程序行以 description 为标题，缺失时才回退通用标题。
+      const title = extra.description ?? texts.toolCode;
       if (extra.state === "error") {
         const reason = firstLine(toolRowResultText(extra.result, texts));
         return reason === "" ? { title } : { title, detail: reason };
@@ -244,10 +247,12 @@ export function extraHeading(
     }
     case "timeline_tasks": {
       const receipt = extra.receipt;
-      return {
-        title: texts.toolTimelineUpdate,
-        detail: `${receipt.title} · ${changeText(receipt.before, receipt.after)}`,
-      };
+      return open
+        ? { title: texts.toolTimelineUpdate }
+        : {
+            title: texts.toolTimelineUpdate,
+            detail: `${receipt.title} · ${changeText(receipt.before, receipt.after)}`,
+          };
     }
   }
 }
@@ -488,8 +493,13 @@ export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolC
         images.length > 0 ? (
           <ImageGallery alt={texts.toolImageAlt} sources={images.map((src) => ({ src }))} />
         ) : undefined;
+      // 官方程序调用展开后先列出缩进在引导线内的「源代码」行：源码块与输出卡都归它。
       return (
-        <>
+        <div className="extra-code-nested">
+          <div className="extra-code-heading">
+            <IconCodeOutline size={14} />
+            <span>{texts.toolSourceCode}</span>
+          </div>
           {view.body !== undefined ? (
             <div className="extra-code-scroll">
               <CodeBlock
@@ -505,7 +515,7 @@ export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolC
             texts={texts}
             media={media}
           />
-        </>
+        </div>
       );
     }
     case "timeline_tasks":
