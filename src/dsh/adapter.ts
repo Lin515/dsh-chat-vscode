@@ -2966,12 +2966,28 @@ export class SessionAdapter {
         const existing = this.toolSegments.get(callId);
         if (!existing) {
           this.upsertToolCall(Date.now(), callId, chunk.name ?? "tool", chunk.argumentsDelta, message.id);
-        } else {
-          const target = this.byId.get(existing.messageId);
-          const segment = target?.segments.find((s) => s.id === existing.segmentId);
-          if (target && segment && segment.kind === "tool") {
-            segment.tool.input = (segment.tool.input ?? "") + chunk.argumentsDelta;
-            segment.tool.status = "running";
+          break;
+        }
+        const target = this.byId.get(existing.messageId);
+        const segment = target?.segments.find((s) => s.id === existing.segmentId);
+        if (target && segment && segment.kind === "tool") {
+          const tool = segment.tool;
+          // 名称通常只在首帧出现，后续帧省略时沿用已记下的名字；首帧没有名称
+          // （只能先落占位名）时，后续帧补来的名称要采用并触发视图重算。
+          const name = chunk.name || tool.name;
+          const nameChanged = name !== tool.name;
+          if (nameChanged) tool.name = name;
+          tool.status = "running";
+          const argsRaw = (tool.input ?? "") + chunk.argumentsDelta;
+          // 专用行由参数直接派生视图：Office / CUA 的运行中视图必带 `tool.extra`，
+          // `present` / `read_image` 的摘要与路径另按精确名重算。普通长输入（write 等）
+          // 不做逐帧全量摘要 / diff 解析，只累加 input；timeline_tasks 只在结算后建视图。
+          if (nameChanged || tool.extra !== undefined || name === "present" || name === "read_image") {
+            // 复用 durable 建卡那条路：按最新累计参数重算摘要 / extra / card / 目标，
+            // 原地更新同一段落与工具对象（id / startedAt / 所属消息保持不变）。
+            this.upsertToolCall(Date.now(), callId, name, argsRaw, target.id, tool.parentCallId);
+          } else {
+            tool.input = argsRaw;
             this.emit({ type: "message/segment", messageId: target.id, segment: { ...segment } });
           }
         }

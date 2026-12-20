@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { SessionAdapter } from "../src/dsh/adapter";
 import { expandAssistantStream } from "../src/dsh/assistantStream";
 import type { MessageView, Segment } from "../src/shared/chat";
+import type { HostToWebview } from "../src/shared/ipc";
 
 /**
  * 收集帧并维护一份消息快照，模拟 webview 的状态归约。
@@ -29,8 +30,11 @@ function harness() {
   const messages: MessageView[] = [];
   /** 收下 patch 帧（`running` / `hasMoreHistory` 这类状态面）：按顺序记，供断言查。 */
   const patches: Record<string, unknown>[] = [];
+  /** 传输快照：与真实 IPC 一样深拷贝，避免后续原地更新污染已发出的帧。 */
+  const frames: HostToWebview[] = [];
   const adapter = new SessionAdapter((original) => {
     const frame = structuredClone(original);
+    frames.push(frame);
     switch (frame.type) {
       case "messages/reset":
         messages.length = 0;
@@ -69,11 +73,39 @@ function harness() {
         break;
     }
   });
-  return { adapter, messages, patches };
+  return { adapter, messages, patches, frames };
 }
 
 const thinkingSegments = (messages: MessageView[]): Extract<Segment, { kind: "thinking" }>[] =>
   messages.flatMap((m) => m.segments.filter((s): s is Extract<Segment, { kind: "thinking" }> => s.kind === "thinking"));
+
+const toolSegments = (messages: MessageView[]): Extract<Segment, { kind: "tool" }>[] =>
+  messages.flatMap((m) => m.segments.filter((s): s is Extract<Segment, { kind: "tool" }> => s.kind === "tool"));
+
+function streamToolDelta(
+  adapter: SessionAdapter,
+  attemptId: string,
+  frameIndex: number,
+  id: string,
+  name: string | undefined,
+  argumentsDelta: string,
+  time: number,
+): void {
+  adapter.applyAssistantStream({
+    type: "chunk",
+    attemptId,
+    revision: 1,
+    index: frameIndex,
+    time,
+    chunk: {
+      type: "tool-call-delta",
+      index: 0,
+      id,
+      ...(name === undefined ? {} : { name }),
+      argumentsDelta,
+    },
+  });
+}
 
 // ---------- A0. 助手消息里的图片块不能被静默丢弃 ----------
 //
@@ -640,6 +672,224 @@ console.log("thinkingStream: 多余/迟到的叠加层不打折（不造重复 i
   assert.deepStrictEqual(expandAssistantStream(undefined), [], "没有基线时是空表，不是异常");
 }
 console.log("thinkingStream: 基线紧凑记录展开（坏记录跳过） ✓");
+
+// ---------- A3e. tool-call-delta 后续帧按累计参数刷新专用工具的运行期视图 ----------
+//
+// 流式工具参数是分帧到达的：首帧往往只有 `{`，后面才补全成完整 JSON。
+// 后续帧只累加 `input` 会让首帧派生出来的 `extra` / 摘要停在半截，直到 durable
+// `tool/call` 才恢复。这里用真实 SessionAdapter 分帧，并检查传输快照与结算。
+{
+  const { adapter, messages, frames } = harness();
+  const t = Date.now();
+  adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+  adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+  const read = () => {
+    const list = toolSegments(messages).filter((segment) => segment.tool.id === "code-1");
+    assert.strictEqual(list.length, 1, "同一 callId 只能有一条工具行");
+    return list[0]!;
+  };
+
+  streamToolDelta(adapter, "att1", 0, "code-1", "cua_run_code", "{", t + 10);
+  const first = read();
+  const segmentId = first.id;
+  const startedAt = first.tool.startedAt;
+  assert.strictEqual(first.tool.name, "cua_run_code");
+  assert.strictEqual(first.tool.input, "{");
+  assert.ok(first.tool.extra && first.tool.extra.kind === "cua_run_code");
+  assert.strictEqual(first.tool.extra.body, "{");
+  assert.strictEqual(first.tool.extra.description, undefined);
+
+  // 后续帧省略 name（协议可选）：沿用首帧名称，半截参数也继续更新源码原文。
+  streamToolDelta(adapter, "att1", 1, "code-1", undefined, '"description":"print output",', t + 20);
+  const middle = read();
+  assert.strictEqual(middle.id, segmentId);
+  assert.strictEqual(middle.tool.startedAt, startedAt);
+  assert.strictEqual(middle.tool.input, '{"description":"print output",');
+  assert.ok(middle.tool.extra && middle.tool.extra.kind === "cua_run_code");
+  assert.strictEqual(middle.tool.extra.body, '{"description":"print output",', "半截 JSON 作为源码原文继续更新");
+  assert.strictEqual(middle.tool.extra.description, undefined, "未解析成完整 JSON 前不猜 description");
+
+  streamToolDelta(adapter, "att1", 2, "code-1", "cua_run_code", '"code":"inspect(1)"}', t + 30);
+  const fullArgs = '{"description":"print output","code":"inspect(1)"}';
+  const live = read();
+  assert.strictEqual(live.id, segmentId);
+  assert.strictEqual(live.tool.startedAt, startedAt);
+  assert.strictEqual(live.tool.input, fullArgs);
+  assert.deepStrictEqual(live.tool.extra, {
+    kind: "cua_run_code",
+    state: "running",
+    description: "print output",
+    body: "inspect(1)",
+    result: [],
+  });
+
+  // 传输快照（harness 已 structuredClone）最后一帧就是最新累计参数派生值。
+  const segmentFrames = frames.filter((frame) => frame.type === "message/segment");
+  const lastFrame = segmentFrames[segmentFrames.length - 1];
+  assert.ok(lastFrame && lastFrame.type === "message/segment");
+  assert.strictEqual(lastFrame.segment.id, segmentId);
+  assert.ok(lastFrame.segment.kind === "tool");
+  assert.deepStrictEqual(lastFrame.segment.tool.extra, live.tool.extra);
+  assert.strictEqual(lastFrame.segment.tool.input, fullArgs);
+
+  // durable tool/call 重放完整参数：同一节点、同一开始时刻，派生值保持正确。
+  adapter.applyEvent({
+    type: "tool/call",
+    seq: 2,
+    time: t + 40,
+    data: { turn: 1, step: 0, callId: "code-1", name: "cua_run_code", arguments: fullArgs },
+  });
+  const durable = read();
+  assert.strictEqual(durable.id, segmentId);
+  assert.strictEqual(durable.tool.startedAt, startedAt);
+  assert.deepStrictEqual(durable.tool.extra, live.tool.extra);
+
+  // 结算：仍是同一节点，状态/结果落到专用视图。
+  adapter.applyEvent({
+    type: "tool/result",
+    seq: 3,
+    time: t + 50,
+    data: {
+      turn: 1,
+      step: 0,
+      message: {
+        id: "r-code-1",
+        role: "tool",
+        toolCallId: "code-1",
+        source: { kind: "tool", callId: "code-1" },
+        content: [{ type: "text", text: "printed output" }],
+      },
+    },
+  });
+  const settled = read();
+  assert.strictEqual(settled.id, segmentId);
+  assert.strictEqual(settled.tool.startedAt, startedAt);
+  assert.strictEqual(settled.tool.status, "ok");
+  assert.ok(settled.tool.extra && settled.tool.extra.kind === "cua_run_code");
+  assert.strictEqual(settled.tool.extra.state, "ok");
+  assert.strictEqual(settled.tool.extra.description, "print output");
+  assert.strictEqual(settled.tool.extra.body, "inspect(1)");
+  assert.deepStrictEqual(settled.tool.extra.result, [{ type: "text", text: "printed output" }]);
+}
+console.log("thinkingStream: tool-call-delta 按累计参数刷新 cua_run_code 源码并保持结算身份 ✓");
+
+{
+  // cua / Office：空参数首帧已有 extra（半截视图），后续帧要跟着累计参数重算动作/摘要/路径。
+  const { adapter, messages } = harness();
+  const t = Date.now();
+  adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+  adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+  const find = (id: string) => {
+    const list = toolSegments(messages).filter((segment) => segment.tool.id === id);
+    assert.strictEqual(list.length, 1);
+    return list[0]!.tool;
+  };
+
+  streamToolDelta(adapter, "att1", 0, "cua-1", "cua", "", t + 10);
+  const cuaEmpty = find("cua-1");
+  assert.ok(cuaEmpty.extra && cuaEmpty.extra.kind === "cua");
+  assert.strictEqual(cuaEmpty.extra.argsRaw, "");
+  assert.strictEqual(cuaEmpty.extra.action, undefined);
+  assert.deepStrictEqual(cuaEmpty.extra.detail, { type: "none" });
+
+  streamToolDelta(adapter, "att1", 1, "cua-1", undefined, '{"method":"pressKey","params":{"key":', t + 20);
+  const cuaPartial = find("cua-1");
+  assert.ok(cuaPartial.extra && cuaPartial.extra.kind === "cua");
+  assert.strictEqual(cuaPartial.extra.argsRaw, '{"method":"pressKey","params":{"key":');
+  assert.strictEqual(cuaPartial.extra.action, undefined, "半截 JSON 不猜动作");
+
+  streamToolDelta(adapter, "att1", 2, "cua-1", undefined, '"a"}}', t + 30);
+  const cuaFull = find("cua-1");
+  assert.ok(cuaFull.extra && cuaFull.extra.kind === "cua");
+  assert.strictEqual(cuaFull.extra.action, "pressKey");
+  assert.deepStrictEqual(cuaFull.extra.detail, { type: "keys", modifiers: [], key: "a" });
+  assert.strictEqual(cuaFull.extra.argsRaw, '{"method":"pressKey","params":{"key":"a"}}');
+  assert.deepStrictEqual(cuaFull.extra.result, []);
+
+  streamToolDelta(adapter, "att1", 3, "office-1", "document_convert", "{", t + 40);
+  const officePartial = find("office-1");
+  assert.ok(officePartial.extra && officePartial.extra.kind === "office");
+  assert.strictEqual(officePartial.extra.summary, "");
+  assert.strictEqual(officePartial.extra.filePath, undefined);
+
+  streamToolDelta(adapter, "att1", 4, "office-1", undefined, '"input":"/repo/report.docx","format":"pdf"}', t + 50);
+  const officeFull = find("office-1");
+  assert.ok(officeFull.extra && officeFull.extra.kind === "office");
+  assert.strictEqual(officeFull.extra.action, "convert");
+  assert.strictEqual(officeFull.extra.summary, "/repo/report.docx → pdf");
+  assert.strictEqual(officeFull.extra.filePath, "/repo/report.docx");
+}
+console.log("thinkingStream: tool-call-delta 刷新 cua 动作与 Office 摘要/路径 ✓");
+
+{
+  // present / read_image 的精确名路径，以及首帧没有 name、后续帧才补名称的情况。
+  const { adapter, messages, frames } = harness();
+  const t = Date.now();
+  adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+  adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+  const find = (id: string) => {
+    const list = toolSegments(messages).filter((segment) => segment.tool.id === id);
+    assert.strictEqual(list.length, 1);
+    return list[0]!.tool;
+  };
+
+  streamToolDelta(adapter, "att1", 0, "present-1", "present", "{", t + 10);
+  assert.strictEqual(find("present-1").detail, "{");
+  streamToolDelta(adapter, "att1", 1, "present-1", undefined, '"files":[{"path":"out/a.md"},', t + 20);
+  assert.strictEqual(find("present-1").detail, '{"files":[{"path":"out/a.md"},', "半截 JSON 原样显示");
+  streamToolDelta(adapter, "att1", 2, "present-1", undefined, '{"path":"out/b.pdf"}]}', t + 30);
+  const present = find("present-1");
+  assert.strictEqual(present.detail, "out/a.md, out/b.pdf");
+  assert.strictEqual(present.command, "out/a.md, out/b.pdf");
+  assert.strictEqual(present.input, '{"files":[{"path":"out/a.md"},{"path":"out/b.pdf"}]}');
+
+  // 首帧无 name：先落占位名；后续帧带 name 时更新名称并立即按专用工具重算。
+  streamToolDelta(adapter, "att1", 3, "late-1", undefined, '{"file_path":', t + 40);
+  assert.strictEqual(find("late-1").name, "tool");
+  streamToolDelta(adapter, "att1", 4, "late-1", "read_image", '"/repo/shot.png"}', t + 50);
+  const late = find("late-1");
+  assert.strictEqual(late.name, "read_image");
+  assert.strictEqual(late.input, '{"file_path":"/repo/shot.png"}');
+  assert.strictEqual(late.detail, "/repo/shot.png");
+  assert.strictEqual(late.command, "/repo/shot.png");
+  assert.strictEqual(late.filePath, "/repo/shot.png");
+
+  const lastSegmentFrame = frames
+    .filter((frame) => frame.type === "message/segment")
+    .find((frame) => frame.type === "message/segment" && frame.segment.id === "tool:late-1");
+  assert.ok(lastSegmentFrame && lastSegmentFrame.type === "message/segment");
+  assert.ok(lastSegmentFrame.segment.kind === "tool");
+  assert.strictEqual(lastSegmentFrame.segment.tool.name, "read_image");
+  assert.strictEqual(lastSegmentFrame.segment.tool.detail, "/repo/shot.png");
+}
+console.log("thinkingStream: tool-call-delta 刷新 present/read_image 摘要与迟到名称 ✓");
+
+{
+  // 无关长输入（write）仍只累加 input，不逐帧全量重算派生字段，也不换节点身份。
+  const { adapter, messages } = harness();
+  const t = Date.now();
+  adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+  adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+  const find = () => {
+    const list = toolSegments(messages).filter((segment) => segment.tool.id === "write-1");
+    assert.strictEqual(list.length, 1);
+    return list[0]!;
+  };
+  streamToolDelta(adapter, "att1", 0, "write-1", "write", '{"file_path":"src/a.ts","content":"', t + 10);
+  const first = find();
+  const startedAt = first.tool.startedAt;
+  const firstDiff = first.tool.diff;
+  streamToolDelta(adapter, "att1", 1, "write-1", undefined, "const a = 1;\\nconst b = 2;", t + 20);
+  streamToolDelta(adapter, "att1", 2, "write-1", undefined, '"}', t + 30);
+  const last = find();
+  assert.strictEqual(last.id, first.id);
+  assert.strictEqual(last.tool.id, "write-1");
+  assert.strictEqual(last.tool.startedAt, startedAt);
+  assert.strictEqual(last.tool.input, '{"file_path":"src/a.ts","content":"const a = 1;\\nconst b = 2;"}');
+  assert.strictEqual(last.tool.diff, firstDiff, "write 不逐帧全量重算 diff 预览");
+  assert.strictEqual(last.tool.status, "running");
+}
+console.log("thinkingStream: tool-call-delta 不给 write 逐帧全量重算且保持身份 ✓");
 
 // ---------- A4. 中途挂上（切走再回来 / 重载窗口）：没有 start 帧，要跟基线认领 attempt ----------
 //
