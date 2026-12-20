@@ -31,9 +31,9 @@ import {
 } from "../shared/injectedSource";
 import { classifyTool, parseExitStatus, summaryKeys, terminalFailed } from "../shared/toolMeta";
 import { skillNameFromArgs } from "../shared/skill";
-import { deriveToolSummary, parseToolArgs, todoProgressOf, toolCardOf } from "../shared/toolCard";
 import { todoChangesFromArgs, TodoHistoryIndex, type TodoChanges } from "../shared/todoChanges";
-import { mutationResultPath, terminalCwdOf, toolRowFilePath } from "../shared/toolPath";
+import { deriveToolSummary, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf } from "../shared/toolCard";
+import { applyPatchTargetsOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath } from "../shared/toolPath";
 import {
   questionAnswersFromResult,
   questionItemsFromArgs,
@@ -57,7 +57,7 @@ import {
 import { subagentFromCatalogEvent } from "./projections";
 import { includedAttachments } from "./attachments";
 import { assistantStreamFirstTokenTime, expandAssistantStream } from "./assistantStream";
-import { producedPath } from "./produced";
+import { producedPaths } from "./produced";
 import { headerTools, type TrajectoryCallCatalog } from "./trajectory";
 import type { HostToWebview } from "../shared/ipc";
 import {
@@ -228,6 +228,8 @@ export interface ImageRef {
   width?: number;
   height?: number;
   name?: string;
+  /** 存储层缩放前的原始尺寸（官方 `ImageAttachmentRef.originalDimensions`），仅供图片卡展示。 */
+  originalDimensions?: { width: number; height: number };
 }
 
 /**
@@ -250,6 +252,7 @@ function imageAttachments(content: unknown): ImageRef[] {
         width?: unknown;
         height?: unknown;
         name?: unknown;
+        originalDimensions?: { width?: unknown; height?: unknown } | null;
       };
     }).attachment;
     const id = attachment?.attachmentId;
@@ -261,6 +264,17 @@ function imageAttachments(content: unknown): ImageRef[] {
       width: typeof attachment?.width === "number" ? attachment.width : undefined,
       height: typeof attachment?.height === "number" ? attachment.height : undefined,
       name: typeof attachment?.name === "string" ? attachment.name : undefined,
+      ...(attachment?.originalDimensions
+        && typeof attachment.originalDimensions === "object"
+        && typeof attachment.originalDimensions.width === "number"
+        && typeof attachment.originalDimensions.height === "number"
+        ? {
+            originalDimensions: {
+              width: attachment.originalDimensions.width,
+              height: attachment.originalDimensions.height,
+            },
+          }
+        : {}),
     });
   }
   return refs;
@@ -493,6 +507,17 @@ function summarizeTool(
   todo?: { done: number; total: number; active?: string; extra?: number };
   skillName?: string;
 } {
+  // apply_patch：摘要来自与执行器同一份 parsePatch（多文件 / 移动 / 删除），
+  // 半截或非法补丁保持空摘要；不退回「参数里第一个字符串」（那会把补丁头当摘要）。
+  if (name === "apply_patch") {
+    const summary = patchSummaryOf(argsRaw).summary;
+    return { detail: summary, command: summary, input: argsRaw };
+  }
+  // present：折叠行摘要是交付文件名列表（官方 PresentRow.fileNames）；半截 JSON 原样显示。
+  if (name === "present") {
+    const names = presentFileNames(argsRaw);
+    return { detail: names, command: names, input: argsRaw };
+  }
   const args = parseToolArgs(argsRaw) ?? {};
   // 摘要口径完全交给 `shared/toolCard.deriveToolSummary`（官方 `deriveSummary` 的
   // 逐条对齐）：queries 数组拼接 → 变体字段表 → 参数里第一个非空字符串 → 原始首行。
@@ -2206,10 +2231,14 @@ export class SessionAdapter {
           typeof (data.error as { code?: unknown } | undefined)?.code === "string"
             ? (data.error as { code: string }).code
             : undefined;
+        const errorName =
+          typeof (data.error as { name?: unknown } | undefined)?.name === "string"
+            ? (data.error as { name: string }).name
+            : undefined;
         const toolName = this.toolNameOf(callId);
         const turn =
           typeof data.turn === "number" && Number.isInteger(data.turn) ? data.turn : undefined;
-        this.finishToolCall(event.time, callId, text, isError, event.seq, data.meta, parts.content, errorCode, turn);
+        this.finishToolCall(event.time, callId, text, isError, event.seq, data.meta, parts.content, errorCode, turn, errorName);
         // 问卷的**权威收场信号**：结果里就是用户答案（不论哪个窗口答的）。
         // 权限审批不需要在这里处理：它有专门的 `approval/decided` 审计事件。
         if (toolName === "ask_user_question") this.applyQuestionAnswers(text);
@@ -3425,6 +3454,12 @@ export class SessionAdapter {
         segment.tool.diff = summary.diff;
         segment.tool.todo = summary.todo;
         segment.tool.filePath = filePath;
+        segment.tool.fileTargets = name !== "apply_patch" ? undefined : applyPatchTargetsOf({
+          argsRaw,
+          settled: false,
+          isError: false,
+          parentCallId: effectiveParentCallId,
+        });
         segment.tool.skillName = summary.skillName;
         // 唯一在这里能拿到运行中卡片的时刻：结算时会按结果重算（可能变成 undefined，
         // 例如带 description 的 bash 调用出错 → 官方退回通用 IN/OUT）
@@ -3449,6 +3484,12 @@ export class SessionAdapter {
       diff: summary.diff,
       todo: summary.todo,
       filePath,
+      fileTargets: name !== "apply_patch" ? undefined : applyPatchTargetsOf({
+        argsRaw,
+        settled: false,
+        isError: false,
+        parentCallId: effectiveParentCallId,
+      }),
       parentCallId: effectiveParentCallId,
       skillName: summary.skillName,
       card: runningCard,
@@ -3481,13 +3522,14 @@ export class SessionAdapter {
     content?: ContentBlock[],
     errorCode?: string,
     turn?: number,
+    errorName?: string,
   ): void {
     const entry = this.toolSegments.get(callId);
     if (!entry) {
       // tool/call 落在跟随窗口之外（`maxMessages` 截断）：结果本身仍有价值，
       // 不能整条丢掉。官方在这种情况下回退成一张只有结果、头部显示 callId 的
       // 卡片（`rootResult` 的 `call: null`），这里同样补一个占位卡片。
-      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, turn);
+      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, turn, errorName);
       return;
     }
     const message = this.byId.get(entry.messageId);
@@ -3499,10 +3541,10 @@ export class SessionAdapter {
       // 「运行中」（鲸鱼一直发光，看着像任务卡死）。整份文件的纪律是"宁可显示一条
       // 信息不全的记录，也不要静默丢弃"，所以退回占位卡片那条路（与"call 落在
       // 跟随窗口之外"同一种收场）。
-      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, turn);
+      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, turn, errorName);
       return;
     }
-    this.settleTool(message, segment, ts, output, isError, meta, { content, errorCode, seq, turn });
+    this.settleTool(message, segment, ts, output, isError, meta, { content, errorCode, errorName, seq, turn });
   }
 
   /**
@@ -3519,7 +3561,14 @@ export class SessionAdapter {
     output: string,
     isError: boolean,
     meta: unknown,
-    options: { interrupted?: boolean; content?: unknown; errorCode?: string; seq?: number; turn?: number } = {},
+    options: {
+      interrupted?: boolean;
+      content?: unknown;
+      errorCode?: string;
+      errorName?: string;
+      seq?: number;
+      turn?: number;
+    } = {},
   ): void {
     const tool = segment.tool;
     // 终端类结果：先把尾部标记行剥掉并取出退出状态。
@@ -3532,12 +3581,18 @@ export class SessionAdapter {
       tool.signal = terminal.signal;
     }
     const failed = isError || (terminal !== undefined && terminalFailed(terminal));
-    tool.status = options.interrupted ? "stopped" : failed ? "error" : "ok";
-    // 待办差异只在成功结算时给出（官方 `todoDiffModel` 对运行中 / 失败 / 中断返回 null）；
-    // 基线来自本次调用起点之前的 durable 快照，之后再来的写入不会改这张旧卡。
-    const todoChanges = this.todoChangesOf(tool);
-    if (todoChanges === undefined) delete tool.todoChanges;
-    else tool.todoChanges = todoChanges;
+    // rc.4 `apply_patch` 的部分失败（`meta.stopped`）在工具行上是 error：只限这个精确工具，
+    // 不改变其它工具的失败 / 中断语义（来源：tool-fs `patchPresentationMeta` + `toolRowModel`）。
+    const stoppedPatch =
+      tool.name === "apply_patch" &&
+      typeof meta === "object" &&
+      meta !== null &&
+      !Array.isArray(meta) &&
+      (meta as Record<string, unknown>).stopped === true;
+    const failedRow = failed || stoppedPatch;
+    tool.status = options.interrupted ? "stopped" : failedRow ? "error" : "ok";
+    // 只对成功结算的待办，比较调用起点之前的快照。
+    tool.todoChanges = this.todoChangesOf(tool);
     // 打开目标按结算后的完整事实重算：记录值优先，且**只覆盖已有的参数路径**。
     // 相对参数只有在成功结算的根调用上才成为目标；失败 / 中断 / 嵌套不会。
     tool.filePath = toolRowFilePath({
@@ -3545,7 +3600,13 @@ export class SessionAdapter {
       argsRaw: tool.input ?? "",
       meta,
       settled: true,
-      isError: failed,
+      isError: failedRow,
+      parentCallId: tool.parentCallId,
+    });
+    tool.fileTargets = tool.name !== "apply_patch" ? undefined : applyPatchTargetsOf({
+      argsRaw: tool.input ?? "",
+      settled: true,
+      isError: failedRow,
       parentCallId: tool.parentCallId,
     });
     // 展开区的卡片按**结算后**的事实重算（可能从有变无：出错 / 持久 shell / spill 预览
@@ -3561,6 +3622,8 @@ export class SessionAdapter {
       signal: terminal?.signal,
       isError,
       interrupted: options.interrupted === true,
+      errorName: options.errorName,
+      errorCode: options.errorCode,
       settled: true,
       parentCallId: tool.parentCallId,
       sessionCwd: this.sessionCwd,
@@ -3605,7 +3668,7 @@ export class SessionAdapter {
       messageId: message.id,
       segment: { ...segment, tool: { ...tool } } as Segment,
     });
-    this.rememberProduced(message, tool, failed, meta, options.seq, options.turn);
+    this.rememberProduced(message, tool, failedRow, meta, options.seq, options.turn);
   }
 
   /**
@@ -3661,6 +3724,7 @@ export class SessionAdapter {
     content?: ContentBlock[],
     errorCode?: string,
     turn?: number,
+    errorName?: string,
   ): void {
     const message = this.ensureAssistantMessage(ts);
     if (this.toolSegments.has(callId)) return;
@@ -3680,6 +3744,7 @@ export class SessionAdapter {
     this.settleTool(message, segment as Extract<Segment, { kind: "tool" }>, ts, output, isError, meta, {
       content,
       errorCode,
+      errorName,
       seq,
       turn,
     });
@@ -3739,19 +3804,35 @@ export class SessionAdapter {
     // 只有根级 `tool/call` 是产物的定义来源：带 parentCallId 的嵌套调用不重新计成
     // 根产物（官方 `deliverablesDefinition` 只消费根 `tool/call`）。
     if (tool.parentCallId !== undefined) return;
-    const argumentPath = producedPath(tool.name, tool.input ?? "");
-    if (!argumentPath) return;
-    const path = mutationResultPath(argumentPath, meta);
-    if (path === null) return;
+    // `apply_patch` 可同时产出多个文件：按执行器解析的补丁目标逐个登记（新增 / 更新
+    // 登记文件本身，移动登记目标，删除不登记）；其余工具仍只产出一个路径。
+    const argumentPaths = producedPaths(tool.name, tool.input ?? "");
+    if (argumentPaths.length === 0) return;
     const list = message.produced ?? (message.produced = []);
-    // 同一结果重复投递（迟到重放）不应再登记一次；不同调用即使落在同一 seq 也各自保留。
-    if (list.some((operation) => operation.seq === seq && operation.path === path && operation.argumentPath === (path === argumentPath ? undefined : argumentPath))) return;
-    list.push({
-      path,
-      ...(path === argumentPath ? {} : { argumentPath }),
-      seq,
-      ...(turn === undefined ? {} : { turn }),
-    });
+    let changed = false;
+    for (const argumentPath of argumentPaths) {
+      const path = mutationResultPath(argumentPath, meta);
+      if (path === null) continue;
+      // 同一结果重复投递（迟到重放）不应再登记一次；不同调用即使落在同一 seq 也各自保留。
+      if (
+        list.some(
+          (operation) =>
+            operation.seq === seq &&
+            operation.path === path &&
+            operation.argumentPath === (path === argumentPath ? undefined : argumentPath),
+        )
+      ) {
+        continue;
+      }
+      list.push({
+        path,
+        ...(path === argumentPath ? {} : { argumentPath }),
+        seq,
+        ...(turn === undefined ? {} : { turn }),
+      });
+      changed = true;
+    }
+    if (!changed) return;
     this.emit({ type: "message/upsert", message: { ...message } });
     // 新路径进芯片了：安排一次分类（去抖），让删除线/存在性跟上来
     this.scheduleFileKinds();

@@ -1510,6 +1510,25 @@ export const MESSAGES = {
   toolCode: { zh: "代码", en: "Code" },
   /** `skill` 工具节点自有标题（官方 `SkillRow` 的 `row.title`）。 */
   toolSkill: { zh: "加载技能", en: "Skill" },
+  /** `apply_patch` 的自有标题（官方 `tool.title.applyPatch`）。 */
+  toolApplyPatch: { zh: "编辑", en: "Edit" },
+  /** `present` 行的标题与四种状态（官方 `PresentRow` 的 `row.*`）。 */
+  toolPresentTitle: { zh: "交付文件", en: "Present files" },
+  toolPresentDelivering: { zh: "正在交付", en: "Delivering" },
+  toolPresentDelivered: { zh: "已交付", en: "Delivered" },
+  toolPresentFailed: { zh: "交付失败", en: "Delivery failed" },
+  toolPresentInterrupted: { zh: "已中断", en: "Interrupted" },
+  /** `read_image` 图片卡里每张图的尺寸（官方 `row.imageSize` / `row.imageSizeDownscaled`）。 */
+  toolImageSize: {
+    zh: (width: number, height: number, bytes: number) => `${width}x${height}px，${bytes} 字节`,
+    en: (width: number, height: number, bytes: number) => `${width}x${height}px, ${bytes} bytes`,
+  },
+  toolImageSizeDownscaled: {
+    zh: (width: number, height: number, originalWidth: number, originalHeight: number, bytes: number) =>
+      `${width}x${height}px（由 ${originalWidth}x${originalHeight}px 缩小），${bytes} 字节`,
+    en: (width: number, height: number, originalWidth: number, originalHeight: number, bytes: number) =>
+      `${width}x${height}px (downscaled from ${originalWidth}x${originalHeight}px), ${bytes} bytes`,
+  },
   toolExitCode: { zh: (code: number) => `退出码 ${code}`, en: (code: number) => `exit code ${code}` },
   toolNoExitCode: { zh: "无退出码", en: "No exit code" },
   toolSignal: { zh: (signal: string) => `被信号 ${signal} 终止`, en: (signal: string) => `killed by signal ${signal}` },

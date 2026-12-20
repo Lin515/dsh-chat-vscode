@@ -1021,6 +1021,23 @@ export interface Texts {
   toolCode: string;
   /** `skill` 工具的自有标题（官方 `SkillRow` 的 `row.title`）。 */
   toolSkill: string;
+  /** `apply_patch` 的自有标题（官方 `tool.title.applyPatch`）。 */
+  toolApplyPatch: string;
+  /** `present` 行的标题与状态（官方 `PresentRow` 的 `row.*`）。 */
+  toolPresentTitle: string;
+  toolPresentDelivering: string;
+  toolPresentDelivered: string;
+  toolPresentFailed: string;
+  toolPresentInterrupted: string;
+  /** `read_image` 图片卡每张图的尺寸（官方 `row.imageSize` / `row.imageSizeDownscaled`）。 */
+  toolImageSize: (width: number, height: number, bytes: number) => string;
+  toolImageSizeDownscaled: (
+    width: number,
+    height: number,
+    originalWidth: number,
+    originalHeight: number,
+    bytes: number,
+  ) => string;
   /** 非零退出码的标注（官方 `terminal.exitCode`）。 */
   toolExitCode: (code: number) => string;
   /** 官方显式缺少退出码（不能当作成功）。 */

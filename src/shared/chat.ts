@@ -222,6 +222,14 @@ export interface ToolCallView {
    */
   filePath?: string;
   /**
+   * `apply_patch` 补丁行点名的文件目标（官方 `toolRowModel` 的 `fileTargets`）。
+   *
+   * 只在补丁含多个文件或移动时出现；每个目标的 `filePath` 只在可安全打开时给出
+   * （绝对参数，或成功结算的根调用），删除与移动的源路径不可打开。多文件 / 移动
+   * 的整行摘要因此没有单一打开目标，由展开体逐个列出这些目标。
+   */
+  fileTargets?: ToolFileTargetView[];
+  /**
    * 嵌套调用（PTC 子调用）的父调用 id；根调用的 `tool/call` 没有这个字段。
    *
    * 判据（工具行 / 终端目录 / 产物登记）要一直拿到它：相对参数在嵌套调用里不是
@@ -314,6 +322,30 @@ export interface WebSourceView {
   publishedAt?: string;
 }
 
+/** 补丁行里一个文件目标（官方 `ToolRowFileTarget`）。 */
+export interface ToolFileTargetView {
+  /** 补丁文件头在原始输入里的 1 基行号，用来标识同一次调用里的文件操作。 */
+  id: number;
+  /** 移动的源路径（显示用；移动完成后源文件不再存在）。 */
+  from?: string;
+  /** 要显示并打开的目标路径（移动时是目标路径）。 */
+  label: string;
+  /** 可打开的目标路径；删除或不能打开参数路径时缺席。 */
+  filePath?: string;
+}
+
+/** `read_image` 卡里一张图的权威尺寸与引用（来自结果内容块）。 */
+export interface ToolImageCardRef {
+  attachmentId?: string;
+  mediaType?: string;
+  name?: string;
+  bytes: number;
+  width: number;
+  height: number;
+  /** 图片存储层缩放前的原始尺寸（仅被缩小过时给出）。 */
+  originalDimensions?: { width: number; height: number };
+}
+
 /**
  * 展开区的工具卡（官方 `tool.call.toolview` 各卡片的数据投影）。
  *
@@ -374,7 +406,23 @@ export type ToolCardView =
       truncated: boolean;
     }
   | { kind: "web_fetch"; url: string; statusCode: number; truncated: boolean }
-  | { kind: "code"; code: string };
+  | { kind: "code"; code: string }
+  | {
+      /** `read_image` 的图片卡（官方 `imageCardModel`）：结果侧才出现。 */
+      kind: "image";
+      /** 工具记录/回退给出的解析后路径（原样，不缩短）。 */
+      path: string;
+      /** 结果内容块里的图片引用，按结果顺序。 */
+      images: ToolImageCardRef[];
+      /** 除模型侧信封外的额外文本块（例如 post-execute 钩子追加的文字）。 */
+      extraText?: string;
+    }
+  | {
+      /** `present` 的交付结果正文（官方 `PresentRow` 的可展开原始结果）。 */
+      kind: "present";
+      /** 内容块拍平后的结果文本；空内容失败时回退为 `name: code`。 */
+      details: string;
+    };
 
 export interface QuestionOption {
   label: string;

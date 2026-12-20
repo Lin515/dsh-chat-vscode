@@ -55,6 +55,7 @@ import { Markdown } from "./Markdown";
 import { ImageGallery } from "./Images";
 import { ToolCardBody } from "./ToolCards";
 import { TodoChanges, todoChangesSummary } from "./TodoChanges";
+import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
@@ -236,7 +237,18 @@ export function ToolRow({
    */
   const card = running ? undefined : tool.card;
   const codeCard = card?.kind === "code" ? card : undefined;
-  const hasCard = Boolean(card) && codeCard === undefined;
+  const presentCard = card?.kind === "present" ? card : undefined;
+  const imageCard = card?.kind === "image" ? card : undefined;
+  const isPresent = tool.name === "present";
+  const isReadImage = tool.name === "read_image";
+  const isApplyPatch = tool.name === "apply_patch";
+  const hasCard = Boolean(card) && codeCard === undefined && presentCard === undefined && imageCard === undefined;
+  const hasImageCard = imageCard !== undefined;
+  const hasPresentCard = isPresent && presentCard !== undefined && presentCard.details !== "";
+  const openableTargets =
+    isApplyPatch && tool.status === "ok" && tool.fileTargets?.some((target) => target.filePath !== undefined) === true
+      ? tool.fileTargets
+      : undefined;
   /**
    * `todo_write` 成功结算后的历史差异卡（官方 `TodoRow` 的 `details` 槽）。
    * 有它时展开区画差异卡、不再画通用 IN/OUT；运行中 / 失败 / 中断 / 坏参数时
@@ -366,8 +378,12 @@ export function ToolRow({
    * （`card = running ? undefined : tool.card`），跑 `run_code` / 长命令这类调用时，
    * 展开区里唯一能撑出滚动条的就是这段 IN（参数 JSON）。
    */
+  // 官方 `ReadImageRow` 不渲染参数体（路径摘要就是唯一的参数交互）；`PresentRow`
+  // 也只有可展开的原始结果。两者都不再落进通用 IN/OUT。
+  const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent;
   const showIoCard =
-    !isSkill && !hasDiff && !hasCard && !hasTodoChanges && ((Boolean(inputText) && !codeCard) || showOutput || hasImages);
+    !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&
+    (showInput || showOutput || hasImages);
   const ioRef = useRef<HTMLDivElement>(null);
   // 工具展开区（diff / 卡片 / IN-OUT / 运行状态）：活跃时贴底，用户离开底部或划选则暂停。
   // 打开已结束节点从顶部读；已打开节点收尾不抢位置——判据见 `useStickyBody`。
@@ -377,7 +393,12 @@ export function ToolRow({
   // React 只保留最后绑上的那个元素，另一段就永远拿不到定位。
   const diffRef = useRef<HTMLDivElement>(null);
   useStickyBody(diffRef, open && hasDiff && !showWriteBody, running, node.openedWhileActive);
-  useStickyBody(bodyRef, open && !hasDiff && (showOutput || hasCard || hasTodoChanges || Boolean(codeSource)), running, node.openedWhileActive);
+  useStickyBody(
+    bodyRef,
+    open && !hasDiff && (showOutput || hasCard || hasTodoChanges || hasImageCard || hasPresentCard || Boolean(codeSource)),
+    running,
+    node.openedWhileActive,
+  );
   useStickyBody(ioRef, open && (showIoCard || showSkill), running, node.openedWhileActive);
   useStickyBody(runningRef, open && runningBody, running, node.openedWhileActive);
   // 展开区只显示「解析后的有价值信息」：编辑类给 diff，其余给 IN/OUT 两段
@@ -393,12 +414,15 @@ export function ToolRow({
     hasDiff ||
     hasCard ||
     hasTodoChanges ||
+    hasImageCard ||
+    hasPresentCard ||
     Boolean(codeSource) ||
     showSkill ||
-    (!isSkill && (showOutput || Boolean(inputText))) ||
+    showIoCard ||
     runningBody ||
     Boolean(exitMeta) ||
     hasImages ||
+    openableTargets !== undefined ||
     (tool.files?.length ?? 0) > 0;
 
   // `todo_write`：官方 `TodoRow` 的标题与进度摘要（`{done}/{total} 已完成 · 正在做 X`），
@@ -417,17 +441,24 @@ export function ToolRow({
         .filter((part): part is string => Boolean(part))
         .join(" · ")
     : "";
-  const rowDetailSuffix = todo
-    ? todoSuffix
-      // 官方 `summarySuffix` 与可省略的摘要之间留 4px 外边距；行内 suffix 由 `Row`
-      // 紧贴在摘要后面渲染，用不折叠的空格补出同一间隙，窄侧栏仍保住整段差异摘要。
-      ? `\u00a0${todoSuffix}`
-      : todo.extra
+  const presentStatus = isPresent
+    ? tool.status === "running" || tool.status === "pending"
+      ? texts.toolPresentDelivering
+      : tool.status === "stopped"
+        ? texts.toolPresentInterrupted
+        : tool.status === "error"
+          ? texts.toolPresentFailed
+          : texts.toolPresentDelivered
+    : undefined;
+  const rowDetailSuffix =
+    presentStatus ??
+    (todo
+      ? todoSuffix ? `\u00a0${todoSuffix}` : todo.extra
         ? `+${todo.extra}`
         : undefined
-    : tool.readLines
-      ? `:${tool.readLines.start}-${tool.readLines.end}`
-      : undefined;
+      : tool.readLines
+        ? `:${tool.readLines.start}-${tool.readLines.end}`
+        : undefined);
 
   /**
    * 行头两个修饰键动作：Ctrl/Cmd 打开只读副本（原有动作），Alt 打开可编辑的
@@ -555,6 +586,21 @@ export function ToolRow({
           <ToolCardBody card={card} />
         </div>
       ) : null}
+      {hasImageCard && imageCard ? (
+        <div ref={bodyRef} className="row-body is-media">
+          <ImageToolCard card={imageCard} images={tool.images} />
+        </div>
+      ) : null}
+      {hasPresentCard && presentCard ? (
+        <div ref={bodyRef} className="row-body">
+          <PresentBody details={presentCard.details} />
+        </div>
+      ) : null}
+      {openableTargets ? (
+        <div className="row-body">
+          <PatchTargets targets={openableTargets} />
+        </div>
+      ) : null}
       {/* `run_code` 与 workflow：正文是代码块；`run_code` 下面照旧给 OUT
           （官方对 code 变体只省掉 IN），workflow 的其余参数仍走 IN。 */}
       {codeSource ? (
@@ -587,7 +633,7 @@ export function ToolRow({
       {showIoCard ? (
         // 含图时不吃文本展开体的 320px 限高与内滚（图是拿来看的），与旧图库块同一档
         <div ref={ioRef} className={`row-body io-card${hasImages ? " is-media" : ""}`}>
-          {inputText && !codeCard ? (
+          {showInput && inputText ? (
             <div className="io-section">
               {/* 复制按钮与标签同一行、靠右：这是本扩展**有意多给**的入口（官方通用
                   IN/OUT 不出复制，它的复制在详情卡 code 段里）。复制的是原文——即便
@@ -604,7 +650,7 @@ export function ToolRow({
               />
             </div>
           ) : null}
-          {inputText && !codeCard && (showOutput || hasImages) ? <span className="io-divider" aria-hidden /> : null}
+          {showInput && (showOutput || hasImages) ? <span className="io-divider" aria-hidden /> : null}
           {showOutput || hasImages ? (
             <div className="io-section">
               <div className="io-head">
@@ -653,7 +699,7 @@ export function ToolRow({
           卡片 / diff / 代码 / 技能正文这些非 IN/OUT 形态里兜底（实际只有卡片类工具
           回带 image 块才走得到）。`.is-media` 去掉文本类展开体的 320px 限高——图是
           拿来看的，给个内滚只会让人多拖一次滚动条。 */}
-      {hasImages && !showIoCard ? (
+      {hasImages && !showIoCard && !hasImageCard ? (
         <div className="row-body is-media">
           <ImageGallery alt={texts.toolImageAlt} sources={(tool.images ?? []).map((src) => ({ src }))} />
         </div>
