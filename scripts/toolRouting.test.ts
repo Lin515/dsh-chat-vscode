@@ -133,7 +133,15 @@ const cases = {
     { type: "text", text: "note one" },
   ]),
   readImageBytes: readImageResult([
-    { type: "text", text: imageEnvelope("iVBORw0KGgo=") },
+    { type: "text", text: imageEnvelope("QkJC\nQkJC\nQkJC") },
+    { type: "image", attachment: IMAGE_ATTACHMENT },
+  ]),
+  readImageNamed: readImageResult([
+    { type: "text", text: imageEnvelope("screenshot2026") },
+    { type: "image", attachment: IMAGE_ATTACHMENT },
+  ]),
+  readImageDataUrl: readImageResult([
+    { type: "text", text: imageEnvelope("data:image/png;base64,QUJD") },
     { type: "image", attachment: IMAGE_ATTACHMENT },
   ]),
   readImageFallback: replay("read_image", { file_path: "/repo/shot.png" }, "plain note"),

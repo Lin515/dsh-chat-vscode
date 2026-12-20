@@ -179,6 +179,8 @@ export function run(wire: string): void {
       inspect(samples.readImage, locale, true, "/repo/shot.png");
       inspect(samples.readImageExtra, locale, true, "note one");
       inspect(samples.readImageBytes, locale, true, "/repo/shot.png");
+      inspect(samples.readImageNamed, locale, true, "/repo/shot.png");
+      inspect(samples.readImageDataUrl, locale, true, "/repo/shot.png");
       inspect(samples.readImageFallback, locale, false, "plain note");
       copyCheck(samples.output, locale, {
         input: JSON.stringify({ job_id: "j1" }, null, 2),
@@ -225,6 +227,13 @@ export function run(wire: string): void {
         throw new Error("read_image 实际复制帧不得包含图片字节");
       }
       copyCheck(samples.readImageBytes, locale, {
+        input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
+      });
+      copyCheck(samples.readImageNamed, locale, {
+        input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
+        output: "screenshot2026",
+      });
+      copyCheck(samples.readImageDataUrl, locale, {
         input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
       });
       copyCheck(samples.readImageFallback, locale, {
