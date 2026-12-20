@@ -1071,6 +1071,41 @@ console.log("toolFiles: imageCardOf 的路径/信封/额外文本/引用校验�
 }
 
 {
+  // 真实中断路径：turn/end 到来时 present 仍未结算 → synthesizeInterrupted 合成
+  // 官方中断结果（stopped，且带 Interrupted: interrupted），空正文的交付卡不能为空。
+  for (const kind of ["aborted", "completed"]) {
+    const h = harness();
+    const callId = `pr-stop-${kind}`;
+    h.adapter.applyEvent(wire("turn/start", { turn: 1 }) as never);
+    call(h.adapter, callId, "present", { files: [{ path: "out/a.md" }] });
+    call(h.adapter, `read-stop-${kind}`, "read", { file_path: "a.ts" });
+    const ended = wire("turn/end", { turn: 1, reason: { kind } });
+    h.adapter.applyEvent(ended as never);
+
+    const stopped = h.tool(callId);
+    assert.strictEqual(stopped.status, "stopped", `${kind}: 未结算的 present 要收成 stopped`);
+    assert.strictEqual(stopped.endedAt, ended.time, `${kind}: 合成结果要带结束时间`);
+    assert.deepStrictEqual(
+      stopped.card,
+      { kind: "present", details: "Interrupted: interrupted" },
+      `${kind}: present 的中断回退要给出官方错误名与错误码`,
+    );
+    const frame = h.frames
+      .filter((candidate) => candidate.type === "message/segment")
+      .reverse()
+      .find((candidate) => candidate.type === "message/segment" && candidate.segment.id === `tool:${callId}`);
+    assert.ok(frame && frame.type === "message/segment");
+    assert.ok(frame.segment.kind === "tool");
+    assert.strictEqual(frame.segment.tool.status, "stopped", `${kind}: 传输快照也是 stopped`);
+    assert.deepStrictEqual(frame.segment.tool.card, { kind: "present", details: "Interrupted: interrupted" });
+
+    const read = h.tool(`read-stop-${kind}`);
+    assert.strictEqual(read.status, "stopped", `${kind}: 普通工具的 stopped 语义不变`);
+    assert.strictEqual(read.card, undefined, `${kind}: 中断的 read 仍然不给卡`);
+  }
+}
+
+{
   const h = harness();
   const attachment = {
     ...IMAGE_ATTACHMENT,

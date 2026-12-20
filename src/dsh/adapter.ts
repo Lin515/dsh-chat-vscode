@@ -3795,6 +3795,10 @@ export class SessionAdapter {
       if (segment.tool.status !== "running" && segment.tool.status !== "pending") continue;
       this.settleTool(message, segment as Extract<Segment, { kind: "tool" }>, ts, "", true, undefined, {
         interrupted: true,
+        // 官方合成的中断结果带 `{ name: "Interrupted", code: "interrupted" }`：
+        // `present` 的空内容失败正文要据此回退为 `Interrupted: interrupted`。
+        errorName: "Interrupted",
+        errorCode: "interrupted",
       });
       changed = true;
     }
