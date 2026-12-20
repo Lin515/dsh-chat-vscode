@@ -2352,7 +2352,8 @@ body.vscode-high-contrast-light .md-code-surface {
 .row-title {
   flex: 0 0 auto;
   min-width: 0;
-  max-width: 100%;
+  /* 程序描述也可能用作标题，给左侧图标槽与间距留位。 */
+  max-width: calc(100% - 22 * var(--dp));
   color: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2591,8 +2592,8 @@ body.vscode-high-contrast-light .md-code-surface {
 
 /* ============================ diff（编辑类节点） ============================
    展开区渲染结构化 diff：单栏（`+`/`-` 前缀 + 底色）或双栏（左旧右新）。
-   自适应模式由容器宽度决定（见 components/Diff.tsx）。红绿底色只铺在行内，不为了
-   全幅去改外层阅读框的内边距；外框的 padding 与其它节点完全一致。 */
+   自适应模式由容器宽度决定（见 components/Diff.tsx）。工具行由 toolDiff.css
+   将内边距下移到行级，增删底色与侧边色带铺到卡片边缘。 */
 
 .diff {
   display: flex;

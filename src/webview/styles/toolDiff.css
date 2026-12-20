@@ -2,13 +2,15 @@
  * 工具行 diff 的官方对齐样式（edit / apply_patch / write 的 DiffView）。
  *
  * 仅作用于 `.row-body:has(> .diff)`：外层阅读框充当官方的代码卡，行背景与
- * 增删色带铺到卡片边缘，路径行使用正文等宽字号，卡顶只在能真实推导语言时
- * 显示语言条。其它区域的 `.diff` / `.row-body` 不受影响；正文仍取 --font-size。
+ * 增删色带铺到卡片边缘，路径行使用正文等宽字号，卡顶显示语言和复制操作。
+ * 其它区域的 `.diff` / `.row-body` 不受影响；正文仍取 --font-size。
  */
 
 /* 阅读框让出内边距，行底色与 3dp 增删色带才能贴到卡片左右边缘；圆角沿用官方代码卡的大圆角。 */
 .row-body:has(> .diff) {
+  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
   padding: 0;
+  background: var(--code-bg);
   border-radius: calc(16 * var(--dp));
 }
 
@@ -17,7 +19,7 @@
   padding-bottom: calc(20 * var(--dp));
 }
 
-/* 官方 CodeToolbar 的语言条：无衬线小字、等宽语言名、次要色，仅真实推导出语言时渲染。 */
+/* 官方 CodeToolbar 的语言条，未知或混合语言时使用通用代码块标题。 */
 .row-body:has(> .diff) .diff-lang-bar {
   display: flex;
   flex: 0 0 auto;
@@ -33,15 +35,14 @@
 }
 
 .row-body:has(> .diff) .diff-lang {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   overflow: hidden;
   color: var(--muted);
   font-family: var(--mono);
   text-overflow: ellipsis;
 }
 
-/* 路径行对齐官方 DiffBlock 的 path 行：等宽正文档、中等字重、次要前景色；
-   计数保持紧凑，复制按钮与路径仍是一行。 */
+/* 路径行对齐官方 DiffBlock 的 path 行：等宽正文档、中等字重、次要前景色。 */
 .row-body:has(> .diff) .diff-head {
   gap: calc(8 * var(--dp));
   padding: calc(6 * var(--dp)) calc(14 * var(--dp)) calc(4 * var(--dp)) calc(22 * var(--dp));

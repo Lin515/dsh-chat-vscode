@@ -447,6 +447,20 @@ function TimelineCard({ receipt, texts }: { receipt: TimelineTaskReceipt; texts:
   );
 }
 
+/** 两种程序行共用源码层级；输出仍各自管理滚动、复制和图片。 */
+export function ProgramBody({ children }: { children: ReactNode }) {
+  const texts = useTexts();
+  return (
+    <div className="extra-code-nested">
+      <div className="extra-code-heading">
+        <IconCodeOutline size={14} />
+        <span>{texts.toolSourceCode}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 /**
  * 专用工具的展开体。
  * @param props.view - `extraToolOf` 折好的视图。
@@ -495,11 +509,7 @@ export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolC
         ) : undefined;
       // 官方程序调用展开后先列出缩进在引导线内的「源代码」行：源码块与输出卡都归它。
       return (
-        <div className="extra-code-nested">
-          <div className="extra-code-heading">
-            <IconCodeOutline size={14} />
-            <span>{texts.toolSourceCode}</span>
-          </div>
+        <ProgramBody>
           {view.body !== undefined ? (
             <div className="extra-code-scroll">
               <CodeBlock
@@ -515,7 +525,7 @@ export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolC
             texts={texts}
             media={media}
           />
-        </div>
+        </ProgramBody>
       );
     }
     case "timeline_tasks":

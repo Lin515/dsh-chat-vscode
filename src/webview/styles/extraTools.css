@@ -99,7 +99,7 @@
   margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
 }
 
-/* ==================== cua_run_code 源码 ==================== */
+/* ==================== run_code / cua_run_code 源码 ==================== */
 
 /* 官方 `ToolCallTree.module.css` 的 `nested`：展开体缩进到行头图标之下，并以细引导线标出从属关系。 */
 .extra-code-nested {
@@ -138,10 +138,6 @@
   margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
   max-height: calc(260 * var(--dp));
   overflow-y: auto;
-}
-
-.extra-code-scroll > .code-block {
-  margin: 0;
 }
 
 /* ==================== Timeline 任务卡（官方 timeline.css 的 .timeline-task-card 系列） ==================== */

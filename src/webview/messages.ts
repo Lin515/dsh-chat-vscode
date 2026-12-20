@@ -1293,6 +1293,10 @@ export const MESSAGES = {
     zh: (count: number) => `已作答 ${count} 题`,
     en: (count: number) => (count === 1 ? "1 question answered" : `${count} questions answered`),
   },
+  questionPartial: {
+    zh: (answered: number, total: number) => `${answered}/${total} 已回答`,
+    en: (answered: number, total: number) => `${answered}/${total} answered`,
+  },
   questionCancelled: {
     zh: (count: number) => `已取消 ${count} 题`,
     en: (count: number) => (count === 1 ? "1 question withdrawn" : `${count} questions withdrawn`),
@@ -1737,6 +1741,7 @@ export const MESSAGES = {
   contextRecallTruncated: { zh: "已截断", en: "Truncated" },
   toolCollapse: { zh: "收起", en: "Collapse" },
   toolCodeBlock: { zh: "代码块", en: "Code block" },
+  toolContentSize: { zh: (kb: number) => `${kb}KB`, en: (kb: number) => `${kb}KB` },
   /** 代码块长内容底部那枚居中箭头（`CodeBlock` 的 `code-block-expand`）。 */
   codeBlockExpandAria: { zh: "展开代码块全文", en: "Expand the full code block" },
   codeBlockCollapseAria: { zh: "收起代码块", en: "Collapse the code block" },

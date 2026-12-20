@@ -5,8 +5,9 @@ webview 的样式入口，上层见[界面导航](<../README.md>)。
 - [tokens.css](<tokens.css>) — 设计 token：语义色先解析到 VS Code 主题变量，无主题变量时落硬编码回退。
 - [app.css](<app.css>) — 顶栏、消息流、输入框等各分区外观。
 - [toolCards.css](<toolCards.css>) — 读取、搜索、终端与网页卡的标题栏、正文与状态分区。
+- [toolDiff.css](<toolDiff.css>) — 工具行差异卡的语言条、路径和单双栏增删标记。
 - [toolDetails.css](<toolDetails.css>) — 结构化详情、分组、回执与状态徽标。
-- [extraTools.css](<extraTools.css>) — Office、桌面操作与时间线任务。
+- [extraTools.css](<extraTools.css>) — Office、桌面操作、程序源码与时间线任务。
 - [todoChanges.css](<todoChanges.css>) — 待办差异、状态与折叠列表。
 - [tool-files.css](<tool-files.css>) — 文件变更、图片与交付回执。
 

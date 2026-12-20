@@ -95,7 +95,7 @@ console.log("questionFlow: 提交闸门覆盖全部题目 ✓");
   assert.doesNotMatch(flow, /recordExpanded|recordOpenByDefault/, "不遗留默认展开判定函数");
   assert.match(rows, /onToggle=\{\(\) => setExpanded\(!expanded\)\}/, "只允许手动开合");
   assert.ok(
-    /if \(!waiting\)[\s\S]{0,700}?open=\{expanded\}/.test(rows),
+    /if \(!waiting\)\s*\{[\s\S]*?<Row\s[\s\S]*?open=\{expanded\}\s+onToggle=\{\(\) => setExpanded\(!expanded\)\}\s*>\s*<div className="question is-record">/.test(rows),
     "已收场的记录卡行头仍可开合（展开态由 expanded 驱动）",
   );
   // 自定义回答与普通选项**同一列表**：它必须是 `.question-option` 那一行。

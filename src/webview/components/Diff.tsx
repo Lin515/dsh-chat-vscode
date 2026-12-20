@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { DiffHunkView, DiffLayout, DiffLineView } from "../../shared/chat";
 import { diffClipboardText, splitDiffEnabled } from "../../shared/diff";
 import { languageForPath, splitSpansByLine, type HighlightSpan } from "../markdown/highlight";
@@ -87,7 +87,7 @@ function sign(line: DiffLineView | undefined): string {
   return line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ";
 }
 
-function HunkHead({ hunk, copy }: { hunk: DiffHunkView; copy?: ReactNode }) {
+function HunkHead({ hunk }: { hunk: DiffHunkView }) {
   return (
     <div className="diff-head">
       {hunk.path ? (
@@ -99,7 +99,6 @@ function HunkHead({ hunk, copy }: { hunk: DiffHunkView; copy?: ReactNode }) {
         {hunk.added ? <span className="diff-add">+{hunk.added}</span> : null}
         {hunk.removed ? <span className="diff-del">-{hunk.removed}</span> : null}
       </span>
-      {copy}
     </div>
   );
 }
@@ -152,7 +151,7 @@ function SplitLines({ lines, spanFor }: { lines: DiffLineView[]; spanFor: SpanFo
 }
 
 /** 一个 hunk：单栏或双栏；两侧各自 tokenize 整段连续片段。 */
-function Hunk({ hunk, split, phase, lang, copy }: { hunk: DiffHunkView; split: boolean; phase: MarkdownPhase; lang?: string; copy?: ReactNode }) {
+function Hunk({ hunk, split, phase, lang }: { hunk: DiffHunkView; split: boolean; phase: MarkdownPhase; lang?: string }) {
   const texts = useTexts();
   const rootRef = useRef<HTMLDivElement>(null);
   const active = phase === "settled";
@@ -176,7 +175,7 @@ function Hunk({ hunk, split, phase, lang, copy }: { hunk: DiffHunkView; split: b
 
   return (
     <div ref={rootRef} className="diff-hunk">
-      <HunkHead hunk={hunk} copy={copy} />
+      <HunkHead hunk={hunk} />
       {split ? <SplitLines lines={hunk.lines} spanFor={spanFor} /> : <UnifiedLines lines={hunk.lines} spanFor={spanFor} />}
       {hunk.truncated ? <div className="diff-more">{texts.diffTruncated}</div> : null}
     </div>
@@ -202,22 +201,9 @@ export function DiffView({
   const ref = useRef<HTMLDivElement>(null);
   const wide = useWideEnough(ref);
   const split = splitDiffEnabled({ hunks, layout, wide, unified });
+  const texts = useTexts();
+  // 顶栏复制整卡；混合语言或无法确定语言时，显示通用标题，不改变各 hunk 的着色。
   const diffText = useMemo(() => diffClipboardText(hunks), [hunks]);
-  /**
-   * 复制入口挂在**第一段** hunk 的头部（路径 + 计数那一行）。
-   *
-   * 官方用一条 `CodeToolbar` 横在正文上方；我们的每段 hunk 本来就有那一行，
-   * 再单独加一条工具条会多出一行空白。放头部也不压正文首行（不浮动、占布局），
-   * 与官方「工具条占布局」的要求一致。复制的是**整张卡**的全部 hunk，不是第一段。
-   *
-   * 载荷按 `hunks` 身份记忆：流式期每次增量都会重渲染，没必要每次重拼整段文本。
-   */
-  const copyNode = hunks.length === 0 ? undefined : <CopyButton text={diffText} />;
-  /**
-   * 卡顶语言条只在**真实可推导**时出现：每个 hunk 的语言都来自自己的路径，
-   * 缺路径时才回退到调用方从目标文件路径得到的 fallbackLang；所有 hunk 语言一致
-   * 才展示一个标签。未知扩展名不编造「代码块」等文案，直接不渲染这一行。
-   */
   const languages = hunks.map((hunk) => languageForPath(hunk.path) ?? fallbackLang);
   const firstLanguage = languages[0];
   const language =
@@ -226,9 +212,10 @@ export function DiffView({
       : undefined;
   return (
     <div ref={ref} className={`diff md-code-surface${split ? " is-split" : ""}`}>
-      {language !== undefined ? (
+      {hunks.length > 0 ? (
         <div className="diff-lang-bar">
-          <span className="diff-lang">{language}</span>
+          <span className="diff-lang">{language ?? texts.toolCodeBlock}</span>
+          <CopyButton text={diffText} />
         </div>
       ) : null}
       {hunks.map((hunk, index) => (
@@ -238,7 +225,6 @@ export function DiffView({
           split={split}
           phase={phase}
           lang={languages[index]}
-          {...(index === 0 && copyNode !== undefined ? { copy: copyNode } : {})}
         />
       ))}
     </div>

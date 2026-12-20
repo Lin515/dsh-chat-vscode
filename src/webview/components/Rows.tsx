@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode } from "react";
 import { post } from "../bridge";
 import { useCommandLinks } from "../commandLinks";
@@ -17,6 +17,7 @@ import type {
   TurnStatsView,
 } from "../../shared/chat";
 import { classifyTool, toolTitleKey } from "../../shared/toolMeta";
+import { parseToolArgs } from "../../shared/toolCard";
 import { skillInstructions } from "../../shared/skill";
 import { isInspectJsonOutput, workflowScriptOf } from "../../shared/toolSource";
 import { MAX_CATALOG_ENTRIES } from "../../shared/injectedSource";
@@ -57,7 +58,7 @@ import { ToolCardBody } from "./ToolCards";
 import { TodoChanges, todoChangesSummary } from "./TodoChanges";
 import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
 import { ToolDetails, detailsHeading } from "./ToolDetails";
-import { ExtraToolBody, extraHeading } from "./ExtraTools";
+import { ExtraToolBody, ProgramBody, extraHeading } from "./ExtraTools";
 import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
@@ -217,7 +218,13 @@ export function ToolRow({
   const { extra, details } = tool;
   const extraHead = extra && extraHeading(tool, texts, open);
   const icon = extraHead?.icon ?? defaultIcon;
-  const heading = extraHead ?? detailsHeading(tool, texts, open);
+  // 不能直接把 detail 当程序标题：缺 description 时通用摘要可能是源码首行。
+  const programTitle = useMemo(() => {
+    if (tool.name !== "run_code") return undefined;
+    const description = parseToolArgs(tool.input ?? "")?.description;
+    return typeof description === "string" ? description.split(/\r?\n/, 1)[0].trim() : undefined;
+  }, [tool.name, tool.input]);
+  const heading = extraHead ?? detailsHeading(tool, texts, open) ?? (programTitle ? { title: programTitle, detail: undefined } : undefined);
   const specialized = Boolean(extra || details);
   // 编辑类工具：结构化 diff（结果里的 hunk，或结果未回时参数推导的预览）
   const diff = specialized ? undefined : tool.diff?.filter((hunk) => hunk.lines.length > 0);
@@ -248,6 +255,7 @@ export function ToolRow({
    */
   const card = running || specialized ? undefined : tool.card;
   const codeCard = card?.kind === "code" ? card : undefined;
+  const BodyGroup = codeCard ? ProgramBody : Fragment;
   const presentCard = card?.kind === "present" ? card : undefined;
   const imageCard = card?.kind === "image" ? card : undefined;
   const isPresent = tool.name === "present";
@@ -465,13 +473,20 @@ export function ToolRow({
           ? texts.toolPresentFailed
           : texts.toolPresentDelivered
     : undefined;
+  // 官方 FileMutationRow 的 KB 是解码后的字符数，不是参数 JSON 或磁盘字节数。
+  // 写入沿用增量读取器；编辑只统计完整参数，补丁的 input 不算入这三项。
+  const mutationSize = useMemo(() => {
+    if (tool.name === "write") return writePreview?.text.length;
+    if (tool.name !== "edit") return undefined;
+    const args = parseToolArgs(tool.input ?? "");
+    if (!args) return undefined;
+    const fields = [args.content, args.old_string, args.new_string].filter((v): v is string => typeof v === "string");
+    return fields.length ? fields.reduce((size, value) => size + value.length, 0) : undefined;
+  }, [tool.name, tool.input, writePreview?.text.length]);
   const rowDetailSuffix = todo
-      ? todoSuffix ? `\u00a0${todoSuffix}` : todo.extra
-        ? `+${todo.extra}`
-        : undefined
-      : tool.readLines
-        ? `:${tool.readLines.start}-${tool.readLines.end}`
-        : undefined;
+    ? todoSuffix ? `\u00a0${todoSuffix}` : todo.extra ? `+${todo.extra}` : undefined
+    : tool.readLines ? `:${tool.readLines.start}-${tool.readLines.end}`
+    : rowDetail && mutationSize !== undefined ? `\u00a0${texts.toolContentSize(Math.ceil(mutationSize / 1024))}` : undefined;
 
   /**
    * 行头两个修饰键动作：Ctrl/Cmd 打开只读副本（原有动作），Alt 打开可编辑的
@@ -624,81 +639,83 @@ export function ToolRow({
       ) : null}
       {/* `run_code` 与 workflow：正文是代码块；`run_code` 下面照旧给 OUT
           （官方对 code 变体只省掉 IN），workflow 的其余参数仍走 IN。 */}
-      {codeSource ? (
-        <div ref={bodyRef} className="row-body">
-          <CodeBlock lang={codeSource.lang} code={codeSource.code} />
-        </div>
-      ) : null}
-      {/* 技能节点：只要 SKILL 正文——不渲染参数（IN），也不给「输出」标题。
-          与官方 `SkillRow` 的「说明」区同义，但用户口径是**直接给内容**。 */}
-      {showSkill ? (
-        <div ref={ioRef} className="row-body io-card">
-          {/* 技能节点复制的是展开区里的 SKILL 正文（`skillInstructions` 已去掉模型侧
-              信封，就是屏幕上这段原文）。运行中结果还在到达时同样取当前显示的这份。 */}
-          {skillText.trim() !== "" ? (
-            <div className="node-copy-actions">
-              <CopyButton text={skillText} />
-            </div>
-          ) : null}
-          <span className={`io-text${tool.status === "error" ? " is-error" : ""}`}>
-            {skillText}
-          </span>
-        </div>
-      ) : null}
-      {/* 通用工具（官方 GenericToolCard）的展开体按 IN/OUT 两段呈现：
-          「输入」= 模型实际传的参数（缩进后的 JSON，官方 `formatToolBody` 同义），
-          「输出」= 工具返回的正文（出错时整段染红）。
-          官方对 diff 类工具直接给 DiffBlock、对上面那些给了卡片的工具也给各自的卡，
-          所以这里只在**两者都没有**时渲染——否则同一份内容会出现两次；
-          `run_code` 例外：它的输入已经是上面的代码块（官方同样不再渲染 IN）。 */}
-      {showIoCard ? (
-        // 含图时不吃文本展开体的 320px 限高与内滚（图是拿来看的），与旧图库块同一档
-        <div ref={ioRef} className={`row-body io-card${hasImages ? " is-media" : ""}`}>
-          {showInput && inputText ? (
-            <div className="io-section">
-              {/* 复制按钮与标签同一行、靠右：这是本扩展**有意多给**的入口（官方通用
-                  IN/OUT 不出复制，它的复制在详情卡 code 段里）。复制的是原文——即便
-                  OUT 被着色成 JSON，也不从 token 反向拼。 */}
-              <div className="io-head">
-                <span className="io-label">{texts.toolInput}</span>
-                <CopyButton text={inputText} title={texts.toolCopyInput} />
+      <BodyGroup>
+        {codeSource ? (
+          <div ref={bodyRef} className={codeCard ? "extra-code-scroll" : "row-body"}>
+            <CodeBlock lang={codeSource.lang} code={codeSource.code} />
+          </div>
+        ) : null}
+        {/* 技能节点：只要 SKILL 正文——不渲染参数（IN），也不给「输出」标题。
+            与官方 `SkillRow` 的「说明」区同义，但用户口径是**直接给内容**。 */}
+        {showSkill ? (
+          <div ref={ioRef} className="row-body io-card">
+            {/* 技能节点复制的是展开区里的 SKILL 正文（`skillInstructions` 已去掉模型侧
+                信封，就是屏幕上这段原文）。运行中结果还在到达时同样取当前显示的这份。 */}
+            {skillText.trim() !== "" ? (
+              <div className="node-copy-actions">
+                <CopyButton text={skillText} />
               </div>
-              <CodeText
-                className="io-text mono"
-                text={inputText}
-                lang={jsonInput ? "json" : undefined}
-                active={jsonInput}
-              />
-            </div>
-          ) : null}
-          {showInput && (showOutput || hasImages) ? <span className="io-divider" aria-hidden /> : null}
-          {showOutput || hasImages ? (
-            <div className="io-section">
-              <div className="io-head">
-                <span className="io-label">{texts.toolOutput}</span>
-                {/* 只有真的输出了正文才给复制：纯图片的 OUT 没有可复制的文本 */}
-                {showOutput ? <CopyButton text={shownOutput} title={texts.toolCopyOutput} /> : null}
-              </div>
-              {showOutput ? (
+            ) : null}
+            <span className={`io-text${tool.status === "error" ? " is-error" : ""}`}>
+              {skillText}
+            </span>
+          </div>
+        ) : null}
+        {/* 通用工具（官方 GenericToolCard）的展开体按 IN/OUT 两段呈现：
+            「输入」= 模型实际传的参数（缩进后的 JSON，官方 `formatToolBody` 同义），
+            「输出」= 工具返回的正文（出错时整段染红）。
+            官方对 diff 类工具直接给 DiffBlock、对上面那些给了卡片的工具也给各自的卡，
+            所以这里只在**两者都没有**时渲染——否则同一份内容会出现两次；
+            `run_code` 例外：它的输入已经是上面的代码块（官方同样不再渲染 IN）。 */}
+        {showIoCard ? (
+          // 含图时不吃文本展开体的 320px 限高与内滚（图是拿来看的），与旧图库块同一档
+          <div ref={ioRef} className={`row-body io-card${hasImages ? " is-media" : ""}`}>
+            {showInput && inputText ? (
+              <div className="io-section">
+                {/* 复制按钮与标签同一行、靠右：这是本扩展**有意多给**的入口（官方通用
+                    IN/OUT 不出复制，它的复制在详情卡 code 段里）。复制的是原文——即便
+                    OUT 被着色成 JSON，也不从 token 反向拼。 */}
+                <div className="io-head">
+                  <span className="io-label">{texts.toolInput}</span>
+                  <CopyButton text={inputText} title={texts.toolCopyInput} />
+                </div>
                 <CodeText
-                  className={`io-text mono${tool.status === "error" ? " is-error" : ""}`}
-                  text={shownOutput}
-                  lang={jsonOutput ? "json" : undefined}
-                  active={jsonOutput}
+                  className="io-text mono"
+                  text={inputText}
+                  lang={jsonInput ? "json" : undefined}
+                  active={jsonInput}
                 />
-              ) : null}
-              {/* 图直接接在输出正文下方，**同一条**阅读框里（用户 2026-11-02 口径：
-                  不要再为图片单独开一个块） */}
-              {hasImages ? (
-                <ImageGallery
-                  alt={texts.toolImageAlt}
-                  sources={(tool.images ?? []).map((src) => ({ src }))}
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+              </div>
+            ) : null}
+            {showInput && (showOutput || hasImages) ? <span className="io-divider" aria-hidden /> : null}
+            {showOutput || hasImages ? (
+              <div className="io-section">
+                <div className="io-head">
+                  <span className="io-label">{texts.toolOutput}</span>
+                  {/* 只有真的输出了正文才给复制：纯图片的 OUT 没有可复制的文本 */}
+                  {showOutput ? <CopyButton text={shownOutput} title={texts.toolCopyOutput} /> : null}
+                </div>
+                {showOutput ? (
+                  <CodeText
+                    className={`io-text mono${tool.status === "error" ? " is-error" : ""}`}
+                    text={shownOutput}
+                    lang={jsonOutput ? "json" : undefined}
+                    active={jsonOutput}
+                  />
+                ) : null}
+                {/* 图直接接在输出正文下方，**同一条**阅读框里（用户 2026-11-02 口径：
+                    不要再为图片单独开一个块） */}
+                {hasImages ? (
+                  <ImageGallery
+                    alt={texts.toolImageAlt}
+                    sources={(tool.images ?? []).map((src) => ({ src }))}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </BodyGroup>
       {hasDiff && showOutput ? (
         <div ref={bodyRef} className="row-body mono">
           {shownOutput}
@@ -2004,18 +2021,24 @@ function QuestionCardState({
   // 有题目就给按钮，这条判据与旧版一致。
   const recordCopy = items.length > 0 ? <CopyButton text={recordCopyText} /> : undefined;
   if (!waiting) {
+    // 记录可能含跳过的题目。只统计已保存的答案，不把尚未提交的草稿算进去。
+    const answered = question.answers ? items.filter(({ id }) => {
+      const answer = question.answers?.[id];
+      return isAnswered(answer?.selected, answer?.custom);
+    }).length : items.length;
     return (
       <Row
         icon={
           <span className="node-icon node-others">
-            <IconQuestion size={13} />
+            {toolRowIcon("ask_user_question")}
           </span>
         }
         title={review ? texts.planReviewHeader : texts.questionHead}
+        plainDetail
         detail={
           cancelled && !question.answers
             ? texts.questionCancelled(items.length)
-            : texts.questionAnswered(items.length)
+            : answered < items.length ? texts.questionPartial(answered, items.length) : texts.questionAnswered(items.length)
         }
         open={expanded}
         onToggle={() => setExpanded(!expanded)}

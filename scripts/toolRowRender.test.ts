@@ -233,6 +233,9 @@ console.log("toolRowRender: 读取节点带起始行，编辑节点只打开文�
   });
   const html = render(write(String.raw`{"file_path":"a.ts","content":"  one\r\n\t<script>two</script>\\n`));
   assert.ok(html.includes("write-preview"));
+  assert.ok(html.includes("1KB"), "半截写入沿用已解码进度");
+  const edit = render(write(JSON.stringify({ old_string: "文".repeat(1024), new_string: "字" }), { name: "edit" }));
+  assert.ok(edit.includes("2KB"), "编辑按解码字符数累加后向上取整");
   assert.ok(html.includes("  one\r\n\t&lt;script&gt;two&lt;/script&gt;\\n"), "真实CRLF/缩进与字面反斜杠n；HTML保持文本");
   assert.ok(!html.includes("&quot;content&quot;"), "不展示参数JSON");
   assert.ok(html.includes("参数尚未完整"));
@@ -248,8 +251,24 @@ console.log("toolRowRender: 读取节点带起始行，编辑节点只打开文�
     status: "ok", diff: [{ path: "a.ts", lines: [{ kind: "add", text: "final diff" }], added: 1, removed: 0 }],
   }));
   assert.ok(diff.includes("final diff") && !diff.includes("raw preview"), "既有diff接管，不重复展示");
+  assert.ok(diff.includes('class="diff-lang">typescript</span>'), "从文件路径识别差异语言");
+  const textDiff = render(write('{"content":"a"}', {
+    status: "ok", diff: [{ path: "a.txt", lines: [{ kind: "add", text: "a" }], added: 1, removed: 0 }],
+  }));
+  assert.match(textDiff, /diff-lang-bar[\s\S]*代码块[\s\S]*<button[\s\S]*diff-hunk/, "纯文本差异也有标题与复制工具条");
 }
 console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅write/diff交接 ✓");
+
+{
+  const html = render({
+    id: "call-code", name: "run_code", title: "", detail: "List files", status: "ok",
+    input: JSON.stringify({ description: "List files", code: "return 42" }),
+    card: { kind: "code", code: "return 42" }, output: "result: 42",
+  });
+  assert.match(html, /row-title">List files<\/span>/);
+  assert.match(html, /extra-code-nested[\s\S]*extra-code-heading[\s\S]*extra-code-scroll[\s\S]*return 42[\s\S]*io-card[\s\S]*result: 42/);
+  assert.strictEqual(html.split("return 42").length, 2, "源码和输出各自可复制，输入不重复展示");
+}
 
 // ---------- 4. workflow：script（旧 code 兜底）走代码块，其余参数留在 IN ----------
 {

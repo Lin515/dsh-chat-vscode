@@ -240,30 +240,27 @@ export function Row({
         {/* detail 过长时会被裁掉，所以补 title：即使截断，悬停仍能看到完整内容。
             路径类 detail 若带 onDetailActivate，则整块变成可点的文件链接。 */}
         {showTargets ? (
-          <>
-            <span className="row-file-targets">
-              {fileTargets.map((target, index) => (
-                <Fragment key={target.id}>
-                  {index > 0 ? ", " : null}
-                  {target.from !== undefined ? (
-                    <span className="row-file-target-from">{`${target.from}${PATCH_TARGET_MOVE}`}</span>
-                  ) : null}
-                  {target.filePath === undefined ? (
-                    <span className="row-file-target-static">{target.label}</span>
-                  ) : (
-                    <span
-                      className="row-file-target"
-                      data-row-file-target={target.filePath}
-                      title={`${target.filePath}\n${targetHint}`}
-                    >
-                      {target.label}
-                    </span>
-                  )}
-                </Fragment>
-              ))}
-            </span>
-            {detailSuffix ? <span className="row-detail-suffix">{detailSuffix}</span> : null}
-          </>
+          <span className="row-file-targets">
+            {fileTargets.map((target, index) => (
+              <Fragment key={target.id}>
+                {index > 0 ? ", " : null}
+                {target.from !== undefined ? (
+                  <span className="row-file-target-from">{`${target.from}${PATCH_TARGET_MOVE}`}</span>
+                ) : null}
+                {target.filePath === undefined ? (
+                  <span className="row-file-target-static">{target.label}</span>
+                ) : (
+                  <span
+                    className="row-file-target"
+                    data-row-file-target={target.filePath}
+                    title={`${target.filePath}\n${targetHint}`}
+                  >
+                    {target.label}
+                  </span>
+                )}
+              </Fragment>
+            ))}
+          </span>
         ) : parts ? (
           // detail 自己的 title 会盖住行头的 title：把修饰键动作的说明追加在这里，
           // 悬停在路径上（正是用户最想去点的地方）也能看到它。

@@ -341,6 +341,10 @@ console.log("questionRender: 问卷半填草稿按会话恢复 ✓");
 // ---------- 6. 英文同一条链路（双语规则：文案走词典，不写死） ----------
 {
   const html = render({ requestId: "ev6", state: "answered", items }, "en");
+  const partial: QuestionView = { requestId: "partial", state: "answered", items,
+    answers: { scope: { selected: [], custom: "only one" }, docs: { selected: [] } } };
+  assert.ok(render(partial, "zh").includes("1/2 已回答"));
+  assert.ok(render(partial, "en").includes("1/2 answered"));
   assert.ok(html.includes("2 questions answered"), `英文摘要：${html.slice(0, 240)}`);
   const waiting = render({ requestId: "ev7", state: "waiting", items }, "en");
   assert.ok(

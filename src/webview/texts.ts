@@ -714,6 +714,7 @@ export interface Texts {
   questionNext: string;
   /** 答完收缩后的摘要（「已作答 N 题」）。 */
   questionAnswered: (count: number) => string;
+  questionPartial: (answered: number, total: number) => string;
   /** 被撤回的提问（Host 取消了这次提问 / 轮次中止）的摘要（「已取消 N 题」）。 */
   questionCancelled: (count: number) => string;
   /** 自定义回答那一行的**标题**（它是个「标题 + 输入框」的组合组件）。 */
@@ -1072,6 +1073,7 @@ export interface Texts {
   /** 卡片的通用「收起」（官方 `collapse`）。 */
   toolCollapse: string;
   toolCodeBlock: string;
+  toolContentSize: (kb: number) => string;
   /** 代码块长内容底部那枚居中折展箭头的无障碍名（`CodeBlock` 的 `code-block-expand`）。 */
   codeBlockExpandAria: string;
   codeBlockCollapseAria: string;

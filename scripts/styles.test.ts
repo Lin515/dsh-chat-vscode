@@ -3819,6 +3819,12 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点）✓");
   assert.match(rule(".io-label"), /position:\s*sticky/, "IN/OUT 标签贴顶");
   const stylesRoot = join(process.cwd(), "src", "webview", "styles");
   const cards = readFileSync(join(stylesRoot, "toolCards.css"), "utf8");
+  const diffStyles = readFileSync(join(stylesRoot, "toolDiff.css"), "utf8");
+  for (const [kind, color] of [["add", "success"], ["del", "error"]]) {
+    const group = ["line", "cell"].map((part) => `.row-body:has(> .diff) .diff-${part}.is-${kind}`).join(",\n");
+    const body = diffStyles.replaceAll("\r\n", "\n").split(`${group} {`)[1]?.split("}")[0] ?? "";
+    assert.ok(body.includes(`box-shadow: inset calc(3 * var(--dp)) 0 0 var(--${color})`), "单双栏差异应共用增删色带");
+  }
   assert.match(cards, /\.row-body:has\(> \.tool-card:not\(\.is-image\)\)\s*\{[^}]*padding:\s*0;/, "结构化卡片接管内边距，不影响图片卡");
   for (const file of ["toolDetails.css", "todoChanges.css"]) {
     const style = readFileSync(join(stylesRoot, file), "utf8");
