@@ -1,0 +1,291 @@
+/* 工具详情（对齐官方 ui-tool 的 ToolDetails.module.css，类名前缀 td-）。
+   外层阅读框的公共去框由行壳样式负责，这里不重复声明。 */
+
+.td-root {
+  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--node-body-bg);
+  color: var(--description);
+  font: var(--font-size) / 1.5 var(--font-family);
+  white-space: normal;
+  overflow: hidden;
+}
+
+.td-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: calc(320 * var(--dp));
+  overflow-y: auto;
+}
+
+.td-item,
+.td-empty {
+  margin: 0;
+  padding: calc(10 * var(--dp)) calc(14 * var(--dp));
+}
+
+.td-empty {
+  color: var(--description);
+}
+
+.td-item + .td-item {
+  border-top: 1px solid var(--border);
+}
+
+.td-caption {
+  padding: calc(10 * var(--dp)) calc(14 * var(--dp)) calc(6 * var(--dp));
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.td-heading {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--dp));
+  flex-wrap: wrap;
+}
+
+.td-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.td-status {
+  flex: none;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(14 * var(--dp));
+  height: calc(18 * var(--dp));
+  font-size: calc(16 * var(--dp));
+  line-height: calc(18 * var(--dp));
+}
+
+.td-pending {
+  box-sizing: border-box;
+  width: calc(10 * var(--dp));
+  height: calc(10 * var(--dp));
+  border: 1px solid var(--muted);
+  border-radius: calc(2 * var(--dp));
+}
+
+.td-heading[data-has-status] .td-text {
+  flex-basis: 12em;
+}
+
+.td-status-text {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.td-previous,
+.td-unchanged {
+  color: var(--muted);
+}
+
+.td-item[data-change='added'] .td-status {
+  color: var(--success);
+}
+
+.td-item[data-change='removed'] .td-status {
+  color: var(--error);
+}
+
+.td-item[data-change='removed'] .td-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.td-unchanged {
+  border-top: 1px solid var(--border);
+}
+
+.td-unchanged > summary {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  padding: calc(9 * var(--dp)) calc(14 * var(--dp));
+  list-style: none;
+  cursor: pointer;
+}
+
+.td-unchanged > summary::-webkit-details-marker {
+  display: none;
+}
+
+.td-unchanged[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.td-fields {
+  margin: 0;
+}
+
+.td-heading + .td-fields {
+  margin-top: calc(6 * var(--dp));
+}
+
+.td-field {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  gap: calc(12 * var(--dp));
+}
+
+.td-field + .td-field {
+  margin-top: calc(4 * var(--dp));
+}
+
+.td-field dt {
+  color: var(--muted);
+}
+
+.td-field dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.td-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--dp));
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.td-badge::before {
+  content: '';
+  width: calc(5 * var(--dp));
+  height: calc(5 * var(--dp));
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.td-badge[data-tone='info'] {
+  color: var(--info);
+}
+
+.td-badge[data-tone='success'] {
+  color: var(--success);
+}
+
+.td-badge[data-tone='warning'] {
+  color: var(--warning);
+}
+
+.td-badge[data-tone='error'] {
+  color: var(--error);
+}
+
+.td-subtitle {
+  margin-top: calc(3 * var(--dp));
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.td-root[data-compact] > .td-list > .td-item {
+  padding: calc(6 * var(--dp)) calc(10 * var(--dp));
+}
+
+.td-root[data-compact] .td-caption {
+  padding: calc(6 * var(--dp)) calc(10 * var(--dp)) calc(4 * var(--dp));
+}
+
+.td-description {
+  margin: calc(6 * var(--dp)) 0;
+  color: var(--description);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.td-lines {
+  margin: calc(6 * var(--dp)) 0 0;
+  padding-inline-start: calc(18 * var(--dp));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.td-lines li + li {
+  margin-top: calc(4 * var(--dp));
+}
+
+.td-group {
+  margin-top: calc(8 * var(--dp));
+  border-top: 1px solid var(--border);
+}
+
+.td-group > summary {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  padding: calc(8 * var(--dp)) 0 0;
+  color: var(--muted);
+  list-style: none;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.td-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.td-group[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.td-group > summary svg {
+  flex: none;
+}
+
+.td-group .td-list {
+  max-height: none;
+  overflow: visible;
+}
+
+.td-group .td-item {
+  padding: calc(9 * var(--dp)) 0 calc(2 * var(--dp)) calc(20 * var(--dp));
+}
+
+.td-prose,
+.td-code {
+  max-width: 100%;
+  font-size: var(--font-size);
+}
+
+.td-prose {
+  margin-top: calc(8 * var(--dp));
+  white-space: normal;
+}
+
+.td-root .td-item > .td-code {
+  margin: calc(8 * var(--dp)) 0 0;
+  max-height: calc(240 * var(--dp));
+  overflow: auto;
+}
+
+.td-root .td-item:has(> .td-code:only-child) {
+  padding: 0;
+}
+
+.td-root .td-item > .td-code:only-child {
+  margin: 0;
+}
+
+.td-root .td-group .td-item:has(> .td-code:only-child) {
+  padding: calc(4 * var(--dp)) 0 0 calc(20 * var(--dp));
+}
+
+/* 内嵌代码块沿用扩展自己的代码卡外观，只去掉外层重复的圆角溢出。 */
+.td-code > .code-block {
+  margin: 0;
+}
