@@ -2270,16 +2270,6 @@ body.vscode-high-contrast-light .md-code-surface {
   transition: opacity 100ms ease;
 }
 
-/* 标题与摘要之间的 2dp 分隔点（官方 ToolRow 的 `.sep`）。 */
-.row-sep {
-  flex: none;
-  width: calc(2 * var(--dp));
-  height: calc(2 * var(--dp));
-  border-radius: 50%;
-  margin: 0 calc(8 * var(--dp));
-  background: var(--muted);
-}
-
 /* 节点图标的内层盒子：**运行中与完成后必须是同一个盒子**。
    `.icon-glow` 自带 `display: inline-flex`，而完成态的内层 span 是普通 inline——
    于是运行中盒子 13px、完成后 16px（行盒带 line-height 的上下留白，SVG 沿基线摆），
@@ -2380,9 +2370,8 @@ body.vscode-high-contrast-light .md-code-surface {
   display: flex;
   align-items: baseline;
   flex: 0 1 auto;
-  /* 标题与摘要之间由 `.row-sep`（2dp 点 + 两侧 8dp 外边距）隔开，
-     路径不再紧贴节点名（官方 ToolRow 的 `sep` 口径）。 */
-  margin-left: 0;
+  /* 与节点名之间只留 8dp 间距，不画分隔点。 */
+  margin-left: calc(8 * var(--dp));
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;

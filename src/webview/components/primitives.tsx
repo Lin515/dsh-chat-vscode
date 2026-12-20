@@ -103,7 +103,7 @@ export function Row({
   icon?: ReactNode;
   title: ReactNode;
   /**
-   * 标题与摘要之间的状态片段（present 的「已交付」等）：不带分隔点，左右各留独立间距。
+   * 标题与摘要之间的状态片段（present 的「已交付」等）：与前后各留独立间距。
    * 与 `detailSuffix` 不同，它在摘要**之前**，因此不会被长路径挤到行尾。
    */
   detailPrefix?: string;
@@ -236,7 +236,6 @@ export function Row({
         </span>
         <span className="row-title">{title}</span>
         {detailPrefix ? <span className="row-detail-prefix">{detailPrefix}</span> : null}
-        {(detail || showTargets) && !detailPrefix ? <span className="row-sep" aria-hidden="true" /> : null}
         {/* detail 过长时会被裁掉，所以补 title：即使截断，悬停仍能看到完整内容。
             路径类 detail 若带 onDetailActivate，则整块变成可点的文件链接。 */}
         {showTargets ? (

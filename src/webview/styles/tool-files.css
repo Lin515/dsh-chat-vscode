@@ -112,6 +112,7 @@
    可打开的目标由 Row 的点击委托处理，移动的源路径与删除目标保持纯文本。 */
 .row-file-targets {
   flex: 0 1 auto;
+  margin-left: calc(8 * var(--dp));
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

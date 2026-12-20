@@ -629,17 +629,15 @@ console.log("styles: Ctrl/Cmd / 悬停给可打开文件的路径加下划线（
 //      开头那一段被吃掉——它其实一个字都没被裁，渐隐在这里是假信号。
 //      渐隐因此挪到 `.is-clipped`（由 primitives.tsx 量 `scrollWidth` 决定）。
 {
-  // 官方 `ToolRow` 在标题与摘要之间画 2dp 的 `.sep`，两侧各 8dp 外边距；
-  // 路径摘要不再额外加左边距，间距统一由分隔点给出。
-  const sep = rule(".row-sep");
-  const sepMargin = /margin:\s*0\s+([^;]+);/.exec(sep)?.[1] ?? "";
-  assert.strictEqual(
-    designPx(sepMargin),
-    8,
-    `.row-sep 的两侧外边距必须是 8 个设计像素（现在是 "${sepMargin}"）——标题与摘要不能紧贴`,
-  );
+  // 标题与摘要之间只留间距，不画分隔点（本扩展不需要官方 `ToolRow` 的 `.sep`）。
+  assert.doesNotMatch(css, /\.row-sep\b/, "节点标题与摘要之间不再画分隔点");
   const detail = rule(".row-detail");
-  assert.match(detail, /margin-left:\s*0\s*;/, ".row-detail 不再自带左边距，间距归 .row-sep");
+  const detailMargin = /margin-left:\s*([^;]+);/.exec(detail)?.[1] ?? "";
+  assert.strictEqual(
+    designPx(detailMargin),
+    8,
+    `标题与摘要之间必须留 8 个设计像素的间距（现在是 "${detailMargin}"）——不能紧贴`,
+  );
 
   const dir = rule(".row-detail-dir");
   assert.ok(
@@ -3903,7 +3901,7 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
 }
 console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独立样式字号与滚动条）✓");
 
-// ---------- 工具行对齐官方：leading 槽位、分隔点与专用卡容器 ----------
+// ---------- 工具行对齐官方：leading 槽位与专用卡容器 ----------
 {
   const leading = rule(".row-leading");
   assert.strictEqual(designPx(/width:\s*([^;]+);/.exec(leading)?.[1]), 16, "leading 槽位宽 16dp");
@@ -3921,7 +3919,6 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
     /\.row\.is-open > \.row-head:not\(\.is-static\) \.row-chevron\s*\{[^}]*opacity:\s*1[^}]*rotate\(180deg\)/,
     "展开时箭头朝上",
   );
-  assert.match(rule(".row-sep"), /width:\s*calc\(2 \* var\(--dp\)\)/, "分隔点是 2dp 圆点");
   assert.match(rule(".node-detail"), /color:\s*var\(--description\)/, "新工具中性节点色跟随主题");
 
   const special = rule(".row-body.tool-special");
@@ -3953,6 +3950,6 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
     assert.match(style, /background:\s*var\(--code-bg\);/, `${file} 使用主题提供的代码块底色`);
   }
 }
-console.log("styles: 工具行官方 leading / 分隔点 / IN-OUT 网格 / 专用卡容器 ✓");
+console.log("styles: 工具行官方 leading / IN-OUT 网格 / 专用卡容器 ✓");
 
 console.log("\nstyles: all assertions passed");

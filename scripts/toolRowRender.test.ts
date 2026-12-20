@@ -524,7 +524,7 @@ for (const locale of ["zh", "en"] as const) {
   }
 }
 
-// ---------- 9. 官方行头：leading 槽位、分隔点、工具图标映射与专用卡容器 ----------
+// ---------- 9. 官方行头：leading 槽位、工具图标映射与专用卡容器 ----------
 {
   const icons = await import("../src/webview/icons");
   const html = render({
@@ -537,7 +537,8 @@ for (const locale of ["zh", "en"] as const) {
     filePath: "a.ts",
   });
   assert.match(html, /class="row-leading"/, "行头用官方 DisclosureRow 的 leading 槽位");
-  assert.match(html, /class="row-sep"/, "标题与摘要之间有官方 ToolRow 的分隔点");
+  assert.doesNotMatch(html, /class="row-sep"/, "标题与摘要之间不画分隔点");
+  assert.match(html, /class="row-detail is-text"/, "摘要照常显示");
   assert.match(html, /viewBox="0 0 16 16"/, "行首图标用官方 16px 视窗 SVG");
   assert.ok(html.indexOf('class="row-leading"') < html.indexOf('class="row-title"'), "leading 在标题之前");
 
