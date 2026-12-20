@@ -567,3 +567,566 @@ export const IconKindAssistant = (p: IconProps) => (
     <path d="M18.6 15.7Q18.6 19.8 22.7 19.8Q18.6 19.8 18.6 23.9Q18.6 19.8 14.4 19.8Q18.6 19.8 18.6 15.7Z" />
   </Icon>
 );
+
+/** 官方 `search-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconSearchOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M6.58727 11.8586C9.55061 11.8586 11.9529 9.45637 11.9529 6.49304C11.9529 3.5297 9.55061 1.12744 6.58727 1.12744C3.62394 1.12744 1.22168 3.5297 1.22168 6.49304C1.22168 9.45637 3.62394 11.8586 6.58727 11.8586Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M10.2991 10.3933L14.7783 14.8725" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `browse-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconBrowseOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M4.9375 5.90295H11.0625" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M4.9375 9.02991H8.27841" stroke="currentColor" />
+      <path d="M12.5 1.32617C13.3039 1.32617 14 1.95171 14 2.77637V13.2246C13.9996 14.0489 13.3036 14.6738 12.5 14.6738H3.5C2.69637 14.6738 2.00042 14.0489 2 13.2246V2.77637C2 1.95171 2.69613 1.32617 3.5 1.32617H12.5ZM3.5 2.32617C3.1993 2.32617 3 2.55186 3 2.77637V13.2246C3.00044 13.4489 3.19963 13.6738 3.5 13.6738H12.5C12.8004 13.6738 12.9996 13.4489 13 13.2246V2.77637C13 2.55186 12.8007 2.32617 12.5 2.32617H3.5Z" fill="currentColor" />
+  </svg>
+);
+
+/** 官方 `edit-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconEditOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M8.85596 2.19971H4.19971C3.09514 2.19971 2.19971 3.09514 2.19971 4.19971V11.8003C2.19971 12.9049 3.09514 13.8003 4.19971 13.8003H11.8003C12.9049 13.8003 13.8003 12.9049 13.8003 11.8003V7.89893" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M7.7849 8.23878L13.888 2.13574" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `api-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconApiOutline = ({ size = 14, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M2 3L7 8L2 13" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M9 13H14" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `code-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconCodeOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M6.27612 1.5L4.52612 14.5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M11.4739 1.5L9.72388 14.5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M2.39868 5.5H14.0681" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M1.93188 10.5H13.6013" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `sparkle` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconSparkleOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `globe-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconGlobeOutline = ({ size = 14, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M7.99986 14.0887C11.3626 14.0887 14.0886 11.3627 14.0886 7.99998C14.0886 4.63727 11.3626 1.91125 7.99986 1.91125C4.63715 1.91125 1.91113 4.63727 1.91113 7.99998C1.91113 11.3627 4.63715 14.0887 7.99986 14.0887Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M2.34619 8H13.6538" stroke="currentColor" strokeLinecap="square" />
+      <path vectorEffect="non-scaling-stroke" d="M7.99976 14.0889C9.23509 14.0889 10.1743 11.3629 10.1743 8.00006C10.1743 4.63739 9.23509 1.91138 7.99976 1.91138" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M7.99973 14.0889C6.76445 14.0889 5.8252 11.3629 5.8252 8.00006C5.8252 4.63739 6.76445 1.91138 7.99973 1.91138" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `agents-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconAgentsOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <rect vectorEffect="non-scaling-stroke" x="2.6" y="3.35" width="7.6" height="5.4" rx="1.8" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M6.4 3.35V1.85" stroke="currentColor" />
+      <circle cx="5.05" cy="6.05" r="0.65" fill="currentColor" />
+      <circle cx="7.75" cy="6.05" r="0.65" fill="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M2.15 13.85C2.15 11.45 4 10.45 6.4 10.45C8.8 10.45 10.65 11.45 10.65 13.85" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M11.95 4.45H12.15C12.9 4.45 13.4 4.95 13.4 5.7V7.5C13.4 8.25 12.9 8.75 12.15 8.75H11.95" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M11.9 10.95C13.05 11.3 13.8 12.2 13.85 13.85" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `clock-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconClockOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <circle vectorEffect="non-scaling-stroke" cx="8" cy="8" r="6.5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M8 4V8.5L11 10" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `goal-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconGoalOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M14.5001 8C14.5 9.28552 14.1188 10.5422 13.4045 11.611C12.6903 12.6799 11.6752 13.5129 10.4875 14.0049C9.29982 14.4968 7.99295 14.6255 6.73212 14.3747C5.4713 14.124 4.31314 13.505 3.4041 12.596C2.49514 11.687 1.87614 10.5288 1.62537 9.26798C1.37459 8.00716 1.50331 6.70028 1.99525 5.51261C2.48719 4.32494 3.32025 3.30981 4.3891 2.59557C5.45795 1.88134 6.71458 1.50008 8.0001 1.5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M11.5 8C11.5001 8.69227 11.2948 9.36901 10.9102 9.94463C10.5257 10.5202 9.97901 10.9689 9.33944 11.2338C8.69986 11.4987 7.99609 11.5681 7.31712 11.433C6.63816 11.2979 6.01449 10.9645 5.52501 10.475C5.03548 9.98552 4.70209 9.36185 4.56702 8.68289C4.43195 8.00392 4.50127 7.30015 4.76619 6.66057C5.03112 6.021 5.47976 5.47436 6.05538 5.08978C6.631 4.70519 7.30774 4.49995 8.00001 4.5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M8.00024 7.99976L11.2 4.80005" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M12.4719 5.62245C12.4246 5.66972 12.3569 5.69025 12.2913 5.67715L10.7814 5.37555C10.7022 5.35972 10.6402 5.29781 10.6244 5.2186L10.3228 3.70866C10.3097 3.6431 10.3302 3.57533 10.3775 3.52806L12.1826 1.723C12.2863 1.61929 12.4627 1.65879 12.5122 1.79684L12.9271 2.95225C12.9472 3.00847 12.9915 3.05272 13.0477 3.07291L14.2031 3.48774C14.3412 3.5373 14.3807 3.71368 14.277 3.81739L12.4719 5.62245Z" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `cordis-plugin-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconCordisPluginOutline = ({ size = 14, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="-.5 -.5 17 17"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path d="M3.16143 6.59068L1.75205 8.00006L3.10619 9.35419L2.39908 10.0613L0.832948 8.49517C0.559581 8.2218 0.559582 7.77831 0.832948 7.50494L2.45432 5.88357L3.16143 6.59068ZM8.49511 15.1671C8.22176 15.4405 7.77826 15.4404 7.50489 15.1671L5.93461 13.5968L6.64172 12.8897L8 14.248L9.40938 12.8386L10.1165 13.5457L8.49511 15.1671ZM15.1671 7.50494C15.4403 7.7782 15.4401 8.22179 15.1671 8.49517L13.652 10.0102L12.9449 9.30309L14.248 8.00006L12.8897 6.64178L13.5968 5.93467L15.1671 7.50494ZM9.35414 3.10624L8 1.7521L6.69696 3.05514L5.98986 2.34803L7.50489 0.833003C7.77828 0.559981 8.22186 0.559752 8.49511 0.833003L10.0612 2.39913L9.35414 3.10624Z" fill="currentColor" />
+      <circle vectorEffect="non-scaling-stroke" cx="8" cy="8" r="1.76221" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `terminal-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconTerminalOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <rect vectorEffect="non-scaling-stroke" x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M4.5 6L6.75 8L4.5 10" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M8 10H11.25" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `checklist-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconChecklistOutline = ({ size = 14, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M3.75 6.25C4.7165 6.25 5.5 5.4665 5.5 4.5C5.5 3.5335 4.7165 2.75 3.75 2.75C2.7835 2.75 2 3.5335 2 4.5C2 5.4665 2.7835 6.25 3.75 6.25Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M7.5 4.5H13.5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M3.75 13.25C4.7165 13.25 5.5 12.4665 5.5 11.5C5.5 10.5335 4.7165 9.75 3.75 9.75C2.7835 9.75 2 10.5335 2 11.5C2 12.4665 2.7835 13.25 3.75 13.25Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M7.5 11.5H13.5" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `agent-preset-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconAgentPresetOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path d="M6.51867 12.3282C7.29816 12.6011 8.16475 12.6514 9.02269 12.4216C9.57879 12.2726 10.0784 12.0185 10.5087 11.6888C10.7819 12.0555 11.1606 12.3304 11.5913 12.4805C10.9688 13.029 10.2149 13.4478 9.35911 13.6771C8.13946 14.0038 6.90632 13.8971 5.82126 13.4533C6.15821 13.1562 6.4021 12.7652 6.51867 12.3282ZM9.17629 2.89409C11.1101 3.34433 12.739 4.81872 13.2889 6.87043C13.4219 7.3665 13.4811 7.8649 13.4774 8.35466C13.0924 8.13213 12.6422 8.01837 12.1741 8.05276L12.1711 8.05257C12.1539 7.77199 12.109 7.48889 12.0334 7.20684C11.6363 5.72533 10.5048 4.6372 9.13549 4.22844C9.25559 3.87667 9.29214 3.49087 9.22309 3.09892C9.2108 3.02922 9.19451 2.96108 9.17629 2.89409ZM4.7311 3.89107L4.78302 4.11879C4.87648 4.4488 5.04146 4.74263 5.25579 4.98896C3.98078 6.01355 3.35848 7.72904 3.8089 9.41059C3.81828 9.44559 3.82866 9.48025 3.83885 9.51479C3.38217 9.61268 2.98548 9.84137 2.68107 10.1556C2.63414 10.022 2.5897 9.88632 2.55244 9.74726C1.93301 7.43489 2.86717 5.07173 4.71504 3.76697L4.7311 3.89107Z" fill="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M7.99136 5.28105C8.87501 5.28105 9.59136 4.56471 9.59136 3.68105C9.59136 2.7974 8.87501 2.08105 7.99136 2.08105C7.1077 2.08105 6.39136 2.7974 6.39136 3.68105C6.39136 4.56471 7.1077 5.28105 7.99136 5.28105Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M3.94009 12.9417C4.82374 12.9417 5.54009 12.2254 5.54009 11.3417C5.54009 10.458 4.82374 9.7417 3.94009 9.7417C3.05643 9.7417 2.34009 10.458 2.34009 11.3417C2.34009 12.2254 3.05643 12.9417 3.94009 12.9417Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M12.0851 12.9417C12.9688 12.9417 13.6851 12.2254 13.6851 11.3417C13.6851 10.458 12.9688 9.7417 12.0851 9.7417C11.2015 9.7417 10.4851 10.458 10.4851 11.3417C10.4851 12.2254 11.2015 12.9417 12.0851 12.9417Z" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `question-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconQuestionOutline = ({ size = 14, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M8 14.5C11.5899 14.5 14.5 11.5899 14.5 8C14.5 4.41015 11.5899 1.5 8 1.5C4.41015 1.5 1.5 4.41015 1.5 8C1.5 11.5899 4.41015 14.5 8 14.5Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M5.75 6.69646C5.75 6.29865 5.88196 5.90976 6.12919 5.57899C6.37643 5.24821 6.72783 4.99041 7.13896 4.83817C7.5501 4.68593 8.0025 4.6461 8.43895 4.72371C8.87541 4.80132 9.27632 4.99289 9.59099 5.27419C9.90566 5.55549 10.12 5.91388 10.2068 6.30406C10.2936 6.69423 10.249 7.09866 10.0787 7.4662C9.90843 7.83373 9.62004 8.14787 9.25003 8.36889C9.19476 8.4019 9.13803 8.43262 9.08004 8.46099C8.52566 8.73217 8 9.20817 8 9.82532" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M8 10.7416V11.7416" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `inspect-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconInspectOutline = ({ size = 12, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M4.67398 4.25061L1.36094 7.86484C1.29085 7.9413 1.29085 8.05866 1.36094 8.13513L4.67398 11.7494" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M11.3262 4.25061L14.6392 7.86484C14.7093 7.9413 14.7093 8.05866 14.6392 8.13513L11.3262 11.7494" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M9.56222 3.62573L6.43774 12.3743" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `deliver-doc` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconDeliverDocOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox=".5 .5 15 15"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M6.15479 4.91687H9.84543" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M11.8798 9.55347V2.71525C11.8798 2.37416 11.564 2.09766 11.1744 2.09766H4.82577C4.43618 2.09766 4.12036 2.37416 4.12036 2.71525V9.55347" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M2.28735 13.8022V8.84792C2.28735 8.77514 2.36262 8.72673 2.42884 8.75693L13.2936 13.7112C13.3914 13.7558 13.3596 13.9022 13.2521 13.9022H2.38735C2.33213 13.9022 2.28735 13.8575 2.28735 13.8022Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M7.46929 10.979L13.5783 8.7416C13.6435 8.7177 13.7126 8.76601 13.7126 8.83551L13.7125 13.8022C13.7125 13.8574 13.6678 13.9022 13.6125 13.9022H7.99999" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M6.15479 7.2395H9.05644" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `chevron-down-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconChevronDownOutline = ({ size = 14, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="1 1 14 14"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `chevron-up-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconChevronUpOutline = ({ size = 14, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="1 1 14 14"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M12 10L8.70711 6.70711C8.31658 6.31658 7.68342 6.31658 7.29289 6.70711L4 10" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `check-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconCheckOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M2.25 8.5L5.49732 11.7473C5.90519 12.1552 6.57263 12.1344 6.95426 11.7018L13.75 4" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `play-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconPlayOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M8 14.5C11.5899 14.5 14.5 11.5899 14.5 8C14.5 4.41015 11.5899 1.5 8 1.5C4.41015 1.5 1.5 4.41015 1.5 8C1.5 11.5899 4.41015 14.5 8 14.5Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M10.3329 7.91346C10.3996 7.95195 10.3996 8.04818 10.3329 8.08667L6.78304 10.1362C6.71638 10.1747 6.63304 10.1266 6.63304 10.0496L6.63304 5.95055C6.63304 5.87357 6.71638 5.82546 6.78304 5.86395L10.3329 7.91346Z" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `skill-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconSkillOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="-.25 -.25 17 17"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M4.57788 5.77124H10.7029" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M4.57788 8.89819H7.91879" stroke="currentColor" />
+      <path d="M12.1404 1.19446C12.9442 1.19446 13.6404 1.81999 13.6404 2.64465V8.89856H12.6404V2.64465C12.6404 2.42015 12.4411 2.19446 12.1404 2.19446H3.14038C2.83968 2.19446 2.64038 2.42015 2.64038 2.64465V13.0929C2.64082 13.3172 2.84001 13.5421 3.14038 13.5421H8.88159V14.5421H3.14038C2.33675 14.5421 1.6408 13.9172 1.64038 13.0929V2.64465C1.64038 1.81999 2.33651 1.19446 3.14038 1.19446H12.1404Z" fill="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M12.0051 15.1056C12.0051 13.6395 10.8166 12.451 9.35059 12.451C10.8166 12.451 12.0051 11.2626 12.0051 9.79651C12.0051 11.2626 13.1936 12.451 14.6597 12.451C13.1936 12.451 12.0051 13.6395 12.0051 15.1056Z" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `right-up-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconRightUpOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path d="M11.7256 2.77441C12.5538 2.77469 13.2256 3.44616 13.2256 4.27441V10.1416H12.2256V4.27441C12.2256 3.99844 12.0015 3.77469 11.7256 3.77441H5.7207V2.77441H11.7256Z" fill="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M2.77441 13.2255L12.3756 3.62427" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `cursor-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconCursorOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M3.385 3.66A0.6 0.6 0 0 1 4.16 2.885L13.344 6.417A0.5 0.5 0 0 1 13.333 7.354L9.7 8.657A0.9 0.9 0 0 0 9.157 9.2L7.854 12.833A0.5 0.5 0 0 1 6.917 12.844Z" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `keyboard-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconKeyboardOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M3 3.5H13C13.8284 3.5 14.5 4.17157 14.5 5V11C14.5 11.8284 13.8284 12.5 13 12.5H3C2.17157 12.5 1.5 11.8284 1.5 11V5C1.5 4.17157 2.17157 3.5 3 3.5Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M4.25 6.5H4.26M6.75 6.5H6.76M9.25 6.5H9.26M11.75 6.5H11.76" stroke="currentColor" strokeLinecap="round" />
+      <path vectorEffect="non-scaling-stroke" d="M5.5 9.5H10.5" stroke="currentColor" strokeLinecap="round" />
+  </svg>
+);
+
+/** 官方 `screenshot-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconScreenshotOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M1.5 5V3.5C1.5 2.39543 2.39543 1.5 3.5 1.5H5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M11 1.5H12.5C13.6046 1.5 14.5 2.39543 14.5 3.5V5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M14.5 11V12.5C14.5 13.6046 13.6046 14.5 12.5 14.5H11" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M5 14.5H3.5C2.39543 14.5 1.5 13.6046 1.5 12.5V11" stroke="currentColor" />
+      <circle vectorEffect="non-scaling-stroke" cx="8" cy="8" r="3" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 `window-outline` 图形（DSH 0.3.0-rc.4 ui-primitives artwork，原路径与属性）。 */
+export const IconWindowOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    strokeWidth="1"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+      <path vectorEffect="non-scaling-stroke" d="M3 2.5H13C13.8284 2.5 14.5 3.17157 14.5 4V12C14.5 12.8284 13.8284 13.5 13 13.5H3C2.17157 13.5 1.5 12.8284 1.5 12V4C1.5 3.17157 2.17157 2.5 3 2.5Z" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M1.5 6.5H14.5" stroke="currentColor" />
+      <path vectorEffect="non-scaling-stroke" d="M3.5 4.5H6.5" stroke="currentColor" />
+  </svg>
+);
+
+/** 官方 TimelineIcon 图形（DSH 0.3.0-rc.4 timeline/src/client/TimelineIcon.tsx，原路径与属性）。 */
+export const IconTimelineOutline = ({ size = 16, style, ...rest }: IconProps) => (
+  <svg
+    style={{ width: dpLength(size), height: dpLength(size), ...style }}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+    {...rest}
+  >
+    <path d="M3.5 4.75v2M3.5 9.25v2" />
+    <circle cx="3.5" cy="3.5" r="1.25" />
+    <circle cx="3.5" cy="8" r="1.25" />
+    <circle cx="3.5" cy="12.5" r="1.25" />
+    <path d="M7 3.5h6M7 8h4M7 12.5h6" />
+  </svg>
+);
+
+/** 官方 `sparkle` 的 Regular 别名（未知工具兜底）。 */
+export const IconSparkleRegular = IconSparkleOutline;
+/** 官方 `deliver-doc` 的 Regular 别名（present 行）。 */
+export const IconDeliverDocRegular = IconDeliverDocOutline;
+
+/** 官方 `details-row` 里按同一枚双人图标归组的委派 / 发现 / 协调工具。 */
+const AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "subagent",
+  "subagent_fork",
+  "list_subagent_models",
+  "spawn_teammate",
+  "list_agents",
+  "send_message",
+  "session_send_message",
+  "interrupt_agent",
+  "wait_agent",
+]);
+
+/** 文件类工具（官方 `read-family` / `office-row` / `web_fetch`）：统一的浏览图标。 */
+const BROWSE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "read",
+  "read_image",
+  "web_fetch",
+  "document_render",
+  "document_convert",
+  "document_recalculate",
+  "office_render",
+  "office_convert",
+  "office_recalculate",
+]);
+
+/** 搜索类工具（官方 `search-row` 与 Details 的会话检索）：统一的放大镜。 */
+const SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set(["grep", "glob", "lsp"]);
+
+/** 写类工具（官方 `file-mutation-row`）：统一的编辑图标。 */
+const EDIT_TOOL_NAMES: ReadonlySet<string> = new Set(["write", "edit", "apply_patch"]);
+
+/** 运行程序（官方 `source-code-row`）：统一的代码图标。 */
+const CODE_TOOL_NAMES: ReadonlySet<string> = new Set(["run_code", "cua_run_code"]);
+
+/**
+ * 工具行行首的官方图标（16px 视窗、1px 描边的原始 SVG 图形）。
+ *
+ * 口径来自 DSH `0.3.0-rc.4` 的官方工具视图：变体图标取 `GenericToolCard`，
+ * 专用行取各自 toolview 的固定图标（read-family / office → browse、file-mutation →
+ * edit、source-code → code、web_search → globe、todo_write → checklist、present →
+ * deliver-doc、timeline_tasks → timeline），Details 行取 `details-row.tsx` 的
+ * `detailIcon()` 分组。`cua` 的动作图标由 CUA 行自己的标题提供（extras 负责），
+ * 这里保留官方通用工具行的 sparkle 兜底；未识别的工具同样给 sparkle（官方
+ * `GenericToolCard` 的 `others` 变体）。
+ */
+export function toolRowIcon(name: string) {
+  if (name === "bash" || name === "pwsh") return <IconApiOutline size={14} />;
+  if (BROWSE_TOOL_NAMES.has(name)) return <IconBrowseOutline size={14} />;
+  if (SEARCH_TOOL_NAMES.has(name)) return <IconSearchOutline size={14} />;
+  if (EDIT_TOOL_NAMES.has(name)) return <IconEditOutline size={14} />;
+  if (CODE_TOOL_NAMES.has(name)) return <IconCodeOutline size={14} />;
+  if (name === "web_search") return <IconGlobeOutline size={14} />;
+  if (name === "skill") return <IconSkillOutline size={14} />;
+  if (name === "ask_user_question") return <IconQuestionOutline size={14} />;
+  if (name === "todo_write") return <IconChecklistOutline size={14} />;
+  if (name === "present") return <IconDeliverDocOutline size={14} />;
+  if (name === "timeline_tasks") return <IconTimelineOutline size={14} />;
+  if (name === "cordis_inspect" || name.startsWith("cordis_inspect_")) {
+    return <IconCordisPluginOutline size={14} />;
+  }
+  if (name === "cordis_package_inspect" || name === "cordis_runtime_inspect") {
+    return <IconBrowseOutline size={14} />;
+  }
+  if (name.startsWith("schedule_")) return <IconClockOutline size={14} />;
+  if (name.endsWith("_goal")) return <IconGoalOutline size={14} />;
+  if (name.startsWith("terminal_")) return <IconCodeOutline size={14} />;
+  if (name.startsWith("session_")) return <IconSearchOutline size={14} />;
+  if (name.startsWith("job_")) return <IconTerminalOutline size={14} />;
+  if (name.startsWith("team_task_")) return <IconChecklistOutline size={14} />;
+  if (AGENT_TOOL_NAMES.has(name)) return <IconAgentsOutline size={14} />;
+  return <IconSparkleOutline size={14} />;
+}

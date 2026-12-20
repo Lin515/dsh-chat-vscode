@@ -68,20 +68,15 @@ import {
   IconChevronDown,
   IconClock,
   IconClose,
-  IconCode,
   IconDsh,
   IconExternal,
   IconFile,
   IconPencil,
   IconPlug,
   IconQuestion,
-  IconRead,
-  IconSearch,
   IconSlash,
-  IconTerminal,
   IconTrajectory,
-  IconWrench,
-  IconWrite,
+  toolRowIcon,
 } from "../icons";
 
 /**
@@ -113,26 +108,41 @@ function useDescribeTool(): (name: string) => { icon: JSX.Element; iconClass: st
                 : variant === "code"
                   ? texts.toolCode
                   : name || texts.toolGeneric;
-    const icon =
-      variant === "search" ? (
-        <IconSearch size={13} />
-      ) : variant === "read" ? (
-        <IconRead size={13} />
-      ) : variant === "bash" ? (
-        <IconTerminal size={13} />
-      ) : variant === "write" ? (
-        <IconWrite size={13} />
-      ) : variant === "edit" ? (
-        <IconPencil size={13} />
-      ) : variant === "code" ? (
-        <IconCode size={13} />
-      ) : (
-        <IconWrench size={13} />
-      );
+    // 行首图形统一走官方 SVG（`toolRowIcon`，16px 视窗、1px 描边）。
+    const icon = toolRowIcon(name);
     // 变体 → 专属节点色（.node-*，tokens.css 的 --node-*）：完成态静态彩色，
     // 运行中由 .icon-glow 以同色呼吸发光
-    return { icon, iconClass: `node-${variant}`, verb };
+    return { icon, iconClass: toolIconClass(name, variant), verb };
   };
+}
+
+/** 原有 12 项（加 read_image）：沿用各自变体的节点色。 */
+const EXISTING_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "bash",
+  "pwsh",
+  "read",
+  "read_image",
+  "write",
+  "edit",
+  "grep",
+  "glob",
+  "web_search",
+  "web_fetch",
+  "run_code",
+  "skill",
+  "ask_user_question",
+]);
+
+/**
+ * 节点色：原有 12 项沿用各自的变体色；新接入的 43 项里，文件 / 编辑 / 代码族
+ * 跟同族保持同色，其余 Details / 待办 / 交付 / 时间线用中性色（官方工具图标本身
+ * 是单色，`.node-detail` 取主题的次要文字色，亮暗主题都可读）。
+ */
+function toolIconClass(name: string, variant: ReturnType<typeof classifyTool>): string {
+  if (name === "apply_patch") return "node-edit";
+  if (name === "cua_run_code") return "node-code";
+  if (name.startsWith("document_") || name.startsWith("office_")) return "node-read";
+  return EXISTING_TOOL_NAMES.has(name) ? `node-${variant}` : "node-detail";
 }
 
 /**
@@ -495,6 +505,7 @@ export function ToolRow({
       {...(modifier === undefined ? {} : { modifier })}
       meta={meta}
       open={open}
+      expandable={hasBody}
       onToggle={() => {
         if (hasBody) node.setOpen(!open, running);
       }}

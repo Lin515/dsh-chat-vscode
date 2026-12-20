@@ -1057,43 +1057,60 @@ button.header-title.is-switcher > svg.is-open {
 }
 
 /* 工具行展开体的 IN/OUT 两段（官方 ioCard / ioSection / ioLabel / ioDivider）。
-   标签窄而固定、正文占满剩余宽度并自动换行——窄侧栏下正文不能被标签挤走。 */
-.io-card {
+   官方布局是「左侧标签槽 + 右侧正文」的网格，段间一条贯穿全宽的细线；每段各自
+   限高滚动，标签贴顶。外层仍复用 `.row-body` 的唯一阅读框，只把内边距交给每段，
+   让分隔线像官方一样贯穿卡片全宽。复制按钮是本扩展有意多给的入口，留在每段
+   右上角（网格第三列），不占正文首行。 */
+.row-body.io-card {
   display: flex;
   flex-direction: column;
-  gap: calc(6 * var(--dp));
+  gap: 0;
+  padding: 0;
+  border-radius: var(--radius);
+  background: var(--node-body-bg);
+  overflow: auto;
 }
 
 .io-section {
-  display: flex;
-  flex-direction: column;
-  gap: calc(2 * var(--dp));
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  column-gap: calc(14 * var(--dp));
+  align-items: start;
   min-width: 0;
+  padding: calc(12 * var(--dp)) calc(16 * var(--dp));
+  max-height: calc(150 * var(--dp));
+  overflow-y: auto;
+}
+
+/* 标签与复制按钮同属一个逻辑抬头行：`display: contents` 让它们直接参与外层网格，
+   标签落在左侧标签槽（贴顶）、按钮落在最右列，正文从右侧正文列开始。 */
+.io-head {
+  display: contents;
 }
 
 .io-label {
-  flex: 0 0 auto;
+  grid-column: 1;
+  grid-row: 1;
+  position: sticky;
+  top: 0;
+  align-self: start;
   color: var(--muted);
-  font-size: var(--font-size-2xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-/* IN/OUT 各段的标签行：标签靠左、复制按钮靠右。复制是**本扩展有意多给**的入口
-   （官方通用 IN/OUT 不出复制），所以放在标签同一行而不是另起一条工具条：不占正文
-   首行的高度，也不改变两段之间的间隔。 */
-.io-head {
-  display: flex;
-  align-items: center;
-  gap: calc(6 * var(--dp));
-  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--font-size);
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
 .io-head .icon-btn {
-  margin-left: auto;
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+  margin-left: 0;
 }
 
 .io-text {
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
   color: var(--description);
   font-size: var(--font-size);
@@ -1108,7 +1125,8 @@ button.header-title.is-switcher > svg.is-open {
 }
 
 .io-divider {
-  height: calc(1 * var(--dp));
+  flex: none;
+  height: calc(0.5 * var(--dp));
   background: var(--border);
 }
 
@@ -1185,13 +1203,13 @@ button.header-title.is-switcher > svg.is-open {
 /* 行：左侧行号槽（等宽数字，右对齐）+ 正文。读取卡与搜索卡的命中行共用。 */
 .tool-card-line {
   display: flex;
-  gap: calc(6 * var(--dp));
+  gap: calc(12 * var(--dp));
   min-width: 0;
 }
 
 .tool-card-gutter {
   flex: 0 0 auto;
-  min-width: 2.2em;
+  min-width: 3ch;
   text-align: right;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -1209,8 +1227,8 @@ button.header-title.is-switcher > svg.is-open {
 /* 搜索卡的文件头：路径 + 命中条数，整行可点（折叠这一文件的命中） */
 .tool-card-file {
   display: flex;
-  align-items: center;
-  gap: calc(6 * var(--dp));
+  align-items: baseline;
+  gap: calc(8 * var(--dp));
   min-width: 0;
   border: none;
   background: none;
@@ -1226,6 +1244,7 @@ button.header-title.is-switcher > svg.is-open {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
   color: var(--fg);
 }
 
@@ -1242,7 +1261,7 @@ button.header-title.is-switcher > svg.is-open {
   gap: calc(4 * var(--dp));
   border: none;
   background: none;
-  color: var(--link);
+  color: var(--muted);
   font: inherit;
   font-size: var(--font-size-2xs);
   text-align: left;
@@ -1251,7 +1270,7 @@ button.header-title.is-switcher > svg.is-open {
 }
 
 .tool-card-expand:hover {
-  text-decoration: underline;
+  color: var(--fg);
 }
 
 .tool-card-empty {
@@ -1285,6 +1304,7 @@ button.header-title.is-switcher > svg.is-open {
   gap: calc(1 * var(--dp));
   min-width: 0;
   /* 终端命令行是内容主体，不跟着横幅的辅助小字；状态胶囊那一行再单独压小。 */
+  font-family: var(--mono);
   font-size: var(--font-size);
   line-height: 1.5;
 }
@@ -1338,10 +1358,10 @@ button.header-title.is-switcher > svg.is-open {
 
 .tool-card-sources {
   margin: 0;
-  padding-left: calc(18 * var(--dp));
+  padding-left: 2.5em;
   display: flex;
   flex-direction: column;
-  gap: calc(4 * var(--dp));
+  gap: calc(10 * var(--dp));
   min-width: 0;
   font-size: var(--font-size);
   line-height: 1.5;
@@ -1349,12 +1369,20 @@ button.header-title.is-switcher > svg.is-open {
 
 .tool-card-link {
   color: var(--link);
+  font-weight: 500;
+  text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   display: inline-block;
   max-width: 100%;
   vertical-align: bottom;
+}
+
+.tool-card-link:hover,
+.tool-card-link:focus-visible {
+  text-decoration: underline dotted;
+  text-underline-offset: calc(3 * var(--dp));
 }
 
 .tool-card-snippet {
@@ -1370,20 +1398,26 @@ button.header-title.is-switcher > svg.is-open {
   font-size: var(--font-size-2xs);
 }
 
-/* 折叠行右侧的改动统计 `+N -M`（官方 diffStat）：不可压缩，紧挨 detail */
+/* 折叠行右侧的改动统计 `+N -M`（官方 diffStat）：等宽数字、比摘要小一档；
+   默认随行色，悬停或展开时分别着绿 / 红（官方只在行悬停 / 展开时着色）。 */
 .row-diffstat {
   flex: 0 0 auto;
   display: inline-flex;
   gap: calc(4 * var(--dp));
+  margin-left: calc(10 * var(--dp));
+  font-family: var(--mono);
   font-size: var(--font-size-2xs);
   font-variant-numeric: tabular-nums;
+  transform: translateY(calc(0.5 * var(--dp)));
 }
 
-.row-diffstat .is-added {
+.row.is-open > .row-head .row-diffstat .is-added,
+.row-head:hover .row-diffstat .is-added {
   color: var(--success);
 }
 
-.row-diffstat .is-removed {
+.row.is-open > .row-head .row-diffstat .is-removed,
+.row-head:hover .row-diffstat .is-removed {
   color: var(--error);
 }
 
@@ -2127,18 +2161,23 @@ body.vscode-high-contrast-light .md-code-surface {
 .row-head {
   display: flex;
   align-items: center;
-  gap: calc(6 * var(--dp));
-  min-height: calc(22 * var(--dp));
-  padding: calc(1 * var(--dp)) calc(4 * var(--dp));
+  gap: 0;
+  height: calc(24 * var(--dp));
+  padding: 0;
   border-radius: var(--radius-sm);
   color: var(--description);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size);
   text-align: left;
   width: 100%;
+  transition: color 100ms ease;
 }
 
 .row-head:hover {
-  background: var(--hover);
+  color: var(--fg);
+}
+
+.row-head.is-static {
+  cursor: default;
 }
 
 /* 支持修饰键打开文件的节点：悬停或按住 Alt / Ctrl / Cmd 时给文件路径加下划线。
@@ -2155,23 +2194,78 @@ body.vscode-high-contrast-light .md-code-surface {
   text-decoration: underline;
 }
 
-.row-chevron {
-  flex: 0 0 auto;
-  width: calc(12 * var(--dp));
+.row-leading {
+  position: relative;
+  flex: none;
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
   display: inline-flex;
+  align-items: center;
   justify-content: center;
-  color: var(--muted);
-  transition: transform 0.12s ease;
+  margin-right: calc(6 * var(--dp));
+  color: inherit;
 }
 
-.row.is-open > .row-head .row-chevron {
-  transform: rotate(90deg);
+.row-leading svg {
+  flex: none;
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
+}
+
+/* 官方 `DisclosureRow`：图标常驻在 leading 槽位，悬停时原位换成向下箭头，
+   展开时显示向上箭头（同一个槽位，不另占一列）。 */
+.row-chevron {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  color: var(--muted);
+  transition: opacity 100ms ease, transform 120ms ease;
+}
+
+.row-head.is-static .row-chevron {
+  display: none;
+}
+
+@media (hover: hover) {
+  .row-head:not(.is-static):hover .row-chevron {
+    opacity: 1;
+  }
+
+  .row-head:not(.is-static):hover .row-icon {
+    opacity: 0;
+  }
+}
+
+.row.is-open > .row-head:not(.is-static) .row-chevron {
+  opacity: 1;
+  transform: rotate(180deg);
+}
+
+.row.is-open > .row-head:not(.is-static) .row-icon {
+  opacity: 0;
 }
 
 .row-icon {
   flex: 0 0 auto;
   display: inline-flex;
-  color: var(--muted);
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  transition: opacity 100ms ease;
+}
+
+/* 标题与摘要之间的 2dp 分隔点（官方 ToolRow 的 `.sep`）。 */
+.row-sep {
+  flex: none;
+  width: calc(2 * var(--dp));
+  height: calc(2 * var(--dp));
+  border-radius: 50%;
+  margin: 0 calc(8 * var(--dp));
+  background: var(--muted);
 }
 
 /* 节点图标的内层盒子：**运行中与完成后必须是同一个盒子**。
@@ -2231,6 +2325,12 @@ body.vscode-high-contrast-light .md-code-surface {
   color: var(--node-others);
 }
 
+/* 新接入的 Details / 待办 / 交付 / 时间线等工具：官方图标是单色，取主题的
+   次要文字色（亮暗主题都可读），运行中同样由 currentColor 驱动呼吸光。 */
+.node-detail {
+  color: var(--description);
+}
+
 .node-command {
   color: var(--node-command);
 }
@@ -2246,10 +2346,11 @@ body.vscode-high-contrast-light .md-code-surface {
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
-  color: var(--fg);
+  color: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: calc(24 * var(--dp));
 }
 
 /* 次要标题是其次的：长了**省略前段**，但**不吃剩余空间**。
@@ -2266,14 +2367,14 @@ body.vscode-high-contrast-light .md-code-surface {
   display: flex;
   align-items: baseline;
   flex: 0 1 auto;
-  /* 与节点名之间留出呼吸空间（.row-head 的 gap 之外再加 4px）：
-     实测 gap 只有 6px 时，路径的第一个字符紧贴节点名，看着像被节点名压住
-     （用户 2026-09-12：「写入、编辑等文件路径太靠左了，有一点点被节点名遮盖」）。 */
-  margin-left: calc(4 * var(--dp));
+  /* 标题与摘要之间由 `.row-sep`（2dp 点 + 两侧 8dp 外边距）隔开，
+     路径不再紧贴节点名（官方 ToolRow 的 `sep` 口径）。 */
+  margin-left: 0;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  color: var(--muted);
+  color: inherit;
+  line-height: calc(24 * var(--dp));
 }
 
 /* 目录段：内容比容器宽时从**左**被裁掉。
@@ -2418,6 +2519,20 @@ body.vscode-high-contrast-light .md-code-surface {
   background: none;
   max-height: none;
   overflow: visible;
+}
+
+/* 专用卡片容器：卡片自带官方外框（圆角、底色、边框与上边距），这里彻底让出
+   外框的 padding / border / background / 限高，避免「框里再套一圈框」。 */
+.row-body.tool-special {
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  max-height: none;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: normal;
 }
 
 .row-inspect {
@@ -2598,6 +2713,7 @@ body.vscode-high-contrast-light .md-code-surface {
 /* IN/OUT 卡里的结果图接在「输出」正文下方：与正文留一点间距，但不再自带外框 /
    左缩进（用户 2026-11-02 口径：图片属于输出内容，不单独开一个块）。 */
 .row-body .io-section .row-body-images {
+  grid-column: 1 / -1;
   margin: calc(4 * var(--dp)) 0 0;
 }
 

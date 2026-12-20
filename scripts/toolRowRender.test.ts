@@ -505,4 +505,56 @@ for (const locale of ["zh", "en"] as const) {
   }
 }
 
+// ---------- 9. 官方行头：leading 槽位、分隔点、工具图标映射与专用卡容器 ----------
+{
+  const icons = await import("../src/webview/icons");
+  const html = render({
+    id: "call-official-row",
+    name: "read",
+    title: "",
+    detail: "a.ts",
+    status: "ok",
+    input: '{"file_path":"a.ts"}',
+    filePath: "a.ts",
+  });
+  assert.match(html, /class="row-leading"/, "行头用官方 DisclosureRow 的 leading 槽位");
+  assert.match(html, /class="row-sep"/, "标题与摘要之间有官方 ToolRow 的分隔点");
+  assert.match(html, /viewBox="0 0 16 16"/, "行首图标用官方 16px 视窗 SVG");
+  assert.ok(html.indexOf('class="row-leading"') < html.indexOf('class="row-title"'), "leading 在标题之前");
+
+  const rendered = (icon: unknown, props?: Record<string, unknown>) =>
+    renderToStaticMarkup(createElement(icon as never, props));
+  const mapping: ReadonlyArray<readonly [string[], unknown]> = [
+    [["bash", "pwsh"], icons.IconApiOutline],
+    [["read", "read_image", "web_fetch", "document_render", "document_convert", "document_recalculate"], icons.IconBrowseOutline],
+    [["grep", "glob", "session_search", "session_event_trace", "lsp"], icons.IconSearchOutline],
+    [["write", "edit", "apply_patch"], icons.IconEditOutline],
+    [["run_code", "cua_run_code"], icons.IconCodeOutline],
+    [["web_search"], icons.IconGlobeOutline],
+    [["todo_write", "team_task_create"], icons.IconChecklistOutline],
+    [["present"], icons.IconDeliverDocOutline],
+    [["timeline_tasks"], icons.IconTimelineOutline],
+    [["ask_user_question"], icons.IconQuestionOutline],
+    [["skill"], icons.IconSkillOutline],
+    [["cordis_inspect", "cordis_inspect_list", "cordis_inspect_query", "cordis_inspect_self"], icons.IconCordisPluginOutline],
+    [["schedule_create", "schedule_list"], icons.IconClockOutline],
+    [["create_goal", "get_goal", "update_goal"], icons.IconGoalOutline],
+    [["job_list", "job_output", "job_kill"], icons.IconTerminalOutline],
+    [["terminal_open", "terminal_read"], icons.IconCodeOutline],
+    [["subagent", "subagent_fork", "list_agents", "send_message", "wait_agent", "spawn_teammate"], icons.IconAgentsOutline],
+    [["cordis_package_inspect", "cordis_runtime_inspect"], icons.IconBrowseOutline],
+    [["unknown_tool", "cua"], icons.IconSparkleOutline],
+  ];
+  for (const [names, icon] of mapping) {
+    const expected = rendered(icon, { size: 14 });
+    for (const name of names) {
+      assert.strictEqual(
+        rendered(() => icons.toolRowIcon(name)),
+        expected,
+        `${name} 必须用官方指定的行首图标`,
+      );
+    }
+  }
+}
+
 console.log("\ntoolRowRender: all assertions passed");

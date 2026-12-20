@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { ChatState } from "../../shared/chat";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
-import { IconChevronRight } from "../icons";
+import { IconChevronDownOutline } from "../icons";
 import { splitPath } from "../pathDisplay";
 import { selectionIntersectsElement } from "../selectionRange";
 import { textsLocale, useTexts, type Locale, type Texts } from "../texts";
@@ -89,6 +89,7 @@ export function Row({
   open,
   onToggle,
   tone,
+  expandable = true,
   children,
 }: {
   icon?: ReactNode;
@@ -134,6 +135,8 @@ export function Row({
   onToggle: () => void;
   /** 状态点颜色，用于工具行。 */
   tone?: "running" | "ok" | "error" | "stopped";
+  /** 是否可开合。不可开合时行头不显示悬停箭头，也不响应开合（官方 `DisclosureRow` 的 `expandable`）。 */
+  expandable?: boolean;
   children?: ReactNode;
 }) {
   // 路径类 detail 拆成「目录 + 文件名」：目录可压缩（从左裁掉），文件名不吃压缩。
@@ -154,7 +157,7 @@ export function Row({
   return (
     <div className={`row${open ? " is-open" : ""}`}>
       <button
-        className={`row-head${openable ? " is-file-openable" : ""}`}
+        className={`row-head${openable ? " is-file-openable" : ""}${expandable ? "" : " is-static"}`}
         title={modifier?.hint}
         onClick={(event) => {
           // Alt = 打开可编辑的真实文件；Ctrl/Cmd = 原来的直接打开只读文件；
@@ -173,21 +176,27 @@ export function Row({
         }}
         aria-expanded={open}
       >
-        <span className="row-chevron">
-          <IconChevronRight size={11} />
-        </span>
-        {tone ? (
-          // 状态点占的格子与图标同宽（.row-icon-status）：否则「运行中（13px 图标）
-          // → 出错 / 被中止（7px 圆点）」时，后面的节点名会横向跳 6px
-          // （预览页实测 title 的 x 从 61 → 55）。圆点在格子内居中（CSS），
-          // 中心与相邻行的图标中心对齐。
-          <span className="row-icon row-icon-status">
-            <span className={`dot dot-${tone}`} />
+        {/* 官方 `DisclosureRow` 的 leading：固定 16dp 的槽位，图标常驻，悬停时
+            原位换成向下箭头、展开时换成向上箭头（同一个槽位，不另占一列）。
+            状态点也落在这个槽位里，保持与图标同宽。 */}
+        <span className="row-leading">
+          {tone ? (
+            // 状态点占的格子与图标同宽（.row-icon-status）：否则「运行中（13px 图标）
+            // → 出错 / 被中止（7px 圆点）」时，后面的节点名会横向跳 6px
+            // （预览页实测 title 的 x 从 61 → 55）。圆点在格子内居中（CSS），
+            // 中心与相邻行的图标中心对齐。
+            <span className="row-icon row-icon-status">
+              <span className={`dot dot-${tone}`} />
+            </span>
+          ) : icon ? (
+            <span className="row-icon">{icon}</span>
+          ) : null}
+          <span className="row-chevron" aria-hidden="true">
+            <IconChevronDownOutline size={14} />
           </span>
-        ) : icon ? (
-          <span className="row-icon">{icon}</span>
-        ) : null}
+        </span>
         <span className="row-title">{title}</span>
+        {detail ? <span className="row-sep" aria-hidden="true" /> : null}
         {/* detail 过长时会被裁掉，所以补 title：即使截断，悬停仍能看到完整内容。
             路径类 detail 若带 onDetailActivate，则整块变成可点的文件链接。 */}
         {parts ? (
