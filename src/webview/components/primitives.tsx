@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -8,9 +9,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { ChatState } from "../../shared/chat";
+import type { ChatState, ToolFileTargetView } from "../../shared/chat";
+import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
+import { post } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
+import { realFileRequested } from "../fileLinks";
 import { IconChevronDownOutline } from "../icons";
+import { altLabel, modifierLabel } from "../modifierLabel";
 import { splitPath } from "../pathDisplay";
 import { selectionIntersectsElement } from "../selectionRange";
 import { textsLocale, useTexts, type Locale, type Texts } from "../texts";
@@ -79,8 +84,10 @@ export interface RowModifierAction {
 export function Row({
   icon,
   title,
+  detailPrefix,
   detail,
   detailSuffix,
+  fileTargets,
   diffStat,
   onDetailActivate,
   detailHint,
@@ -94,6 +101,11 @@ export function Row({
 }: {
   icon?: ReactNode;
   title: ReactNode;
+  /**
+   * 标题与摘要之间的状态片段（present 的「已交付」等）：不带分隔点，左右各留独立间距。
+   * 与 `detailSuffix` 不同，它在摘要**之前**，因此不会被长路径挤到行尾。
+   */
+  detailPrefix?: string;
   detail?: string;
   /**
    * 紧跟在 detail 之后的**不可压缩**片段（读取节点的 `:100-120`）。
@@ -102,6 +114,15 @@ export function Row({
    * 拼在末尾的内容在窄侧栏会被一起截掉——那恰好是这个后缀要传达的信息。
    */
   detailSuffix?: string;
+  /**
+   * `apply_patch` 等多目标折叠行头的逐文件目标（官方 `fileTargets`）：
+   * 可打开的目标常驻点状下划线；Ctrl/Cmd 打开只读副本，Alt 打开真实文件，
+   * 普通点击仍开合行。移动只把目标做成可打开，删除保持纯文本。
+   *
+   * 行头本身是 `<button>`，这里用带 `data-row-file-target` 的 `<span>` 加点击委托，
+   * 不嵌套交互元素；展开区里的 `PatchTargets` 仍是独立可聚焦按钮。
+   */
+  fileTargets?: ToolFileTargetView[];
   /**
    * 改动统计（编辑类工具折叠行右侧的 `+N -M`，官方 `diffTotals`）。
    *
@@ -149,6 +170,9 @@ export function Row({
   const dirClipped = useClipped(dirRef, parts?.dir);
   // 只有真有动作时才挂类名与提示：没有可打开目标的节点不该出现「按住 Ctrl 打开」。
   const openable = modifier !== undefined;
+  const showTargets = fileTargets !== undefined && fileTargets.length > 0;
+  const texts = useTexts();
+  const targetHint = `${texts.readonlyCopyHint(modifierLabel())}\n${texts.toolOpenFileHint(altLabel())}`;
   const detailTitle = openable
     ? `${detail}\n${modifier.hint}`
     : detailHint !== undefined && detail !== undefined
@@ -160,6 +184,19 @@ export function Row({
         className={`row-head${openable ? " is-file-openable" : ""}${expandable ? "" : " is-static"}`}
         title={modifier?.hint}
         onClick={(event) => {
+          // 多目标行头：修饰键点击只打开指针下的那个目标；普通点击继续走开合。
+          const targetEl = (event.target as Element | null)?.closest?.("[data-row-file-target]");
+          const targetPath = targetEl instanceof HTMLElement ? targetEl.dataset.rowFileTarget : undefined;
+          if (targetPath !== undefined && (event.altKey || event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            post({
+              type: "openFile",
+              path: targetPath,
+              diff: false,
+              ...(realFileRequested(event) ? { real: true } : {}),
+            });
+            return;
+          }
           // Alt = 打开可编辑的真实文件；Ctrl/Cmd = 原来的直接打开只读文件；
           // 其余单击照旧开合。
           if (openable && event.altKey) {
@@ -196,10 +233,36 @@ export function Row({
           </span>
         </span>
         <span className="row-title">{title}</span>
-        {detail ? <span className="row-sep" aria-hidden="true" /> : null}
+        {detailPrefix ? <span className="row-detail-prefix">{detailPrefix}</span> : null}
+        {(detail || showTargets) && !detailPrefix ? <span className="row-sep" aria-hidden="true" /> : null}
         {/* detail 过长时会被裁掉，所以补 title：即使截断，悬停仍能看到完整内容。
             路径类 detail 若带 onDetailActivate，则整块变成可点的文件链接。 */}
-        {parts ? (
+        {showTargets ? (
+          <>
+            <span className="row-file-targets">
+              {fileTargets.map((target, index) => (
+                <Fragment key={target.id}>
+                  {index > 0 ? ", " : null}
+                  {target.from !== undefined ? (
+                    <span className="row-file-target-from">{`${target.from}${PATCH_TARGET_MOVE}`}</span>
+                  ) : null}
+                  {target.filePath === undefined ? (
+                    <span className="row-file-target-static">{target.label}</span>
+                  ) : (
+                    <span
+                      className="row-file-target"
+                      data-row-file-target={target.filePath}
+                      title={`${target.filePath}\n${targetHint}`}
+                    >
+                      {target.label}
+                    </span>
+                  )}
+                </Fragment>
+              ))}
+            </span>
+            {detailSuffix ? <span className="row-detail-suffix">{detailSuffix}</span> : null}
+          </>
+        ) : parts ? (
           // detail 自己的 title 会盖住行头的 title：把修饰键动作的说明追加在这里，
           // 悬停在路径上（正是用户最想去点的地方）也能看到它。
           <span className="row-detail" title={detailTitle}>

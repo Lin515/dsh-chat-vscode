@@ -11,7 +11,7 @@
  *
  * 样式在独立的 `styles/tool-files.css`（由入口统一导入）。
  */
-import { Fragment, type MouseEvent } from "react";
+import { Fragment, type CSSProperties, type MouseEvent } from "react";
 import type { ToolCardView, ToolFileTargetView } from "../../shared/chat";
 import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
@@ -26,6 +26,28 @@ function wantsChanges(event: MouseEvent<HTMLButtonElement>): boolean {
   return !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
 }
 
+/**
+ * 官方单图展示框（`singleFit`）：长边 240dp，渲染宽高比钳到 [0.25, 4]（超出部分
+ * 由 `object-fit: cover` 裁掉），不把原图放大到超过固有尺寸；裁切锚点保住高图顶部、
+ * 宽图左侧。多图仍走官方固定 64dp 方图。
+ */
+function singleFit(
+  dimensions: { width: number; height: number } | undefined,
+): { width: number; height: number; objectPosition: string } {
+  if (dimensions === undefined || !(dimensions.width > 0) || !(dimensions.height > 0)) {
+    return { width: 240, height: 240, objectPosition: "center" };
+  }
+  const natural = dimensions.width / dimensions.height;
+  const ratio = Math.min(4, Math.max(0.25, natural));
+  const box = ratio >= 1 ? { width: 240, height: 240 / ratio } : { width: 240 * ratio, height: 240 };
+  const scale = Math.min(1, dimensions.width / box.width, dimensions.height / box.height);
+  return {
+    width: Math.max(1, Math.round(box.width * scale)),
+    height: Math.max(1, Math.round(box.height * scale)),
+    objectPosition: natural < 0.25 ? "center top" : natural > 4 ? "left center" : "center",
+  };
+}
+
 /** `read_image` 的图片卡（官方 `ReadImageRow` 的卡体）。 */
 export function ImageToolCard({
   card,
@@ -35,15 +57,25 @@ export function ImageToolCard({
   images: string[] | undefined;
 }) {
   const texts = useTexts();
-  const sources = (images ?? []).map((src, index) => ({
+  const shown = (images ?? [])
+    .map((src, index) => ({ src, ref: card.images[index] }))
+    .filter((entry) => entry.src !== "");
+  const single = shown.length === 1 ? singleFit(shown[0].ref) : undefined;
+  const fitStyle = single === undefined
+    ? undefined
+    : ({
+        "--tool-image-fit-width": `calc(${single.width} * var(--dp))`,
+        "--tool-image-fit-height": `calc(${single.height} * var(--dp))`,
+        "--tool-image-fit-position": single.objectPosition,
+      } as CSSProperties);
+  const sources = shown.map(({ src, ref }) => ({
     src,
-    ...(card.images[index] === undefined ? {} : { width: card.images[index].width, height: card.images[index].height }),
+    ...(ref === undefined ? {} : { width: ref.width, height: ref.height }),
   }));
-  const hasImage = sources.some((source) => source.src !== "");
   return (
     <div className="tool-card is-image">
-      <div className="tool-image-body">
-        {hasImage ? <ImageGallery alt={texts.toolImageAlt} sources={sources} /> : null}
+      <div className="tool-image-body" style={fitStyle}>
+        {shown.length > 0 ? <ImageGallery alt={texts.toolImageAlt} sources={sources} /> : null}
         <div className="tool-image-meta">
           <div className="tool-image-path">{card.path}</div>
           {card.images.map((image, index) => (

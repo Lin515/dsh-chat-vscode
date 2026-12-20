@@ -1,32 +1,93 @@
 /*
  * 文件类工具节点的专用视图样式（read_image 图片卡 / apply_patch 文件目标 /
- * present 原始结果）。这些节点都挂在既有的 `.row-body` 阅读框里，这里只负责
- * 框内的排版，不新增第二层外框。
+ * present 原始结果）。官方这三类节点的展开体都直接贴在行头下，只有内容自己的
+ * 展示面（图片框、present 回执框）带圆角与底色；这里用 `:has()` 把外层
+ * `.row-body` 阅读框还原成无框挂载位，不再套第二层卡片。
  */
+
+/* ── read_image：官方 `ReadImageRow` 的图库 + 说明 ───────────────────── */
+
+.row-body.is-media:has(.tool-image-body) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  max-height: none;
+  overflow: visible;
+  white-space: normal;
+}
 
 .tool-image-body {
   display: flex;
   flex-direction: column;
-  gap: calc(6 * var(--dp));
+  gap: 0;
   min-width: 0;
+  /* 官方 `imageBody`：与行头留 4dp，并相对行左缘缩进 4dp */
+  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
 }
 
-/* 图库是这次调用的正文：贴着阅读框内缘，不再沿用消息里的左缩进 */
+/* 图库是这次调用的正文：官方 `gallery` 的间距与最大宽度 */
 .tool-image-body .row-body-images {
   margin: 0;
+  gap: calc(10 * var(--dp));
+  max-width: 100%;
 }
 
+/* 官方图片框（`MessageImage` 的 frame）：细边、大圆角、极淡提亮底；多图固定 64dp 方图 */
+.tool-image-body .row-body-images .image-thumb {
+  box-sizing: border-box;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: calc(64 * var(--dp));
+  height: calc(64 * var(--dp));
+  min-width: calc(44 * var(--dp));
+  min-height: calc(44 * var(--dp));
+  padding: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--border);
+  border-radius: calc(12 * var(--dp));
+  background: var(--node-body-bg);
+  line-height: 0;
+  cursor: zoom-in;
+}
+
+/* 单图按 `singleFit` 计算出的宽高（长边 240dp、比例钳制、不放大），由 ToolFileViews 注入 */
+.tool-image-body .row-body-images .image-thumb:only-child {
+  width: var(--tool-image-fit-width, calc(240 * var(--dp)));
+  height: var(--tool-image-fit-height, calc(240 * var(--dp)));
+}
+
+.tool-image-body .row-body-images .image-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  outline: none;
+  object-fit: cover;
+  object-position: var(--tool-image-fit-position, center);
+}
+
+/* 官方 `imageMeta`：等宽小字、同色两行（路径 + 尺寸）、顶部 4dp，可折行 */
 .tool-image-meta {
   display: flex;
   flex-direction: column;
-  gap: calc(2 * var(--dp));
+  gap: 0;
   min-width: 0;
+  margin-top: calc(4 * var(--dp));
+  font-family: var(--mono);
   font-size: var(--font-size-2xs);
+  line-height: 1.5;
   color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .tool-image-path {
-  color: var(--description);
+  color: inherit;
   overflow-wrap: anywhere;
 }
 
@@ -34,13 +95,51 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 官方 `imageExtra`：信封之外的补充文本用正文小字、次级灰 */
 .tool-image-extra {
-  color: var(--description);
+  margin-top: calc(4 * var(--dp));
+  color: var(--muted);
+  font-size: var(--font-size);
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* apply_patch 展开体的逐文件目标：可打开的用与现有文件芯片同档的按钮 */
+/* ── apply_patch：折叠行头的多目标与展开区目标 ───────────────────────── */
+
+/* 行头里的逐文件目标（官方 `fileLinks` / `fileTargetLink`）：一行省略、常驻点状下划线；
+   可打开的目标由 Row 的点击委托处理，移动的源路径与删除目标保持纯文本。 */
+.row-file-targets {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: calc(24 * var(--dp));
+}
+
+.row-file-target {
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1px;
+  text-underline-offset: calc(3 * var(--dp));
+  cursor: pointer;
+}
+
+.row-file-target:hover {
+  color: var(--fg);
+}
+
+/* 指到某个目标时只提亮该目标，行头其余部分保持原色（官方 fileTargetLink 规则） */
+.row-head:has(.row-file-target:hover) {
+  color: var(--description);
+}
+
+.row-file-target-from,
+.row-file-target-static {
+  color: inherit;
+}
+
+/* 展开体的逐文件目标：可打开的用与现有文件芯片同档的按钮，保留键盘可达 */
 .tool-patch-targets {
   display: flex;
   flex-wrap: wrap;
@@ -95,14 +194,44 @@
   overflow-wrap: anywhere;
 }
 
-/* present 的可展开原始结果：保留空白与换行，不套第二层代码卡外框 */
-.tool-present-output {
+/* ── Row 的 detailPrefix：present 状态在标题与摘要之间，不带分隔点 ───── */
+
+.row-detail-prefix {
+  flex: none;
+  margin-left: calc(8 * var(--dp));
+  white-space: nowrap;
+}
+
+/* 状态与后面的摘要之间同样留独立间距（不带点） */
+.row-detail-prefix ~ .row-detail,
+.row-detail-prefix ~ .row-file-targets {
+  margin-left: calc(8 * var(--dp));
+}
+
+/* ── present：官方 `PresentRow` 的原始回执框 ────────────────────────── */
+
+.row-body:has(> .tool-present-output) {
   margin: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: none;
+  max-height: none;
+  overflow: visible;
+  white-space: normal;
+}
+
+/* 官方 `.output`：8dp 上下留白、12dp 内边距、圆角底色框，等宽 12dp 原文可折行 */
+.tool-present-output {
+  margin: calc(8 * var(--dp)) calc(4 * var(--dp));
+  padding: calc(12 * var(--dp));
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--node-body-bg);
   color: var(--description);
-  font-size: var(--font-size);
+  font-family: var(--mono);
+  font-size: calc(var(--font-size) - 1px);
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
