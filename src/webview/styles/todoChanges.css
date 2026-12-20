@@ -1,0 +1,159 @@
+/*
+ * `todo_write` 历史差异卡（官方 `ToolDetails.module.css` 的待办子集）。
+ *
+ * 外层 `.row-body.tool-special` 是工具行展开体里不带内边距与边框的挂载位；真正的
+ * 卡片面由 `.todo-detail` 自己画（官方 `.root` 的边距、细边框、圆角、代码块底色）。
+ * 颜色全部走本扩展的主题 token，尺寸走设计像素 `--dp`，与其它工具卡同一套尺度。
+ * 组件与模型见 `src/webview/components/TodoChanges.tsx` / `src/shared/todoChanges.ts`。
+ */
+
+/* 不带框的挂载位：去掉 `.row-body` 阅读框的内边距、边框、底色与 320px 限高；
+   保留它给节点展开体的左侧缩进。`.tool-special` 的通用声明由主样式提供，这里
+   重复一份同语义兜底，保证单独预览本卡时也是官方那种「无框外挂、内层成卡」。 */
+.row-body.tool-special.todo-changes-body {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  max-height: none;
+  overflow: visible;
+  white-space: normal;
+}
+
+.todo-detail {
+  --todo-border-soft: color-mix(in srgb, var(--fg) 10%, transparent);
+  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  color: var(--description);
+  font-family: var(--font-family);
+  font-size: var(--font-size);
+  line-height: 1.5;
+  overflow: hidden;
+  white-space: normal;
+}
+
+.todo-detail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: calc(320 * var(--dp));
+  overflow-y: auto;
+}
+
+.todo-detail-item,
+.todo-detail-empty {
+  margin: 0;
+  padding: calc(10 * var(--dp)) calc(14 * var(--dp));
+}
+
+.todo-detail-item + .todo-detail-item {
+  border-top: 0.5px solid var(--todo-border-soft);
+}
+
+.todo-detail-caption {
+  padding: calc(10 * var(--dp)) calc(14 * var(--dp)) calc(6 * var(--dp));
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.todo-detail-heading {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--dp));
+  flex-wrap: wrap;
+}
+
+.todo-detail-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 官方 `ToolDetails`：带状态的行给标题一个 12em 的基准宽度，长标题换行时状态文字
+   仍留在右侧；窄卡片由 flex-wrap 自动折到下一行，不把状态挤出卡片。 */
+.todo-detail-heading[data-has-status] .todo-detail-text {
+  flex-basis: 12em;
+}
+
+.todo-detail-status {
+  flex: none;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(14 * var(--dp));
+  height: calc(18 * var(--dp));
+  font-size: calc(16 * var(--dp));
+  line-height: calc(18 * var(--dp));
+}
+
+.todo-detail-pending {
+  box-sizing: border-box;
+  width: calc(10 * var(--dp));
+  height: calc(10 * var(--dp));
+  border: 1px solid var(--muted);
+  border-radius: calc(2 * var(--dp));
+}
+
+.todo-detail-status-text {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.todo-detail-previous {
+  color: var(--muted);
+}
+
+/* 新增用成功色加号，移除用错误色减号并给标题划掉；状态变化与移动保留当前状态的
+   图标色，只在右侧文字里标注。 */
+.todo-detail-item[data-change="added"] .todo-detail-status {
+  color: var(--success);
+}
+
+.todo-detail-item[data-change="removed"] .todo-detail-status {
+  color: var(--error);
+}
+
+.todo-detail-item[data-change="removed"] .todo-detail-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+/* 未变化项：默认折叠的分组，整组文字压到次要色（官方 `.unchanged` 同口径）。 */
+.todo-detail-unchanged {
+  border-top: 0.5px solid var(--todo-border-soft);
+  color: var(--muted);
+}
+
+.todo-detail-unchanged summary {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  padding: calc(9 * var(--dp)) calc(14 * var(--dp));
+  list-style: none;
+  cursor: pointer;
+}
+
+.todo-detail-unchanged summary::-webkit-details-marker {
+  display: none;
+}
+
+.todo-detail-unchanged summary svg {
+  flex: none;
+}
+
+.todo-detail-unchanged summary span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-detail-unchanged[open] summary svg {
+  transform: rotate(90deg);
+}

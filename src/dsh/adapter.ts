@@ -32,6 +32,7 @@ import {
 import { classifyTool, parseExitStatus, summaryKeys, terminalFailed } from "../shared/toolMeta";
 import { skillNameFromArgs } from "../shared/skill";
 import { deriveToolSummary, parseToolArgs, todoProgressOf, toolCardOf } from "../shared/toolCard";
+import { todoChangesFromArgs, TodoHistoryIndex, type TodoChanges } from "../shared/todoChanges";
 import { mutationResultPath, terminalCwdOf, toolRowFilePath } from "../shared/toolPath";
 import {
   questionAnswersFromResult,
@@ -499,6 +500,8 @@ function summarizeTool(
   // （见 Rows.tsx 的 onDetailActivate），所以按变体给：文件类给路径、其余给摘要本身。
   const detail = deriveToolSummary(name, argsRaw);
   const variant = classifyTool(name);
+  // `todo_write` 专用：其它工具即使碰巧带 `todos` 参数也不画成待办行。
+  const todo = name === "todo_write" ? todoProgressOf(argsRaw) : undefined;
   if (variant === "read" || variant === "write" || variant === "edit") {
     // 文件类变体：参数里就能推出 diff（结果回来后再用 meta.diffs 的真实 hunk 覆盖）。
     //
@@ -516,14 +519,14 @@ function summarizeTool(
       command: path,
       input: argsRaw,
       diff: hunksFromToolArgs(name, argsRaw),
-      todo: todoProgressOf(argsRaw),
+      todo,
     };
   }
   return {
     detail,
     command: detail,
     input: argsRaw,
-    todo: todoProgressOf(argsRaw),
+    todo,
     // 技能节点的文件路径只能来自服务端 `skills/list`，这里只记名字。
     skillName: name === "skill" ? skillNameFromArgs(argsRaw) : undefined,
   };
@@ -620,6 +623,15 @@ export class SessionAdapter {
   private messages: MessageView[] = [];
   private readonly byId = new Map<string, MessageView>();
   private readonly toolSegments = new Map<string, { messageId: string; segmentId: string }>();
+  /**
+   * 本会话窗口内的待办历史（`todo/write` 快照与 `todo_write` 调用起点）。
+   *
+   * 只属于这个适配器实例：不跨会话共享，整体重折 / 新开窗时随其它折叠状态一起重建。
+   * 旧卡在后续写入到来后保持原基线；加载更早历史重折时再按完整窗口重新求基线。
+   */
+  private readonly todoHistory = new TodoHistoryIndex();
+  /** 上次整体重折 / 待办定点刷新时使用的 `hasMore`；只在它变化时补一次定点刷新。 */
+  private projectedHasMore = false;
   private readonly liveSegments = new Map<
     string,
     { messageId: string; segmentId: string; turn: number | undefined; step: number | undefined }
@@ -1401,8 +1413,10 @@ export class SessionAdapter {
           if (rpcId) admitted.add(rpcId);
         }
       }
-      this.refold();
+      // 待办差异的「旧清单不可用」取决于当前窗口之外是否还有更早历史：先更新
+      // hasMore 再重折，重折里结算的 todo 行才会用上这次开窗的事实。
       this.hasMore = Boolean(frame.hasMore);
+      this.refold();
       this.emit({ type: "patch", patch: { hasMoreHistory: this.hasMore } });
       // 中途挂上时那份「正在长的块」：服务端不会重发 `start` 帧，进行中的内容只在
       // 开帧的 `assistantStream.activeAttempt` 里。必须在下面的 `running` 帧与
@@ -1650,6 +1664,9 @@ export class SessionAdapter {
     const changed = this.pendingSettle;
     this.pendingSettle = false;
     if (changed) this.refold();
+    // 没有新事件、但 hasMore 刚翻成 false：官方 TodoRow 会随会话快照重新求差异，
+    // 这里对成功的待办行做同样的定点重算（只发真正变了的段，不触发整体重折）。
+    else if (this.projectedHasMore !== this.hasMore) this.refreshTodoChanges();
     this.emit({ type: "patch", patch: { hasMoreHistory: this.hasMore } });
     if (changed) {
       this.emit({ type: "messages/reset", messages: this.messages });
@@ -1692,6 +1709,7 @@ export class SessionAdapter {
     this.messages = [];
     this.byId.clear();
     this.toolSegments.clear();
+    this.todoHistory.clear();
     this.liveSegments.clear();
     this.turnEndSeqs.clear();
     this.currentTurn = undefined;
@@ -1719,6 +1737,7 @@ export class SessionAdapter {
         if (typeof event.seq === "number") this.seedEndSeq = Math.max(this.seedEndSeq, event.seq);
       }
       for (const event of events) this.applyEvent(event);
+      this.projectedHasMore = this.hasMore;
     } finally {
       this.replaying = false;
     }
@@ -2166,6 +2185,9 @@ export class SessionAdapter {
         const name = String(data.name ?? "tool");
         const argsRaw = typeof data.arguments === "string" ? data.arguments : JSON.stringify(data.arguments ?? {});
         const parentCallId = typeof data.parentCallId === "string" ? data.parentCallId : undefined;
+        // 待办基线取调用起点之前最近一条 `todo/write`；必须在 upsert 之前登记，之后
+        // 到来的本次 `todo/write` 才不会被当成自己的「上一次」。
+        if (name === "todo_write") this.todoHistory.recordCall(callId, event.seq);
         this.upsertToolCall(event.time, callId, name, argsRaw, undefined, parentCallId);
         break;
       }
@@ -2268,6 +2290,8 @@ export class SessionAdapter {
       }
 
       case "todo/write": {
+        // 先记 durable 快照，再发进度帧：历史索引只看事件，不依赖结果是否成功或界面是否在线。
+        this.todoHistory.recordWrite(event.seq, data.todos);
         const todos = Array.isArray(data.todos) ? data.todos : [];
         const view: TodoView[] = todos.map((todo: any, index: number) => ({
           id: String(todo?.id ?? index),
@@ -2949,6 +2973,7 @@ export class SessionAdapter {
     this.messages = [];
     this.byId.clear();
     this.toolSegments.clear();
+    this.todoHistory.clear();
     this.liveSegments.clear();
     this.turnEndSeqs.clear();
     // **清掉已记录的事件**：snapshot 是一次全新的开窗，旧窗口的记录不再有效
@@ -3508,6 +3533,11 @@ export class SessionAdapter {
     }
     const failed = isError || (terminal !== undefined && terminalFailed(terminal));
     tool.status = options.interrupted ? "stopped" : failed ? "error" : "ok";
+    // 待办差异只在成功结算时给出（官方 `todoDiffModel` 对运行中 / 失败 / 中断返回 null）；
+    // 基线来自本次调用起点之前的 durable 快照，之后再来的写入不会改这张旧卡。
+    const todoChanges = this.todoChangesOf(tool);
+    if (todoChanges === undefined) delete tool.todoChanges;
+    else tool.todoChanges = todoChanges;
     // 打开目标按结算后的完整事实重算：记录值优先，且**只覆盖已有的参数路径**。
     // 相对参数只有在成功结算的根调用上才成为目标；失败 / 中断 / 嵌套不会。
     tool.filePath = toolRowFilePath({
@@ -3576,6 +3606,42 @@ export class SessionAdapter {
       segment: { ...segment, tool: { ...tool } } as Segment,
     });
     this.rememberProduced(message, tool, failed, meta, options.seq, options.turn);
+  }
+
+  /**
+   * 某条工具行应有的待办差异；不属于成功的 `todo_write` 时返回 undefined。
+   *
+   * `hasMore` 参与官方 `todoDiffModel` 的不可比较判据：窗口外可能还有更早的写入时，
+   * 不能把「当前窗口里没见到上一份」说成首次记录。
+   */
+  private todoChangesOf(tool: ToolCallView): TodoChanges | undefined {
+    if (tool.name !== "todo_write" || tool.status !== "ok") return undefined;
+    return todoChangesFromArgs(tool.input ?? "", this.todoHistory.baselineOf(tool.id), this.hasMore);
+  }
+
+  /**
+   * `hasMore` 变化但没有新事件可重折时，重算成功待办行的差异并只推变化的段。
+   *
+   * 典型场景：最后一页历史没有新事件，只把 `hasMore` 翻成 false——原先显示
+   * 「旧清单不可用」的首次写入现在应能确定是首次记录并列出新增项。
+   */
+  private refreshTodoChanges(): void {
+    // 只遍历一次消息 / 段落（不按 toolSegments 逐条 find，避免长会话退化成 O(n²)）。
+    for (const message of this.messages) {
+      for (const segment of message.segments) {
+        if (segment.kind !== "tool" || segment.tool.name !== "todo_write" || segment.tool.status !== "ok") continue;
+        const next = this.todoChangesOf(segment.tool);
+        if (JSON.stringify(next) === JSON.stringify(segment.tool.todoChanges)) continue;
+        if (next === undefined) delete segment.tool.todoChanges;
+        else segment.tool.todoChanges = next;
+        this.emit({
+          type: "message/segment",
+          messageId: message.id,
+          segment: { ...segment, tool: { ...segment.tool } } as Segment,
+        });
+      }
+    }
+    this.projectedHasMore = this.hasMore;
   }
 
   /**

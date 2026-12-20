@@ -12,6 +12,7 @@ import type {
   RecalledSession,
   SnapshotSection,
 } from "./injectedSource";
+import type { TodoChanges } from "./todoChanges";
 
 /**
  * 界面可见的连接状态。
@@ -278,6 +279,14 @@ export interface ToolCallView {
    * 只给数字与正文，文案由界面按当前语言渲染（与工具行动词同一条口径）。
    */
   todo?: { done: number; total: number; active?: string; extra?: number };
+  /**
+   * `todo_write` 相对上一份 durable 待办清单的差异（官方 `TodoRow` 的详情卡）。
+   *
+   * 只在成功结算、参数通过官方 `todosDetail` 校验时由适配器附带；运行中、失败、
+   * 中断或参数不可识别时缺席，界面继续走通用 IN/OUT。载荷语言中立，文案在
+   * `TodoChanges` 组件里按当前界面语言渲染。
+   */
+  todoChanges?: TodoChanges;
   /**
    * `ask_user_question` 节点的**问卷**：题目与答案的**唯一 durable 来源**。
    *

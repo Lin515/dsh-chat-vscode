@@ -311,7 +311,8 @@ function validWebCall(name: string, args: Record<string, unknown> | undefined): 
 export function todoProgressOf(argsRaw: string): { done: number; total: number; active?: string; extra?: number } | undefined {
   const args = parseToolArgs(argsRaw);
   const todos = args?.todos;
-  if (!Array.isArray(todos) || todos.length === 0) return undefined;
+  // 官方 `TodoRow.summarize` 对空数组也给出 `0/0 已完成`；只有形状不合才退回通用摘要。
+  if (!Array.isArray(todos)) return undefined;
   const items = todos.filter((item): item is { content?: unknown; status?: unknown } => typeof item === "object" && item !== null);
   if (items.length !== todos.length) return undefined;
   const done = items.filter((item) => item.status === "completed").length;
