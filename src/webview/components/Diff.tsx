@@ -213,15 +213,31 @@ export function DiffView({
    * 载荷按 `hunks` 身份记忆：流式期每次增量都会重渲染，没必要每次重拼整段文本。
    */
   const copyNode = hunks.length === 0 ? undefined : <CopyButton text={diffText} />;
+  /**
+   * 卡顶语言条只在**真实可推导**时出现：每个 hunk 的语言都来自自己的路径，
+   * 缺路径时才回退到调用方从目标文件路径得到的 fallbackLang；所有 hunk 语言一致
+   * 才展示一个标签。未知扩展名不编造「代码块」等文案，直接不渲染这一行。
+   */
+  const languages = hunks.map((hunk) => languageForPath(hunk.path) ?? fallbackLang);
+  const firstLanguage = languages[0];
+  const language =
+    firstLanguage !== undefined && firstLanguage !== "" && languages.every((value) => value === firstLanguage)
+      ? firstLanguage
+      : undefined;
   return (
     <div ref={ref} className={`diff md-code-surface${split ? " is-split" : ""}`}>
+      {language !== undefined ? (
+        <div className="diff-lang-bar">
+          <span className="diff-lang">{language}</span>
+        </div>
+      ) : null}
       {hunks.map((hunk, index) => (
         <Hunk
           key={index}
           hunk={hunk}
           split={split}
           phase={phase}
-          lang={languageForPath(hunk.path) ?? fallbackLang}
+          lang={languages[index]}
           {...(index === 0 && copyNode !== undefined ? { copy: copyNode } : {})}
         />
       ))}
