@@ -71,7 +71,7 @@ export class SessionScope {
   /**
    * 会话是**子代理**时的地址（普通会话没有它）。
    *
-   * `session/follow` / `session/page` 要用子代理地址打开（地址是宿主鉴权的一部分，
+   * `session/follow` / 历史分页（`session/events`）要用子代理地址打开（地址是宿主鉴权的一部分，
    * `mode` 必须是子代理的真实模式）；发消息与停止分别走 `subagents/prompt` 与
    * `subagents/interruptByParent`。官方把同样的信息建模在客户端 Session 的
    * `address` 上（`dsh-api-session-controller`）。

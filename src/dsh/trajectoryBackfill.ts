@@ -5,7 +5,7 @@
  *
  * 轨迹账本里每条工具行的「Schema」来自 `request/header` 事件里那一份**调用当时**的工具
  * 目录（`dsh/trajectory.ts` 的 `schemaDetailOf()`）。而 `request/header` 是**稀少**的事件
- * （一个会话常常只有一帧），且服务端分页是**按消息对齐**的（`session/page` 的
+ * （一个会话常常只有一帧），且服务端分页是**按消息对齐**的（历史分页的
  * `paginate()` 把切点落在那条消息的 `sourceEventSeqs` 最小 seq 上）——`request/header`
  * 不属于任何消息，只要落在这道刀口之外就被整个切掉。跟随开窗只带
  * `maxMessages` 条消息（见 `dsh/client.ts` 的 `followSession`），于是**窗口一开就可能
@@ -57,7 +57,7 @@ export const MAX_SCHEMA_BACKFILL_PAGES = 6;
  * 回补时一页要多少条消息。
  *
  * 比聊天流的「加载更早」大（那边 50）：回补**不渲染**，只折叠，所以宁可一页多拿一点、
- * 少几次往返。`session/page` 只校验它是正整数（`history.ts` 的 `validateHistoryWindow`）。
+ * 少几次往返。历史分页只校验它是正整数（`history.ts` 的 `validateHistoryWindow`）。
  */
 export const SCHEMA_BACKFILL_PAGE_MESSAGES = 200;
 
@@ -121,7 +121,7 @@ export interface SchemaBackfillSeam {
    * `undefined` = 不需要回补（全都解释得通）。
    */
   missingAnchor(): number | undefined;
-  /** 轨迹折叠输入里最小的 seq（`session/page` 的 `beforeSeq`）。 */
+  /** 轨迹折叠输入里最小的 seq（历史分页的 `beforeSeq`）。 */
   earliestSeq(): number | undefined;
   /** 跟随开帧的 `snapshot.cursor`（`throughSeq` 的唯一合法来源）。 */
   throughSeq(): number | undefined;

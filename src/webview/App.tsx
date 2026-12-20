@@ -621,7 +621,7 @@ function EmptyState({ state }: { state: AppState }) {
   );
 }
 
-/** 「加载更早的历史」的两个入口（`session/page`）——**与官方同构的两档语义**
+/** 「加载更早的历史」的两个入口（`session/events`，旧服务端回退 `session/page`）——**与官方同构的两档语义**
  * （判据在宿主侧，见 `dsh/historyPaging.ts`）：
  *
  * - `loadEarlier()`：**单页档**（官方 `ISession.loadOlder()`），取一页就停。会话页的

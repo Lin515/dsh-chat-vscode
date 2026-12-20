@@ -7882,7 +7882,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 加载更早的历史（`session/page`）——**两档语义**（与官方同构，判据见
+   * 加载更早的历史（`session/events`，旧服务端回退 `session/page`）——**两档语义**（与官方同构，判据见
    * `dsh/historyPaging.ts`）：
    *
    * - 不带 `targetSeq`（**单页档**，对应官方 `ISession.loadOlder()`）：取一页就停。

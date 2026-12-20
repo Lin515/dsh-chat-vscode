@@ -219,6 +219,13 @@ export const METHODS = {
   sessionCreate: "session/create",
   sessionPrompt: "session/prompt",
   sessionCancel: "session/cancel",
+  /**
+   * 历史分页。0.3.0-rc.4 之后的 master 移除了 `session/page`，统一改走
+   * `session/events`（请求形状与 `records` / `hasMore` 回包不变）。旧名留给
+   * 没升级的服务端：首次优先新名，只有「端点不在」的肯定证据才回退并记住
+   * （见 `client.page`）。
+   */
+  sessionEvents: "session/events",
   sessionPage: "session/page",
   sessionRename: "session/rename",
   /**

@@ -7,7 +7,7 @@
  * 它是客户端对**同一份 durable 事件窗口**做的第二次独立折叠（8 个
  * `ConversationNodeDefinition` 各自贡献 `TrajectoryContribution`，
  * `TrajectorySnapshotBuilder` 合并，视图再折成 turn → group → cell）。
- * `session/follow` + `session/page` 就是它的**全部**输入——所以本扩展不需要任何
+ * `session/follow` + 历史分页（`session/events`）就是它的**全部**输入——所以本扩展不需要任何
  * 新 RPC，需要的只是**同一份事件的另一套折叠**（聊天流那套在 `adapter.ts` 里，
  * 口径是「人类转写」，不是「账本」）。
  *

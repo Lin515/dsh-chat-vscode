@@ -762,7 +762,7 @@ export class SessionAdapter {
    */
   private readonly seen = new Map<number, SessionWireEvent>();
   /**
-   * **轨迹专用**的窗口外表头：`seq → {seq, tools}`（`session/page` 定向回补进来的那一批，
+   * **轨迹专用**的窗口外表头：`seq → {seq, tools}`（历史分页定向回补进来的那一批，
    * 见 `dsh/trajectoryBackfill.ts`）。
    *
    * 为什么与 `seen` 分开：轨迹缺的是「调用之前那一份 `request/header`」，而 `seen`
@@ -793,7 +793,7 @@ export class SessionAdapter {
    * 几十轮 `workspace/changes` 只该在日志里占一行。
    */
   private readonly notedUnknownTypes = new Set<string>();
-  /** 跟随开帧的 `snapshot.cursor`：`session/page` 的 `throughSeq` 唯一合法来源。 */
+  /** 跟随开帧的 `snapshot.cursor`：历史分页的 `throughSeq` 唯一合法来源。 */
   private throughSeq: number | undefined;
   /** 最近一次 `request/context` 事件给出的上下文窗口（**仅供别处显示**，占用条只用投影）。 */
   contextWindow: { tokens: number; model: string } | undefined;
@@ -1410,7 +1410,7 @@ export class SessionAdapter {
     if (frame.type === "snapshot") {
       this.reset();
       // 跟随开帧带 `cursor`（本次开窗的日志截点）与 `hasMore`（窗口外还有没有更早的）。
-      // `cursor` 是 `session/page` 的 `throughSeq` **唯一合法来源**，所以必须存下来。
+      // `cursor` 是历史分页的 `throughSeq` **唯一合法来源**，所以必须存下来。
       if (typeof frame.cursor === "number") this.throughSeq = frame.cursor;
       // 开窗快照的投影截点：**截点之前已有的回执 = Host 已持有**（官方 `replaceWindow`
       // 的 `observed` 口径，不是「快照清空即 lost」）。必须在重放任何 durable 边界之前摘掉，
@@ -1635,7 +1635,7 @@ export class SessionAdapter {
   }
 
   /**
-   * 并入一页**只给轨迹用**的更早事件（`session/page` 的产物），只留下其中的表头。
+   * 并入一页**只给轨迹用**的更早事件（历史分页的产物），只留下其中的表头。
    *
    * 与 `absorbRecords` 的三点不同，都是刻意的：
    * 1. 写进 `trajectoryCatalogs`（只留 `request/header` 的 `{seq, tools}`），**不碰
@@ -1711,7 +1711,7 @@ export class SessionAdapter {
     return added;
   }
 
-  /** 当前已折叠事件里最小的 seq（`session/page` 的 `beforeSeq`）。 */
+  /** 当前已折叠事件里最小的 seq（历史分页的 `beforeSeq`）。 */
   earliestSeq(): number | undefined {
     let min: number | undefined;
     for (const seq of this.seen.keys()) {
@@ -1720,7 +1720,7 @@ export class SessionAdapter {
     return min;
   }
 
-  /** `session/page` 的 `throughSeq`：来自跟随开帧的 `snapshot.cursor`。 */
+  /** 历史分页的 `throughSeq`：来自跟随开帧的 `snapshot.cursor`。 */
   cursor(): number | undefined {
     return this.throughSeq;
   }

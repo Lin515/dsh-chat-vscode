@@ -461,7 +461,7 @@ export type WebviewToHost =
   /** 删除会话（服务端没有删除 API：本地删除会话日志文件目录）。 */
   | { type: "deleteSession"; sessionId: string }
   /**
-   * 加载更早的历史（`session/page`）。
+   * 加载更早的历史（`session/events`，旧服务端回退 `session/page`）。
    *
    * **两档语义**（与官方 `loadOlder` / `loadThrough` 同构，判据在宿主侧）：
    * - 不带 `targetSeq`：单页档，取一页就停——会话页与轨迹视图的「加载更早」按钮；

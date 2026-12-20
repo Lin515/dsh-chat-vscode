@@ -1,6 +1,6 @@
 # 轨迹面板：契约与验证边界
 
-轨迹是同一份 durable 事件的第二次客户端折叠，没有独立 RPC / 投影。session/follow 与 session/page → adapter.trajectoryEvents() → deriveTrajectoryModel → JSON trajectory 帧 → TrajectoryView。字段、时序和交互变更须同时核对 [宿主折叠](<../src/dsh/trajectory.ts>) 文件头；离线断言、真实样本对拍、DOM 操作与安装端验收是不同证据。
+轨迹是同一份 durable 事件的第二次客户端折叠，没有独立 RPC / 投影。session/follow 与历史分页（session/events，旧服务端回退 session/page）→ adapter.trajectoryEvents() → deriveTrajectoryModel → JSON trajectory 帧 → TrajectoryView。字段、时序和交互变更须同时核对 [宿主折叠](<../src/dsh/trajectory.ts>) 文件头；离线断言、真实样本对拍、DOM 操作与安装端验收是不同证据。
 
 ## 完美搬运的可行边界
 

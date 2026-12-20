@@ -46,6 +46,11 @@
 本扩展当前对齐到哪一版、以及每条兼容代码的登记与退役期限，见 `docs/dsh-compat.md`。
 读下面任何一节时先扫一眼这张清单。
 
+- **历史分页端点改为 `session/events`**（0.3.0-rc.4 之后的 master）：`session/page` 被移除，
+  HTTP 客户端改发 `POST /api/session/events`。请求仍是同一个 `SessionPageRequest`
+  （`address` / `throughSeq` / `beforeSeq` / `maxMessages`），回包是 `SessionEventsPage`：
+  在 `records` / `hasMore` 之外多一个 `cursor`。`session/events` 早在 0.2.2-alpha.2 就已提供；
+  本扩展优先新名，仅明确缺路由时回退旧名并记住可用侧（兼容 ≤ 0.3.0-rc.4）。
 - **DeepSeek 网页搜索默认改为自动选择**（0.2.2-rc.5）：未显式指定提供方时，来自 `deepseek-official` 和 `deepseek-account` 模型路由的搜索走 Messages，其他搜索仍走 DeepSeek Search API。Messages 路径写入已有的 `web/deepseek-search-llm-request`，本扩展继续静默处理，工具结果契约不变。搜索端点不继承模型网关地址；网关部署若要让 Messages 搜索也经过网关，需单独配置搜索 Base URL，或显式选回 DeepSeek Search API。
 - **DeepSeek 内容拒答错误码改名**（0.2.2-rc.4）：模型流以 `stop_reason: 'refusal'` 结束时，轮次结束事件 `turn/end` 的 `reason.error.code` 由 `MALFORMED_RESPONSE` 改为 `CONTENT_REFUSED`，失败载荷形状不变。本扩展按 `reason.kind: 'error'` 展示服务端报文，轨迹保留错误码，不依赖旧码。
 - **子代理按目标会话操作**（0.2.2-rc.2）：停止端点改为 `subagents/interruptByUser`，平铺参数仅 `{childSessionId}`；`subagents/prompt` 的 `request` 删除 `parentSessionId` 与 `mode`，保留 `requestId`、`childSessionId`、`delivery`、`content`、可选 `clientTimeZone`，不再要求父 Agent 在线。新请求由普通对象 schema 解码，剥离未声明字段而非拒绝，因此携带旧字段的请求仍可成功；旧代兼容仅在执行前的网关形状拒绝或明确缺端点时协商，记住成功代际。目录事件版本 3 为可继续与外部子代理增加可选名称，版本 0/1/2 的共同字段继续可读；未知未来版本不猜测。
@@ -732,6 +737,10 @@ yield entryFor(item.event);
 **重连语义**：socket 断 → 流以 `error {code:'stream/socket-closed'}` 结束 → 客户端必须**重新 open 一条新流**，Host 会重发 `snapshot` 并从头给基线；客户端要用 `snapshot.cursor` 与已有 durable 游标做**去重/补齐**（重连可能重发已见过的 seq）。
 
 ### 3.7 `session/page` —— 历史回放（分页）
+
+> 0.3.0-rc.4 之后的 master 已移除 `session/page`：同一请求改发 `POST /api/session/events`，
+> 回包多一个 `cursor`（见「后续版本的契约变更」）。下面的请求与 `records` / `hasMore`
+> 形状两代相同；本扩展的新名优先与旧名回退见 `client.page`。
 
 ```json
 POST /api/session/page
@@ -2067,6 +2076,7 @@ export interface TokenUsageProjection {
 | `subagents/prompt` 新增**必填** `delivery` | 0.1.2- → 0.1.5 | |
 | `fileUploads/upload` 新增（文件先上传取 `receiptId`） | 0.1.2- → 0.1.5 | |
 | 日志格式 v2 → v3：replace 信封 `{op:'replace', start, end}` → `{op:'replace', startSeq, endSeq}` | 存储层 | **只在读旧日志文件时相关；线上永远是 v3 形态** |
+| 历史分页 `session/page` 移除，统一走 `session/events` | 0.3.0-rc.4 → 之后的 master | 请求与 `records` / `hasMore` 同形，回包多 `cursor`；扩展优先新名，缺路由才回退旧名并记住 |
 
 来源：`⟨W⟩\src\dsh\apiClient.ts:77-89` 的注释（原作者逐条核对过 0.1.2→0.1.5 差异）+ 本次独立核对。
 

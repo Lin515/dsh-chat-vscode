@@ -121,13 +121,15 @@ export class DshClient {
   private subagentPromptFormat: "current" | "legacy" = "current";
   private subagentInterruptFormat: "current" | "legacy" = "current";
   /**
-   * 模型目录 / 桌面打开的端点代际（0.2.3-alpha.4 起搬到新命名空间）。
+   * 模型目录 / 桌面打开 / 历史分页的端点代际（前两者 0.2.3-alpha.4 起搬到新命名空间；
+   * 历史分页在 0.3.0-rc.4 之后统一到 `session/events`）。
    * 首次优先新名，只有 `endpointRemoved` 的肯定证据才回退旧名，并记住可用的一侧：
-   * 同一个客户端在服务端升级或回滚后都能重新协商。桌面探测与打开共用记忆，模型目录独立。
+   * 同一个客户端在服务端升级或回滚后都能重新协商。桌面探测与打开共用记忆，模型目录与历史分页各自独立。
    */
-  private readonly endpointRoutes: Record<"models" | "desktopFiles", "current" | "legacy"> = {
+  private readonly endpointRoutes: Record<"models" | "desktopFiles" | "history", "current" | "legacy"> = {
     models: "current",
     desktopFiles: "current",
+    history: "current",
   };
 
   private readonly streams = new Map<string, StreamCallbacks>();
@@ -1009,8 +1011,9 @@ export class DshClient {
   }
 
   /**
-   * 往前取一页历史（`session/page`）。地址与 `followSession` 同一套：`subagent`
-   * 给出时用子代理地址（普通会话地址取不到子代理会话的分页）。
+   * 往前取一页历史（`session/events`，旧服务端回退 `session/page`）。地址与
+   * `followSession` 同一套：`subagent` 给出时用子代理地址（普通会话地址取不到
+   * 子代理会话的分页）。
    */
   page(
     sessionId: string,
@@ -1027,7 +1030,7 @@ export class DshClient {
           mode: subagent.mode,
         }
       : { kind: "session" as const, sessionId };
-    return this.request(METHODS.sessionPage, {
+    return this.requestRenamed("history", METHODS.sessionEvents, METHODS.sessionPage, {
       request: { address, throughSeq, beforeSeq, maxMessages },
     });
   }
@@ -1143,7 +1146,7 @@ export class DshClient {
   /**
    * 打开会话事件流（含逐 token 增量，必须带 `assistantStream: true`）。
    *
-   * 注意**没有** `beforeSeq` 这个参数：它属于 `session/page` 的请求
+   * 注意**没有** `beforeSeq` 这个参数：它属于历史分页（`session/events` / 旧名 `session/page`）的请求
    * （`SessionPageRequest`），不在 `session/follow` 的契约里。此前这里带了一个
    * 从没有人传过的 `beforeSeq` 选项——那种「多给一个字段」的写法一旦有人用上，
    * 就会撞上与 `assistantStream: false` 同一道边界校验（见 `SessionFollowRequest`）。

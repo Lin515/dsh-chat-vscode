@@ -112,7 +112,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - 基准**单调向前**：它之前的官方版本不需要核对（从最早的 tag 补起会把二十多个历史版本变成待办）。
   要看两个历史版本之间的差异，用 `npm run dsh:diff -- <旧版本> <新版本>`。
 
-本扩展当前对齐：DSH `0.3.0-rc.2`（next 渠道；2026-12-14 核对）。<!-- dsh-compat:baseline -->
+本扩展当前对齐：DSH `0.3.0-rc.4`（npm latest；2026-12-21 核对）。<!-- dsh-compat:baseline -->
 
 登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装。子代理目录显示累计耗时，有结束时间时才显示最近一轮结束时刻，见[投影设计](<design-projections.md>)。权限问卷使用[专用授权卡](<design-messages.md#问卷作答与会话切换>)。Host 投影诊断元数据、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
 
@@ -159,6 +159,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 改动摘要缺少轮次 `cwd` | ≤ 0.2.2-rc.5 | `src/dsh/changes.ts`、`src/shared/changesSummary.ts` | 2026-12-10 | 2027-02-10 | 0.2.3-alpha.1 开始提供轮次根；只有缺字段的旧摘要才回退到创建目录，不用当前执行目录。 |
 | 旧版缺少会话预设可选投影 | ≤ 0.2.3-alpha.4 | `src/dsh/controller.ts` 的 `applyAgentPresetProjection` / `selectAgentPreset` | 2026-12-14 | 2027-02-14 | 缺少 `agentPresetSelectable` 时仅空白会话可切换，不查 `agentPresets/composed`；显式 false 或异常值不允许切换 |
 | 权限问卷旧 `always` 标签 | ≤ 0.2.3-alpha.4 | `src/shared/questionIntent.ts`、`src/webview/approvalQuestion.ts` | 2026-12-14 | 2027-02-14 | 新 `remember` 成对指定持久允许和拒绝，只有缺失时才读旧 `always`；旧标签只用于持久允许，拒绝仍回普通 `reject` |
+| 历史分页旧端点名（`session/page` → `session/events`） | ≤ 0.3.0-rc.4 | `src/dsh/client.ts` 的 `page`（与模型目录 / 桌面打开共用 `requestRenamed`） | 2026-12-21 | 2027-02-21 | 0.3.0-rc.4 之后的 master 移除 `session/page`，同一请求改发 `session/events`，回包多一个不消费的 `cursor`。首次优先新名，仅明确缺路由（HTTP 404/405 或网关不可用类错误码）才回退旧名并记住成功侧，升级与回滚均可重新协商 |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
