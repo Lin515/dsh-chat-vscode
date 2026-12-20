@@ -604,7 +604,7 @@ console.log("todoRender: 移动标注 / 不可比较 / 首次空清单 / 无变�
     todoChanges: undefined,
   };
   const badHtml = renderRow(bad, "zh");
-  assert.ok(badHtml.includes("io-card") && !badHtml.includes("todo-changes-body"));
+  assert.ok(badHtml.includes("更新任务清单") && badHtml.includes("io-card") && !badHtml.includes("todo-changes-body"), "坏参数仍显示待办节点名，但展开体回退通用 IN/OUT");
 }
 console.log("todoRender: 行摘要 / 差异摘要 +N / 详情卡替代 IN/OUT / 回退 ✓");
 

@@ -406,7 +406,9 @@ export function ToolRow({
   // 再放其余进行中条目的 `+N`。成功且有差异卡时展开区由 `TodoChanges` 接管；
   // 其余状态（运行中 / 失败 / 中断 / 坏参数）照旧退回 IN/OUT。
   const todo = tool.todo;
-  const rowTitle = todo ? texts.toolTodoTitle : tool.title || verb;
+  // 标题只认工具名：`todo_write` 即使参数坏到折不出进度，官方 `TodoRow` 仍显示
+  // 节点名「更新任务清单」，不会退回原始工具 id。
+  const rowTitle = tool.name === "todo_write" ? texts.toolTodoTitle : tool.title || verb;
   const rowDetail = todo
     ? [texts.toolTodoProgress(todo.done, todo.total), todo.active].filter(Boolean).join(" · ")
     : tool.detail;
