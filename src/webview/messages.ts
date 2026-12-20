@@ -1,3 +1,5 @@
+import type { CuaActionKind, CuaScrollDirection, TimelineTaskStatus } from "../shared/extraTools";
+
 /**
  * **宿主 → 界面文案的唯一一份消息表**（`@key` 标记的登记处）。
  *
@@ -103,6 +105,141 @@ export type MessageTable = Record<Marker, LocalizedMessage>;
  *
  * 两份字典（`Texts`）与 `resolveText()` 都由这张表派生，见 `texts.ts`。
  */
+/**
+ * CUA 动作标签（官方 `cuaActions` 词典的 `action.*`，逐字同译）。
+ * 标签在运行中、成功、失败、中断四态保持同一个动词。
+ */
+const CUA_ACTION_LABELS: Readonly<Record<"zh" | "en", Readonly<Record<CuaActionKind, string>>>> = {
+  zh: {
+    getCapabilities: "检查电脑访问状态",
+    listApps: "列出应用",
+    findApps: "搜索应用",
+    getApp: "选择应用",
+    launchApp: "启动应用",
+    activate: "激活应用",
+    show: "显示窗口",
+    listWindows: "列出窗口",
+    getState: "读取窗口内容",
+    listActions: "列出元素操作",
+    getActionSchema: "查看操作参数",
+    performAction: "执行操作",
+    mouseMove: "移动指针",
+    click: "点击",
+    doubleClick: "双击",
+    rightClick: "右键点击",
+    mouseDown: "按下鼠标按键",
+    mouseUp: "松开鼠标按键",
+    setValue: "设置值",
+    selectText: "选中文本",
+    typeText: "输入文本",
+    paste: "粘贴文本",
+    pressKey: "按键",
+    keyDown: "按住按键",
+    keyUp: "松开按键",
+    scroll: "滚动",
+    drag: "拖动",
+    screenshot: "截图",
+    middleClick: "中键点击",
+    rightDoubleClick: "右键双击",
+    middleDoubleClick: "中键双击",
+    rightDrag: "右键拖动",
+    middleDrag: "中键拖动",
+    rightMouseDown: "按下鼠标右键",
+    rightMouseUp: "松开鼠标右键",
+    middleMouseDown: "按下鼠标中键",
+    middleMouseUp: "松开鼠标中键",
+    clickAndHold: "点击并按住",
+    doubleClickAndHold: "双击并按住",
+    rightClickAndHold: "右键点击并按住",
+    middleClickAndHold: "中键点击并按住",
+    rightDoubleClickAndHold: "右键双击并按住",
+    middleDoubleClickAndHold: "中键双击并按住",
+    findAllApps: "列出所有应用",
+    getAppState: "读取应用内容",
+    getStateChanges: "读取窗口变化",
+    getAppStateChanges: "读取应用变化",
+    placeCursorBefore: "将光标移到文本前",
+    placeCursorAfter: "将光标移到文本后",
+  },
+  en: {
+    getCapabilities: "Check computer access",
+    listApps: "List apps",
+    findApps: "Search apps",
+    getApp: "Select app",
+    launchApp: "Launch app",
+    activate: "Activate app",
+    show: "Show window",
+    listWindows: "List windows",
+    getState: "Read window content",
+    listActions: "List element actions",
+    getActionSchema: "Check action parameters",
+    performAction: "Perform action",
+    mouseMove: "Move pointer",
+    click: "Click",
+    doubleClick: "Double-click",
+    rightClick: "Right-click",
+    mouseDown: "Press mouse button",
+    mouseUp: "Release mouse button",
+    setValue: "Set value",
+    selectText: "Select text",
+    typeText: "Type text",
+    paste: "Paste text",
+    pressKey: "Press key",
+    keyDown: "Hold key down",
+    keyUp: "Release key",
+    scroll: "Scroll",
+    drag: "Drag",
+    screenshot: "Take screenshot",
+    middleClick: "Middle-click",
+    rightDoubleClick: "Right double-click",
+    middleDoubleClick: "Middle double-click",
+    rightDrag: "Drag with right button",
+    middleDrag: "Drag with middle button",
+    rightMouseDown: "Press right mouse button",
+    rightMouseUp: "Release right mouse button",
+    middleMouseDown: "Press middle mouse button",
+    middleMouseUp: "Release middle mouse button",
+    clickAndHold: "Click and hold",
+    doubleClickAndHold: "Double-click and hold",
+    rightClickAndHold: "Right-click and hold",
+    middleClickAndHold: "Middle-click and hold",
+    rightDoubleClickAndHold: "Right double-click and hold",
+    middleDoubleClickAndHold: "Middle double-click and hold",
+    findAllApps: "List all apps",
+    getAppState: "Read app content",
+    getStateChanges: "Read window changes",
+    getAppStateChanges: "Read app changes",
+    placeCursorBefore: "Place cursor before",
+    placeCursorAfter: "Place cursor after",
+  },
+};
+
+/** 滚动方向词（官方 `scroll.*` 的英文单复数与中文同形）。 */
+const CUA_SCROLL_WORDS: Readonly<Record<"zh" | "en", Readonly<Record<CuaScrollDirection, string>>>> = {
+  zh: { up: "向上", down: "向下", left: "向左", right: "向右" },
+  en: { up: "Up", down: "Down", left: "Left", right: "Right" },
+};
+
+/** Timeline 任务状态标签（官方 `pending` / `active` / `paused` / `blocked` / `done` / `retired`）。 */
+const TIMELINE_STATUS_LABELS: Readonly<Record<"zh" | "en", Readonly<Record<TimelineTaskStatus, string>>>> = {
+  zh: {
+    pending: "待开始",
+    active: "进行中",
+    paused: "已暂停",
+    blocked: "已阻塞",
+    done: "已完成",
+    retired: "已移出计划",
+  },
+  en: {
+    pending: "Pending",
+    active: "Active",
+    paused: "Paused",
+    blocked: "Blocked",
+    done: "Done",
+    retired: "Removed from plan",
+  },
+};
+
 export const MESSAGES = {
   // 官方 dsh-client-ui-commands 0.2.1-alpha.2 的 description 词条，保持原文。
   commandGoalDescription: { zh: "设置或查看长期任务目标", en: "Set or view the goal for a long-running task" },
@@ -1709,6 +1846,50 @@ export const MESSAGES = {
 
   toolRunning: { zh: "运行中 · 已用 {duration}", en: "Running · {duration} elapsed" },
   toolRunningHint: { zh: "输出会在执行结束后显示", en: "Output appears once the call finishes" },
+  // Office 行（官方 `tool.title.office*`）。
+  toolOfficeRender: { zh: "渲染文档", en: "Render document" },
+  toolOfficeConvert: { zh: "转换文档", en: "Convert document" },
+  toolOfficeRecalculate: { zh: "重算工作簿", en: "Recalculate workbook" },
+  // CUA 动作行（官方 `cuaActions` 词典）。
+  toolCuaTitle: { zh: "电脑操作", en: "Computer use" },
+  toolCuaFailed: { zh: "失败", en: "Failed" },
+  toolCuaFailedWith: { zh: (reason: string) => `失败：${reason}`, en: (reason: string) => `Failed: ${reason}` },
+  toolCuaStopped: { zh: "已停止", en: "Stopped" },
+  toolCuaQuoted: { zh: (text: string) => `“${text}”`, en: (text: string) => `“${text}”` },
+  toolCuaPair: {
+    zh: (first: string, second: string) => `${first}，${second}`,
+    en: (first: string, second: string) => `${first}, ${second}`,
+  },
+  toolCuaImageSize: {
+    zh: (width: number, height: number, bytes: number) => `${width}x${height}px，${bytes} 字节`,
+    en: (width: number, height: number, bytes: number) => `${width}x${height}px, ${bytes} bytes`,
+  },
+  toolCuaScroll: {
+    zh: (direction: CuaScrollDirection, count: number) => `${CUA_SCROLL_WORDS.zh[direction] ?? ""} ${count} 行`,
+    en: (direction: CuaScrollDirection, count: number) =>
+      `${CUA_SCROLL_WORDS.en[direction] ?? ""} ${count} ${count === 1 ? "line" : "lines"}`,
+  },
+  toolCuaAction: {
+    zh: (kind: CuaActionKind) => CUA_ACTION_LABELS.zh[kind] ?? "电脑操作",
+    en: (kind: CuaActionKind) => CUA_ACTION_LABELS.en[kind] ?? "Computer use",
+  },
+  // Timeline 任务卡（官方 `timeline` 词典）。
+  toolTimelineUpdate: { zh: "更新任务进展", en: "Update task progress" },
+  toolTimelineProgress: { zh: "进度", en: "Progress" },
+  toolTimelineGap: {
+    zh: (duration: string) => `距离上次更新任务树 ${duration}`,
+    en: (duration: string) => `${duration} since the last task tree update`,
+  },
+  toolTimelineMore: {
+    zh: (count: number) => `另有 ${count} 项更新`,
+    en: (count: number) => `${count} more changes`,
+  },
+  toolTimelineMinutes: { zh: "分钟", en: "min" },
+  toolTimelineHours: { zh: "小时", en: "hour" },
+  toolTimelineStatus: {
+    zh: (status: TimelineTaskStatus) => TIMELINE_STATUS_LABELS.zh[status] ?? "",
+    en: (status: TimelineTaskStatus) => TIMELINE_STATUS_LABELS.en[status] ?? "",
+  },
 } satisfies Record<string, LocalizedMessage>;
 
 /** 标记名（表的键）——`Marker` 是从这张表**派生**出来的联合类型，不是手抄清单。 */

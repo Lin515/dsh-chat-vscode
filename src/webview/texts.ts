@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { CuaActionKind, CuaScrollDirection, TimelineTaskStatus } from "../shared/extraTools";
 import { asMessageTable, MESSAGES } from "./messages";
 import type { Marker } from "./messages";
 
@@ -1227,6 +1228,42 @@ export interface Texts {
   toolRunning: string;
   /** 运行中的工具行展开后：说明为什么现在还没有输出。 */
   toolRunningHint: string;
+
+  /** Office 行的三个动作标题（官方 `tool.title.office*`）。 */
+  toolOfficeRender: string;
+  toolOfficeConvert: string;
+  toolOfficeRecalculate: string;
+  /** CUA 动作行的通用标题（方法缺失或无标签时）。 */
+  toolCuaTitle: string;
+  /** CUA 动作行失败时的短摘要。 */
+  toolCuaFailed: string;
+  /** CUA 动作行失败摘要：`失败：{首行原因}`。 */
+  toolCuaFailedWith: (reason: string) => string;
+  /** CUA 动作被中断时的摘要。 */
+  toolCuaStopped: string;
+  /** CUA 文本详情：给输入的文本加引号。 */
+  toolCuaQuoted: (text: string) => string;
+  /** CUA 斜向滚动：垂直与水平两段详情。 */
+  toolCuaPair: (first: string, second: string) => string;
+  /** CUA 结果图片的文字占位：宽高与字节数。 */
+  toolCuaImageSize: (width: number, height: number, bytes: number) => string;
+  /** CUA 滚动详情：方向与行数（英文按单复数）。 */
+  toolCuaScroll: (direction: CuaScrollDirection, count: number) => string;
+  /** CUA 动作标签（官方 `action.*`）。 */
+  toolCuaAction: (kind: CuaActionKind) => string;
+  /** Timeline 任务卡的折叠行标题。 */
+  toolTimelineUpdate: string;
+  /** Timeline 进度区的无障碍标签。 */
+  toolTimelineProgress: string;
+  /** Timeline 距上次更新任务树的间隔说明。 */
+  toolTimelineGap: (duration: string) => string;
+  /** Timeline 回执只列出部分任务时的静态补充说明。 */
+  toolTimelineMore: (count: number) => string;
+  /** Timeline 间隔时长单位。 */
+  toolTimelineMinutes: string;
+  toolTimelineHours: string;
+  /** Timeline 任务状态标签。 */
+  toolTimelineStatus: (status: TimelineTaskStatus) => string;
 }
 
 /**
