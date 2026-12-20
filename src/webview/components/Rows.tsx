@@ -56,6 +56,9 @@ import { ImageGallery } from "./Images";
 import { ToolCardBody } from "./ToolCards";
 import { TodoChanges, todoChangesSummary } from "./TodoChanges";
 import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
+import { ToolDetails, detailsHeading } from "./ToolDetails";
+import { ExtraToolBody, extraHeading } from "./ExtraTools";
+import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
@@ -162,6 +165,9 @@ export function modifierTargetOf(
   if (tool.name === "skill") {
     return skillPath ? { path: skillPath } : undefined;
   }
+  if (tool.extra?.kind === "office") {
+    return tool.extra.filePath ? { path: tool.extra.filePath } : undefined;
+  }
   if (!tool.filePath) return undefined;
   const line =
     classifyTool(tool.name) === "read" && tool.readLines ? tool.readLines.start : undefined;
@@ -202,14 +208,19 @@ export function ToolRow({
   const texts = useTexts();
   const altKeyLabel = altLabel();
   const modifierKeyLabel = modifierLabel();
-  const { icon, iconClass, verb } = describeTool(tool.name);
+  const { icon: defaultIcon, iconClass, verb } = describeTool(tool.name);
   const bodyRef = useRef<HTMLDivElement>(null);
   const running = tool.status === "running" || tool.status === "pending";
   const stopped = tool.status === "stopped";
   // 运行中：每秒跳一次的实时耗时（协议没有工具进度事件，这是「还在跑」的唯一活证据）
   const elapsed = useElapsed(tool.startedAt ?? tool.endedAt, running);
+  const { extra, details } = tool;
+  const extraHead = extra && extraHeading(tool, texts);
+  const icon = extraHead?.icon ?? defaultIcon;
+  const heading = extraHead ?? detailsHeading(tool, texts);
+  const specialized = Boolean(extra || details);
   // 编辑类工具：结构化 diff（结果里的 hunk，或结果未回时参数推导的预览）
-  const diff = tool.diff?.filter((hunk) => hunk.lines.length > 0);
+  const diff = specialized ? undefined : tool.diff?.filter((hunk) => hunk.lines.length > 0);
   const hasDiff = Boolean(diff?.length);
   const writeReader = useRef<WritePreviewReader | null>(null);
   writeReader.current ??= new WritePreviewReader();
@@ -235,7 +246,7 @@ export function ToolRow({
    * CodeBlock、同时保留 OUT 段（`cardBody = variant === "code" ? null : bodyText`
    * ——IN 段不渲染，OUT 照常）。跑一段代码最该看的就是它的输出。
    */
-  const card = running ? undefined : tool.card;
+  const card = running || specialized ? undefined : tool.card;
   const codeCard = card?.kind === "code" ? card : undefined;
   const presentCard = card?.kind === "present" ? card : undefined;
   const imageCard = card?.kind === "image" ? card : undefined;
@@ -288,7 +299,7 @@ export function ToolRow({
   const showSkill = skillText !== "";
   // 运行中还没有结果，但展开区仍有东西可看：实时耗时 +（认得出的话）完整命令。
   // 一律可展开——任何正在跑的节点都该能点开确认「它还活着」，这正是长任务的需要。
-  const runningBody = running;
+  const runningBody = running && !extra;
   /**
    * 「运行中」那一块自己也是一个 `.row-body`（max-height 320 + overflow auto），
    * 长命令一样会撑出滚动条——所以它必须跟着一起定位，否则同一个展开区里会出现
@@ -345,7 +356,7 @@ export function ToolRow({
    * 不猜日志、不拆字段。运行中即使参数已完整也先不着色（`active` 见渲染处）。
    */
   const input = (() => {
-    if (!tool.input || showWriteBody) return undefined;
+    if (!tool.input || showWriteBody || specialized) return undefined;
     // workflow：脚本已经交给代码块，IN 只放其余参数；空对象不画一条无信息的 "{}"。
     if (workflow !== undefined) {
       return Object.keys(workflow.rest).length === 0
@@ -382,7 +393,7 @@ export function ToolRow({
   // 也只有可展开的原始结果。两者都不再落进通用 IN/OUT。
   const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent;
   const showIoCard =
-    !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&
+    !specialized && !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&
     (showInput || showOutput || hasImages);
   const ioRef = useRef<HTMLDivElement>(null);
   // 工具展开区（diff / 卡片 / IN-OUT / 运行状态）：活跃时贴底，用户离开底部或划选则暂停。
@@ -409,7 +420,8 @@ export function ToolRow({
   // 折叠态一张都不渲染，展开才画（见下面 children 里的图库）。
   // 所以它必须算进 `hasBody`：否则「只有图、没有别的正文」的调用会变成一行**点不开**
   // 的节点，那条路正好把图片彻底锁死（比难看严重得多）。
-  const hasBody =
+  const hasBody = extra ? extraExpandable(extra) :
+    Boolean(details) ||
     showWriteBody ||
     hasDiff ||
     hasCard ||
@@ -432,8 +444,8 @@ export function ToolRow({
   const todo = tool.todo;
   // 标题只认工具名：`todo_write` 即使参数坏到折不出进度，官方 `TodoRow` 仍显示
   // 节点名「更新任务清单」，不会退回原始工具 id。
-  const rowTitle = tool.name === "todo_write" ? texts.toolTodoTitle : tool.title || verb;
-  const rowDetail = todo
+  const rowTitle = heading?.title ?? (tool.name === "todo_write" ? texts.toolTodoTitle : tool.title || verb);
+  const rowDetail = heading ? heading.detail : todo
     ? [texts.toolTodoProgress(todo.done, todo.total), todo.active].filter(Boolean).join(" · ")
     : tool.detail;
   const todoSuffix = todo && todoChanges
@@ -520,7 +532,7 @@ export function ToolRow({
       onDetailActivate={
         // 已有「Ctrl/Cmd 单击打开」的节点不再把详情做成普通点击链接：同一行不能
         // 一半要求修饰键、一半不要求（文件类节点的 `command` 通常就是路径，本就走不到这里）。
-        tool.detail && !tool.command && !modifier
+        !heading && tool.detail && !tool.command && !modifier
           ? (event) =>
               post({
                 type: "openFile",
@@ -531,7 +543,7 @@ export function ToolRow({
           : undefined
       }
       detailHint={
-        tool.detail && !tool.command && !modifier
+        !heading && tool.detail && !tool.command && !modifier
           ? texts.openRealFileHint(altKeyLabel)
           : undefined
       }
@@ -543,6 +555,11 @@ export function ToolRow({
         if (hasBody) node.setOpen(!open, running);
       }}
     >
+      {extra && hasBody ? (
+        <div className="row-body tool-special"><ExtraToolBody view={extra} tool={tool} /></div>
+      ) : details ? (
+        <div className="row-body tool-special"><ToolDetails view={details} /></div>
+      ) : null}
       {runningBody ? (
         <div ref={runningRef} className="row-body mono row-running">
           <div className="row-running-head">
@@ -699,7 +716,7 @@ export function ToolRow({
           卡片 / diff / 代码 / 技能正文这些非 IN/OUT 形态里兜底（实际只有卡片类工具
           回带 image 块才走得到）。`.is-media` 去掉文本类展开体的 320px 限高——图是
           拿来看的，给个内滚只会让人多拖一次滚动条。 */}
-      {hasImages && !showIoCard && !hasImageCard ? (
+      {hasImages && !showIoCard && !hasImageCard && !extra ? (
         <div className="row-body is-media">
           <ImageGallery alt={texts.toolImageAlt} sources={(tool.images ?? []).map((src) => ({ src }))} />
         </div>

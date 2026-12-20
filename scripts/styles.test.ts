@@ -1062,7 +1062,7 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
   assert.ok(
     // 判据抽成 `showIoCard` 一份（渲染与滚动定位共用它，见第 16c 段）。
     // 图片是输出的一部分：只回带图片、没有文本输出时也要给 IN/OUT 卡，图才有落点。
-    /const showIoCard =\s*!isSkill && !hasDiff && !hasCard && \(\(Boolean\(inputText\) && !codeCard\) \|\| showOutput \|\| hasImages\);/.test(rows) &&
+    /const showIoCard =\s*!specialized && !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&\s*\(showInput \|\| showOutput \|\| hasImages\);/.test(rows) &&
       /\{showIoCard \? \(/.test(rows),
     "IN/OUT 只在**既没有 diff 也没有卡片**时渲染（官方 diff 类给 DiffBlock、读取/搜索/终端/网页给各自的卡，再套 IN/OUT 就是重复）",
   );
@@ -1078,7 +1078,7 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
     "run_code / workflow 的正文用 CodeBlock（官方 `formatToolBody` 的 code 分支）",
   );
   assert.ok(
-    /\(Boolean\(inputText\) && !codeCard\) \|\| showOutput/.test(rows),
+    /const showInput = Boolean\(inputText\) && !codeCard && !isReadImage && !isPresent;/.test(rows),
     "run_code 只省掉 IN 段：输出照常渲染（官方对 code 变体 `cardBody = null`，OUT 仍在）",
   );
   assert.ok(
@@ -1521,7 +1521,7 @@ console.log("styles: 工具卡各自复制，助手轮尾只复制最后一段�
   // 工具行：`running` = status 还在跑（running / pending）
   assert.ok(
     /useStickyBody\(diffRef, open && hasDiff && !showWriteBody, running, node\.openedWhileActive\)/.test(rows) &&
-      /useStickyBody\(bodyRef, open && !hasDiff && \(showOutput \|\| hasCard \|\| Boolean\(codeSource\)\), running, node\.openedWhileActive\)/.test(rows),
+      /useStickyBody\(\s*bodyRef,\s*open && !hasDiff && \(showOutput \|\| hasCard \|\| hasTodoChanges \|\| hasImageCard \|\| hasPresentCard \|\| Boolean\(codeSource\)\),\s*running,\s*node\.openedWhileActive,?\s*\)/.test(rows),
     "工具行的两个 body（diff 段 / 结果-卡片段）都要传 `running`：跑着就贴底看最新输出",
   );
   const writeBody = readFileSync(join(process.cwd(), "src", "webview", "components", "WriteBody.tsx"), "utf8");
@@ -1536,7 +1536,7 @@ console.log("styles: 工具卡各自复制，助手轮尾只复制最后一段�
   // ref，于是永远停在顶部——用户报的正是这个形态。渲染判据与定位判据必须是同一份
   // `showIoCard`，两处各写一份必然漂移。
   assert.ok(
-    /const showIoCard =\s*!isSkill && !hasDiff && !hasCard && \(\(Boolean\(inputText\) && !codeCard\) \|\| showOutput \|\| hasImages\);/.test(rows),
+    rows.match(/const showIoCard =/g)?.length === 1 && /const showIoCard =[^;]*!isSkill[^;]*\|\| hasImages\);/.test(rows),
     "IN/OUT 卡的渲染判据只留一份（showIoCard），渲染与滚动定位共用它；技能节点明确排除；图片结果也算输出",
   );
   assert.ok(
@@ -1680,7 +1680,7 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
   );
   assert.match(
     rowsSrc,
-    /\{hasImages && !showIoCard \? \([\s\S]{0,200}?<ImageGallery/,
+    /\{hasImages && !showIoCard && !hasImageCard && !extra \? \([\s\S]{0,200}?<ImageGallery/,
     "独立图库块只作为卡片 / diff / 代码形态的兜底，不能与 IN/OUT 卡同时出现",
   );
   const media = rule(".row-body.is-media");

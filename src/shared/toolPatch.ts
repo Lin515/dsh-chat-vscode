@@ -8,7 +8,8 @@
  * 本地结构类型；解析行为、错误消息与行号口径不变。这样补丁行的摘要（多文件、
  * 移动、删除）与执行器认得的文件完全一致，不会用正则另猜一份。
  *
- * 纯函数、不引宿主：断言见 `scripts/toolPatch.test.ts`。
+ * Copyright 2025 OpenAI. Apache-2.0 部分与改编说明见 THIRD-PARTY-NOTICES.md。
+ * 纯函数、不引宿主：断言见 `scripts/toolFiles.test.ts`。
  */
 
 /** 一段连续的更新块。 */

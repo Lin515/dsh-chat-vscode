@@ -1,9 +1,13 @@
 # src/webview/styles/ — 样式
 
-webview 的两份 CSS，上层见[界面导航](<../README.md>)。
+webview 的样式入口，上层见[界面导航](<../README.md>)。
 
 - [tokens.css](<tokens.css>) — 设计 token：语义色先解析到 VS Code 主题变量，无主题变量时落硬编码回退。
 - [app.css](<app.css>) — 顶栏、消息流、输入框等各分区外观。
+- [toolDetails.css](<toolDetails.css>) — 结构化详情、分组、回执与状态徽标。
+- [extraTools.css](<extraTools.css>) — Office、桌面操作与时间线任务。
+- [todoChanges.css](<todoChanges.css>) — 待办差异、状态与折叠列表。
+- [tool-files.css](<tool-files.css>) — 文件变更、图片与交付回执。
 
 [main.tsx](<../main.tsx>) 在 `tokens.css` 之后、`app.css` 之前引入 `katex/dist/katex.min.css`；构建时每个 `@font-face` 只保留 WOFF2，字体产物在 `dist/fonts/`，本目录不维护这份上游样式。
 
@@ -13,7 +17,7 @@ webview 的两份 CSS，上层见[界面导航](<../README.md>)。
 
 节点展开区里的每一段阅读内容都套一次 `.row-body`（`.row-exit` 与问卷记录共用同一组声明）：相同的 margin、8/10dp 内边距、1px 边框、`--radius-sm` 与 `--node-body-bg`。同节点有多段（IN/OUT、diff 与输出、注入结构字段与原文）时各段各有一个 `.row-body`，保留各自的 ref、限高与贴底；不要为了“看起来是一张卡”合并多个阅读盒。
 
-外框只归 `.row-body`：工具卡 `.tool-card` 与节点直系代码卡 `.row-body > .code-block` 不再画自己的边框 / 底色 / 圆角。正文 Markdown 里的 `.code-block` 不是节点的直接子元素，继续保留自己的卡片分区。`.row-body.is-action` 是动作行（inspect 按钮），不是阅读内容，保持无框。
+普通外框只归 `.row-body`：工具卡 `.tool-card` 与节点直系代码卡 `.row-body > .code-block` 不再画自己的边框 / 底色 / 圆角。专用展开体用 `.row-body.tool-special` 移除外框与限高，由内部视图负责分区和滚动。正文 Markdown 里的 `.code-block` 不是节点的直接子元素，继续保留自己的卡片分区。`.row-body.is-action` 是动作行（inspect 按钮），不是阅读内容，保持无框。
 
 内容字号只取 `--font-size`（来自 `dshChat.fontSize`），等宽内容只换 `--mono` 字族并使用 1.5 行高；不再有 `--mono-size`，也不读取 `--vscode-editor-font-size`。路径、行号、计数等辅助标注仍可用更小的档位；Markdown 标题与数学保持相对字号。任务态审批 / 待答问卷 / 输入区计划审阅是交互面板，不使用节点阅读框。
 

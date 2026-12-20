@@ -32,8 +32,10 @@ import {
 import { classifyTool, parseExitStatus, summaryKeys, terminalFailed } from "../shared/toolMeta";
 import { skillNameFromArgs } from "../shared/skill";
 import { todoChangesFromArgs, TodoHistoryIndex, type TodoChanges } from "../shared/todoChanges";
-import { deriveToolSummary, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf } from "../shared/toolCard";
+import { deriveToolSummary, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
 import { applyPatchTargetsOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath } from "../shared/toolPath";
+import { toolDetailsOf } from "../shared/toolDetails";
+import { extraToolOf } from "../shared/extraTools";
 import {
   questionAnswersFromResult,
   questionItemsFromArgs,
@@ -3433,7 +3435,7 @@ export class SessionAdapter {
     });
     // 运行中也要算卡片：终端类在跑的时候官方就画「命令 + 运行中」（`terminalCardModel`
     // 的 running 分支），`run_code` 的参数也在同一刻就能给出代码正文。
-    const runningCard = toolCardOf({
+    const facts: ToolCardFacts = {
       name,
       argsRaw,
       isError: false,
@@ -3441,7 +3443,9 @@ export class SessionAdapter {
       settled: false,
       parentCallId: effectiveParentCallId,
       sessionCwd: this.sessionCwd,
-    });
+    };
+    const extra = extraToolOf(facts);
+    const runningCard = extra ? undefined : toolCardOf(facts);
     if (existing) {
       const target = this.byId.get(existing.messageId);
       const segment = target?.segments.find((s) => s.id === existing.segmentId);
@@ -3464,6 +3468,8 @@ export class SessionAdapter {
         // 唯一在这里能拿到运行中卡片的时刻：结算时会按结果重算（可能变成 undefined，
         // 例如带 description 的 bash 调用出错 → 官方退回通用 IN/OUT）
         segment.tool.card = runningCard;
+        segment.tool.extra = extra;
+        segment.tool.details = undefined;
         // 参数可能这一帧才补全（流式期是半截 JSON）：问卷记录跟着重算——尚未收场的
         // 那次提问，只有 `localQuestionVerdicts` 里有本地判定时才会给出记录
         this.applyToolQuestion(segment.tool, { settled: false, failed: false, interrupted: false });
@@ -3493,6 +3499,7 @@ export class SessionAdapter {
       parentCallId: effectiveParentCallId,
       skillName: summary.skillName,
       card: runningCard,
+      extra,
       startedAt: ts,
     };
     this.applyToolQuestion(tool, { settled: false, failed: false, interrupted: false });
@@ -3612,7 +3619,7 @@ export class SessionAdapter {
     // 展开区的卡片按**结算后**的事实重算（可能从有变无：出错 / 持久 shell / spill 预览
     // 都退回通用 IN/OUT，官方同口径）。终端卡片的输出用**剥掉退出标记**的那一份，
     // 搜索结果被截断时的 recovery 用原始正文（官方 `flattenContent`）。
-    tool.card = toolCardOf({
+    const facts: ToolCardFacts = {
       name: tool.name,
       argsRaw: tool.input ?? "",
       output: terminal ? terminal.output : output,
@@ -3627,7 +3634,10 @@ export class SessionAdapter {
       settled: true,
       parentCallId: tool.parentCallId,
       sessionCwd: this.sessionCwd,
-    });
+    };
+    tool.extra = extraToolOf(facts);
+    tool.details = toolDetailsOf(facts);
+    tool.card = tool.extra || tool.details ? undefined : toolCardOf(facts);
     // 结果里的真实 hunk（3 行上下文，由工具自己算）优先于参数推导的预览
     const fromMeta = hunksFromMeta(meta);
     if (fromMeta) tool.diff = fromMeta;
@@ -3636,7 +3646,8 @@ export class SessionAdapter {
     // 图片结果：`read_image` 回带一个 image 内容块，`attachment` 是**不透明句柄**
     // （不是路径也不是 URL），此前整块被 `blocksToText` 丢掉 → 图完全看不到。
     // 句柄要换成可显示的 data URL，需要一次 RPC，所以回调出去异步补。
-    const refs = imageAttachments(options.content);
+    // Office 行只显示文本，不为隐藏的页面图发起读取或运输图片字节。
+    const refs = tool.extra?.kind === "office" ? [] : imageAttachments(options.content);
     if (refs.length > 0) {
       // 先占位再替换：段落在这一帧就要带上 images（界面据此展开图库位），
       // 字节到达后由回调再发一次 message/segment 覆盖。
@@ -3808,7 +3819,7 @@ export class SessionAdapter {
     // 登记文件本身，移动登记目标，删除不登记）；其余工具仍只产出一个路径。
     const argumentPaths = producedPaths(tool.name, tool.input ?? "");
     if (argumentPaths.length === 0) return;
-    const list = message.produced ?? (message.produced = []);
+    const list = message.produced ?? [];
     let changed = false;
     for (const argumentPath of argumentPaths) {
       const path = mutationResultPath(argumentPath, meta);
@@ -3833,6 +3844,7 @@ export class SessionAdapter {
       changed = true;
     }
     if (!changed) return;
+    message.produced = list;
     this.emit({ type: "message/upsert", message: { ...message } });
     // 新路径进芯片了：安排一次分类（去抖），让删除线/存在性跟上来
     this.scheduleFileKinds();

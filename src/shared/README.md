@@ -17,6 +17,11 @@
 - `workspacePath.ts` — 跨平台路径的纯字符串判据：POSIX / 盘符 / UNC 的绝对形态、只拼接不规范的相对解析、记录值读取、终端标签的点段折叠，以及**不转小写、不消点**的身份比较键（身份只能由执行世界规范化）；`directoryPathKey` 是宿主历史范围与界面目录胶囊共用的目录身份键（Windows 形态忽略大小写，POSIX 保留大小写与根）；`normalizeLinkTargetPath` 按执行目录容忍链接目标里盘符前多出的一个 `/`（`/D:/dev/x`），POSIX 与未知执行目录不碰。
 - `toolPath.ts` — 工具路径模型：工具行打开目标（记录值优先且不凭空造动作、运行/失败/嵌套只对绝对参数放行）、产物三档（`mutationResultPath`）、终端目录标签（记录 cwd 原样、旧根调用按创建目录回退、运行/嵌套不猜）。
 - `toolCard.ts` — 工具卡契约事实：从「工具名 + 参数 + 结果元数据」折出卡片数据（对齐官方 `deriveSummary`，终端目录按 `toolPath` 的判据取值）。
+- `toolDetails.ts` — 子代理、团队、后台任务、目标、定时任务、Cordis、会话与终端的结构化结果识别及语言无关投影。
+- `extraTools.ts` — Office、桌面操作与时间线任务的结果校验、专用视图和可展开判据。
+- `cuaKeys.ts` — 桌面操作的按键名和修饰键展示规则。
+- `todoChanges.ts` — 待办历史基线、进度、变化分类与未变化条目。
+- `toolPatch.ts` — 补丁解析、文件摘要与移动目标。
 - `toolSource.ts` — 工具节点里「语言可确定」的源码事实：workflow 的 `script`（旧 `code` 兜底）与精确 inspect 工具（含本地 `cordis_package_inspect` / `cordis_runtime_inspect`）的整段 JSON OUT 判据；不解析字段树。
 - `skill.ts` — `skill` 工具节点的文本事实：从参数认合法技能名、从结果信封里只取 `<skill_instructions>` 正文；不构造路径（SKILL.md 路径只认服务端 `skills/list`）。
 - `toolQuestion.ts` — `ask_user_question` 问卷事实：题目在调用参数、答案在工具结果，两份 durable 材料折出问卷记录（重载后卡片不丢）。

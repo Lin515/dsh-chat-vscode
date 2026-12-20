@@ -7,9 +7,8 @@
  *    命令在界面上和成功长得一样；
  * 3. 工具行只有 running/ok/error，缺官方的 `stopped`（中断）。
  *
- * 依据逐字来自 `@deepseek-ai/dsh-client-ui-tool/lib/client.js`：
- * `TOOL_VARIANTS`/`TOOL_TITLE_KEYS`（:805-849）、`parseExitStatus`（:656-677）、
- * `terminalFailed`（:513-525）。
+ * 依据官方 ui-tool 的 `TOOL_VARIANTS`、`TOOL_TITLE_KEYS`、`parseExitStatus`
+ * 与 `terminalFailed`，交付工具标题来自官方 ui-deliverables 的 `PresentRow`。
  *
  * 运行：npm test
  */
@@ -25,7 +24,7 @@ import {
 // ---------- 1. TOOL_VARIANTS 是**精确名表**，不是子串启发 ----------
 
 {
-  // 官方表里的 16 项逐一核对
+  // 官方表逐一核对
   const expected: [string, string][] = [
     ["bash", "bash"],
     ["pwsh", "bash"],
@@ -37,7 +36,9 @@ import {
     ["glob", "search"],
     ["write", "write"],
     ["edit", "edit"],
+    ["apply_patch", "edit"],
     ["run_code", "code"],
+    ["cua_run_code", "code"],
     ["cordis_package_inspect", "read"],
     ["cordis_runtime_inspect", "read"],
     ["cordis_run", "others"],
@@ -48,7 +49,7 @@ import {
     assert.strictEqual(classifyTool(name), variant, `${name} 应归类为 ${variant}`);
   }
 }
-console.log("toolMeta: TOOL_VARIANTS 的 16 项逐条对齐官方 ✓");
+console.log("toolMeta: TOOL_VARIANTS 逐条对齐官方 ✓");
 
 // ---------- 1b. 子串启发会误分类的那几个反例 ----------
 //
@@ -78,6 +79,8 @@ console.log("toolMeta: 表外的名字一律 others（子串启发会误分类�
 {
   assert.strictEqual(toolTitleKey("pwsh"), "toolPwsh", "pwsh 属 bash 变体但标题是 Pwsh");
   assert.strictEqual(toolTitleKey("read_image"), "toolReadImage");
+  assert.strictEqual(toolTitleKey("apply_patch"), "toolApplyPatch");
+  assert.strictEqual(toolTitleKey("present"), "toolPresentTitle");
   assert.strictEqual(toolTitleKey("cordis_run"), "toolRunCordis");
   // bash 本身没有覆盖项（用变体名 Bash）
   assert.strictEqual(toolTitleKey("bash"), undefined);

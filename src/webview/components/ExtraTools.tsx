@@ -31,11 +31,6 @@ import { ImageGallery } from "./Images";
 
 // ---------- 行头 ----------
 
-/** 读取 tool.extra：接线前（或非专用工具）没有这个字段时返回 undefined。 */
-function extraOfTool(tool: ToolCallView): ExtraToolView | undefined {
-  return (tool as ToolCallView & { extra?: ExtraToolView }).extra;
-}
-
 function firstLine(text: string): string {
   const newline = text.indexOf("\n");
   return newline === -1 ? text : text.slice(0, newline);
@@ -205,7 +200,7 @@ export function extraHeading(
   tool: ToolCallView,
   texts: Texts,
 ): { title: string; detail?: string; icon?: ReactNode } | undefined {
-  const extra = extraOfTool(tool);
+  const extra = tool.extra;
   if (!extra) return undefined;
   switch (extra.kind) {
     case "office": {

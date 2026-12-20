@@ -36,6 +36,10 @@ DSH Chat 自身以 **MIT** 许可发布（见 `LICENSE`）。
 
 `src/webview/assets/running-whale@2x.png` 是官方运行态鲸鱼尾动图（APNG，60 帧）的原样副本，用作「深度求索中」前的图标：像素未改动，仅以 CSS 遮罩取字形、由 `currentColor` 上色。
 
+工具行的结果识别、结构化详情、文件变更、待办差异、交付、Office、桌面操作与时间线任务的视图及样式，改编自上游提交 `9e7a0955611d0ce6ad198b8b750cbb90ee1d120b` 中的 `packages/client/ui-tool`、`packages/client/ui-primitives`、`packages/client/ui-deliverables`、`packages/computer-use/cua` 与 `packages/experimental/timeline`。扩展按宿主与 webview 分层，使用本地双语词典、主题变量、节点开合与文件访问机制，不依赖官方 Web 应用运行环境。
+
+`src/shared/toolPatch.ts` 将同一提交的 `packages/fs/fs-patch` 补丁解析器与类型合并为本地只读解析模块。上游由 OpenAI Codex `rust-v0.158.0` 的 `parser.rs` 与 `streaming_parser.rs` 改编为 TypeScript，保留原始输入位置诊断；本扩展仅用于识别文件目标，不执行补丁。DeepSeek 贡献按 MIT 许可；源自 Codex 的部分保留 Copyright 2025 OpenAI，按 Apache License 2.0 许可（全文见本文 jsbi 所附 Apache License）。
+
 MIT 许可证全文见本文末「附录 A」。
 
 ### 1.1 `src/vendor/` 里的**源码逐字副本**（MIT）

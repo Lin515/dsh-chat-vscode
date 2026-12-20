@@ -13,6 +13,8 @@ import type {
   SnapshotSection,
 } from "./injectedSource";
 import type { TodoChanges } from "./todoChanges";
+import type { DetailsView } from "./toolDetails";
+import type { ExtraToolView } from "./extraTools";
 
 /**
  * 界面可见的连接状态。
@@ -281,6 +283,10 @@ export interface ToolCallView {
    * IN/OUT——宁可难看，也不要凭猜测编一张缺内容的卡。
    */
   card?: ToolCardView;
+  /** 成功且可识别的结构化详情，保留语言无关的标签与时间。 */
+  details?: DetailsView;
+  /** Office、桌面动作与时间线的专用投影；缺失时沿用通用输入输出。 */
+  extra?: ExtraToolView;
   /**
    * `todo_write` 的进度摘要（官方 `TodoRow`）：`{done}/{total} 已完成 · 正在做 X`。
    *

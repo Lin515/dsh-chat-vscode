@@ -280,7 +280,7 @@ function settled(
     }),
   );
   assert.deepStrictEqual(progress, { done: 1, total: 4, active: "正在做的", extra: 1 }, "进度 + 当前项 + 其余条数");
-  assert.strictEqual(todoProgressOf(JSON.stringify({ todos: [] })), undefined, "空清单不给摘要");
+  assert.deepStrictEqual(todoProgressOf(JSON.stringify({ todos: [] })), { done: 0, total: 0 }, "清空待办显示 0/0");
   assert.strictEqual(todoProgressOf("半截"), undefined, "半截 JSON 不给摘要");
 }
 

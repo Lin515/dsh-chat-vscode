@@ -150,6 +150,10 @@ const entries = {
   "build/supervisor-announcement.test.mjs": "scripts/supervisorAnnouncement.test.ts",
   "build/tool-view.test.mjs": "scripts/toolView.test.ts",
   "build/tool-card.test.mjs": "scripts/toolCard.test.ts",
+  "build/tool-routing.test.mjs": "scripts/toolRouting.test.ts",
+  "build/tool-details.test.mjs": "scripts/toolDetails.test.ts",
+  "build/extra-tools.test.mjs": "scripts/extraTools.test.ts",
+  "build/todo-changes.test.mjs": "scripts/todoChanges.test.ts",
   // 技能节点的文本事实（技能名 / 只取 SKILL 正文）：必须登记，否则 npm test 静默不跑
   "build/skill.test.mjs": "scripts/skill.test.ts",
   // 技能 / 文件节点的展开体与 Ctrl/Cmd 悬停提示（服务端渲染）：必须登记，否则 npm test 静默不跑

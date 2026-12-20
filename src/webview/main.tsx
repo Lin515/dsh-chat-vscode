@@ -4,6 +4,10 @@ import { App } from "./App";
 import "./styles/tokens.css";
 import "katex/dist/katex.min.css";
 import "./styles/app.css";
+import "./styles/toolDetails.css";
+import "./styles/extraTools.css";
+import "./styles/todoChanges.css";
+import "./styles/tool-files.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("dsh-chat: #root missing");

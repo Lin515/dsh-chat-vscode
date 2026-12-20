@@ -207,6 +207,10 @@
 
 - [toolMeta.test.ts](<toolMeta.test.ts>) — 工具行契约事实：分类、退出码解析、`stopped` 状态。
 - [toolCard.test.ts](<toolCard.test.ts>) — 工具卡数据推导：哪些工具、什么条件下给卡片。
+- [toolRouting.test.ts](<toolRouting.test.ts>) / [toolRoutingBrowser.tsx](<toolRoutingBrowser.tsx>) — 工具事件经宿主结算、JSON 传输后在独立 DOM 中点击生产工具行，验证中英文详情、空态、通用回退与开合。
+- [toolDetails.test.ts](<toolDetails.test.ts>) — 结构化结果与本地化详情回归。
+- [extraTools.test.ts](<extraTools.test.ts>) — Office、桌面操作与时间线任务的识别、展示和回退。
+- [todoChanges.test.ts](<todoChanges.test.ts>) — 待办快照的基线、差异与重放。
 - [toolQuestion.test.ts](<toolQuestion.test.ts>) — `ask_user_question` 问卷事实解析（参数 + 工具结果两份 durable 材料）。
 - [trajectory.test.ts](<trajectory.test.ts>) — 轨迹宿主侧折叠断言（配对、压缩生命周期、轮次分组、请求编号、**请求表**——选项 / 用量含会话累计 / 请求计时 / 重试与认证失败口径、时间线接线与官方语义）。
 - [trajectoryDisplay.test.ts](<trajectoryDisplay.test.ts>) — 轨迹「一行显示什么」的逐条判据（官方 `recordDisplayText` / `isToolCallOnly` 的等价物）。

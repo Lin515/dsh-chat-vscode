@@ -195,6 +195,32 @@ const imageBlock = (id: string, name: string, mediaType: string, width = 1024, h
   );
 }
 
+// Office 只显示结果文本，不能为页面缩略图请求字节；同样的句柄在读图行仍需补全。
+{
+  const { adapter, frames } = harness();
+  const asked: string[] = [];
+  adapter.loadImages = (refs, done) => {
+    asked.push(...refs.map((ref) => ref.attachmentId));
+    done(refs.map(() => "data:image/png;base64,AAA"));
+  };
+  let seq = 0;
+  for (const name of ["document_render", "read_image"]) {
+    const args = name === "document_render" ? { input: "report.pdf" } : { file_path: "page.png" };
+    adapter.applyEvent({ type: "tool/call", seq: ++seq, time: seq, data: {
+      callId: name, name, arguments: JSON.stringify(args),
+    } });
+    adapter.applyEvent({ type: "tool/result", seq: ++seq, time: seq, data: {
+      message: { id: `result-${name}`, role: "tool", source: { kind: "tool", callId: name },
+        content: [{ type: "text", text: "page 1" }, imageBlock("page", "page.png", "image/png")] },
+    } });
+    assert.deepStrictEqual(asked, name === "document_render" ? [] : ["sha256:page"], name);
+    const result = frames.findLast((frame) => frame.type === "message/segment" && frame.segment.kind === "tool"
+      && frame.segment.tool.name === name && frame.segment.tool.status === "ok");
+    assert.ok(result?.type === "message/segment" && result.segment.kind === "tool", `${name} 必须完成结算`);
+    assert.deepStrictEqual(result.segment.tool.images, name === "document_render" ? undefined : ["data:image/png;base64,AAA"]);
+  }
+}
+
 // ---------- 5. 助手消息里的图片块：空位留在数组里，由界面决定画不画 ----------
 {
   const { adapter, frames } = harness();
