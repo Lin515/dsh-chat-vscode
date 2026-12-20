@@ -1012,6 +1012,11 @@ button.header-title.is-switcher > svg.is-open {
   white-space: normal;
 }
 
+/* 专用展开体沿用同一动作条；两枚输入 / 输出复制只留发丝间隔，不另包一层盒子。 */
+.tool-special-copy-actions {
+  gap: calc(2 * var(--dp));
+}
+
 .card-copy-actions {
   display: inline-flex;
   flex: 0 0 auto;

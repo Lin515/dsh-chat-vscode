@@ -57,6 +57,99 @@ export function run(wire: string): void {
     check(head()?.getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "再次单击应收起正文");
     return body;
   }
+  function copyCheck(
+    tool: ToolCallView,
+    locale: Locale,
+    expected: { input?: string; output?: string; source?: string; generic?: boolean },
+  ): void {
+    const texts = dictionaryFor(locale);
+    let open = false;
+    function render() {
+      root.render(<LocaleContext.Provider value={locale}><TextsContext.Provider value={texts}>
+        <ToolRow key={`${tool.id}:copy`} tool={tool} node={{ open, openedWhileActive: false,
+          setOpen: (next) => { open = next; render(); },
+        }} />
+      </TextsContext.Provider></LocaleContext.Provider>);
+    }
+    const check = (ok: unknown, why: string) => {
+      if (!ok) throw new Error(`${tool.name} (${locale}/${tool.status}) 复制：${why}：${host.textContent}`);
+    };
+    const clickAndExpect = (button: HTMLButtonElement, text: string, why: string) => {
+      sent.length = 0;
+      flushSync(() => button.click());
+      const messages = sent.splice(0);
+      check(
+        messages.length === 1 &&
+          (messages[0] as { type?: string; text?: string }).type === "copy" &&
+          (messages[0] as { text?: string }).text === text,
+        `${why} 应复制 ${JSON.stringify(text)}，实际 ${JSON.stringify(messages)}`,
+      );
+    };
+    flushSync(render);
+    check(!host.querySelector(".tool-special-copy-actions"), "折叠态不应渲染复制动作");
+    flushSync(() => host.querySelector<HTMLButtonElement>("button.row-head")?.click());
+    if (expected.generic) {
+      const actions = host.querySelector<HTMLElement>(".tool-special-copy-actions");
+      if (expected.input === undefined) {
+        check(!actions, "没有额外输入时不叠专用动作区");
+      } else {
+        check(actions !== null, "回退通用 IN/OUT 时仍应保留输入复制");
+        const inputButtons = [...(actions?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+        check(inputButtons.length === 1 && inputButtons[0]!.title === texts.toolCopyInput, "专用动作区只补输入复制");
+        clickAndExpect(inputButtons[0]!, expected.input, "回退时输入复制");
+      }
+      const buttons = [...host.querySelectorAll<HTMLButtonElement>(".io-card .io-section button")].filter(
+        (button) => button.title === texts.toolCopyInput || button.title === texts.toolCopyOutput,
+      );
+      check(buttons.length === (expected.output === undefined ? 0 : 1), "通用 IN/OUT 不重复输出复制");
+      clickAndExpect(buttons[0]!, expected.output!, "通用输出复制");
+    } else {
+      const actions = host.querySelector<HTMLElement>(".tool-special-copy-actions");
+      check(actions !== null, "缺少紧凑共用复制动作区");
+      const buttons = [...(actions?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+      const wantCount = (expected.input === undefined ? 0 : 1) + (expected.output === undefined ? 0 : 1);
+      check(buttons.length === wantCount, `复制按钮数量 ${buttons.length}，应为 ${wantCount}`);
+      for (const [title, text, label] of [
+        [texts.toolCopyInput, expected.input, "复制输入"],
+        [texts.toolCopyOutput, expected.output, "复制输出"],
+      ] as const) {
+        const matches = buttons.filter((button) => button.title === title && button.getAttribute("aria-label") === title);
+        if (text === undefined) {
+          check(matches.length === 0, `${label} 无内容时不应有按钮`);
+        } else {
+          check(matches.length === 1, `${label} 按钮必须恰好一枚，避免重复`);
+          clickAndExpect(matches[0]!, text, label);
+        }
+      }
+    }
+    if (expected.source !== undefined) {
+      const sourceButtons = [...host.querySelectorAll<HTMLButtonElement>(".extra-code-scroll button")].filter(
+        (button) => button.title === texts.copy,
+      );
+      check(sourceButtons.length === 1, "源码块保留自己的复制按钮");
+      clickAndExpect(sourceButtons[0]!, expected.source, "源码单独复制");
+    }
+    flushSync(() => host.querySelector<HTMLButtonElement>("button.row-head")?.click());
+    check(!host.querySelector(".row-body"), "复制操作不改变再次单击收起");
+  }
+  function collapsedNoParse(tool: ToolCallView): void {
+    const original = JSON.parse;
+    let hits = 0;
+    (JSON as { parse: typeof JSON.parse }).parse = ((text: string, reviver?: (key: string, value: unknown) => unknown) => {
+      if (text === tool.input) hits++;
+      return original.call(JSON, text, reviver);
+    }) as typeof JSON.parse;
+    try {
+      flushSync(() => {
+        root.render(<LocaleContext.Provider value="zh"><TextsContext.Provider value={dictionaryFor("zh")}>
+          <ToolRow key={`${tool.id}:collapsed`} tool={tool} node={{ open: false, openedWhileActive: false, setOpen: () => {} }} />
+        </TextsContext.Provider></LocaleContext.Provider>);
+      });
+    } finally {
+      (JSON as { parse: typeof JSON.parse }).parse = original;
+    }
+    if (hits !== 0) throw new Error(`${tool.name}: 折叠态为复制额外解析了参数 JSON`);
+  }
   try {
     const empty = new Set<string>();
     for (const locale of ["zh", "en"] as const) {
@@ -69,8 +162,60 @@ export function run(wire: string): void {
       for (const tool of [samples.failed, samples.malformed, samples.split, samples.spill, samples.noTimeline, ...samples.generic]) {
         inspect(tool, locale, false, tool.output!);
       }
+      inspect(samples.office, locale, true, "Converted");
+      inspect(samples.cua, locale, true, "clicked");
+      inspect(samples.cuaRun, locale, true, "Captured");
+      inspect(samples.timeline, locale, true, "Ship release");
+      inspect(samples.todo, locale, true, "Build");
+      inspect(samples.present, locale, true, "Delivered a.md");
+      inspect(samples.readImage, locale, true, "note one");
+      inspect(samples.readImageFallback, locale, false, "plain note");
+      copyCheck(samples.output, locale, {
+        input: JSON.stringify({ job_id: "j1" }, null, 2),
+        output: "hello\n[status: completed, exit code: 0]",
+      });
+      copyCheck(samples.office, locale, {
+        input: JSON.stringify({ input: "/w/a.docx", format: "pdf" }, null, 2),
+        output: "Converted\npage 1",
+      });
+      copyCheck(samples.cua, locale, {
+        input: JSON.stringify({ method: "click", params: { target: "Save" } }, null, 2),
+        output: "clicked\nsecond",
+      });
+      copyCheck(samples.cuaRun, locale, {
+        input: JSON.stringify({ description: "Capture the window", code: "const app = await cua.getApp();" }, null, 2),
+        output: "Captured\ndone",
+        source: "const app = await cua.getApp();",
+      });
+      copyCheck(samples.timeline, locale, { input: "{}", output: "Updated progress" });
+      copyCheck(samples.todo, locale, {
+        input: JSON.stringify({ todos: [
+          { content: "Build", status: "completed" },
+          { content: "Review", status: "pending" },
+        ] }, null, 2),
+        output: "Updated todo list: 1 done.",
+      });
+      copyCheck(samples.present, locale, {
+        input: JSON.stringify({ files: [{ path: "out/a.md" }] }, null, 2),
+        output: "Delivered a.md",
+      });
+      copyCheck(samples.readImage, locale, {
+        input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
+        output: samples.readImage.output ?? "",
+      });
+      if (!(samples.readImage.output ?? "").includes("note one") ||
+          /data:image|QUJD/.test(samples.readImage.output ?? "")) {
+        throw new Error("read_image 复制输出必须只含文本，不含图片字节");
+      }
+      copyCheck(samples.readImageFallback, locale, {
+        input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
+        output: "plain note",
+        generic: true,
+      });
     }
     if (empty.size !== 2) throw new Error("终端空态必须随界面语言切换");
+    collapsedNoParse(samples.cua);
+    collapsedNoParse(samples.office);
   } finally {
     flushSync(() => root.unmount());
     host.remove();

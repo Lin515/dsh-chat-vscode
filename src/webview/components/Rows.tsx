@@ -58,7 +58,7 @@ import { ToolCardBody } from "./ToolCards";
 import { TodoChanges, todoChangesSummary } from "./TodoChanges";
 import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
 import { ToolDetails, detailsHeading } from "./ToolDetails";
-import { ExtraToolBody, ProgramBody, extraHeading } from "./ExtraTools";
+import { ExtraToolBody, ProgramBody, ToolSpecialCopyActions, extraHeading } from "./ExtraTools";
 import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
@@ -364,7 +364,8 @@ export function ToolRow({
    * 不猜日志、不拆字段。运行中即使参数已完整也先不着色（`active` 见渲染处）。
    */
   const input = (() => {
-    if (!tool.input || showWriteBody || specialized) return undefined;
+    // 专用体展开后只把 inputText 交给共用复制动作；折叠时不解析，避免为复制增加 JSON.parse。
+    if (!tool.input || showWriteBody || (specialized && !open)) return undefined;
     // workflow：脚本已经交给代码块，IN 只放其余参数；空对象不画一条无信息的 "{}"。
     if (workflow !== undefined) {
       return Object.keys(workflow.rest).length === 0
@@ -575,9 +576,15 @@ export function ToolRow({
       }}
     >
       {extra && hasBody ? (
-        <div className="row-body tool-special"><ExtraToolBody view={extra} tool={tool} /></div>
+        <div className="row-body tool-special">
+          <ToolSpecialCopyActions input={inputText} output={shownOutput} />
+          <ExtraToolBody view={extra} tool={tool} />
+        </div>
       ) : details ? (
-        <div className="row-body tool-special"><ToolDetails view={details} /></div>
+        <div className="row-body tool-special">
+          <ToolSpecialCopyActions input={inputText} output={shownOutput} />
+          <ToolDetails view={details} />
+        </div>
       ) : null}
       {runningBody ? (
         <div ref={runningRef} className="row-body mono row-running">
@@ -599,6 +606,7 @@ export function ToolRow({
       ) : null}
       {hasTodoChanges && todoChanges ? (
         <div ref={bodyRef} className="row-body tool-special todo-changes-body">
+          <ToolSpecialCopyActions input={inputText} output={shownOutput} />
           <TodoChanges changes={todoChanges} />
         </div>
       ) : null}
@@ -624,11 +632,13 @@ export function ToolRow({
       ) : null}
       {hasImageCard && imageCard ? (
         <div ref={bodyRef} className="row-body is-media">
+          <ToolSpecialCopyActions input={inputText} output={shownOutput} />
           <ImageToolCard card={imageCard} images={tool.images} />
         </div>
       ) : null}
       {hasPresentCard && presentCard ? (
         <div ref={bodyRef} className="row-body">
+          <ToolSpecialCopyActions input={inputText} output={shownOutput || presentCard.details} />
           <PresentBody details={presentCard.details} />
         </div>
       ) : null}
@@ -670,6 +680,7 @@ export function ToolRow({
         {showIoCard ? (
           // 含图时不吃文本展开体的 320px 限高与内滚（图是拿来看的），与旧图库块同一档
           <div ref={ioRef} className={`row-body io-card${hasImages ? " is-media" : ""}`}>
+            {isReadImage && !showInput ? <ToolSpecialCopyActions input={inputText} /> : null}
             {showInput && inputText ? (
               <div className="io-section">
                 {/* 复制按钮与标签同一行、靠右：这是本扩展**有意多给**的入口（官方通用

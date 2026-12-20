@@ -24,6 +24,87 @@ function replay(name: string, args: object, output: string | string[], isError =
   return tool;
 }
 
+function replayWithContent(
+  name: string,
+  args: object,
+  content: unknown[],
+  options: { isError?: boolean; meta?: unknown } = {},
+): ToolCallView {
+  let tool: ToolCallView | undefined;
+  const adapter = new SessionAdapter((frame) => {
+    if (frame.type === "message/segment" && frame.segment.kind === "tool") tool = frame.segment.tool;
+  });
+  const callId = `call-${name}`;
+  adapter.applyEvent({ type: "tool/call", seq: 1, time: 100, data: {
+    name, callId, arguments: JSON.stringify(args),
+  } });
+  adapter.applyEvent({ type: "tool/result", seq: 2, time: 140, data: {
+    meta: options.meta, message: {
+      id: `result-${name}`, role: "tool", toolCallId: callId, source: { kind: "tool", callId },
+      isError: options.isError === true, content,
+    },
+  } });
+  assert.ok(tool, `未收到 ${name} 的结算帧`);
+  return tool;
+}
+
+function replayTodo(): ToolCallView {
+  let tool: ToolCallView | undefined;
+  const adapter = new SessionAdapter((frame) => {
+    if (frame.type === "message/segment" && frame.segment.kind === "tool") tool = frame.segment.tool;
+  });
+  const callId = "call-todo";
+  adapter.applyEvent({ type: "todo/write", seq: 1, time: 90, data: {
+    todos: [{ content: "Build", status: "in_progress" }, { content: "Review", status: "pending" }],
+  } });
+  adapter.applyEvent({ type: "tool/call", seq: 2, time: 100, data: {
+    name: "todo_write", callId, arguments: JSON.stringify({
+      todos: [{ content: "Build", status: "completed" }, { content: "Review", status: "pending" }],
+    }),
+  } });
+  adapter.applyEvent({ type: "tool/result", seq: 3, time: 140, data: {
+    message: {
+      id: "result-todo", role: "tool", toolCallId: callId, source: { kind: "tool", callId },
+      isError: false, content: [{ type: "text", text: "Updated todo list: 1 done." }],
+    },
+  } });
+  assert.ok(tool?.todoChanges, "未收到 todo_write 的差异卡");
+  return tool;
+}
+
+const TIMELINE_RECEIPT = {
+  version: 1,
+  tree: "tree-1",
+  title: "Ship release",
+  branch: "main",
+  at: 1_700_000_000_000,
+  previousAt: 1_700_000_000_000 - 2 * 60 * 60 * 1000,
+  before: 0.25,
+  after: 0.75,
+  total: 3,
+  tasks: [
+    { id: "task-1", title: "Write tests", note: "", status: "done", before: 0.5, after: 1 },
+    { id: "task-2", title: "Wire rows", note: "", status: "active", before: 0, after: 0.5 },
+    { id: "task-3", title: "Review", note: "blocked", status: "blocked", before: 0.25, after: 0.25 },
+  ],
+};
+
+const IMAGE_ENVELOPE = [
+  "<path>/repo/shot.png</path>",
+  "<type>image</type>",
+  "<content>",
+  "iVBORw0KGgo=",
+  "</content>",
+].join("\n");
+const IMAGE_ATTACHMENT = {
+  attachmentId: "sha256:abc",
+  mediaType: "image/png",
+  bytes: 1234,
+  width: 640,
+  height: 480,
+  name: "shot.png",
+};
+
 // 取自离线验证时的 job_list、terminal_list 和 send_message 回执，替换不稳定的标识符。
 const cases = {
   jobs: replay("job_list", {}, "task-a [pwsh] completed — npm run typecheck; if ($LASTEXITCODE) {exit $LASTEXITCODE}; npm test"),
@@ -36,6 +117,22 @@ const cases = {
   split: replay("job_list", {}, ["a [pwsh] completed — npm test", "b [pwsh] completed — npm run build"]),
   spill: replay("list_subagent_models", {}, "model-a — sample\n\n(Omitted 12 bytes. Full formatted result stored at: /tmp/output.txt. Read it with the read tool.)"),
   noTimeline: replay("timeline_tasks", {}, "missing receipt"),
+  office: replay("document_convert", { input: "/w/a.docx", format: "pdf" }, ["Converted", "page 1"]),
+  cua: replay("cua", { method: "click", params: { target: "Save" } }, ["clicked", "second"]),
+  cuaRun: replay("cua_run_code", { description: "Capture the window", code: "const app = await cua.getApp();" }, ["Captured", "done"]),
+  timeline: replay("timeline_tasks", {}, "Updated progress", false, { timeline: TIMELINE_RECEIPT }),
+  todo: replayTodo(),
+  present: replay("present", { files: [{ path: "out/a.md" }] }, "Delivered a.md"),
+  readImage: (() => {
+    const tool = replayWithContent("read_image", { file_path: "/repo/shot.png" }, [
+      { type: "text", text: IMAGE_ENVELOPE },
+      { type: "image", attachment: IMAGE_ATTACHMENT },
+      { type: "text", text: "note one" },
+    ], { meta: { path: "/repo/shot.png" } });
+    tool.images = ["data:image/png;base64,QUJD"];
+    return tool;
+  })(),
+  readImageFallback: replay("read_image", { file_path: "/repo/shot.png" }, "plain note"),
   patch: replay("apply_patch", { input: [
     "*** Begin Patch", "*** Add File: src/a.ts", "+new", "*** Update File: src/b.ts",
     "*** Move to: src/c.ts", "@@", "-before", "+after", "*** Delete File: src/d.ts", "*** End Patch",
@@ -62,6 +159,7 @@ const dom = new JSDOM("<!doctype html><body></body>", {
 });
 try {
   dom.window.eval("globalThis.ResizeObserver = class { observe() {} disconnect() {} };");
+  dom.window.eval("Range.prototype.getBoundingClientRect = () => ({ x:0,y:0,top:0,left:0,right:0,bottom:0,width:0,height:0,toJSON(){} });");
   const tests = dom.window.eval(`${bundled.outputFiles[0]!.text}\nToolRoutingTests`);
   tests.run(JSON.stringify(cases));
   console.log("toolRouting: 结算帧、双语开合、结构化详情与通用回退通过");

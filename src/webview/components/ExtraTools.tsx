@@ -27,6 +27,7 @@ import { textsLocale, useTexts, type Texts } from "../texts";
 import { dpLength } from "../uiScale";
 import { IconCheck, IconChevronRight, IconClock, IconCodeOutline } from "../icons";
 import { CodeBlock } from "./CodeBlock";
+import { CopyButton } from "./CopyButton";
 import { ImageGallery } from "./Images";
 
 // ---------- 行头 ----------
@@ -258,6 +259,23 @@ export function extraHeading(
 }
 
 // ---------- 展开体 ----------
+
+/**
+ * 专用展开体保留通用 IN/OUT 的输入 / 输出一键复制：只放共用图标按钮，不重复正文。
+ * 放在 `ExtraTools.tsx` 里供行壳和各专用形态共用，正文组件本身不持有复制载荷。
+ */
+export function ToolSpecialCopyActions({ input, output }: { input?: string; output?: string }) {
+  const texts = useTexts();
+  const hasInput = input !== undefined && input !== "";
+  const hasOutput = output !== undefined && output !== "";
+  if (!hasInput && !hasOutput) return null;
+  return (
+    <div className="node-copy-actions tool-special-copy-actions">
+      {hasInput ? <CopyButton text={input} title={texts.toolCopyInput} /> : null}
+      {hasOutput ? <CopyButton text={output} title={texts.toolCopyOutput} /> : null}
+    </div>
+  );
+}
 
 /** 展开区的 IN/OUT 卡（官方 `ActionRow.module.css` 的 ioCard 布局）。 */
 function ExtraIoCard({
