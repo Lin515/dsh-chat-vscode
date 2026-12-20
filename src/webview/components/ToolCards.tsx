@@ -21,7 +21,7 @@ import { useMemo, useRef, useState } from "react";
 import type { ToolCardView } from "../../shared/chat";
 import { terminalFailed } from "../../shared/toolMeta";
 import { useTexts } from "../texts";
-import { IconChevronDown, IconChevronRight } from "../icons";
+import { IconChevronDown, IconChevronRight, IconGlobeOutline } from "../icons";
 import { Markdown } from "./Markdown";
 import { CopyButton } from "./CopyButton";
 import { resolveLanguage, splitSpansByLine } from "../markdown/highlight";
@@ -126,12 +126,14 @@ function ReadCard({ card }: { card: Extract<ToolCardView, { kind: "read" }> }) {
   return (
     <div className="tool-card is-read">
       <div className="tool-card-banner">
-        <span className="tool-card-label" title={card.label}>
-          {card.label}
+        <span className="tool-card-heading">
+          {card.lang ? <span className="tool-card-lang">{card.lang}</span> : null}
+          <span className="tool-card-label" title={card.label}>
+            {card.label}
+          </span>
         </span>
         <span className="tool-card-actions">
           {partial ? <span className="tool-card-count">{texts.readWindow(card.lines.length, card.totalLines)}</span> : null}
-          {card.lang ? <span className="tool-card-lang">{card.lang}</span> : null}
           {card.lines.length > 0 ? <CopyButton text={copyText} /> : null}
         </span>
       </div>
@@ -230,7 +232,7 @@ function SearchCard({ card }: { card: Extract<ToolCardView, { kind: "search" }> 
     }
     return (
       <div className="tool-card-line" key={`m:${row.file}:${row.lineNumber}`}>
-        <span className="tool-card-gutter">{row.lineNumber}: </span>
+        <span className="tool-card-gutter">{`${row.lineNumber}:`}</span>
         <span className="tool-card-text">{row.line}</span>
       </div>
     );
@@ -294,7 +296,7 @@ function TerminalCard({ card }: { card: Extract<ToolCardView, { kind: "terminal"
   // 会话行里的终端卡**不截断**（官方 `maxLines: Infinity`）：命令行输出本来就是要看全的
   const empty = outputLines.length === 0 || outputLines.every((line) => line.trim() === "");
   return (
-    <div className={`tool-card is-terminal${card.running ? " is-running" : ""}`}>
+    <div className={`tool-card is-terminal${card.running ? " is-running" : ""}${failed && !card.running ? " is-failed" : ""}`}>
       <div className="tool-card-banner">
         <span className="tool-card-prompt">
           <span className="tool-card-state">{stateLabel}</span>
@@ -342,17 +344,16 @@ function WebCard({ card }: { card: Extract<ToolCardView, { kind: "web_search" | 
   const texts = useTexts();
   if (card.kind === "web_fetch") {
     return (
-      <div className="tool-card is-web">
-        <div className="tool-card-banner">
-          <a className="tool-card-link" href={card.url} target="_blank" rel="noopener noreferrer" title={card.url}>
-            {card.url}
-          </a>
-          <span className="tool-card-actions">
-            <span className="tool-card-count">
-              {texts.webHttp} {card.statusCode}
-            </span>
-            {card.truncated ? <span className="tool-card-count">{texts.webContentTruncated}</span> : null}
+      <div className="tool-card is-web is-web-fetch">
+        <a className="tool-card-link tool-card-fetch-link" href={card.url} target="_blank" rel="noopener noreferrer" title={card.url}>
+          <IconGlobeOutline size={14} className="tool-card-link-icon" />
+          <span className="tool-card-linktext">{card.url}</span>
+        </a>
+        <div className="tool-card-fetchmeta">
+          <span className="tool-card-status">
+            {texts.webHttp} {card.statusCode}
           </span>
+          {card.truncated ? <span className="tool-card-status">{texts.webContentTruncated}</span> : null}
         </div>
       </div>
     );
@@ -364,7 +365,7 @@ function WebCard({ card }: { card: Extract<ToolCardView, { kind: "web_search" | 
     ...card.sources.map((source, index) => `${index + 1}. ${sourceLabel(source.url, source.title)} ${source.url}`),
   ].join("\n\n");
   return (
-    <div className="tool-card is-web">
+    <div className="tool-card is-web is-web-search">
       {/* 网页搜索卡没有横幅（官方 `WebBlock` 就没有）。复制按钮是补全的（用户
           2026-09-17 口径「缺少复制按钮的补全一个，放在内容窗口的右上角」）：
           借横幅这一行把按钮顶到内容右上角，与读/搜索/终端卡的按钮同一套样式。 */}
@@ -391,7 +392,8 @@ function WebCard({ card }: { card: Extract<ToolCardView, { kind: "web_search" | 
                 rel="noopener noreferrer"
                 title={source.url}
               >
-                {sourceLabel(source.url, source.title)}
+                <IconGlobeOutline size={14} className="tool-card-link-icon" />
+                <span className="tool-card-linktext">{sourceLabel(source.url, source.title)}</span>
               </a>
               {source.snippet !== undefined && source.snippet !== "" ? (
                 <div className="tool-card-snippet">{source.snippet}</div>
