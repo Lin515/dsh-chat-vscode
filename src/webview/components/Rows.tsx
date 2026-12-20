@@ -175,6 +175,15 @@ export function modifierTargetOf(
   return line === undefined ? { path: tool.filePath } : { path: tool.filePath, line };
 }
 
+/** `read_image` 的结果只剩原始字节或内联图时，不作为文本复制。 */
+function isImageBytesOnly(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    /^data:image\//i.test(trimmed) ||
+    (/^[A-Za-z0-9+/]{8,}={0,2}$/.test(trimmed) && /\d/.test(trimmed))
+  );
+}
+
 export function ToolRow({
   tool,
   diffLayout,
@@ -316,6 +325,18 @@ export function ToolRow({
   const runningRef = useRef<HTMLDivElement>(null);
   // 结果行仍可能被后续更新刷新；用户在其中划选时冻结渲染，保住选区
   const shownOutput = useSelectionFreeze(bodyRef, tool.output ?? "");
+  /**
+   * `read_image` 图片卡可复制的文本：有额外可见文本时优先它；否则沿用普通结果文本，
+   * 只排除纯图片字节或内联 data URL，避免把模型信封里的原始字节当文本复制。
+   */
+  const imageCopyText =
+    imageCard === undefined
+      ? undefined
+      : imageCard.extraText !== undefined && imageCard.extraText !== ""
+        ? imageCard.extraText
+        : isImageBytesOnly(shownOutput)
+          ? undefined
+          : shownOutput;
   /**
    * inspect 类工具的 OUT 只有**成功且整段可解析成 JSON** 时才按 JSON 着色；
    * 显示与复制仍是完整原字符串（不拆字段树）。错误 / 半截 / 其它工具一律纯文。
@@ -632,7 +653,7 @@ export function ToolRow({
       ) : null}
       {hasImageCard && imageCard ? (
         <div ref={bodyRef} className="row-body is-media">
-          <ToolSpecialCopyActions input={inputText} output={shownOutput} />
+          <ToolSpecialCopyActions input={inputText} output={imageCopyText} />
           <ImageToolCard card={imageCard} images={tool.images} />
         </div>
       ) : null}

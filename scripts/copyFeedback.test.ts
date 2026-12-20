@@ -87,6 +87,7 @@ console.log("copyFeedback: copy 帧只有一个发射点 ✓");
 // 复制按钮的位置（用户 2026-11-02 清点，第二批补齐后统一成图标按钮）：
 // - 工具卡 4 处（读 / 搜索 / 终端横幅 + 网页搜索卡内容右上角）；
 // - 工具行 IN / OUT 标签行各 1 处（有意超集：官方通用 IN/OUT 不出复制）；
+// - 专用工具展开体共用动作区 2 处（输入 / 输出各 1，由 `ExtraTools.tsx` 供行壳复用）；
 // - 问卷题头行右端 1 处（待答 / 记录 / 计划审阅共用同一个落点，见 `questionRender`）；
 // - 思考 / 注入 / 技能 / 命令 / 提示 / 未知块 6 处，待答审批 / 计划 / 问卷 3 处；
 // - diff 头部 1 处（write / edit 的 hunk 头，复制整张卡的全部 hunk）；
@@ -101,6 +102,7 @@ console.log("copyFeedback: copy 帧只有一个发射点 ✓");
   const inventory: [string, RegExp, number][] = [
     ["ToolCards.tsx", /<CopyButton\b/g, 4],
     ["Rows.tsx", /<CopyButton\b/g, 12],
+    ["ExtraTools.tsx", /<CopyButton\b/g, 2],
     ["Diff.tsx", /<CopyButton\b/g, 1],
     ["WriteBody.tsx", /<CopyButton\b/g, 1],
     ["Panels.tsx", /<CopyButton\b/g, 1],

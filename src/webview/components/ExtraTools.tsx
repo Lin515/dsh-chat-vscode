@@ -152,21 +152,20 @@ function imagePartText(part: Extract<ExtraResultPart, { type: "image" }>, texts:
   return `${part.name ?? part.attachmentId} (${texts.toolCuaImageSize(part.width, part.height, part.bytes)})`;
 }
 
+/** 结果部件的展示文本：`cua` 与 `cua_run_code` 共用，只由调用方决定拼接换行。 */
+function resultPartText(part: ExtraResultPart, texts: Texts): string {
+  return part.type === "text" ? part.text : part.type === "image" ? imagePartText(part, texts) : part.json;
+}
+
 /** 官方 `ActionRow.resultText`：结果块用换行直接连接。 */
 function cuaResultText(result: readonly ExtraResultPart[], texts: Texts): string {
-  return result
-    .map((part) =>
-      part.type === "text" ? part.text : part.type === "image" ? imagePartText(part, texts) : part.json,
-    )
-    .join("\n");
+  return result.map((part) => resultPartText(part, texts)).join("\n");
 }
 
 /** 官方 `ToolRow.resultText`：前一块已以换行结尾时不重复补换行。 */
 function toolRowResultText(result: readonly ExtraResultPart[], texts: Texts): string {
   return result
-    .map((part) =>
-      part.type === "text" ? part.text : part.type === "image" ? imagePartText(part, texts) : part.json,
-    )
+    .map((part) => resultPartText(part, texts))
     .reduce((text, part, index) => text + (index === 0 || text.endsWith("\n") ? "" : "\n") + part, "");
 }
 

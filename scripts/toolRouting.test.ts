@@ -5,30 +5,11 @@ import { join } from "node:path";
 import { SessionAdapter } from "../src/dsh/adapter";
 import type { ToolCallView } from "../src/shared/chat";
 
-function replay(name: string, args: object, output: string | string[], isError = false, meta?: unknown): ToolCallView {
-  let tool: ToolCallView | undefined;
-  const adapter = new SessionAdapter((frame) => {
-    if (frame.type === "message/segment" && frame.segment.kind === "tool") tool = frame.segment.tool;
-  });
-  const callId = `call-${name}`;
-  adapter.applyEvent({ type: "tool/call", seq: 1, time: 100, data: {
-    name, callId, arguments: JSON.stringify(args),
-  } });
-  adapter.applyEvent({ type: "tool/result", seq: 2, time: 140, data: {
-    meta, message: {
-      id: `result-${name}`, role: "tool", toolCallId: callId, source: { kind: "tool", callId },
-      isError, content: [output].flat().map((text) => ({ type: "text", text })),
-    },
-  } });
-  assert.ok(tool, `未收到 ${name} 的结算帧`);
-  return tool;
-}
-
 function replayWithContent(
   name: string,
   args: object,
   content: unknown[],
-  options: { isError?: boolean; meta?: unknown } = {},
+  options: { isError?: boolean; meta?: unknown; error?: { name: string; code: string } } = {},
 ): ToolCallView {
   let tool: ToolCallView | undefined;
   const adapter = new SessionAdapter((frame) => {
@@ -39,13 +20,24 @@ function replayWithContent(
     name, callId, arguments: JSON.stringify(args),
   } });
   adapter.applyEvent({ type: "tool/result", seq: 2, time: 140, data: {
-    meta: options.meta, message: {
+    meta: options.meta,
+    ...(options.error ? { error: options.error } : {}),
+    message: {
       id: `result-${name}`, role: "tool", toolCallId: callId, source: { kind: "tool", callId },
       isError: options.isError === true, content,
     },
   } });
   assert.ok(tool, `未收到 ${name} 的结算帧`);
   return tool;
+}
+
+function replay(name: string, args: object, output: string | string[], isError = false, meta?: unknown): ToolCallView {
+  return replayWithContent(
+    name,
+    args,
+    [output].flat().map((text) => ({ type: "text", text })),
+    { isError, meta },
+  );
 }
 
 function replayTodo(): ToolCallView {
@@ -89,21 +81,26 @@ const TIMELINE_RECEIPT = {
   ],
 };
 
-const IMAGE_ENVELOPE = [
-  "<path>/repo/shot.png</path>",
-  "<type>image</type>",
-  "<content>",
-  "iVBORw0KGgo=",
-  "</content>",
-].join("\n");
 const IMAGE_ATTACHMENT = {
   attachmentId: "sha256:abc",
   mediaType: "image/png",
-  bytes: 1234,
-  width: 640,
-  height: 480,
+  bytes: 24588,
+  width: 1496,
+  height: 260,
   name: "shot.png",
 };
+
+function imageEnvelope(content: string): string {
+  return ["<path>/repo/shot.png</path>", "<type>image</type>", "<content>", content, "</content>"].join("\n");
+}
+
+function readImageResult(content: unknown[]): ToolCallView {
+  const tool = replayWithContent("read_image", { file_path: "/repo/shot.png" }, content, {
+    meta: { path: "/repo/shot.png" },
+  });
+  tool.images = ["data:image/png;base64,QUJD"];
+  return tool;
+}
 
 // 取自离线验证时的 job_list、terminal_list 和 send_message 回执，替换不稳定的标识符。
 const cases = {
@@ -118,20 +115,27 @@ const cases = {
   spill: replay("list_subagent_models", {}, "model-a — sample\n\n(Omitted 12 bytes. Full formatted result stored at: /tmp/output.txt. Read it with the read tool.)"),
   noTimeline: replay("timeline_tasks", {}, "missing receipt"),
   office: replay("document_convert", { input: "/w/a.docx", format: "pdf" }, ["Converted", "page 1"]),
-  cua: replay("cua", { method: "click", params: { target: "Save" } }, ["clicked", "second"]),
-  cuaRun: replay("cua_run_code", { description: "Capture the window", code: "const app = await cua.getApp();" }, ["Captured", "done"]),
+  cua: replay("cua", { method: "click", params: { target: "Save" } }, ["clicked\n", "second"]),
+  cuaRun: replay("cua_run_code", { description: "Capture the window", code: "const app = await cua.getApp();" }, ["Captured\n", "done"]),
   timeline: replay("timeline_tasks", {}, "Updated progress", false, { timeline: TIMELINE_RECEIPT }),
   todo: replayTodo(),
   present: replay("present", { files: [{ path: "out/a.md" }] }, "Delivered a.md"),
-  readImage: (() => {
-    const tool = replayWithContent("read_image", { file_path: "/repo/shot.png" }, [
-      { type: "text", text: IMAGE_ENVELOPE },
-      { type: "image", attachment: IMAGE_ATTACHMENT },
-      { type: "text", text: "note one" },
-    ], { meta: { path: "/repo/shot.png" } });
-    tool.images = ["data:image/png;base64,QUJD"];
-    return tool;
-  })(),
+  presentFailed: replayWithContent("present", { files: [] }, [], {
+    isError: true, error: { name: "EmptyPresent", code: "E_EMPTY" },
+  }),
+  readImage: readImageResult([
+    { type: "text", text: imageEnvelope("image/png image, 1496x260 px, 24588 bytes") },
+    { type: "image", attachment: IMAGE_ATTACHMENT },
+  ]),
+  readImageExtra: readImageResult([
+    { type: "text", text: imageEnvelope("iVBORw0KGgo=") },
+    { type: "image", attachment: IMAGE_ATTACHMENT },
+    { type: "text", text: "note one" },
+  ]),
+  readImageBytes: readImageResult([
+    { type: "text", text: imageEnvelope("iVBORw0KGgo=") },
+    { type: "image", attachment: IMAGE_ATTACHMENT },
+  ]),
   readImageFallback: replay("read_image", { file_path: "/repo/shot.png" }, "plain note"),
   patch: replay("apply_patch", { input: [
     "*** Begin Patch", "*** Add File: src/a.ts", "+new", "*** Update File: src/b.ts",

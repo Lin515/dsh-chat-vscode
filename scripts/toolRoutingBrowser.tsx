@@ -61,8 +61,9 @@ export function run(wire: string): void {
     tool: ToolCallView,
     locale: Locale,
     expected: { input?: string; output?: string; source?: string; generic?: boolean },
-  ): void {
+  ): string[] {
     const texts = dictionaryFor(locale);
+    const copied: string[] = [];
     let open = false;
     function render() {
       root.render(<LocaleContext.Provider value={locale}><TextsContext.Provider value={texts}>
@@ -84,6 +85,7 @@ export function run(wire: string): void {
           (messages[0] as { text?: string }).text === text,
         `${why} 应复制 ${JSON.stringify(text)}，实际 ${JSON.stringify(messages)}`,
       );
+      copied.push((messages[0] as { text?: string }).text ?? "");
     };
     flushSync(render);
     check(!host.querySelector(".tool-special-copy-actions"), "折叠态不应渲染复制动作");
@@ -131,6 +133,7 @@ export function run(wire: string): void {
     }
     flushSync(() => host.querySelector<HTMLButtonElement>("button.row-head")?.click());
     check(!host.querySelector(".row-body"), "复制操作不改变再次单击收起");
+    return copied;
   }
   function collapsedNoParse(tool: ToolCallView): void {
     const original = JSON.parse;
@@ -163,12 +166,19 @@ export function run(wire: string): void {
         inspect(tool, locale, false, tool.output!);
       }
       inspect(samples.office, locale, true, "Converted");
-      inspect(samples.cua, locale, true, "clicked");
-      inspect(samples.cuaRun, locale, true, "Captured");
+      const cuaBody = inspect(samples.cua, locale, true, "clicked");
+      if (!cuaBody.includes("clicked\n\nsecond")) throw new Error("cua 结果块必须用换行直接连接相邻块");
+      const cuaRunBody = inspect(samples.cuaRun, locale, true, "Captured");
+      if (!cuaRunBody.includes("Captured\ndone") || cuaRunBody.includes("Captured\n\ndone")) {
+        throw new Error("cua_run_code 结果块前一块已换行时不得重复补换行");
+      }
       inspect(samples.timeline, locale, true, "Ship release");
       inspect(samples.todo, locale, true, "Build");
       inspect(samples.present, locale, true, "Delivered a.md");
-      inspect(samples.readImage, locale, true, "note one");
+      inspect(samples.presentFailed, locale, true, "EmptyPresent: E_EMPTY");
+      inspect(samples.readImage, locale, true, "/repo/shot.png");
+      inspect(samples.readImageExtra, locale, true, "note one");
+      inspect(samples.readImageBytes, locale, true, "/repo/shot.png");
       inspect(samples.readImageFallback, locale, false, "plain note");
       copyCheck(samples.output, locale, {
         input: JSON.stringify({ job_id: "j1" }, null, 2),
@@ -180,11 +190,11 @@ export function run(wire: string): void {
       });
       copyCheck(samples.cua, locale, {
         input: JSON.stringify({ method: "click", params: { target: "Save" } }, null, 2),
-        output: "clicked\nsecond",
+        output: "clicked\n\nsecond",
       });
       copyCheck(samples.cuaRun, locale, {
         input: JSON.stringify({ description: "Capture the window", code: "const app = await cua.getApp();" }, null, 2),
-        output: "Captured\ndone",
+        output: "Captured\n\ndone",
         source: "const app = await cua.getApp();",
       });
       copyCheck(samples.timeline, locale, { input: "{}", output: "Updated progress" });
@@ -199,14 +209,24 @@ export function run(wire: string): void {
         input: JSON.stringify({ files: [{ path: "out/a.md" }] }, null, 2),
         output: "Delivered a.md",
       });
+      copyCheck(samples.presentFailed, locale, {
+        input: JSON.stringify({ files: [] }, null, 2),
+        output: "EmptyPresent: E_EMPTY",
+      });
       copyCheck(samples.readImage, locale, {
         input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
-        output: samples.readImage.output ?? "",
+        output: "image/png image, 1496x260 px, 24588 bytes",
       });
-      if (!(samples.readImage.output ?? "").includes("note one") ||
-          /data:image|QUJD/.test(samples.readImage.output ?? "")) {
-        throw new Error("read_image 复制输出必须只含文本，不含图片字节");
+      const imageCopied = copyCheck(samples.readImageExtra, locale, {
+        input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
+        output: "note one",
+      });
+      if (imageCopied.some((text) => /iVBORw0KGgo=|data:image|base64|QUJD/.test(text))) {
+        throw new Error("read_image 实际复制帧不得包含图片字节");
       }
+      copyCheck(samples.readImageBytes, locale, {
+        input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
+      });
       copyCheck(samples.readImageFallback, locale, {
         input: JSON.stringify({ file_path: "/repo/shot.png" }, null, 2),
         output: "plain note",
