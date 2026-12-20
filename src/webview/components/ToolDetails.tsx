@@ -10,6 +10,7 @@ import { parseToolArgs } from "../../shared/toolCard";
 import {
   detailStatusLabel,
   type DetailKey,
+  type DetailsToolName,
   isDetailsTool,
   type DetailArg,
   type DetailsItem,
@@ -26,7 +27,22 @@ type MissingDetailTexts = Exclude<DetailKey, keyof Texts>;
 // 导出供类型检查引用，避免未使用局部变量；断言失败时这里直接报错。
 export const detailTextsComplete: MissingDetailTexts extends never ? true : never = true;
 
-const TITLE_KEYS: Readonly<Record<string, keyof Texts>> = {
+/** `Texts` 中值为纯字符串的键；带参数的函数成员不能拿来当标题或星期。 */
+type StringTextKey = {
+  [K in keyof Texts]: Texts[K] extends string ? K : never;
+}[keyof Texts];
+
+/** 详情标题只接受 `toolTitle*` 的纯字符串条目。 */
+type DetailTitleKey = Extract<StringTextKey, `toolTitle${string}`>;
+
+/** `DetailKey` 中登记为带参数函数的条目。 */
+type DetailFunctionKey = Exclude<DetailKey, StringTextKey>;
+
+type DetailScalar = string | number;
+
+type DetailMessageRenderer = (texts: Texts, args: readonly DetailScalar[]) => string;
+
+const TITLE_KEYS = {
   create_goal: "toolTitleCreateGoal",
   get_goal: "toolTitleGetGoal",
   update_goal: "toolTitleUpdateGoal",
@@ -61,7 +77,18 @@ const TITLE_KEYS: Readonly<Record<string, keyof Texts>> = {
   terminal_list: "toolTitleListTerminals",
   terminal_signal: "toolTitleSignalTerminal",
   terminal_close: "toolTitleCloseTerminal",
-};
+} as const satisfies Record<DetailsToolName, DetailTitleKey>;
+
+/** 1–7 的星期键；索引与存储的星期编号一一对应。 */
+const WEEKDAY_KEYS = [
+  "detailWeekday1",
+  "detailWeekday2",
+  "detailWeekday3",
+  "detailWeekday4",
+  "detailWeekday5",
+  "detailWeekday6",
+  "detailWeekday7",
+] as const satisfies readonly StringTextKey[];
 
 function formatDetailDate(value: string | number, style: "medium" | "scheduled", locale: string): string {
   const date = new Date(value);
@@ -90,13 +117,84 @@ function intervalText(seconds: number, texts: Texts): string {
   return texts.detailSeconds(seconds);
 }
 
-function weekdayText(days: readonly number[], texts: Texts): string {
-  const labels = days.map((day) => {
-    const key = `detailWeekday${day}` as keyof Texts;
-    const value = (texts as unknown as Record<string, unknown>)[key];
-    return typeof value === "string" ? value : String(day);
-  });
-  return labels.join(texts.detailWeekdayJoin);
+/** 把 1–7 的星期编号折成当前语言；没有任何有效星期时交给调用方本地化兜底。 */
+function weekdayText(days: readonly number[], texts: Texts): string | undefined {
+  const labels: string[] = [];
+  for (const day of days) {
+    const key = Number.isInteger(day) ? WEEKDAY_KEYS[day - 1] : undefined;
+    if (key !== undefined) labels.push(texts[key]);
+  }
+  return labels.length === 0 ? undefined : labels.join(texts.detailWeekdayJoin);
+}
+
+function countMessage(render: (texts: Texts, count: number) => string): DetailMessageRenderer {
+  return (texts, args) => {
+    const count = args[0];
+    return typeof count === "number" && Number.isFinite(count)
+      ? render(texts, count)
+      : texts.detailNone;
+  };
+}
+
+function oneStringMessage(render: (texts: Texts, value: string) => string): DetailMessageRenderer {
+  return (texts, args) => {
+    const value = args[0];
+    return typeof value === "string" ? render(texts, value) : texts.detailNone;
+  };
+}
+
+function twoStringsMessage(
+  render: (texts: Texts, first: string, second: string) => string,
+): DetailMessageRenderer {
+  return (texts, args) => {
+    const [first, second] = args;
+    return typeof first === "string" && typeof second === "string"
+      ? render(texts, first, second)
+      : texts.detailNone;
+  };
+}
+
+function threeStringsMessage(
+  render: (texts: Texts, first: string, second: string, third: string) => string,
+): DetailMessageRenderer {
+  return (texts, args) => {
+    const [first, second, third] = args;
+    return typeof first === "string" && typeof second === "string" && typeof third === "string"
+      ? render(texts, first, second, third)
+      : texts.detailNone;
+  };
+}
+
+/** 带参数消息的类型安全分派表；`satisfies` 保证函数型 `DetailKey` 一个不漏。 */
+const DETAIL_MESSAGES = {
+  detailDays: countMessage((texts, count) => texts.detailDays(count)),
+  detailHours: countMessage((texts, count) => texts.detailHours(count)),
+  detailMinutes: countMessage((texts, count) => texts.detailMinutes(count)),
+  detailSeconds: countMessage((texts, count) => texts.detailSeconds(count)),
+  detailScheduleEvery: oneStringMessage((texts, interval) => texts.detailScheduleEvery(interval)),
+  detailScheduleCount: countMessage((texts, count) => texts.detailScheduleCount(count)),
+  detailScheduleDaily: twoStringsMessage((texts, time, zone) => texts.detailScheduleDaily(time, zone)),
+  detailScheduleWeekly: threeStringsMessage((texts, days, time, zone) =>
+    texts.detailScheduleWeekly(days, time, zone),
+  ),
+  detailScheduleCron: twoStringsMessage((texts, expression, zone) =>
+    texts.detailScheduleCron(expression, zone),
+  ),
+  detailMoreInInspect: countMessage((texts, count) => texts.detailMoreInInspect(count)),
+  detailAgentsCount: countMessage((texts, count) => texts.detailAgentsCount(count)),
+  detailJobsCount: countMessage((texts, count) => texts.detailJobsCount(count)),
+  detailTerminalsCount: countMessage((texts, count) => texts.detailTerminalsCount(count)),
+  detailTasksCount: countMessage((texts, count) => texts.detailTasksCount(count)),
+  detailTasksNextPage: oneStringMessage((texts, cursor) => texts.detailTasksNextPage(cursor)),
+  detailOutputLines: threeStringsMessage((texts, begin, end, total) =>
+    texts.detailOutputLines(begin, end, total),
+  ),
+  detailProvidersCount: countMessage((texts, count) => texts.detailProvidersCount(count)),
+  detailMatchesCount: countMessage((texts, count) => texts.detailMatchesCount(count)),
+} satisfies Record<DetailFunctionKey, DetailMessageRenderer>;
+
+function isDetailFunctionKey(key: DetailKey): key is DetailFunctionKey {
+  return Object.hasOwn(DETAIL_MESSAGES, key);
 }
 
 /** 把模型里的受控文本描述符解析为当前语言的可显示字符串。 */
@@ -104,15 +202,15 @@ export function detailText(value: DetailsText, texts: Texts, locale: string): st
   if (typeof value === "string") return value;
   switch (value.kind) {
     case "message": {
-      const entry = (texts as unknown as Record<string, unknown>)[value.key];
-      const args = (value.args ?? []).map((arg: DetailArg) =>
-        typeof arg === "object" ? detailText(arg, texts, locale) : arg,
-      );
+      const entry: Texts[DetailKey] = texts[value.key];
       if (typeof entry === "string") return entry;
-      if (typeof entry === "function") {
-        return String((entry as (...params: unknown[]) => unknown)(...args));
+      if (typeof entry === "function" && isDetailFunctionKey(value.key)) {
+        const args = (value.args ?? []).map((arg: DetailArg) =>
+          typeof arg === "object" ? detailText(arg, texts, locale) : arg,
+        );
+        return DETAIL_MESSAGES[value.key](texts, args);
       }
-      return value.key;
+      return texts.detailNone;
     }
     case "join":
       return value.parts.map((part) => detailText(part, texts, locale)).join(value.separator);
@@ -121,7 +219,7 @@ export function detailText(value: DetailsText, texts: Texts, locale: string): st
     case "interval":
       return intervalText(value.seconds, texts);
     case "weekdays":
-      return weekdayText(value.days, texts);
+      return weekdayText(value.days, texts) ?? texts.detailNone;
     case "goalState":
       if (value.phase === "active") {
         return value.activation === "disarmed" ? texts.detailGoalDisarmed : texts.detailGoalActive;
@@ -140,12 +238,12 @@ export function detailText(value: DetailsText, texts: Texts, locale: string): st
           return texts.detailScheduleEvery(intervalText(frequency.seconds, texts));
         case "daily":
           return texts.detailScheduleDaily(frequency.time, frequency.zone);
-        case "weekly":
-          return texts.detailScheduleWeekly(
-            weekdayText(frequency.weekdays, texts),
-            frequency.time,
-            frequency.zone,
-          );
+        case "weekly": {
+          const days = weekdayText(frequency.weekdays, texts);
+          return days === undefined
+            ? texts.detailNone
+            : texts.detailScheduleWeekly(days, frequency.time, frequency.zone);
+        }
         case "cron":
           return texts.detailScheduleCron(frequency.expression, frequency.zone);
         case "custom":
@@ -204,7 +302,7 @@ export function detailsHeading(
         : texts.toolTitleWaitAgent;
     return { title, detail: "" };
   }
-  const title = key === undefined ? tool.name : String(texts[key]);
+  const title = texts[key];
   if (tool.name === "subagent" || tool.name === "subagent_fork") {
     return { title, detail: subagentSummary(tool) };
   }

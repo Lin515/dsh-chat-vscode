@@ -262,11 +262,6 @@ export interface DetailsCode {
   language?: string;
 }
 
-export interface DetailsLocation {
-  path: string;
-  line?: number;
-}
-
 export interface DetailsGroup {
   label: DetailsText;
   items: DetailsItem[];
@@ -285,7 +280,6 @@ export interface DetailsItem {
   lines?: DetailsText[];
   markdown?: string;
   code?: DetailsCode;
-  location?: DetailsLocation;
   groups?: DetailsGroup[];
 }
 
@@ -306,7 +300,7 @@ export interface DetailsView {
  * `interrupt_agent` 不在名单内，但它是官方注册名且不属于必须保持通用的 14 个，
  * 作为兼容附加保留在 `DETAILS_TOOL_NAMES` 里。
  */
-export const DETAILS_TOOL_NAMES: ReadonlySet<string> = new Set([
+const DETAILS_TOOL_LIST = [
   "list_subagent_models",
   "subagent",
   "subagent_fork",
@@ -342,10 +336,15 @@ export const DETAILS_TOOL_NAMES: ReadonlySet<string> = new Set([
   "terminal_close",
   // 官方兼容附加：默认预设里可能没有，但旧记录/启用的会话仍会用到。
   "interrupt_agent",
-]);
+] as const;
+
+/** 详情模型覆盖的工具名（含兼容附加 `interrupt_agent`）。 */
+export type DetailsToolName = (typeof DETAILS_TOOL_LIST)[number];
+
+export const DETAILS_TOOL_NAMES: ReadonlySet<string> = new Set(DETAILS_TOOL_LIST);
 
 /** 工具名是否属于本 Details 模型（含兼容附加 `interrupt_agent`）。 */
-export function isDetailsTool(name: string): boolean {
+export function isDetailsTool(name: string): name is DetailsToolName {
   return DETAILS_TOOL_NAMES.has(name);
 }
 

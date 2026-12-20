@@ -15,7 +15,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ToolCallView } from "../src/shared/chat";
 import type { ToolCardFacts } from "../src/shared/toolCard";
-import type { DetailsView } from "../src/shared/toolDetails";
+import type { DetailArg, DetailKey, DetailsText, DetailsView } from "../src/shared/toolDetails";
 
 // `bridge.ts` / Markdown 等模块在求值期可能需要最小 window；无头环境补上。
 (globalThis as { window?: unknown }).window = {
@@ -602,6 +602,73 @@ function renderWithLocale(view: DetailsView, locale: "zh" | "en", stateLocale: s
   assert.strictEqual(detailText({ kind: "goalState", phase: "active", activation: "disarmed" }, en, "en"), "Awaiting continuation");
   assert.strictEqual(detailText({ kind: "status", status: "completed" }, zh, "zh"), "已完成");
   assert.strictEqual(detailText({ kind: "status", status: "unknown-status" }, en, "en"), "unknown-status");
+}
+
+// ---------- 10b. 带参数消息、无效星期与未知键的本地化兜底 ----------
+
+{
+  const parameterized: Array<[DetailKey, DetailArg[], string, string]> = [
+    ["detailDays", [2], "2 d", "2 天"],
+    ["detailHours", [2], "2 h", "2 小时"],
+    ["detailMinutes", [2], "2 min", "2 分钟"],
+    ["detailSeconds", [2], "2 s", "2 秒"],
+    ["detailScheduleEvery", ["2 h"], "Every 2 h", "每 2 h"],
+    ["detailScheduleCount", [2], "2 automation tasks", "2 个自动化任务"],
+    ["detailScheduleDaily", ["09:00", "UTC"], "Every day at 09:00 (UTC)", "每天 09:00（UTC）"],
+    ["detailScheduleWeekly", ["Mon", "09:00", "UTC"], "Weekly on Mon at 09:00 (UTC)", "每周 Mon 09:00（UTC）"],
+    ["detailScheduleCron", ["0 9 * * *", "UTC"], "Cron 0 9 * * * (UTC)", "Cron 0 9 * * *（UTC）"],
+    ["detailMoreInInspect", [2], "2 more items available in Inspect", "另有 2 项，可在「查看」中读取"],
+    ["detailAgentsCount", [2], "2 agents", "2 个智能体"],
+    ["detailJobsCount", [2], "2 background jobs", "2 个后台任务"],
+    ["detailTerminalsCount", [2], "2 terminals", "2 个终端"],
+    ["detailTasksCount", [2], "2 team tasks", "2 个团队任务"],
+    ["detailTasksNextPage", ["cursor-2"], "More tasks available; next cursor is cursor-2", "后面还有任务；下一页位置为 cursor-2"],
+    ["detailOutputLines", ["1", "2", "5"], "Lines 1–2 of 5", "第 1–2 行，共 5 行"],
+    ["detailProvidersCount", [2], "2 inspect providers", "2 个检查提供方"],
+    ["detailMatchesCount", [2], "2 matches", "2 条匹配"],
+  ];
+  for (const [key, args, enText, zhText] of parameterized) {
+    const value: DetailsText = { kind: "message", key, args };
+    assert.strictEqual(detailText(value, en, "en"), enText, `${key} 英文带参数消息`);
+    assert.strictEqual(detailText(value, zh, "zh"), zhText, `${key} 中文带参数消息`);
+  }
+
+  const nestedArg: DetailsText = {
+    kind: "message",
+    key: "detailScheduleEvery",
+    args: [{ kind: "interval", seconds: 3600 }],
+  };
+  assert.strictEqual(detailText(nestedArg, en, "en"), "Every 1 h");
+  assert.strictEqual(detailText(nestedArg, zh, "zh"), "每 1 小时");
+
+  for (const value of [
+    { kind: "message", key: "detailDays", args: ["2"] },
+    { kind: "message", key: "detailDays", args: [Number.NaN] },
+    { kind: "message", key: "detailScheduleDaily", args: ["09:00"] },
+    { kind: "message", key: "detailScheduleWeekly", args: ["Mon", "09:00"] },
+    { kind: "message", key: "detailOutputLines", args: ["1", "2"] },
+  ] satisfies DetailsText[]) {
+    assert.strictEqual(detailText(value, en, "en"), "None", "缺参或参数类型不符回退到本地化文案");
+    assert.strictEqual(detailText(value, zh, "zh"), "无", "缺参或参数类型不符回退到中文文案");
+  }
+
+  const unknownKey = JSON.parse('{"kind":"message","key":"detailUnknownKey","args":[2]}') as DetailsText;
+  assert.strictEqual(detailText(unknownKey, en, "en"), "None", "未知消息键不裸露 key");
+  assert.strictEqual(detailText(unknownKey, zh, "zh"), "无", "未知消息键中文兜底");
+
+  assert.strictEqual(detailText({ kind: "weekdays", days: [0, 8] }, en, "en"), "None");
+  assert.strictEqual(detailText({ kind: "weekdays", days: [0, 8] }, zh, "zh"), "无");
+  assert.strictEqual(detailText({ kind: "weekdays", days: [1, 8, 7] }, en, "en"), "Mon, Sun");
+  assert.strictEqual(detailText({ kind: "weekdays", days: [1, 8, 7] }, zh, "zh"), "周一、周日");
+  assert.strictEqual(detailText({ kind: "weekdays", days: [1.5, Number.NaN] }, en, "en"), "None");
+  assert.strictEqual(detailText({ kind: "weekdays", days: [1.5, Number.NaN] }, zh, "zh"), "无");
+
+  const invalidWeekly: DetailsText = {
+    kind: "frequency",
+    frequency: { kind: "weekly", weekdays: [0], time: "09:00", zone: "UTC" },
+  };
+  assert.strictEqual(detailText(invalidWeekly, en, "en"), "None");
+  assert.strictEqual(detailText(invalidWeekly, zh, "zh"), "无");
 }
 
 // ---------- 11. 界面 SSR：中英、状态、分组、Markdown、空态、unchanged ----------
