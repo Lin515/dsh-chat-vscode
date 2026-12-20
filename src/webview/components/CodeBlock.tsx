@@ -33,10 +33,13 @@ import { useCodeHighlight } from "./useCodeHighlight";
 export function CodeBlock({
   lang,
   code,
+  fallbackLabel = "text",
   phase = "settled",
 }: {
   lang?: string;
   code: string;
+  /** 未识别语言时的显示标题，不作为着色语言。 */
+  fallbackLabel?: string;
   phase?: MarkdownPhase;
 }) {
   const texts = useTexts();
@@ -60,7 +63,7 @@ export function CodeBlock({
   return (
     <div className={`code-block${collapsed ? " is-collapsed" : ""}`}>
       <div className="code-block-head">
-        <span className="code-block-lang">{lang || "text"}</span>
+        <span className="code-block-lang">{lang || fallbackLabel}</span>
         <span className="code-block-actions">
           <CopyButton text={code} title={texts.copy} />
         </span>

@@ -300,7 +300,7 @@ function DetailItem({
       )}
       {item.code !== undefined && (
         <div className="td-code">
-          <CodeBlock lang={item.code.language} code={item.code.text} />
+          <CodeBlock lang={item.code.language} code={item.code.text} fallbackLabel={texts.toolCodeBlock} />
         </div>
       )}
       {item.groups?.map((group, index) => (

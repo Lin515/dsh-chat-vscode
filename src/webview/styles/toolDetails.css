@@ -285,7 +285,21 @@
   padding: calc(4 * var(--dp)) 0 0 calc(20 * var(--dp));
 }
 
-/* 内嵌代码块沿用扩展自己的代码卡外观，只去掉外层重复的圆角溢出。 */
+/* 详情中的代码块保留同一份选择、着色、折展与复制逻辑，仅调整内边距。 */
 .td-code > .code-block {
   margin: 0;
+  border-radius: calc(12 * var(--dp));
+  background: var(--code-bg);
+}
+
+.td-code .code-block-head {
+  padding: calc(12 * var(--dp)) calc(20 * var(--dp));
+}
+
+.td-code .code-block-actions {
+  opacity: 1;
+}
+
+.td-code .code-block pre {
+  padding: calc(3 * var(--dp)) calc(22 * var(--dp)) calc(20 * var(--dp));
 }

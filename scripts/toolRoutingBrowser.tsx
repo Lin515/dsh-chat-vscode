@@ -46,7 +46,8 @@ export function run(wire: string): void {
     const empty = new Set<string>();
     for (const locale of ["zh", "en"] as const) {
       inspect(samples.jobs, locale, true, "npm run typecheck");
-      inspect(samples.output, locale, true, "hello");
+      const job = inspect(samples.output, locale, true, "hello");
+      if (!job.includes(dictionaryFor(locale).toolCodeBlock)) throw new Error("无语言的任务输出使用本地化代码块标题");
       inspect(samples.receipt, locale, true, "核对回放");
       empty.add(inspect(samples.empty, locale, true, ""));
       for (const tool of [samples.failed, samples.malformed, samples.split, samples.spill, samples.noTimeline, ...samples.generic]) {

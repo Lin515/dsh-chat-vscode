@@ -1069,6 +1069,7 @@ export interface Texts {
   // 计数文案必须齐全：读了多少行、命中多少处、退出码是多少、来源截断没有。
   /** 卡片的通用「收起」（官方 `collapse`）。 */
   toolCollapse: string;
+  toolCodeBlock: string;
   /** 代码块长内容底部那枚居中折展箭头的无障碍名（`CodeBlock` 的 `code-block-expand`）。 */
   codeBlockExpandAria: string;
   codeBlockCollapseAria: string;
