@@ -3,11 +3,13 @@
  * 离线回归。
  *
  * 覆盖：
- * 1. 纯模型：首次记录、不可比较（调用起点缺失 / hasMore 可能藏着旧清单）、无变化、
- *    相对移动、增删状态、移除、未变化分组、坏参数回退、trim 后重名拒绝；
- * 2. 历史索引：严格早于调用起点的最近 durable `todo/write`，同 seq 不算更早；
+ * 1. 纯模型：首次记录、不可比较（调用起点缺失 / 最近写入损坏 / hasMore 可能藏着旧清单）、
+ *    合法空清单、无变化、相对移动、增删状态、移除、未变化分组、坏参数回退、trim 后重名拒绝；
+ * 2. 历史索引：严格早于调用起点的最近 durable `todo/write`，同 seq 不算更早；最近写入
+ *    损坏不跳过、不退回更早合法基线；
  * 3. 真实适配器：运行中无差异、成功结算附带、错误/中断/坏参数回退通用、后续写入
- *    不改旧卡、prepend 修复旧基线、hasMore 单独翻成 false 的定点刷新、reset/重放
+ *    不改旧卡、prepend 修复旧基线、hasMore 单独翻成 false 的定点刷新、损坏基线在
+ *    更旧合法基线与 hasMore=false 下仍不可用、合法空清单与真正首次对照、reset/重放
  *    与会话隔离、嵌套写入成为后续根调用的上一份清单；
  * 4. 真实渲染（react-dom/server）：行摘要（进度 + 差异摘要 + 多进行中 +N）、完整
  *    详情卡的中英文字、折叠的未变化组、样式关键声明。
@@ -145,6 +147,42 @@ console.log("todoChanges: 无变化 / 空清单 / 仅移除 ✓");
 console.log("todoChanges: 调用起点不可用 / 窗口外可能有旧清单 ✓");
 
 {
+  // 最近一条写入损坏：不跳过、不猜测，即使 hasMore=false，也只能给出 unavailable
+  // 且 counts 为 null；与合法空清单、真正首次明确区分。
+  const damaged = todoChangesFromArgs(args(B), { todos: null }, false);
+  assert.ok(damaged);
+  assert.strictEqual(damaged.caption, "unavailable");
+  assert.strictEqual(damaged.counts, null);
+  assert.deepStrictEqual(damaged.items, plain(B), "损坏基线只列当前清单，不把当前项标成新增/更新");
+  assert.deepStrictEqual(damaged.unchanged, []);
+  assert.strictEqual(damaged.empty, "empty");
+
+  const damagedWithMore = todoChangesFromArgs(args(B), { todos: null }, true);
+  assert.ok(damagedWithMore);
+  assert.strictEqual(damagedWithMore.caption, "unavailable");
+  assert.strictEqual(damagedWithMore.counts, null);
+  assert.deepStrictEqual(damagedWithMore.items, plain(B));
+
+  const damagedEmpty = todoChangesFromArgs(args([]), { todos: null }, false);
+  assert.ok(damagedEmpty);
+  assert.strictEqual(damagedEmpty.caption, "unavailable", "当前空清单也不把损坏基线猜成首次");
+  assert.strictEqual(damagedEmpty.counts, null);
+  assert.strictEqual(damagedEmpty.empty, "empty");
+
+  const first = todoChangesFromArgs(args(B), { todos: undefined }, false);
+  assert.ok(first);
+  assert.strictEqual(first.caption, "initial");
+  assert.deepStrictEqual(first.counts, { added: 3, updated: 0, removed: 0 });
+
+  const emptyBaseline = todoChangesFromArgs(args(B), { todos: [] }, false);
+  assert.ok(emptyBaseline);
+  assert.strictEqual(emptyBaseline.caption, "compare", "合法空数组是已记录的空清单，不是损坏也不是首次");
+  assert.deepStrictEqual(emptyBaseline.counts, { added: 3, updated: 0, removed: 0 });
+  assert.deepStrictEqual(emptyBaseline.items, plain(B).map((item) => ({ ...item, change: "added" })));
+}
+console.log("todoChanges: 损坏基线不可用 / 合法空清单 / 真正首次对照 ✓");
+
+{
   const moved = todoChangesFromArgs(args([A[1], A[0], A[2]]), { todos: A }, false);
   assert.ok(moved);
   assert.deepStrictEqual(moved.items, [
@@ -239,7 +277,7 @@ console.log("todoChanges: 行进度摘要（含空数组 0/0 与多个进行中 
   const index = new TodoHistoryIndex();
   index.recordCall("c1", 10);
   assert.deepStrictEqual(index.baselineOf("c1"), { todos: undefined }, "调用起点已登记但还没有更早写入");
-  assert.strictEqual(index.baselineOf("missing"), undefined);
+  assert.strictEqual(index.baselineOf("missing"), undefined, "调用起点未登记 => 不可用");
 
   index.recordWrite(5, A);
   assert.deepStrictEqual(index.baselineOf("c1"), { todos: A });
@@ -251,15 +289,33 @@ console.log("todoChanges: 行进度摘要（含空数组 0/0 与多个进行中 
   index.recordWrite(11, A);
   assert.deepStrictEqual(index.baselineOf("c2"), { todos: A }, "较近的写入覆盖更早的那条基线");
 
+  // 最近一条损坏：保留在索引里，不跳过它去取 seq 5 的更旧合法基线，也不退化成首次。
   index.recordWrite(20, [{ content: "bad", status: "bogus" }]);
   index.recordCall("c3", 30);
-  assert.deepStrictEqual(index.baselineOf("c3"), { todos: undefined }, "损坏快照记为不可用，不进入列表");
+  assert.deepStrictEqual(index.baselineOf("c3"), { todos: null }, "最近损坏快照 => 损坏基线，不跳过");
+  index.recordWrite(21, [null]);
+  index.recordCall("c4", 25);
+  assert.deepStrictEqual(index.baselineOf("c4"), { todos: null }, "[null] 损坏基线优先于更早合法基线");
+  index.recordWrite(22, "not-an-array");
+  index.recordCall("c5", 25);
+  assert.deepStrictEqual(index.baselineOf("c5"), { todos: null }, "非数组损坏快照同样不跳过");
+
+  // 合法空数组与损坏不同，原样作为已记录的空清单返回。
+  index.recordWrite(23, []);
+  index.recordCall("c6", 24);
+  assert.deepStrictEqual(index.baselineOf("c6"), { todos: [] }, "合法空数组保留为空清单基线");
+  // 损坏之后又有合法写入：最近一条合法快照恢复可用。
+  index.recordWrite(24, B);
+  index.recordCall("c7", 25);
+  assert.deepStrictEqual(index.baselineOf("c7"), { todos: B }, "最近合法写入覆盖更早的损坏快照");
 
   index.clear();
   assert.strictEqual(index.baselineOf("c1"), undefined);
   assert.strictEqual(index.baselineOf("c2"), undefined);
+  index.recordCall("c8", 40);
+  assert.deepStrictEqual(index.baselineOf("c8"), { todos: undefined }, "clear 后是真正首次");
 }
-console.log("todoHistory: 严格早于调用 / 最近写入 / 损坏快照 / clear ✓");
+console.log("todoHistory: 严格早于调用 / 最近写入 / 损坏不跳过 / 合法空清单 / clear ✓");
 
 // ---------- 3. 适配器历史取得与投影 ----------
 
@@ -390,6 +446,57 @@ console.log("todoAdapter: 错误 / 中断 / 坏参数 / 其它工具回退 ✓")
 console.log("todoAdapter: prepend 修复缺失基线 ✓");
 
 {
+  // 有更旧合法基线（seq 5 的 A）+ 最近损坏的 [null]（seq 15）+ hasMore=false：
+  // 最终展示模型必须是 unavailable / counts:null，既不退回更早的 A 做 compare，
+  // 也不误报成首次 initial。
+  const { adapter, tool } = harness();
+  adapter.applyFrame(snapshot([
+    writeEvent(5, A),
+    writeEvent(15, [null]),
+    callEvent(20, "corrupt", args(B)),
+    writeEvent(21, B),
+    resultEvent(22, "corrupt"),
+  ], false));
+  const model = tool("corrupt")?.todoChanges;
+  assert.ok(model);
+  assert.strictEqual(model.caption, "unavailable");
+  assert.strictEqual(model.counts, null);
+  assert.deepStrictEqual(model.items, plain(B), "损坏基线只展示当前清单，不标变化");
+  assert.deepStrictEqual(model.unchanged, []);
+  assert.strictEqual(model.empty, "empty");
+  const html = renderTodo(model, "zh");
+  assert.ok(html.includes("旧清单不可用") && !html.includes("首次记录") && !html.includes("与上次清单相比"));
+  assert.ok(!html.includes("data-change") && !html.includes("todo-detail-unchanged"));
+  assert.strictEqual(todoChangesSummary(model, zh), undefined, "损坏基线不给行尾差异摘要");
+
+  // 合法空清单基线仍按 compare 处理。
+  const emptyBaseline = harness();
+  emptyBaseline.adapter.applyFrame(snapshot([
+    writeEvent(5, []),
+    callEvent(10, "afterEmpty", args(B)),
+    writeEvent(11, B),
+    resultEvent(12, "afterEmpty"),
+  ], false));
+  const compared = emptyBaseline.tool("afterEmpty")?.todoChanges;
+  assert.ok(compared);
+  assert.strictEqual(compared.caption, "compare");
+  assert.deepStrictEqual(compared.counts, { added: 3, updated: 0, removed: 0 });
+
+  // 真正首次：窗口内没有任何更早写入且 hasMore=false。
+  const first = harness();
+  first.adapter.applyFrame(snapshot([
+    callEvent(10, "first", args(B)),
+    writeEvent(11, B),
+    resultEvent(12, "first"),
+  ], false));
+  const initial = first.tool("first")?.todoChanges;
+  assert.ok(initial);
+  assert.strictEqual(initial.caption, "initial");
+  assert.deepStrictEqual(initial.counts, { added: 3, updated: 0, removed: 0 });
+}
+console.log("todoAdapter: 更旧合法基线 + 最近损坏 [null]（hasMore=false）最终不可用 / 合法空清单 / 真正首次 ✓");
+
+{
   const { adapter, frames, tool } = harness();
   adapter.applyFrame(snapshot([
     callEvent(10, "c1", args(A)),
@@ -412,6 +519,34 @@ console.log("todoAdapter: prepend 修复缺失基线 ✓");
   assert.ok(!emitted.some((frame) => frame.type === "messages/reset"), "无新事件不触发整份重折 / 重发消息");
 }
 console.log("todoAdapter: hasMore 定点刷新（无新事件）✓");
+
+{
+  // hasMore 从 true 翻成 false 也不能把损坏的最近写入“修成”首次。
+  const { adapter, frames, tool } = harness();
+  adapter.applyFrame(snapshot([
+    writeEvent(5, A),
+    writeEvent(15, [null]),
+    callEvent(20, "corrupt", args(B)),
+    writeEvent(21, B),
+    resultEvent(22, "corrupt"),
+  ], true));
+  assert.strictEqual(tool("corrupt")?.todoChanges?.caption, "unavailable");
+  assert.strictEqual(tool("corrupt")?.todoChanges?.counts, null);
+
+  const before = frames.length;
+  adapter.absorbRecords([], false);
+  adapter.settleHistory();
+  const after = tool("corrupt")?.todoChanges;
+  assert.ok(after);
+  assert.strictEqual(after.caption, "unavailable", "hasMore 翻成 false 后损坏基线仍不可用");
+  assert.strictEqual(after.counts, null);
+  assert.deepStrictEqual(after.items, plain(B));
+  const emitted = frames.slice(before);
+  assert.ok(emitted.some((frame) => frame.type === "patch" && (frame as { patch?: { hasMoreHistory?: boolean } }).patch?.hasMoreHistory === false));
+  assert.ok(!emitted.some((frame) => frame.type === "message/segment"), "投影未变化不重发待办段");
+  assert.ok(!emitted.some((frame) => frame.type === "messages/reset"));
+}
+console.log("todoAdapter: hasMore 翻 false 不把损坏基线误报成首次 ✓");
 
 {
   const a = harness();

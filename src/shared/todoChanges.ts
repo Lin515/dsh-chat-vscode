@@ -15,8 +15,9 @@
  *   移动（先压缩掉不保留的项再比较相对位置）。
  * - 状态变化与移动同时发生时只记一次「更新」，标签取状态变化，并保留旧状态。
  * - 未变化项单独放进 `unchanged`，界面默认折叠。
- * - 调用起点不在窗口里（没有基线）或可能还有更早未加载的写入时，给出
- *   `unavailable` 且没有差异摘要；前者列当前清单，后者同样只列当前清单。
+ * - 调用起点不在窗口里（没有基线）、最近一条写入的快照损坏，或可能还有更早
+ *   未加载的写入时，给出 `unavailable` 且没有差异摘要（`counts: null`），只列
+ *   当前清单。损坏的最近写入不跳过，也不退回去猜更早的合法写入。
  * - 基线存在且 `todos` 为空数组时是「已记录的上一份空清单」，与「从没记录过」
  *   （`todos: undefined`）不同：前者按比较处理，后者按首次记录处理。
  *
@@ -32,9 +33,14 @@ export interface TodoEntry {
   readonly status: TodoStatus;
 }
 
-/** 某次调用之前记录的待办清单；`todos: undefined` 表示加载窗口里没有更早的写入。 */
+/**
+ * 某次调用之前记录的待办清单。
+ * - 数组（可为空）：最近一条 `todo/write` 是合法快照；空数组是已记录的上一份空清单。
+ * - `undefined`：调用起点已加载，但此前没有任何写入（真正首次）。
+ * - `null`：最近一条 `todo/write` 的快照损坏；不跳过它去取更早写入，也不猜测。
+ */
 export interface TodoBaseline {
-  readonly todos: readonly TodoEntry[] | undefined;
+  readonly todos: readonly TodoEntry[] | null | undefined;
 }
 
 /** 列表项相对上一份清单的变化类别。 */
@@ -123,15 +129,15 @@ export function todoEntriesFromArgs(argsRaw: string): TodoEntry[] | null {
 /**
  * 规范化一条 durable `todo/write` 的 `data.todos`。
  *
- * 真实写入由工具 trim 并校验过；这里仍逐项验形状，损坏的快照不进入历史索引，
- * 避免坏数据让整张卡抛错或把「未知」误报成空清单。
+ * 真实写入由工具 trim 并校验过；这里仍逐项验形状。合法空数组是已记录的空清单；
+ * 损坏的快照返回 null，由历史索引保留为「最近写入损坏」，不跳过也不当成没写过。
  */
-function snapshotOf(value: unknown): readonly TodoEntry[] | undefined {
-  if (!Array.isArray(value)) return undefined;
+function snapshotOf(value: unknown): readonly TodoEntry[] | null {
+  if (!Array.isArray(value)) return null;
   const entries: TodoEntry[] = [];
   for (const todo of value) {
     if (!isRecord(todo) || typeof todo.content !== "string" || !isTodoStatus(todo.status)) {
-      return undefined;
+      return null;
     }
     entries.push({ content: todo.content, status: todo.status });
   }
@@ -157,13 +163,15 @@ export function todoChangesFromArgs(
     title: todo.content,
     status: todo.status,
   }));
-  const previous: TodoChangesItem[] | null = baseline?.todos === undefined
+  const stored = baseline?.todos;
+  const previous: TodoChangesItem[] | null = stored === undefined || stored === null
     ? null
-    : baseline.todos.map((todo) => ({ title: todo.content, status: todo.status }));
+    : stored.map((todo) => ({ title: todo.content, status: todo.status }));
+  const damaged = baseline !== undefined && baseline.todos === null;
 
-  // 官方 `todoDiffModel`：调用起点不在窗口里，或「没有更早记录」但外面可能还有
-  // 未加载的历史时，只展示当前清单并说明旧清单不可用；不猜差异。
-  if (baseline === undefined || (previous === null && hasMore)) {
+  // 官方 `todoDiffModel`：调用起点不在窗口里、最近写入损坏，或「没有更早记录」
+  // 但外面可能还有未加载的历史时，只展示当前清单并说明旧清单不可用；不猜差异。
+  if (baseline === undefined || damaged || (previous === null && hasMore)) {
     return {
       caption: "unavailable",
       items: currentItems,
@@ -231,13 +239,14 @@ export function todoChangesFromArgs(
  * 上一份清单。`recordCall` 接受任意调用身份，纯模型也能单独验证嵌套查询。
  */
 export class TodoHistoryIndex {
-  private readonly writes = new Map<number, readonly TodoEntry[] | undefined>();
+  /** 每条 durable 写入的规范化快照；`null` 表示该条写入损坏（保留在索引里，不跳过）。 */
+  private readonly writes = new Map<number, readonly TodoEntry[] | null>();
   private readonly calls = new Map<string, number>();
 
   /**
    * 记录一条 durable `todo/write`。
    * @param seq - 事件序号。
-   * @param rawTodos - 事件的 `data.todos`（逐项验形状，损坏快照记为不可用）。
+   * @param rawTodos - 事件的 `data.todos`（逐项验形状，损坏快照记为 null，不跳过）。
    */
   recordWrite(seq: number, rawTodos: unknown): void {
     if (typeof seq !== "number" || !Number.isFinite(seq)) return;
@@ -258,7 +267,8 @@ export class TodoHistoryIndex {
    * 取某次调用开始前最近一条写入。
    * @param callId - 调用身份。
    * @returns 基线；调用起点未登记时为 undefined。窗口里没有更早写入时返回
-   *   `{ todos: undefined }`（调用起点已加载，但此前没有记录）。
+   *   `{ todos: undefined }`（调用起点已加载，但此前没有记录）。最近一条写入
+   *   损坏时返回 `{ todos: null }`，不会跳过它去取更早的合法写入。
    */
   baselineOf(callId: string): TodoBaseline | undefined {
     const startSeq = this.calls.get(callId);
@@ -268,7 +278,10 @@ export class TodoHistoryIndex {
       if (seq >= startSeq) continue;
       if (nearest === undefined || seq > nearest) nearest = seq;
     }
-    return { todos: nearest === undefined ? undefined : this.writes.get(nearest) };
+    if (nearest === undefined) return { todos: undefined };
+    const snapshot = this.writes.get(nearest);
+    // 索引里查到的写入只可能是合法数组或 null；缺失按损坏处理（不猜成首次）。
+    return { todos: snapshot === undefined ? null : snapshot };
   }
 
   /** 丢弃本窗口的全部索引（整体重折 / 新开窗时重建）。 */
