@@ -13,7 +13,7 @@
  *    摘要、状态、错误名 + 错误码回退；
  * 6. `ToolRow` 展开体：图片卡与交付正文不重复渲染通用 IN/OUT，补丁目标只列一次。
  *
- * 运行：npm test（由主树在 esbuild.scripts.mjs 的 entries 里登记）
+ * 运行：npm test
  */
 import assert from "node:assert";
 import { createElement } from "react";

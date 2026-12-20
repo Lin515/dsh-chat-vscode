@@ -209,6 +209,7 @@
 - [toolCard.test.ts](<toolCard.test.ts>) — 工具卡数据推导：哪些工具、什么条件下给卡片。
 - [toolRouting.test.ts](<toolRouting.test.ts>) / [toolRoutingBrowser.tsx](<toolRoutingBrowser.tsx>) — 工具事件经宿主结算、JSON 传输后在独立 DOM 中点击生产工具行，验证中英文详情、空态、通用回退与开合。
 - [toolDetails.test.ts](<toolDetails.test.ts>) — 结构化结果与本地化详情回归。
+- [toolFiles.test.ts](<toolFiles.test.ts>) — 补丁语法、打开目标与产物，图片卡、文件交付状态与回执的离线回放。
 - [extraTools.test.ts](<extraTools.test.ts>) — Office、桌面操作与时间线任务的识别、展示和回退。
 - [todoChanges.test.ts](<todoChanges.test.ts>) — 待办快照的基线、差异与重放。
 - [toolQuestion.test.ts](<toolQuestion.test.ts>) — `ask_user_question` 问卷事实解析（参数 + 工具结果两份 durable 材料）。

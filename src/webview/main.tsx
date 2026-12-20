@@ -4,6 +4,7 @@ import { App } from "./App";
 import "./styles/tokens.css";
 import "katex/dist/katex.min.css";
 import "./styles/app.css";
+import "./styles/toolCards.css";
 import "./styles/toolDetails.css";
 import "./styles/extraTools.css";
 import "./styles/todoChanges.css";

@@ -5,7 +5,7 @@
  * 扩展里外框与滚动由 `.row-body` 承担。这里只用 `:has(> .tool-card)` 限定带结构化
  * 工具卡的外层阅读框：取消它的内边距并把圆角、标题栏分区、行高、留白交还给卡片。
  * 全部尺寸走 `--dp`，颜色只取主题变量或其 `color-mix` 派生；文件图卡
- * `.tool-card.is-image` 归 fileview，不在这些规则的作用域内。
+ * `.tool-card.is-image` 由图片卡样式管理，不在这些规则的作用域内。
  */
 
 /* ---- 外层唯一阅读框：官方卡片 4dp 缩进、8dp 圆角、无内边距 ---- */
@@ -80,7 +80,7 @@
 }
 
 .row-body:has(> .tool-card.is-read) .tool-card-gutter {
-  width: 3ch;
+  width: auto;
   min-width: 3ch;
   margin-right: calc(12 * var(--dp));
   color: var(--muted);

@@ -3817,6 +3817,14 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点）✓");
   assert.match(ioSection, /display:\s*grid/, "IN/OUT 段用官方网格：左标签槽 + 右正文");
   assert.match(ioSection, /max-height:\s*calc\(150 \* var\(--dp\)\)/, "IN/OUT 每段限高 150dp 各自滚动");
   assert.match(rule(".io-label"), /position:\s*sticky/, "IN/OUT 标签贴顶");
+  const stylesRoot = join(process.cwd(), "src", "webview", "styles");
+  const cards = readFileSync(join(stylesRoot, "toolCards.css"), "utf8");
+  assert.match(cards, /\.row-body:has\(> \.tool-card:not\(\.is-image\)\)\s*\{[^}]*padding:\s*0;/, "结构化卡片接管内边距，不影响图片卡");
+  for (const file of ["toolDetails.css", "todoChanges.css"]) {
+    const style = readFileSync(join(stylesRoot, file), "utf8");
+    assert.match(style, /border-radius:\s*calc\(16 \* var\(--dp\)\);/, `${file} 使用详情卡的统一圆角`);
+    assert.match(style, /background:\s*var\(--code-bg\);/, `${file} 使用主题提供的代码块底色`);
+  }
 }
 console.log("styles: 工具行官方 leading / 分隔点 / IN-OUT 网格 / 专用卡容器 ✓");
 

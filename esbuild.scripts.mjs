@@ -151,6 +151,7 @@ const entries = {
   "build/tool-view.test.mjs": "scripts/toolView.test.ts",
   "build/tool-card.test.mjs": "scripts/toolCard.test.ts",
   "build/tool-routing.test.mjs": "scripts/toolRouting.test.ts",
+  "build/tool-files.test.mjs": "scripts/toolFiles.test.ts",
   "build/tool-details.test.mjs": "scripts/toolDetails.test.ts",
   "build/extra-tools.test.mjs": "scripts/extraTools.test.ts",
   "build/todo-changes.test.mjs": "scripts/todoChanges.test.ts",
