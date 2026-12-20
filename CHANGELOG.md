@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.18.0（2026-12-21）
+
+### 中文
+
+- 改进：对齐 DSH 0.3.0-rc.4 的工具调用节点呈现，为文件补丁、读图、交付申报、待办差异、Office、桌面操作、时间线任务，以及子代理、团队、后台任务、目标、定时任务、会话检索和持久终端等工具调用提供专用行、卡片或结构化详情；错误、中断或无法识别的结果仍回退通用输入输出。
+- 改进：工具行、图标、详情卡、代码块与差异视图的视觉和排版对齐官方；流式工具调用在运行中即刷新专用视图，保留默认收起、开合、文件打开、复制与选区交互。
+- 修复：新版 DSH 移除旧历史分页端点后，加载更早的历史不再报 HTTP 404，并继续兼容旧版 DSH。
+
+### English
+
+- Improved: Aligned tool call rendering with DSH 0.3.0-rc.4, adding dedicated rows, cards, or structured details for file patches, image reads, delivery reports, todo changes, Office, desktop actions, timeline tasks, and structured results from subagents, teams, background jobs, goals, scheduled tasks, session search, and persistent terminals; errors, interruptions, and unrecognized results still fall back to the generic input/output view.
+- Improved: Tool rows, icons, detail cards, code blocks, and diff views now match the official visual design and layout; streaming tool calls refresh their dedicated views while running, while keeping default collapse, expand/collapse, file open, copy, and selection interactions.
+- Fixed: Loading earlier history no longer fails with HTTP 404 after newer DSH versions remove the old paging endpoint, while older DSH versions remain supported.
+
 ## 0.17.3（2026-12-19）
 
 ### 中文
