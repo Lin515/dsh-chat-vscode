@@ -1092,6 +1092,29 @@ export interface Texts {
   toolTodoTitle: string;
   /** 待办进度：`{done}/{total} 已完成`（官方 `todo.completed`）。 */
   toolTodoProgress: (done: number, total: number) => string;
+  /** 待办详情卡抬头（官方 `todo.diff.initial` / `compare` / `unavailable`）。 */
+  toolTodoDiffInitial: string;
+  toolTodoDiffCompare: string;
+  toolTodoDiffUnavailable: string;
+  /** 待办清单无变化（官方 `todo.diff.noChanges`）。 */
+  toolTodoDiffNoChanges: string;
+  /** 待办差异摘要计数（官方 `todo.diff.added` / `updated` / `removed`）。 */
+  toolTodoDiffAdded: (count: number) => string;
+  toolTodoDiffUpdated: (count: number) => string;
+  toolTodoDiffRemoved: (count: number) => string;
+  /** 未变化项折叠组标题（官方 `todo.diff.unchanged`）。 */
+  toolTodoDiffUnchanged: (count: number) => string;
+  /** 单行差异标注（官方 `todo.diff.addedItem` / `updatedItem` / `movedItem` / `removedItem`）。 */
+  toolTodoDiffAddedItem: string;
+  toolTodoDiffUpdatedItem: string;
+  toolTodoDiffMovedItem: string;
+  toolTodoDiffRemovedItem: string;
+  /** 待办项状态（官方 `detail.todo.completed` / `in_progress` / `pending`）。 */
+  toolTodoDetailCompleted: string;
+  toolTodoDetailInProgress: string;
+  toolTodoDetailPending: string;
+  /** 待办清单为空（官方 `detail.todo.empty`）。 */
+  toolTodoDetailEmpty: string;
   /** 待办面板抬头：标题 + 进度（完成数 / 总数），折叠时它是唯一的进度来源。 */
   todoPanelTitle: (done: number, total: number) => string;
   /** 达到输出 token 上限、回答被截断（官方 `turn-max-tokens` 节点）。 */

@@ -54,6 +54,7 @@ import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { ImageGallery } from "./Images";
 import { ToolCardBody } from "./ToolCards";
+import { TodoChanges, todoChangesSummary } from "./TodoChanges";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
@@ -227,6 +228,13 @@ export function ToolRow({
   const codeCard = card?.kind === "code" ? card : undefined;
   const hasCard = Boolean(card) && codeCard === undefined;
   /**
+   * `todo_write` 成功结算后的历史差异卡（官方 `TodoRow` 的 `details` 槽）。
+   * 有它时展开区画差异卡、不再画通用 IN/OUT；运行中 / 失败 / 中断 / 坏参数时
+   * 适配器不给这个字段，照旧走原来的通用展开体。
+   */
+  const todoChanges = tool.todoChanges;
+  const hasTodoChanges = todoChanges !== undefined;
+  /**
    * 有语言的源码正文：`run_code`（TypeScript，官方 code 分支）与 workflow 的
    * `script`（JavaScript）。workflow 的其它参数仍走 IN 段，只把脚本字段拿出来，
    * 避免同一段脚本在代码块与 JSON 里重复出现。
@@ -237,7 +245,7 @@ export function ToolRow({
       ? { lang: "javascript", code: workflowScript }
       : undefined;
   // 出错时结果文本（失败原因）比 diff 更有用，两者都显示
-  const showOutput = Boolean(tool.output) && (!hasDiff || tool.status === "error");
+  const showOutput = Boolean(tool.output) && !hasTodoChanges && (!hasDiff || tool.status === "error");
   /**
    * 结果里**真的拿到了字节**的图（`read_image`、截图等工具的 image 内容块）。
    * 字节到达前数组里是空串（`ImageGallery` 自己会滤掉并返回 null），按长度算会先
@@ -349,7 +357,7 @@ export function ToolRow({
    * 展开区里唯一能撑出滚动条的就是这段 IN（参数 JSON）。
    */
   const showIoCard =
-    !isSkill && !hasDiff && !hasCard && ((Boolean(inputText) && !codeCard) || showOutput || hasImages);
+    !isSkill && !hasDiff && !hasCard && !hasTodoChanges && ((Boolean(inputText) && !codeCard) || showOutput || hasImages);
   const ioRef = useRef<HTMLDivElement>(null);
   // 工具展开区（diff / 卡片 / IN-OUT / 运行状态）：活跃时贴底，用户离开底部或划选则暂停。
   // 打开已结束节点从顶部读；已打开节点收尾不抢位置——判据见 `useStickyBody`。
@@ -359,7 +367,7 @@ export function ToolRow({
   // React 只保留最后绑上的那个元素，另一段就永远拿不到定位。
   const diffRef = useRef<HTMLDivElement>(null);
   useStickyBody(diffRef, open && hasDiff && !showWriteBody, running, node.openedWhileActive);
-  useStickyBody(bodyRef, open && !hasDiff && (showOutput || hasCard || Boolean(codeSource)), running, node.openedWhileActive);
+  useStickyBody(bodyRef, open && !hasDiff && (showOutput || hasCard || hasTodoChanges || Boolean(codeSource)), running, node.openedWhileActive);
   useStickyBody(ioRef, open && (showIoCard || showSkill), running, node.openedWhileActive);
   useStickyBody(runningRef, open && runningBody, running, node.openedWhileActive);
   // 展开区只显示「解析后的有价值信息」：编辑类给 diff，其余给 IN/OUT 两段
@@ -374,6 +382,7 @@ export function ToolRow({
     showWriteBody ||
     hasDiff ||
     hasCard ||
+    hasTodoChanges ||
     Boolean(codeSource) ||
     showSkill ||
     (!isSkill && (showOutput || Boolean(inputText))) ||
@@ -382,17 +391,28 @@ export function ToolRow({
     hasImages ||
     (tool.files?.length ?? 0) > 0;
 
-  // `todo_write`：官方 `TodoRow` 的标题与进度摘要（`{done}/{total} 已完成 · 正在做 X`，
-  // 右侧 `+N` 是其余进行中条目的条数）。它没有卡片，正文仍是 IN/OUT。
+  // `todo_write`：官方 `TodoRow` 的标题与进度摘要（`{done}/{total} 已完成 · 正在做 X`），
+  // 行尾不可压缩的 suffix 先放历史差异摘要（新增/更新/移除，或「清单没有变化」），
+  // 再放其余进行中条目的 `+N`。成功且有差异卡时展开区由 `TodoChanges` 接管；
+  // 其余状态（运行中 / 失败 / 中断 / 坏参数）照旧退回 IN/OUT。
   const todo = tool.todo;
   const rowTitle = todo ? texts.toolTodoTitle : tool.title || verb;
   const rowDetail = todo
     ? [texts.toolTodoProgress(todo.done, todo.total), todo.active].filter(Boolean).join(" · ")
     : tool.detail;
+  const todoSuffix = todo && todoChanges
+    ? [todoChangesSummary(todoChanges, texts), todo.extra ? `+${todo.extra}` : undefined]
+        .filter((part): part is string => Boolean(part))
+        .join(" · ")
+    : "";
   const rowDetailSuffix = todo
-    ? todo.extra
-      ? `+${todo.extra}`
-      : undefined
+    ? todoSuffix
+      // 官方 `summarySuffix` 与可省略的摘要之间留 4px 外边距；行内 suffix 由 `Row`
+      // 紧贴在摘要后面渲染，用不折叠的空格补出同一间隙，窄侧栏仍保住整段差异摘要。
+      ? `\u00a0${todoSuffix}`
+      : todo.extra
+        ? `+${todo.extra}`
+        : undefined
     : tool.readLines
       ? `:${tool.readLines.start}-${tool.readLines.end}`
       : undefined;
@@ -496,6 +516,11 @@ export function ToolRow({
       {showWriteBody ? (
         <WriteBody key={`${tool.id}:${tool.name}`} preview={writePreview} diff={hasDiff ? diff : undefined}
           layout={diffLayout} active={running} openedWhileActive={node.openedWhileActive} path={tool.filePath} />
+      ) : null}
+      {hasTodoChanges && todoChanges ? (
+        <div ref={bodyRef} className="row-body tool-special todo-changes-body">
+          <TodoChanges changes={todoChanges} />
+        </div>
       ) : null}
       {hasDiff && diff && !showWriteBody ? (
         <div ref={diffRef} className="row-body">

@@ -1602,6 +1602,23 @@ export const MESSAGES = {
   terminalNoOutput: { zh: "无输出", en: "No output" },
   toolTodoTitle: { zh: "更新任务清单", en: "Update to-do list" },
   toolTodoProgress: { zh: (done: number, total: number) => `${done}/${total} 已完成`, en: (done: number, total: number) => `${done}/${total} completed` },
+  // 待办详情卡（官方 `ToolDetails` / `TodoRow` 的 `todo.diff.*` 与 `detail.todo.*`）。
+  toolTodoDiffInitial: { zh: "首次记录", en: "Initial list" },
+  toolTodoDiffCompare: { zh: "与上次清单相比", en: "Changes since the previous list" },
+  toolTodoDiffUnavailable: { zh: "旧清单不可用", en: "Previous list unavailable" },
+  toolTodoDiffNoChanges: { zh: "清单没有变化", en: "No changes to the list" },
+  toolTodoDiffAdded: { zh: (count: number) => `新增 ${count}`, en: (count: number) => `${count} added` },
+  toolTodoDiffUpdated: { zh: (count: number) => `更新 ${count}`, en: (count: number) => `${count} updated` },
+  toolTodoDiffRemoved: { zh: (count: number) => `移除 ${count}`, en: (count: number) => `${count} removed` },
+  toolTodoDiffUnchanged: { zh: (count: number) => `${count} 项未变化`, en: (count: number) => `${count} unchanged` },
+  toolTodoDiffAddedItem: { zh: "新增", en: "Added" },
+  toolTodoDiffUpdatedItem: { zh: "状态变化", en: "Status changed" },
+  toolTodoDiffMovedItem: { zh: "顺序调整", en: "Reordered" },
+  toolTodoDiffRemovedItem: { zh: "移除", en: "Removed" },
+  toolTodoDetailCompleted: { zh: "已完成", en: "Completed" },
+  toolTodoDetailInProgress: { zh: "进行中", en: "In progress" },
+  toolTodoDetailPending: { zh: "待处理", en: "Pending" },
+  toolTodoDetailEmpty: { zh: "任务清单为空", en: "The to-do list is empty" },
   /**
    * 「任务清单」面板的抬头：标题 + 进度（已完成 / 总数）。
    *
