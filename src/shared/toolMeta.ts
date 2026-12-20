@@ -21,12 +21,13 @@ export { parseExitStatus };
 /**
  * 工具分类变体（官方 `ToolRowVariant`）。
  *
- * `others` 是**兜底**，不是「其他工具」的垃圾桶式猜测：官方只对表内 16 个名字做
+ * `others` 是**兜底**，不是「其他工具」的垃圾桶式猜测：官方只对表内 18 个名字做
  * 精确匹配，其余一律 `others`——所以这里也必须是**精确表**，不能用 includes。
+ * rc.4 相对旧表新增 `apply_patch`（编辑族）与 `cua_run_code`（代码族）。
  */
 export type ToolVariant = "search" | "read" | "bash" | "write" | "edit" | "code" | "others";
 
-/** 官方 `TOOL_VARIANTS` 全表（逐字，16 项）。 */
+/** 官方 `TOOL_VARIANTS` 全表（逐字，rc.4 的 18 项）。 */
 const TOOL_VARIANTS: Readonly<Record<string, ToolVariant>> = {
   bash: "bash",
   pwsh: "bash",
@@ -38,7 +39,9 @@ const TOOL_VARIANTS: Readonly<Record<string, ToolVariant>> = {
   glob: "search",
   write: "write",
   edit: "edit",
+  apply_patch: "edit",
   run_code: "code",
+  cua_run_code: "code",
   cordis_package_inspect: "read",
   cordis_runtime_inspect: "read",
   cordis_run: "others",
@@ -53,6 +56,7 @@ const TOOL_VARIANTS: Readonly<Record<string, ToolVariant>> = {
  * `read_image` 属于 `read` 变体，标题要显示「读取图片」而不是「读取」。
  */
 const TOOL_TITLE_KEYS: Readonly<Record<string, string>> = {
+  apply_patch: "toolApplyPatch",
   cordis_package_inspect: "toolInspect",
   cordis_runtime_inspect: "toolInspect",
   cordis_run: "toolRunCordis",
@@ -61,6 +65,9 @@ const TOOL_TITLE_KEYS: Readonly<Record<string, string>> = {
   pwsh: "toolPwsh",
   read_image: "toolReadImage",
   skill: "toolSkill",
+  // 官方 `present` 用独立的 `PresentRow`，标题来自 deliverables 的 `row.title`；
+  // 本扩展沿用同一套工具行，因此给它一个自有标题键。
+  present: "toolPresentTitle",
 };
 
 /** 精确分类（官方 `classifyTool`）。 */

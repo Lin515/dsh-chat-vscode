@@ -15,6 +15,7 @@
  */
 
 import { isRecord } from "../shared/jsonValue";
+import { patchSummaryOf } from "../shared/toolPath";
 
 /** 非空路径保留原样拼写。 */
 function pathValue(value: unknown): string | undefined {
@@ -82,4 +83,23 @@ export function producedPath(name: string, argsRaw: string): string | undefined 
     default:
       return undefined;
   }
+}
+
+/**
+ * 一次成功的变更调用会产生哪些文件（`producedPath` 的多目标版本）。
+ *
+ * `apply_patch` 的补丁可能同时新增 / 更新 / 移动 / 删除多个文件：按执行器同一份
+ * `parsePatch` 的结果，新增与更新登记文件本身，移动只登记**目标**（源文件已不存在），
+ * 删除不登记；补丁语法残缺 / 非法时一个都不登记。其余工具仍走 `producedPath`。
+ *
+ * 这些路径只是参数拼写；最终落点仍由调用方的 `mutationResultPath` 按结果元数据裁决。
+ */
+export function producedPaths(name: string, argsRaw: string): string[] {
+  if (name === "apply_patch") {
+    return patchSummaryOf(argsRaw).targets.flatMap((target) =>
+      target.filePath === undefined ? [] : [target.filePath],
+    );
+  }
+  const single = producedPath(name, argsRaw);
+  return single === undefined ? [] : [single];
 }

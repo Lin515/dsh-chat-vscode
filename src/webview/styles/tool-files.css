@@ -1,0 +1,108 @@
+/*
+ * 文件类工具节点的专用视图样式（read_image 图片卡 / apply_patch 文件目标 /
+ * present 原始结果）。这些节点都挂在既有的 `.row-body` 阅读框里，这里只负责
+ * 框内的排版，不新增第二层外框。
+ */
+
+.tool-image-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--dp));
+  min-width: 0;
+}
+
+/* 图库是这次调用的正文：贴着阅读框内缘，不再沿用消息里的左缩进 */
+.tool-image-body .row-body-images {
+  margin: 0;
+}
+
+.tool-image-meta {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--dp));
+  min-width: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--muted);
+}
+
+.tool-image-path {
+  color: var(--description);
+  overflow-wrap: anywhere;
+}
+
+.tool-image-size {
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-image-extra {
+  color: var(--description);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* apply_patch 展开体的逐文件目标：可打开的用与现有文件芯片同档的按钮 */
+.tool-patch-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(4 * var(--dp)) calc(6 * var(--dp));
+  min-width: 0;
+}
+
+.tool-patch-target {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tool-patch-separator,
+.tool-patch-from {
+  color: var(--muted);
+}
+
+.tool-patch-from {
+  overflow-wrap: anywhere;
+}
+
+.tool-patch-link {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--dp));
+  min-width: 0;
+  max-width: 100%;
+  padding: calc(2 * var(--dp)) calc(6 * var(--dp));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--description);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.tool-patch-link:hover,
+.tool-patch-link:focus-visible {
+  color: var(--fg);
+  border-color: var(--border-focus);
+}
+
+.tool-patch-static {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* present 的可展开原始结果：保留空白与换行，不套第二层代码卡外框 */
+.tool-present-output {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--description);
+  font-size: var(--font-size);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

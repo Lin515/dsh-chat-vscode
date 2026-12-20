@@ -17,12 +17,30 @@
 
 import { isRecord } from "./jsonValue";
 import { isFilePathTool } from "./toolMeta";
+import { parsePatch, PatchParseError } from "./toolPatch";
+import type { ToolFileTargetView } from "./chat";
 import {
   isAbsoluteWorkspacePath,
   normalizeWorkspaceSegments,
   recordedAbsolutePath,
   resolveWorkspacePath,
 } from "./workspacePath";
+
+/** 补丁多文件摘要里两个文件之间的分隔（官方 `FILE_TARGET_SEPARATOR`）。 */
+export const PATCH_TARGET_SEPARATOR = ", ";
+
+/** 补丁移动文件时源与目标之间的分隔（官方 `FILE_TARGET_MOVE`）。 */
+export const PATCH_TARGET_MOVE = " → ";
+
+/** `apply_patch` 一行摘要与文件目标（官方 `patchSummary`）。 */
+export interface PatchSummary {
+  /** 一行摘要：文件按顺序用 `, ` 连接，移动写成 `源 → 目标`；空 / 半截 / 非法补丁为空串。 */
+  summary: string;
+  /** 整行唯一可打开目标：只在**单个**新增 / 非移动更新时给出。 */
+  filePath?: string;
+  /** 每个文件操作的目标；删除的目标不可打开，移动只开目标路径。 */
+  targets: ToolFileTargetView[];
+}
 
 /** 合法 JSON 对象参数；流式半截字符串按「没有参数」处理。 */
 function parseArgs(argsRaw: string): Record<string, unknown> | undefined {
@@ -203,6 +221,53 @@ export function argumentPathOf(name: string, argsRaw: string): string | undefine
   return picked === undefined ? undefined : firstLine(picked);
 }
 
+/**
+ * `apply_patch` 的补丁摘要（官方 `patchSummary`）。
+ *
+ * 只认完整参数里的 `input` 字符串，并交给与执行器同一份 `parsePatch`：语法不完整或
+ * 非法（`PatchParseError`）时摘要为空，不猜文件。与官方**刻意不同**的一处是本扩展
+ * 不做 cwd / home 相对化——标题保留路径原样，由界面按宽度省略前段（见文件头）。
+ */
+export function patchSummaryOf(argsRaw: string): PatchSummary {
+  const args = parseArgs(argsRaw);
+  const patch = args && typeof args.input === "string" ? args.input : undefined;
+  if (patch === undefined) return { summary: "", targets: [] };
+  let operations: ReturnType<typeof parsePatch>;
+  try {
+    operations = parsePatch(patch);
+  } catch (error) {
+    // 语法错误由执行器先拒掉，一个文件都不会改；其它异常不吞。
+    if (!(error instanceof PatchParseError)) throw error;
+    return { summary: "", targets: [] };
+  }
+  const targets: ToolFileTargetView[] = operations.map((operation) => {
+    const moveTo = operation.kind === "update" ? operation.moveTo : undefined;
+    return moveTo === undefined
+      ? {
+          id: operation.lineNumber,
+          label: operation.path,
+          filePath: operation.kind === "delete" ? undefined : operation.path,
+        }
+      : {
+          id: operation.lineNumber,
+          from: operation.path,
+          label: moveTo,
+          filePath: moveTo,
+        };
+  });
+  const summary = targets
+    .map((target) =>
+      target.from === undefined ? target.label : `${target.from}${PATCH_TARGET_MOVE}${target.label}`,
+    )
+    .join(PATCH_TARGET_SEPARATOR);
+  const only = operations.length === 1 ? operations[0] : undefined;
+  let filePath: string | undefined;
+  if (only?.kind === "add" || (only?.kind === "update" && only.moveTo === undefined)) {
+    filePath = only.path;
+  }
+  return { summary, targets, ...(filePath === undefined ? {} : { filePath }) };
+}
+
 /** 工具行打开目标需要的全部事实。 */
 export interface ToolRowPathFacts {
   /** 线格式工具名。 */
@@ -233,6 +298,16 @@ export interface ToolRowPathFacts {
  * 运行中、失败、嵌套调用的相对参数不成为打开目标；记录值有效时不受成功条件限制。
  */
 export function toolRowFilePath(facts: ToolRowPathFacts): string | undefined {
+  if (facts.name === "apply_patch") {
+    const patch = patchSummaryOf(facts.argsRaw);
+    const argumentPath = patch.filePath;
+    if (argumentPath === undefined) return undefined;
+    const recordedPath = facts.settled ? recordedAbsolutePath(facts.meta, "path") : undefined;
+    const canUseArgumentPath =
+      isAbsoluteWorkspacePath(argumentPath) ||
+      (facts.settled && !facts.isError && facts.parentCallId === undefined);
+    return recordedPath ?? (canUseArgumentPath ? argumentPath : undefined);
+  }
   const argumentPath = argumentPathOf(facts.name, facts.argsRaw);
   if (argumentPath === undefined) return undefined;
   const recordedPath = facts.settled ? recordedAbsolutePath(facts.meta, "path") : undefined;
@@ -240,6 +315,32 @@ export function toolRowFilePath(facts: ToolRowPathFacts): string | undefined {
     isAbsoluteWorkspacePath(argumentPath) ||
     (facts.settled && !facts.isError && facts.parentCallId === undefined);
   return recordedPath ?? (canUseArgumentPath ? argumentPath : undefined);
+}
+
+/** 补丁多目标可打开性需要的全部事实。 */
+export interface ApplyPatchTargetsFacts {
+  argsRaw: string;
+  settled: boolean;
+  isError: boolean;
+  parentCallId?: string;
+}
+
+/**
+ * 补丁行的逐文件目标（官方 `toolRowModel` 的 `fileTargets`）。
+ *
+ * 只在补丁有多个文件或含移动时返回；删除的目标不可打开，运行中 / 失败 / 嵌套调用的
+ * 相对目标同样不可打开，只有绝对参数或成功结算的根调用才保留打开路径。
+ */
+export function applyPatchTargetsOf(facts: ApplyPatchTargetsFacts): ToolFileTargetView[] | undefined {
+  const patch = patchSummaryOf(facts.argsRaw);
+  if (patch.targets.length === 0) return undefined;
+  if (!(patch.targets.length > 1 || patch.targets.some((target) => target.from !== undefined))) return undefined;
+  const usable = (path: string) =>
+    isAbsoluteWorkspacePath(path) ||
+    (facts.settled && !facts.isError && facts.parentCallId === undefined);
+  return patch.targets.map((target) =>
+    target.filePath === undefined || usable(target.filePath) ? target : { ...target, filePath: undefined },
+  );
 }
 
 /**

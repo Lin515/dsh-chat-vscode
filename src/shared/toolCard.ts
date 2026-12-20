@@ -27,6 +27,11 @@
  *   `url:string` + `statusCode:int`。
  * - `run_code`：参数里的 `code` 字符串直接当代码块正文（`formatToolBody` 的 code 分支）。
  * - `todo_write`：只折进度数字（官方 `TodoRow` 的 `planSummary`），正文仍走 IN/OUT。
+ * - `read_image`：成功结算且结果形状合法时给图片卡（官方 `imageCardModel`）：记录
+ *   `meta.path`（嵌套旧记录回退 `file_path`）、内容块里每张图的权威尺寸与引用、
+ *   信封之外的额外文本；缺信封、图片块残缺或含其它类型块时退回通用路径。
+ * - `present`：把结果内容块拍平成可展开的原始结果（官方 `PresentRow`）；空内容失败
+ *   回退 `name: code`。折叠行的文件名摘要见 `presentFileNames`。
  *
  * 与本扩展**刻意不同**的两处（都在 CHANGELOG 里写明）：
  * 1. 不做「相对会话 cwd 缩短路径」——本扩展的标题一向给完整路径、由界面按宽度
@@ -37,7 +42,7 @@
  *
  * 纯函数、不引宿主：断言见 `scripts/toolCard.test.ts`。
  */
-import type { ToolCardView, WebSourceView } from "./chat";
+import type { ToolCardView, ToolImageCardRef, WebSourceView } from "./chat";
 import { classifyTool, summaryKeys } from "./toolMeta";
 import { terminalCwdOf } from "./toolPath";
 
@@ -57,6 +62,9 @@ export interface ToolCardFacts {
   signal?: string;
   isError: boolean;
   interrupted: boolean;
+  /** 失败结果的错误名与错误码（官方 `block.error.name/code`）：只用于 `present` 空内容回退。 */
+  errorName?: string;
+  errorCode?: string;
   /** 是否已结算（false = 还在跑）。 */
   settled: boolean;
   /** 嵌套调用（PTC 子调用）的父调用 id：终端目录回退不替嵌套调用猜创建目录。 */
@@ -66,6 +74,167 @@ export interface ToolCardFacts {
    * （相对 `workdir` 拼它、省略则显示它），不是普通文件路径的解析基准。
    */
   sessionCwd?: string;
+}
+
+// ---------- present ----------
+
+/**
+ * `present` 折叠行的文件名摘要（官方 `PresentRow.fileNames`）。
+ *
+ * 参数还是半截 JSON 时原样显示；不是对象、没有 `files` 数组同样回退原参数。
+ * `files` 里只取对象上的字符串 `path`，按顺序用 `, ` 连接（无合法项时为空串）。
+ */
+export function presentFileNames(raw: string): string {
+  let args: unknown;
+  try {
+    args = JSON.parse(raw);
+  } catch {
+    return raw; // 流式半截 JSON 继续可见，直到调用完成
+  }
+  if (typeof args !== "object" || args === null || !("files" in args) || !Array.isArray((args as { files?: unknown }).files)) {
+    return raw;
+  }
+  return (args as { files: unknown[] }).files
+    .flatMap((file: unknown) =>
+      typeof file === "object" && file !== null && "path" in file && typeof (file as { path?: unknown }).path === "string"
+        ? [(file as { path: string }).path]
+        : [],
+    )
+    .join(", ");
+}
+
+/** 把 `present` 的结果内容块拍平成官方 `PresentRow` 的显示文本。 */
+function presentContentText(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  return content
+    .map((item: unknown) => {
+      if (typeof item === "object" && item !== null) {
+        const block = item as { type?: unknown; text?: unknown };
+        if (block.type === "text" && typeof block.text === "string") return block.text;
+      }
+      return JSON.stringify(item);
+    })
+    .join("\n");
+}
+
+/** `present` 的可展开结果正文（官方 `PresentRow` 的 `details`）。 */
+function presentDetailsOf(facts: ToolCardFacts): string {
+  const output = presentContentText(facts.content) ?? facts.output ?? "";
+  if (output !== "") return output;
+  if (facts.isError && facts.errorName !== undefined && facts.errorCode !== undefined) {
+    return `${facts.errorName}: ${facts.errorCode}`;
+  }
+  return "";
+}
+
+// ---------- read_image ----------
+
+/** 结果图片块可能声明的媒体类型；其它值一律让整张卡退回通用路径。 */
+const IMAGE_MEDIA_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+/** `read_image` 写给模型的信封（官方 `imageCardModel.IMAGE_ENVELOPE`）。 */
+const IMAGE_ENVELOPE = /^<path>[^\n]*<\/path>\n<type>image<\/type>\n<content>\n[\s\S]*\n<\/content>$/u;
+
+function imagePositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+/** 结果元数据里的显示路径（官方 `imageMeta`）：只认非空字符串。 */
+function imageMetaPath(meta: unknown): string | undefined {
+  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) return undefined;
+  const { path } = meta as Record<string, unknown>;
+  return typeof path === "string" && path !== "" ? path : undefined;
+}
+
+/**
+ * 结果内容块里的图片引用（官方 `imageReferences`）：任何一张形状不对就整卡退回，
+ * 不画残缺的图库。附件 id 只检查非空，不解析它的内容寻址格式。
+ */
+function imageReferences(content: readonly unknown[]): ToolImageCardRef[] | null {
+  const refs: ToolImageCardRef[] = [];
+  for (const part of content) {
+    if (typeof part !== "object" || part === null) continue;
+    const { type, attachment } = part as { type?: unknown; attachment?: unknown };
+    if (type !== "image") continue;
+    if (typeof attachment !== "object" || attachment === null || Array.isArray(attachment)) return null;
+    const { attachmentId, mediaType, bytes, width, height, name, originalDimensions } = attachment as Record<
+      string,
+      unknown
+    >;
+    if (typeof attachmentId !== "string" || attachmentId === "") return null;
+    if (typeof mediaType !== "string" || !IMAGE_MEDIA_TYPES.has(mediaType)) return null;
+    if (!imagePositiveInteger(bytes) || !imagePositiveInteger(width) || !imagePositiveInteger(height)) return null;
+    if (name !== undefined && typeof name !== "string") return null;
+    let inputDimensions: { width: number; height: number } | undefined;
+    if (originalDimensions !== undefined) {
+      if (typeof originalDimensions !== "object" || originalDimensions === null || Array.isArray(originalDimensions)) {
+        return null;
+      }
+      const { width: inputWidth, height: inputHeight } = originalDimensions as Record<string, unknown>;
+      if (!imagePositiveInteger(inputWidth) || !imagePositiveInteger(inputHeight)) return null;
+      inputDimensions = { width: inputWidth, height: inputHeight };
+    }
+    refs.push({
+      attachmentId,
+      mediaType,
+      bytes,
+      width,
+      height,
+      ...(name === undefined ? {} : { name }),
+      ...(inputDimensions === undefined ? {} : { originalDimensions: inputDimensions }),
+    });
+  }
+  return refs.length > 0 ? refs : null;
+}
+
+/** 图片卡只消费 text 与 image 两种块；出现其它块时整卡退回通用路径。 */
+function imageBlocksFullyRendered(content: readonly unknown[]): boolean {
+  return content.every((part) => {
+    if (typeof part !== "object" || part === null) return false;
+    const { type, text } = part as { type?: unknown; text?: unknown };
+    return type === "image" || (type === "text" && typeof text === "string");
+  });
+}
+
+/** 信封之外的文本块按顺序用换行连接（官方 `extraTexts`）。 */
+function imageExtraText(content: readonly unknown[]): string | undefined {
+  const parts: string[] = [];
+  for (const part of content) {
+    if (typeof part !== "object" || part === null) continue;
+    const { type, text } = part as { type?: unknown; text?: unknown };
+    if (type === "text" && typeof text === "string" && !IMAGE_ENVELOPE.test(text)) parts.push(text);
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
+/**
+ * `read_image` 的图片卡（官方 `imageCardModel`）：只在成功结算、调用头合法、路径可信、
+ * 内容块全是 text/image、带模型信封且图片引用全部合法时给出。
+ */
+function imageCardOf(facts: ToolCardFacts): ToolCardView | undefined {
+  if (!facts.settled || facts.isError || facts.interrupted) return undefined;
+  const args = parseToolArgs(facts.argsRaw);
+  if (!args) return undefined;
+  const filePath = args.file_path;
+  if (typeof filePath !== "string" || filePath.trim() === "") return undefined;
+  const metaPath = imageMetaPath(facts.meta);
+  const path = metaPath ?? (facts.parentCallId !== undefined ? filePath : undefined);
+  if (path === undefined) return undefined;
+  if (!Array.isArray(facts.content) || !imageBlocksFullyRendered(facts.content)) return undefined;
+  const refs = imageReferences(facts.content);
+  if (refs === null) return undefined;
+  const hasEnvelope = facts.content.some((part) => {
+    const block = part as { type?: unknown; text?: unknown };
+    return block.type === "text" && typeof block.text === "string" && IMAGE_ENVELOPE.test(block.text);
+  });
+  if (!hasEnvelope) return undefined;
+  const extraText = imageExtraText(facts.content);
+  return {
+    kind: "image",
+    path,
+    images: refs,
+    ...(extraText === undefined ? {} : { extraText }),
+  };
 }
 
 /** 解析参数 JSON；不是对象（数组 / 标量 / 半截）一律按「没有参数」处理。 */
@@ -339,6 +508,11 @@ export function toolCardOf(facts: ToolCardFacts): ToolCardView | undefined {
   const args = parseToolArgs(facts.argsRaw);
   const variant = classifyTool(facts.name);
 
+  // present 有独立行（官方 `PresentRow`）：运行中与结算后都有卡，正文是拍平的结果。
+  if (facts.name === "present") {
+    return { kind: "present", details: facts.settled ? presentDetailsOf(facts) : "" };
+  }
+
   if (variant === "bash") {
     const call = shellCall(facts.name, args);
     if (!call || call.background) return undefined;
@@ -370,6 +544,8 @@ export function toolCardOf(facts: ToolCardFacts): ToolCardView | undefined {
   }
 
   if (facts.settled && (facts.isError || facts.interrupted)) return undefined;
+
+  if (facts.name === "read_image") return imageCardOf(facts);
 
   if (facts.name === "read") {
     if (!validReadCall(facts.name, args)) return undefined;
