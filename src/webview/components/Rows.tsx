@@ -215,7 +215,7 @@ export function ToolRow({
   // 运行中：每秒跳一次的实时耗时（协议没有工具进度事件，这是「还在跑」的唯一活证据）
   const elapsed = useElapsed(tool.startedAt ?? tool.endedAt, running);
   const { extra, details } = tool;
-  const extraHead = extra && extraHeading(tool, texts);
+  const extraHead = extra && extraHeading(tool, texts, open);
   const icon = extraHead?.icon ?? defaultIcon;
   const heading = extraHead ?? detailsHeading(tool, texts, open);
   const specialized = Boolean(extra || details);
@@ -465,15 +465,13 @@ export function ToolRow({
           ? texts.toolPresentFailed
           : texts.toolPresentDelivered
     : undefined;
-  const rowDetailSuffix =
-    presentStatus ??
-    (todo
+  const rowDetailSuffix = todo
       ? todoSuffix ? `\u00a0${todoSuffix}` : todo.extra
         ? `+${todo.extra}`
         : undefined
       : tool.readLines
         ? `:${tool.readLines.start}-${tool.readLines.end}`
-        : undefined);
+        : undefined;
 
   /**
    * 行头两个修饰键动作：Ctrl/Cmd 打开只读副本（原有动作），Alt 打开可编辑的
@@ -524,6 +522,9 @@ export function ToolRow({
       // 节点名（动词）完整显示，路径/命令/查询等次要标题进 detail 列，
       // 过长时由 CSS 省略——思考/工具/用量行同一布局
       title={rowTitle}
+      detailPrefix={presentStatus}
+      fileTargets={openableTargets}
+      plainDetail={Boolean(todo || generic || details || isPresent || isApplyPatch)}
       detail={rowDetail}
       // 只读了一段时把行号缀在文件名后；待办行则是「其余 N 条进行中」。该片段
       // 不可压缩，窄侧栏也看得见
@@ -535,7 +536,7 @@ export function ToolRow({
       onDetailActivate={
         // 已有「Ctrl/Cmd 单击打开」的节点不再把详情做成普通点击链接：同一行不能
         // 一半要求修饰键、一半不要求（文件类节点的 `command` 通常就是路径，本就走不到这里）。
-        !heading && tool.detail && !tool.command && !modifier
+        !heading && !generic && !todo && !isPresent && !isApplyPatch && tool.detail && !tool.command && !modifier
           ? (event) =>
               post({
                 type: "openFile",
@@ -546,7 +547,7 @@ export function ToolRow({
           : undefined
       }
       detailHint={
-        !heading && tool.detail && !tool.command && !modifier
+        !heading && !generic && !todo && !isPresent && !isApplyPatch && tool.detail && !tool.command && !modifier
           ? texts.openRealFileHint(altKeyLabel)
           : undefined
       }

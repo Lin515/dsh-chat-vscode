@@ -11,6 +11,8 @@ export function run(wire: string): void {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  const sent: unknown[] = [];
+  Object.assign(window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => sent.push(message) }) });
   function inspect(tool: ToolCallView, locale: Locale, specialized: boolean, expected: string): string {
     const check = (ok: unknown, why: string) => {
       if (!ok) throw new Error(`${tool.name} (${locale}/${tool.status}): ${why}：${host.textContent}`);
@@ -27,6 +29,19 @@ export function run(wire: string): void {
     const head = () => host.querySelector<HTMLButtonElement>("button.row-head");
     check(head()?.getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "初始必须收起");
     if (tool === samples.output) check(head()?.textContent?.includes("j1 · "), "折叠摘要必须携带执行状态");
+    if (tool === samples.patch) {
+      const targets = head()!.querySelectorAll<HTMLElement>("[data-row-file-target]");
+      check(targets.length === 2 && !head()!.querySelector("button, [role=link]"), "补丁行只有两个打开目标，无嵌套控件");
+      for (const [target, key, path] of [[0, "ctrlKey", "src/a.ts"], [1, "metaKey", "src/c.ts"], [1, "altKey", "src/c.ts"]] as const) {
+        flushSync(() => targets[target].dispatchEvent(new MouseEvent("click", { bubbles: true, [key]: true })));
+        const message = sent.pop() as { type: string; path: string; real?: boolean; diff?: boolean } | undefined;
+        check(message?.type === "openFile" && message.path === path && message.diff === false && message.real === (key === "altKey" ? true : undefined), "修饰键必须准确打开指定目标");
+        check(head()?.getAttribute("aria-expanded") === "false" && !sent.length, "修饰键不开合且只发送一次");
+      }
+      flushSync(() => targets[0].click());
+      check(host.querySelectorAll("button.tool-patch-link").length === 2 && !sent.length, "普通单击只展开，可用键盘访问目标");
+      flushSync(() => head()?.click());
+    }
     if (samples.generic.includes(tool)) {
       check(host.querySelector(".row-title")?.textContent === dictionaryFor(locale).toolGeneric &&
         head()?.textContent?.includes(`${tool.name} · `), "通用行的工具名应在摘要中");
@@ -49,6 +64,7 @@ export function run(wire: string): void {
       const job = inspect(samples.output, locale, true, "hello");
       if (!job.includes(dictionaryFor(locale).toolCodeBlock)) throw new Error("无语言的任务输出使用本地化代码块标题");
       inspect(samples.receipt, locale, true, "核对回放");
+      inspect(samples.patch, locale, false, "src/c.ts");
       empty.add(inspect(samples.empty, locale, true, ""));
       for (const tool of [samples.failed, samples.malformed, samples.split, samples.spill, samples.noTimeline, ...samples.generic]) {
         inspect(tool, locale, false, tool.output!);

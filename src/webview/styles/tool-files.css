@@ -56,6 +56,7 @@
 /* 单图按 `singleFit` 计算出的宽高（长边 240dp、比例钳制、不放大），由 ToolFileViews 注入 */
 .tool-image-body .row-body-images .image-thumb:only-child {
   width: var(--tool-image-fit-width, calc(240 * var(--dp)));
+  max-width: 100%;
   height: var(--tool-image-fit-height, calc(240 * var(--dp)));
 }
 

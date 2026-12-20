@@ -76,7 +76,7 @@ const TOOL_TITLE_KEYS: Readonly<Record<string, string>> = {
 
 /** 精确分类（官方 `classifyTool`）。 */
 export function classifyTool(name: string): ToolVariant {
-  return TOOL_VARIANTS[name] ?? "others";
+  return Object.hasOwn(TOOL_VARIANTS, name) ? TOOL_VARIANTS[name] : "others";
 }
 
 /**
@@ -94,7 +94,7 @@ export function isSubagentDelegationTool(name: string): boolean {
  * 界面据此决定标题栏显示什么；返回 undefined 表示套用变体的通用名。
  */
 export function toolTitleKey(name: string): string | undefined {
-  return TOOL_TITLE_KEYS[name];
+  return Object.hasOwn(TOOL_TITLE_KEYS, name) ? TOOL_TITLE_KEYS[name] : undefined;
 }
 
 /**

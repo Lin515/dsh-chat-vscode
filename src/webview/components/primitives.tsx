@@ -86,6 +86,7 @@ export function Row({
   title,
   detailPrefix,
   detail,
+  plainDetail = false,
   detailSuffix,
   fileTargets,
   diffStat,
@@ -107,6 +108,8 @@ export function Row({
    */
   detailPrefix?: string;
   detail?: string;
+  /** 进度、查询等非路径摘要从右侧省略，不把斜杠两侧拆成目录与文件名。 */
+  plainDetail?: boolean;
   /**
    * 紧跟在 detail 之后的**不可压缩**片段（读取节点的 `:100-120`）。
    *
@@ -164,7 +167,7 @@ export function Row({
   // 行号（detailSuffix）作为**同一个 detail 块内部**的最后一个片段：
   // 块内没有 gap，所以它是 `文件名:行号` 而不是「文件名 行号」；同时它自己不压缩，
   // 挨裁的永远是目录那一段（曾经把它放在 detail 之外，detail 一撑宽就被顶到行尾）。
-  const parts = detail ? splitPath(detail) : undefined;
+  const parts = detail && !plainDetail ? splitPath(detail) : undefined;
   // 目录段真的被裁时才做左侧渐隐（见 useClipped）
   const dirRef = useRef<HTMLSpanElement>(null);
   const dirClipped = useClipped(dirRef, parts?.dir);
@@ -172,7 +175,7 @@ export function Row({
   const openable = modifier !== undefined;
   const showTargets = fileTargets !== undefined && fileTargets.length > 0;
   const texts = useTexts();
-  const targetHint = `${texts.readonlyCopyHint(modifierLabel())}\n${texts.toolOpenFileHint(altLabel())}`;
+  const targetHint = showTargets ? `${texts.readonlyCopyHint(modifierLabel())}\n${texts.toolOpenFileHint(altLabel())}` : undefined;
   const detailTitle = openable
     ? `${detail}\n${modifier.hint}`
     : detailHint !== undefined && detail !== undefined
@@ -185,8 +188,7 @@ export function Row({
         title={modifier?.hint}
         onClick={(event) => {
           // 多目标行头：修饰键点击只打开指针下的那个目标；普通点击继续走开合。
-          const targetEl = (event.target as Element | null)?.closest?.("[data-row-file-target]");
-          const targetPath = targetEl instanceof HTMLElement ? targetEl.dataset.rowFileTarget : undefined;
+          const targetPath = showTargets && event.target instanceof HTMLElement ? event.target.dataset.rowFileTarget : undefined;
           if (targetPath !== undefined && (event.altKey || event.ctrlKey || event.metaKey)) {
             event.preventDefault();
             post({
@@ -209,7 +211,7 @@ export function Row({
             modifier.activate();
             return;
           }
-          onToggle();
+          if (expandable) onToggle();
         }}
         aria-expanded={open}
       >

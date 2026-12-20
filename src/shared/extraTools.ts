@@ -711,7 +711,7 @@ export function extraToolOf(facts: ToolCardFacts): ExtraToolView | undefined {
   if (facts.name === "cua") return cuaViewOf(facts);
   if (facts.name === "cua_run_code") return cuaCodeViewOf(facts);
   if (facts.name === "timeline_tasks") return timelineViewOf(facts);
-  const office = OFFICE_ACTIONS[facts.name];
+  const office = Object.hasOwn(OFFICE_ACTIONS, facts.name) ? OFFICE_ACTIONS[facts.name] : undefined;
   if (office !== undefined) return officeViewOf(facts, office);
   return undefined;
 }

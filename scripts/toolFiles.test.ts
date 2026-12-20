@@ -1222,7 +1222,7 @@ console.log("toolFiles: ToolRow 的 read_image 图片卡替代通用 IN/OUT，�
   const html = render(presentTool);
   assert.ok(html.includes('<pre class="tool-present-output mono">交付完成</pre>'), "交付正文渲染为原始结果");
   assert.ok(html.includes("交付文件"), "present 有自有标题");
-  assert.ok(html.includes('class="row-detail-suffix">已交付</span>'), "成功结算显示已交付");
+  assert.match(html, /交付文件<\/span><span class="row-detail-prefix">已交付<\/span><span class="row-detail is-text"/, "状态紧跟标题、先于文件名");
   assert.strictEqual(bodyCount(html), 1, "交付正文只占一个阅读框");
   assert.ok(!html.includes("io-card") && !html.includes("io-label"), "present 不渲染通用 IN/OUT");
   assert.ok(!html.includes("&quot;files&quot;"), "参数 JSON 不重复出现");
@@ -1241,7 +1241,7 @@ console.log("toolFiles: ToolRow 的 read_image 图片卡替代通用 IN/OUT，�
   ];
   for (const [status, label] of statuses) {
     const row = render({ ...presentTool, id: `call-present-${status}`, status });
-    assert.ok(row.includes(`class="row-detail-suffix">${label}</span>`), `${status} 显示状态「${label}」`);
+    assert.ok(row.includes(`class="row-detail-prefix">${label}</span>`), `${status} 显示状态「${label}」`);
     if (status === "running" || status === "pending") {
       assert.ok(!row.includes("tool-present-output"), "运行中尚未有结果正文");
       assert.ok(row.includes("row-running"), "运行中仍有状态体");

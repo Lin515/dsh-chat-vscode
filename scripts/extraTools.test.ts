@@ -138,6 +138,9 @@ function renderBody(view: ExtraToolView, tool: ToolCallView, texts = zh): string
   assert.strictEqual(render.summary, "a.docx", "render 不缀 format");
 
   assert.strictEqual(extraToolOf(facts("document_unknown", { input: "/w/a" })), undefined);
+  for (const name of ["constructor", "toString", "__proto__"]) {
+    assert.strictEqual(extraToolOf(facts(name, { input: "/w/a" })), undefined);
+  }
   assert.strictEqual(extraToolOf(facts("read", { file_path: "/w/a" })), undefined);
   console.log("extraTools: Office 转换/重算摘要与旧名称 ✓");
 }

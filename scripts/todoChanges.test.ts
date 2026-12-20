@@ -567,6 +567,7 @@ console.log("todoRender: 移动标注 / 不可比较 / 首次空清单 / 无变�
   const html = renderRow(tool, "zh");
   assert.ok(html.includes("更新任务清单"));
   assert.ok(html.includes("0/5 已完成 · Build"), "进度摘要含首个进行中项");
+  assert.ok(html.includes('class="row-detail-name">0/5 已完成 · Build</span>') && !html.includes("row-detail-dir"), "进度分数不能被拆成目录与文件名");
   assert.ok(html.includes("新增 1 · 更新 1 · 移除 1 · +2"), `行尾差异摘要与 +N 按官方顺序拼接：${html}`);
   assert.ok(html.includes("row-body tool-special todo-changes-body"), "详情卡挂在不带框的 row-body.tool-special 内");
   assert.ok(html.includes("与上次清单相比") && html.includes("todo-detail-unchanged"));

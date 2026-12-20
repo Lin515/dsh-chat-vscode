@@ -36,11 +36,15 @@ const cases = {
   split: replay("job_list", {}, ["a [pwsh] completed — npm test", "b [pwsh] completed — npm run build"]),
   spill: replay("list_subagent_models", {}, "model-a — sample\n\n(Omitted 12 bytes. Full formatted result stored at: /tmp/output.txt. Read it with the read tool.)"),
   noTimeline: replay("timeline_tasks", {}, "missing receipt"),
+  patch: replay("apply_patch", { input: [
+    "*** Begin Patch", "*** Add File: src/a.ts", "+new", "*** Update File: src/b.ts",
+    "*** Move to: src/c.ts", "@@", "-before", "+after", "*** Delete File: src/d.ts", "*** End Patch",
+  ].join("\n") }, "Success. Updated the following files:"),
   // 通用工具即使碰巧返回已知结构，也不能按结果猜测工具类型。
   generic: [
     "plugin_manager", "plugin_market", "load_workspace_dependencies", "enter_worktree", "exit_worktree",
     "list_host", "change_host", "timeline_tree", "timeline_pull", "timeline_read", "timeline_reply",
-    "terminal_send", "user_terminal_list", "user_terminal_read",
+    "terminal_send", "user_terminal_list", "user_terminal_read", "constructor", "toString", "__proto__",
   ].map((name) => replay(name, { command: "list" }, "(no terminal sessions)")),
 };
 export type ToolRoutingCases = typeof cases;
