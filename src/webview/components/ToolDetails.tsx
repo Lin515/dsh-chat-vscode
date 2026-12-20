@@ -184,6 +184,7 @@ function subagentSummary(tool: ToolCallView): string {
 export function detailsHeading(
   tool: ToolCallView,
   texts: Texts,
+  open = false,
 ): { title: string; detail?: string } | undefined {
   if (!isDetailsTool(tool.name)) return undefined;
   const locale = textsLocale(texts);
@@ -206,6 +207,10 @@ export function detailsHeading(
   const title = key === undefined ? tool.name : String(texts[key]);
   if (tool.name === "subagent" || tool.name === "subagent_fork") {
     return { title, detail: subagentSummary(tool) };
+  }
+  // 回执状态已在卡面出现；只在收起时把它拼进行头。
+  if (open && tool.details?.expandedSummary !== undefined) {
+    return { title, detail: detailText(tool.details.expandedSummary, texts, locale) };
   }
   const detail = tool.details
     ? (localizedSummary(tool.details, texts, locale) ?? tool.detail ?? "")

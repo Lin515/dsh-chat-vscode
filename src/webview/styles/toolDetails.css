@@ -3,11 +3,11 @@
 
 .td-root {
   margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--node-body-bg);
+  border: 0.5px solid var(--border);
+  border-radius: calc(16 * var(--dp));
+  background: var(--code-bg);
   color: var(--description);
-  font: var(--font-size) / 1.5 var(--font-family);
+  font: var(--font-size) / calc(20 * var(--dp)) var(--font-family);
   white-space: normal;
   overflow: hidden;
 }
@@ -31,7 +31,7 @@
 }
 
 .td-item + .td-item {
-  border-top: 1px solid var(--border);
+  border-top: 0.5px solid color-mix(in srgb, var(--fg) 10%, transparent);
 }
 
 .td-caption {

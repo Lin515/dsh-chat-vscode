@@ -24,12 +24,12 @@
   --todo-border-soft: color-mix(in srgb, var(--fg) 10%, transparent);
   margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
   border: 0.5px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: calc(16 * var(--dp));
   background: var(--code-bg);
   color: var(--description);
   font-family: var(--font-family);
   font-size: var(--font-size);
-  line-height: 1.5;
+  line-height: calc(20 * var(--dp));
   overflow: hidden;
   white-space: normal;
 }

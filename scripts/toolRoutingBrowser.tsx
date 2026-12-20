@@ -26,8 +26,14 @@ export function run(wire: string): void {
     flushSync(render);
     const head = () => host.querySelector<HTMLButtonElement>("button.row-head");
     check(head()?.getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "初始必须收起");
+    if (tool === samples.output) check(head()?.textContent?.includes("j1 · "), "折叠摘要必须携带执行状态");
+    if (samples.generic.includes(tool)) {
+      check(host.querySelector(".row-title")?.textContent === dictionaryFor(locale).toolGeneric &&
+        head()?.textContent?.includes(`${tool.name} · `), "通用行的工具名应在摘要中");
+    }
     flushSync(() => head()?.click());
     check(head()?.getAttribute("aria-expanded") === "true", "普通单击必须展开");
+    if (tool === samples.output) check(host.querySelector(".row-detail")?.textContent === "j1", "展开后状态只在正文显示");
     const body = host.querySelector(".row-body")?.textContent ?? "";
     check(body.trim() && body.includes(expected), `展开体应包含 ${expected}`);
     check(Boolean(host.querySelector(".io-card")) === !specialized, "专用正文与通用输入输出必须互斥");
@@ -40,6 +46,7 @@ export function run(wire: string): void {
     const empty = new Set<string>();
     for (const locale of ["zh", "en"] as const) {
       inspect(samples.jobs, locale, true, "npm run typecheck");
+      inspect(samples.output, locale, true, "hello");
       inspect(samples.receipt, locale, true, "核对回放");
       empty.add(inspect(samples.empty, locale, true, ""));
       for (const tool of [samples.failed, samples.malformed, samples.split, samples.spill, samples.noTimeline, ...samples.generic]) {

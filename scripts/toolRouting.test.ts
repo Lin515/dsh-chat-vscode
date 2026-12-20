@@ -28,6 +28,7 @@ function replay(name: string, args: object, output: string | string[], isError =
 const cases = {
   jobs: replay("job_list", {}, "task-a [pwsh] completed — npm run typecheck; if ($LASTEXITCODE) {exit $LASTEXITCODE}; npm test"),
   empty: replay("terminal_list", {}, "(no terminal sessions)"),
+  output: replay("job_output", { job_id: "j1" }, "hello\n[status: completed, exit code: 0]"),
   receipt: replay("send_message", { agent: "report", message: "核对回放" }, "message delivered to agent report"),
   failed: replay("terminal_list", {}, "(no terminal sessions)", true),
   malformed: replay("job_list", {}, "unexpected response <b>raw</b>"),

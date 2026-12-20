@@ -1005,6 +1005,10 @@ export interface Texts {
   toolWrite: string;
   toolEdit: string;
   toolRun: string;
+  toolGrep: string;
+  toolGlob: string;
+  toolWebSearch: string;
+  toolWebFetch: string;
   toolSearch: string;
   /** 官方 `TOOL_TITLE_KEYS` 里各工具的**自有标题**（不套用变体名）。 */
   toolPwsh: string;

@@ -1581,7 +1581,7 @@ console.log("styles: 工具卡各自复制，助手轮尾只复制最后一段�
     ["useStickyBody(bodyRef, open)"],
     "不传「进行中」的只能有注入节点那一处",
   );
-  const withIntent = calls.filter((call) => /node\.openedWhileActive\)$/.test(call.trim()));
+  const withIntent = calls.filter((call) => /node\.openedWhileActive,?\s*\)$/.test(call.trim()));
   assert.strictEqual(
     withIntent.length,
     6,

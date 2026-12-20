@@ -1065,10 +1065,17 @@ button.header-title.is-switcher > svg.is-open {
   display: flex;
   flex-direction: column;
   gap: 0;
+  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
   padding: 0;
-  border-radius: var(--radius);
-  background: var(--node-body-bg);
+  border: 0.5px solid var(--border);
+  border-radius: calc(16 * var(--dp));
+  background: var(--code-bg);
   overflow: auto;
+}
+
+/* 技能正文没有 IN/OUT 网格，自己留出与分段正文相同的内边距。 */
+.io-card > .io-text {
+  padding: calc(12 * var(--dp)) calc(16 * var(--dp));
 }
 
 .io-section {
@@ -2524,6 +2531,7 @@ body.vscode-high-contrast-light .md-code-surface {
 /* 专用卡片容器：卡片自带官方外框（圆角、底色、边框与上边距），这里彻底让出
    外框的 padding / border / background / 限高，避免「框里再套一圈框」。 */
 .row-body.tool-special {
+  display: flow-root;
   margin: 0;
   padding: 0;
   border: none;

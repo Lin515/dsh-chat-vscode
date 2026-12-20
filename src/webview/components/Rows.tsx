@@ -217,7 +217,7 @@ export function ToolRow({
   const { extra, details } = tool;
   const extraHead = extra && extraHeading(tool, texts);
   const icon = extraHead?.icon ?? defaultIcon;
-  const heading = extraHead ?? detailsHeading(tool, texts);
+  const heading = extraHead ?? detailsHeading(tool, texts, open);
   const specialized = Boolean(extra || details);
   // 编辑类工具：结构化 diff（结果里的 hunk，或结果未回时参数推导的预览）
   const diff = specialized ? undefined : tool.diff?.filter((hunk) => hunk.lines.length > 0);
@@ -444,10 +444,13 @@ export function ToolRow({
   const todo = tool.todo;
   // 标题只认工具名：`todo_write` 即使参数坏到折不出进度，官方 `TodoRow` 仍显示
   // 节点名「更新任务清单」，不会退回原始工具 id。
-  const rowTitle = heading?.title ?? (tool.name === "todo_write" ? texts.toolTodoTitle : tool.title || verb);
+  // 官方通用行将工具名放在摘要开头；保留显式标题与专用行，不把工具 id 当文件链接。
+  const generic = !heading && !tool.title && tool.name !== "todo_write" &&
+    classifyTool(tool.name) === "others" && !toolTitleKey(tool.name);
+  const rowTitle = heading?.title ?? (tool.name === "todo_write" ? texts.toolTodoTitle : generic ? texts.toolGeneric : tool.title || verb);
   const rowDetail = heading ? heading.detail : todo
     ? [texts.toolTodoProgress(todo.done, todo.total), todo.active].filter(Boolean).join(" · ")
-    : tool.detail;
+    : generic ? [tool.name, tool.detail].filter(Boolean).join(" · ") : tool.detail;
   const todoSuffix = todo && todoChanges
     ? [todoChangesSummary(todoChanges, texts), todo.extra ? `+${todo.extra}` : undefined]
         .filter((part): part is string => Boolean(part))

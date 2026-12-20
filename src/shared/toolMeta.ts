@@ -56,6 +56,10 @@ const TOOL_VARIANTS: Readonly<Record<string, ToolVariant>> = {
  * `read_image` 属于 `read` 变体，标题要显示「读取图片」而不是「读取」。
  */
 const TOOL_TITLE_KEYS: Readonly<Record<string, string>> = {
+  grep: "toolGrep",
+  glob: "toolGlob",
+  web_search: "toolWebSearch",
+  web_fetch: "toolWebFetch",
   apply_patch: "toolApplyPatch",
   cordis_package_inspect: "toolInspect",
   cordis_runtime_inspect: "toolInspect",
