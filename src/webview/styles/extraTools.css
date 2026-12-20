@@ -35,16 +35,6 @@
   overflow-x: hidden;
 }
 
-.extra-io-section::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  background-clip: padding-box;
-  border-radius: var(--radius-sm);
-}
-
-.extra-io-section::-webkit-scrollbar-track {
-  margin: calc(6 * var(--dp)) 0;
-}
-
 .extra-io-label {
   position: sticky;
   top: 0;
@@ -58,8 +48,7 @@
 
 .extra-io-divider {
   grid-column: 1 / -1;
-  height: 0.5px;
-  background: var(--border);
+  border-top: 0.5px solid var(--border);
 }
 
 .extra-io-content {
@@ -204,8 +193,9 @@
 }
 
 .extra-timeline-progress > strong {
-  font-size: calc(26 * var(--dp));
-  line-height: calc(30 * var(--dp));
+  /* 进度大数字取最大文字档位，保持高于标题与辅助信息的层级；窄容器不降档。 */
+  font-size: var(--font-size-body);
+  line-height: 1.2;
   font-weight: 500;
   color: var(--description);
 }
@@ -368,7 +358,7 @@
   font-size: var(--font-size-2xs);
 }
 
-@container extra-timeline-card (max-width: 600px) {
+@container extra-timeline-card (max-width: calc(600em / 13)) {
   .extra-timeline-card {
     margin-inline-start: 0;
   }
@@ -386,13 +376,8 @@
     gap: calc(5 * var(--dp));
   }
 
-  .extra-timeline-progress > strong {
-    font-size: calc(23 * var(--dp));
-  }
-
   .extra-timeline-meta {
     margin-inline: calc(12 * var(--dp));
-    font-size: 10px;
   }
 
   .extra-timeline-task {
@@ -406,14 +391,9 @@
   .extra-timeline-copy > span:first-child {
     font-size: var(--font-size-2xs);
   }
-
-  .extra-timeline-copy > span:last-child,
-  .extra-timeline-task-progress {
-    font-size: 10px;
-  }
 }
 
-@container extra-timeline-card (max-width: 360px) {
+@container extra-timeline-card (max-width: calc(360em / 13)) {
   .extra-timeline-heading {
     flex-wrap: wrap;
   }

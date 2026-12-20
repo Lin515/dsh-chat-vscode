@@ -3645,7 +3645,40 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
 // 缩放。做法与理由见 docs/design-ui-scale.md。这里钉住的是「不这么做就
 // 会静默退化」的几件事——它们全都能通过编译、也看不出报错，只会在某个字号下悄悄走形。
 {
-  const tokens = readFileSync(join(process.cwd(), "src", "webview", "styles", "tokens.css"), "utf8");
+  const stylesRoot = join(process.cwd(), "src", "webview", "styles");
+  const tokens = readFileSync(join(stylesRoot, "tokens.css"), "utf8");
+  const entry = readFileSync(join(process.cwd(), "src", "webview", "main.tsx"), "utf8");
+  const toolFiles = [...entry.matchAll(/import\s+"\.\/styles\/([\w-]+\.css)";/g)]
+    .map((match) => match[1])
+    .filter((file) => file !== "tokens.css" && file !== "app.css");
+  assert.ok(toolFiles.length >= 6, `main.tsx 应引入全部工具独立样式（现在 ${toolFiles.length} 份）`);
+  const maskComments = (text: string): string => {
+    let out = text;
+    for (let i = out.indexOf("/*"); i >= 0; i = out.indexOf("/*", i + 2)) {
+      const end = out.indexOf("*/", i + 2);
+      const stop = end < 0 ? out.length : end + 2;
+      out = `${out.slice(0, i)}${" ".repeat(stop - i)}${out.slice(stop)}`;
+    }
+    return out;
+  };
+  /** 取声明所属的规则选择器：回退到上一个 `{`，并剥掉外层 @container 头。 */
+  const selectorAt = (text: string, index: number): string => {
+    const open = text.lastIndexOf("{", index);
+    if (open < 0) return "";
+    const previousClose = text.lastIndexOf("}", open);
+    return (text.slice(previousClose + 1, open).split("{").pop() ?? "").replace(/\s+/g, " ").trim();
+  };
+  const sheets = [
+    { name: "app.css", text: css, masked: maskComments(css) },
+    ...toolFiles.map((file) => {
+      const text = readFileSync(join(stylesRoot, file), "utf8");
+      return { name: file, text, masked: maskComments(text) };
+    }),
+  ];
+  const scaleSheets = [
+    ["tokens.css", tokens] as const,
+    ...sheets.map((sheet) => [sheet.name, sheet.text] as const),
+  ];
 
   // 倍率的**唯一真相**：由字号基准推出，13 是基准字号。写成别的数、或者挪到别处声明，
   // 都会让「auto（13px）下与基准字号像素级一致」这条不变量失效。
@@ -3669,10 +3702,7 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
   );
 
   // 尺度来源只有设计像素：rem 锚在 html 的 16px 上，不跟倍率走
-  for (const [name, text] of [
-    ["tokens.css", tokens],
-    ["app.css", css],
-  ] as const) {
+  for (const [name, text] of scaleSheets) {
     const rem = /(?<![\w.])-?\d+(?:\.\d+)?rem/.exec(text);
     assert.ok(!rem, `${name} 里不许再用 rem 写尺寸（"${rem?.[0]}"）——它不跟界面倍率走`);
   }
@@ -3683,14 +3713,16 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
     "--radius / --radius-sm 必须按设计像素定义（8 / 6），否则圆角在字号变化时不动",
   );
   // 内容字号只认扩展字号：`editor.fontSize` 不进入 webview，旧的 --mono-size 档已删除
-  assert.ok(
-    !/--mono-size/.test(tokens) && !/--mono-size/.test(css),
-    "--mono-size 必须删除：代码 / 工具内容与正文同取 --font-size，不再另设编辑器字号档",
-  );
-  assert.ok(
-    !/--vscode-editor-font-size/.test(tokens) && !/--vscode-editor-font-size/.test(css),
-    "内容字号不许再读 --vscode-editor-font-size（编辑器字号只影响编辑器本体）",
-  );
+  for (const [name, text] of scaleSheets) {
+    assert.ok(
+      !/--mono-size/.test(text),
+      `${name}: --mono-size 必须删除：代码 / 工具内容与正文同取 --font-size，不再另设编辑器字号档`,
+    );
+    assert.ok(
+      !/--vscode-editor-font-size/.test(text),
+      `${name}: 内容字号不许再读 --vscode-editor-font-size（编辑器字号只影响编辑器本体）`,
+    );
+  }
   assert.ok(/--mono:\s*var\(/.test(tokens), "等宽字族 --mono 仍保留（用户只要求字号来源统一）");
 
   // 滚动条**不在**设计像素的账上：它由 VS Code 的主题决定宽度与配色，我们不自绘
@@ -3725,62 +3757,138 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
     `uiScale.ts 的 UI_SCALE_BASE_PX（${baseFromTs}）必须与 tokens.css 里的基准字号（${baseFromCss}）一致`,
   );
 
-  // 注释里的 `@container` 字样与示例写法都不算数：先抹成等长空白，扫描才干净
-  let masked = css;
-  for (let i = masked.indexOf("/*"); i >= 0; i = masked.indexOf("/*", i + 2)) {
-    const end = masked.indexOf("*/", i + 2);
-    const stop = end < 0 ? masked.length : end + 2;
-    masked = `${masked.slice(0, i)}${" ".repeat(stop - i)}${masked.slice(stop)}`;
-  }
+  // 注释里的 `@container` 字样与示例写法都不算数：maskComments 已抹成等长空白。
+  // 所有样式共用同一套尺度约束；app.css 保留自己的独立校验，工具独立样式只额外收紧
+  // 字号档位与滚动条归属（app.css 的问卷输入框 / 轮次横条是既有例外，不在这里改动）。
+  const containerConds = new Map<string, string[]>();
+  const offenders: string[] = [];
+  const LINE_WIDTH = /^(border|border-(?:top|right|bottom|left|block|inline)|border-width|outline|text-decoration-thickness)$/;
+  const FONT_TOKEN = /^var\(--font-size(?:-(?:body|sm|xs|2xs))?\)$/;
+  const fontSizes = new Map<string, Map<string, string[]>>();
 
-  // 所有宽度类断点都必须是 `calc(N em / 13)`：裸 px 的容器查询与任何宽度类媒体查询都不
-  // 跟着倍率走（媒体查询的 em 固定按初始 16px 算，所以那边没有可用写法）。
-  // 条件文本里自带括号（`calc(...)`），所以要按括号配对取，不能正则截到第一个 `)`。
-  const containerConds: string[] = [];
-  for (let i = masked.indexOf("@container"); i >= 0; i = masked.indexOf("@container", i + 1)) {
-    const open = masked.indexOf("(", i);
-    let depth = 0;
-    for (let j = open; j < masked.length; j += 1) {
-      if (masked[j] === "(") depth += 1;
-      else if (masked[j] === ")") {
-        depth -= 1;
-        if (depth === 0) {
-          containerConds.push(masked.slice(open + 1, j));
-          break;
+  for (const { name, text, masked } of sheets) {
+    // 所有宽度类断点都必须是 `calc(N em / 13)`：裸 px 的容器查询与任何宽度类媒体查询都不
+    // 跟着倍率走（媒体查询的 em 固定按初始 16px 算，所以那边没有可用写法）。
+    // 条件文本里自带括号（`calc(...)`），所以要按括号配对取，不能正则截到第一个 `)`。
+    const conditions: string[] = [];
+    for (let i = masked.indexOf("@container"); i >= 0; i = masked.indexOf("@container", i + 1)) {
+      const open = masked.indexOf("(", i);
+      if (open < 0) continue;
+      let depth = 0;
+      for (let j = open; j < masked.length; j += 1) {
+        if (masked[j] === "(") depth += 1;
+        else if (masked[j] === ")") {
+          depth -= 1;
+          if (depth === 0) {
+            conditions.push(masked.slice(open + 1, j));
+            break;
+          }
         }
       }
     }
-  }
-  assert.ok(containerConds.length >= 3, `宽度类容器查询至少三条（现在 ${containerConds.length} 条）`);
-  for (const cond of containerConds) {
+    containerConds.set(name, conditions);
+    for (const cond of conditions) {
+      assert.ok(
+        /^(max|min)-width:\s*calc\(\d+em \/ 13\)$/.test(cond),
+        `${name} 的容器查询条件必须是 calc(N em / 13) 形式，现在是 "${cond}"——裸 px 不跟界面倍率走`,
+      );
+    }
     assert.ok(
-      /^(max|min)-width:\s*calc\(\d+em \/ 13\)$/.test(cond),
-      `容器查询条件必须是 calc(N em / 13) 形式，现在是 "${cond}"——裸 px 不跟界面倍率走`,
+      !/@media[^{]*\b(max|min)-width/.test(text),
+      `${name} 不许再有宽度类媒体查询：它的 em 固定按初始 16px 算，阈值不会跟倍率走（改用容器查询）`,
     );
-  }
-  assert.ok(
-    !/@media[^{]*\b(max|min)-width/.test(css),
-    "不许再有宽度类媒体查询：它的 em 固定按初始 16px 算，阈值不会跟倍率走（改用容器查询）",
-  );
+    if (name === "extraTools.css") {
+      assert.deepStrictEqual(
+        conditions,
+        ["max-width: calc(600em / 13)", "max-width: calc(360em / 13)"],
+        "时间线容器的两档宽度断点必须保留，并随字号联动",
+      );
+    }
 
-  // 几何属性上的裸 px：除白名单（线宽、0、视口/容器量）外一律判失败。
-  const LINE_WIDTH = /^(border|border-(top|right|bottom|left|block|inline)|border-width|outline|text-decoration-thickness)$/;
-  const offenders: string[] = [];
-  for (const decl of masked.matchAll(/(?:^|[;{}])\s*(-{0,2}[A-Za-z][\w-]*)\s*:\s*([^;{}]*)/g)) {
-    const [, prop, value] = decl;
-    if (!/\d(?:\.\d+)?px/.test(value)) continue;
-    if (LINE_WIDTH.test(prop)) continue; // 发丝线恒定，不是尺寸
-    for (const px of value.matchAll(/(?<![\w.])(-?\d+(?:\.\d+)?)px/g)) {
-      if (Number(px[1]) !== 0) offenders.push(`${prop}: ${value.trim()}`);
+    // 几何属性上的裸 px：除白名单（线宽、0、视口/容器量）外一律判失败。
+    for (const decl of masked.matchAll(/(?:^|[;{}])\s*(-{0,2}[A-Za-z][\w-]*)\s*:\s*([^;{}]*)/g)) {
+      const [, prop, value] = decl;
+      if (!/\d(?:\.\d+)?px/.test(value)) continue;
+      if (LINE_WIDTH.test(prop)) continue; // 发丝线恒定，不是尺寸
+      for (const px of value.matchAll(/(?<![\w.])(-?\d+(?:\.\d+)?)px/g)) {
+        if (Number(px[1]) !== 0) offenders.push(`${name}: ${prop}: ${value.trim()}`);
+      }
+    }
+
+    if (name === "app.css") continue;
+    // 滚动条交给 VS Code：工具独立样式不得残留自绘伪元素，也不得覆盖标准滚动条配色 / 宽度。
+    const painted = [...masked.matchAll(/::-webkit-(?:scrollbar|resizer)[\w-]*/g)].map((match) => match[0]);
+    assert.deepStrictEqual(painted, [], `${name} 里不许再有自绘滚动条规则：${painted.join("、")}`);
+    assert.ok(
+      !/\bscrollbar-(?:color|width)\s*:/.test(masked),
+      `${name} 不得覆盖 VS Code 注入的标准滚动条配色或宽度`,
+    );
+
+    // 用户可见文字只取字号档位 token；图标字形尺寸（td-status / todo-detail-status）与
+    // 读屏保留、视觉收成圆点的 0 字号是既有例外，逐条精确放行。
+    for (const decl of masked.matchAll(/(?:^|[;{}])\s*font-size\s*:\s*([^;{}]+)/g)) {
+      const value = decl[1].trim();
+      const selector = selectorAt(masked, decl.index ?? 0);
+      const bySelector = fontSizes.get(name) ?? new Map<string, string[]>();
+      bySelector.set(selector, [...(bySelector.get(selector) ?? []), value]);
+      fontSizes.set(name, bySelector);
+      if (FONT_TOKEN.test(value) || value === "inherit") continue;
+      const iconGlyph =
+        (selector === ".td-status" || selector === ".todo-detail-status") && value === "calc(16 * var(--dp))";
+      const hiddenDot =
+        selector === ".row-body:has(> .tool-card.is-terminal) .tool-card-state" && value === "0";
+      assert.ok(
+        iconGlyph || hiddenDot,
+        `${name} 的 ${selector} 字号 "${value}" 不是字号档位 token，也不是既有图标 / 隐藏文本例外`,
+      );
+    }
+    for (const decl of masked.matchAll(/(?:^|[;{}])\s*font\s*:\s*([^;{}]+)/g)) {
+      const value = decl[1].trim();
+      const selector = selectorAt(masked, decl.index ?? 0);
+      assert.ok(
+        value === "inherit" || /^var\(--font-size(?:-(?:body|sm|xs|2xs))?\)(?:\s*\/|\s)/.test(value),
+        `${name} 的 ${selector} font 简写必须使用字号档位 token 或 inherit，现在是 "${value}"`,
+      );
     }
   }
+  assert.ok(
+    (containerConds.get("app.css")?.length ?? 0) >= 3,
+    `app.css 的宽度类容器查询至少三条（现在 ${containerConds.get("app.css")?.length ?? 0} 条）`,
+  );
   assert.deepStrictEqual(
     offenders,
     [],
     `几何量必须写成 calc(N * var(--dp))（0px 与线宽除外），这些还是裸 px：\n${offenders.join("\n")}`,
   );
+
+  const fontOf = (file: string, selector: string): string[] => {
+    const values = fontSizes.get(file)?.get(selector);
+    assert.ok(values && values.length > 0, `${file} 里找不到 ${selector} 的 font-size`);
+    return values;
+  };
+  assert.deepStrictEqual(
+    fontOf("extraTools.css", ".extra-timeline-progress > strong"),
+    ["var(--font-size-body)"],
+    "进度大数字在宽窄容器都取最大文字档位",
+  );
+  for (const selector of [".extra-timeline-meta", ".extra-timeline-copy > span:last-child", ".extra-timeline-task-progress"]) {
+    assert.deepStrictEqual(
+      fontOf("extraTools.css", selector),
+      ["var(--font-size-2xs)"],
+      `${selector} 的辅助小字取 2xs 档位，窄容器不再退回写死的 10px`,
+    );
+  }
+  assert.ok(
+    fontOf("extraTools.css", ".extra-timeline-heading > strong").includes("var(--font-size-xs)"),
+    "窄容器标题降一档为 xs，进度大数字仍高于标题",
+  );
+  assert.deepStrictEqual(
+    fontOf("tool-files.css", ".tool-present-output"),
+    ["var(--font-size)"],
+    "present 原始回执正文取扩展正文基准字号 --font-size",
+  );
 }
-console.log("styles: 界面尺度（设计像素 / 倍率 / 断点）✓");
+console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独立样式字号与滚动条）✓");
 
 // ---------- 工具行对齐官方：leading 槽位、分隔点与专用卡容器 ----------
 {

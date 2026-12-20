@@ -222,7 +222,7 @@
   white-space: normal;
 }
 
-/* 官方 `.output`：8dp 上下留白、12dp 内边距、圆角底色框，等宽 12dp 原文可折行 */
+/* 官方 `.output`：8dp 上下留白、12dp 内边距、圆角底色框，等宽原文取正文基准字号可折行 */
 .tool-present-output {
   margin: calc(8 * var(--dp)) calc(4 * var(--dp));
   padding: calc(12 * var(--dp));
@@ -231,7 +231,7 @@
   background: var(--node-body-bg);
   color: var(--description);
   font-family: var(--mono);
-  font-size: calc(var(--font-size) - 1px);
+  font-size: var(--font-size);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

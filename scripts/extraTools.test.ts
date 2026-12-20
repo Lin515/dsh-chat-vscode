@@ -982,7 +982,7 @@ const RECEIPT: TimelineTaskReceipt = {
   assert.ok(!css.includes("timeline-card-open"), "不放打开任务树的按钮样式");
   assert.ok(!css.includes(".extra-timeline-task:hover"), "只读任务行没有悬停底色");
   assert.ok(css.includes("@container extra-timeline-card"), "窄侧栏容器查询");
-  assert.ok(css.includes("@container extra-timeline-card (max-width: 360px)"));
+  assert.ok(css.includes("@container extra-timeline-card (max-width: calc(360em / 13))"), "容器断点随字号联动");
   console.log("extraTools: extraTools.css 样式不变量（去框不重复 / 子网格 / 限高 / 只读行 / 容器查询）✓");
 }
 
