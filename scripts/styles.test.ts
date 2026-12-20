@@ -3887,6 +3887,19 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
     ["var(--font-size)"],
     "present 原始回执正文取扩展正文基准字号 --font-size",
   );
+  // 窄容器里的时间线元信息末项必须能收缩换行：长英文时间文本不能靠 nowrap 撑出卡片。
+  const extraMasked = sheets.find((sheet) => sheet.name === "extraTools.css")?.masked ?? "";
+  const narrowTimeline = /@container extra-timeline-card \(max-width: calc\(360em \/ 13\)\) \{([\s\S]*?)\n\}/.exec(
+    extraMasked,
+  )?.[1];
+  assert.ok(narrowTimeline, "extraTools.css 应有时间线窄容器断点");
+  const metaTail = /\.extra-timeline-meta > span:last-child\s*\{([\s\S]*?)\}/.exec(narrowTimeline)?.[1];
+  assert.ok(metaTail, "窄容器下时间线元信息末项要有独立规则");
+  assert.match(metaTail, /max-width:\s*100%/u, "时间线元信息末项不能超过容器宽度");
+  assert.match(metaTail, /min-width:\s*0/u, "时间线元信息末项要能收缩到内容宽度以下");
+  assert.match(metaTail, /white-space:\s*normal/u, "时间线元信息末项要允许换行");
+  assert.match(metaTail, /overflow-wrap:\s*anywhere/u, "长英文时间文本要能在任意位置折行");
+  assert.doesNotMatch(metaTail, /white-space:\s*nowrap/u, "窄容器下时间线元信息末项不能继续 nowrap");
 }
 console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独立样式字号与滚动条）✓");
 

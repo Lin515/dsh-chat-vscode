@@ -410,8 +410,15 @@
     flex-wrap: wrap;
   }
 
+  /* 长英文时间文本在窄栏里可收缩换行，不能靠 nowrap 撑出卡片。 */
   .extra-timeline-meta > span:last-child {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     margin-inline-start: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: end;
   }
 
   .extra-timeline-task-progress > span:first-child:not(:last-child),
