@@ -589,7 +589,9 @@ export const Message = memo(function Message({
   const replyText = lastTextSegment(message.segments)?.text ?? "";
 
   // 整轮控件文案（官方 `message.turnProcess.*`）：停止 / 失败不显示用时；已完成有
-  // 计时就显示「已完成，用时 X」，没有计时数据（如历史窗口缺起点）只显示「已完成」。
+  // 计时就显示「已完成，用时X」，没有计时数据（如历史窗口缺起点）只显示「已完成」。
+  // 中文「用时」后不留空格是本扩展有意的显示口径（官方 Web 留空格），见
+  // `messages.ts` 的 `turnProcessTook`；不要为了对齐官方再加回空格。
   const turnDuration = message.turnStats?.ranForMs
     ?? (message.endedAt !== undefined ? message.endedAt - message.ts : undefined);
   const turnLabel = outcome === "stopped" ? texts.stopped

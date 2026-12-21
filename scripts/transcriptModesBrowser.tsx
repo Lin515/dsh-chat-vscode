@@ -65,7 +65,15 @@ export function run(): { checks: number } {
     // ---------- 标准：整轮收起 → 组头收起 → 行正文；已结算思考带首行预览 ----------
     show("standard");
     let control = one(".turn-process");
-    check(control?.textContent === "已完成，用时 3秒", "整轮控件显示官方口径的已完成 + 用时");
+    check(control?.textContent === "已完成，用时3秒", "整轮控件显示已完成 + 用时（中文「用时」后不留空格）");
+    check(
+      dictionaryFor("zh").turnProcessTook("34分45秒") === "已完成，用时34分45秒",
+      "中文整轮用时文案不加空格（本扩展口径，勿对齐 Web）",
+    );
+    check(
+      dictionaryFor("en").turnProcessTook("34m45s") === "Completed in 34m45s",
+      "英文整轮用时文案保留词间空格",
+    );
     check(control?.getAttribute("aria-expanded") === "false", "标准：已完成轮次默认收起");
     check(control?.hasAttribute("disabled") === false, "标准：整轮控件可点");
     check(one(".process-group-head") === null, "整轮收起时过程组头不可见");

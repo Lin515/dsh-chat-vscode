@@ -615,8 +615,10 @@ export const MESSAGES = {
   stepProcessSeparator: { zh: " · ", en: " · " },
   // 整轮控件（官方 `message.turnProcess.*`）：已完成 / 用时 / 失败；停止沿用 `stopped`。
   turnProcessWorked: { zh: "已完成", en: "Completed" },
+  // 中文「用时」与时长之间不留空格：这是本扩展有意的显示口径（比官方 Web 的
+  // 「已完成，用时 」更贴合中文排版），不要为了对齐官方再加回空格。英文保留词间空格。
   turnProcessTook: {
-    zh: (duration: string) => `已完成，用时 ${duration}`,
+    zh: (duration: string) => `已完成，用时${duration}`,
     en: (duration: string) => `Completed in ${duration}`,
   },
   turnProcessFailed: { zh: "处理失败", en: "Failed" },

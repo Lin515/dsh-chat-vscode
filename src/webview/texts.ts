@@ -204,7 +204,7 @@ export interface Texts {
   stepProcessSharedPrefix: (first: string, second: string) => string;
   stepProcessMore: (title: string) => string;
   stepProcessSeparator: string;
-  /** 整轮控件文案（官方 `message.turnProcess.*`）：已完成 / 已完成，用时 X / 处理失败。 */
+  /** 整轮控件文案（官方 `message.turnProcess.*`）：已完成 / 已完成，用时X（中文用时后不留空格，本扩展口径）/ 处理失败。 */
   turnProcessWorked: string;
   turnProcessTook: (duration: string) => string;
   turnProcessFailed: string;
