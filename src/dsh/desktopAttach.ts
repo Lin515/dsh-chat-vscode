@@ -16,8 +16,14 @@
  * 而它不在凭据文件里。所以先按 30 天签，被拒就**重读密钥**、改用 1 天再签一次
  * （两次都拒才算"不可连接"）。
  *
+ * **复用已签的票**：桌面端把每张新票记成一条设备绑定，满有效期才清。所以同一扩展宿主里
+ * 只要端点与密钥没变、离过期还远，就复用上一张被接受的票，不在每次心跳探测时现签。
+ * 长期票只放内存；缓存失效时由持有者清空旧记录并换一个全新的缓存对象，在途旧调用
+ * 只持有旧对象，写不回也清不掉新一代缓存。
+ *
  * 需求与边界见 `docs/design-desktop.md`；这里只落机制，不碰界面与选路。
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_COOKIE_LIFETIME_MS, mintBrowserCookie, scanBrowserSessionSecret, SHORT_COOKIE_LIFETIME_MS } from "./browserSession";
@@ -123,7 +129,33 @@ export interface DesktopDeps {
   verifyCookie(baseUrl: string, cookie: string): Promise<"ok" | "rejected" | "unreachable">;
   now(): number;
   log(line: string): void;
+  /**
+   * 已签出的票（可选；省缺就每次现签）。生产实现给一个常驻对象，同一扩展宿主里反复探测
+   * 就复用同一张票，见 `attachDesktopHost`「复用已签的票」。
+   */
+  cookieCache?: DesktopCookieCache;
 }
+
+/** 一张已被服务端接受过的票。只记密钥的摘要，不存密钥原文。 */
+export interface CachedDesktopCookie {
+  authority: string;
+  secretDigest: string;
+  header: string;
+  expiresAt: number;
+}
+
+/** 票的存放处（可变对象：`attachDesktopHost` 读写 `current`）。 */
+export interface DesktopCookieCache {
+  current?: CachedDesktopCookie;
+}
+
+/**
+ * 复用已签票的余量：剩余有效期不足它就重签。
+ *
+ * 桌面端把**每张新票**记成一条设备绑定（满有效期才清），每加一条还要重写整份凭据文件；
+ * 心跳每拍都现签会让绑定随探测次数持续增加，凭据文件也会被反复整份重写。
+ */
+export const COOKIE_REUSE_MARGIN_MS = 60 * 60 * 1000;
 
 /**
  * 发现端点（认人 + 找口 + 确认）。找不到给 undefined。
@@ -165,24 +197,71 @@ export async function discoverDesktopEndpoint(
 
 /** 发现 + 鉴权：可连接时连票一起给（票按凭据对待，调用方只在本次连接里持有）。 */
 export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttachResult> {
+  // 在第一个 await 之前记住缓存对象：失效方会清空旧 current 并换上新对象，
+  // 在途旧调用之后只可能读写旧对象，无法回填、覆盖或清掉新一代缓存。
+  const cache = deps.cookieCache;
   const endpoint = await discoverDesktopEndpoint(deps);
   if (!endpoint) return { kind: "not-running" };
+  // 首次签票或复用判定都只需要这一份密钥；只有真正被服务端拒后才重读。
+  let secret = readSigningSecret(deps);
+  if (secret === undefined) {
+    if (cache?.current) cache.current = undefined;
+    return { kind: "no-credential" };
+  }
+  // 复用已签的票：同一端点、同一把密钥、离过期还远，就不再签新票（见 `COOKIE_REUSE_MARGIN_MS`）。
+  // 端口变化、临近过期等未命中不比较密钥摘要，直接拿已读到的密钥走下面的签票阶梯。
+  const cached = cache?.current;
+  if (cache && cached) {
+    if (
+      cached.authority === endpoint.authority &&
+      cached.expiresAt - deps.now() > COOKIE_REUSE_MARGIN_MS &&
+      cached.secretDigest === secretDigest(secret)
+    ) {
+      const verdict = await deps.verifyCookie(endpoint.baseUrl, cached.header);
+      if (verdict === "ok") return { kind: "attached", ...endpoint, cookie: cached.header };
+      if (verdict === "unreachable") return { kind: "not-running" };
+      // 真正被拒：缓存作废，下一次签票重读密钥（凭据文件是活文件）
+      deps.log("[desktop] 复用的票被拒，改签新票");
+      secret = undefined;
+    }
+    cache.current = undefined;
+  }
   // 有效期阶梯：先默认 30 天，被拒再重读密钥、改用 1 天（见文件头）
   const lifetimes = [DEFAULT_COOKIE_LIFETIME_MS, SHORT_COOKIE_LIFETIME_MS];
   for (const [attempt, lifetimeMs] of lifetimes.entries()) {
     // 第二次**重读**密钥：服务端可能刚把记录换掉（凭据文件是活文件）
-    const text = deps.credentialText();
-    if (text === undefined) return { kind: "no-credential" };
-    const secret = scanBrowserSessionSecret(text);
+    if (secret === undefined) secret = readSigningSecret(deps);
     if (secret === undefined) return { kind: "no-credential" };
     const cookie = mintBrowserCookie({ authority: endpoint.authority, secret, issuedAt: deps.now(), lifetimeMs });
     if (!cookie) return { kind: "no-credential" };
     const verdict = await deps.verifyCookie(endpoint.baseUrl, cookie.header);
-    if (verdict === "ok") return { kind: "attached", ...endpoint, cookie: cookie.header };
+    if (verdict === "ok") {
+      if (cache) {
+        cache.current = {
+          authority: endpoint.authority,
+          secretDigest: secretDigest(secret),
+          header: cookie.header,
+          expiresAt: cookie.expiresAt,
+        };
+      }
+      return { kind: "attached", ...endpoint, cookie: cookie.header };
+    }
     if (verdict === "unreachable") return { kind: "not-running" };
     deps.log(`[desktop] 票被拒（第 ${attempt + 1} 次，有效期 ${Math.round(lifetimeMs / 3_600_000)}h）`);
+    secret = undefined;
   }
   return { kind: "rejected" };
+}
+
+/** 同步读一次凭据并取出签名密钥；读不到或格式不对给 undefined。 */
+function readSigningSecret(deps: Pick<DesktopDeps, "credentialText">): string | undefined {
+  const text = deps.credentialText();
+  return text === undefined ? undefined : scanBrowserSessionSecret(text);
+}
+
+/** 密钥的摘要：只用来判断"还是不是同一把密钥"，缓存里不留密钥原文。 */
+function secretDigest(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex");
 }
 
 /**
@@ -218,6 +297,13 @@ export interface DesktopLaunch {
 
 export interface DesktopStartOptions {
   deps: DesktopDeps;
+  /**
+   * 发现 + 鉴权入口（可选；省缺直接调用 `attachDesktopHost`）。
+   *
+   * 管理器传自身的 `probeDesktop(true)`：启动轮询与心跳 / 按钮共用同一份在途探测、
+   * 10 秒结论与长期票缓存；轮询连上后结论也会更新，下一次普通探测不必等 TTL 过期。
+   */
+  probe?(deps: DesktopDeps): Promise<DesktopAttachResult>;
   /**
    * 拉起可执行文件（抛 `DesktopStartError` 表示起不来）。
    *
@@ -267,9 +353,10 @@ export async function startDesktopAndWait(options: DesktopStartOptions): Promise
   const deadline = deps.now() + options.timeoutMs;
   /** 这个判据只算一次：算过之后照旧等超时，免得每一轮都去查一次进程表。 */
   let exitJudged = false;
+  const probe = options.probe ?? attachDesktopHost;
   for (;;) {
     checkStopped();
-    const result = await attachDesktopHost(deps);
+    const result = await probe(deps);
     checkStopped();
     if (result.kind === "attached") return result;
     // 凭据类失败重试也没用（与"还没起来"不同）：立刻如实报出去
@@ -296,6 +383,7 @@ export async function startDesktopAndWait(options: DesktopStartOptions): Promise
 export function productionDesktopDeps(executable: string, log: (line: string) => void): DesktopDeps {
   return {
     executable: executable.trim(),
+    cookieCache: {},
     commandLines: fetchCommandLines,
     listenPorts: fetchListenPorts,
     credentialText: () => {

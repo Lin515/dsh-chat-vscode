@@ -1994,7 +1994,12 @@ export class ChatController implements vscode.Disposable {
         // 这一刻探不到（正在启动 / 刚被关掉）：什么都不发起，下个心跳重探；手里那条
         // 客户端自己退避重连（它连的正是刚消失的那个端点）
         if (current.kind !== "attached") return;
-        if (this.client && sameEndpoint(current.baseUrl, this.client.baseUrl)) return;
+        if (this.client && sameEndpoint(current.baseUrl, this.client.baseUrl)) {
+          // 票临近过期时管理器会重签；同端点探测带回的新票只原地更新当前客户端
+          // （未来 HTTP 请求与 ws 重连都读它），不重建这条连接。
+          this.refreshDesktopCookie(this.client, current.cookie);
+          return;
+        }
         if (!this.attempts.retryable) return;
         // 只借它那句"按原目标重建"：`ensure()` 会在桌面端那一支重新发现、重新签票
         await this.reconnectPeer({ baseUrl: current.baseUrl, owned: false, ownership: "desktop" });
@@ -2042,9 +2047,22 @@ export class ChatController implements vscode.Disposable {
     // 上一次 `ensure()` 留下的，拿它比对会永远"端点没变"。
     if (this.target.kind === "desktop") {
       if (!facts.desktopAttachable) return;
+      // 探测是异步的：回来时用户可能已换目标（包括换成同地址的非桌面客户端）或点了停止。
+      // 这一拍只认发起时的当前客户端；迟到的结果既不许给它换票，也不许再发起连接。
+      const watchedClient = this.client;
       const probe = await this.server.probeDesktop(false);
-      const baseUrl = probe.kind === "attached" ? probe.baseUrl : undefined;
-      if (this.client && baseUrl && sameEndpoint(baseUrl, this.client.baseUrl)) return;
+      if (
+        this.target?.kind !== "desktop" ||
+        !this.attempts.autoReconnect ||
+        !this.attempts.retryable ||
+        this.client !== watchedClient
+      ) {
+        return;
+      }
+      if (probe.kind === "attached" && watchedClient && sameEndpoint(probe.baseUrl, watchedClient.baseUrl)) {
+        this.refreshDesktopCookie(watchedClient, probe.cookie);
+        return;
+      }
       await this.ensureConnected({ start: false, target: "desktop" });
       return;
     }
@@ -2052,6 +2070,17 @@ export class ChatController implements vscode.Disposable {
     const info = this.server.snapshot().status.info;
     if (this.client && info && sameEndpoint(info.baseUrl, this.client.baseUrl)) return;
     await this.ensureConnected({ start: false, target: this.target.kind });
+  }
+
+  /**
+   * 把调用方已确认“仍是当前桌面客户端、同端点”的探测新票装回客户端。
+   *
+   * 票为空或与客户端手里相同时不动；只调用 `useSessionCookie`——`DshClient` 的后续
+   * HTTP 请求与 ws 重连都读这一份 cookie，不重建客户端、不强制断开；票值不进日志或异常。
+   */
+  private refreshDesktopCookie(client: DshClient, cookie: string | undefined): void {
+    if (!cookie || client.sessionCookie === cookie) return;
+    client.useSessionCookie(cookie);
   }
 
   /**

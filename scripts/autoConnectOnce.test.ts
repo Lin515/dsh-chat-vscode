@@ -25,6 +25,10 @@
  * （webview）的 `ready` 完全可能更早。那一趟必须**不消费**恢复 hint：烧掉它，连接落地后
  * `onConnected` 只会补一条空壳，用户的历史会话再没有人接回来。
  *
+ * 桌面端同端点心跳换票：管理器重签后的新票只原地更新仍是当前客户端的 cookie（已连接 /
+ * 断线重连）；迟到探测、换目标（含同地址非桌面客户端）、停止或换端口时不得写错客户端，
+ * 也不得复活已停止的连接。
+ *
  * 驱动的是**真 `ChatController`**（`vscode` 由 esbuild alias 指到 `vscodeTestStub`），
  * 只有管理器与客户端是假的：`createClient` 是控制器里唯一的造客户端 seam（见
  * `connectionAttempts.ts`）。全程离线、不起真实 DSH、不发真实模型消息、不消耗 token。
@@ -76,6 +80,9 @@ class FakeClient {
   disposed = 0;
   /** 生产里 `DshClient` 也留着一份（已去尾斜杠）——心跳靠它判"端点变没变"。 */
   readonly baseUrl: string;
+  /** 与 `DshClient` 同口径：票由 `useSessionCookie` 写入，后续请求与 ws 重连读这一份。 */
+  private cookie = "";
+  readonly cookieUses: string[] = [];
   readonly calls: string[] = [];
   readonly rows: { sessionId: string; cwd: string; blank: boolean; updatedAt: number; running: boolean }[];
   private readonly listeners: ((state: string) => void)[] = [];
@@ -96,7 +103,11 @@ class FakeClient {
   }
 
   async authenticate(): Promise<void> {}
-  useSessionCookie(): void {}
+  get sessionCookie(): string { return this.cookie; }
+  useSessionCookie(cookie: string): void {
+    this.cookie = cookie;
+    this.cookieUses.push(cookie);
+  }
   connect(): void {}
   onDidChangeState(listener: (state: string) => void): void {
     this.listeners.push(listener);
@@ -199,8 +210,12 @@ interface Harness {
   stopCalls: Record<string, unknown>[];
   /** `setAutoConnect` 收到的值（热配置只该动这里）。 */
   autoConnectValues: boolean[];
+  /** 控制器写出的开发日志（断言票值没有被记进去）。 */
+  logs: string[];
   /** 两轴探测被执行了几次（"重复调用有没有重新选路"的判据）。 */
   probeCalls(): number;
+  /** 还被闸门卡住的桌面端探测数。 */
+  pendingDesktopProbes(): number;
   /** 外部 HTTP 探测被执行了几次。 */
   externalProbeCalls(): number;
   resolveEnsure(index: number, info: unknown): void;
@@ -210,6 +225,11 @@ interface Harness {
   /** 管理器快照里那份"内部就绪"的记忆（心跳用它判端点变没变）。 */
   setStatusInfo(info: unknown): void;
   setDesktopUrl(url: string): void;
+  /** 后续桌面端探测交回的新票（非空 `name=value`，模拟管理器重签后的结果）。 */
+  setDesktopCookie(cookie: string): void;
+  /** 让接下来第 `skip + 1` 次桌面端探测卡在闸门里（0 = 下一次）。 */
+  holdDesktopProbeAfter(skip?: number): void;
+  releaseDesktopProbe(): void;
   /**
    * 给控制器一个"能用的工作目录"（`hasWorkspaceDir()` 只认打开的文件夹或 `newSessionCwd`）。
    * 建空壳那条自动路径必须有它，否则窗口停在"无会话的空态"，与"有没有连上"无关。
@@ -218,7 +238,7 @@ interface Harness {
   /** 卡住下一次 `probeRunning()`（模拟"探测要发一次 HTTP，还没来得及回来"）。 */
   holdProbe(): void;
   releaseProbe(): void;
-  heartbeat(): Promise<void>;
+  heartbeat(rounds?: number): Promise<void>;
 }
 
 interface Deferred {
@@ -255,6 +275,7 @@ function makeHarness(
   const ensureCalls: { start?: boolean; target?: string }[] = [];
   const stopCalls: Record<string, unknown>[] = [];
   const autoConnectValues: boolean[] = [];
+  const logs: string[] = [];
   const clientGates: Deferred[] = [];
   const clients: FakeClient[] = [];
   let supervisorAlive = options.supervisorAlive ?? false;
@@ -264,11 +285,14 @@ function makeHarness(
   let heartbeatHook: (() => void) | undefined;
   let holdNextProbe = false;
   let probeCount = 0;
+  let desktopProbeHoldAfter: number | undefined;
+  const desktopProbeGates: Deferred[] = [];
   let externalProbeCount = 0;
   const probeGates: Deferred[] = [];
-  const desktopAttachable = options.desktopAttachable === true;
-  const desktopConfigured = options.desktopConfigured ?? desktopAttachable;
+  let desktopAttachable = options.desktopAttachable === true;
+  const desktopConfigured = options.desktopConfigured ?? (options.desktopAttachable === true);
   let desktopUrl = "http://127.0.0.1:7777/";
+  let desktopCookie = "desktop-cookie";
 
   const server = {
     externalUrl: options.externalUrl,
@@ -289,7 +313,15 @@ function makeHarness(
       return options.probeExternal ? options.probeExternal() : false;
     },
     async probeDesktop() {
-      return desktopAttachable ? { kind: "attached", baseUrl: desktopUrl, cookie: "desktop-cookie" } : { kind: "not-running" };
+      // 结果代表发起时看到的端点与票：卡住时用户换了端口 / 票，旧探测回来仍是旧快照。
+      const result = desktopAttachable ? { kind: "attached", baseUrl: desktopUrl, cookie: desktopCookie } : { kind: "not-running" };
+      if (desktopProbeHoldAfter !== undefined && desktopProbeHoldAfter-- === 0) {
+        desktopProbeHoldAfter = undefined;
+        const gate = deferred();
+        desktopProbeGates.push(gate);
+        await gate.promise;
+      }
+      return result;
     },
     snapshot() {
       return { target: undefined, status: { state: "stopped", info: statusInfo }, connected, startAllowed: true };
@@ -322,7 +354,9 @@ function makeHarness(
 
   const controller = new ChatController(
     server as never,
-    () => undefined,
+    (line: string) => {
+      logs.push(line);
+    },
     fakeMemento() as never,
     fakeMemento() as never,
     { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
@@ -340,7 +374,9 @@ function makeHarness(
     ensureCalls,
     stopCalls,
     autoConnectValues,
+    logs,
     probeCalls: () => probeCount,
+    pendingDesktopProbes: () => desktopProbeGates.length,
     externalProbeCalls: () => externalProbeCount,
     resolveEnsure(index: number, info: unknown) {
       const ownership = (info as { ownership?: unknown } | undefined)?.ownership;
@@ -362,17 +398,40 @@ function makeHarness(
     setDesktopUrl(url: string) {
       desktopUrl = url;
     },
+    setDesktopCookie(cookie: string) {
+      desktopCookie = cookie;
+    },
+    holdDesktopProbeAfter(skip = 0) {
+      desktopProbeHoldAfter = skip;
+    },
+    releaseDesktopProbe() {
+      for (const gate of desktopProbeGates.splice(0)) gate.resolve(undefined);
+    },
     holdProbe() {
       holdNextProbe = true;
     },
     releaseProbe() {
       for (const gate of probeGates.splice(0)) gate.resolve(undefined);
     },
-    async heartbeat() {
+    async heartbeat(rounds = 6) {
       heartbeatHook?.();
-      await settle(6);
+      await settle(rounds);
     },
   };
+}
+
+/** 起一条已连接的桌面端：走真实连接入口，再把管理器那轮 ensure 的结果交回来。 */
+async function connectedDesktopHarness(
+  initialCookie: string,
+  options: Parameters<typeof makeHarness>[0] = {},
+): Promise<Harness> {
+  const h = makeHarness({ commandConfigured: false, desktopAttachable: true, ...options });
+  const connecting = h.controller.connectDesktop();
+  await settle(2);
+  h.resolveEnsure(0, { baseUrl: "http://127.0.0.1:7777/", cookie: initialCookie, ownership: "desktop" });
+  await connecting;
+  await settle(12);
+  return h;
 }
 
 console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱动真控制器，offline stub）");
@@ -889,24 +948,31 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
   const userNew = h.controller.newSession("v1");
   await settle(4);
   check("首次新建选桌面端且允许启动", h.ensureCalls[0]?.target === "desktop" && h.ensureCalls[0]?.start === true, JSON.stringify(h.ensureCalls));
-  const desktopInfo = (baseUrl: string) => ({ baseUrl, cookie: "desktop-cookie", ownership: "desktop" });
+  const desktopInfo = (baseUrl: string, cookie = "desktop-cookie") => ({ baseUrl, cookie, ownership: "desktop" });
   h.resolveEnsure(0, desktopInfo("http://127.0.0.1:7777/"));
   await userNew;
   await settle();
   check("通用入口保存桌面端粘性目标", h.internals.target?.kind === "desktop", JSON.stringify(h.internals.target));
   check("首次连接成功", h.internals.connection === "connected", h.internals.connection);
 
+  h.setDesktopCookie("dsh-desktop-cookie-new-port");
   h.setDesktopUrl("http://127.0.0.1:8888/");
   h.clients[0].emit("disconnected");
   await h.heartbeat();
   check(
-    "桌面端换口后心跳重连原目标且禁止启动",
-    h.ensureCalls.length === 2 && h.ensureCalls[1].target === "desktop" && h.ensureCalls[1].start === false,
-    JSON.stringify(h.ensureCalls),
+    "桌面端换口后心跳重连原目标且禁止启动，新票不写进仍在手里的旧客户端",
+    h.ensureCalls.length === 2 && h.ensureCalls[1].target === "desktop" && h.ensureCalls[1].start === false &&
+      h.clients[0].sessionCookie === "desktop-cookie" && h.clients[0].cookieUses.join(",") === "desktop-cookie",
+    `${JSON.stringify(h.ensureCalls)} cookie=${h.clients[0].sessionCookie}`,
   );
-  h.resolveEnsure(1, desktopInfo("http://127.0.0.1:8888/"));
+  h.resolveEnsure(1, desktopInfo("http://127.0.0.1:8888/", "dsh-desktop-cookie-new-port"));
   await settle();
-  check("旧客户端收掉、新客户端接上新端口", h.clients.length === 2 && h.clients[0].disposed === 1 && h.clients[1].baseUrl === "http://127.0.0.1:8888");
+  check(
+    "旧客户端收掉、新客户端接上新端口并用新票",
+    h.clients.length === 2 && h.clients[0].disposed === 1 &&
+      h.clients[1].baseUrl === "http://127.0.0.1:8888" && h.clients[1].sessionCookie === "dsh-desktop-cookie-new-port",
+    `clients=${h.clients.length} disposed=${h.clients[0].disposed} cookie=${h.clients[1]?.sessionCookie}`,
+  );
   check("换口后恢复已连接", h.internals.connection === "connected", h.internals.connection);
   h.controller.dispose();
 }
@@ -1070,12 +1136,126 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
   );
 }
 
+// ---------- 十六、桌面端同端点心跳换票：只原地更新当前客户端的 cookie ----------
+// 票临近过期时管理器会重签；已连接 / 断线重连都要把新票装回当前客户端（不重建连接）。
+// 迟到探测、换目标（含同地址非桌面客户端）、停止或换端口不许写错，也不许复活停止的连接。
+
+for (const [label, disconnected, oldCookie, newCookie] of [
+  ["已连接", false, "dsh-desktop-cookie-issued-connected", "dsh-desktop-cookie-renewed-connected"],
+  ["断线重连", true, "dsh-desktop-cookie-issued-retry", "dsh-desktop-cookie-renewed-retry"],
+] as const) {
+  const h = await connectedDesktopHarness(oldCookie);
+  const client = h.clients[0];
+  if (disconnected) { client.emit("disconnected"); await settle(12); }
+  h.setDesktopCookie(newCookie);
+  await h.heartbeat(30);
+  const afterFirst = client.cookieUses.join(",");
+  await h.heartbeat(30);
+  check(
+    `${label}桌面端同端点心跳：新票原地装回当前客户端，票没变不重写，票值不入日志`,
+    client.sessionCookie === newCookie && afterFirst === `${oldCookie},${newCookie}` && client.cookieUses.length === 2 &&
+      !h.logs.some((line) => line.includes(oldCookie) || line.includes(newCookie)),
+    `cookie=${client.sessionCookie} uses=${client.cookieUses.join(",")}`,
+  );
+  check(
+    `……${label}不重建、不断开、不新增 ensure`,
+    h.clients.length === 1 && client.disposed === 0 && h.ensureCalls.length === 1 && h.internals.client === client &&
+      h.internals.connection === (disconnected ? "connecting" : "connected"),
+    `connection=${h.internals.connection} disposed=${client.disposed} ensure=${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+// 迟到探测跨到同地址的另一条连接：已连接 / 断线重连都不许写给旧或新的外部客户端。
+for (const disconnected of [false, true]) {
+  const label = disconnected ? "断线重连" : "已连接";
+  const oldCookie = `dsh-desktop-cookie-issued-${disconnected ? "retry" : "connected"}-switch`;
+  const renewedCookie = `dsh-desktop-cookie-for-external-${disconnected ? "retry" : "connected"}`;
+  const h = await connectedDesktopHarness(oldCookie, { externalUrl: "http://127.0.0.1:7777/" });
+  const oldClient = h.clients[0];
+  if (disconnected) { oldClient.emit("disconnected"); await settle(12); }
+  h.setDesktopCookie(renewedCookie);
+  h.holdDesktopProbeAfter(disconnected ? 1 : 0); // 断线第一拍 probeFacts 不卡，卡住分支自己那次探测
+  await h.heartbeat(20);
+  const held = h.pendingDesktopProbes() === 1 && h.internals.client === oldClient;
+  const switching = h.controller.connectExternal();
+  await settle(4);
+  h.resolveEnsure(1, { baseUrl: "http://127.0.0.1:7777/", ownership: "external" });
+  await switching;
+  await settle(24);
+  const externalClient = h.clients[1];
+  h.releaseDesktopProbe();
+  await settle(30);
+  check(
+    `${label}迟到探测不写旧桌面客户端，也不写给切换后同地址的外部客户端；不补发 ensure`,
+    held && oldClient.sessionCookie === oldCookie && oldClient.cookieUses.join(",") === oldCookie &&
+      externalClient !== undefined && h.internals.client === externalClient && externalClient.sessionCookie === "" &&
+      externalClient.cookieUses.length === 0 && h.ensureCalls.length === 2 && h.clients.length === 2 &&
+      h.internals.target?.kind === "external",
+    `held=${held} old=${oldClient.sessionCookie} external=${externalClient?.sessionCookie} ensure=${JSON.stringify(h.ensureCalls)} target=${h.internals.target?.kind}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+{
+  const oldCookie = "dsh-desktop-cookie-issued-stop";
+  const h = await connectedDesktopHarness(oldCookie);
+  const client = h.clients[0];
+  client.emit("disconnected");
+  await settle(12);
+  h.setDesktopCookie("dsh-desktop-cookie-after-stop");
+  h.holdDesktopProbeAfter(1);
+  await h.heartbeat(20);
+  const held = h.pendingDesktopProbes() === 1 && h.internals.connection === "connecting";
+  h.controller.stopReconnect();
+  await settle(12);
+  h.releaseDesktopProbe();
+  await settle(30);
+  check(
+    "手动停止后迟到的断线心跳不写旧客户端，也不再 ensure 复活连接",
+    held && client.sessionCookie === oldCookie && client.cookieUses.join(",") === oldCookie && client.disposed === 1 &&
+      h.ensureCalls.length === 1 && h.internals.connection === "stopped" && h.internals.client === undefined,
+    `held=${held} cookie=${client.sessionCookie} ensure=${JSON.stringify(h.ensureCalls)} connection=${h.internals.connection}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+{
+  const oldCookie = "dsh-desktop-cookie-issued-stale";
+  const h = await connectedDesktopHarness(oldCookie);
+  const oldClient = h.clients[0];
+  h.setDesktopCookie("dsh-desktop-cookie-stale-probe");
+  h.holdDesktopProbeAfter(0);
+  await h.heartbeat(20);
+  const held = h.pendingDesktopProbes() === 1;
+  const reopening = h.controller.connectDesktop();
+  await settle(2);
+  h.resolveEnsure(1, { baseUrl: "http://127.0.0.1:7777/", cookie: "dsh-desktop-cookie-latest-reconnect", ownership: "desktop" });
+  await reopening;
+  await settle(24);
+  const newClient = h.clients[1];
+  h.releaseDesktopProbe();
+  await settle(30);
+  check(
+    "旧异步心跳不把旧票写给已接管的新桌面客户端，也不补发 ensure",
+    held && newClient !== undefined && newClient.sessionCookie === "dsh-desktop-cookie-latest-reconnect" &&
+      newClient.cookieUses.join(",") === "dsh-desktop-cookie-latest-reconnect" &&
+      oldClient.sessionCookie === oldCookie && oldClient.cookieUses.join(",") === oldCookie &&
+      h.ensureCalls.length === 2 && h.clients.length === 2 && h.internals.client === newClient,
+    `held=${held} new=${newClient?.sessionCookie} old=${oldClient.sessionCookie} ensure=${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
 if (failures > 0) {
   console.error(`\n✗ 自动连接只在扩展启动时做一次：${failures} 项未通过`);
   process.exitCode = 1;
 } else {
   console.log(
-    "\n✓ 自动连接只在扩展启动时做一次（重复调用只一条链 / 关掉不自动连 / 迟到选路让位 / 用户先停则一次都不连 / 普通断连按原目标接着接、绝不重建与拉起 / 热配置不触发连接 / 已知终结才回按钮态 / 换端点才重建 / ready 早于连接仍能接回历史会话 / 自动补壳不压用户动作 / 迟到的恢复作废 / 空命令时连内部那一档都不碰 / 守护存活与 TCP 可达分别注入时外部、内部、桌面选路优先级正确且只接不拉起）全通过",
+    "\n✓ 自动连接只在扩展启动时做一次（重复调用只一条链 / 关掉不自动连 / 迟到选路让位 / 用户先停则一次都不连 / 普通断连按原目标接着接、绝不重建与拉起 / 热配置不触发连接 / 已知终结才回按钮态 / 换端点才重建 / ready 早于连接仍能接回历史会话 / 自动补壳不压用户动作 / 迟到的恢复作废 / 空命令时连内部那一档都不碰 / 守护存活与 TCP 可达分别注入时外部、内部、桌面选路优先级正确且只接不拉起 / 桌面端同端点心跳只原地换票、旧探测不写错客户端也不复活停止的连接）全通过",
   );
   assert.ok(true);
 }

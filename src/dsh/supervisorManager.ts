@@ -441,12 +441,14 @@ export class SupervisorManager {
    * 为什么需要缓存：认人要查一次进程表（Windows 上是起 PowerShell 的一次 CIM 查询，秒级），
    * 而心跳 5 秒一拍、按钮文案与选路判据都读它。没有缓存就是每拍一次进程查询——为了一个
    * "桌面端在不在跑"的结论，代价明显不成比例。TTL 之内直接复用；用户显式动作（点按钮 /
-   * 激活期选路）**强制重探**，所以"刚启动的桌面端"不会被旧结论挡住。
+   * 激活期选路 / 启动轮询）**强制重探**，所以"刚启动的桌面端"不会被旧结论挡住。
    *
-   * 它同时是**票的缓存**：TTL 只有几秒，而票的有效期是天级（见 `browserSession.ts`），
-   * 所以复用是安全的。
+   * 长期复用的票不在这份结论里，而在 `this.desktop.cookieCache`（`attachDesktopHost` 读写）；
+   * `dropDesktopProbe` 会把两者一起作废，并摘掉在途探测引用，让旧结果写不回来。
    */
   private desktopProbe: { at: number; result: DesktopAttachResult } | undefined;
+  /** 同一时刻共享的在途探测：并发冷探测（强制与普通）只跑一趟，不重复签票。 */
+  private desktopProbeInFlight: Promise<DesktopAttachResult> | undefined;
 
   constructor(private readonly options: ManagerOptions) {
     this.group = options.group ?? groupForConfig(options.command);
@@ -766,26 +768,47 @@ export class SupervisorManager {
    * - `not-running` = 没找到进程 / 端口不是 DSH（**不等于失败**：桌面端可能正在启动）；
    * - `no-credential` / `rejected` = 凭据不可用（要用户动作，不重试）。
    *
-   * `force` 为假时复用 `DESKTOP_PROBE_TTL_MS` 之内的结论（见 `desktopProbe` 字段）。
-   * 没配可执行文件时**一次系统查询都不做**，直接给 `not-running`。
+   * `force` 为假时复用 `DESKTOP_PROBE_TTL_MS` 之内的完成结论（见 `desktopProbe` 字段）；
+   * `force` 为真时不命中这份完成结论，但已有在途探测时仍与它合并，并发冷探测只发现、
+   * 验票一次。没配可执行文件时**一次系统查询都不做**，直接给 `not-running`。
    */
   async probeDesktop(force = false): Promise<DesktopAttachResult> {
     if (!this.desktopConfigured) return { kind: "not-running" };
     const cached = this.desktopProbe;
     if (!force && cached && this.desktop.now() - cached.at < DESKTOP_PROBE_TTL_MS) return cached.result;
-    const result = await attachDesktopHost(this.desktop);
-    this.desktopProbe = { at: this.desktop.now(), result };
-    return result;
+    if (this.desktopProbeInFlight) return this.desktopProbeInFlight;
+    const promise = attachDesktopHost(this.desktop)
+      .then((result) => {
+        // 只有仍是当前这趟在途探测才回填：被 dropDesktopProbe 摘掉或已被新探测取代的旧结果不回填。
+        if (this.desktopProbeInFlight === promise) {
+          this.desktopProbe = { at: this.desktop.now(), result };
+        }
+        return result;
+      })
+      .finally(() => {
+        if (this.desktopProbeInFlight === promise) this.desktopProbeInFlight = undefined;
+      });
+    this.desktopProbeInFlight = promise;
+    return promise;
   }
 
   /**
-   * 丢掉桌面端的缓存结论。
+   * 丢掉桌面端的 10 秒结论与长期票，并作废这一代在途探测。
    *
-   * 两处要它：票被服务端拒（本机密钥与对面的不是同一把——**再探一次**才可能自愈）、
-   * 以及"发现到接入之间端口变了"（更新替换宿主）。缓存里存着票，所以它也顺带作废那张票。
+   * 真实请求认证被拒（`openDesktopClient` 的 `listSessions`）、发现阶段被拒 / 缺凭据
+   * （`ensureDesktop`）以及"发现到接入之间端口变了"（更新替换宿主）都要它。
+   * 只清 10 秒结论不够：长期票缓存会被下一次探测原样复用。这里同时摘掉在途探测引用、
+   * 清空旧票缓存并换上一个全新的缓存对象；在途旧探测只持有旧对象，既回填不了结论，
+   * 也覆盖或清不掉新票缓存。
    */
   dropDesktopProbe(): void {
     this.desktopProbe = undefined;
+    this.desktopProbeInFlight = undefined;
+    const previous = this.desktop.cookieCache;
+    if (previous) {
+      previous.current = undefined;
+      this.desktop.cookieCache = {};
+    }
   }
 
   /**
@@ -852,6 +875,9 @@ export class SupervisorManager {
     try {
       return await startDesktopAndWait({
         deps: this.desktop,
+        // 启动轮询与心跳 / 按钮共用同一份在途去重、10 秒结论与长期票缓存；
+        // 强制重探绕过旧的完成结论，轮询连上后把结论更新为 attached。
+        probe: () => this.probeDesktop(true),
         launch: (target) => this.launchDesktop(target),
         timeoutMs: DESKTOP_READY_TIMEOUT_MS,
         pollMs: DESKTOP_POLL_MS,
