@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.18.2（2026-12-22）
+
+### 中文
+
+- 修复：连接 DSH 桌面端后，定期连接检查不再反复新增设备绑定，避免长期使用时凭据文件持续膨胀、桌面端响应变慢甚至连接超时。
+- 修复：桌面端会话续期后，后续请求和断线重连会使用新凭据，无需中断当前连接。
+- 修复：手动停止连接后，尚未完成的桌面端连接检查不再触发自动重连。
+
+### English
+
+- Fixed: Periodic connection checks no longer create new device bindings on DSH Desktop, preventing credential file growth that could slow down the app or cause connection timeouts over time.
+- Fixed: When a DSH Desktop session is renewed, subsequent requests and reconnects use the new credentials without interrupting the current connection.
+- Fixed: A pending connection check no longer reconnects to DSH Desktop after you manually disconnect.
+
 ## 0.18.1（2026-12-21）
 
 ### 中文
