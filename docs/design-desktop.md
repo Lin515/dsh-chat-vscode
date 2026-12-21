@@ -65,7 +65,7 @@
 - cookie 形状（`browser-auth`）：名字 `dsh-auth-` + base64url(sha256(authority))；值 `v1.` + base64url(JSON{version, authority, issuedAt, expiresAt}) + `.` + base64url(HMAC-SHA256(secret, 该 JSON 串))。`COOKIE_PAYLOAD_VERSION` 为 1。
 - 验签本身是无状态的：`BrowserAuth.authenticate` 重算签名、比对 `authority`、检查有效期，不查发放台账。谁有密钥谁就能签出合法票（但通过认证后会留下设备绑定，见下一条）。
 - 有效期上限：请求的 `expiresAt - issuedAt` 不得超过 `connection` 行的 `cookieMaxAgeDays`（默认 30）。
-- **每张新票都会留下一条设备绑定**（桌面端 0.3.0-rc.4 实测）：服务端把通过认证的票按指纹记进凭据记录 `host-authentication-token/device-credentials-*`，满有效期才清，每加一条都重写整份 `.credentials.yaml`。所以扩展**复用已签的票**（`attachDesktopHost`「复用已签的票」）：同一扩展宿主里端点与密钥没变、剩余有效期超过 `COOKIE_REUSE_MARGIN_MS`，就不签新票。曾经每次心跳探测都现签，几个窗口一个月攒了两万多条，凭据文件涨到数 MB，把宿主拖到探测超时。
+- **每张新票都会留下一条设备绑定**（桌面端 0.3.0-rc.4 实测）：服务端把通过认证的票按指纹记进凭据记录 `host-authentication-token/device-credentials-*`，满有效期才清，每加一条都重写整份 `.credentials.yaml`。所以扩展**复用已签的票**（`attachDesktopHost`「复用已签的票」）：同一扩展宿主里端点与密钥没变、剩余有效期超过 `COOKIE_REUSE_MARGIN_MS`，就不签新票。若每次心跳探测都现签，绑定会随探测次数持续累积、凭据文件也会被反复整份重写；曾经的心跳现签实现因此把宿主拖到探测超时。票只在内存里缓存，缓存记录端点权威、密钥摘要、票头与过期时刻，不存密钥原文，也不落盘。
 - authority 必须与请求 `Host` 完全一致：统一用 `127.0.0.1:<port>`，不与 `localhost` 混用，否则票只对另一个地址有效。
 - 通道覆盖：`rpc-host` 的 `admit()` 先认 v1 浏览器 cookie（`isAuthenticated`），再退到 v2 操作者 cookie（`authenticateApi`），因此一元 HTTP 与 `/api/remote.mux` 升级握手都认这张票。
 - 信任栅栏：`isTrustedApiRequest` 接受 loopback Host，且无 `Origin` 时放行（扩展是 Node 客户端，不带 Origin）。
@@ -83,7 +83,11 @@
 
 `dshChat.desktopExecutable` 有三个用途：**收窄认人**（只认从该路径启动的进程，避免误认另一份安装；比较时路径分隔符归一、大小写不敏感）、**启动**（连接条上那两颗按钮）与**打开**（连上之后顶栏那颗「打开 DSH 桌面端」，见「浏览器访问」）。它为空时整条桌面端支路关闭（一次系统查询都不做）。
 
-**认人结论缓存 10 秒**（`SupervisorManager.desktopProbe`）：认人要查一次进程表（Windows 上是秒级的 CIM 查询），而心跳 5 秒一拍、按钮文案与激活期选路都读它。用户显式动作（点按钮 / 激活期选路）强制重探；连接**已建立**时不再探测（沿用上次结论，与外部那一轴同口径）。
+**认人 + 鉴权结论缓存 10 秒**（`SupervisorManager.desktopProbe`）：认人要查一次进程表（Windows 上是秒级的 CIM 查询），而心跳 5 秒一拍、按钮文案与激活期选路都读它。普通探测（`probeDesktop(false)`）在 TTL 内只复用完成结论；用户显式动作、激活期选路与启动轮询强制重探，不返回旧完成结论。同一管理器里的并发冷探测（强制与普通、启动轮询与心跳）合并为一趟在途探测，只发现、验票一次并共用长期票缓存，不重复签票；启动轮询走同一入口，连上后把结论更新为 `attached`。
+
+桌面端目标**已建立连接时心跳仍然探测**（`ChatController.handleHeartbeat` 调 `probeDesktop(false)`）：桌面端每次启动都可能换端口，安装更新还可能连凭据一起换，只有把刚探到的端点与当前客户端比对，才知道要不要重建连接。同端点心跳会复用并验票，跨过 10 秒 TTL 的连续心跳仍复用同一张长期票；临期、换端点、换密钥或票被拒才会签新票（同端点被拒也重签）。若同端点心跳验过的是新签的票，控制器把它更新到当前桌面客户端（`DshClient.useSessionCookie`），供后续 HTTP 请求与下一次 WS 握手使用，**不强制重建当前连接**。
+
+**缓存失效与凭据读取**：`dropDesktopProbe` 清掉 10 秒结论、在途探测引用与旧票，并换用全新的缓存对象；真实 `listSessions` 认证被拒（`openDesktopClient`）与发现阶段被拒 / 缺凭据（`ensureDesktop`）都走这里。`attachDesktopHost` 在第一个 await 前就捕获缓存对象，因此被摘掉的旧探测结束后既不能回填 `desktopProbe`，也不能覆盖或清掉新对象的票缓存。每次探测首次只读一次凭据（`readSigningSecret`），端口变化、临期等未命中不再额外同步读取；只有票真正被服务端拒后才重读（含有效期阶梯两次签票之间）。验票时地址不可达按"没找到服务"处理，并保留旧票供下一次心跳再试。
 
 ## 选路与优先级
 
@@ -153,10 +157,10 @@
 
 - 离线（登记到 `esbuild.scripts.mjs`）：
   - `scripts/browserSession.test.ts`——票的名字（固定向量）、载荷字段与顺序、HMAC 口径（独立重算）、有效期、密钥扫描（块作用域、记录缺失、格式非法、别的记录里的 `secret` 不误取、引号与流式形态、注释不算命中）；
-  - `scripts/desktopAttach.test.ts`——认人（多进程、可执行文件收窄、大小写与分隔符）、找口（回环筛选、通配不算、多端口逐个确认）、四个平台解析器（CIM / `ps` / `lsof` / `ss`）、发现与鉴权的四种结论、有效期阶梯（被拒后重读密钥改短票）、复用已签的票（同端点同密钥不重签、换端口或换密钥重签、复用票被拒改签新票、临近过期重签）、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出，含"退出但认到宿主进程"不误报）、给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等、只删不加）；
+  - `scripts/desktopAttach.test.ts`——认人（多进程、可执行文件收窄、大小写与分隔符）、找口（回环筛选、通配不算、多端口逐个确认）、四个平台解析器（CIM / `ps` / `lsof` / `ss`）、发现与鉴权的四种结论、有效期阶梯（被拒后重读密钥改短票）、复用已签的票（同端点同密钥不重签、换端口或换密钥重签、复用票被拒改签新票、临近过期重签；端口变化与临期未命中只读一次凭据、真正被拒才重读、不可达保留缓存）、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出，含"退出但认到宿主进程"不误报）、给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等、只删不加）；
   - `scripts/desktopOpen.test.ts`——顶栏「打开 DSH 桌面端」的宿主接线（真控制器）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时一条共享通知、没配可执行文件时不 spawn；
   - `scripts/connectSnapshot.test.ts`——管理器只读快照；其中一组钉住"收掉内部连接"只作废 `self` / `peer` 那一份，外部与桌面端的就绪信息留着（界面那颗按钮的判据）；
-  - [scripts/supervisorPolicy.test.ts](<../scripts/supervisorPolicy.test.ts>)——真 socket 假守护进程验证切桌面端立即交还内部占用；受控发现验证停止 / 释放后的迟到结果不启动应用、不发布就绪，已释放管理器不能复活；
+  - [scripts/supervisorPolicy.test.ts](<../scripts/supervisorPolicy.test.ts>)——真 socket 假守护进程验证切桌面端立即交还内部占用；受控发现验证停止 / 释放后的迟到结果不启动应用、不发布就绪，已释放管理器不能复活；桌面端并发冷探测（普通 / 强制 / 混合）合并为一趟，强制重探绕过完成结论，连续跨过 10 秒 TTL 的心跳只呈现同一张长期票，`dropDesktopProbe` 同时作废结论与长期票，旧在途结果不回填也不覆盖新缓存（含发现未完成与验票被拒），启动轮询共用缓存并把结论更新为 `attached`；
   - [scripts/autoConnectOnce.test.ts](<../scripts/autoConnectOnce.test.ts>)——关闭自动连接后首次新建保存桌面端粘性目标，桌面端换端口后心跳只接上新端点（`start: false`）；
   - `scripts/connectTarget.test.ts`——选路组合（外部可达优先、外部 TLS 错误不回退 × 内部 TCP 可达与仅守护进程存活 × 桌面端可接入 / 未配置 × 各启动分支）与诊断串的三态；
   - `scripts/connectView.test.ts`——按钮矩阵（配置了才给那颗按钮、措辞按认人结论二分、连接中不给它、凭据失败不给输入令牌）。

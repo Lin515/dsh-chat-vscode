@@ -342,10 +342,15 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
 {
   const cache: DesktopCookieCache = {};
   let at = 1_700_000_000_000;
+  let reads = 0;
   const seen: string[] = [];
   const deps = depsOf({
     cookieCache: cache,
     now: () => at,
+    credentialText: () => {
+      reads += 1;
+      return CREDENTIALS;
+    },
     verifyCookie: async (_baseUrl, cookie) => {
       seen.push(cookie);
       return "ok";
@@ -373,14 +378,28 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
   // 换密钥 → 重签
   const otherSecret = CREDENTIALS.replace(SECRET, "t".repeat(43));
   check("夹具里确实换了密钥", otherSecret !== CREDENTIALS);
-  const e = await attachDesktopHost({ ...portDeps, credentialText: () => otherSecret });
+  const e = await attachDesktopHost({
+    ...portDeps,
+    credentialText: () => {
+      reads += 1;
+      return otherSecret;
+    },
+  });
   check("换密钥 → 重签", e.kind === "attached" && d.kind === "attached" && e.cookie !== d.cookie);
+  check("每次命中或未命中只读一次凭据（端口变化、临期不额外读）", reads === 5, `reads=${reads}`);
 }
 
 {
   // 复用的票被拒 → 丢缓存、改签新票（不算作阶梯的一次）
   const cache: DesktopCookieCache = {};
-  const base = depsOf({ cookieCache: cache });
+  let reads = 0;
+  const base = depsOf({
+    cookieCache: cache,
+    credentialText: () => {
+      reads += 1;
+      return CREDENTIALS;
+    },
+  });
   const first = await attachDesktopHost(base);
   const calls: string[] = [];
   const again = await attachDesktopHost({
@@ -394,8 +413,12 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
   });
   check(
     "复用票被拒 → 改签新票并成功",
-    again.kind === "attached" && first.kind === "attached" && again.cookie !== first.cookie && calls.length === 2,
-    String(calls.length),
+    again.kind === "attached" &&
+      first.kind === "attached" &&
+      again.cookie !== first.cookie &&
+      calls.length === 2 &&
+      reads === 3,
+    `calls=${calls.length} reads=${reads}`,
   );
   check("缓存换成新票", again.kind === "attached" && cache.current?.header === again.cookie);
 

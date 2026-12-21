@@ -45,7 +45,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // 纯协议模块（只 `import type` 会合协议，运行时不读环境变量），可以静态引入
 import { decodeClientMessage, encodeMessage, type ServerMessage } from "../src/dsh/supervisorWire";
-import { DesktopStartError, type DesktopDeps } from "../src/dsh/desktopAttach";
+import { COOKIE_REUSE_MARGIN_MS, DesktopStartError, type DesktopDeps } from "../src/dsh/desktopAttach";
 // 必须排在最前面：把会合根目录指到本次断言专用的临时目录（模块求值期读一次）
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "dsh-chat-policy-"));
 process.env.DSH_CHAT_SUPERVISOR_DIR = TEST_ROOT;
@@ -57,6 +57,12 @@ let failures = 0;
 function check(label: string, ok: boolean, detail = ""): void {
   console.log(`   ${ok ? "✓" : "✗"} ${label}${detail ? ` — ${detail}` : ""}`);
   if (!ok) failures++;
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
 }
 
 /** 一定不存在的 socket（连接立刻失败，不会等超时）。 */
@@ -293,6 +299,42 @@ function desktopDeps(patch: Partial<DesktopDeps> = {}): DesktopDeps {
     log: () => undefined,
     ...patch,
   };
+}
+
+/** 桌面端探测小夹具：共享模拟时钟、票头统计与可卡住/拒绝的发现或验票。 */
+function probeLab(
+  group: string,
+  options: { port?: () => number; running?: () => boolean; gate?: { stage: "discover" | "verify"; nth: number; reject?: boolean } } = {},
+) {
+  const clock = { at: 1_700_000_000_000 };
+  const headers: string[] = [];
+  const calls = { discover: 0, verify: 0 };
+  const entered = deferred(), release = deferred();
+  const manager = new SupervisorManager({
+    supervisorCommandLines: async () => undefined, group, url: "", command: "",
+    desktopExecutable: DESKTOP_EXE, autoConnect: false, log: () => undefined,
+    desktop: desktopDeps({
+      now: () => clock.at,
+      listenPorts: async () => [{ address: "127.0.0.1", port: options.port?.() ?? 5674 }],
+      commandLines: async () => {
+        calls.discover += 1;
+        if (options.gate?.stage === "discover" && calls.discover === options.gate.nth) {
+          entered.resolve(); await release.promise;
+        }
+        return options.running && !options.running() ? new Map() : DESKTOP_COMMANDS;
+      },
+      verifyCookie: async (_baseUrl, cookie) => {
+        calls.verify += 1; headers.push(cookie);
+        if (options.gate?.stage === "verify" && calls.verify === options.gate.nth) {
+          entered.resolve(); await release.promise;
+          if (options.gate.reject) return "rejected";
+        }
+        return "ok";
+      },
+    }),
+  });
+  managers.push(manager);
+  return { manager, clock, headers, calls, entered, release };
 }
 
 const background = await listen();
@@ -912,6 +954,136 @@ try {
     }
   }
 
+  // ---------- 7d. 桌面端并发冷探测合并：强制与普通都只发现、验票、签票一次 ----------
+  for (const [id, label, flags] of [
+    ["normal", "普通 + 普通", [false, false]],
+    ["forced", "强制 + 强制", [true, true]],
+    ["mixed", "强制 + 普通", [true, false]],
+  ] as const) {
+    const lab = probeLab(`policy-desktop-concurrent-${id}`, { gate: { stage: "verify", nth: 1 } });
+    const first = lab.manager.probeDesktop(flags[0]);
+    const second = lab.manager.probeDesktop(flags[1]);
+    await lab.entered.promise;
+    lab.release.resolve();
+    const [a, b] = await Promise.all([first, second]);
+    const same = a.kind === "attached" && b.kind === "attached" && a.cookie === b.cookie;
+    check(`${label} 并发冷探测：只发现、验票一趟且同票`, lab.calls.discover === 1 && lab.calls.verify === 1 && same,
+      `discover=${lab.calls.discover} verify=${lab.calls.verify}`);
+    lab.manager.dispose();
+  }
+
+  // ---------- 7e. 强制重探绕过完成结论；TTL 内普通探测复用完成结论 ----------
+  {
+    let port = 5674;
+    const lab = probeLab("policy-desktop-forced", { port: () => port });
+    const first = await lab.manager.probeDesktop(false);
+    const cached = await lab.manager.probeDesktop(false);
+    check("TTL 内普通探测复用完成结论，不重新验票",
+      first.kind === "attached" && cached.kind === "attached" && cached.cookie === first.cookie && lab.headers.length === 1,
+      `headers=${lab.headers.length}`);
+    port = 6000;
+    lab.clock.at += 1;
+    const forced = await lab.manager.probeDesktop(true);
+    check("强制重探不返回旧完成结论：TTL 内也重新发现新端点并签新票", first.kind === "attached" && forced.kind === "attached" &&
+      forced.port === 6000 && forced.cookie !== first.cookie && lab.headers.length === 2, `headers=${lab.headers.length}`);
+    lab.manager.dispose();
+  }
+
+  // ---------- 7f. 连续跨过 10 秒 TTL 的心跳只呈现同一张长期票 ----------
+  {
+    const lab = probeLab("policy-desktop-heartbeat-ttl");
+    let attached = 0;
+    for (let i = 0; i < 5; i++) {
+      lab.clock.at += 11_000;
+      if ((await lab.manager.probeDesktop(false)).kind === "attached") attached += 1;
+    }
+    check("连续 5 次跨过 10 秒 TTL 的心跳都验票成功", attached === 5, `attached=${attached}`);
+    check("跨过 TTL 的连续心跳只呈现同一张长期票（不同票头数 = 1）", lab.headers.length === 5 && new Set(lab.headers).size === 1,
+      `headers=${lab.headers.length} distinct=${new Set(lab.headers).size}`);
+    const seeded = lab.headers[0];
+    lab.clock.at = 1_700_000_000_000 + 11_000 + 30 * 86_400_000 - COOKIE_REUSE_MARGIN_MS + 1;
+    const renewed = await lab.manager.probeDesktop(false);
+    check("临近过期后下一次心跳才签新票（同端点新票交给控制器更新客户端）",
+      renewed.kind === "attached" && lab.headers.length === 6 && lab.headers[5] !== seeded && renewed.cookie === lab.headers[5],
+      `headers=${lab.headers.length}`);
+    lab.manager.dispose();
+  }
+
+  // ---------- 7g. dropDesktopProbe 同时作废 10 秒结论与长期票缓存 ----------
+  {
+    const lab = probeLab("policy-desktop-drop");
+    const first = await lab.manager.probeDesktop(false);
+    lab.clock.at += 5_000;
+    lab.manager.dropDesktopProbe(); // 真实 listSessions 认证被拒时控制器调用
+    const after = await lab.manager.probeDesktop(false);
+    check("drop 后 TTL 内普通探测不复用旧结论或旧票，会重新签票",
+      first.kind === "attached" && after.kind === "attached" && after.cookie !== first.cookie && lab.headers.length === 2 && lab.headers[1] === after.cookie,
+      `headers=${lab.headers.length}`);
+    lab.clock.at += 11_000;
+    const next = await lab.manager.probeDesktop(false);
+    check("drop 后签出的新票被下一次跨 TTL 探测复用",
+      next.kind === "attached" && after.kind === "attached" && next.cookie === after.cookie && lab.headers.length === 3 && lab.headers[2] === after.cookie,
+      `headers=${lab.headers.length}`);
+    lab.manager.dispose();
+  }
+
+  // ---------- 7h. 失效后在途旧探测不回填结论、不覆盖或清掉新长期票 ----------
+  // 发现卡住：旧调用在第一个 await 前已捕获旧缓存对象；复用验票被拒后重签同样只落旧对象。
+  const staleCases = [
+    { id: "discover", label: "发现尚未完成", gate: { stage: "discover" as const, nth: 1 } },
+    { id: "reject", label: "复用验票被拒", gate: { stage: "verify" as const, nth: 2, reject: true }, seed: true },
+  ];
+  for (const c of staleCases) {
+    const lab = probeLab(`policy-desktop-stale-${c.id}`, { gate: c.gate });
+    if ("seed" in c) {
+      await lab.manager.probeDesktop(false);
+      lab.clock.at += 60_000;
+    }
+    const stalePending = lab.manager.probeDesktop(false);
+    await lab.entered.promise;
+    lab.manager.dropDesktopProbe();
+    lab.clock.at += 10_000;
+    const beforeFresh = lab.headers.length;
+    const fresh = await lab.manager.probeDesktop(false);
+    const freshHeader = fresh.kind === "attached" ? fresh.cookie : "";
+    check(`${c.label}：失效后新一代探测完成并拿到新票`,
+      fresh.kind === "attached" && lab.headers.length === beforeFresh + 1 && freshHeader === lab.headers[beforeFresh]);
+    lab.clock.at += 1_000;
+    lab.release.resolve();
+    const stale = await stalePending;
+    const afterStale = lab.headers.length;
+    check(`${c.label}：旧在途完成返回旧票，但不覆盖新票`,
+      stale.kind === "attached" && stale.cookie !== freshHeader && lab.headers[afterStale - 1] === stale.cookie);
+    const cachedAfter = await lab.manager.probeDesktop(false);
+    check(`${c.label}：旧结果没有回填 10 秒结论`,
+      cachedAfter.kind === "attached" && cachedAfter.cookie === freshHeader && lab.headers.length === afterStale);
+    lab.clock.at += 11_000;
+    const reused = await lab.manager.probeDesktop(false);
+    check(`${c.label}：TTL 过后验的是新一代票`,
+      reused.kind === "attached" && reused.cookie === freshHeader && lab.headers.length === afterStale + 1 && lab.headers[afterStale] === freshHeader);
+    lab.manager.dispose();
+  }
+
+  // ---------- 7i. 启动轮询与普通探测共用在途去重、10 秒结论与长期票缓存 ----------
+  {
+    let running = false;
+    let launches = 0;
+    const lab = probeLab("policy-desktop-start-cache", { running: () => running });
+    (lab.manager as unknown as { launchDesktop(): Promise<void> }).launchDesktop = async () => {
+      launches += 1;
+      running = true;
+    };
+    const info = await lab.manager.ensure({ target: "desktop", start: true });
+    check("启动轮询连上后发布桌面端就绪信息", info.ownership === "desktop" && info.cookie !== undefined && lab.headers.length === 1 && launches === 1,
+      `headers=${lab.headers.length} launches=${launches}`);
+    const cached = await lab.manager.probeDesktop(false);
+    check("启动轮询把 10 秒结论更新为 attached（不是旧 not-running）", cached.kind === "attached" && cached.cookie === info.cookie && lab.headers.length === 1);
+    lab.clock.at += 11_000;
+    const again = await lab.manager.probeDesktop(false);
+    check("启动轮询签出的票被下一次心跳复用，不重复签票", again.kind === "attached" && again.cookie === info.cookie && lab.headers.length === 2 &&
+      lab.headers[1] === info.cookie && new Set(lab.headers).size === 1, `headers=${lab.headers.length} distinct=${new Set(lab.headers).size}`);
+    lab.manager.dispose();
+  }
   // ---------- 8. 用户点「停止连接」：彻底交还占用，且**心跳不许接回来**（2026-09-19） ----------
   //
   // 用户口径：不连就不占用。只"断"不"挡"是不够的——心跳 5 秒后会看到"会合文件里那套还活着"
