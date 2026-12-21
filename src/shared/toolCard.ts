@@ -44,7 +44,12 @@
  */
 import type { ToolCardView, ToolImageCardRef, WebSourceView } from "./chat";
 import { classifyTool, summaryKeys } from "./toolMeta";
-import { terminalCwdOf } from "./toolPath";
+import {
+  argumentPathOf,
+  completedTopLevelStringField,
+  firstCompletedTopLevelString,
+  terminalCwdOf,
+} from "./toolPath";
 
 /** 折卡片需要的全部事实（适配器在「建卡」与「结算」两处都能给齐）。 */
 export interface ToolCardFacts {
@@ -284,6 +289,40 @@ export function deriveToolSummary(name: string, argsRaw: string): string | undef
     if (typeof value === "string" && value !== "") return firstLine(value);
   }
   return firstLine(argsRaw);
+}
+
+/**
+ * 流式参数期可提前显示的一行摘要。
+ *
+ * 参数还在增长时，只读取已经闭合的顶层字符串字段，不逐帧解析整份 JSON：
+ * - 文件类变体（read / write / edit / read_image 等）先看 `file_path`，一闭合就
+ *   显示路径（官方 `argumentSummary` 的 `args.complete('file_path')` 判据）；
+ * - 其余变体按各自摘要字段的顺序，某个字段一闭合就显示（如 bash / run_code 的
+ *   `description`、grep / glob 的 `pattern` / `query`）。
+ * - 没有专属摘要字段的未知工具 / skill 取第一个已闭合的顶层非空字符串。
+ *
+ * 返回 undefined 表示暂时没有新的完整字段：调用方应保留已有摘要，不能每帧把半截
+ * 原始 JSON 当下发内容（那会让标题跟着半截参数抖动，也会放大跨进程载荷）。
+ * `apply_patch` 的补丁摘要仍只在完整参数上用 `patchSummaryOf` 计算（官方同判据），
+ * 这里不猜补丁头。
+ */
+export function liveToolSummary(name: string, argsRaw: string): string | undefined {
+  if (name === "apply_patch") return undefined;
+  const variant = classifyTool(name);
+  if (variant === "read" || variant === "write" || variant === "edit") {
+    const path = argumentPathOf(name, argsRaw);
+    if (path !== undefined) return path;
+  }
+  const keys = summaryKeys(variant);
+  for (const key of keys) {
+    const value = completedTopLevelStringField(argsRaw, key);
+    if (value !== undefined && value !== "") return firstLine(value);
+  }
+  if (keys.length === 0) {
+    const first = firstCompletedTopLevelString(argsRaw);
+    if (first !== undefined) return firstLine(first);
+  }
+  return undefined;
 }
 
 // ---------- 结果内容块 ----------

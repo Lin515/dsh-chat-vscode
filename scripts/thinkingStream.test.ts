@@ -865,7 +865,8 @@ console.log("thinkingStream: tool-call-delta 刷新 cua 动作与 Office 摘要/
 console.log("thinkingStream: tool-call-delta 刷新 present/read_image 摘要与迟到名称 ✓");
 
 {
-  // 无关长输入（write）仍只累加 input，不逐帧全量重算派生字段，也不换节点身份。
+  // 长输入（write）的标题摘要按已闭合字段提前更新，但不逐帧重算 diff 等重派生字段，
+  // 也不换节点身份。
   const { adapter, messages } = harness();
   const t = Date.now();
   adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
@@ -890,6 +891,97 @@ console.log("thinkingStream: tool-call-delta 刷新 present/read_image 摘要与
   assert.strictEqual(last.tool.status, "running");
 }
 console.log("thinkingStream: tool-call-delta 不给 write 逐帧全量重算且保持身份 ✓");
+
+{
+  // 标题摘要与打开目标随流式参数补齐：file_path 一闭合就显示路径，不等 durable
+  // tool/call；普通工具的摘要字段同理。逐帧只读已闭合的顶层字段，不重新解析整份 JSON。
+  const { adapter, messages } = harness();
+  const t = Date.now();
+  adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+  adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+  const find = (id: string) => {
+    const list = toolSegments(messages).filter((segment) => segment.tool.id === id);
+    assert.strictEqual(list.length, 1);
+    return list[0]!.tool;
+  };
+
+  streamToolDelta(
+    adapter, "att1", 0, "edit-1", "edit",
+    '{"file_path":"/repo/sr', t + 10,
+  );
+  assert.notStrictEqual(find("edit-1").detail, "/repo/src/a.ts", "路径字段尚未闭合时不能提前猜");
+  streamToolDelta(
+    adapter, "att1", 1, "edit-1", undefined,
+    'c/a.ts","old_string":"old', t + 20,
+  );
+  const edit = find("edit-1");
+  assert.strictEqual(edit.detail, "/repo/src/a.ts", "edit 的 file_path 闭合后标题先显示路径");
+  assert.strictEqual(edit.command, "/repo/src/a.ts", "运行中展开区的完整路径同步更新");
+  assert.strictEqual(edit.filePath, "/repo/src/a.ts", "绝对参数在运行中即可作为打开目标");
+
+  streamToolDelta(
+    adapter, "att1", 2, "read-1", "read",
+    '{"file_path":"src/b.ts","offset":', t + 30,
+  );
+  const read = find("read-1");
+  assert.strictEqual(read.detail, "src/b.ts", "read 的标题同样先显示路径");
+  assert.strictEqual(read.filePath, undefined, "运行中的相对路径仍不成为打开目标");
+
+  streamToolDelta(
+    adapter, "att1", 3, "write-1", "write",
+    '{"file_path":"src/c.ts","content":"const c = 1;', t + 40,
+  );
+  assert.strictEqual(find("write-1").detail, "src/c.ts", "write 的标题同样先显示路径");
+
+  streamToolDelta(
+    adapter, "att1", 4, "img-1", "read_image",
+    '{"file_path":"/repo/shot.png","detail":', t + 50,
+  );
+  const image = find("img-1");
+  assert.strictEqual(image.detail, "/repo/shot.png", "read_image 分片流式也先显示路径");
+  assert.strictEqual(image.filePath, "/repo/shot.png");
+
+  streamToolDelta(
+    adapter, "att1", 5, "bash-1", "bash",
+    '{"description":"Run tests","command":"npm', t + 60,
+  );
+  assert.strictEqual(find("bash-1").detail, "Run tests", "bash 的 description 闭合后标题先显示摘要");
+
+  streamToolDelta(
+    adapter, "att1", 6, "grep-1", "grep",
+    '{"pattern":"needle","path":"src', t + 70,
+  );
+  assert.strictEqual(find("grep-1").detail, "needle", "grep 的 pattern 闭合后标题先显示查询");
+
+  streamToolDelta(
+    adapter, "att1", 7, "code-1", "run_code",
+    '{"description":"Inspect output","code":"console.', t + 80,
+  );
+  assert.strictEqual(find("code-1").detail, "Inspect output", "run_code 的 description 闭合后标题先显示摘要");
+
+  // 参数补齐后仍不逐帧重算 diff；即使没收到 durable tool/call 就直接结算，
+  // settleTool 也会按完整参数补算摘要与 diff。
+  streamToolDelta(adapter, "att1", 8, "edit-1", undefined, '","new_string":"new"}', t + 90);
+  assert.strictEqual(find("edit-1").diff, undefined, "流式补齐参数不逐帧重算 diff");
+  adapter.applyEvent({
+    type: "tool/result",
+    seq: 2,
+    time: t + 100,
+    data: {
+      message: {
+        id: "r-edit-1",
+        role: "tool",
+        toolCallId: "edit-1",
+        source: { kind: "tool", callId: "edit-1" },
+        content: [{ type: "text", text: "ok" }],
+      },
+    },
+  });
+  const settledEdit = find("edit-1");
+  assert.strictEqual(settledEdit.detail, "/repo/src/a.ts");
+  assert.ok(settledEdit.diff && settledEdit.diff.length > 0, "直接结算也按完整参数补算 diff");
+}
+console.log("thinkingStream: tool-call-delta 标题摘要与路径随完整字段提前更新 ✓");
 
 // ---------- A4. 中途挂上（切走再回来 / 重载窗口）：没有 start 帧，要跟基线认领 attempt ----------
 //

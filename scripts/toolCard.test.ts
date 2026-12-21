@@ -18,7 +18,7 @@
  */
 import assert from "node:assert";
 import type { ToolCardView } from "../src/shared/chat";
-import { deriveToolSummary, todoProgressOf, toolCardOf } from "../src/shared/toolCard";
+import { deriveToolSummary, liveToolSummary, todoProgressOf, toolCardOf } from "../src/shared/toolCard";
 
 /** 结算成功的一条工具结果（真实形状：内容块恰好一个 text）。 */
 function settled(
@@ -265,6 +265,61 @@ function settled(
   assert.strictEqual(deriveToolSummary("unknown_tool", '{"n":1}'), '{"n":1}', "没有字符串参数时退回原始参数首行");
   // 多行值只取首行
   assert.strictEqual(deriveToolSummary("read", JSON.stringify({ file_path: "a\nb" })), "a");
+}
+
+// ---------- 7b. 流式标题摘要：只认已闭合的顶层字符串字段 ----------
+{
+  assert.strictEqual(
+    liveToolSummary("edit", '{"file_path":"/repo/a.ts","old_string":"old'),
+    "/repo/a.ts",
+    "file_path 闭合即可先显示路径",
+  );
+  assert.strictEqual(liveToolSummary("edit", '{"file_path":"/repo/a'), undefined, "路径字段未闭合不猜");
+  assert.strictEqual(
+    liveToolSummary("edit", '{"file_path":"/repo/\\q.ts","old'),
+    undefined,
+    "非法转义不当成路径",
+  );
+  assert.strictEqual(
+    liveToolSummary("edit", '{"payload":{"file_path":"/nested/a.ts"},"old'),
+    undefined,
+    "嵌套对象里的 file_path 不是顶层参数",
+  );
+  assert.strictEqual(
+    liveToolSummary("read", '{"file_path":"src/a.ts","path":"src/b.ts","offset":'),
+    "src/a.ts",
+    "file_path 优先于 path",
+  );
+  assert.strictEqual(liveToolSummary("read", '{"path":"src/b.ts","offset":'), "src/b.ts");
+  assert.strictEqual(
+    liveToolSummary("write", '{"file_path":"a\\nb.ts","content":'),
+    "a",
+    "多行路径只取首行",
+  );
+  assert.strictEqual(liveToolSummary("bash", '{"description":"Run tests","command":"npm'), "Run tests");
+  assert.strictEqual(
+    liveToolSummary("pwsh", '{"command":"Get-ChildItem","description":'),
+    "Get-ChildItem",
+    "description 未闭合时用已闭合的 command",
+  );
+  assert.strictEqual(liveToolSummary("grep", '{"pattern":"needle","path":"src'), "needle");
+  assert.strictEqual(
+    liveToolSummary("web_fetch", '{"url":"https://example.com","max'),
+    "https://example.com",
+  );
+  assert.strictEqual(
+    liveToolSummary("apply_patch", '{"input":"*** Begin Patch\\n*** Update File: /repo/a.ts\\n'),
+    undefined,
+    "补丁摘要仍等完整参数交给 parsePatch",
+  );
+  assert.strictEqual(liveToolSummary("skill", '{"name":"dsh-doc","args":'), "dsh-doc");
+  assert.strictEqual(liveToolSummary("mcp__x__find", '{"query":"memory","limit":'), "memory");
+  assert.strictEqual(
+    liveToolSummary("unknown_tool", '{"payload":{"x":"nested"},"q":"later'),
+    undefined,
+    "未知工具只取顶层已闭合字符串，不把嵌套值当摘要",
+  );
+  assert.strictEqual(liveToolSummary("edit", '{"file_path":""'), undefined);
 }
 
 // ---------- 8. todo_write：进度数字（官方 TodoRow 的 planSummary） ----------

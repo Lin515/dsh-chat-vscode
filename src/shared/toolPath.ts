@@ -82,7 +82,7 @@ function pickString(args: Record<string, unknown>, keys: readonly string[]): str
  * `path` 字段没有这条增量通道：官方只对 `file_path` 用 `complete('file_path')`，
  * `path` 的兜底仍要求整份参数是合法 JSON。
  */
-function completedTopLevelStringField(argsRaw: string, field: string): string | undefined {
+export function completedTopLevelStringField(argsRaw: string, field: string): string | undefined {
   const text = argsRaw;
   let at = skipWhitespace(text, 0);
   if (text[at] !== "{") return undefined;
@@ -107,6 +107,45 @@ function completedTopLevelStringField(argsRaw: string, field: string): string | 
     const valueEnd = skipJsonValue(text, at);
     if (valueEnd === undefined) return undefined;
     at = skipWhitespace(text, valueEnd);
+    if (text[at] === ",") {
+      at += 1;
+      continue;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * 顶层第一个**已闭合**的非空字符串值（按出现顺序），用于没有专属摘要字段的
+ * 工具（未知工具 / skill 等）的流式标题。只走顶层字段，嵌套对象和数组里的字符串
+ * 不算；遇到还没闭合的字段就停下，不跳过它去猜后面的值。
+ */
+export function firstCompletedTopLevelString(argsRaw: string): string | undefined {
+  const text = argsRaw;
+  let at = skipWhitespace(text, 0);
+  if (text[at] !== "{") return undefined;
+  at += 1;
+  while (at < text.length) {
+    at = skipWhitespace(text, at);
+    if (text[at] === "}") return undefined;
+    if (text[at] !== '"') return undefined;
+    const keyEnd = scanJsonString(text, at);
+    if (keyEnd === undefined) return undefined;
+    at = skipWhitespace(text, keyEnd);
+    if (text[at] !== ":") return undefined;
+    at = skipWhitespace(text, at + 1);
+    if (text[at] === '"') {
+      const valueEnd = scanJsonString(text, at);
+      if (valueEnd === undefined) return undefined;
+      const decoded = decodeJsonString(text.slice(at, valueEnd));
+      if (decoded !== undefined && decoded !== "") return decoded;
+      at = skipWhitespace(text, valueEnd);
+    } else {
+      const valueEnd = skipJsonValue(text, at);
+      if (valueEnd === undefined) return undefined;
+      at = skipWhitespace(text, valueEnd);
+    }
     if (text[at] === ",") {
       at += 1;
       continue;

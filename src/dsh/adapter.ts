@@ -32,8 +32,8 @@ import {
 import { classifyTool, parseExitStatus, summaryKeys, terminalFailed } from "../shared/toolMeta";
 import { skillNameFromArgs } from "../shared/skill";
 import { todoChangesFromArgs, TodoHistoryIndex, type TodoChanges } from "../shared/todoChanges";
-import { deriveToolSummary, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
-import { applyPatchTargetsOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath } from "../shared/toolPath";
+import { deriveToolSummary, liveToolSummary, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
+import { applyPatchTargetsOf, argumentPathOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath } from "../shared/toolPath";
 import { toolDetailsOf } from "../shared/toolDetails";
 import { extraToolOf } from "../shared/extraTools";
 import {
@@ -525,7 +525,9 @@ function summarizeTool(
   // 逐条对齐）：queries 数组拼接 → 变体字段表 → 参数里第一个非空字符串 → 原始首行。
   // `command` 只表示「展开区要显示的完整原文」，它非空时界面**不把 detail 当文件路径**
   // （见 Rows.tsx 的 onDetailActivate），所以按变体给：文件类给路径、其余给摘要本身。
-  const detail = deriveToolSummary(name, argsRaw);
+  // 流式参数里已闭合的顶层摘要字段优先（例如 edit 的 file_path 一闭合就能显示），
+  // 其余情况沿用完整参数 / 原始首行的既有口径。
+  const detail = liveToolSummary(name, argsRaw) ?? deriveToolSummary(name, argsRaw);
   const variant = classifyTool(name);
   // `todo_write` 专用：其它工具即使碰巧带 `todos` 参数也不画成待办行。
   const todo = name === "todo_write" ? todoProgressOf(argsRaw) : undefined;
@@ -538,9 +540,11 @@ function summarizeTool(
     //
     // 注意 `read` 变体含 `web_fetch`，它用的是 `url`：官方**刻意**不把 `url` 当
     // 路径键（`FILE_PATH_KEYS = [path, file_path]`），否则 URL 会被当成可打开的文件。
-    const path = summaryKeys(variant)
-      .map((key) => args[key])
-      .find((value): value is string => typeof value === "string" && value.trim() !== "");
+    const path =
+      argumentPathOf(name, argsRaw) ??
+      summaryKeys(variant)
+        .map((key) => args[key])
+        .find((value): value is string => typeof value === "string" && value.trim() !== "");
     return {
       detail,
       command: path,
@@ -2989,6 +2993,21 @@ export class SessionAdapter {
             // 原地更新同一段落与工具对象（id / startedAt / 所属消息保持不变）。
             this.upsertToolCall(Date.now(), callId, name, argsRaw, target.id, tool.parentCallId);
           } else {
+            // 标题摘要与打开目标只用已闭合的顶层字段刷新：edit / read / write 的
+            // file_path 一闭合就显示路径，bash / grep / run_code 等也能先显示各自摘要；
+            // 不在这里重算 diff / todo / 整份 JSON，长输入仍只累加 input。
+            const live = liveToolSummary(name, argsRaw);
+            if (live !== undefined) {
+              tool.detail = live;
+              tool.command = live;
+              tool.filePath = toolRowFilePath({
+                name,
+                argsRaw,
+                settled: false,
+                isError: false,
+                parentCallId: tool.parentCallId,
+              });
+            }
             tool.input = argsRaw;
             this.emit({ type: "message/segment", messageId: target.id, segment: { ...segment } });
           }
@@ -3596,6 +3615,14 @@ export class SessionAdapter {
     } = {},
   ): void {
     const tool = segment.tool;
+    // 结算时用完整参数重算摘要 / diff / 待办 / 技能名：即使没有先收到 durable
+    // tool/call（只有流式增量直接结算），标题与展开内容也不能停在半截参数上。
+    const summary = summarizeTool(tool.name, tool.input ?? "");
+    tool.detail = summary.detail;
+    tool.command = summary.command;
+    tool.diff = summary.diff;
+    tool.todo = summary.todo;
+    tool.skillName = summary.skillName;
     // 终端类结果：先把尾部标记行剥掉并取出退出状态。
     // bash / pwsh **故意**不把非零退出标成 isError（「退出状态是结果数据」），
     // 所以失败必须在这里自己判定，否则 `exit 1` 和 `exit 0` 长得一模一样。
