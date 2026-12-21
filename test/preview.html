@@ -1182,6 +1182,12 @@
             return value === "compact" || value === "standard" || value === "detailed" || value === "verbose"
               ? value : "standard";
           })(),
+          // 工作步骤收起时机（官方 `ui-chat.collapseTiming`）：`?timing=next-input` 看延后折叠；
+          // 缺省为完成时收起。
+          collapseTiming: query.get("timing") === "next-input" ? "next-input" : "completion",
+          // 收起后显示的回复（官方 `ui-chat.foldedReplies`）：`?replies=final` 看仅最终回答；
+          // 缺省为全部回复。
+          foldedReplies: query.get("replies") === "final" ? "final" : "all",
           // 文件链接单击档（`dshChat.openRealFileOnClick`）：`?realClick=1` 看
           // 「普通单击已走真实文件」的悬停形态（Alt 提示省掉，HTML 浏览器提示保留）。
           openRealFileOnClick: flag("realClick"),
@@ -2547,6 +2553,21 @@
         return state;
       }
       // ==== trajectory-fixture-wiring:end ====
+        // 收起时机演示（`?timing=next-input`）：主故事最后一条是运行中的 a:4，且带待发送回显；
+        // 要看到「最新完成交互段延后折叠」，清掉待发送回显并把 a:4 收尾成已完成。
+        if (state.collapseTiming === "next-input") {
+          state.pendingMessages = [];
+          state.running = false;
+          const last = state.messages[state.messages.length - 1];
+          if (last && last.role === "assistant") {
+            last.streaming = false;
+            if (last.endedAt === undefined) last.endedAt = now;
+            if (!last.turnStats) last.turnStats = { ranForMs: 30000 };
+            for (const segment of last.segments) {
+              if (segment.kind === "text" || segment.kind === "thinking") delete segment.streaming;
+            }
+          }
+        }
         return applyTrajectoryFixture(state, trajectoryFixtureNameOf(location.search));
       };
       // 文件芯片的种类表（`patch.fileKinds`）：形状与真实宿主一致（键 = 芯片上的

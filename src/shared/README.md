@@ -27,7 +27,7 @@
 - `toolQuestion.ts` — `ask_user_question` 问卷事实：题目在调用参数、答案在工具结果，两份 durable 材料折出问卷记录（重载后卡片不丢）。
 - [questionIntent.ts](<questionIntent.ts>) — `user-questions/request` 的 `intent` 线格式验形：只留卡片需要的字段（远端图标不过线）、本地化文案逐份验形，并落实「新 `remember` 权威、旧 `always` 只补持久允许」。
 - [questionView.ts](<questionView.ts>) — waterfall 题目数组折成界面视图：逐字段收窄、跳过认不出的题目，`wait` 请求不保留 `approval` 意图（定时问卷不能被只读观察者当成授权）。
-- [transcriptView.ts](<transcriptView.ts>) — 工作步骤展示（官方 `ui-chat.transcriptView`）的取值归一化、旧值与默认档，以及四档展示策略（整轮折叠 / 过程分组 / 实时详情 / 已结算推理预览 / 程序调用行）；宿主与界面共用这一份。
+- [transcriptView.ts](<transcriptView.ts>) — 工作步骤展示（官方 `ui-chat.transcriptView`）、收起时机（`collapseTiming`）与收起后显示的回复（`foldedReplies`）的取值归一化、默认值，以及四档展示策略（整轮折叠 / 过程分组 / 实时详情 / 已结算推理预览 / 程序调用行）；宿主与界面共用这一份。
 - `imageRef.ts` — 正文图片引用分类（远程 / 内联 / 本地路径）：判断哪些该交给宿主读成 data URL。
 - `injectedSource.ts` — 「自动载入的上下文」条目的结构化字段解析（按官方各 `form` 的正文逐条解析，全有或全无）；另给消息正文用的「跨会话引用标题 ↔ 会话 id」读法（逐条跳过认不出的条目）。
 - `localizedText.ts` — 服务端给的本地化文案（`{en, [locale]}`）的形状校验与取值（审批 `displayReason` 等官方口径）；`pickNonBlankLocalizedText` 把空串 / 纯空格当缺失，供展示层回退原文或本地词典。

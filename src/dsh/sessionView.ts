@@ -358,6 +358,10 @@ export interface AppearanceView {
   questionBatch?: ChatState["questionBatch"];
   /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
   transcriptView?: ChatState["transcriptView"];
+  /** 工作步骤收起时机（官方 `ui-chat.collapseTiming`）。 */
+  collapseTiming?: ChatState["collapseTiming"];
+  /** 工作步骤收起后显示的回复（官方 `ui-chat.foldedReplies`）。 */
+  foldedReplies?: ChatState["foldedReplies"];
   busyEnter?: ChatState["busyEnter"];
   /** 部署有没有实验性的 Auto review 权限档（`permissions` 目录，见 `shared/chat.ts`）。 */
   permissionAutoReview?: ChatState["permissionAutoReview"];
@@ -376,6 +380,8 @@ export const APPEARANCE_VIEW_KEYS = [
   "fontSizePx",
   "questionBatch",
   "transcriptView",
+  "collapseTiming",
+  "foldedReplies",
   "busyEnter",
   "permissionAutoReview",
   "workspace",
@@ -396,6 +402,12 @@ export const APPEARANCE_FIELDS = {
   questionBatch: { read: (source) => source.questionBatch?.() as AppearanceView["questionBatch"] },
   transcriptView: {
     read: (source) => source.transcriptView?.() as AppearanceView["transcriptView"],
+  },
+  collapseTiming: {
+    read: (source) => source.collapseTiming?.() as AppearanceView["collapseTiming"],
+  },
+  foldedReplies: {
+    read: (source) => source.foldedReplies?.() as AppearanceView["foldedReplies"],
   },
   busyEnter: { read: (source) => source.busyEnter?.() as AppearanceView["busyEnter"] },
   permissionAutoReview: {

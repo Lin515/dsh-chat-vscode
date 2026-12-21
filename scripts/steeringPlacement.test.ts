@@ -133,6 +133,11 @@ const T = Date.now();
     part2?.segments.some((segment) => segment.kind === "text" && segment.text === "对插话的回答"),
     "插话后的生成进新段（在插话下方）",
   );
+  assert.strictEqual(
+    messages.find((message) => message.role === "user" && message.text === "插一句")?.steering,
+    true,
+    "从 next-step 领取的插话带 steering 标记（不开启新交互段）",
+  );
 }
 console.log("steeringPlacement: 子代理开轮时插话落在轮中间 ✓");
 
@@ -149,6 +154,11 @@ console.log("steeringPlacement: 子代理开轮时插话落在轮中间 ✓");
     order(messages),
     ["U:本轮提问", "A:a:1"],
     `开启本轮的提问仍要插到轮首（这条没被领取，不是插话），实际 ${JSON.stringify(order(messages))}`,
+  );
+  assert.notStrictEqual(
+    messages.find((message) => message.role === "user")?.steering,
+    true,
+    "普通提问不带 steering 标记（开启新交互段）",
   );
 }
 console.log("steeringPlacement: 迟到的本轮提问仍插到轮首 ✓");
@@ -176,6 +186,11 @@ console.log("steeringPlacement: 迟到的本轮提问仍插到轮首 ✓");
       (segment) => segment.kind === "text" && segment.text === "对插话的回答",
     ),
     "没有切段（切了会在气泡上方留一条只有时刻的空行）",
+  );
+  assert.strictEqual(
+    messages.find((message) => message.role === "user" && message.text === "立刻插一句")?.steering,
+    true,
+    "空壳上的插话仍标 steering（不开启新交互段）",
   );
 }
 console.log("steeringPlacement: 空壳上的插话不切段、不留空行 ✓");

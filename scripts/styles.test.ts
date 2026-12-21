@@ -3952,4 +3952,24 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
 }
 console.log("styles: 工具行官方 leading / IN-OUT 网格 / 专用卡容器 ✓");
 
+// ---------- 整轮过程控件：底部横线分隔，长标签省略 ----------
+//
+// 整轮控件与过程组头、工具行同处一个列向流里，只靠颜色区分不开；官方
+// TurnProcessNodeView 用整行宽 + 底部细分隔线标识「这是一整轮的抬头」。
+{
+  const control = rule(".turn-process");
+  assert.match(control, /border-bottom:\s*0\.5px solid var\(--border\)/, "整轮控件底部带细分隔线");
+  assert.match(control, /align-self:\s*stretch/, "分隔线占满整行");
+  assert.match(control, /width:\s*100%/, "控件宽度为整行");
+  assert.match(control, /box-sizing:\s*border-box/, "宽度包含内边距与分隔线");
+  assert.match(control, /height:\s*calc\(33 \* var\(--dp\)\)/, "高度与官方一致");
+  assert.match(control, /padding:\s*0 0 calc\(8 \* var\(--dp\)\)/, "文字下方留白、分隔线贴底");
+  assert.match(control, /line-height:\s*calc\(24 \* var\(--dp\)\)/, "标签行高与官方一致");
+  assert.doesNotMatch(rule(".turn-process:hover"), /background:/, "悬停只换文字色，不铺整行底色");
+  assert.match(rule(".turn-process:hover"), /color:\s*var\(--fg\)/, "悬停提高文字对比");
+  assert.match(rule(".turn-process-label"), /text-overflow:\s*ellipsis/, "长标签省略");
+  assert.match(rule(".turn-process-label"), /white-space:\s*nowrap/, "标签不折行");
+}
+console.log("styles: 整轮过程控件底部横线分隔与单行标签 ✓");
+
 console.log("\nstyles: all assertions passed");

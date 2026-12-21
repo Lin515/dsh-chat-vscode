@@ -37,6 +37,7 @@ import { setImageCopyFailureScope } from "./imageCopyFailure";
 import { dp, dpLength, uiScaleOf, UiScaleContext } from "./uiScale";
 import { TurnRail } from "./components/TurnRail";
 import { useTurnRailItems, useTurnRailNav } from "./turnRailNav";
+import { deferredCollapseMessageIds } from "./turnProcess";
 import {
   IconAttach,
   IconChat,
@@ -1107,6 +1108,17 @@ export function App() {
     return rows;
   }, [state.messages, state.running, visibleEchoes]);
 
+  // 「下次输入时收起」：最新交互段保持运行中的呈现，直到普通输入进入待发送状态
+  // 或开启下一轮。等待承认的普通输入回显出现就取消例外；失败回显、插话与排队输入不算。
+  const deferredCollapseIds = useMemo(
+    () => deferredCollapseMessageIds(
+      state.messages,
+      state.collapseTiming,
+      visibleEchoes.some((echo) => echo.status === "sending"),
+    ),
+    [state.messages, state.collapseTiming, visibleEchoes],
+  );
+
   /**
    * 会话侧那颗「查看」的落点（官方 `inspectCall(callId)` → `openView('trajectory', focus)`）：
    * 记下目标、切到轨迹视图、并立刻要一份账本。
@@ -1226,6 +1238,9 @@ export function App() {
                         fileKinds={state.fileKinds}
                         questionBatch={state.questionBatch}
                         transcriptView={state.transcriptView}
+                        collapseTiming={state.collapseTiming}
+                        foldedReplies={state.foldedReplies}
+                        deferCollapse={deferredCollapseIds.has(row.message.id)}
                         // 正文引用消费最新执行目录；历史工具与改动卡片保留创建目录坐标。
                         cwd={state.session?.cwd}
                         workingDirectory={state.workingDirectory}

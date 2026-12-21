@@ -2138,6 +2138,8 @@ export class SessionAdapter {
           // `subagent-settled`、队列派发都能开一轮），那个前提不成立，插话于是被当成
           // 「迟到的提问」插到本轮顶部（用户 2026-10-11 报的「用户消息发送错位」）。
           const steering = claimedByNextStep(this.nextStepInbox, message?.id);
+          // 界面据此区分「开启新交互段的普通输入」与「不取消延后折叠的插话」。
+          if (steering) view.steering = true;
           const assistant = this.currentAssistantMessage();
           const index = assistant ? this.messages.indexOf(assistant) : -1;
           /** 紧邻本轮助手消息的前一条已经是用户消息 ⇒ 本轮早开过口（旧服务端没有 splice 帧时的兜底）。 */

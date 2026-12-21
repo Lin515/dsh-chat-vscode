@@ -12,13 +12,17 @@
  * 运行：npm test
  */
 import assert from "node:assert";
-import type { Segment, ToolCallView } from "../src/shared/chat";
+import type { MessageView, Segment, ToolCallView } from "../src/shared/chat";
 import { presentationPolicyFor } from "../src/shared/transcriptView";
 import {
+  deferredCollapseMessageIds,
+  finalAnswerSegmentIds,
+  foldedSegmentIds,
   groupProcessSegments,
   isProcessSegment,
   isProgramCall,
   lastTextSegment,
+  latestInteractionStart,
   planTurnProcess,
   processActivityOf,
   processGroupTitle,
@@ -339,5 +343,103 @@ console.log("turnProcess: 轮次收场性质（已完成 / 已停止 / 失败）
   assert.strictEqual(lastTextSegment([text("empty", "  "), tool("t", "read")])?.id, "empty", "空白正文仍是最后一段（不按内容判定）");
 }
 console.log("turnProcess: 轮尾复制载荷取最后一段正文 ✓");
+
+// ---------- 10. 「收起后显示的回复」：仅最终回答时阶段回复随过程折叠 ----------
+{
+  const stepTool = (id: string, name: string, step: number): Segment => ({ ...tool(id, name), step });
+  const staged: Segment[] = [
+    { ...think("think0", "先看"), step: 0 },
+    text("progress", "阶段回复", 0),
+    stepTool("t1", "read", 0),
+    text("final", "最终答案", 1),
+  ];
+  assert.deepStrictEqual([...finalAnswerSegmentIds(staged)], ["final"], "最终回答 = 最后一步无工具调用时的正文");
+
+  const toolInLastStep = [...staged, stepTool("t2", "grep", 1)];
+  assert.deepStrictEqual([...finalAnswerSegmentIds(toolInLastStep)], [], "最后一步带工具调用 → 没有最终回答");
+
+  const onlyThinkingLast = [text("progress", "阶段回复", 0), stepTool("t1", "read", 0), { ...think("r1", "最后只思考"), step: 1 }];
+  assert.deepStrictEqual([...finalAnswerSegmentIds(onlyThinkingLast)], [], "最后一步没有正文 → 没有最终回答");
+
+  const noSteps = [think("r1", "想"), text("progress", "阶段回复"), tool("t1", "read"), text("final", "最终答案")];
+  assert.deepStrictEqual([...finalAnswerSegmentIds(noSteps)], ["final"], "缺 step 的历史窗口退回最后一个非提示段是正文");
+  assert.deepStrictEqual([...finalAnswerSegmentIds([text("progress", "阶段回复"), tool("t1", "read")])], [], "缺 step 时末尾是过程 → 没有最终回答");
+  assert.deepStrictEqual([...finalAnswerSegmentIds([text("only", "唯一回复")])], ["only"], "只有一段正文就是最终回答");
+  assert.deepStrictEqual([...finalAnswerSegmentIds([text("progress", "进展"), notice("n"), text("final", "最终")])], ["final"]);
+
+  const allPolicy = presentationPolicyFor("standard", "completion", "all");
+  const finalPolicy = presentationPolicyFor("standard", "completion", "final");
+  const allIds = foldedSegmentIds(staged, allPolicy.foldedReplies);
+  assert.ok(allIds.has("think0") && allIds.has("tool:t1"), "全部回复：过程段折叠");
+  assert.strictEqual(allIds.has("progress"), false, "全部回复：阶段回复不折叠");
+  assert.strictEqual(allIds.has("final"), false, "全部回复：最终回答不折叠");
+  const finalIds = foldedSegmentIds(staged, finalPolicy.foldedReplies);
+  assert.ok(finalIds.has("progress"), "仅最终回答：阶段回复随过程折叠");
+  assert.strictEqual(finalIds.has("final"), false, "仅最终回答：最终回答保留");
+  assert.strictEqual(foldedSegmentIds([...staged, notice("n")], "final").has("n"), false, "轮级提示始终不折叠");
+
+  const finalPlan = planTurnProcess(staged, true, finalPolicy);
+  assert.strictEqual(finalPlan.groups.length, 2, "阶段回复仍截断过程组（分组本身不随回复设置改变）");
+  assert.strictEqual(finalPlan.bySegment.has("progress"), false, "阶段回复不在过程组里");
+  assert.deepStrictEqual([...finalPlan.finalAnswerIds], ["final"]);
+  assert.strictEqual(finalPlan.hasFoldableContent, true);
+
+  const onlyProgress: Segment[] = [text("progress", "阶段回复", 0), stepTool("t1", "read", 0), text("final", "最终答案", 1)];
+  assert.strictEqual(
+    planTurnProcess(onlyProgress, true, allPolicy).hasFoldableContent,
+    true,
+    "全部回复：有过程段就可折叠",
+  );
+  const onlyReplyLastStep: Segment[] = [text("progress", "阶段回复", 0)];
+  assert.strictEqual(
+    planTurnProcess(onlyReplyLastStep, true, allPolicy).hasFoldableContent,
+    false,
+    "全部回复：只有回复的轮次没有可折叠内容",
+  );
+  const onlyReplyFinal = planTurnProcess(onlyReplyLastStep, true, finalPolicy);
+  assert.strictEqual(onlyReplyFinal.hasFoldableContent, false, "仅最终回答：最后一步唯一的正文就是最终回答，不可折叠");
+  assert.deepStrictEqual([...onlyReplyFinal.foldedIds], []);
+  const onlyFinal: Segment[] = [text("final", "最终答案", 1)];
+  assert.strictEqual(planTurnProcess(onlyFinal, true, finalPolicy).hasFoldableContent, false, "仅最终回答：只有最终回答时不可折叠");
+  assert.strictEqual(planTurnProcess([], true, finalPolicy).hasFoldableContent, false, "空消息不可折叠");
+}
+console.log("turnProcess: 「收起后显示的回复」仅最终回答 / 全部回复的折叠集合 ✓");
+
+// ---------- 11. 「下次输入时收起」：最新交互段延后折叠 ----------
+{
+  const user = (id: string, steering = false): MessageView => ({
+    id, role: "user", ts: 0, segments: [], ...(steering ? { steering: true } : {}),
+  });
+  const assistant = (id: string): MessageView => ({ id, role: "assistant", ts: 0, segments: [] });
+
+  const normal = [user("u1"), assistant("a:1"), user("u2"), assistant("a:2"), user("u3"), assistant("a:3")];
+  assert.strictEqual(latestInteractionStart(normal), 4, "最新交互段从最后一条普通用户输入开始");
+  assert.deepStrictEqual([...deferredCollapseMessageIds(normal, "completion", false)], [], "完成时收起没有例外");
+  assert.deepStrictEqual([...deferredCollapseMessageIds(normal, undefined, false)], [], "缺省完成时收起");
+  assert.deepStrictEqual([...deferredCollapseMessageIds(normal, "next-input", false)], ["a:3"], "下次输入时收起：最新交互段的助手消息延后");
+  assert.deepStrictEqual([...deferredCollapseMessageIds(normal, "next-input", true)], [], "待发送的普通输入立即取消例外");
+
+  const notificationTurn = [user("u1"), assistant("a:1"), assistant("a:2")];
+  assert.deepStrictEqual([...deferredCollapseMessageIds(notificationTurn, "next-input", false)], ["a:1", "a:2"], "通知唤醒的后续轮次不另起交互段");
+
+  const withSteering = [user("u1"), assistant("a:1"), user("u2", true), assistant("a:2")];
+  assert.strictEqual(latestInteractionStart(withSteering), 0, "插话不开启新交互段");
+  assert.deepStrictEqual([...deferredCollapseMessageIds(withSteering, "next-input", false)], ["a:1", "a:2"], "插话不取消延后折叠");
+
+  const noOpeningTurn = [assistant("a:6"), user("u7", true), assistant("a:7")];
+  assert.strictEqual(latestInteractionStart(noOpeningTurn), 0, "已加载窗口没有开启轮次时从第一条算起");
+  assert.deepStrictEqual([...deferredCollapseMessageIds(noOpeningTurn, "next-input", false)], ["a:6", "a:7"], "窗口头缺用户输入时最新已加载轮次仍延后");
+
+  const nextInputArrived = [user("u1"), assistant("a:1"), user("u2")];
+  assert.deepStrictEqual([...deferredCollapseMessageIds(nextInputArrived, "next-input", false)], [], "下一次普通输入一出现就取消前一交互段的例外");
+
+  const deferredDetailed = planTurnProcess([think("r1", "想"), tool("t1", "read"), text("a", "答案")], true, presentationPolicyFor("detailed", "next-input", "all"), true);
+  assert.strictEqual(deferredDetailed.grouped, false, "详细 + 下次输入时收起：最新完成轮次仍平铺");
+  const deferredStandard = planTurnProcess([think("r1", "想"), tool("t1", "read"), text("a", "答案")], true, presentationPolicyFor("standard", "next-input", "all"), true);
+  assert.strictEqual(deferredStandard.grouped, true, "标准 + 下次输入时收起：仍保留过程组头");
+  const completedDetailed = planTurnProcess([think("r1", "想"), tool("t1", "read"), text("a", "答案")], true, presentationPolicyFor("detailed", "next-input", "all"), false);
+  assert.strictEqual(completedDetailed.grouped, true, "下一次输入后详细恢复历史分组");
+}
+console.log("turnProcess: 「下次输入时收起」最新交互段延后与下次输入取消 ✓");
 
 console.log("\nturnProcess: all assertions passed");

@@ -148,8 +148,8 @@ console.log("nodeOpen: 端口读写与默认值 ✓");
     );
   }
   assert.ok(
-    /turnChoice \?\? hasUserOpenedNode\(nodeOpen\.state, message\.segments\.filter\(isProcessSegment\)\)/.test(message),
-    "整轮默认展不展开 = 用户点过整轮控件就听他的，否则看这一轮里有没有用户点开的节点",
+    /turnChoice[\s\S]{0,80}?hasUserOpenedNode\(nodeOpen\.state, message\.segments\.filter\(isProcessSegment\)\)/.test(message),
+    "整轮默认展不展开 = 用户点过整轮控件就听他的，否则看延后折叠例外或这一轮里有没有用户点开的节点",
   );
   assert.ok(
     /<TurnProcessRow[\s\S]{0,200}?onToggle=\{toggleTurn\}/.test(message),

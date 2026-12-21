@@ -1112,5 +1112,39 @@ for (const [label, check] of must) {
   console.log("  ✓ 子代理计时预览：默认无计时，timing=1 覆盖运行 / 中断 / 结束 / 旧版 ✓");
 }
 
+// ---------- 工作步骤收起时机 / 收起后显示的回复预览开关 ----------
+{
+  const plain = buildStateWith("zh-cn");
+  assert.equal(plain.collapseTiming, "completion", "默认预览：完成时收起");
+  assert.equal(plain.foldedReplies, "all", "默认预览：显示全部回复");
+
+  const deferred = buildStateWith("zh-cn", "&timing=next-input&replies=final");
+  assert.equal(deferred.collapseTiming, "next-input");
+  assert.equal(deferred.foldedReplies, "final");
+  assert.equal(deferred.pendingMessages.length, 0, "延后折叠演示清掉待发送回显");
+  assert.equal(deferred.running, false, "延后折叠演示把会话收尾为空闲");
+  const last = deferred.messages.at(-1);
+  assert.equal(last?.streaming, false, "延后折叠演示把最后一段收尾为已完成");
+  const lastPlan = planTurnProcess(
+    last!.segments,
+    true,
+    presentationPolicyFor("standard", "next-input", "final"),
+  );
+  assert.ok(lastPlan.finalAnswerIds.has("t3"), "缺步骤信息的 a:4 以最后一段正文为最终回答");
+  assert.ok(lastPlan.foldedIds.has("r2") && lastPlan.foldedIds.has("tool8"), "a:4 的思考与工具行仍随过程折叠");
+  assert.equal(lastPlan.foldedIds.has("t3"), false, "仅最终回答：a:4 的最终正文不折叠");
+
+  const first = deferred.messages.find((message) => message.id === "a:1");
+  assert.ok(first, "主故事 a:1 仍在");
+  const firstPlan = planTurnProcess(
+    first.segments,
+    true,
+    presentationPolicyFor("standard", "next-input", "final"),
+  );
+  assert.equal(firstPlan.finalAnswerIds.size, 0, "a:1 最后一步带工具调用 → 没有最终回答");
+  assert.ok(firstPlan.foldedIds.has("t1") && firstPlan.foldedIds.has("t1b") && firstPlan.foldedIds.has("t2"), "a:1 的回复随过程折叠");
+  console.log("  ✓ 工作步骤设置预览：timing=next-input / replies=final 的夹具形态与折叠集合 ✓");
+}
+
 console.log(failed === 0 ? "\npreview: 夹具结构完整" : `\npreview: ${failed} 项不合规`);
 if (failed > 0) process.exitCode = 1;

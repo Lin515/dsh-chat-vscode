@@ -15,9 +15,15 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  COLLAPSE_TIMINGS,
+  DEFAULT_COLLAPSE_TIMING,
+  DEFAULT_FOLDED_REPLIES,
   DEFAULT_TRANSCRIPT_VIEW_MODE,
+  FOLDED_REPLIES,
   TRANSCRIPT_VIEW_MODES,
   defaultTranscriptView,
+  normalizeCollapseTiming,
+  normalizeFoldedReplies,
   normalizeTranscriptView,
   presentationPolicyFor,
   resolveTranscriptView,
@@ -36,8 +42,22 @@ import {
     assert.strictEqual(normalizeTranscriptView(invalid), undefined, `无效值 ${JSON.stringify(invalid)} 不猜档位`);
   }
   assert.strictEqual(DEFAULT_TRANSCRIPT_VIEW_MODE, "detailed", "缺省常量与官方非 Desktop Web 默认一致");
+  assert.deepStrictEqual([...COLLAPSE_TIMINGS], ["completion", "next-input"]);
+  assert.deepStrictEqual([...FOLDED_REPLIES], ["all", "final"]);
+  assert.strictEqual(DEFAULT_COLLAPSE_TIMING, "completion");
+  assert.strictEqual(DEFAULT_FOLDED_REPLIES, "all");
+  for (const timing of COLLAPSE_TIMINGS) {
+    assert.strictEqual(normalizeCollapseTiming(timing), timing);
+  }
+  for (const replies of FOLDED_REPLIES) {
+    assert.strictEqual(normalizeFoldedReplies(replies), replies);
+  }
+  for (const invalid of [undefined, null, "", "never", "NEXT-INPUT", 1, {}, []]) {
+    assert.strictEqual(normalizeCollapseTiming(invalid), undefined, `无效收起时机 ${JSON.stringify(invalid)} 不猜`);
+    assert.strictEqual(normalizeFoldedReplies(invalid), undefined, `无效回复设置 ${JSON.stringify(invalid)} 不猜`);
+  }
 }
-console.log("transcriptView: 合法值 / 旧值 / 无效值的归一化 ✓");
+console.log("transcriptView: 合法值 / 旧值 / 无效值 / 收起时机与回复设置的归一化 ✓");
 
 // ---------- 2. 未保存偏好时的默认档：Desktop standard，非 Desktop Web detailed ----------
 {
@@ -60,6 +80,8 @@ console.log("transcriptView: 默认档（Desktop standard / Web detailed）与�
     { ...presentationPolicyFor("compact") },
     {
       mode: "compact",
+      collapseTiming: "completion",
+      foldedReplies: "all",
       foldCompletedTurns: true,
       stepGrouping: "collapsed",
       liveProcessDetail: false,
@@ -71,6 +93,8 @@ console.log("transcriptView: 默认档（Desktop standard / Web detailed）与�
     { ...presentationPolicyFor("standard") },
     {
       mode: "standard",
+      collapseTiming: "completion",
+      foldedReplies: "all",
       foldCompletedTurns: true,
       stepGrouping: "collapsed",
       liveProcessDetail: true,
@@ -82,6 +106,8 @@ console.log("transcriptView: 默认档（Desktop standard / Web detailed）与�
     { ...presentationPolicyFor("detailed") },
     {
       mode: "detailed",
+      collapseTiming: "completion",
+      foldedReplies: "all",
       foldCompletedTurns: true,
       stepGrouping: "history",
       liveProcessDetail: true,
@@ -93,6 +119,8 @@ console.log("transcriptView: 默认档（Desktop standard / Web detailed）与�
     { ...presentationPolicyFor("verbose") },
     {
       mode: "verbose",
+      collapseTiming: "completion",
+      foldedReplies: "all",
       foldCompletedTurns: false,
       stepGrouping: "none",
       liveProcessDetail: false,
@@ -102,6 +130,22 @@ console.log("transcriptView: 默认档（Desktop standard / Web detailed）与�
   );
   // 同一档返回同一对象（供 React 订阅 / 相等比较）。
   assert.strictEqual(presentationPolicyFor("standard"), presentationPolicyFor("standard"));
+  assert.strictEqual(
+    presentationPolicyFor("standard"),
+    presentationPolicyFor("standard", "completion", "all"),
+    "省略两项设置时等同官方默认",
+  );
+  const deferredFinal = presentationPolicyFor("detailed", "next-input", "final");
+  assert.strictEqual(deferredFinal.mode, "detailed");
+  assert.strictEqual(deferredFinal.collapseTiming, "next-input");
+  assert.strictEqual(deferredFinal.foldedReplies, "final");
+  assert.strictEqual(deferredFinal.foldCompletedTurns, true, "收起时机 / 回复设置不改四档能力");
+  assert.strictEqual(
+    presentationPolicyFor("detailed", "next-input", "final"),
+    deferredFinal,
+    "同一组设置返回同一策略对象",
+  );
+  assert.notStrictEqual(presentationPolicyFor("detailed", "completion", "final"), deferredFinal);
   // 简洁 vs 标准：只差 liveProcessDetail 与 settledReasoningPreview。
   const compact = presentationPolicyFor("compact");
   const standard = presentationPolicyFor("standard");
@@ -137,18 +181,29 @@ console.log("transcriptView: 过程组头分组判据 ✓");
 {
   const controller = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
   assert.match(controller, /settings\.find\(\(item\) => item\?\.ns === "ui-chat"\)/, "宿主从 ui-chat 命名空间读取设置");
-  assert.match(controller, /const value = \(section\?\.value \?\? \{\}\) as \{ transcriptView\?: unknown \};/, "读取 transcriptView 字段");
+  assert.match(controller, /transcriptView\?: unknown;[\s\S]{0,120}?collapseTiming\?: unknown;[\s\S]{0,120}?foldedReplies\?: unknown;/, "读取 transcriptView / collapseTiming / foldedReplies 字段");
   assert.match(controller, /this\.applyTranscriptView\(described\.namespaces \?\? \[\]\)/, "settings/describe 的结果喂给 applyTranscriptView");
-  assert.match(controller, /this\.emitAll\(\{ type: "patch", patch: \{ transcriptView: next \} \}\)/, "档位变化推 patch 给界面");
+  assert.match(controller, /patch\.transcriptView = nextView/, "档位变化写入 patch");
+  assert.match(controller, /patch\.collapseTiming = nextTiming/, "收起时机变化写入 patch");
+  assert.match(controller, /patch\.foldedReplies = nextReplies/, "回复设置变化写入 patch");
+  assert.match(controller, /if \(Object\.keys\(patch\)\.length > 0\) this\.emitAll\(\{ type: "patch", patch \}\)/, "任一设置变化推 patch 给界面");
   assert.match(controller, /transcriptView: \(\) => this\.transcriptView \?\? this\.transcriptViewDefault\(\)/, "首帧外观带 transcriptView");
+  assert.match(controller, /collapseTiming: \(\) => this\.collapseTiming/, "首帧外观带 collapseTiming");
+  assert.match(controller, /foldedReplies: \(\) => this\.foldedReplies/, "首帧外观带 foldedReplies");
+  assert.match(controller, /normalizeCollapseTiming\(value\.collapseTiming\) \?\? DEFAULT_COLLAPSE_TIMING/, "无效收起时机回退完成时收起");
+  assert.match(controller, /normalizeFoldedReplies\(value\.foldedReplies\) \?\? DEFAULT_FOLDED_REPLIES/, "无效回复设置回退全部回复");
   assert.match(controller, /ownership === "desktop"/, "未保存偏好时按 Desktop / Web 选默认档");
   assert.match(controller, /private async reloadSettings\(\): Promise<void> \{[\s\S]*?refreshImageCaps\(\)/, "settings/document-updated 触发重读");
 
   const sharedChat = readFileSync(join(process.cwd(), "src", "shared", "chat.ts"), "utf8");
   assert.match(sharedChat, /transcriptView\?: TranscriptViewMode;/, "ChatState 带 transcriptView");
+  assert.match(sharedChat, /collapseTiming\?: CollapseTiming;/, "ChatState 带 collapseTiming");
+  assert.match(sharedChat, /foldedReplies\?: FoldedReplies;/, "ChatState 带 foldedReplies");
 
   const sessionView = readFileSync(join(process.cwd(), "src", "dsh", "sessionView.ts"), "utf8");
   assert.match(sessionView, /"transcriptView",/, "外观态键集登记 transcriptView");
+  assert.match(sessionView, /"collapseTiming",/, "外观态键集登记 collapseTiming");
+  assert.match(sessionView, /"foldedReplies",/, "外观态键集登记 foldedReplies");
 
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
     contributes?: { configuration?: { properties?: Record<string, unknown> }[] };

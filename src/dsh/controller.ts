@@ -108,8 +108,14 @@ import { SelectionContext, type SelectionSubmission } from "./selectionContext";
 import { presetMatchNames } from "../webview/presetDisplay";
 import { resolveForVsCode } from "./hostText";
 import {
+  DEFAULT_COLLAPSE_TIMING,
+  DEFAULT_FOLDED_REPLIES,
+  normalizeCollapseTiming,
+  normalizeFoldedReplies,
   normalizeTranscriptView,
   resolveTranscriptView,
+  type CollapseTiming,
+  type FoldedReplies,
   type TranscriptViewMode,
 } from "../shared/transcriptView";
 import { isBrowserOpenableFile } from "../shared/webFile";
@@ -2921,6 +2927,10 @@ export class ChatController implements vscode.Disposable {
       questionBatch: () => readQuestionBatch(),
       /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
       transcriptView: () => this.transcriptView ?? this.transcriptViewDefault(),
+      /** 工作步骤收起时机（官方 `ui-chat.collapseTiming`）。 */
+      collapseTiming: () => this.collapseTiming,
+      /** 工作步骤收起后显示的回复（官方 `ui-chat.foldedReplies`）。 */
+      foldedReplies: () => this.foldedReplies,
       /**
        * 「繁忙时的发送行为」是**全局部署设置**（不是会话态），但界面要按它显示运行中
        * 发送按钮的文案，所以首帧也得带上——否则重载后按钮文案退回默认，直到
@@ -12338,26 +12348,50 @@ export class ChatController implements vscode.Disposable {
    */
   private transcriptView: TranscriptViewMode | undefined;
 
+  /** 工作步骤收起时机（官方 `ui-chat.collapseTiming`），默认完成时收起。 */
+  private collapseTiming: CollapseTiming = DEFAULT_COLLAPSE_TIMING;
+
+  /** 收起后显示的回复（官方 `ui-chat.foldedReplies`），默认显示全部回复。 */
+  private foldedReplies: FoldedReplies = DEFAULT_FOLDED_REPLIES;
+
   /** 当前连接的默认展示档（未保存偏好时使用）。 */
   private transcriptViewDefault(): TranscriptViewMode {
     return resolveTranscriptView(undefined, this.server.snapshot().status.info?.ownership === "desktop");
   }
 
   /**
-   * 从 `settings/describe` 的 `ui-chat` 命名空间读取工作步骤展示。
+   * 从 `settings/describe` 的 `ui-chat` 命名空间读取工作步骤展示的三项设置。
    *
    * 与官方 `transcript-view.ts` 同一条读取规则：已保存的四种模式直接使用，旧值
    * `normal` / `expanded` 按 `detailed` 展示（不回写），未配置 / `null` / 无效值
-   * 回退官方默认档。值一变就推 `transcriptView` patch，界面立即按新策略重算；
-   * 设置无法持久化时官方只在本进程生效，这里同样只消费 Host 给出的当前值。
+   * 回退官方默认档。收起时机与收起后显示的回复各自缺失 / 无效时回退官方默认
+   * （完成时收起、全部回复）。任一项变化就推对应字段的 patch，界面立即按新策略
+   * 重算；设置无法持久化时官方只在本进程生效，这里同样只消费 Host 给出的当前值。
    */
   private applyTranscriptView(settings: { ns?: string; value?: unknown }[]): void {
     const section = settings.find((item) => item?.ns === "ui-chat");
-    const value = (section?.value ?? {}) as { transcriptView?: unknown };
-    const next = normalizeTranscriptView(value.transcriptView) ?? this.transcriptViewDefault();
-    if (next === this.transcriptView) return;
-    this.transcriptView = next;
-    this.emitAll({ type: "patch", patch: { transcriptView: next } });
+    const value = (section?.value ?? {}) as {
+      transcriptView?: unknown;
+      collapseTiming?: unknown;
+      foldedReplies?: unknown;
+    };
+    const nextView = normalizeTranscriptView(value.transcriptView) ?? this.transcriptViewDefault();
+    const nextTiming = normalizeCollapseTiming(value.collapseTiming) ?? DEFAULT_COLLAPSE_TIMING;
+    const nextReplies = normalizeFoldedReplies(value.foldedReplies) ?? DEFAULT_FOLDED_REPLIES;
+    const patch: Partial<Pick<ChatState, "transcriptView" | "collapseTiming" | "foldedReplies">> = {};
+    if (nextView !== this.transcriptView) {
+      this.transcriptView = nextView;
+      patch.transcriptView = nextView;
+    }
+    if (nextTiming !== this.collapseTiming) {
+      this.collapseTiming = nextTiming;
+      patch.collapseTiming = nextTiming;
+    }
+    if (nextReplies !== this.foldedReplies) {
+      this.foldedReplies = nextReplies;
+      patch.foldedReplies = nextReplies;
+    }
+    if (Object.keys(patch).length > 0) this.emitAll({ type: "patch", patch });
   }
 
   /** `ui-conversation.busyEnter` 设置（`queue` / `steer`），未配置时按 queue。 */

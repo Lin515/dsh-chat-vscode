@@ -6,9 +6,11 @@
  * - 旧值 `normal`、`expanded` 都按 `detailed` 展示，不改写磁盘上的值；
  * - 未配置、`null` 或无效值：Desktop 用 `standard`，非 Desktop Web 用 `detailed`。
  *
- * 展示策略照官方 `presentation-policy.ts` 的 `POLICIES` 四档：简洁与标准只差
- * 「运行中组标题的实时详情」和「已结算推理的首行预览」；标准与详细只差运行中
- * 轮次是否用过程组头；完全展开不折叠整轮、不分组，并让程序调用行始终展开。
+ * 展示策略照官方 `presentation-policy.ts`：四档只决定折叠能力；另两项独立设置
+ * `collapseTiming`（完成时收起 / 下次输入时收起）与 `foldedReplies`（收起后显示
+ * 全部回复 / 仅最终回答）叠加在四档之上。简洁与标准只差「运行中组标题的实时
+ * 详情」和「已结算推理的首行预览」；标准与详细只差运行中轮次是否用过程组头；
+ * 完全展开不折叠整轮、不分组，并让程序调用行始终展开。
  *
  * 宿主读设置并归一化后下发，界面只消费策略；本文件不引 React，断言见
  * `scripts/transcriptView.test.ts`。
@@ -61,9 +63,43 @@ export function resolveTranscriptView(value: unknown, desktop: boolean): Transcr
   return normalizeTranscriptView(value) ?? defaultTranscriptView(desktop);
 }
 
+/** 官方 `ui-chat.collapseTiming` 的合法取值（顺序与官方设置项一致）。 */
+export const COLLAPSE_TIMINGS = ["completion", "next-input"] as const;
+
+export type CollapseTiming = (typeof COLLAPSE_TIMINGS)[number];
+
+/** 未保存收起时机偏好时的官方默认：完成时收起。 */
+export const DEFAULT_COLLAPSE_TIMING: CollapseTiming = "completion";
+
+/** 官方 `collapseTiming` 字段的归一化；无法识别时返回 undefined。 */
+export function normalizeCollapseTiming(value: unknown): CollapseTiming | undefined {
+  return typeof value === "string" && (COLLAPSE_TIMINGS as readonly string[]).includes(value)
+    ? (value as CollapseTiming)
+    : undefined;
+}
+
+/** 官方 `ui-chat.foldedReplies` 的合法取值。 */
+export const FOLDED_REPLIES = ["all", "final"] as const;
+
+export type FoldedReplies = (typeof FOLDED_REPLIES)[number];
+
+/** 未保存收起后回复偏好时的官方默认：显示全部助手回复。 */
+export const DEFAULT_FOLDED_REPLIES: FoldedReplies = "all";
+
+/** 官方 `foldedReplies` 字段的归一化；无法识别时返回 undefined。 */
+export function normalizeFoldedReplies(value: unknown): FoldedReplies | undefined {
+  return typeof value === "string" && (FOLDED_REPLIES as readonly string[]).includes(value)
+    ? (value as FoldedReplies)
+    : undefined;
+}
+
 /** 一档展示策略启用的能力（与官方 `ChatPresentationPolicy` 同名同义）。 */
 export interface ChatPresentationPolicy {
   readonly mode: TranscriptViewMode;
+  /** 收起时机：完成时立即折叠，或最新交互段延后到下次输入。 */
+  readonly collapseTiming: CollapseTiming;
+  /** 收起后保留哪些助手回复：全部回复，或仅最终回答。 */
+  readonly foldedReplies: FoldedReplies;
   /** 正常完成的轮次是否把过程折到整轮控件后面。 */
   readonly foldCompletedTurns: boolean;
   /** 可折叠的过程组头：所有轮次 / 仅历史轮次 / 不分组。 */
@@ -76,7 +112,9 @@ export interface ChatPresentationPolicy {
   readonly programCallsOpen: boolean;
 }
 
-const POLICIES: Readonly<Record<TranscriptViewMode, ChatPresentationPolicy>> = {
+type BasePolicy = Omit<ChatPresentationPolicy, "collapseTiming" | "foldedReplies">;
+
+const POLICIES: Readonly<Record<TranscriptViewMode, BasePolicy>> = {
   compact: {
     mode: "compact",
     foldCompletedTurns: true,
@@ -111,9 +149,48 @@ const POLICIES: Readonly<Record<TranscriptViewMode, ChatPresentationPolicy>> = {
   },
 };
 
-/** 读取一档展示策略（同一档返回同一对象，供 React 订阅与相等比较）。 */
-export function presentationPolicyFor(mode: TranscriptViewMode): ChatPresentationPolicy {
-  return POLICIES[mode] ?? POLICIES[DEFAULT_TRANSCRIPT_VIEW_MODE];
+function withSettings(
+  collapseTiming: CollapseTiming,
+  foldedReplies: FoldedReplies,
+): Readonly<Record<TranscriptViewMode, ChatPresentationPolicy>> {
+  const withPolicy = (mode: TranscriptViewMode): ChatPresentationPolicy => ({
+    ...POLICIES[mode],
+    collapseTiming,
+    foldedReplies,
+  });
+  return {
+    compact: withPolicy("compact"),
+    standard: withPolicy("standard"),
+    detailed: withPolicy("detailed"),
+    verbose: withPolicy("verbose"),
+  };
+}
+
+const SETTING_POLICIES = {
+  completion: {
+    all: withSettings("completion", "all"),
+    final: withSettings("completion", "final"),
+  },
+  "next-input": {
+    all: withSettings("next-input", "all"),
+    final: withSettings("next-input", "final"),
+  },
+} as const;
+
+/**
+ * 读取一档展示策略（同一组取值返回同一对象，供 React 订阅与相等比较）。
+ *
+ * 与官方 `presentationPolicyFor(mode, collapseTiming, foldedReplies)` 同签名：
+ * 后两项省略时沿用官方默认（完成时收起、全部回复）。
+ */
+export function presentationPolicyFor(
+  mode: TranscriptViewMode,
+  collapseTiming: CollapseTiming = DEFAULT_COLLAPSE_TIMING,
+  foldedReplies: FoldedReplies = DEFAULT_FOLDED_REPLIES,
+): ChatPresentationPolicy {
+  const byReplies = SETTING_POLICIES[collapseTiming] ?? SETTING_POLICIES[DEFAULT_COLLAPSE_TIMING];
+  const byMode = byReplies[foldedReplies] ?? byReplies[DEFAULT_FOLDED_REPLIES];
+  return byMode[mode] ?? byMode[DEFAULT_TRANSCRIPT_VIEW_MODE];
 }
 
 /**

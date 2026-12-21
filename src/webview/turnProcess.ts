@@ -1,7 +1,8 @@
-import type { Segment, ToolCallView } from "../shared/chat";
+import type { MessageView, Segment, ToolCallView } from "../shared/chat";
 import { parseToolArgs } from "../shared/toolCard";
 import {
   stepRunsGrouped,
+  type CollapseTiming,
   type ChatPresentationPolicy,
 } from "../shared/transcriptView";
 import type { Texts } from "./texts";
@@ -28,6 +29,8 @@ import type { Texts } from "./texts";
  * 简洁 / 标准 / 详细都会把符合条件的已完成轮次折到整轮控件后面，完全展开不折；
  * 简洁 / 标准始终用过程组头，详细只在轮次结束后分组（运行中平铺），完全展开不分组；
  * 简洁不显示实时详情与已结算推理预览，完全展开让程序调用行始终展开。
+ * 收起时机为 `next-input` 时，最新交互段保持运行中的呈现（整轮展开、详细平铺），
+ * 直到下一次普通输入；`foldedReplies: "final"` 时阶段回复随过程折叠，只留最终回答。
  *
  * 本扩展按助手消息（轮次被插话切开的每一段）承载这些规则；纯函数、不引 React，
  * 断言见 `scripts/turnProcess.test.ts`。
@@ -88,9 +91,15 @@ export interface TurnProcessPlan {
   bySegment: ReadonlyMap<string, ProcessGroup>;
   /** 这一轮的过程是否用过程组头承载（`stepRunsGrouped`）。 */
   grouped: boolean;
+  /** 「仅最终回答」下留在整轮折叠之外的正文段 id（缺省为空：全部回复都在折叠之外）。 */
+  finalAnswerIds: ReadonlySet<string>;
+  /** 整轮收起时隐藏的段 id：过程段，以及「仅最终回答」下的阶段回复。 */
+  foldedIds: ReadonlySet<string>;
+  /** 是否确有可折叠内容（决定整轮控件能否点击；只有回复时不可折叠）。 */
+  hasFoldableContent: boolean;
 }
 
-const NOTHING: TurnProcessPlan = { groups: [], bySegment: new Map(), grouped: false };
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 /**
  * 本轮最后一段正文——轮尾复制按钮的载荷来源，也是官方「最终答案」的近似。
@@ -111,6 +120,55 @@ export function lastTextSegment(
 /** 段是否属于过程（回复与轮级提示在过程之外，始终可见）。 */
 export function isProcessSegment(segment: Segment): boolean {
   return segment.kind !== "text" && segment.kind !== "notice";
+}
+
+/**
+ * 最终回答的正文段（官方 `latestAnswer`）：最后一个 Step 中已结算的助手回复，
+ * 要求有可见正文且该 Step 没有工具调用。最后一个 Step 带工具调用时没有最终回答。
+ *
+ * 本扩展的助手消息以 `step` 标出各段所属步骤；缺失步骤信息的历史窗口退回
+ * 「最后一个非提示段是正文」这一近似。界面以每条助手消息为一个整轮折叠单位，
+ * 所以这里的「最终」也是相对该消息而言。
+ */
+export function finalAnswerSegmentIds(segments: readonly Segment[]): ReadonlySet<string> {
+  let lastStep: number | undefined;
+  for (const segment of segments) {
+    if (typeof segment.step !== "number" || !Number.isFinite(segment.step)) continue;
+    if (lastStep === undefined || segment.step > lastStep) lastStep = segment.step;
+  }
+  if (lastStep !== undefined) {
+    const lastStepSegments = segments.filter((segment) => segment.step === lastStep);
+    if (lastStepSegments.some((segment) => segment.kind === "tool")) return EMPTY_IDS;
+    const ids = lastStepSegments
+      .filter((segment): segment is Extract<Segment, { kind: "text" }> => segment.kind === "text")
+      .map((segment) => segment.id);
+    return ids.length > 0 ? new Set(ids) : EMPTY_IDS;
+  }
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index];
+    if (segment.kind === "notice") continue;
+    return segment.kind === "text" ? new Set([segment.id]) : EMPTY_IDS;
+  }
+  return EMPTY_IDS;
+}
+
+/**
+ * 整轮收起时会被隐藏的段：全部过程段；`foldedReplies: "final"` 时还包括不是最终
+ * 回答的正文（阶段回复）。轮级提示与最终回答始终留在折叠之外。
+ */
+export function foldedSegmentIds(
+  segments: readonly Segment[],
+  foldedReplies: ChatPresentationPolicy["foldedReplies"],
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const finalIds = foldedReplies === "final" ? finalAnswerSegmentIds(segments) : undefined;
+  for (const segment of segments) {
+    if (isProcessSegment(segment)) ids.add(segment.id);
+    else if (finalIds !== undefined && segment.kind === "text" && !finalIds.has(segment.id)) {
+      ids.add(segment.id);
+    }
+  }
+  return ids;
 }
 
 /** 工具名 → 活动类别（官方 `process-activity.ts` 的 `activity()` 逐条对应）。 */
@@ -292,18 +350,64 @@ export function planTurnProcess(
   segments: readonly Segment[],
   turnClosed: boolean,
   policy: ChatPresentationPolicy,
+  deferCollapse = false,
 ): TurnProcessPlan {
   const groups = groupProcessSegments(segments, turnClosed);
-  if (groups.length === 0) return NOTHING;
   const bySegment = new Map<string, ProcessGroup>();
   for (const group of groups) {
     for (const segment of group.segments) bySegment.set(segment.id, group);
   }
+  const foldedIds = foldedSegmentIds(segments, policy.foldedReplies);
+  const finalAnswerIds = policy.foldedReplies === "final"
+    ? finalAnswerSegmentIds(segments)
+    : EMPTY_IDS;
   return {
     groups,
     bySegment,
-    grouped: stepRunsGrouped(policy.stepGrouping, !turnClosed),
+    grouped: stepRunsGrouped(policy.stepGrouping, !turnClosed, deferCollapse),
+    finalAnswerIds,
+    foldedIds,
+    hasFoldableContent: foldedIds.size > 0,
   };
+}
+
+/**
+ * 最新交互段的起点下标（官方 `bottomSource` 的「已加载的最新交互段」）。
+ *
+ * 官方交互段从「收到真人输入的轮次」开始，直到下一个这样的轮次；通知唤醒的轮次
+ * 不另起交互段。本扩展的用户消息都来自真人输入，其中被 `next-step` 领取的插话
+ * 标了 `steering`——它不开启新交互段。已加载窗口里没有开启轮次时从第一条算起。
+ */
+export function latestInteractionStart(messages: readonly MessageView[]): number {
+  let start = 0;
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message.role === "user" && message.steering !== true) start = index;
+  }
+  return start;
+}
+
+/**
+ * 「下次输入时收起」例外覆盖的助手消息 id（官方 `deferCollapse` + `bottomSource`）。
+ *
+ * - 收起时机不是 `next-input`：没有例外；
+ * - 有等待承认的普通输入回显（`pendingTranscriptInput`）：例外立即取消；
+ * - 否则最新交互段（`latestInteractionStart` 起）内的所有助手消息保持运行中的呈现。
+ *   手工整轮开合仍优先于这里的默认值，由 `Message` 的 `turnChoice` 决定。
+ */
+export function deferredCollapseMessageIds(
+  messages: readonly MessageView[],
+  collapseTiming: CollapseTiming | undefined,
+  pendingTranscriptInput: boolean,
+): ReadonlySet<string> {
+  if (collapseTiming !== "next-input" || pendingTranscriptInput) return EMPTY_IDS;
+  const deferred = new Set<string>();
+  const start = latestInteractionStart(messages);
+  for (let index = start; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message.role === "assistant") deferred.add(message.id);
+  }
+  return deferred;
 }
 
 /**

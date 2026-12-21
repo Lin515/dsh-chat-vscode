@@ -15,7 +15,7 @@ import type {
 import type { TodoChanges } from "./todoChanges";
 import type { DetailsView } from "./toolDetails";
 import type { ExtraToolView } from "./extraTools";
-import type { TranscriptViewMode } from "./transcriptView";
+import type { CollapseTiming, FoldedReplies, TranscriptViewMode } from "./transcriptView";
 
 /**
  * 界面可见的连接状态。
@@ -778,6 +778,13 @@ export interface MessageView {
    * 助手消息没有它。
    */
   rpcId?: string;
+  /**
+   * 这条用户消息是否是从 `next-step` 领取的插话（官方 Steering）。
+   *
+   * 插话与普通排队输入不会取消「下次输入时收起」的延后折叠例外；它也不开启新的
+   * 交互段。普通用户输入缺省不带此键。
+   */
+  steering?: boolean;
   /**
    * **只对乐观回显行有意义**的发送状态（真实行没有这个键）。
    *
@@ -1816,6 +1823,16 @@ export interface ChatState {
    * 界面只消费策略。
    */
   transcriptView?: TranscriptViewMode;
+  /**
+   * 工作步骤收起时机（官方 `ui-chat.collapseTiming`）：`completion` 完成时收起，
+   * `next-input` 让最新交互段保持运行中的呈现直到下次输入。
+   */
+  collapseTiming?: CollapseTiming;
+  /**
+   * 工作步骤收起后显示的助手回复（官方 `ui-chat.foldedReplies`）：`all` 全部回复，
+   * `final` 仅最终回答。
+   */
+  foldedReplies?: FoldedReplies;
   /**
    * 排队中（尚未发送）的消息列表。
    *

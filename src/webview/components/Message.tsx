@@ -21,8 +21,12 @@ import { approvalQuestionOf } from "../approvalQuestion";
 import { ApprovalQuestionCard } from "./ApprovalQuestionCard";
 import { deliverablesForClosing, producedOnly } from "../turnFiles";
 import {
+  DEFAULT_COLLAPSE_TIMING,
+  DEFAULT_FOLDED_REPLIES,
   DEFAULT_TRANSCRIPT_VIEW_MODE,
   presentationPolicyFor,
+  type CollapseTiming,
+  type FoldedReplies,
   type TranscriptViewMode,
 } from "../../shared/transcriptView";
 import {
@@ -296,6 +300,9 @@ export const Message = memo(function Message({
   fileKinds,
   questionBatch,
   transcriptView,
+  collapseTiming,
+  foldedReplies,
+  deferCollapse = false,
   canBranch = false,
   takenOver,
   sessionId,
@@ -320,6 +327,16 @@ export const Message = memo(function Message({
    * 程序调用行的展示策略在 `shared/transcriptView.ts`，本组件只消费策略。
    */
   transcriptView?: TranscriptViewMode;
+  /** 工作步骤收起时机（官方 `ui-chat.collapseTiming`）；缺省为完成时收起。 */
+  collapseTiming?: CollapseTiming;
+  /** 收起后显示的回复（官方 `ui-chat.foldedReplies`）；缺省为全部回复。 */
+  foldedReplies?: FoldedReplies;
+  /**
+   * 这条消息是否处在「下次输入时收起」的最新交互段例外里。
+   *
+   * 由 `App` 按消息流与 `deferredCollapseMessageIds` 算好；缺省不延后。
+   */
+  deferCollapse?: boolean;
   /**
    * 这条消息能否作为分支锚点（只有**已结束**的那一轮可以）。
    *
@@ -543,18 +560,24 @@ export const Message = memo(function Message({
 
   // 工作步骤展示：官方 `ui-chat.transcriptView` 四档策略。
   // - 过程组：回复 / 提示之外的相邻过程段合成一组，组头显示类别摘要或运行中活动；
-  // - 整轮控件：符合条件（已完成、未停止 / 失败、有过程内容）的轮次默认收起，
+  // - 整轮控件：符合条件（已完成、未停止 / 失败、有可折叠内容）的轮次默认收起，
   //   展开后按策略显示过程组头（简洁 / 标准 / 历史轮次的详细）或平铺（完全展开 /
   //   运行中的详细）。见 shared/transcriptView.ts 与 turnProcess.ts。
-  const policy = presentationPolicyFor(transcriptView ?? DEFAULT_TRANSCRIPT_VIEW_MODE);
+  const policy = presentationPolicyFor(
+    transcriptView ?? DEFAULT_TRANSCRIPT_VIEW_MODE,
+    collapseTiming ?? DEFAULT_COLLAPSE_TIMING,
+    foldedReplies ?? DEFAULT_FOLDED_REPLIES,
+  );
   const turnClosed = message.streaming !== true;
-  const processPlan = planTurnProcess(message.segments, turnClosed, policy);
+  const processPlan = planTurnProcess(message.segments, turnClosed, policy, deferCollapse);
   const outcome = turnProcessOutcome(message.segments, message.error);
   const foldable = policy.foldCompletedTurns && turnClosed
-    && outcome === "completed" && processPlan.groups.length > 0;
+    && outcome === "completed" && processPlan.hasFoldableContent;
   // 用户点过整轮控件就听他的；没点过时，这一轮里有用户点开且还开着的节点就不自动折。
+  // 「下次输入时收起」把最新交互段保持为运行中的呈现，同样让位给用户的整轮选择。
   const turnOpen = !foldable
-    || (turnChoice ?? hasUserOpenedNode(nodeOpen.state, message.segments.filter(isProcessSegment)));
+    || (turnChoice
+      ?? (deferCollapse || hasUserOpenedNode(nodeOpen.state, message.segments.filter(isProcessSegment))));
   const toggleTurn = () => setTurnChoice(!turnOpen);
   const groupOpen = (group: ProcessGroup) => groupChoice.get(group.anchorId) ?? false;
   const toggleGroup = (group: ProcessGroup) =>
@@ -700,25 +723,23 @@ export const Message = memo(function Message({
   }
   for (const segment of message.segments) {
     const group = processPlan.bySegment.get(segment.id);
-    if (group) {
-      if (!turnOpen) continue;
-      if (processPlan.grouped) {
-        if (segment.id !== group.anchorId) continue;
-        const open = groupOpen(group);
-        rendered.push(
-          <div className="process-group" key={`process-group-${group.anchorId}`}>
-            <ProcessGroupHeader
-              label={processGroupTitle(group, policy, texts)}
-              open={open}
-              onToggle={() => toggleGroup(group)}
-            />
-            {open ? (
-              <div className="process-group-body">{group.segments.map(renderSegment)}</div>
-            ) : null}
-          </div>,
-        );
-        continue;
-      }
+    if (!turnOpen && processPlan.foldedIds.has(segment.id)) continue;
+    if (group && processPlan.grouped) {
+      if (segment.id !== group.anchorId) continue;
+      const open = groupOpen(group);
+      rendered.push(
+        <div className="process-group" key={`process-group-${group.anchorId}`}>
+          <ProcessGroupHeader
+            label={processGroupTitle(group, policy, texts)}
+            open={open}
+            onToggle={() => toggleGroup(group)}
+          />
+          {open ? (
+            <div className="process-group-body">{group.segments.map(renderSegment)}</div>
+          ) : null}
+        </div>,
+      );
+      continue;
     }
     rendered.push(renderSegment(segment));
   }

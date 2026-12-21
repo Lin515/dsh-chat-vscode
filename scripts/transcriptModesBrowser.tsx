@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import type { MessageView, Segment } from "../src/shared/chat";
-import type { TranscriptViewMode } from "../src/shared/transcriptView";
+import type { CollapseTiming, FoldedReplies, TranscriptViewMode } from "../src/shared/transcriptView";
 import { Message } from "../src/webview/components/Message";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
@@ -53,8 +53,12 @@ export function run(): { checks: number } {
     segments,
     ...extra,
   });
-  const show = (mode: TranscriptViewMode, message: MessageView = base()): void => {
-    reset(<Message message={message} transcriptView={mode} />);
+  const show = (
+    mode: TranscriptViewMode,
+    message: MessageView = base(),
+    extra: { collapseTiming?: CollapseTiming; foldedReplies?: FoldedReplies; deferCollapse?: boolean } = {},
+  ): void => {
+    reset(<Message message={message} transcriptView={mode} {...extra} />);
   };
 
   try {
@@ -171,6 +175,111 @@ export function run(): { checks: number } {
     check(codeRow?.getAttribute("aria-expanded") === "true", "标准：程序调用行可手动展开");
     click(codeRow, "程序调用行");
     check(codeRow?.getAttribute("aria-expanded") === "false", "标准：程序调用行可手动收起");
+
+    // ---------- 「收起后显示的回复」：仅最终回答时阶段回复随过程折叠 ----------
+    const stagedSegments: Segment[] = [
+      { step: 0, kind: "thinking", id: "r-stage", text: "先看\n第二行" },
+      { step: 0, kind: "text", id: "progress", text: "阶段回复" },
+      {
+        step: 0,
+        kind: "tool",
+        id: "tool:read-stage",
+        tool: { id: "read-stage", name: "read", title: "", detail: "a.ts", status: "ok" },
+      },
+      { step: 1, kind: "text", id: "final", text: "最终答案" },
+    ];
+    const stagedMessage = base({ segments: stagedSegments });
+    show("standard", stagedMessage, { foldedReplies: "final" });
+    control = one(".turn-process");
+    check(control?.getAttribute("aria-expanded") === "false", "仅最终回答：整轮默认收起");
+    check(host.textContent?.includes("最终答案") === true, "仅最终回答：最终答案保留");
+    check(host.textContent?.includes("阶段回复") === false, "仅最终回答：阶段回复随过程隐藏");
+    click(control, "整轮控件");
+    check(host.textContent?.includes("阶段回复") === true, "仅最终回答：展开整轮后阶段回复可见");
+    check(one(".process-group-head") !== null, "阶段回复仍截断过程组");
+    show("standard", stagedMessage, { foldedReplies: "all" });
+    check(
+      host.textContent?.includes("阶段回复") === true && host.textContent?.includes("最终答案") === true,
+      "全部回复：阶段回复与最终答案都保留",
+    );
+    const noFinalSegments: Segment[] = [
+      { step: 0, kind: "text", id: "progress-only", text: "只有阶段回复" },
+      {
+        step: 1,
+        kind: "tool",
+        id: "tool:read-last",
+        tool: { id: "read-last", name: "read", title: "", detail: "b.ts", status: "ok" },
+      },
+    ];
+    show("standard", base({ segments: noFinalSegments }), { foldedReplies: "final" });
+    check(host.textContent?.includes("只有阶段回复") === false, "最后一步带工具调用 → 没有最终回答，阶段回复隐藏");
+    show("standard", base({ segments: [{ step: 1, kind: "text", id: "only-final", text: "唯一回复" }] }), {
+      foldedReplies: "final",
+    });
+    check(one(".turn-process")?.hasAttribute("disabled") === true, "只有最终回答的轮次不提供折叠");
+    show("standard", base({ segments: [{ step: 1, kind: "text", id: "only-reply", text: "唯一回复" }] }), {
+      foldedReplies: "all",
+    });
+    check(one(".turn-process")?.hasAttribute("disabled") === true, "全部回复：只有回复的轮次不提供折叠");
+
+    // ---------- 「下次输入时收起」：最新交互段保持运行中呈现，下一次输入恢复 ----------
+    const deferredSegments: Segment[] = [
+      { step: 0, kind: "thinking", id: "r-def", text: "第一行思考\n第二行思考" },
+      {
+        step: 0,
+        kind: "tool",
+        id: "tool:read-def",
+        tool: { id: "read-def", name: "read", title: "", detail: "a.ts", status: "ok" },
+      },
+      { step: 1, kind: "text", id: "final-def", text: "最终答案" },
+    ];
+    const deferredMessage = base({ segments: deferredSegments });
+    show("detailed", deferredMessage, { collapseTiming: "next-input", deferCollapse: true });
+    control = one(".turn-process");
+    check(control?.getAttribute("aria-expanded") === "true", "详细 + 下次输入时收起：最新完成轮次保持展开");
+    check(control?.hasAttribute("disabled") === false, "延后折叠的整轮控件仍可手动收起");
+    check(one(".process-group-head") === null, "详细 + 下次输入时收起：最新完成轮次保持平铺");
+    check(rowHeads().length === 2, "延后折叠时直接显示思考与工具行");
+    click(control, "整轮控件");
+    check(control?.getAttribute("aria-expanded") === "false", "手动收起优先于延后折叠例外");
+    check(rowHeads().length === 0, "手动收起隐藏过程行");
+    render(
+      <Message
+        message={deferredMessage}
+        transcriptView="detailed"
+        collapseTiming="next-input"
+        deferCollapse={false}
+      />,
+    );
+    check(one(".turn-process")?.getAttribute("aria-expanded") === "false", "例外结束后保留用户的手动收起选择");
+
+    reset(
+      <Message
+        message={deferredMessage}
+        transcriptView="detailed"
+        collapseTiming="next-input"
+        deferCollapse
+      />,
+    );
+    check(one(".turn-process")?.getAttribute("aria-expanded") === "true", "新的延后折叠默认展开");
+    render(
+      <Message
+        message={deferredMessage}
+        transcriptView="detailed"
+        collapseTiming="next-input"
+        deferCollapse={false}
+      />,
+    );
+    control = one(".turn-process");
+    check(control?.getAttribute("aria-expanded") === "false", "下一次输入到达后自动收起");
+    click(control, "整轮控件");
+    check(one(".process-group-head") !== null, "详细：下一次输入后恢复历史分组");
+
+    show("standard", deferredMessage, { collapseTiming: "next-input", deferCollapse: true });
+    check(one(".turn-process")?.getAttribute("aria-expanded") === "true", "标准 + 下次输入时收起：整轮保持展开");
+    check(one(".process-group-head") !== null, "标准 + 下次输入时收起：仍保留过程组头");
+    show("detailed", deferredMessage, { collapseTiming: "completion" });
+    check(one(".turn-process")?.getAttribute("aria-expanded") === "false", "完成时收起：默认立即收起");
 
     return { checks };
   } finally {

@@ -1557,27 +1557,40 @@ button.header-title.is-switcher > svg.is-open {
 }
 
 /* 整轮过程控件（官方 TurnProcessNodeView）：显示已完成 / 用时 / 停止 / 失败。
-   可折叠时右侧有 chevron（展开后转 180°）；不可折叠时 disabled、无悬停反馈。 */
+   占满整行并在底部带一条细分隔线（与工具行、过程组头区分）；可折叠时右侧有
+   chevron（展开后转 180°）；不可折叠时 disabled、无悬停反馈。 */
 .turn-process {
   display: flex;
   align-items: center;
   gap: calc(6 * var(--dp));
-  align-self: flex-start;
-  margin: calc(2 * var(--dp)) 0;
-  padding: calc(2 * var(--dp)) calc(4 * var(--dp));
+  align-self: stretch;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: calc(33 * var(--dp));
+  margin: 0;
+  padding: 0 0 calc(8 * var(--dp));
   border: none;
-  border-radius: var(--radius-sm);
+  border-bottom: 0.5px solid var(--border);
+  border-radius: 0;
   background: none;
   color: var(--muted);
   font-family: inherit;
   font-size: var(--font-size-xs);
+  line-height: calc(24 * var(--dp));
   text-align: left;
   cursor: pointer;
 }
 
 .turn-process:hover {
-  background: var(--hover);
   color: var(--fg);
+}
+
+.turn-process-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .turn-process-chevron {
@@ -1594,7 +1607,6 @@ button.header-title.is-switcher > svg.is-open {
 }
 
 .turn-process:disabled:hover {
-  background: none;
   color: var(--muted);
 }
 
