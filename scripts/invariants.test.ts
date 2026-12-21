@@ -387,7 +387,6 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
           "dshChat.language",
           "dshChat.fontSize",
           "dshChat.questionBatch",
-          "dshChat.turnProcessThreshold",
           "dshChat.openRealFileOnClick",
         ],
       },

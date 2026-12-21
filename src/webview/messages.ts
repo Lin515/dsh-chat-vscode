@@ -1,4 +1,5 @@
 import type { CuaActionKind, CuaScrollDirection, TimelineTaskStatus } from "../shared/extraTools";
+import type { ProcessActivity } from "./turnProcess";
 
 /**
  * **宿主 → 界面文案的唯一一份消息表**（`@key` 标记的登记处）。
@@ -488,23 +489,137 @@ export const MESSAGES = {
     },
   },
   turnRanFor: { zh: (duration: string) => `用时 ${duration}`, en: (duration: string) => `Ran for ${duration}` },
-  turnProcessLabel: {
-    zh: ({ toolCalls, messages, subagents }: { toolCalls: number; messages: number; subagents: number }) => {
-      const parts: string[] = [];
-      if (toolCalls > 0) parts.push(`${toolCalls} 次工具调用`);
-      if (messages > 0) parts.push(`${messages} 条消息`);
-      if (subagents > 0) parts.push(`${subagents} 个 subagent`);
-      return parts.length ? parts.join(" · ") : "已思考";
-    },
-    en: ({ toolCalls, messages, subagents }: { toolCalls: number; messages: number; subagents: number }) => {
-      const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-      const parts: string[] = [];
-      if (toolCalls > 0) parts.push(plural(toolCalls, "tool call"));
-      if (messages > 0) parts.push(plural(messages, "message"));
-      if (subagents > 0) parts.push(plural(subagents, "subagent"));
-      return parts.length ? parts.join(" · ") : "Thought for a while";
-    },
+  // 过程组标题（官方 `message.stepProcess.*`）：按活动类别的运行中 / 准备中 / 已结束文案。
+  stepProcessRunning: {
+    zh: (kind: ProcessActivity) => ({
+      thinking: "正在分析请求",
+      read: "正在读取文件",
+      readImage: "正在读取图片",
+      write: "正在写入文件",
+      search: "正在搜索代码",
+      edit: "正在编辑文件",
+      commands: "正在运行命令",
+      code: "正在运行代码",
+      webSearch: "正在搜索网页",
+      webFetch: "正在访问网页",
+      subagents: "正在协调子智能体",
+      plan: "正在更新计划",
+      questions: "等待你的操作",
+      tools: "正在调用工具",
+      context: "正在分析请求",
+    })[kind] ?? "",
+    en: (kind: ProcessActivity) => ({
+      thinking: "Analyzing the request",
+      read: "Reading files",
+      readImage: "Reading images",
+      write: "Writing files",
+      search: "Searching code",
+      edit: "Editing files",
+      commands: "Running commands",
+      code: "Running code",
+      webSearch: "Searching the web",
+      webFetch: "Visiting web pages",
+      subagents: "Coordinating subagents",
+      plan: "Updating the plan",
+      questions: "Waiting for your action",
+      tools: "Calling tools",
+      context: "Analyzing the request",
+    })[kind] ?? "",
   },
+  stepProcessPrepare: {
+    zh: (kind: ProcessActivity) => ({
+      thinking: "准备调用工具",
+      read: "准备读取文件",
+      readImage: "准备读取图片",
+      write: "准备写入文件",
+      search: "准备搜索代码",
+      edit: "准备编辑文件",
+      commands: "准备运行命令",
+      code: "准备运行代码",
+      webSearch: "准备搜索网页",
+      webFetch: "准备访问网页",
+      subagents: "准备协调子智能体",
+      plan: "准备更新计划",
+      questions: "准备提问",
+      tools: "准备调用工具",
+      context: "准备调用工具",
+    })[kind] ?? "",
+    en: (kind: ProcessActivity) => ({
+      thinking: "Preparing tool calls",
+      read: "Preparing to read files",
+      readImage: "Preparing to read images",
+      write: "Preparing to write files",
+      search: "Preparing to search code",
+      edit: "Preparing to edit files",
+      commands: "Preparing to run commands",
+      code: "Preparing to run code",
+      webSearch: "Preparing to search the web",
+      webFetch: "Preparing to visit web pages",
+      subagents: "Preparing to coordinate subagents",
+      plan: "Preparing to update the plan",
+      questions: "Preparing questions",
+      tools: "Preparing tool calls",
+      context: "Preparing tool calls",
+    })[kind] ?? "",
+  },
+  stepProcessDone: {
+    zh: (kind: ProcessActivity) => ({
+      thinking: "已完成分析",
+      read: "已读取文件",
+      readImage: "已读取图片",
+      write: "已写入文件",
+      search: "已搜索代码",
+      edit: "修改了文件",
+      commands: "执行了命令",
+      code: "运行了代码",
+      webSearch: "已搜索网页",
+      webFetch: "已访问网页",
+      subagents: "已协调子智能体",
+      plan: "更新了计划",
+      questions: "向用户提出了问题",
+      tools: "已调用工具",
+      context: "已注入上下文",
+    })[kind] ?? "",
+    en: (kind: ProcessActivity) => ({
+      thinking: "Analysis completed",
+      read: "Read files",
+      readImage: "Read images",
+      write: "Wrote files",
+      search: "Searched code",
+      edit: "Edited files",
+      commands: "Ran commands",
+      code: "Ran code",
+      webSearch: "Searched the web",
+      webFetch: "Visited web pages",
+      subagents: "Coordinated subagents",
+      plan: "Updated the plan",
+      questions: "Asked questions",
+      tools: "Called tools",
+      context: "Injected context",
+    })[kind] ?? "",
+  },
+  stepProcessThinkingNext: {
+    zh: (title: string) => `${title}，正在思考下一步`,
+    en: (title: string) => `${title}, thinking about the next step`,
+  },
+  stepProcessJoinTwo: {
+    zh: (first: string, second: string) => `${first}并${second}`,
+    en: (first: string, second: string) => `${first} and ${second}`,
+  },
+  stepProcessComma: { zh: "，", en: ", " },
+  stepProcessSharedPrefix: {
+    zh: (first: string, second: string) => (first?.startsWith("已") && second?.startsWith("已") ? "已" : ""),
+    en: () => "",
+  },
+  stepProcessMore: { zh: (title: string) => `${title}等`, en: (title: string) => `${title}, etc.` },
+  stepProcessSeparator: { zh: " · ", en: " · " },
+  // 整轮控件（官方 `message.turnProcess.*`）：已完成 / 用时 / 失败；停止沿用 `stopped`。
+  turnProcessWorked: { zh: "已完成", en: "Completed" },
+  turnProcessTook: {
+    zh: (duration: string) => `已完成，用时 ${duration}`,
+    en: (duration: string) => `Completed in ${duration}`,
+  },
+  turnProcessFailed: { zh: "处理失败", en: "Failed" },
   turnTimeTitle: { zh: "本轮用时和速度", en: "Turn time and speed" },
   turnTimeDuration: { zh: "本轮总用时", en: "Total run time" },
   turnTimeSpeed: { zh: "输出速度（TPS）", en: "Tokens per second (TPS)" },

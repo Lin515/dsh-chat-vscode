@@ -127,7 +127,7 @@ export async function run(): Promise<{ checks: number }> {
       { id: "tool", kind: "tool", tool: { id: "tool", name: "read", title: "read", detail: "a", status: "ok", output: "tool body" } },
       { id: "t2", kind: "text", text: "after\n" },
     ] };
-    reset(<Message message={message} turnProcessThreshold={0} />);
+    reset(<Message message={message} transcriptView="verbose" />);
     check(host.querySelectorAll(".segment-copy-actions").length === 0, "中间正文不挂复制按钮");
     check(
       clickCopy('.msg-actions button[title="复制"]') === "after\n",

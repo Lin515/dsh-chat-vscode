@@ -522,17 +522,17 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       if (document === selectionSourceEditor?.document) clearEditorSelection("源文档已关闭");
     }),
 
-    // 界面相关配置（diff 排版 / 文件链接单击档 / 语言 / 字号 / 问卷题数 / 折叠阈值）
+    // 界面相关配置（diff 排版 / 文件链接单击档 / 语言 / 字号 / 问卷题数）
     // 改了即时生效，不必重载窗口。它们都是纯显示层：重载会丢掉滚动位置与展开状态，
-    // 代价不成比例。
+    // 代价不成比例。工作步骤展示来自 Host 设置，不走 VS Code 配置（见 controller 的
+    // applyTranscriptView）。
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("dshChat.diffLayout")) controller.refreshDiffLayout();
       if (
         event.affectsConfiguration("dshChat.language") ||
         event.affectsConfiguration("dshChat.openRealFileOnClick") ||
         event.affectsConfiguration("dshChat.fontSize") ||
-        event.affectsConfiguration("dshChat.questionBatch") ||
-        event.affectsConfiguration("dshChat.turnProcessThreshold")
+        event.affectsConfiguration("dshChat.questionBatch")
       ) {
         controller.refreshAppearance();
       }

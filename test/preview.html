@@ -1175,8 +1175,13 @@
           // `0` = 始终一次显示全部题目，不改变节点开合。
           // 夹具里的待答问卷是 2 题 → 默认阈值 1 下走「依次问答」。
           questionBatch: 1,
-          // 连续过程折叠的阈值（`dshChat.turnProcessThreshold`）：默认 5。
-          turnProcessThreshold: 5,
+          // 工作步骤展示（官方 `ui-chat.transcriptView`）：`?view=compact|standard|detailed|verbose`
+          // 切换四档折叠方式；缺省按标准档展示（预览里看得到过程组头）。
+          transcriptView: (() => {
+            const value = query.get("view");
+            return value === "compact" || value === "standard" || value === "detailed" || value === "verbose"
+              ? value : "standard";
+          })(),
           // 文件链接单击档（`dshChat.openRealFileOnClick`）：`?realClick=1` 看
           // 「普通单击已走真实文件」的悬停形态（Alt 提示省掉，HTML 浏览器提示保留）。
           openRealFileOnClick: flag("realClick"),

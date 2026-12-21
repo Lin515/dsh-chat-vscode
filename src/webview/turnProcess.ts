@@ -1,164 +1,367 @@
-import type { Segment } from "../shared/chat";
-import { effectiveFoldThreshold } from "../shared/turnProcessThreshold";
-import { isSubagentDelegationTool } from "../shared/toolMeta";
+import type { Segment, ToolCallView } from "../shared/chat";
+import { parseToolArgs } from "../shared/toolCard";
+import {
+  stepRunsGrouped,
+  type ChatPresentationPolicy,
+} from "../shared/transcriptView";
+import type { Texts } from "./texts";
 
 /**
- * 连续过程折叠——一轮里**只留最后那段正文**，其余全折进按钮。
+ * 工作步骤的过程分组、活动摘要与组标题（对齐官方 `ui-chat` 的
+ * `process-groups.ts` / `process-activity.ts` / `step-process.ts`）。
  *
- * ## 唯一留下的是「最后一段正文」（用户 2026-09-16 拍板，两轮收敛）
+ * ## 与官方同一套读法
  *
- * 折叠一开始是「整轮一枚按钮」（0513070）：噪声全藏起来，留在流里的中途正文彼此贴到
- * 一起，看起来像被并进了最后那段回答（用户报「中间的 agent 消息会被塞进回答正文」）。
- * 中间试过「正文是边界、按连续段各折一枚」——穿插关系对了，但一轮变成「正文／按钮／
- * 正文／按钮」交替，读起来又碎。用户最终的判断是：**中途那些话大多是进度叙述，真有价值
- * 的信息会在最终回答里复述**；要保证的只有一件事——**用户读的那段回答留在流里**。
+ * - **回复（`text`）与轮级提示（`notice`）在过程之外**：始终可见，并把过程切成
+ *   前后几组（官方「每次回复都会截断二级组」；提示、失败、停止理由也在整轮折叠之外）。
+ * - **其余段都是过程**：思考、工具、上下文注入、命令、问卷 / 审批记录、图片、未知块。
+ * - 相邻过程段合成一个**过程组**；组头回答「这一组做了什么」——已结束的组按类别
+ *   计数取前三类做摘要，未结束的组显示最近运行的活动；标准 / 详细还追加当前命令、
+ *   路径、查询或运行中推理的实时详情（见 `processGroupTitle`）。
+ * - 组标题的措辞、类别划分与计数规则照官方 `process-activity.ts` 与 `zh` / `en`
+ *   词典（`message.stepProcess.*`）。思考不增加工具计数；全是上下文注入的组记
+ *   `context`；子代理派发归 `subagents` 类。
  *
- * 所以口径收敛成一条：
+ * ## 四档展示策略
  *
- * - **边界 = 本轮最后一段 `text`**。哪怕它出现在中途（被中断 / 报错的轮没有最终回答，
- *   那时的「最后一段正文」就是模型留下的最后的话），它也必须留在流里。
- * - **其余一切都是成员**：中途正文、思考、工具、subagent、上下文注入（含系统提示词）、
- *   轮级提示（已停止 / 被截断 / 重试）、交互卡、命令节点、图片块、未知内容块。
- * - 边界把这把刀切成**前后两段**，每段按**段内工具调用次数**判阈值
- *   （配置项 `dshChat.turnProcessThreshold`，默认 5；`0` 永不折、`1–2` 永远折
- *   但只有一次工具调用的段照旧平铺，语义见 `shared/turnProcessThreshold.ts`）。
+ * 策略本体在 `shared/transcriptView.ts`（与官方 `presentation-policy.ts` 同表）：
+ * 简洁 / 标准 / 详细都会把符合条件的已完成轮次折到整轮控件后面，完全展开不折；
+ * 简洁 / 标准始终用过程组头，详细只在轮次结束后分组（运行中平铺），完全展开不分组；
+ * 简洁不显示实时详情与已结算推理预览，完全展开让程序调用行始终展开。
  *
- * 于是折完读作「按钮 → 回答」（尾段够长时后面再跟一枚按钮）：中途正文要么在按钮里、
- * 要么整轮平铺，不会再有「两段不相邻的话被并成一段」的错觉。
- *
- * **失败原因不受影响**：它是 `message.error`（含 `@interrupted`），由消息尾部的
- * NoticeRow 单独渲染，本来就不在段集合里。
- *
- * 分段不看 `step`（历史里缺 `step/start` 时同样折得对），流式期间不折。纯函数、
- * 不引 React：断言见 `scripts/turnProcess.test.ts`。
+ * 本扩展按助手消息（轮次被插话切开的每一段）承载这些规则；纯函数、不引 React，
+ * 断言见 `scripts/turnProcess.test.ts`。
  */
 
-/**
- * 折叠阈值（配置项 `dshChat.turnProcessThreshold`，默认 5）→ 实际生效值的换算
- * 在 `shared/turnProcessThreshold.ts`（0 = 永不折；1–2 = 永远折，但只有 1 次工具
- * 调用的段落地为不折）。这里只消费换算结果。
- */
+/** 过程活动的类别（官方 `ProcessActivity`，与界面词典的键一一对应）。 */
+export type ProcessActivity =
+  | "thinking"
+  | "read"
+  | "readImage"
+  | "search"
+  | "write"
+  | "edit"
+  | "commands"
+  | "code"
+  | "webSearch"
+  | "webFetch"
+  | "subagents"
+  | "plan"
+  | "questions"
+  | "tools"
+  | "context";
 
-/**
- * 本轮最后一段正文的下标（`-1` = 整轮没有正文）。
- *
- * 找不到正文时**没有任何边界**：整轮合成一段——这正是想要的（没有回答可读的轮，
- * 折叠按钮就是它的全部）。
- */
-function lastTextIndex(segments: readonly Segment[]): number {
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    if (segments[index].kind === "text") return index;
-  }
-  return -1;
+/** 可以「正在运行」的活动：思考与上下文注入不算运行中的工具。 */
+export type RunningProcessActivity = Exclude<ProcessActivity, "thinking" | "context">;
+
+export interface ProcessCount {
+  kind: ProcessActivity;
+  count: number;
 }
 
+/** 一个过程组的摘要（官方 `ProcessActivitySummary`）。 */
+export interface ProcessActivitySummary {
+  /** 按调用次数降序、次数相同按首次出现排序的类别计数（不含思考）。 */
+  counts: ProcessCount[];
+  /** 最近正在运行的工具类别；组结束后缺席。 */
+  running?: RunningProcessActivity;
+  /** 当前命令、路径、查询、提问或运行中推理的实时详情（单行、最多 160 字符）。 */
+  runningDetail: string;
+  /** 最新工具仍处于准备阶段（扩展的 `pending` 状态）。 */
+  preparing?: boolean;
+}
+
+/** 一个过程组：相邻过程段，按回复 / 提示或轮次结束划界。 */
+export interface ProcessGroup {
+  /** 组头锚点 = 首段 id；也是界面展开状态的键。 */
+  anchorId: string;
+  segments: readonly Segment[];
+  /** 组已结束（轮次已结束，或被后面的回复 / 提示截断）；结束的组不再显示实时详情。 */
+  closed: boolean;
+  summary: ProcessActivitySummary;
+}
+
+/** 一条消息的过程展示计划。 */
+export interface TurnProcessPlan {
+  groups: readonly ProcessGroup[];
+  /** 段 id → 所属过程组；查不到 = 段不在任何过程组里（回复 / 提示）。 */
+  bySegment: ReadonlyMap<string, ProcessGroup>;
+  /** 这一轮的过程是否用过程组头承载（`stepRunsGrouped`）。 */
+  grouped: boolean;
+}
+
+const NOTHING: TurnProcessPlan = { groups: [], bySegment: new Map(), grouped: false };
+
 /**
- * 本轮最后一段正文——折叠边界的那一段，也是助手轮尾复制按钮的载荷来源。
+ * 本轮最后一段正文——轮尾复制按钮的载荷来源，也是官方「最终答案」的近似。
  *
- * 轮尾复制只取这一段，**不跨工具节点拼接**（用户 2026-11-02 口径：官方轮尾的复制
- * 只给正文）。整轮没有正文时返回 `undefined`：没有可复制的内容，就不画按钮。
+ * 只取最后一段 `text`，**不跨工具节点拼接**（用户 2026-11-02 口径）。没有正文时
+ * 返回 `undefined`：没有可复制的内容，就不画按钮。
  */
 export function lastTextSegment(
   segments: readonly Segment[],
 ): Extract<Segment, { kind: "text" }> | undefined {
-  const index = lastTextIndex(segments);
-  return index < 0 ? undefined : (segments[index] as Extract<Segment, { kind: "text" }>);
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index];
+    if (segment.kind === "text") return segment;
+  }
+  return undefined;
 }
 
-export interface TurnProcessCounts {
-  toolCalls: number;
-  /** 折进去的**中途消息**（正文段）条数——按钮文案的第二段（官方 `messageCount`）。 */
-  messages: number;
-  subagents: number;
+/** 段是否属于过程（回复与轮级提示在过程之外，始终可见）。 */
+export function isProcessSegment(segment: Segment): boolean {
+  return segment.kind !== "text" && segment.kind !== "notice";
 }
 
-/** 一段连续过程：折成一枚按钮的那些段。 */
-export interface TurnProcessRun {
-  /**
-   * 按钮的锚点 = 这段的**首段 id**。
-   *
-   * 按钮画在流里这个位置（展开后成员从这里铺回去），同时它也是 React key 与界面
-   * 展开状态的键：段的 id 在轮内唯一且稳定，不必再造一套编号。
-   */
-  anchorId: string;
-  /** 折进这一枚按钮的段（按原序）。 */
-  segments: readonly Segment[];
-  /** 这一段的计数（按钮文案用）。 */
-  counts: TurnProcessCounts;
+/** 工具名 → 活动类别（官方 `process-activity.ts` 的 `activity()` 逐条对应）。 */
+export function processActivityOf(name: string): ProcessActivity {
+  if (name === "read") return "read";
+  if (name === "read_image") return "readImage";
+  if (name === "grep" || name === "glob" || name.endsWith("_inspect")) return "search";
+  if (name === "write") return "write";
+  if (name === "edit" || name === "apply_patch") return "edit";
+  if (["bash", "pwsh", "exec_command", "write_stdin"].includes(name) || name.startsWith("terminal_")) return "commands";
+  if (name === "run_code" || name === "cua_run_code") return "code";
+  if (name === "web_search") return "webSearch";
+  if (name === "web_fetch") return "webFetch";
+  if (name === "subagent" || name.startsWith("subagent_")) return "subagents";
+  if (["todo_write", "create_goal", "update_goal", "get_goal"].includes(name)) return "plan";
+  if (name === "ask_user_question" || name === "request_user_input") return "questions";
+  return "tools";
 }
 
-export interface TurnProcessFold {
-  /** 可折的段（按出现顺序，最多两段：最后那段正文之前 / 之后）。没折的段不在这里。 */
-  runs: readonly TurnProcessRun[];
-  /** 段 id → 它所属的可折段；查不到 = 这一段留在流里。 */
-  bySegment: ReadonlyMap<string, TurnProcessRun>;
+/** 程序调用行（`run_code` / `cua_run_code`）：完全展开档下始终展开。 */
+export function isProgramCall(name: string): boolean {
+  return name === "run_code" || name === "cua_run_code";
 }
 
-const NOTHING: TurnProcessFold = { runs: [], bySegment: new Map() };
+const LIVE_TOOL_DETAIL_MAX_CHARS = 160;
+const LIVE_TOOL_DETAIL_KEYS = [
+  "title", "description", "objective", "task", "task_name", "name", "question", "questions", "prompt", "message",
+  "command", "cmd", "queries", "query", "pattern", "url", "uri", "file_path", "path", "target", "action", "status",
+] as const;
 
-/** 一段过程从零开始计数（三段：工具调用 / 中途消息 / subagent，官方口径）。 */
-function emptyCounts(): TurnProcessCounts {
-  return { toolCalls: 0, messages: 0, subagents: 0 };
+/** 单行化、限长（与官方 `normalizeLiveToolText` 同一口径）。 */
+function normalizeLiveDetail(value: unknown): string {
+  const raw = typeof value === "string"
+    ? value
+    : Array.isArray(value) && value.every((item) => typeof item === "string")
+      ? value.join(", ")
+      : "";
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  const chars = Array.from(normalized);
+  if (chars.length <= LIVE_TOOL_DETAIL_MAX_CHARS) return normalized;
+  return `${chars.slice(0, LIVE_TOOL_DETAIL_MAX_CHARS - 1).join("").trimEnd()}…`;
+}
+
+/** 官方 `questionDetail`：题目数组里第一条有文字的提问。 */
+function questionDetail(value: unknown): string {
+  if (!Array.isArray(value)) return "";
+  for (const item of value) {
+    if (item === null || typeof item !== "object") continue;
+    const detail = normalizeLiveDetail(Reflect.get(item, "question"));
+    if (detail !== "") return detail;
+  }
+  return "";
 }
 
 /**
- * 一轮的显示段 → 「哪几段折起来、各自折成一枚按钮」。
- *
- * @param segments 该轮助手消息的全部显示段（按到达顺序）。
- * @param closed 这一轮是否已结束（流式期间**不折**：成员还在长，折了会闪）。
- * @param threshold 配置阈值（`dshChat.turnProcessThreshold`）。缺省/首帧未到时
- *   用默认 5；归一化与特殊值语义见 `shared/turnProcessThreshold.ts`。
+ * 运行中工具的实时详情：按官方 `LIVE_TOOL_DETAIL_KEYS` 的顺序从参数里取第一条
+ * 有文字的值；半截 / 不可解析的参数退回适配器已算出的完整命令或摘要。
  */
-export function foldTurnProcess(
-  segments: readonly Segment[],
-  closed: boolean,
-  threshold?: number,
-): TurnProcessFold {
-  if (!closed) return NOTHING;
-  const at = effectiveFoldThreshold(threshold);
-  const keep = lastTextIndex(segments);
-
-  const runs: TurnProcessRun[] = [];
-  const bySegment = new Map<string, TurnProcessRun>();
-  /** 正在积累的这一段（遇到最后那段正文就结算）。 */
-  let pending: Segment[] = [];
-  let counts: TurnProcessCounts = emptyCounts();
-
-  const settle = () => {
-    if (!pending.length) return;
-    // subagent 派发也是工具调用：一样算进阈值（只在按钮文案里分开报）
-    if (counts.toolCalls + counts.subagents >= at) {
-      const run: TurnProcessRun = { anchorId: pending[0].id, segments: pending, counts };
-      runs.push(run);
-      for (const segment of pending) bySegment.set(segment.id, run);
-    }
-    pending = [];
-    counts = emptyCounts();
-  };
-
-  for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index];
-    // 唯一留在流里的段：本轮最后那段正文
-    if (index === keep) {
-      settle();
-      continue;
-    }
-    pending.push(segment);
-    countInto(counts, segment);
+function liveToolDetail(tool: ToolCallView): string {
+  if (tool.question) {
+    const detail = questionDetail(tool.question.items);
+    if (detail !== "") return detail;
   }
-  settle();
-
-  return { runs, bySegment };
+  const args = parseToolArgs(tool.input ?? "");
+  if (args) {
+    for (const key of LIVE_TOOL_DETAIL_KEYS) {
+      if (!(key in args)) continue;
+      const detail = key === "questions" ? questionDetail(args[key]) : normalizeLiveDetail(args[key]);
+      if (detail !== "") return detail;
+    }
+  }
+  return normalizeLiveDetail(tool.command ?? tool.detail ?? "");
 }
 
-function countInto(counts: TurnProcessCounts, segment: Segment): void {
-  if (segment.kind === "text") {
-    // 中途消息（最后那段正文是边界、不进成员，所以这里数到的都是「折起来的过程话」）
-    counts.messages += 1;
-    return;
+/** 运行中推理的实时详情：最新一个流式思考块最后一段的首行内容（去 `**`）。 */
+function liveReasoningDetail(segments: readonly Segment[]): string {
+  for (let segmentIndex = segments.length - 1; segmentIndex >= 0; segmentIndex -= 1) {
+    const segment = segments[segmentIndex];
+    if (segment.kind !== "thinking" || segment.streaming !== true) continue;
+    const paragraphs = segment.text.split(/\r?\n[\t ]*\r?\n/);
+    for (let paragraphIndex = paragraphs.length - 1; paragraphIndex >= 0; paragraphIndex -= 1) {
+      const detail = normalizeLiveDetail((paragraphs[paragraphIndex] ?? "").replaceAll("**", ""));
+      if (detail !== "") return detail;
+    }
   }
-  if (segment.kind !== "tool") return;
-  // 子代理派发单独计数（官方 `isSubagentDelegationTool`）
-  if (isSubagentDelegationTool(segment.tool.name)) counts.subagents += 1;
-  else counts.toolCalls += 1;
+  return "";
+}
+
+/**
+ * 一个过程组 → 活动摘要。
+ *
+ * @param segments 组内段（按原序）。
+ * @param closed 组是否已结束；结束的组不再有运行中活动或实时详情。
+ */
+export function summarizeProcess(segments: readonly Segment[], closed: boolean): ProcessActivitySummary {
+  const counts = new Map<ProcessActivity, number>();
+  const seenCalls = new Set<string>();
+  let running: RunningProcessActivity | undefined;
+  let preparing = false;
+  let runningDetail = "";
+  let toolCount = 0;
+  let contextCount = 0;
+
+  for (const segment of segments) {
+    if (segment.kind === "injected") {
+      contextCount += 1;
+      continue;
+    }
+    if (segment.kind !== "tool") continue;
+    const tool = segment.tool;
+    if (seenCalls.has(tool.id)) continue;
+    seenCalls.add(tool.id);
+    toolCount += 1;
+    const kind = processActivityOf(tool.name);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    if (tool.status === "running" || tool.status === "pending") {
+      running = kind as RunningProcessActivity;
+      preparing = tool.status === "pending";
+      runningDetail = liveToolDetail(tool);
+    }
+  }
+
+  // 官方只在「整组都是 Context」时记 context（计成员数）；夹在工具之间的注入不计数。
+  if (toolCount === 0 && contextCount > 0 && segments.every((segment) => segment.kind === "injected")) {
+    counts.set("context", contextCount);
+  }
+
+  const sorted = [...counts.entries()]
+    .map(([kind, count]) => ({ kind, count }))
+    .sort((left, right) => right.count - left.count);
+  if (closed) return { counts: sorted, runningDetail: "" };
+  if (running === undefined) runningDetail = liveReasoningDetail(segments);
+  return {
+    counts: sorted,
+    runningDetail,
+    ...(running === undefined ? {} : { running }),
+    ...(preparing ? { preparing: true } : {}),
+  };
+}
+
+/**
+ * 把一条助手消息的显示段切成过程组。
+ *
+ * 回复（`text`）与提示（`notice`）是组边界并留在组外；最后一段过程在轮次结束时
+ * 标记为已结束，否则只有被回复 / 提示截断的组是已结束的。
+ *
+ * @param segments 消息的全部显示段。
+ * @param turnClosed 这一轮是否已结束（`!message.streaming`）。
+ */
+export function groupProcessSegments(segments: readonly Segment[], turnClosed: boolean): ProcessGroup[] {
+  const groups: ProcessGroup[] = [];
+  let pending: Segment[] = [];
+  const flush = (closed: boolean): void => {
+    if (pending.length === 0) return;
+    groups.push({
+      anchorId: pending[0].id,
+      segments: pending,
+      closed,
+      summary: summarizeProcess(pending, closed),
+    });
+    pending = [];
+  };
+  for (const segment of segments) {
+    if (isProcessSegment(segment)) pending.push(segment);
+    else flush(true);
+  }
+  flush(turnClosed);
+  return groups;
+}
+
+/**
+ * 一条消息 → 过程展示计划。
+ *
+ * @param segments 消息的全部显示段。
+ * @param turnClosed 轮次是否已结束。
+ * @param policy 当前工作步骤展示策略。
+ */
+export function planTurnProcess(
+  segments: readonly Segment[],
+  turnClosed: boolean,
+  policy: ChatPresentationPolicy,
+): TurnProcessPlan {
+  const groups = groupProcessSegments(segments, turnClosed);
+  if (groups.length === 0) return NOTHING;
+  const bySegment = new Map<string, ProcessGroup>();
+  for (const group of groups) {
+    for (const segment of group.segments) bySegment.set(segment.id, group);
+  }
+  return {
+    groups,
+    bySegment,
+    grouped: stepRunsGrouped(policy.stepGrouping, !turnClosed),
+  };
+}
+
+/**
+ * 已结束过程组的摘要标题（官方 `processTitle`）：前三类按排名连接。
+ *
+ * 中文两项都用「已…」开头时省略第二项的前缀（「已读取文件并搜索代码」）；英文把
+ * 第二项起首字母转小写。超过三类只显示前三项并追加「等」。
+ */
+export function processSummaryTitle(summary: ProcessActivitySummary, texts: Texts): string {
+  const labels = summary.counts.slice(0, 3).map(({ kind }) => texts.stepProcessDone(kind));
+  const first = labels[0];
+  if (first === undefined) return texts.stepProcessDone("thinking");
+  const continuation = (label: string): string => label.charAt(0).toLowerCase() + label.slice(1);
+  const second = labels[1];
+  if (second === undefined) return first;
+  if (labels.length === 2) {
+    const prefix = texts.stepProcessSharedPrefix(first, second);
+    const shared = prefix !== "" && first.startsWith(prefix) && second.startsWith(prefix);
+    return texts.stepProcessJoinTwo(first, continuation(shared ? second.slice(prefix.length) : second));
+  }
+  const title = [first, ...labels.slice(1).map(continuation)].join(texts.stepProcessComma);
+  return summary.counts.length > 3 ? texts.stepProcessMore(title) : title;
+}
+
+/** 运行中、没有运行工具时的组标题（官方 `thinkingTitle`）。 */
+function thinkingProcessTitle(summary: ProcessActivitySummary, texts: Texts): string {
+  const first = summary.counts[0];
+  if (first === undefined || first.kind === "context") return texts.stepProcessRunning("thinking");
+  return texts.stepProcessThinkingNext(processSummaryTitle(summary, texts));
+}
+
+/**
+ * 过程组头文案（官方 `ProcessGroupHeader` 的 title）。
+ *
+ * @param group 过程组（含摘要与结束状态）。
+ * @param policy 当前展示策略（标准 / 详细才追加运行中详情）。
+ * @param texts 界面词典。
+ */
+export function processGroupTitle(group: ProcessGroup, policy: ChatPresentationPolicy, texts: Texts): string {
+  const summary = group.summary;
+  if (group.closed) return processSummaryTitle(summary, texts);
+  const activity = summary.running ?? "thinking";
+  const label = summary.preparing
+    ? texts.stepProcessPrepare(activity === "thinking" ? "tools" : activity)
+    : activity === "thinking"
+      ? thinkingProcessTitle(summary, texts)
+      : texts.stepProcessRunning(activity);
+  const detail = policy.liveProcessDetail ? summary.runningDetail : "";
+  return detail === "" ? label : `${label}${texts.stepProcessSeparator}${detail}`;
+}
+
+/** 轮次收场的性质（决定整轮控件文案与能否折叠）。 */
+export function turnProcessOutcome(
+  segments: readonly Segment[],
+  error: string | undefined,
+): "completed" | "stopped" | "failed" {
+  if (error === "@interrupted") return "stopped";
+  if (segments.some((segment) => segment.kind === "notice" && segment.text === "@stopped")) return "stopped";
+  if (error !== undefined) return "failed";
+  return "completed";
 }

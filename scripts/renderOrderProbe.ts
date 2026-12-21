@@ -20,8 +20,8 @@ import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SessionAdapter } from "../src/dsh/adapter";
 import { decodeSessionLog, type SessionLogRow } from "./sessionLog";
-import { DEFAULT_TURN_PROCESS_THRESHOLD } from "../src/shared/turnProcessThreshold";
-import { foldTurnProcess } from "../src/webview/turnProcess";
+import { presentationPolicyFor } from "../src/shared/transcriptView";
+import { planTurnProcess } from "../src/webview/turnProcess";
 
 const SESSIONS_ROOT = join(process.env.USERPROFILE ?? process.env.HOME ?? ".", ".dsh", "sessions");
 const args = process.argv.slice(2);
@@ -150,25 +150,19 @@ if (target) {
   });
 }
 
-// 连续过程折叠的实算：真实一轮会折出几枚按钮、有多少工具行留在外面。
-// 阈值口径见 `src/shared/turnProcessThreshold.ts`（默认 5；0 = 永不折，
-// 1–2 = 永远折但仅 1 次工具调用的段平铺）。
+// 工作步骤展示的实算：标准档下真实一轮会分成几个过程组、每组摘要是什么。
+// 折叠规则见 `src/shared/transcriptView.ts` 与 `src/webview/turnProcess.ts`。
 if (target) {
-  const fold = foldTurnProcess(target.segments, true);
-  const foldedTools = fold.runs.reduce(
-    (sum, run) => sum + run.counts.toolCalls + run.counts.subagents,
-    0,
-  );
-  const toolRows = target.segments.filter((segment) => segment.kind === "tool").length;
+  const plan = planTurnProcess(target.segments, true, presentationPolicyFor("standard"));
+  const processSegments = plan.groups.reduce((sum, group) => sum + group.segments.length, 0);
+  console.log("\n=== 工作步骤展示（标准档）===");
   console.log(
-    `\n=== 连续过程折叠（默认阈值 ${DEFAULT_TURN_PROCESS_THRESHOLD}）===`,
+    `  段 ${target.segments.length} 个 → 过程组 ${plan.groups.length} 个，过程段 ${processSegments} 个，组外 ${target.segments.length - processSegments} 段`,
   );
-  console.log(
-    `  段 ${target.segments.length} 个（工具 ${toolRows} 行）→ 按钮 ${fold.runs.length} 枚，折进去 ${foldedTools} 次工具调用，留在外面 ${toolRows - foldedTools} 行`,
-  );
-  fold.runs.forEach((run, index) => {
+  plan.groups.forEach((group, index) => {
+    const counts = group.summary.counts.map((count) => `${count.kind} ${count.count}`).join(" + ");
     console.log(
-      `  [按钮 ${index + 1}] 段 #${target.segments.findIndex((segment) => segment.id === run.anchorId)} 起，成员 ${run.segments.length} 段 = 工具 ${run.counts.toolCalls} + subagent ${run.counts.subagents}`,
+      `  [组 ${index + 1}] 段 #${target.segments.findIndex((segment) => segment.id === group.anchorId)} 起，成员 ${group.segments.length} 段 = ${counts === "" ? "（无工具）" : counts}`,
     );
   });
 }

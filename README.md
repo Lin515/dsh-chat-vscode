@@ -94,7 +94,6 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | `dshChat.language` | `auto` | 聊天语言：跟随 VS Code，或 `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | 整数 px；`0` 跟随 VS Code，非零值最小 8 px，基准为 13px。字体会直接使用设定值，整个界面会根据设定值与基准值的比例进行缩放 |
 | `dshChat.questionBatch` | `1` | 问卷一次展开的题数；超出时逐题作答，已答记录默认收起、点开后也逐题复看，`0` 始终显示全部 |
-| `dshChat.turnProcessThreshold` | `5` | 结束后的过程段达到该工具数才折叠；含子代理派发；`0` 不折，`1–2` 总是折叠，不过单个调用仍平铺 |
 | `dshChat.openRealFileOnClick` | `false` | 文件链接（Markdown 链接、行内代码与已发出的文件引用）单击直接打开可编辑的真实文件；本机不可达时回退只读副本并在通知中说明 |
 
 ### 证书与信任
@@ -142,6 +141,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 ### 生成与交互
 
 工具行可展开完整参数、结果与结构化 diff，运行时显示耗时。审批、问卷和计划审阅有专属卡片；问卷可放弃整组回答。未被图片、菜单或编辑操作消费的 `Esc` 停止当前轮；队列非空时会按原序重发待发消息。
+
+工作步骤展示跟随 DSH 的 `ui-chat.transcriptView` 设置（DSH 设置 → 通用设置 → 工作步骤展示），支持简洁、标准、详细、完全展开四档：简洁 / 标准 / 详细把已完成轮次的过程收在整轮控件后，并按档位显示过程组头、运行中实时详情或已结算思考预览；详细在运行中直接平铺过程行；完全展开不折叠整轮、不分组，并始终展开程序调用行。未保存偏好时按官方默认：Desktop 用标准，Web 用详细。收起时机与「收起后显示的回复」沿用默认的完成后收起、全部回复。
 
 界面提供中英双语、上下文占用、目标条与轮次导航。窗口布局与会话身份存于 VS Code 工作区缓存，不写入项目；消息记录从 DSH 恢复，展开状态保留在界面内存中，不保证跨重载恢复。Markdown 支持任务列表、表格、脚注与嵌套代码，原始 HTML 按文字显示；完成态代码块提供语法高亮，可折叠与复制；完成态公式已接入正文；用户整条消息、回答末尾正文与代码复制按钮均取原文，回答末尾只复制该段正文，选区复制沿用原生读取。
 
@@ -267,7 +268,6 @@ In a Remote-SSH window the extension runs in the remote extension host. Configur
 | `dshChat.language` | `auto` | Follow VS Code, or use `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | Integer px; `0` follows VS Code, nonzero values are at least 8 px, baseline 13px. The font uses the value directly and the whole UI scales by its ratio to the baseline |
 | `dshChat.questionBatch` | `1` | Number of questions shown together; larger sets use one question per page, including completed records when opened (collapsed by default); `0` always shows all |
-| `dshChat.turnProcessThreshold` | `5` | Fold a finished process segment at this many tool calls, including subagent dispatches; `0` never folds, `1–2` always folds, single-call segments stay flat |
 | `dshChat.openRealFileOnClick` | `false` | Open the editable real file instead of a read-only copy when clicking a file link (Markdown links, inline code, and sent file references); falls back to the read-only copy with a notice when it is unavailable locally |
 
 ### Certificates & Trust
@@ -314,6 +314,8 @@ Open the notification drawer with **Show history** or **DSH: View Notifications*
 ### Generation and interaction
 
 Expand tool rows for full arguments, results and structured diffs; running tools show elapsed time. Approvals, questionnaires and plan reviews have dedicated cards, and a questionnaire can be abandoned as a group. An `Esc` not consumed by an image, menu or edit stops the turn; queued messages are then resent in their original order.
+
+Work details follow DSH's `ui-chat.transcriptView` setting (DSH Settings → General → Work details) with four modes: Compact, Standard, Detailed and Verbose. Compact / Standard / Detailed fold a completed turn's process behind the turn control, showing process group headers, live task detail or settled reasoning previews according to the mode; Detailed keeps a running turn flat; Verbose never folds the turn or groups process rows and always expands program-call rows. Without a saved preference the official defaults apply: Standard for Desktop, Detailed for Web. Collapse timing and folded replies keep their defaults (collapse on completion, keep all replies).
 
 The UI offers Chinese/English, context usage, goals and turn navigation. Window layout and session identity are cached per workspace by VS Code, not written to project files. Message history is restored from DSH; expansion state is held in UI memory and is not guaranteed to survive a reload. Markdown supports task lists, tables, footnotes and nested code, with raw HTML shown as text; settled code blocks are syntax-highlighted and can be folded and copied. Settled math is rendered in messages; whole-message copy (user messages), the copy action at the end of an assistant reply and code copy buttons all use the original source. The reply-end action copies only that final body text, not prose stitched across tool calls; selection copying uses the native selection.
 

@@ -89,7 +89,7 @@ const EXPECTED_APPEARANCE_KEYS = [
   "openRealFileOnClick",
   "fontSizePx",
   "questionBatch",
-  "turnProcessThreshold",
+  "transcriptView",
   "busyEnter",
   "permissionAutoReview",
   "workspace",
@@ -253,7 +253,7 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
     openRealFileOnClick: () => true,
     fontSizePx: () => undefined,
     questionBatch: () => 0,
-    turnProcessThreshold: () => 3,
+    transcriptView: () => "compact",
     busyEnter: () => "queue",
     permissionAutoReview: () => true,
     workspace: () => ({ path: "D:\\dev\\app", locked: false }),
@@ -268,6 +268,7 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
   assert.strictEqual(view.locale, "zh-cn");
   assert.strictEqual(view.fontSizePx, null, "字号 0（auto）过线成 null，界面清掉 CSS 变量");
   assert.strictEqual(view.questionBatch, 0, "0 是真值（不是「没有值」）");
+  assert.strictEqual(view.transcriptView, "compact", "工作步骤展示档位按字符串过线");
   assert.strictEqual(view.permissionAutoReview, true, "布尔按取值过（Auto review 档可用）");
   assert.strictEqual(view.openRealFileOnClick, true, "文件链接单击档按布尔过线");
 }

@@ -11,7 +11,7 @@ import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { ImageGallery, LocalImageGallery, type ImageSource } from "./Images";
 import { formatClock, useSelectionFreeze } from "./primitives";
-import { ApprovalCard, CommandRow, FileChips, InjectedRow, MessageImages, NoticeRow, QuestionCard, ThinkingRow, ToolRow, TurnProcessRow, TurnStatsButton, UnknownBlockRow } from "./Rows";
+import { ApprovalCard, CommandRow, FileChips, InjectedRow, MessageImages, NoticeRow, ProcessGroupHeader, QuestionCard, ThinkingRow, ToolRow, TurnProcessRow, TurnStatsButton, UnknownBlockRow } from "./Rows";
 import { openMentionTarget } from "../mentionOpen";
 import { scanCommandLinks, useCommandLinks, type CommandLinksPort } from "../commandLinks";
 import { canOpenAttachment, openAttachment } from "../attachmentOpen";
@@ -20,7 +20,20 @@ import { useTexts, resolveText, type Texts } from "../texts";
 import { approvalQuestionOf } from "../approvalQuestion";
 import { ApprovalQuestionCard } from "./ApprovalQuestionCard";
 import { deliverablesForClosing, producedOnly } from "../turnFiles";
-import { foldTurnProcess, lastTextSegment, type TurnProcessRun } from "../turnProcess";
+import {
+  DEFAULT_TRANSCRIPT_VIEW_MODE,
+  presentationPolicyFor,
+  type TranscriptViewMode,
+} from "../../shared/transcriptView";
+import {
+  isProcessSegment,
+  isProgramCall,
+  lastTextSegment,
+  planTurnProcess,
+  processGroupTitle,
+  turnProcessOutcome,
+  type ProcessGroup,
+} from "../turnProcess";
 import { hasUserOpenedNode, useNodeOpen } from "../nodeOpen";
 import { ChangesCard } from "./ChangesCard";
 
@@ -282,7 +295,7 @@ export const Message = memo(function Message({
   diffLayout,
   fileKinds,
   questionBatch,
-  turnProcessThreshold,
+  transcriptView,
   canBranch = false,
   takenOver,
   sessionId,
@@ -301,10 +314,12 @@ export const Message = memo(function Message({
   /** 问卷一次展开几道题（`dshChat.questionBatch`；缺省用默认阈值）。 */
   questionBatch?: number;
   /**
-   * 连续过程折叠的阈值（`dshChat.turnProcessThreshold`；缺省用默认 5）。
-   * `0` = 永不折叠；`1–2` = 永远折叠（只有 1 次工具调用的段照旧平铺）。
+   * 工作步骤展示档位（官方 `ui-chat.transcriptView`）。
+   *
+   * 缺省按官方非 Desktop Web 的默认档 `detailed`；四档各自折叠 / 分组 / 预览 /
+   * 程序调用行的展示策略在 `shared/transcriptView.ts`，本组件只消费策略。
    */
-  turnProcessThreshold?: number;
+  transcriptView?: TranscriptViewMode;
   /**
    * 这条消息能否作为分支锚点（只有**已结束**的那一轮可以）。
    *
@@ -365,10 +380,11 @@ export const Message = memo(function Message({
   // 状态放行里就丢了；而「这一段有没有用户点开过的节点」也只有消息能判定
   // （用户 2026-09-21 口径）。口径与纯逻辑见 `../nodeOpen.ts`。
   const nodeOpen = useNodeOpen();
-  // 过程折叠：**用户点过按钮的选择**按段记（键 = 那一整段首段的 id）——一轮里可能有好几枚
-  // 按钮（一段连续工具调用一枚），各自开合；没点过时按 `runOpen` 的默认判据（这一段里有
-  // 用户点开的节点就不折）。hooks 必须在早退之前（顺序固定）
-  const [runChoice, setRunChoice] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // 工作步骤展示的手动开合状态：整轮控件一枚开关，过程组头各自一枚（键 = 组首段 id）。
+  // 没点过时按策略的默认：已完成轮次收起、过程组正文初始收起；用户点开过的节点仍
+  // 让整轮保持展开（既有口径，见 nodeOpen.ts）。hooks 必须在早退之前（顺序固定）。
+  const [turnChoice, setTurnChoice] = useState<boolean | undefined>(undefined);
+  const [groupChoice, setGroupChoice] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // 用户消息的收缩态与「内容比 5 行高」这个事实（同上，必须在早退之前）。
   // 按钮画在操作行里、气泡在它上面，所以状态只能由这里持有。
   // ref 量的是**正文节点**而不是整个气泡：附件也在气泡里，但它们不该被折叠夹掉。
@@ -525,30 +541,38 @@ export const Message = memo(function Message({
     ...new Set([...producedFiles, ...deliverables.map((file) => file.path)]),
   ].filter((path) => localImageMediaType(path));
 
-  // 连续过程折叠：一轮**结束后**，把最后那段正文之外的一切折成按钮（中途正文也在里面），
-  // 折完读作「按钮 → 回答」——中途的话不会再跟回答贴到一起（用户 2026-09-16 最终口径）。
-  // 流式期间不折（官方要求 turnClosed）；阈值来自 `dshChat.turnProcessThreshold`
-  // （默认 5，0 = 永不折）。口径与官方的差异见 turnProcess.ts 的文件头。
-  const fold = foldTurnProcess(message.segments, !message.streaming, turnProcessThreshold);
+  // 工作步骤展示：官方 `ui-chat.transcriptView` 四档策略。
+  // - 过程组：回复 / 提示之外的相邻过程段合成一组，组头显示类别摘要或运行中活动；
+  // - 整轮控件：符合条件（已完成、未停止 / 失败、有过程内容）的轮次默认收起，
+  //   展开后按策略显示过程组头（简洁 / 标准 / 历史轮次的详细）或平铺（完全展开 /
+  //   运行中的详细）。见 shared/transcriptView.ts 与 turnProcess.ts。
+  const policy = presentationPolicyFor(transcriptView ?? DEFAULT_TRANSCRIPT_VIEW_MODE);
+  const turnClosed = message.streaming !== true;
+  const processPlan = planTurnProcess(message.segments, turnClosed, policy);
+  const outcome = turnProcessOutcome(message.segments, message.error);
+  const foldable = policy.foldCompletedTurns && turnClosed
+    && outcome === "completed" && processPlan.groups.length > 0;
+  // 用户点过整轮控件就听他的；没点过时，这一轮里有用户点开且还开着的节点就不自动折。
+  const turnOpen = !foldable
+    || (turnChoice ?? hasUserOpenedNode(nodeOpen.state, message.segments.filter(isProcessSegment)));
+  const toggleTurn = () => setTurnChoice(!turnOpen);
+  const groupOpen = (group: ProcessGroup) => groupChoice.get(group.anchorId) ?? false;
+  const toggleGroup = (group: ProcessGroup) =>
+    setGroupChoice((prev) => new Map(prev).set(group.anchorId, !groupOpen(group)));
 
   // 轮尾复制的载荷 = 本轮**最后一段正文**（与折叠边界同一条，见 `lastTextSegment`）。
   // 不把工具前后的正文拼成「整条消息」：拼接会忽略工具内容、丢语义，而中间那些
   // 进度叙述也不该冒充回答（用户 2026-11-02 口径，官方轮尾同样只复制回答正文）。
   const replyText = lastTextSegment(message.segments)?.text ?? "";
 
-  /**
-   * 这一段过程展不展开：**用户点过按钮就听他的**，没点过则看这一段里有没有
-   * **用户主动点开、且还开着**的节点——有就不自动折它（用户 2026-09-21 口径）。
-   *
-   * 为什么要这一条：一轮结束时自动折叠会把整段成员**卸载**，用户生成中点开的那个节点
-   * 会跟着消失、再展开时变回收起态。按钮照旧在（`TurnProcessRow`），
-   * 用户想收起这一整段随时可以点。
-   */
-  const runOpen = (run: TurnProcessRun) =>
-    runChoice.get(run.anchorId) ?? hasUserOpenedNode(nodeOpen.state, run.segments);
-
-  const toggleRun = (run: TurnProcessRun) =>
-    setRunChoice((prev) => new Map(prev).set(run.anchorId, !runOpen(run)));
+  // 整轮控件文案（官方 `message.turnProcess.*`）：停止 / 失败不显示用时；已完成有
+  // 计时就显示「已完成，用时 X」，没有计时数据（如历史窗口缺起点）只显示「已完成」。
+  const turnDuration = message.turnStats?.ranForMs
+    ?? (message.endedAt !== undefined ? message.endedAt - message.ts : undefined);
+  const turnLabel = outcome === "stopped" ? texts.stopped
+    : outcome === "failed" ? texts.turnProcessFailed
+      : turnDuration === undefined ? texts.turnProcessWorked
+        : texts.turnProcessTook(texts.turnClock(Math.max(1000, turnDuration)));
 
   const renderSegment = (segment: Segment) => {
     // 每一行都接**同一个端口对象**（展开态与「点开时在不在跑」都由消息持有，
@@ -573,6 +597,7 @@ export const Message = memo(function Message({
             text={segment.text}
             streaming={segment.streaming}
             durationMs={segment.durationMs}
+            settledPreview={policy.settledReasoningPreview}
           />
         );
       case "tool":
@@ -600,6 +625,7 @@ export const Message = memo(function Message({
             node={node}
             tool={segment.tool}
             diffLayout={diffLayout}
+            forceOpen={policy.programCallsOpen && isProgramCall(segment.tool.name)}
             {...(skillPath === undefined ? {} : { skillPath })}
             {...(onInspectCall === undefined ? {} : { onInspectCall })}
           />
@@ -657,29 +683,42 @@ export const Message = memo(function Message({
     }
   };
 
-  // 每一段连续过程在它的**首段**位置放一枚按钮，其余成员略过；展开后按钮留在原位
-  // （官方 `turn-process` 节点就是流里的一个普通节点，成员在它下面展开），成员照原序
-  // 铺回来。除「本轮最后一段正文」外的一切都是成员——已答复的交互卡、轮级提示、
-  // 命令、图片、未知块也照样折进去（成员清单见 `turnProcess.ts` 文件头；官方
-  // `TURN_PROCESS_INDEPENDENT_KINDS` 那套豁免在本扩展口径里不存在）。待处理的
-  // 审批/提问卡不是折不折的问题：它由输入区接管，renderSegment 里直接渲染成 null。
-  // `message.error` 不在段集合里，由消息尾部的 NoticeRow 单独渲染，同样不进按钮。
+  // 整轮控件画在过程范围之前（官方 turn-process 节点在流里的位置）：收起时只隐藏
+  // 过程段，回复与轮级提示照常留在原位；展开后过程段按策略以过程组头承载或平铺。
+  // 待处理的审批 / 提问卡由输入区接管，renderSegment 里直接渲染成 null。
   const rendered: ReactNode[] = [];
+  if (turnClosed) {
+    rendered.push(
+      <TurnProcessRow
+        key="turn-process"
+        label={turnLabel}
+        open={turnOpen}
+        foldable={foldable}
+        onToggle={toggleTurn}
+      />,
+    );
+  }
   for (const segment of message.segments) {
-    const run = fold.bySegment.get(segment.id);
-    if (run) {
-      const open = runOpen(run);
-      if (segment.id === run.anchorId) {
+    const group = processPlan.bySegment.get(segment.id);
+    if (group) {
+      if (!turnOpen) continue;
+      if (processPlan.grouped) {
+        if (segment.id !== group.anchorId) continue;
+        const open = groupOpen(group);
         rendered.push(
-          <TurnProcessRow
-            key={`turn-process-${run.anchorId}`}
-            label={texts.turnProcessLabel(run.counts)}
-            open={open}
-            onToggle={() => toggleRun(run)}
-          />,
+          <div className="process-group" key={`process-group-${group.anchorId}`}>
+            <ProcessGroupHeader
+              label={processGroupTitle(group, policy, texts)}
+              open={open}
+              onToggle={() => toggleGroup(group)}
+            />
+            {open ? (
+              <div className="process-group-body">{group.segments.map(renderSegment)}</div>
+            ) : null}
+          </div>,
         );
+        continue;
       }
-      if (!open) continue;
     }
     rendered.push(renderSegment(segment));
   }

@@ -339,13 +339,6 @@
             "minimum": 0,
             "markdownDescription": "%config.questionBatch%"
           },
-          "dshChat.turnProcessThreshold": {
-            "order": 50,
-            "type": "integer",
-            "default": 5,
-            "minimum": 0,
-            "markdownDescription": "%config.turnProcessThreshold%"
-          },
           "dshChat.openRealFileOnClick": {
             "order": 60,
             "type": "boolean",

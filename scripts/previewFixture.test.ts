@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { WritePreviewReader } from "../src/webview/writePreview";
-import { foldTurnProcess } from "../src/webview/turnProcess";
+import { planTurnProcess } from "../src/webview/turnProcess";
+import { presentationPolicyFor } from "../src/shared/transcriptView";
 import { fileLinkPort } from "../src/webview/fileLinks";
 import { pickLocalizedText } from "../src/shared/localizedText";
 import type { AppState } from "../src/webview/state";
@@ -439,32 +440,31 @@ const must: [string, () => unknown][] = [
   ],
   // 轮尾「用时 X」胶囊：turn/end 才写入的 turnStats
   ["轮尾用时胶囊", () => state.messages.some((m) => (m.turnStats?.ranForMs ?? 0) > 0)],
-  // 连续过程折叠：预览页必须真能看到折叠按钮，否则调样式时看不出效果。
-  // 判定直接跑界面侧的纯函数（不是「有没有带 step 的段」那种间接证据）：用户 2026-09-16
-  // 收敛后的口径是「**只留本轮最后一段正文**，其余全折」——a:1 里最后那段正文是脚注那段
-  // （`fn1`），它前面的一切（中途正文 t1 / t1b / t2 / c1、提示 retry1、六条上下文注入、
-  // 两条命令节点、12 次工具调用）合成一枚按钮；`fn1` 之后的图片段只有 0 次工具 → 平铺。
-  // 按钮文案要同时报出工具调用数与**中途消息条数**（用户当天又报「只显示工具调用次数」）。
-  // 夹具必须留住这个形态，否则预览页看不到折叠效果。
+  // 工作步骤展示：预览页必须真能看到整轮控件、过程组头与组正文的展开，否则调样式时
+  // 看不出效果。判定直接跑界面侧的纯函数（与 `Message` 同一条路径）：标准档下 a:1 被
+  // 两段回复（t1 / t1b / t2 / c1）与提示（retry1）截成 6 个过程组——思考组 r1、
+  // 读取与搜索组（tool1…tool2c）、编辑与命令组（tool3…tool7）、注入与命令组
+  // （inj1…cmd2）、未知块 u1、图片组（img1 / tool-img）。回复与提示始终留在组外
+  // （不随整轮折叠隐藏）。
   [
-    "连续过程折叠（只留最后一段正文 + 三段计数）",
+    "工作步骤展示：标准档 6 个过程组 + 回复 / 提示在组外",
     () => {
       const message = state.messages.find((m: { id: string }) => m.id === "a:1");
       if (!message) return false;
-      const fold = foldTurnProcess(message.segments, !message.streaming);
-      const run = fold.runs[0];
+      const plan = planTurnProcess(message.segments, !message.streaming, presentationPolicyFor("standard"));
       return (
-        fold.runs.length === 1 &&
-        run?.anchorId === "r1" &&
-        run.segments.length === 27 &&
-        run.counts.toolCalls === 12 &&
-        run.counts.messages === 4 &&
-        run.counts.subagents === 0 &&
-        // 中途正文、提示、注入、命令都在按钮里
-        ["t1", "t1b", "t2", "c1", "retry1", "inj1", "cmd1"].every((id) => fold.bySegment.has(id)) &&
-        // 最后那段正文留在流里；它后面的图片段（0 次工具）平铺
-        !fold.bySegment.has("fn1") &&
-        !fold.bySegment.has("img1")
+        plan.grouped === true &&
+        plan.groups.length === 6 &&
+        plan.groups.map((group) => group.anchorId).join(",") === "r1,tool1,tool3,inj1,u1,img1" &&
+        plan.groups[1]?.summary.counts[0]?.kind === "read" &&
+        plan.groups[1]?.summary.counts[0]?.count === 2 &&
+        plan.groups[2]?.summary.counts[0]?.kind === "commands" &&
+        plan.groups[2]?.summary.counts[0]?.count === 3 &&
+        plan.groups[0]?.summary.counts.length === 0 &&
+        plan.groups[3]?.summary.counts.length === 0 &&
+        // 中途正文、提示留在组外；工具、注入、命令、未知块、图片都在组里
+        ["t1", "t1b", "t2", "c1", "fn1", "retry1"].every((id) => !plan.bySegment.has(id)) &&
+        ["r1", "inj1", "cmd1", "tool3", "u1", "img1", "tool-img"].every((id) => plan.bySegment.has(id))
       );
     },
   ],

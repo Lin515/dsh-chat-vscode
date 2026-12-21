@@ -112,6 +112,7 @@ const entries = {
   "build/image-preview.test.mjs": "scripts/imagePreview.test.ts",
   "build/image-attachments.test.mjs": "scripts/imageAttachments.test.ts",
   "build/turn-process.test.mjs": "scripts/turnProcess.test.ts",
+  "build/transcript-view.test.mjs": "scripts/transcriptView.test.ts",
   "build/injected-source.test.mjs": "scripts/injectedSource.test.ts",
   "build/pending-interaction.test.mjs": "scripts/pendingInteraction.test.ts",
   "build/interaction-sync.test.mjs": "scripts/interactionSync.test.ts",
@@ -168,6 +169,8 @@ const entries = {
   "build/node-copy.test.mjs": "scripts/nodeCopy.test.ts",
   // 已答问卷按批次逐题复看：生产 Message 的真实点击，不连接真实 DSH
   "build/question-record.test.mjs": "scripts/questionRecord.test.ts",
+  // 工作步骤展示四档折叠 / 分组 / 推理预览 / 程序调用行：生产 Message 的真实 DOM 点击
+  "build/transcript-modes.test.mjs": "scripts/transcriptModes.test.ts",
   // Ctrl/Cmd 全局修饰键状态（根类开关 / 指针事件 / 失焦清理）：必须登记，否则 npm test 静默不跑
   "build/modifier-held.test.mjs": "scripts/modifierHeld.test.ts",
   "build/thinking-stream.test.mjs": "scripts/thinkingStream.test.ts",

@@ -344,7 +344,7 @@ export function sessionPatch<K extends keyof SessionView>(
 
 /**
  * 全局外观态（**与会话无关**的那几项：语言、diff 排版、文件链接的单击档、字号、
- * 问卷批次、过程折叠阈值、运行中发送行为、权限目录里有没有 Auto review 档）。
+ * 问卷批次、工作步骤展示、运行中发送行为、权限目录里有没有 Auto review 档）。
  *
  * 与 `SessionView` 同一个来源形态与同一条折返流水线；它填的是首帧快照里属于部署/窗口
  * 设置的那一半。刻意与 `SessionView` 分开：会话切换时它们**不变**，混在一起会让
@@ -356,7 +356,8 @@ export interface AppearanceView {
   openRealFileOnClick?: ChatState["openRealFileOnClick"];
   fontSizePx?: ChatState["fontSizePx"];
   questionBatch?: ChatState["questionBatch"];
-  turnProcessThreshold?: ChatState["turnProcessThreshold"];
+  /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
+  transcriptView?: ChatState["transcriptView"];
   busyEnter?: ChatState["busyEnter"];
   /** 部署有没有实验性的 Auto review 权限档（`permissions` 目录，见 `shared/chat.ts`）。 */
   permissionAutoReview?: ChatState["permissionAutoReview"];
@@ -374,7 +375,7 @@ export const APPEARANCE_VIEW_KEYS = [
   "openRealFileOnClick",
   "fontSizePx",
   "questionBatch",
-  "turnProcessThreshold",
+  "transcriptView",
   "busyEnter",
   "permissionAutoReview",
   "workspace",
@@ -393,8 +394,8 @@ export const APPEARANCE_FIELDS = {
   },
   fontSizePx: { read: (source) => source.fontSizePx?.() as AppearanceView["fontSizePx"] },
   questionBatch: { read: (source) => source.questionBatch?.() as AppearanceView["questionBatch"] },
-  turnProcessThreshold: {
-    read: (source) => source.turnProcessThreshold?.() as AppearanceView["turnProcessThreshold"],
+  transcriptView: {
+    read: (source) => source.transcriptView?.() as AppearanceView["transcriptView"],
   },
   busyEnter: { read: (source) => source.busyEnter?.() as AppearanceView["busyEnter"] },
   permissionAutoReview: {

@@ -107,7 +107,11 @@ import {
 import { SelectionContext, type SelectionSubmission } from "./selectionContext";
 import { presetMatchNames } from "../webview/presetDisplay";
 import { resolveForVsCode } from "./hostText";
-import { normalizeTurnProcessThreshold } from "../shared/turnProcessThreshold";
+import {
+  normalizeTranscriptView,
+  resolveTranscriptView,
+  type TranscriptViewMode,
+} from "../shared/transcriptView";
 import { isBrowserOpenableFile } from "../shared/webFile";
 import { chooseTarget, describeFacts, externalStateOf, targetForOwnership, type TargetFacts } from "./connectTarget";
 import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
@@ -421,20 +425,6 @@ function readQuestionBatch(): number {
   const value = vscode.workspace.getConfiguration("dshChat").get<number>("questionBatch");
   if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
   return DEFAULT_QUESTION_BATCH;
-}
-
-/**
- * 连续过程折叠的阈值（`dshChat.turnProcessThreshold`）。
- *
- * 合法域是**整数 ≥0**：`0` = 永不折叠；`1–2` = 永远折叠（只有 1 次工具调用的段
- * 照旧平铺）；`≥3` = 达到该次数才折。坏值（负数、小数、非数字）回退默认 5——
- * 与 `readQuestionBatch` 同一条判据纪律。归一化与特殊值语义都收在
- * `shared/turnProcessThreshold.ts`（宿主、界面共用一份，默认值不会两边漂移）。
- */
-function readTurnProcessThreshold(): number {
-  return normalizeTurnProcessThreshold(
-    vscode.workspace.getConfiguration("dshChat").get<unknown>("turnProcessThreshold"),
-  );
 }
 
 /**
@@ -2929,8 +2919,8 @@ export class ChatController implements vscode.Disposable {
       fontSizePx: () => readFontSize(),
       /** 问卷一次展开几道题（多于它就依次问答；0 = 始终全部展开）。 */
       questionBatch: () => readQuestionBatch(),
-      /** 连续过程折叠的阈值（0 = 永不折；1–2 = 永远折，仅一次调用的段除外）。 */
-      turnProcessThreshold: () => readTurnProcessThreshold(),
+      /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
+      transcriptView: () => this.transcriptView ?? this.transcriptViewDefault(),
       /**
        * 「繁忙时的发送行为」是**全局部署设置**（不是会话态），但界面要按它显示运行中
        * 发送按钮的文案，所以首帧也得带上——否则重载后按钮文案退回默认，直到
@@ -4280,10 +4270,11 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 配置里改了语言、文件链接的单击档、字号、问卷一次展开的题数或折叠阈值：推给界面。
+   * 配置里改了语言、文件链接的单击档、字号或问卷一次展开的题数：推给界面。
    *
    * 它们都**不需要**重载 webview：语言是纯词典切换（界面用 `locale` 选字典），
-   * 单击档是一个布尔，其余是三个数字。重载会丢掉滚动位置与展开状态，代价不成比例。
+   * 单击档是一个布尔，其余是数字。重载会丢掉滚动位置与展开状态，代价不成比例。
+   * 工作步骤展示来自 Host 设置，由 `applyTranscriptView` 推帧。
    */
   refreshAppearance(): void {
     this.emitAll({
@@ -4294,7 +4285,6 @@ export class ChatController implements vscode.Disposable {
         /** 0（auto）时为 undefined，过线成 null，界面清掉 `--font-size` 回到 VS Code 字号 */
         fontSizePx: readFontSize(),
         questionBatch: readQuestionBatch(),
-        turnProcessThreshold: readTurnProcessThreshold(),
       },
     });
   }
@@ -10253,8 +10243,9 @@ export class ChatController implements vscode.Disposable {
    * 被手改或被另一个 dsh 界面写；`credentials/reference-updated`：
    * `~/.dsh/.credentials.yaml` 改了）。
    *
-   * 三样东西都从设置命名空间派生，官方前端同样是「失效就重读」：
-   * 图片输入能力、部署默认模型、以及顺带喂进去的 `busyEnter`（见 `refreshImageCaps`）。
+   * 这些内容都从设置命名空间派生，官方前端同样是「失效就重读」：
+   * 图片输入能力、部署默认模型、以及顺带喂进去的 `busyEnter` / 工作步骤展示
+   * （见 `refreshImageCaps`）。
    */
   private async reloadSettings(): Promise<void> {
     // 部署默认是**有缓存**的（`agent-default-model` 与 `permission` 两个命名空间）：
@@ -10365,6 +10356,9 @@ export class ChatController implements vscode.Disposable {
       // 同一份结果再喂「开发者工具」偏好（预设选择入口的可见性判据，0.1.7-rc.2 起
       // 服务端不再表态，只剩这一条来源）。它一变会重折算预设目录并推帧。
       this.applyDeveloperTools(described.namespaces ?? []);
+      // 工作步骤展示（`ui-chat.transcriptView`）同样从这份设置命名空间读取，
+      // 值一变就推外观帧，界面按四档策略重算折叠方式。
+      this.applyTranscriptView(described.namespaces ?? []);
     } catch (error) {
       if (round && error instanceof DshTlsError) throw error;
       this.log(`[models] 图片输入能力读取失败：${this.describeError(error)}`);
@@ -12333,6 +12327,37 @@ export class ChatController implements vscode.Disposable {
     const preferred = this.busyEnter === "steer" ? "steer" : "queue";
     if (gesture === "enter") return preferred;
     return preferred === "queue" ? "steer" : "queue";
+  }
+
+  /**
+   * 工作步骤展示档位（官方 `ui-chat.transcriptView`）。
+   *
+   * `undefined` = 还没从 Host 读到（或 Host 没保存过偏好），此时按连接形态取官方
+   * 默认档：Desktop 用 `standard`，非 Desktop Web 用 `detailed`（见
+   * `shared/transcriptView.ts` 的 `defaultTranscriptView`）。
+   */
+  private transcriptView: TranscriptViewMode | undefined;
+
+  /** 当前连接的默认展示档（未保存偏好时使用）。 */
+  private transcriptViewDefault(): TranscriptViewMode {
+    return resolveTranscriptView(undefined, this.server.snapshot().status.info?.ownership === "desktop");
+  }
+
+  /**
+   * 从 `settings/describe` 的 `ui-chat` 命名空间读取工作步骤展示。
+   *
+   * 与官方 `transcript-view.ts` 同一条读取规则：已保存的四种模式直接使用，旧值
+   * `normal` / `expanded` 按 `detailed` 展示（不回写），未配置 / `null` / 无效值
+   * 回退官方默认档。值一变就推 `transcriptView` patch，界面立即按新策略重算；
+   * 设置无法持久化时官方只在本进程生效，这里同样只消费 Host 给出的当前值。
+   */
+  private applyTranscriptView(settings: { ns?: string; value?: unknown }[]): void {
+    const section = settings.find((item) => item?.ns === "ui-chat");
+    const value = (section?.value ?? {}) as { transcriptView?: unknown };
+    const next = normalizeTranscriptView(value.transcriptView) ?? this.transcriptViewDefault();
+    if (next === this.transcriptView) return;
+    this.transcriptView = next;
+    this.emitAll({ type: "patch", patch: { transcriptView: next } });
   }
 
   /** `ui-conversation.busyEnter` 设置（`queue` / `steer`），未配置时按 queue。 */

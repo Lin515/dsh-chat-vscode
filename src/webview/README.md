@@ -71,7 +71,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [nodeOpen.ts](<nodeOpen.ts>) — 消息持有的节点展开态。
 - [writePreview.ts](<writePreview.ts>) — 仅 write 参数的增量 JSON 语法与原文解码投影；身份／参数替换重置，无效参数安全回退，保留原始输入。
 - [modifierHeld.ts](<modifierHeld.ts>) — 全局 Alt / Ctrl / Cmd 按住状态 → 根元素 `is-modifier-held` 类（可打开文件节点的路径下划线提示）；指针事件补键盘焦点缺席，失焦 / 页面隐藏清理。
-- [turnProcess.ts](<turnProcess.ts>) — 连续过程折叠。
+- [turnProcess.ts](<turnProcess.ts>) — 工作步骤展示：过程分组（回复 / 提示之外的相邻段）、活动摘要与实时详情、组标题与轮次收场性质；纯函数。
 - [todoPanel.ts](<todoPanel.ts>) — 会话单槽位开合与收起时保留项。
 - [turnFiles.ts](<turnFiles.ts>) — 交付 / 本轮改动文件去重：展示路径按首次出现去重，身份键不转小写/不消点（POSIX 同名不同大小写各留一行），交付重复只按能证明的拼写去掉；多次 `present` 的显示取同路径最后一次申报。
 - [pendingInteraction.ts](<pendingInteraction.ts>) — plan-review > 授权（`intent.kind = approval`）> 普通提问 > 审批的输入接管；授权卡只在形状完整时接管，否则退回通用问卷。

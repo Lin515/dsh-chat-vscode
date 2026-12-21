@@ -194,11 +194,17 @@ export function ToolRow({
   tool,
   diffLayout,
   node,
+  forceOpen = false,
   skillPath,
   onInspectCall,
 }: {
   tool: ToolCallView;
   diffLayout?: DiffLayout;
+  /**
+   * 强制展开且不能收起（官方「完全展开」档的程序调用行：`run_code`、`cua_run_code`）。
+   * 只影响显示，不改写节点自己的开合状态；离开该档后恢复用户原来的选择。
+   */
+  forceOpen?: boolean;
   /**
    * 技能节点的 `SKILL.md` 路径，来自服务端 `skills/list` 的 `path`（当前会话的
    * 命令目录）。缺席 = 服务端没给路径（或目录还没到）：不挂 Ctrl/Cmd 单击动作，
@@ -218,8 +224,8 @@ export function ToolRow({
    */
   onInspectCall?: (callId: string) => void;
 }) {
-  // 工具调用默认收起（不自动展开），用户手动开合优先
-  const open = node.open ?? false;
+  // 工具调用默认收起（不自动展开），用户手动开合优先；完全展开档的程序调用行强制展开。
+  const open = forceOpen || (node.open ?? false);
   const describeTool = useDescribeTool();
   const texts = useTexts();
   const altKeyLabel = altLabel();
@@ -585,9 +591,9 @@ export function ToolRow({
       {...(modifier === undefined ? {} : { modifier })}
       meta={meta}
       open={open}
-      expandable={hasBody}
+      expandable={hasBody && !forceOpen}
       onToggle={() => {
-        if (hasBody) node.setOpen(!open, running);
+        if (hasBody && !forceOpen) node.setOpen(!open, running);
       }}
     >
       {extra && hasBody ? (
@@ -828,11 +834,19 @@ export function ThinkingRow({
   text,
   streaming,
   durationMs,
+  settledPreview = true,
   node,
 }: {
   text: string;
   streaming?: boolean;
   durationMs?: number;
+  /**
+   * 已结算（`streaming !== true`）时折叠行是否预览首行。
+   *
+   * 官方「简洁」隐藏已结算预览，标准 / 详细 / 完全展开显示首行；流式输出期间四档
+   * 都显示预览（官方 `running || policy.settledReasoningPreview`）。
+   */
+  settledPreview?: boolean;
   /** 展开态与展开意图（由 `Message` 持有，见 `../nodeOpen.ts`）。 */
   node: NodeOpenPort;
 }) {
@@ -854,6 +868,8 @@ export function ThinkingRow({
    * - 两者都**去掉 `**` 标记**（推理里常带 markdown 强调，摘要里露出来很脏）。
    */
   const summary = (streaming ? latestLine(text) : firstLine(text)).replaceAll("**", "");
+  // 简洁档隐藏已结算预览；运行中的流式预览四档都保留。
+  const preview = summary !== "" && (streaming === true || settledPreview);
 
   return (
     <Row
@@ -866,7 +882,7 @@ export function ThinkingRow({
         </span>
       }
       title={texts.thinking}
-      detail={summary}
+      detail={preview ? summary : undefined}
       meta={durationMs ? formatDuration(durationMs) : undefined}
       open={open}
       onToggle={() => node.setOpen(!open, streaming === true)}
@@ -2191,15 +2207,48 @@ export function formatTps(value: number): string {
 }
 
 /**
- * 连续过程折叠按钮（官方 `TurnProcessNodeView`）。
+ * 整轮过程控件（官方 `TurnProcessNodeView`）：显示这一轮已完成 / 用时 / 停止 / 失败，
+ * 可折叠时点击收起或展开整轮的过程范围。
  *
- * 一轮里**最后那段正文之外**的一切（中途正文、思考、工具、上下文注入、提示、交互卡…）
- * 折成这一枚按钮：标签是「N 次工具调用 · K 个 subagent」，右侧一个朝下的 chevron，
- * 点开把成员铺回来。正文之后若还有够长的过程，那边会再有一枚；各自开合。
- * 口径见 `../turnProcess.ts` 的文件头。官方是 `<button aria-expanded>`，这里照做
- * ——键盘可达、无障碍状态正确。
+ * 不可折叠时（完全展开档、进行中、已停止 / 失败，或没有过程内容）仍保留抬头，
+ * 但不给 chevron、不能点（`disabled`），与官方一致。文案由 `Message` 按官方
+ * `message.turnProcess.*` 口径算好传入。
  */
 export function TurnProcessRow({
+  label,
+  open,
+  foldable = true,
+  onToggle,
+}: {
+  label: string;
+  open: boolean;
+  /** 这一轮的过程是否可以整轮折叠（官方 `canCollapse`）。 */
+  foldable?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="turn-process"
+      aria-expanded={foldable ? open : undefined}
+      disabled={!foldable}
+      onClick={() => {
+        if (foldable) onToggle();
+      }}
+    >
+      <span className="turn-process-label">{label}</span>
+      {foldable ? <IconChevronDown size={14} className="turn-process-chevron" /> : null}
+    </button>
+  );
+}
+
+/**
+ * 过程组头（官方 `ProcessGroupHeader`）：显示这一组做了什么，点击展开组正文。
+ *
+ * 组头文案（类别摘要 / 运行中活动 + 实时详情）由 `../turnProcess.ts` 的
+ * `processGroupTitle` 统一计算；组正文初始收起，整轮折叠时整组隐藏。
+ */
+export function ProcessGroupHeader({
   label,
   open,
   onToggle,
@@ -2209,9 +2258,9 @@ export function TurnProcessRow({
   onToggle: () => void;
 }) {
   return (
-    <button type="button" className="turn-process" aria-expanded={open} onClick={onToggle}>
-      <span className="turn-process-label">{label}</span>
-      <IconChevronDown size={14} className="turn-process-chevron" />
+    <button type="button" className="process-group-head" aria-expanded={open} onClick={onToggle}>
+      <span className="process-group-label">{label}</span>
+      <IconChevronDown size={14} className="process-group-chevron" />
     </button>
   );
 }

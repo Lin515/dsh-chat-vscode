@@ -1225,7 +1225,7 @@ export function App() {
                         diffLayout={state.diffLayout}
                         fileKinds={state.fileKinds}
                         questionBatch={state.questionBatch}
-                        turnProcessThreshold={state.turnProcessThreshold}
+                        transcriptView={state.transcriptView}
                         // 正文引用消费最新执行目录；历史工具与改动卡片保留创建目录坐标。
                         cwd={state.session?.cwd}
                         workingDirectory={state.workingDirectory}

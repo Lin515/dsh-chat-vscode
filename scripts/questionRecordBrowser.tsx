@@ -54,7 +54,7 @@ export function run(): { checks: number } {
     }],
   });
   const record = (batch: number | undefined, kind: "tool" | "question" = "tool", value = question): ReactNode =>
-    <Message message={messageOf(value, kind)} questionBatch={batch} turnProcessThreshold={0} />;
+    <Message message={messageOf(value, kind)} questionBatch={batch} transcriptView="verbose" />;
   const head = (): HTMLButtonElement | null => host.querySelector(".row-head");
   try {
     for (const language of ["zh", "en"] as const) {

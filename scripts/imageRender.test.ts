@@ -45,7 +45,7 @@ const render = (message: MessageView, locale: "zh" | "en" = "zh"): string =>
     createElement(
       TextsContext.Provider,
       { value: dictionaryFor(locale) },
-      createElement(Message, { message }),
+      createElement(Message, { message, transcriptView: "verbose" }),
     ),
   );
 

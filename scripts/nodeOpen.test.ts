@@ -109,8 +109,8 @@ console.log("nodeOpen: 端口读写与默认值 ✓");
     "行里不许再留一份自己的展开态（两份状态必然漂移）",
   );
   assert.ok(
-    /if \(hasBody\) node\.setOpen\(!open, running\);/.test(rows),
-    "工具行要把「点开这一刻还在不在跑」一起报上去（决定跑完后新盒子贴底还是置顶）",
+    /if \(hasBody && !forceOpen\) node\.setOpen\(!open, running\);/.test(rows),
+    "工具行要把「点开这一刻还在不在跑」一起报上去（决定跑完后新盒子贴底还是置顶）；完全展开档的程序调用行强制展开、不可收起",
   );
   assert.ok(
     /onToggle=\{\(\) => node\.setOpen\(!open, streaming === true\)\}/.test(rows) &&
@@ -148,16 +148,16 @@ console.log("nodeOpen: 端口读写与默认值 ✓");
     );
   }
   assert.ok(
-    /runChoice\.get\(run\.anchorId\) \?\? hasUserOpenedNode\(nodeOpen\.state, run\.segments\)/.test(message),
-    "过程折叠默认展不展开 = 用户点过按钮就听他的，否则看这一段里有没有用户点开的节点",
+    /turnChoice \?\? hasUserOpenedNode\(nodeOpen\.state, message\.segments\.filter\(isProcessSegment\)\)/.test(message),
+    "整轮默认展不展开 = 用户点过整轮控件就听他的，否则看这一轮里有没有用户点开的节点",
   );
   assert.ok(
-    /<TurnProcessRow[\s\S]{0,200}?onToggle=\{\(\) => toggleRun\(run\)\}/.test(message),
-    "折叠按钮照旧在（用户想收起这一整段随时可以点）",
+    /<TurnProcessRow[\s\S]{0,200}?onToggle=\{toggleTurn\}/.test(message),
+    "整轮控件照旧在（用户想收起 / 展开这一整轮随时可以点）",
   );
   assert.ok(
-    /new Map\(prev\)\.set\(run\.anchorId, !runOpen\(run\)\)/.test(message),
-    "点按钮 = 明确选择：覆盖自动展开的判据（否则按钮点不动）",
+    /new Map\(prev\)\.set\(group\.anchorId, !groupOpen\(group\)\)/.test(message),
+    "过程组头点击 = 按组记明确选择（否则组头点不动）",
   );
 }
 console.log("nodeOpen: 状态在消息里、行里只读端口，折叠按钮保留 ✓");

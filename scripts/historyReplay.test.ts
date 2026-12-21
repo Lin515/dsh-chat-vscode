@@ -24,7 +24,8 @@ import { join } from "node:path";
 import { SessionAdapter } from "../src/dsh/adapter";
 import type { MessageView, Segment } from "../src/shared/chat";
 import type { HostToWebview } from "../src/shared/ipc";
-import { foldTurnProcess } from "../src/webview/turnProcess";
+import { planTurnProcess } from "../src/webview/turnProcess";
+import { presentationPolicyFor } from "../src/shared/transcriptView";
 import { dictionaryFor } from "../src/webview/texts";
 import { MAX_HISTORY_PAGES, shouldContinuePaging } from "../src/dsh/historyPaging";
 
@@ -133,23 +134,24 @@ console.log("historyReplay: 重放静默（只发 hasMoreHistory + messages/rese
   const older = messages.find((m) => m.id === "a:1");
   assert.ok(older, `更早那一轮的助手消息要出现，实际：${messages.map((m) => m.id).join(", ")}`);
   assert.strictEqual(older!.streaming, false, "旧轮次不能被标成 streaming（那会让界面按「实时」画它）");
-  const fold = foldTurnProcess(older!.segments, !older!.streaming);
+  const plan = planTurnProcess(older!.segments, !older!.streaming, presentationPolicyFor("standard"));
+  assert.strictEqual(plan.groups.length, 1, "一次工具调用也属于过程组（对齐官方：调用次数不决定折叠）");
   assert.deepStrictEqual(
-    fold.runs,
-    [],
-    "这一段只有**一次**工具调用 → 不折（用户口径：单次工具折成一枚按钮没有意义，直接显示）",
+    plan.groups[0]?.summary.counts,
+    [{ kind: "read", count: 1 }],
+    "过程组摘要按工具类别计数（read → 已读取文件）",
   );
   assert.ok(
-    older!.segments.some((s) => s.kind === "tool"),
-    "工具段本身在流里（不折不等于丢）",
+    older!.segments.some((s) => s.kind === "tool" && plan.bySegment.has(s.id)),
+    "工具段在过程组里",
   );
   assert.deepStrictEqual(
     older!.segments
-      .filter((s) => !fold.bySegment.has(s.id))
+      .filter((s) => !plan.bySegment.has(s.id))
       .filter((s): s is Extract<Segment, { kind: "text" }> => s.kind === "text")
       .map((s) => s.text),
     ["第 1 轮的过程话", "第 1 轮的答案"],
-    "这一段没折（只有一次工具调用），两段正文都在；折起来时留在流里的会是**最后**那段",
+    "两段回复都在过程组外，始终可见；整轮折叠只隐藏过程组",
   );
 }
 console.log("historyReplay: 更早的一轮落盘即最终态 ✓");

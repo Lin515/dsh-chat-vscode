@@ -388,7 +388,7 @@ console.log("questionRender: 英文渲染同一条链路 ✓");
       createElement(
         TextsContext.Provider,
         { value: dictionaryFor("zh") },
-        createElement(Message!, { message: message as never, takenOver }),
+        createElement(Message!, { message: message as never, takenOver, transcriptView: "verbose" }),
       ),
     );
 
@@ -462,7 +462,7 @@ console.log("questionRender: 只撤下被输入区接管的那一条 ✓");
     createElement(
       TextsContext.Provider,
       { value: dictionaryFor("zh") },
-      createElement(Message!, { message: toolMessage as never }),
+      createElement(Message!, { message: toolMessage as never, transcriptView: "verbose" }),
     ),
   );
 
@@ -489,6 +489,7 @@ console.log("questionRender: 只撤下被输入区接管的那一条 ✓");
             },
           ],
         } as never,
+        transcriptView: "verbose",
       }),
     ),
   );
@@ -526,7 +527,7 @@ console.log("questionRender: ask_user_question 节点渲染成问卷记录 ✓")
           } };
       const html = renderToStaticMarkup(createElement(TextsContext.Provider, { value: dictionaryFor("zh") },
         createElement(Message, { message: { id: "batch-message", role: "assistant", ts: 1, segments: [segment] },
-          questionBatch: batch, turnProcessThreshold: 0 })));
+          questionBatch: batch, transcriptView: "verbose" })));
       assert.ok(html.includes("已作答 2 题"), `${kind} 入口必须实际渲染记录卡`);
       assert.ok(
         html.includes('class="row-head" aria-expanded="false"'),
@@ -586,7 +587,7 @@ console.log("questionRender: 配置控制待答展示，但两种已答入口均
     createElement(
       TextsContext.Provider,
       { value: dictionaryFor("zh") },
-      createElement(Message, { message: approvalMessage as never, takenOver: new Set() }),
+      createElement(Message, { message: approvalMessage as never, takenOver: new Set(), transcriptView: "verbose" }),
     ),
   );
   assert.ok(html.includes('class="approval-question has-subject"'), "等待中的授权段画成固定动作卡");
@@ -601,7 +602,7 @@ console.log("questionRender: 配置控制待答展示，但两种已答入口均
     createElement(
       TextsContext.Provider,
       { value: dictionaryFor("zh") },
-      createElement(Message, { message: approvalMessage as never, takenOver: new Set(["seg-cua"]) }),
+      createElement(Message, { message: approvalMessage as never, takenOver: new Set(["seg-cua"]), transcriptView: "verbose" }),
     ),
   );
   assert.ok(!taken.includes("approval-question"), "被接管的那段不在消息流里再画一次");

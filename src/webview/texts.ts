@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { CuaActionKind, CuaScrollDirection, TimelineTaskStatus } from "../shared/extraTools";
 import { asMessageTable, MESSAGES } from "./messages";
 import type { Marker } from "./messages";
+import type { ProcessActivity } from "./turnProcess";
 
 /**
  * 界面文案：跟随 VS Code 显示语言。
@@ -184,15 +185,29 @@ export interface Texts {
    */
   turnClock: (ms: number) => string;
   /**
-   * 连续过程折叠那枚按钮的文案（官方 `message.turnProcess.*`）。
-   *
-   * 官方是「N 次工具调用 · M 条消息 · K 个 subagent」三段拼起来（各自单复数），
-   * 三者皆 0 时读「已思考」；**我们照搬这套文案**（中间那段数的是**折进去的中途消息**
-   * 条数，`turnProcess.ts` 的 `messages`）。计数是**这一段**的（一轮最多两枚按钮）。
-   * **整句交给词典**而不是在组件里拼：中文没有复数变化、英文有（tool call / tool calls），
-   * 分隔符两语言也可能不同（官方 zh/en 都是「 · 」，但仍由词典定义）。
+   * 过程组标题（官方 `message.stepProcess.*`）：
+   * - `stepProcessRunning`：运行中活动的类别文案（`thinking` 为「正在分析请求」）；
+   * - `stepProcessPrepare`：准备阶段文案；
+   * - `stepProcessDone`：已结束组的类别摘要词；
+   * - `stepProcessThinkingNext`：已有完成工作、正在思考下一步；
+   * - `stepProcessJoinTwo` / `stepProcessComma` / `stepProcessSharedPrefix` /
+   *   `stepProcessMore`：多项类别摘要的连接规则；
+   * - `stepProcessSeparator`：运行中类别与实时详情之间的分隔符。
    */
-  turnProcessLabel: (counts: { toolCalls: number; messages: number; subagents: number }) => string;
+  stepProcessRunning: (kind: ProcessActivity) => string;
+  stepProcessPrepare: (kind: ProcessActivity) => string;
+  stepProcessDone: (kind: ProcessActivity) => string;
+  stepProcessThinkingNext: (title: string) => string;
+  stepProcessJoinTwo: (first: string, second: string) => string;
+  stepProcessComma: string;
+  /** 两项摘要共有的可省略前缀（中文「已」；英文没有则返回空串）。 */
+  stepProcessSharedPrefix: (first: string, second: string) => string;
+  stepProcessMore: (title: string) => string;
+  stepProcessSeparator: string;
+  /** 整轮控件文案（官方 `message.turnProcess.*`）：已完成 / 已完成，用时 X / 处理失败。 */
+  turnProcessWorked: string;
+  turnProcessTook: (duration: string) => string;
+  turnProcessFailed: string;
   /** 轮尾的用时与速度（`TurnStatsView` 的展示文案）。 */
   turnRanFor: (duration: string) => string;
   /** 用时胶囊点开后的明细（官方 `message.turnTime.*`）。 */

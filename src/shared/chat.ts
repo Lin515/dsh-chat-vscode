@@ -15,6 +15,7 @@ import type {
 import type { TodoChanges } from "./todoChanges";
 import type { DetailsView } from "./toolDetails";
 import type { ExtraToolView } from "./extraTools";
+import type { TranscriptViewMode } from "./transcriptView";
 
 /**
  * 界面可见的连接状态。
@@ -1808,14 +1809,13 @@ export interface ChatState {
    */
   questionBatch?: number;
   /**
-   * 连续过程折叠的阈值（对应 `dshChat.turnProcessThreshold`，整数 ≥0）。
+   * 工作步骤展示档位（官方 `ui-chat.transcriptView`，宿主经 `settings/describe` 读取）。
    *
-   * 一轮结束后，过程段内工具调用（含 subagent 派发）达到它才折成一枚按钮；
-   * `0` = 永不折叠，`1–2` = 永远折叠（只有 1 次工具调用的段照旧平铺）。
-   * 语义只写在 `shared/turnProcessThreshold.ts` 一份里；宿主归一化后下发，
-   * 界面不做自己的判定。
+   * 取值为 `compact` / `standard` / `detailed` / `verbose`；旧值归一化、无效值回退
+   * 默认档与四档各自的展示能力统一在 `shared/transcriptView.ts`，宿主归一化后下发，
+   * 界面只消费策略。
    */
-  turnProcessThreshold?: number;
+  transcriptView?: TranscriptViewMode;
   /**
    * 排队中（尚未发送）的消息列表。
    *
