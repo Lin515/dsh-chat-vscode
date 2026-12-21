@@ -63,8 +63,9 @@
 
 - 位置：`<DSH_HOME>/.credentials.yaml` 的 `records` 下 `client-connection/browser-session`；`payload.secret` 是 32 字节 base64url（`STORED_SECRET_VERSION` 为 1），由服务端首次启动时生成，跨重启不变，桌面端与 `dsh web` 共用。
 - cookie 形状（`browser-auth`）：名字 `dsh-auth-` + base64url(sha256(authority))；值 `v1.` + base64url(JSON{version, authority, issuedAt, expiresAt}) + `.` + base64url(HMAC-SHA256(secret, 该 JSON 串))。`COOKIE_PAYLOAD_VERSION` 为 1。
-- 验签是无状态的：`BrowserAuth.authenticate` 重算签名、比对 `authority`、检查有效期，没有发放台账。谁有密钥谁就能签出合法票。
-- 有效期上限：请求的 `expiresAt - issuedAt` 不得超过 `connection` 行的 `cookieMaxAgeDays`（默认 30）。按天级短票、每次连接重铸。
+- 验签本身是无状态的：`BrowserAuth.authenticate` 重算签名、比对 `authority`、检查有效期，不查发放台账。谁有密钥谁就能签出合法票（但通过认证后会留下设备绑定，见下一条）。
+- 有效期上限：请求的 `expiresAt - issuedAt` 不得超过 `connection` 行的 `cookieMaxAgeDays`（默认 30）。
+- **每张新票都会留下一条设备绑定**（桌面端 0.3.0-rc.4 实测）：服务端把通过认证的票按指纹记进凭据记录 `host-authentication-token/device-credentials-*`，满有效期才清，每加一条都重写整份 `.credentials.yaml`。所以扩展**复用已签的票**（`attachDesktopHost`「复用已签的票」）：同一扩展宿主里端点与密钥没变、剩余有效期超过 `COOKIE_REUSE_MARGIN_MS`，就不签新票。曾经每次心跳探测都现签，几个窗口一个月攒了两万多条，凭据文件涨到数 MB，把宿主拖到探测超时。
 - authority 必须与请求 `Host` 完全一致：统一用 `127.0.0.1:<port>`，不与 `localhost` 混用，否则票只对另一个地址有效。
 - 通道覆盖：`rpc-host` 的 `admit()` 先认 v1 浏览器 cookie（`isAuthenticated`），再退到 v2 操作者 cookie（`authenticateApi`），因此一元 HTTP 与 `/api/remote.mux` 升级握手都认这张票。
 - 信任栅栏：`isTrustedApiRequest` 接受 loopback Host，且无 `Origin` 时放行（扩展是 Node 客户端，不带 Origin）。
@@ -138,7 +139,7 @@
 ## 安全与凭据处置
 
 - 读 `.credentials.yaml` 等于读服务端签名私钥：只在发现流程内短活持有，用后即弃；不进日志（走 `redactSecrets`）、不进界面、不进错误详情，失败只报"读不到凭据"。
-- 票按凭据对待（同外部会话 cookie）：**只在内存里持有**，用完即弃。**刻意不落 SecretStorage**——端口每次启动都变（安装更新还会换宿主），按固定键长期缓存一张过期的票只会误导；每次连接重铸一张天级短票的代价是一次 loopback POST。
+- 票按凭据对待（同外部会话 cookie）：**只在内存里持有**，扩展宿主退出即弃；缓存只记密钥摘要，不存密钥原文。**刻意不落 SecretStorage**——端口每次启动都变（安装更新还会换宿主），按固定键长期缓存一张过期的票只会误导。
 - 发现只读进程表与 socket、只发只读一元调用；不执行任何进程操作（不杀、不改、不写入桌面端 profile）。
 - 桌面端的 stdout / stderr 落到会合目录里的 `desktop.log`（0o600，与那份 `supervisor.log` 同权限，目录 0o700）：里面可能有它自己打印的带令牌地址，所以**只在失败时**取尾巴进日志、经 `redactSecrets`；这份文件不进界面、不进错误详情。
 - `<DSH_HOME>/.credentials.yaml` 的权限由服务端保证，扩展不改它。
@@ -152,7 +153,7 @@
 
 - 离线（登记到 `esbuild.scripts.mjs`）：
   - `scripts/browserSession.test.ts`——票的名字（固定向量）、载荷字段与顺序、HMAC 口径（独立重算）、有效期、密钥扫描（块作用域、记录缺失、格式非法、别的记录里的 `secret` 不误取、引号与流式形态、注释不算命中）；
-  - `scripts/desktopAttach.test.ts`——认人（多进程、可执行文件收窄、大小写与分隔符）、找口（回环筛选、通配不算、多端口逐个确认）、四个平台解析器（CIM / `ps` / `lsof` / `ss`）、发现与鉴权的四种结论、有效期阶梯（被拒后重读密钥改短票）、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出，含"退出但认到宿主进程"不误报）、给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等、只删不加）；
+  - `scripts/desktopAttach.test.ts`——认人（多进程、可执行文件收窄、大小写与分隔符）、找口（回环筛选、通配不算、多端口逐个确认）、四个平台解析器（CIM / `ps` / `lsof` / `ss`）、发现与鉴权的四种结论、有效期阶梯（被拒后重读密钥改短票）、复用已签的票（同端点同密钥不重签、换端口或换密钥重签、复用票被拒改签新票、临近过期重签）、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出，含"退出但认到宿主进程"不误报）、给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等、只删不加）；
   - `scripts/desktopOpen.test.ts`——顶栏「打开 DSH 桌面端」的宿主接线（真控制器）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时一条共享通知、没配可执行文件时不 spawn；
   - `scripts/connectSnapshot.test.ts`——管理器只读快照；其中一组钉住"收掉内部连接"只作废 `self` / `peer` 那一份，外部与桌面端的就绪信息留着（界面那颗按钮的判据）；
   - [scripts/supervisorPolicy.test.ts](<../scripts/supervisorPolicy.test.ts>)——真 socket 假守护进程验证切桌面端立即交还内部占用；受控发现验证停止 / 释放后的迟到结果不启动应用、不发布就绪，已释放管理器不能复活；

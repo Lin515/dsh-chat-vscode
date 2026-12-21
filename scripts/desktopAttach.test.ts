@@ -22,10 +22,12 @@ import {
   DesktopNotReadyError,
   DesktopStartCancelledError,
   DesktopStartError,
+  COOKIE_REUSE_MARGIN_MS,
   attachDesktopHost,
   desktopLaunchEnv,
   discoverDesktopEndpoint,
   startDesktopAndWait,
+  type DesktopCookieCache,
   type DesktopDeps,
 } from "../src/dsh/desktopAttach";
 import {
@@ -331,6 +333,84 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
       String(Number(payload.expiresAt) - Number(payload.issuedAt)),
     );
   }
+}
+
+// ---------- 4b. 复用已签的票 ----------
+// 桌面端把每张新票记成一条设备绑定（满有效期才清、每条都重写整份凭据文件）：
+// 心跳每拍现签会把凭据文件撑到数 MB，所以同端点同密钥必须复用。
+
+{
+  const cache: DesktopCookieCache = {};
+  let at = 1_700_000_000_000;
+  const seen: string[] = [];
+  const deps = depsOf({
+    cookieCache: cache,
+    now: () => at,
+    verifyCookie: async (_baseUrl, cookie) => {
+      seen.push(cookie);
+      return "ok";
+    },
+  });
+  const a = await attachDesktopHost(deps);
+  at += 15_000;
+  const b = await attachDesktopHost(deps);
+  check(
+    "同端点同密钥：第二次复用同一张票",
+    a.kind === "attached" && b.kind === "attached" && a.cookie === b.cookie && seen.length === 2 && seen[0] === seen[1],
+  );
+  check("缓存不存密钥原文", !JSON.stringify(cache).includes(SECRET));
+
+  // 临近过期（剩余不足余量）→ 重签
+  at = 1_700_000_000_000 + 30 * 86_400_000 - COOKIE_REUSE_MARGIN_MS + 1;
+  const c = await attachDesktopHost(deps);
+  check("剩余有效期不足余量 → 重签", c.kind === "attached" && a.kind === "attached" && c.cookie !== a.cookie);
+
+  // 换端口（桌面端重启）→ 重签
+  const portDeps = { ...deps, listenPorts: async () => [{ address: "127.0.0.1", port: 6000 }] };
+  const d = await attachDesktopHost(portDeps);
+  check("换端口 → 按新权威重签", d.kind === "attached" && c.kind === "attached" && d.cookie !== c.cookie && cache.current?.authority === "127.0.0.1:6000");
+
+  // 换密钥 → 重签
+  const otherSecret = CREDENTIALS.replace(SECRET, "t".repeat(43));
+  check("夹具里确实换了密钥", otherSecret !== CREDENTIALS);
+  const e = await attachDesktopHost({ ...portDeps, credentialText: () => otherSecret });
+  check("换密钥 → 重签", e.kind === "attached" && d.kind === "attached" && e.cookie !== d.cookie);
+}
+
+{
+  // 复用的票被拒 → 丢缓存、改签新票（不算作阶梯的一次）
+  const cache: DesktopCookieCache = {};
+  const base = depsOf({ cookieCache: cache });
+  const first = await attachDesktopHost(base);
+  const calls: string[] = [];
+  const again = await attachDesktopHost({
+    ...base,
+    // 时钟要走：同一毫秒现签出来的就是同一张票
+    now: () => 1_700_000_000_000 + 60_000,
+    verifyCookie: async (_baseUrl, cookie) => {
+      calls.push(cookie);
+      return first.kind === "attached" && cookie === first.cookie ? "rejected" : "ok";
+    },
+  });
+  check(
+    "复用票被拒 → 改签新票并成功",
+    again.kind === "attached" && first.kind === "attached" && again.cookie !== first.cookie && calls.length === 2,
+    String(calls.length),
+  );
+  check("缓存换成新票", again.kind === "attached" && cache.current?.header === again.cookie);
+
+  // 复用时地址不可达 → not-running，缓存保留（下个心跳再试，不白签新票）
+  const kept = cache.current?.header;
+  const gone = await attachDesktopHost({ ...base, verifyCookie: async () => "unreachable" });
+  check("复用时不可达 → not-running 且缓存保留", gone.kind === "not-running" && cache.current?.header === kept);
+
+  // 没给缓存 → 旧行为：每次现签
+  const plain = depsOf();
+  let t = 1_700_000_000_000;
+  const p1 = await attachDesktopHost({ ...plain, now: () => t });
+  t += 1;
+  const p2 = await attachDesktopHost({ ...plain, now: () => t });
+  check("没给缓存时每次现签", p1.kind === "attached" && p2.kind === "attached" && p1.cookie !== p2.cookie);
 }
 
 // ---------- 5. 拉起并等就绪 ----------

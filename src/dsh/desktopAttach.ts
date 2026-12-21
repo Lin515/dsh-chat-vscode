@@ -16,8 +16,12 @@
  * 而它不在凭据文件里。所以先按 30 天签，被拒就**重读密钥**、改用 1 天再签一次
  * （两次都拒才算"不可连接"）。
  *
+ * **复用已签的票**：桌面端把每张新票记成一条设备绑定，满有效期才清。所以同一扩展宿主里
+ * 只要端点与密钥没变、离过期还远，就复用上一张被接受的票，不在每次心跳探测时现签。
+ *
  * 需求与边界见 `docs/design-desktop.md`；这里只落机制，不碰界面与选路。
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_COOKIE_LIFETIME_MS, mintBrowserCookie, scanBrowserSessionSecret, SHORT_COOKIE_LIFETIME_MS } from "./browserSession";
@@ -123,7 +127,33 @@ export interface DesktopDeps {
   verifyCookie(baseUrl: string, cookie: string): Promise<"ok" | "rejected" | "unreachable">;
   now(): number;
   log(line: string): void;
+  /**
+   * 已签出的票（可选；省缺就每次现签）。生产实现给一个常驻对象，同一扩展宿主里反复探测
+   * 就复用同一张票，见 `attachDesktopHost`「复用已签的票」。
+   */
+  cookieCache?: DesktopCookieCache;
 }
+
+/** 一张已被服务端接受过的票。只记密钥的摘要，不存密钥原文。 */
+export interface CachedDesktopCookie {
+  authority: string;
+  secretDigest: string;
+  header: string;
+  expiresAt: number;
+}
+
+/** 票的存放处（可变对象：`attachDesktopHost` 读写 `current`）。 */
+export interface DesktopCookieCache {
+  current?: CachedDesktopCookie;
+}
+
+/**
+ * 复用已签票的余量：剩余有效期不足它就重签。
+ *
+ * 桌面端把**每张新票**记成一条设备绑定（满有效期才清），每加一条还要重写整份凭据文件；
+ * 心跳每拍都现签的话，几个窗口一天就攒上万条，把桌面端拖到探测超时。
+ */
+export const COOKIE_REUSE_MARGIN_MS = 60 * 60 * 1000;
 
 /**
  * 发现端点（认人 + 找口 + 确认）。找不到给 undefined。
@@ -167,6 +197,25 @@ export async function discoverDesktopEndpoint(
 export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttachResult> {
   const endpoint = await discoverDesktopEndpoint(deps);
   if (!endpoint) return { kind: "not-running" };
+  // 复用已签的票：同一端点、同一把密钥、离过期还远，就不再签新票（见 `COOKIE_REUSE_MARGIN_MS`）
+  const cache = deps.cookieCache;
+  const cached = cache?.current;
+  if (cache && cached) {
+    const text = deps.credentialText();
+    const secret = text === undefined ? undefined : scanBrowserSessionSecret(text);
+    if (
+      secret !== undefined &&
+      cached.authority === endpoint.authority &&
+      cached.secretDigest === secretDigest(secret) &&
+      cached.expiresAt - deps.now() > COOKIE_REUSE_MARGIN_MS
+    ) {
+      const verdict = await deps.verifyCookie(endpoint.baseUrl, cached.header);
+      if (verdict === "ok") return { kind: "attached", ...endpoint, cookie: cached.header };
+      if (verdict === "unreachable") return { kind: "not-running" };
+      deps.log("[desktop] 复用的票被拒，改签新票");
+    }
+    cache.current = undefined;
+  }
   // 有效期阶梯：先默认 30 天，被拒再重读密钥、改用 1 天（见文件头）
   const lifetimes = [DEFAULT_COOKIE_LIFETIME_MS, SHORT_COOKIE_LIFETIME_MS];
   for (const [attempt, lifetimeMs] of lifetimes.entries()) {
@@ -178,11 +227,26 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
     const cookie = mintBrowserCookie({ authority: endpoint.authority, secret, issuedAt: deps.now(), lifetimeMs });
     if (!cookie) return { kind: "no-credential" };
     const verdict = await deps.verifyCookie(endpoint.baseUrl, cookie.header);
-    if (verdict === "ok") return { kind: "attached", ...endpoint, cookie: cookie.header };
+    if (verdict === "ok") {
+      if (cache) {
+        cache.current = {
+          authority: endpoint.authority,
+          secretDigest: secretDigest(secret),
+          header: cookie.header,
+          expiresAt: cookie.expiresAt,
+        };
+      }
+      return { kind: "attached", ...endpoint, cookie: cookie.header };
+    }
     if (verdict === "unreachable") return { kind: "not-running" };
     deps.log(`[desktop] 票被拒（第 ${attempt + 1} 次，有效期 ${Math.round(lifetimeMs / 3_600_000)}h）`);
   }
   return { kind: "rejected" };
+}
+
+/** 密钥的摘要：只用来判断"还是不是同一把密钥"，缓存里不留密钥原文。 */
+function secretDigest(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex");
 }
 
 /**
@@ -296,6 +360,7 @@ export async function startDesktopAndWait(options: DesktopStartOptions): Promise
 export function productionDesktopDeps(executable: string, log: (line: string) => void): DesktopDeps {
   return {
     executable: executable.trim(),
+    cookieCache: {},
     commandLines: fetchCommandLines,
     listenPorts: fetchListenPorts,
     credentialText: () => {
