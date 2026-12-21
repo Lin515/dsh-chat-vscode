@@ -13983,6 +13983,10 @@ export class ChatController implements vscode.Disposable {
       this.log("[mention] 路径无法表示为 @ 引用（含控制字符或引号），已跳过");
       return;
     }
+    // 手动引用已经把 token 写进草稿，编辑器「当前选区」的自动引用芯片再留着只会与它
+    // 重叠。这里只在真正插入时撤下：之后编辑器再报告同一选区仍按正常流程重新投递，
+    // 不做持久抑制（用户 2026-12-21 口径）。
+    this.selection.clear("手动添加引用");
     this.emitToView(viewId, { type: "ui/insertText", text: mention });
   }
 

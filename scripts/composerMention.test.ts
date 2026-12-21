@@ -270,7 +270,8 @@ const sessionToken = (label: string, id: string): string =>
       "并在按住 Ctrl / Cmd 时挂 `is-modifier`——下划线是渲染结果，必须由状态驱动",
   );
   assert.ok(
-    /mirror\.style\.width = `\$\{mirrorBoxWidth\(\{/.test(composer),
+    /const boxWidth = mirrorBoxWidth\(\{/.test(composer) &&
+      /mirror\.style\.width = `\$\{boxWidth\}px`/.test(composer),
     "镜像层宽度必须走 `mirrorBoxWidth`（分数 content box + 内边距）；直接用 " +
       "`clientWidth` 会带四舍五入误差，折行边界上差一个字",
   );

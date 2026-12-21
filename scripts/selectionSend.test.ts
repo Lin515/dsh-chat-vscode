@@ -342,6 +342,47 @@ mock.timers.enable({ apis: ["setTimeout"] });
     "整文件入口与选区委派同一份折算（不再按窗口根）");
 }
 
+// ---------- 手动添加引用时撤下自动引用芯片；之后再次选中同一选区仍照常投递 ----------
+{
+  const { controller, c, frames, client } = makeController();
+  c.bindView("v1");
+  await c.handle({ type: "ready" }, "v1");
+  const first = await showSelection(c, frames, "v1");
+
+  const before = frames.length;
+  controller.addSelection(FILE, { start: 12, end: 18 });
+  const added = frames.slice(before);
+  assert.deepStrictEqual(
+    added.map(({ frame }) => frame.type),
+    ["ui/selectionContext", "ui/insertText"],
+    "添加选区引用先撤下自动引用芯片，再把 @ 引用写进草稿",
+  );
+  assert.strictEqual(added[0]?.frame.context, null, "自动引用芯片收到清除帧");
+  assert.deepStrictEqual(added[1]?.frame, { type: "ui/insertText", text: REF });
+  await c.handle(send("手动引用后发送", first), "v1");
+  assert.strictEqual(promptText(client), "手动引用后发送", "被撤下的旧芯片不能再随发送拼回自动引用");
+
+  c.setSelectionFacts(FACTS);
+  settleSelection();
+  const again = chipsFor(frames, "v1").at(-1);
+  assert.ok(again, "之后编辑器再次报告同一选区，仍按正常流程投递自动引用芯片");
+  assert.strictEqual(again.token, REF);
+  assert.notStrictEqual(again.id, first.id, "重新投递的芯片有新的标识");
+
+  controller.addFileContext(FILE);
+  assert.strictEqual(chipsFor(frames, "v1").at(-1), null, "整文件引用同样在添加时撤下自动引用芯片");
+  assert.deepStrictEqual(frames.at(-1)?.frame, { type: "ui/insertText", text: "@src/a.ts" });
+}
+{
+  const { controller, c, frames } = makeController();
+  c.bindView("v1");
+  await c.handle({ type: "ready" }, "v1");
+  c.setSelectionFacts(FACTS);
+  controller.addSelection(FILE, { start: 12, end: 18 });
+  settleSelection();
+  assert.strictEqual(chipsFor(frames, "v1").length, 0, "防抖中尚未显示的自动引用也随手动添加取消，不会稍后冒出重叠芯片");
+}
+
 // ---------- 往返同一选区及鼠标拖过锚点 ----------
 {
   const { c, frames, client } = makeController();

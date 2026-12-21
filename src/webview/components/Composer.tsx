@@ -438,21 +438,25 @@ export function Composer({
    * 只读两个 ref，所以可以稳定（空依赖）：绘制前那一处与下面盯尺寸的 `ResizeObserver`
    * 共用同一个对齐动作。
    */
-  const syncMirror = useCallback((contentWidth?: number) => {
+  const syncMirror = useCallback((contentWidth?: number): number | undefined => {
     const el = textareaRef.current;
     const mirror = mirrorRef.current;
-    if (!el || !mirror) return;
+    if (!el || !mirror) return undefined;
     const style = getComputedStyle(el);
     const px = (value: string) => Number.parseFloat(value) || 0;
-    mirror.style.width = `${mirrorBoxWidth({
+    const boxWidth = mirrorBoxWidth({
       contentWidth,
       borderWidth: el.getBoundingClientRect().width,
       borderAndScrollbar: el.offsetWidth - el.clientWidth,
       paddingLeft: px(style.paddingLeft),
       paddingRight: px(style.paddingRight),
-    })}px`;
+    });
+    mirror.style.width = `${boxWidth}px`;
     mirror.style.height = `${el.clientHeight}px`;
     mirror.scrollTop = el.scrollTop;
+    // 返回这次排字使用的 content box 宽度（不含内边距）。自适应高度据此判断
+    // 可用宽度是否变了：ResizeObserver 报的是同一口径的分数宽度。
+    return boxWidth - px(style.paddingLeft) - px(style.paddingRight);
   }, []);
 
   // 自适应高度
@@ -468,7 +472,15 @@ export function Composer({
   // 两者的修复都是「绘制之前」在本 effect 里补：先记量高前的贴底距离与 scrollTop，
   // 量完把被夹走的 scrollTop 补回；原本贴底而端口变矮时直接钉底（与 settle 的
   // 裁定一致，只是提前到同一帧）。一行草稿塌回 auto 高度不变，天然无此问题。
-  useLayoutEffect(() => {
+  //
+  // 宽度变化也必须重量：从编辑器命令插入引用时，webview 可能还处于隐藏 / 极窄的
+  // 布局（宽度为 0 或很小），这时 scrollHeight 是按逐字折行量出的异常高度，封顶后
+  // 写进 inline style；webview 恢复显示后草稿并没有再变，只靠草稿依赖不会重跑，
+  // 输入框会一直异常高，直到下一次输入才恢复（用户 2026-12-21 报的现场）。
+  // ResizeObserver 报宽度变化时按新宽度重排高度；只在宽度变化时触发，避免把
+  // 自己写高度引发的观察回调当成下一次触发（无限循环）。
+  const fittedWidth = useRef<number | undefined>(undefined);
+  const fitHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
     const pane = chatScroll?.scrollEl.current ?? null;
@@ -478,7 +490,8 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.7)}px`;
     // 必须在高度定下来**之后**对齐镜像层：草稿长到出滚动条时，文本域的内容宽度会窄
     // 一条滚动条，镜像层要跟着窄，否则一换行就错位
-    syncMirror();
+    const width = syncMirror();
+    if (width !== undefined) fittedWidth.current = width;
     if (!pane) return;
     if (pane.scrollTop !== prevTop) {
       // auto 瞬态把端口撑高、scrollTop 被浏览器夹小：补回原位。
@@ -489,7 +502,11 @@ export function Composer({
       // ——直接在这里钉住（贴底 ≤1px 时意愿必为跟随，与 settle 的裁定同源）。
       if (bottomGap(pane) > 0) pane.scrollTop = pane.scrollHeight;
     }
-  }, [draft, chatScroll, uiScale, syncMirror]);
+  }, [chatScroll, syncMirror]);
+
+  useLayoutEffect(() => {
+    fitHeight();
+  }, [draft, uiScale, fitHeight]);
 
   /**
    * 文本域**尺寸**变了也要重新对齐镜像层。
@@ -505,11 +522,16 @@ export function Composer({
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const size = entries[0]?.contentBoxSize?.[0]?.inlineSize ?? entries[0]?.contentRect.width;
+      if (typeof size === "number" && Number.isFinite(size)) {
+        const previous = fittedWidth.current;
+        if (previous !== undefined && Math.abs(size - previous) > 0.5) fitHeight();
+        fittedWidth.current = size;
+      }
       syncMirror(size);
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [syncMirror]);
+  }, [syncMirror, fitHeight]);
 
   /**
    * 草稿里的引用**按住 Ctrl / Cmd 才可点**（与文本域的 onClick 同一判据，见

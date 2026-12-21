@@ -370,6 +370,8 @@ const entries = {
   "build/agent-preset-chip-browser.test.mjs": "scripts/agentPresetChipBrowser.test.ts",
   "build/composer-draft.test.mjs": "scripts/composerDraft.test.ts",
   "build/composer-mention.test.mjs": "scripts/composerMention.test.ts",
+  // 输入框自适应高度随宽度重量（隐藏 / 极窄时插入引用后恢复显示，高度不许停在异常值）
+  "build/composer-height-browser.test.mjs": "scripts/composerHeightBrowser.test.ts",
   "build/composer-session-draft.test.mjs": "scripts/composerSessionDraft.test.ts",
   // 发送手势（按钮按住 Ctrl / Cmd 的文字与点击手势）：真渲染 + 真事件链，必须登记
   "build/composer-send.test.mjs": "scripts/composerSend.test.ts",

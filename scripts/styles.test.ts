@@ -3269,9 +3269,17 @@ console.log("styles: 问卷可放弃整组问题（次要出口观感 + 折行�
     "补回不许推迟到 rAF/定时器：晚一帧就是用户看到的那一下闪烁",
   );
   assert.ok(
-    /\}, \[draft, chatScroll, uiScale, syncMirror\]\);/.test(composer),
-    "自适应 effect 的依赖要带滚动端口（对象恒定，不会多跑）、界面倍率（字号变了必须重量）" +
-      "与镜像对齐回调（`syncMirror` 只读 ref，空依赖恒定，进表不会让它多跑）",
+    /\}, \[chatScroll, syncMirror\]\);/.test(composer) &&
+      /\}, \[draft, uiScale, fitHeight\]\);/.test(composer),
+    "量高回调要带滚动端口（对象恒定，不会多跑）与镜像对齐回调（`syncMirror` 只读 ref，" +
+      "空依赖恒定）；草稿与界面倍率变了必须触发重量（字号变了不重量会停在旧值）",
+  );
+  assert.ok(
+    /const fitHeight = useCallback\(\(\) => \{/.test(composer) &&
+      /const width = syncMirror\(\);\s*\n\s*if \(width !== undefined\) fittedWidth\.current = width;/.test(composer) &&
+      /if \(previous !== undefined && Math\.abs\(size - previous\) > 0\.5\) fitHeight\(\);/.test(composer),
+    "ResizeObserver 报宽度变化时必须按新宽度重新量高：隐藏 / 极窄时插入引用量出的异常高度，" +
+      "在宽度恢复后不能等下一次输入才恢复；只在宽度变化时触发，避免高度写入反过来触发自己",
   );
   const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
   assert.ok(
@@ -3741,9 +3749,10 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
     "utf8",
   );
   assert.ok(
-    /\}, \[draft, chatScroll, uiScale, syncMirror\]\)/.test(composer),
+    /\}, \[draft, uiScale, fitHeight\]\)/.test(composer) &&
+      /const fitHeight = useCallback\(\(\) => \{[\s\S]{0,2200}?\}, \[chatScroll, syncMirror\]\);/.test(composer),
     "输入框自适应高度的 effect 必须把界面倍率放进依赖（否则改完字号停在旧高度）；" +
-      "镜像对齐回调是空依赖的 `useCallback`，一并列出不会让它多跑",
+      "滚动端口与镜像对齐回调由 `fitHeight` 的依赖携带（两者恒定，不会让它多跑）",
   );
 
   // JS 侧的倍率基准必须与 CSS 同一个数：两处分开写，只有断言能把它们钉在一起

@@ -191,6 +191,7 @@
 - [occupancy.test.ts](<occupancy.test.ts>) — 上下文占用环：常驻显示、每轮刷新、口径唯一。
 - [cacheHit.test.ts](<cacheHit.test.ts>) — 会话累计缓存命中率、缺数据隐藏与工具栏 / 悬停读数同源。
 - [composerMention.test.ts](<composerMention.test.ts>) — 草稿引用镜像逐字还原、可解析目标上色与文本域排版一致。
+- [composerHeightBrowser.test.ts](<composerHeightBrowser.test.ts>) / [composerHeightBrowser.tsx](<composerHeightBrowser.tsx>) — 独立 jsdom realm 驱动生产输入框：窄布局中插入引用后宽度恢复，自适应高度按新宽度重算且不重复观察循环；不证明真实排版，真实浏览器复核见任务记录。
 - [editorColumn.test.ts](<editorColumn.test.ts>) — 打开聊天与会话引用的标签组落点；标题栏普通 / `Alt` 打开、面板实际激活、侧栏活动帧、后台消息和恢复对活动窗口的影响。
 - [sessionDir.test.ts](<sessionDir.test.ts>) — 标题栏执行目录标签的取值与省略判据、悬停区别执行和创建目录、窄栏收缩与迷你模式收起。
 - [changesCard.test.ts](<changesCard.test.ts>) — 改动文件卡片三段链路（`workspace/changes` 事件 → `/api/changes.summary` → 渲染）。
