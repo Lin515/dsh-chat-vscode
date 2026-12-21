@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.18.1（2026-12-21）
+
+### 中文
+
+- 改进：工作步骤跟随 DSH 通用设置中的「工作步骤展示」「工作步骤收起时机」「收起后显示的回复」，支持简洁、标准、详细、完全展开四档，按档位显示过程组头、运行中实时详情与已结算思考预览，并支持「下次有新消息时」收起和收起后仅显示最终回答。
+- 改进：移除扩展设置 `dshChat.turnProcessThreshold`，工作步骤是否折叠改由 DSH 的展示档位、轮次状态与收起设置决定。
+- 改进：流式工具调用在参数尚未生成完时即显示已确定的文件路径与操作摘要，不再等待完整参数。
+- 修复：通过「DSH: 添加文件(或选区)到对话」插入引用后，输入框在隐藏或极窄布局恢复时不再异常变高，重叠的自动引用芯片同时撤下。
+
+### English
+
+- Improved: Work details now follow DSH's General settings for Work details, Collapse work details, and Replies after collapse, with Compact, Standard, Detailed, and Verbose modes that show process group headers, live task detail, and settled reasoning previews according to the mode, plus collapsing on the next new message and showing only the final answer after collapse.
+- Improved: Removed the extension's `dshChat.turnProcessThreshold` setting; whether work steps fold is now determined by DSH's display mode, turn state, and collapse settings.
+- Improved: Streaming tool calls now show the confirmed file path and action summary before their arguments finish generating, instead of waiting for the complete arguments.
+- Fixed: After inserting a reference with “DSH: Add File (or Selection) to Chat”, the composer no longer grows abnormally tall when returning from a hidden or very narrow layout, and the overlapping automatic reference chip is dismissed.
+
 ## 0.18.0（2026-12-21）
 
 ### 中文
