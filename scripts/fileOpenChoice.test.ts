@@ -186,10 +186,15 @@ interface Scenario {
   remoteName?: string;
   /** 在某个 await 返回前制造过期（换连接 / 换 hostFiles / 窗口切会话）。 */
   stale?: { when: StaleWhen; target: StaleTarget };
+  /** 在某个 await 返回前模拟一次与绑定无关的用户动作（发送消息等会占窗口动作号）。 */
+  unrelatedAction?: StaleWhen;
+  /** 带行号只读路径：文档加载 / 显示失败。 */
+  docOpenFails?: boolean;
+  showFails?: boolean;
 }
 
-type StaleWhen = "hostStat" | "choice" | "localRead" | "hostRead";
-type StaleTarget = "client" | "hostFiles" | "view";
+type StaleWhen = "hostStat" | "choice" | "localRead" | "hostRead" | "docLoad" | "showDoc";
+type StaleTarget = "client" | "hostFiles" | "view" | "binding" | "closeRebuild";
 
 const VIEW = "open-choice-view";
 const SESSION = "open-choice-session";
@@ -200,6 +205,12 @@ interface ControllerInternals {
   client: unknown;
   hostFiles: unknown;
   viewSessions: Map<string, string>;
+  viewBindings: Map<string, number>;
+  viewBindingSeq: number;
+  viewActions: Map<string, number>;
+  viewActionSeq: number;
+  noteViewBindingChanged(viewId: string): void;
+  beginViewAction(viewId: string): { viewId: string; epoch: number };
   scopes: Map<string, { sessionId: string; workingDirectory: string }>;
 }
 
@@ -254,10 +265,29 @@ async function scenario(options: Scenario = {}) {
           workingDirectory: dir,
         });
         break;
+      case "binding":
+        // A→B→A：会话 id 与视图 id 都回到发起时，只有绑定世代变过。
+        internals.noteViewBindingChanged(VIEW);
+        internals.viewSessions.set(VIEW, "open-choice-other-session");
+        internals.scopes.set("open-choice-other-session", {
+          sessionId: "open-choice-other-session",
+          workingDirectory: dir,
+        });
+        internals.noteViewBindingChanged(VIEW);
+        internals.viewSessions.set(VIEW, SESSION);
+        break;
+      case "closeRebuild":
+        // 关窗后同 id 重建并绑回同一条会话：新实例拿新世代。
+        internals.viewBindings.delete(VIEW);
+        internals.viewSessions.delete(VIEW);
+        internals.viewSessions.set(VIEW, SESSION);
+        internals.noteViewBindingChanged(VIEW);
+        break;
     }
   };
   const maybeExpire = (when: StaleWhen): void => {
     if (options.stale?.when === when) expire();
+    if (options.unrelatedAction === when) internals.beginViewAction(VIEW);
   };
 
   const access = {
@@ -299,6 +329,10 @@ async function scenario(options: Scenario = {}) {
     },
     hostFiles: access,
     viewSessions: new Map([[VIEW, SESSION]]),
+    viewBindings: new Map([[VIEW, 1]]),
+    viewBindingSeq: 1,
+    viewActions: new Map([[VIEW, 1]]),
+    viewActionSeq: 1,
     scopes: new Map([[SESSION, { sessionId: SESSION, workingDirectory: dir }]]),
     sessionCwds: new Map(),
     changesSummaries: new Map(),
@@ -332,6 +366,7 @@ async function scenario(options: Scenario = {}) {
   });
 
   const oldFs = vscode.workspace.fs;
+  const oldOpenTextDocument = vscode.workspace.openTextDocument;
   const oldCommand = vscode.commands.executeCommand;
   const oldShowTextDocument = vscode.window.showTextDocument;
   const oldRemoteName = vscode.env.remoteName;
@@ -350,12 +385,19 @@ async function scenario(options: Scenario = {}) {
       },
     },
   });
+  vscode.workspace.openTextDocument = async (uri: unknown) => {
+    maybeExpire("docLoad");
+    if (options.docOpenFails) throw new Error("fixture: text document load failed");
+    return oldOpenTextDocument(uri as never);
+  };
   vscode.commands.executeCommand = async (_command: string, uri: unknown) => {
     opened.push(uri as { scheme?: string; fsPath?: string; query?: string });
     return undefined as never;
   };
   Object.assign(vscode.window, {
     showTextDocument: async (document: { uri?: unknown }) => {
+      maybeExpire("showDoc");
+      if (options.showFails) throw new Error("fixture: show text document failed");
       opened.push(document?.uri as { scheme?: string; fsPath?: string; query?: string });
       return undefined as never;
     },
@@ -373,6 +415,7 @@ async function scenario(options: Scenario = {}) {
     await controller.handle(frame as unknown as WebviewToHost, VIEW);
   } finally {
     Object.assign(vscode.workspace, { fs: oldFs });
+    vscode.workspace.openTextDocument = oldOpenTextDocument;
     vscode.commands.executeCommand = oldCommand;
     Object.assign(vscode.window, { showTextDocument: oldShowTextDocument });
     Object.assign(vscode.env, { remoteName: oldRemoteName });
@@ -917,6 +960,89 @@ for (const mismatch of [
     assert.deepStrictEqual(failedStale.notifications, [], `${target}: 校验失败且过期不提示旧会话`);
   }
 }
+
+// 6q. 绑定世代：A→B→A 与关窗重建都使等待中的打开失效；发送等无关动作不取消打开。
+{
+  for (const target of ["binding", "closeRebuild"] as const) {
+    for (const choice of ["vscode", "externalDefault"] as const) {
+      const result = await scenario({ openWith: "choose", choice, stale: { when: "choice", target } });
+      assert.strictEqual(quickPickCalls.length, 1, `${target}/${choice}: 选择器已弹出`);
+      assert.deepStrictEqual(result.opened, [], `${target}/${choice}: 回切或重建后不打开旧资源`);
+      assert.deepStrictEqual(result.external, [], `${target}/${choice}: 回切或重建后不启动外部程序`);
+      assert.strictEqual(
+        result.localStats + result.localReads + result.hostReads,
+        0,
+        `${target}/${choice}: 回切或重建后不再读盘`,
+      );
+      assert.deepStrictEqual(result.notifications, []);
+    }
+    const statStale = await scenario({ openWith: "default", stale: { when: "hostStat", target } });
+    assert.strictEqual(statStale.hostStats, 1, `${target}: stat 已发出`);
+    assert.deepStrictEqual(statStale.opened, [], `${target}: stat 等待后回切或重建不打开旧资源`);
+    assert.deepStrictEqual(statStale.external, [], `${target}: stat 等待后回切或重建不启动外部程序`);
+    assert.strictEqual(statStale.localStats + statStale.localReads + statStale.hostReads, 0);
+    assert.deepStrictEqual(statStale.notifications, []);
+    for (const when of ["localRead", "hostRead"] as const) {
+      const result = await scenario({ openWith: "default", stale: { when, target } });
+      assert.deepStrictEqual(result.external, [], `${target}/${when}: 校验期间回切或重建不启动外部程序`);
+      assert.deepStrictEqual(result.opened, []);
+      assert.deepStrictEqual(result.notifications, []);
+    }
+  }
+  // 发送消息等动作会占 `viewActions` 代号，但不换绑定世代：不得取消已经开始的打开。
+  const actionAtStat = await scenario({ openWith: "default", unrelatedAction: "hostStat" });
+  assert.strictEqual(actionAtStat.external.length, 1, "hostStat 等待期间无关动作不取消外部打开");
+  assert.deepStrictEqual(actionAtStat.notifications, []);
+  const actionAtChoice = await scenario({ openWith: "choose", choice: "vscode", unrelatedAction: "choice" });
+  assert.strictEqual(actionAtChoice.opened.length, 1, "选择器等待期间无关动作不取消只读打开");
+  assert.strictEqual(actionAtChoice.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(actionAtChoice.notifications, []);
+}
+console.log("fileOpenChoice: 绑定世代（A→B→A / 关窗重建）与无关动作 ✓");
+
+// 6r. 带行号只读：文档加载等待后、加载失败与显示失败兜底前都复核绑定世代。
+{
+  for (const target of ["binding", "closeRebuild"] as const) {
+    const loaded = await scenario({
+      name: "notes.txt",
+      frame: { line: 2 },
+      stale: { when: "docLoad", target },
+    });
+    assert.deepStrictEqual(loaded.opened, [], `${target}: 文档加载后过期不显示旧文档`);
+    assert.deepStrictEqual(loaded.external, []);
+    assert.deepStrictEqual(loaded.notifications, []);
+
+    const loadFailed = await scenario({
+      name: "notes.txt",
+      frame: { line: 2 },
+      docOpenFails: true,
+      stale: { when: "docLoad", target },
+    });
+    assert.deepStrictEqual(loadFailed.opened, [], `${target}: 加载失败且过期不退回 vscode.open`);
+    assert.deepStrictEqual(loadFailed.notifications, []);
+
+    const showFailed = await scenario({
+      name: "notes.txt",
+      frame: { line: 2 },
+      showFails: true,
+      stale: { when: "showDoc", target },
+    });
+    assert.deepStrictEqual(showFailed.opened, [], `${target}: 显示失败且过期不退回 vscode.open`);
+    assert.deepStrictEqual(showFailed.notifications, []);
+  }
+  // 未过期时失败仍按原行为退回普通打开；成功时正常显示带行号文档。
+  const loadFailed = await scenario({ name: "notes.txt", frame: { line: 2 }, docOpenFails: true });
+  assert.strictEqual(loadFailed.opened.length, 1, "未过期加载失败仍退回普通打开");
+  assert.strictEqual(loadFailed.opened[0]!.scheme, "dsh-chat-world");
+  const showFailed = await scenario({ name: "notes.txt", frame: { line: 2 }, showFails: true });
+  assert.strictEqual(showFailed.opened.length, 1, "未过期显示失败仍退回普通打开");
+  assert.strictEqual(showFailed.opened[0]!.scheme, "dsh-chat-world");
+  const ok = await scenario({ name: "notes.txt", frame: { line: 2 } });
+  assert.strictEqual(ok.opened.length, 1, "未过期时正常显示带行号只读文档");
+  assert.strictEqual(ok.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(ok.notifications, []);
+}
+console.log("fileOpenChoice: 带行号只读加载 / 显示失败兜底的绑定复核 ✓");
 
 console.log(
   "fileOpenChoice: 真 ChatController 选择器 / 只读与真实 / 外部成功与失败 / 伪装与 UNC / 远端 / 行号回退 / 过期 ✓",

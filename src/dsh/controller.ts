@@ -961,6 +961,16 @@ export class ChatController implements vscode.Disposable {
   /** 窗口（viewId）→ 当前绑定的会话 id。未绑定的窗口是「空态」（还没有会话）。 */
   private readonly viewSessions = new Map<string, string>();
   /**
+   * 窗口（viewId）→ **当前绑定**的世代号（换绑 / 解绑 / 关窗时递增，见 `noteViewBindingChanged`）。
+   *
+   * 与 `viewActions` 的分工：后者记每个用户动作（发送、改模型等也占号），文件打开只需要
+   * 在「绑定变了」时作废——否则一次发送就会取消正在等待的选择器。A→B→A 只看
+   * `viewSessions` 会得到同一个会话 id，世代号却能识别这次回切；关窗时条目删除，同 id
+   * 重建会由全局面发号器拿到新号。
+   */
+  private readonly viewBindings = new Map<string, number>();
+  private viewBindingSeq = 0;
+  /**
    * 窗口（viewId）→ 它属于哪种宿主（主侧栏 / 辅助侧栏 / 编辑区面板）。
    *
    * 只有编辑区面板需要额外照看：VS Code 会按自己的节奏恢复面板（`WebviewPanelSerializer`），
@@ -3354,6 +3364,8 @@ export class ChatController implements vscode.Disposable {
     // 条目在这里删掉：窗口的键不会再有人用，删掉同时保证「同 id 重建」也拿不到旧代号
     // （代号是只增不减的全局序号，重建会 `beginViewAction` 取新号）。
     this.viewActions.delete(viewId);
+    // 关窗同样是绑定失效：删除后旧打开请求捕获的世代号对不上，同 id 重建也会取新号。
+    this.viewBindings.delete(viewId);
     // 窗口级的根选择 / 历史范围随窗口一起消失（viewId 是每次 webview 实例现铸的，
     // 留着只会让这两张表只增不减；同 id 重建会重新按默认偏好初始化）。
     this.viewRootChoices.delete(viewId);
@@ -3561,6 +3573,8 @@ export class ChatController implements vscode.Disposable {
   private bindViewToSession(viewId: string, sessionId: string, scope: SessionScope, automaticBlank = false): void {
     const previous = this.viewSessions.get(viewId);
     if (previous === sessionId) return;
+    // 换绑（含 A→B→A）：只动绑定世代，不动用户动作代号——发送等无关动作不取消打开。
+    this.noteViewBindingChanged(viewId);
     this.selection.bindingChanged(viewId, { sessionId, cwd: this.executionCwdOf(scope), automaticBlank });
     // 换会话：这个窗口的后台任务观察流是**上一个会话**的，跟着一起收
     // （同一会话的重入在上面那行就返回了，展开中的面板不会被这次绑定打断）
@@ -6322,6 +6336,17 @@ export class ChatController implements vscode.Disposable {
     return this.viewActions.get(action.viewId) === action.epoch;
   }
 
+  /** 记下一次绑定变化（换绑 / 解绑）；关窗由 `unbindView` 删除条目。 */
+  private noteViewBindingChanged(viewId: string): void {
+    this.viewBindingSeq = (this.viewBindingSeq ?? 0) + 1;
+    this.viewBindings.set(viewId, this.viewBindingSeq);
+  }
+
+  /** 这个窗口当前的绑定世代；没有条目（未绑 / 已关窗 / 旧测试替身）时为 `undefined`。 */
+  private viewBindingOf(viewId: string): number | undefined {
+    return this.viewBindings?.get(viewId);
+  }
+
   /**
    * 「新建对话」：把这个窗口退到**本工作区那条空壳会话**上。
    *
@@ -6752,6 +6777,8 @@ export class ChatController implements vscode.Disposable {
     const previous = this.viewSessions.get(viewId);
     this.selection.bindingChanged(viewId);
     if (previous === undefined) return;
+    // 退回空态也是绑定失效：旧打开的等待必须让位，之后再绑回同一条会话也是新世代。
+    this.noteViewBindingChanged(viewId);
     // 点「新建对话」也是离开：正在生成就记一笔离开标记（域随后被回收，先取状态）
     const wasGenerating = this.isSessionGenerating(previous);
     // 这个窗口的后台任务观察流属于**上一个会话**：留着它会让新会话的面板收到
@@ -14135,6 +14162,7 @@ export class ChatController implements vscode.Disposable {
     const notifySession = viewId ? this.viewSessions.get(viewId) : undefined;
     const client = this.client;
     const access = this.hostFiles;
+    const binding = viewId === undefined ? undefined : this.viewBindingOf(viewId);
     if (!sessionId || !access || !client) {
       this.log(`[open] 没有可用的会话/连接，放弃打开：${path}`);
       if (viewId) {
@@ -14148,12 +14176,13 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     // 下文多处 await 都可能跨过换线或切会话。每次回到同步段都复核这次打开的连接、
-    // 文件访问器与窗口绑定的会话是否仍是发起时那一份；过期就作废，不读盘也不打开
-    // 旧资源。没有窗口身份（viewId 缺省）时只看连接与访问器。
+    // 文件访问器与窗口绑定的会话 / 世代是否仍是发起时那一份；过期就作废，不读盘也不
+    // 打开旧资源。没有窗口身份（viewId 缺省）时只看连接与访问器。
     const stillCurrent = (): boolean =>
       this.client === client &&
       this.hostFiles === access &&
-      (viewId === undefined || this.viewSessions.get(viewId) === sessionId);
+      (viewId === undefined ||
+        (this.viewSessions.get(viewId) === sessionId && this.viewBindingOf(viewId) === binding));
     // 带清单坐标：**只有 Host 清单确认了该行**才有可信的目标与根。清单还没到 / 已
     // 不可用 / 下标越界 / 摘要字段坏掉时一律不猜——既不拿创建目录当根，也不拿 webview
     // 传来的拼写或扩展宿主的 cwd 顶替（见下面 `trusted` 那一段）。
@@ -14278,6 +14307,8 @@ export class ChatController implements vscode.Disposable {
     if (isLineNumber(opened.line)) {
       try {
         const document = await vscode.workspace.openTextDocument(uri);
+        // 等待文档加载期间可能切走 / 关窗：过期请求不再显示旧文档。
+        if (!stillCurrent()) return;
         const position = this.revealLine(document, opened.line);
         await vscode.window.showTextDocument(document, {
           preview: true,
@@ -14286,8 +14317,11 @@ export class ChatController implements vscode.Disposable {
         return;
       } catch (error) {
         this.log(`[open] 带行号打开失败（${path}）：${this.describeError(error)}；退回普通打开`);
+        // 加载 / 显示失败期间绑定已失效：不退回普通打开，更不能打开旧资源。
+        if (!stillCurrent()) return;
       }
     }
+    if (!stillCurrent()) return;
     try {
       await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
     } catch (error) {
