@@ -12,6 +12,8 @@
  * 运行：npm test
  */
 import assert from "node:assert";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { MessageView, Segment, ToolCallView } from "../src/shared/chat";
 import { presentationPolicyFor } from "../src/shared/transcriptView";
 import {
@@ -31,7 +33,7 @@ import {
   turnProcessOutcome,
   type ProcessActivity,
 } from "../src/webview/turnProcess";
-import { dictionaryFor } from "../src/webview/texts";
+import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
 const zh = dictionaryFor("zh");
 const en = dictionaryFor("en");
@@ -62,6 +64,24 @@ function tool(id: string, name: string, status: ToolCallView["status"] = "ok", e
 
 const countsOf = (summary: ReturnType<typeof summarizeProcess>) =>
   summary.counts.map(({ kind, count }) => `${kind}:${count}`).join(",");
+
+/** 统计完整参数串是否被 JSON.parse（只数等于累计参数的整串解析）。 */
+function countFullParses<T>(run: () => T): { value: T; parsed: string[] } {
+  const original = JSON.parse;
+  const parsed: string[] = [];
+  JSON.parse = ((text: string, reviver?: (key: string, value: unknown) => unknown) => {
+    parsed.push(text);
+    return reviver === undefined ? original(text) : original(text, reviver as never);
+  }) as typeof JSON.parse;
+  try {
+    return { value: run(), parsed };
+  } finally {
+    JSON.parse = original;
+  }
+}
+
+const fullParsesOf = (parsed: readonly string[], raw: string): number =>
+  parsed.filter((text) => text === raw).length;
 
 // ---------- 1. 活动类别（官方 process-activity.ts 的 activity()） ----------
 {
@@ -441,5 +461,257 @@ console.log("turnProcess: 「收起后显示的回复」仅最终回答 / 全部
   assert.strictEqual(completedDetailed.grouped, true, "下一次输入后详细恢复历史分组");
 }
 console.log("turnProcess: 「下次输入时收起」最新交互段延后与下次输入取消 ✓");
+
+// ---------- 12. 运行中实时详情：半截参数逐帧不解析全文 ----------
+{
+  const modes = ["compact", "standard", "detailed", "verbose"] as const;
+  const cases = [
+    { name: "write", base: '{"file_path":"src/a.ts","content":"', detail: "src/a.ts" },
+    { name: "read", base: '{"file_path":"src/read.ts","offset":1,"limit":20,"note":"', detail: "src/read.ts" },
+    { name: "edit", base: '{"file_path":"src/edit.ts","old_string":"a","new_string":"', detail: "src/edit.ts" },
+    { name: "run_code", base: '{"description":"构建项目","code":"', detail: "构建项目" },
+  ];
+  for (const mode of modes) {
+    const policy = presentationPolicyFor(mode);
+    for (const item of cases) {
+      let raw = item.base;
+      const frames = [raw];
+      for (let index = 0; index < 12; index += 1) {
+        raw += "x".repeat(128);
+        frames.push(raw);
+      }
+      for (const frame of frames) {
+        const segments = [tool(`${mode}-${item.name}`, item.name, "running", {
+          input: frame,
+          detail: item.detail,
+          command: item.detail,
+        })];
+        const { value: plan, parsed } = countFullParses(() =>
+          planTurnProcess(segments, false, policy),
+        );
+        assert.strictEqual(
+          fullParsesOf(parsed, frame),
+          0,
+          `${mode} 的 ${item.name} 半截参数逐帧不 JSON.parse 全文`,
+        );
+        const [group] = plan.groups;
+        assert.ok(group);
+        if (plan.grouped && policy.liveProcessDetail) {
+          assert.ok(
+            processGroupTitle(group, policy, zh).includes(item.detail),
+            `${mode} 运行中组头用已闭合字段显示 ${item.detail}`,
+          );
+        } else {
+          assert.strictEqual(group.summary.runningDetail, "", `${mode} 不计算不显示的实时详情`);
+        }
+      }
+    }
+  }
+
+  // file_path 在长 content 之后才闭合：内容不能触发全文 parse，路径闭合后仍能显示。
+  let lateRaw = '{"content":"';
+  const lateFrames = [lateRaw];
+  for (let index = 0; index < 8; index += 1) {
+    lateRaw += "y".repeat(128);
+    lateFrames.push(lateRaw);
+  }
+  lateRaw += '","file_path":"src/late.ts"';
+  lateFrames.push(lateRaw);
+  for (const frame of lateFrames) {
+    // 模拟适配器按已闭合 file_path 更新可信摘要；过程计划自身不解析半截参数。
+    const summarized = frame === lateRaw;
+    const segments = [tool("late-write", "write", "running", {
+      input: frame,
+      ...(summarized ? { detail: "src/late.ts", command: "src/late.ts" } : {}),
+    })];
+    const { value: plan, parsed } = countFullParses(() =>
+      planTurnProcess(segments, false, presentationPolicyFor("standard")),
+    );
+    assert.strictEqual(fullParsesOf(parsed, frame), 0, "长 content 逐帧不解析全文");
+    assert.strictEqual(
+      plan.groups[0]?.summary.runningDetail,
+      summarized ? "src/late.ts" : "",
+      "半截沿用适配器可信摘要，不显示半截原文",
+    );
+  }
+}
+console.log("turnProcess: 四档半截 write / read / edit / run_code 逐帧不解析全文 ✓");
+
+// ---------- 13. 完整参数的查询 / 数组详情保留，无需详情时跳过解析 ----------
+{
+  const searchRaw = '{"queries":["alpha","beta"]}';
+  for (const mode of ["compact", "standard", "detailed", "verbose"] as const) {
+    const policy = presentationPolicyFor(mode);
+    const { value: plan, parsed } = countFullParses(() =>
+      planTurnProcess(
+        [tool(`search-${mode}`, "web_search", "running", { input: searchRaw })],
+        false,
+        policy,
+      ),
+    );
+    assert.strictEqual(
+      fullParsesOf(parsed, searchRaw),
+      mode === "standard" ? 1 : 0,
+      `${mode} 只在显示实时详情时解析一次完整查询参数`,
+    );
+    const [group] = plan.groups;
+    assert.ok(group);
+    if (mode === "standard") {
+      assert.strictEqual(group.summary.runningDetail, "alpha, beta", "完整 queries 数组仍拼接显示");
+      assert.ok(processGroupTitle(group, policy, zh).includes("alpha, beta"));
+    } else {
+      assert.strictEqual(group.summary.runningDetail, "", `${mode} 不计算不显示的查询详情`);
+    }
+  }
+
+  const questionsRaw = '{"questions":[{"question":"要发布吗？"}],"prompt":"后面的字符串"}';
+  const questions = countFullParses(() =>
+    planTurnProcess(
+      [tool("question-complete", "ask_user_question", "running", { input: questionsRaw })],
+      false,
+      presentationPolicyFor("standard"),
+    ),
+  );
+  assert.strictEqual(fullParsesOf(questions.parsed, questionsRaw), 1);
+  assert.strictEqual(
+    questions.value.groups[0]?.summary.runningDetail,
+    "要发布吗？",
+    "完整 questions 数组按字段优先级取题目",
+  );
+
+  const direct = summarizeProcess(
+    [tool("direct-search", "web_search", "running", { input: searchRaw })],
+    false,
+  );
+  assert.strictEqual(direct.runningDetail, "alpha, beta", "直接摘要接口仍保留完整数组详情");
+
+  const closed = countFullParses(() =>
+    summarizeProcess([tool("closed-search", "web_search", "running", { input: searchRaw })], true),
+  );
+  assert.strictEqual(fullParsesOf(closed.parsed, searchRaw), 0, "已结束组不计算实时详情");
+  assert.strictEqual(closed.value.runningDetail, "");
+
+  const omitted = countFullParses(() =>
+    summarizeProcess(
+      [tool("omitted-search", "web_search", "running", { input: searchRaw })],
+      false,
+      false,
+    ),
+  );
+  assert.strictEqual(fullParsesOf(omitted.parsed, searchRaw), 0, "不需要详情时不解析完整参数");
+  assert.strictEqual(omitted.value.runningDetail, "");
+
+  const firstRaw = `{"content":"${"z".repeat(4096)}`;
+  const multiple = countFullParses(() =>
+    summarizeProcess([
+      tool("first-running", "write", "running", { input: firstRaw }),
+      tool("last-running", "bash", "running", { command: "npm test" }),
+    ], false),
+  );
+  assert.strictEqual(fullParsesOf(multiple.parsed, firstRaw), 0, "只为最近运行工具计算详情");
+  assert.strictEqual(multiple.value.runningDetail, "npm test");
+
+}
+console.log("turnProcess: 完整查询 / 数组详情保留，无需详情时跳过解析 ✓");
+
+// ---------- 14. ToolRow：半截参数不解析全文，完整参数的大小 / 标题保留 ----------
+{
+  (globalThis as { window?: unknown }).window ??= {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const { ToolRow } = await import("../src/webview/components/Rows");
+  const node = { open: false, openedWhileActive: false, setOpen: () => {} };
+  const openNode = { open: true, openedWhileActive: false, setOpen: () => {} };
+  // SSR 下 useLayoutEffect 的预期警告不进入测试输出。
+  const quietly = <T,>(run: () => T): T => {
+    const original = console.error;
+    console.error = () => {};
+    try {
+      return run();
+    } finally {
+      console.error = original;
+    }
+  };
+  const renderRow = (value: ToolCallView, target = node): string =>
+    quietly(() =>
+      renderToStaticMarkup(
+        createElement(
+          TextsContext.Provider,
+          { value: zh },
+          createElement(ToolRow, { tool: value, node: target }),
+        ),
+      ),
+    );
+  const cases = [
+    { name: "write", base: '{"file_path":"src/rows-write.ts","content":"', detail: "src/rows-write.ts" },
+    { name: "read", base: '{"file_path":"src/rows-read.ts","offset":1,"limit":20,"note":"', detail: "src/rows-read.ts" },
+    { name: "edit", base: '{"file_path":"src/rows-edit.ts","old_string":"a","new_string":"', detail: "src/rows-edit.ts" },
+    { name: "run_code", base: '{"description":"运行行标题","code":"', detail: "运行行标题" },
+  ];
+  for (const item of cases) {
+    let raw = item.base;
+    const frames = [raw];
+    for (let index = 0; index < 8; index += 1) {
+      raw += "q".repeat(128);
+      frames.push(raw);
+    }
+    for (const frame of frames) {
+      const value: ToolCallView = {
+        id: `rows-${item.name}`,
+        name: item.name,
+        title: "",
+        detail: item.detail,
+        command: item.detail,
+        status: "running",
+        input: frame,
+      };
+      const { value: html, parsed } = countFullParses(() => renderRow(value));
+      assert.strictEqual(
+        fullParsesOf(parsed, frame),
+        0,
+        `ToolRow ${item.name} 半截参数逐帧不 JSON.parse 全文`,
+      );
+      assert.ok(html.includes(item.detail), `ToolRow ${item.name} 用已闭合字段显示标题 / 摘要`);
+    }
+  }
+  const completeEdit = '{"file_path":"src/rows-edit.ts","old_string":"abc","new_string":"de"}';
+  const editHtml = renderRow({
+    id: "rows-complete-edit",
+    name: "edit",
+    title: "",
+    detail: "src/rows-edit.ts",
+    status: "running",
+    input: completeEdit,
+  });
+  assert.ok(editHtml.includes("1KB"), "完整 edit 参数仍显示内容大小");
+  const completeCode = '{"description":"运行行标题","code":"const x = 1;"}';
+  const codeHtml = renderRow({
+    id: "rows-complete-code",
+    name: "run_code",
+    title: "",
+    detail: "",
+    status: "running",
+    input: completeCode,
+  });
+  assert.ok(codeHtml.includes("运行行标题"), "完整 run_code 参数仍用 description 作行标题");
+  const arrayHtml = renderRow({
+    id: "rows-array-input",
+    name: "mystery_tool",
+    title: "",
+    status: "ok",
+    input: "[1,2]",
+  }, openNode);
+  assert.ok(arrayHtml.includes("[\n  1,\n  2\n]"), "完整数组 IN 仍格式化，不降级为原文");
+  const scalarHtml = renderRow({
+    id: "rows-scalar-input",
+    name: "mystery_tool",
+    title: "",
+    status: "ok",
+    input: "1e2",
+  }, openNode);
+  assert.ok(scalarHtml.includes("100"), "完整标量 IN 仍格式化，不降级为原文");
+}
+console.log("turnProcess: ToolRow 半截参数不解析全文，完整参数大小 / 行标题保留 ✓");
 
 console.log("\nturnProcess: all assertions passed");

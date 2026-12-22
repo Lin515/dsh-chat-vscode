@@ -1,5 +1,6 @@
 import type { MessageView, Segment, ToolCallView } from "../shared/chat";
 import { parseToolArgs } from "../shared/toolCard";
+import { isCompleteJsonObject } from "../shared/toolPath";
 import {
   stepRunsGrouped,
   type CollapseTiming,
@@ -223,20 +224,37 @@ function questionDetail(value: unknown): string {
   return "";
 }
 
+/** 完整参数上的实时详情选择（与原有按官方字段顺序的取法一致）。 */
+function liveDetailFromArgs(args: Record<string, unknown>): string {
+  for (const key of LIVE_TOOL_DETAIL_KEYS) {
+    if (!(key in args)) continue;
+    const detail = key === "questions" ? questionDetail(args[key]) : normalizeLiveDetail(args[key]);
+    if (detail !== "") return detail;
+  }
+  return "";
+}
+
+/** 完整参数才解析整份 JSON；共享结构扫描自带首尾候选快筛，半截参数不做全文扫描。 */
+function completeToolArgs(raw: string): Record<string, unknown> | undefined {
+  if (!isCompleteJsonObject(raw)) return undefined;
+  return parseToolArgs(raw);
+}
+
 /**
  * 运行中工具的实时详情：按官方 `LIVE_TOOL_DETAIL_KEYS` 的顺序从参数里取第一条
- * 有文字的值；半截 / 不可解析的参数退回适配器已算出的完整命令或摘要。
+ * 有文字的值；只有完整参数才解析全文，半截 / 不可解析的参数沿用适配器
+ * 已算出的可信摘要（其本身已按闭合字段增量更新）。
  */
 function liveToolDetail(tool: ToolCallView): string {
   if (tool.question) {
     const detail = questionDetail(tool.question.items);
     if (detail !== "") return detail;
   }
-  const args = parseToolArgs(tool.input ?? "");
-  if (args) {
-    for (const key of LIVE_TOOL_DETAIL_KEYS) {
-      if (!(key in args)) continue;
-      const detail = key === "questions" ? questionDetail(args[key]) : normalizeLiveDetail(args[key]);
+  const raw = tool.input ?? "";
+  if (raw !== "") {
+    const args = completeToolArgs(raw);
+    if (args) {
+      const detail = liveDetailFromArgs(args);
       if (detail !== "") return detail;
     }
   }
@@ -263,12 +281,17 @@ function liveReasoningDetail(segments: readonly Segment[]): string {
  * @param segments 组内段（按原序）。
  * @param closed 组是否已结束；结束的组不再有运行中活动或实时详情。
  */
-export function summarizeProcess(segments: readonly Segment[], closed: boolean): ProcessActivitySummary {
+export function summarizeProcess(
+  segments: readonly Segment[],
+  closed: boolean,
+  includeLiveDetail = true,
+): ProcessActivitySummary {
   const counts = new Map<ProcessActivity, number>();
   const seenCalls = new Set<string>();
   let running: RunningProcessActivity | undefined;
   let preparing = false;
   let runningDetail = "";
+  let liveTool: ToolCallView | undefined;
   let toolCount = 0;
   let contextCount = 0;
 
@@ -287,7 +310,7 @@ export function summarizeProcess(segments: readonly Segment[], closed: boolean):
     if (tool.status === "running" || tool.status === "pending") {
       running = kind as RunningProcessActivity;
       preparing = tool.status === "pending";
-      runningDetail = liveToolDetail(tool);
+      liveTool = tool;
     }
   }
 
@@ -300,7 +323,10 @@ export function summarizeProcess(segments: readonly Segment[], closed: boolean):
     .map(([kind, count]) => ({ kind, count }))
     .sort((left, right) => right.count - left.count);
   if (closed) return { counts: sorted, runningDetail: "" };
-  if (running === undefined) runningDetail = liveReasoningDetail(segments);
+  if (includeLiveDetail) {
+    if (liveTool !== undefined) runningDetail = liveToolDetail(liveTool);
+    else if (running === undefined) runningDetail = liveReasoningDetail(segments);
+  }
   return {
     counts: sorted,
     runningDetail,
@@ -318,7 +344,11 @@ export function summarizeProcess(segments: readonly Segment[], closed: boolean):
  * @param segments 消息的全部显示段。
  * @param turnClosed 这一轮是否已结束（`!message.streaming`）。
  */
-export function groupProcessSegments(segments: readonly Segment[], turnClosed: boolean): ProcessGroup[] {
+export function groupProcessSegments(
+  segments: readonly Segment[],
+  turnClosed: boolean,
+  includeLiveDetail = true,
+): ProcessGroup[] {
   const groups: ProcessGroup[] = [];
   let pending: Segment[] = [];
   const flush = (closed: boolean): void => {
@@ -327,7 +357,7 @@ export function groupProcessSegments(segments: readonly Segment[], turnClosed: b
       anchorId: pending[0].id,
       segments: pending,
       closed,
-      summary: summarizeProcess(pending, closed),
+      summary: summarizeProcess(pending, closed, includeLiveDetail),
     });
     pending = [];
   };
@@ -352,7 +382,8 @@ export function planTurnProcess(
   policy: ChatPresentationPolicy,
   deferCollapse = false,
 ): TurnProcessPlan {
-  const groups = groupProcessSegments(segments, turnClosed);
+  const grouped = stepRunsGrouped(policy.stepGrouping, !turnClosed, deferCollapse);
+  const groups = groupProcessSegments(segments, turnClosed, policy.liveProcessDetail && grouped);
   const bySegment = new Map<string, ProcessGroup>();
   for (const group of groups) {
     for (const segment of group.segments) bySegment.set(segment.id, group);
@@ -364,7 +395,7 @@ export function planTurnProcess(
   return {
     groups,
     bySegment,
-    grouped: stepRunsGrouped(policy.stepGrouping, !turnClosed, deferCollapse),
+    grouped,
     finalAnswerIds,
     foldedIds,
     hasFoldableContent: foldedIds.size > 0,

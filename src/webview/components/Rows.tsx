@@ -19,6 +19,7 @@ import type {
 } from "../../shared/chat";
 import { classifyTool, toolTitleKey } from "../../shared/toolMeta";
 import { parseToolArgs } from "../../shared/toolCard";
+import { isCompleteJsonObject } from "../../shared/toolPath";
 import { skillInstructions } from "../../shared/skill";
 import { isInspectJsonOutput, workflowScriptOf } from "../../shared/toolSource";
 import { MAX_CATALOG_ENTRIES } from "../../shared/injectedSource";
@@ -84,6 +85,38 @@ import {
   IconTrajectory,
   toolRowIcon,
 } from "../icons";
+
+/** 结构完整的 JSON 对象参数：共享判断自带首尾候选快筛。 */
+function completeToolArgs(raw: string): Record<string, unknown> | undefined {
+  if (!isCompleteJsonObject(raw)) return undefined;
+  return parseToolArgs(raw);
+}
+
+type CompleteJsonValue = { ok: true; value: unknown } | { ok: false };
+
+/** 完整 JSON 值（对象 / 数组 / 标量）才解析；半截参数不做全文 JSON.parse。 */
+function completeJsonValue(raw: string): CompleteJsonValue {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: false };
+  const first = trimmed[0];
+  const last = trimmed[trimmed.length - 1];
+  if (first === "{") {
+    const args = completeToolArgs(raw);
+    return args ? { ok: true, value: args } : { ok: false };
+  }
+  if (first === "[") {
+    if (last !== "]") return { ok: false };
+  } else if (first === '"') {
+    if (last !== '"') return { ok: false };
+  } else if (!/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/.test(trimmed)) {
+    return { ok: false };
+  }
+  try {
+    return { ok: true, value: JSON.parse(raw) as unknown };
+  } catch {
+    return { ok: false };
+  }
+}
 
 /**
  * 工具名 → 图标与标题。
@@ -242,7 +275,7 @@ export function ToolRow({
   // 不能直接把 detail 当程序标题：缺 description 时通用摘要可能是源码首行。
   const programTitle = useMemo(() => {
     if (tool.name !== "run_code") return undefined;
-    const description = parseToolArgs(tool.input ?? "")?.description;
+    const description = completeToolArgs(tool.input ?? "")?.description;
     return typeof description === "string" ? description.split(/\r?\n/, 1)[0].trim() : undefined;
   }, [tool.name, tool.input]);
   const heading = extraHead ?? detailsHeading(tool, texts, open) ?? (programTitle ? { title: programTitle, detail: undefined } : undefined);
@@ -255,10 +288,11 @@ export function ToolRow({
   const writePreview = writeReader.current.update(tool.id, tool.name, tool.input);
   // workflow 的脚本字段：真实现行 schema 是 `script`，旧包 `code` 兜底。只在参数
   // 是**完整 JSON** 时取；半截参数保持原样（参数原文仍由下面的 inputText 透出）。
-  const workflow = useMemo(
-    () => workflowScriptOf(tool.name, tool.input ?? ""),
-    [tool.name, tool.input],
-  );
+  const workflow = useMemo(() => {
+    if (tool.name !== "workflow") return undefined;
+    if (!completeToolArgs(tool.input ?? "")) return undefined;
+    return workflowScriptOf(tool.name, tool.input ?? "");
+  }, [tool.name, tool.input]);
   const workflowScript = workflow?.code;
   // 只认精确 write；原始参数仍在视图模型里，轨迹与其它工具不变。
   const showWriteBody = tool.name === "write" && (writePreview !== undefined || hasDiff);
@@ -384,7 +418,7 @@ export function ToolRow({
    * `json` 只对完整解析成对象 / 数组的参数为真：半截 JSON 与标量参数仍是纯文，
    * 不猜日志、不拆字段。运行中即使参数已完整也先不着色（`active` 见渲染处）。
    */
-  const input = (() => {
+  const input = useMemo(() => {
     // 专用体展开后只把 inputText 交给共用复制动作；折叠时不解析，避免为复制增加 JSON.parse。
     if (!tool.input || showWriteBody || (specialized && !open)) return undefined;
     // workflow：脚本已经交给代码块，IN 只放其余参数；空对象不画一条无信息的 "{}"。
@@ -393,16 +427,13 @@ export function ToolRow({
         ? undefined
         : { text: JSON.stringify(workflow.rest, null, 2), json: true };
     }
-    try {
-      const parsed = JSON.parse(tool.input) as unknown;
-      return {
-        text: JSON.stringify(parsed, null, 2),
-        json: parsed !== null && typeof parsed === "object",
-      };
-    } catch {
-      return { text: tool.input, json: false };
-    }
-  })();
+    const parsed = completeJsonValue(tool.input);
+    if (!parsed.ok) return { text: tool.input, json: false };
+    return {
+      text: JSON.stringify(parsed.value, null, 2),
+      json: parsed.value !== null && typeof parsed.value === "object",
+    };
+  }, [tool.input, showWriteBody, specialized, open, workflow]);
   const inputText = input?.text;
   /**
    * IN 的 JSON 着色只在结算后启用：运行中参数可能还在变，先保持纯文；
@@ -500,7 +531,7 @@ export function ToolRow({
   const mutationSize = useMemo(() => {
     if (tool.name === "write") return writePreview?.text.length;
     if (tool.name !== "edit") return undefined;
-    const args = parseToolArgs(tool.input ?? "");
+    const args = completeToolArgs(tool.input ?? "");
     if (!args) return undefined;
     const fields = [args.content, args.old_string, args.new_string].filter((v): v is string => typeof v === "string");
     return fields.length ? fields.reduce((size, value) => size + value.length, 0) : undefined;
@@ -2246,7 +2277,8 @@ export function TurnProcessRow({
  * 过程组头（官方 `ProcessGroupHeader`）：显示这一组做了什么，点击展开组正文。
  *
  * 组头文案（类别摘要 / 运行中活动 + 实时详情）由 `../turnProcess.ts` 的
- * `processGroupTitle` 统一计算；组正文初始收起，整轮折叠时整组隐藏。
+ * `processGroupTitle` 统一计算；组开合由 Message 结合手动选择和成员展开态决定，
+ * 整轮折叠时整组隐藏。
  */
 export function ProcessGroupHeader({
   label,
