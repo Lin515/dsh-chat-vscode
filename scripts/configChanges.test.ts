@@ -255,4 +255,258 @@ console.log("config: 首轮失败不影响其余动作与后续轮次 ✓");
 }
 console.log("config: 控制器已接上 emit 帧 ✓");
 
+// ---------- 7. 设置读取乱序：迟到的旧响应不能写回旧偏好 / 默认值 ----------
+//
+// 普通 HTTP 的响应不会随本地连接释放而取消：首连的 loadModels、热重载的 reloadSettings
+// 与同一连接的并发刷新都可能同时有 settings/describe 在飞。每次读取都必须核对「是不是
+// 最新发起的那次、连接对象与世代有没有换、所在连接轮次有没有作废」，否则旧响应会把
+// 当前偏好写回旧值，或把 defaultsLoaded 置回 true 而挡掉刷新后应有的默认值加载。
+{
+  const { ChatController } = await import("../src/dsh/controller");
+  type Settings = { namespaces: { ns: string; value: unknown }[] };
+  interface SettingsInternals {
+    client: unknown;
+    connectionGeneration: number;
+    models: { id: string }[];
+    defaultModel?: { provider: string; model: string };
+    defaultPermission?: string;
+    defaultsLoaded: boolean;
+    transcriptView?: string;
+    collapseTiming?: string;
+    foldedReplies?: string;
+    busyEnter?: string;
+    developerToolsEnabled?: boolean;
+    acceptsImageFor(provider: string, model: string): boolean;
+    loadModels(round?: { stale(): boolean }): Promise<void>;
+    reloadSettings(): Promise<void>;
+    loadDefaults(round?: { stale(): boolean }): Promise<void>;
+    adoptClient(client: unknown): void;
+  }
+  const oldSettings: Settings = {
+    namespaces: [
+      { ns: "ui-chat", value: { transcriptView: "standard", collapseTiming: "completion", foldedReplies: "all" } },
+      { ns: "ui-conversation", value: { busyEnter: "queue" } },
+      { ns: "ui-settings", value: { enabled: true } },
+      { ns: "llm-deepseek", value: { models: [{ id: "m", inputModalities: [] }] } },
+      { ns: "agent-default-model", value: { provider: "old-provider", model: "old-model" } },
+      { ns: "permission", value: { defaultPreset: "old-preset" } },
+    ],
+  };
+  const newSettings: Settings = {
+    namespaces: [
+      { ns: "ui-chat", value: { transcriptView: "verbose", collapseTiming: "next-input", foldedReplies: "final" } },
+      { ns: "ui-conversation", value: { busyEnter: "steer" } },
+      { ns: "ui-settings", value: { enabled: false } },
+      { ns: "llm-deepseek", value: { models: [{ id: "m", inputModalities: ["image"] }] } },
+      { ns: "agent-default-model", value: { provider: "provider", model: "new-model" } },
+      { ns: "permission", value: { defaultPreset: "new-preset" } },
+    ],
+  };
+  const oldGroups = {
+    groups: [{ id: "old-provider", name: "Old Provider", models: [{ id: "old-model", name: "Old Model" }] }],
+  };
+  const newGroups = {
+    groups: [{ id: "provider", name: "Provider", models: [{ id: "new-model", name: "New Model" }] }],
+  };
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
+  const harness = () => {
+    const frames: Record<string, unknown>[] = [];
+    const memento = () => {
+      const map = new Map<string, unknown>();
+      return {
+        get: (key: string, fallback?: unknown) => (map.has(key) ? map.get(key) : fallback),
+        update: async (key: string, value: unknown) => {
+          if (value === undefined) map.delete(key);
+          else map.set(key, value);
+        },
+        keys: () => [...map.keys()],
+      };
+    };
+    const controller = new ChatController(
+      {
+        externalUrl: undefined,
+        commandConfigured: true,
+        onHeartbeat() {},
+        snapshot() {
+          return { status: { info: undefined }, supervisorAlive: false };
+        },
+        stop: async () => false,
+      } as never,
+      () => undefined,
+      memento() as never,
+      memento() as never,
+      { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
+    );
+    controller.subscribe((_target, frame) => frames.push(frame as unknown as Record<string, unknown>));
+    return { internals: controller as unknown as SettingsInternals, frames };
+  };
+  const assertNewPreferences = (internals: SettingsInternals, label: string): void => {
+    assert.strictEqual(internals.transcriptView, "verbose", `${label}: 展示档位保持当前值`);
+    assert.strictEqual(internals.collapseTiming, "next-input", `${label}: 收起时机保持当前值`);
+    assert.strictEqual(internals.foldedReplies, "final", `${label}: 回复范围保持当前值`);
+    assert.strictEqual(internals.busyEnter, "steer", `${label}: 运行中回车行为保持当前值`);
+    assert.strictEqual(internals.developerToolsEnabled, false, `${label}: 代码工作工具偏好保持当前值`);
+    assert.strictEqual(internals.acceptsImageFor("deepseek-official", "m"), true, `${label}: 图片能力保持当前值`);
+    assert.strictEqual(internals.models[0]?.id, "provider", `${label}: 模型目录保持当前值`);
+    assert.strictEqual(internals.defaultModel?.provider, "provider", `${label}: 默认模型保持当前值`);
+    assert.strictEqual(internals.defaultModel?.model, "new-model", `${label}: 默认模型 id 保持当前值`);
+    assert.strictEqual(internals.defaultPermission, "new-preset", `${label}: 默认权限保持当前值`);
+    assert.strictEqual(internals.defaultsLoaded, true, `${label}: 默认值缓存保持已加载`);
+  };
+
+  // 7a. 同一客户端：首连 loadModels 的设置响应最后才回，不得覆盖随后 loadModels + reloadSettings 的新值。
+  {
+    const { internals, frames } = harness();
+    const gate = deferred<Settings>();
+    let phase = 0;
+    let settingsCalls = 0;
+    internals.client = {
+      modelCatalog: async () => (phase === 0 ? oldGroups : newGroups),
+      settingsDescribe: () => {
+        settingsCalls += 1;
+        return settingsCalls === 1 ? gate.promise : Promise.resolve(newSettings);
+      },
+    };
+    const first = internals.loadModels();
+    await tick();
+    assert.strictEqual(settingsCalls, 1, "7a: 首连停在设置响应");
+    phase = 1;
+    await internals.loadModels();
+    await internals.reloadSettings();
+    assertNewPreferences(internals, "7a 前置");
+    frames.length = 0;
+    gate.resolve(oldSettings);
+    await first;
+    assertNewPreferences(internals, "7a 放行旧响应后");
+    assert.deepStrictEqual(frames, [], "7a: 迟到旧响应不得再推旧偏好或旧目录帧");
+  }
+
+  // 7b. 换客户端：连接世代 / client 身份变化后，旧客户端的设置响应不得写回。
+  {
+    const { internals, frames } = harness();
+    const gate = deferred<Settings>();
+    const clientA = {
+      modelCatalog: async () => oldGroups,
+      settingsDescribe: () => gate.promise,
+      request: async () => undefined,
+      dispose() {},
+    };
+    const clientB = {
+      modelCatalog: async () => newGroups,
+      settingsDescribe: async () => newSettings,
+      request: async () => undefined,
+      dispose() {},
+    };
+    internals.client = clientA;
+    const old = internals.loadModels();
+    await tick();
+    internals.adoptClient(clientB);
+    const generation = internals.connectionGeneration;
+    await internals.loadModels();
+    assertNewPreferences(internals, "7b 换线后");
+    frames.length = 0;
+    gate.resolve(oldSettings);
+    await old;
+    assert.strictEqual(internals.connectionGeneration, generation, "7b: 旧响应不改连接世代");
+    assertNewPreferences(internals, "7b 放行旧客户端响应后");
+    assert.deepStrictEqual(frames, [], "7b: 旧客户端响应不得推任何帧");
+  }
+
+  // 7c. 连接轮次已作废（stale）：即使 client 与世代没变，设置 / 默认值响应也不得写入。
+  {
+    const { internals } = harness();
+    let stale = false;
+    let calls = 0;
+    const gate = deferred<Settings>();
+    internals.client = {
+      modelCatalog: async () => newGroups,
+      settingsDescribe: () => {
+        calls += 1;
+        return calls === 1 ? gate.promise : Promise.resolve(newSettings);
+      },
+    };
+    const pending = internals.loadModels({ stale: () => stale });
+    await tick();
+    assert.strictEqual(calls, 1, "7c: 设置响应在飞");
+    stale = true;
+    gate.resolve(oldSettings);
+    await pending;
+    assert.strictEqual(internals.transcriptView, undefined, "7c: 作废轮次不写展示档位");
+    assert.strictEqual(internals.busyEnter, undefined, "7c: 作废轮次不写回车行为");
+    assert.strictEqual(internals.developerToolsEnabled, undefined, "7c: 作废轮次不写代码工作工具偏好");
+    assert.strictEqual(internals.defaultsLoaded, false, "7c: 作废轮次不继续加载默认值");
+    await internals.loadModels();
+    assertNewPreferences(internals, "7c 新轮次");
+  }
+  {
+    const { internals } = harness();
+    internals.models = newGroups.groups;
+    let stale = false;
+    let calls = 0;
+    const gate = deferred<Settings>();
+    internals.client = {
+      settingsDescribe: () => {
+        calls += 1;
+        return calls === 1 ? gate.promise : Promise.resolve(newSettings);
+      },
+    };
+    const pending = internals.loadDefaults({ stale: () => stale });
+    await tick();
+    stale = true;
+    gate.resolve(oldSettings);
+    await pending;
+    assert.strictEqual(internals.defaultModel, undefined, "7c: 作废轮次不写部署默认模型");
+    assert.strictEqual(internals.defaultPermission, undefined, "7c: 作废轮次不写部署默认权限");
+    assert.strictEqual(internals.defaultsLoaded, false, "7c: 作废轮次不置 defaultsLoaded");
+    await internals.loadDefaults();
+    assert.strictEqual(internals.defaultModel?.model, "new-model");
+    assert.strictEqual(internals.defaultPermission, "new-preset");
+  }
+
+  // 7d. 默认值读取与刷新：旧 loadDefaults 在 reloadSettings 清缓存后抢先或最后返回，两种顺序都不得写旧值 / 挡新读取。
+  for (const order of ["first", "last"] as const) {
+    const { internals } = harness();
+    internals.models = newGroups.groups;
+    const pending: ((value: Settings) => void)[] = [];
+    internals.client = {
+      settingsDescribe: () => new Promise<Settings>((resolve) => pending.push(resolve)),
+    };
+    const old = internals.loadDefaults();
+    const reload = internals.reloadSettings();
+    assert.strictEqual(pending.length, 2, `7d/${order}: 旧默认读取与刷新后的设置读取同时在飞`);
+    if (order === "first") {
+      pending[0]!(oldSettings);
+      await old;
+      assert.strictEqual(internals.defaultsLoaded, false, "7d/first: 旧默认先回不置 defaultsLoaded");
+      assert.strictEqual(internals.defaultModel, undefined, "7d/first: 旧默认先回不写旧模型");
+      pending[1]!(newSettings);
+      await tick();
+      assert.strictEqual(pending.length, 3, "7d/first: 新设置读完后仍会发起新的默认读取");
+      pending[2]!(newSettings);
+      await reload;
+    } else {
+      pending[1]!(newSettings);
+      await tick();
+      assert.strictEqual(pending.length, 3, "7d/last: 刷新会发起新的默认读取");
+      pending[2]!(newSettings);
+      await reload;
+      assert.strictEqual(internals.defaultModel?.model, "new-model", "7d/last: 前置新默认已生效");
+      pending[0]!(oldSettings);
+      await old;
+    }
+    assert.strictEqual(internals.defaultModel?.model, "new-model", `7d/${order}: 最终为当前默认模型`);
+    assert.strictEqual(internals.defaultPermission, "new-preset", `7d/${order}: 最终为当前默认权限`);
+    assert.strictEqual(internals.transcriptView, "verbose", `7d/${order}: 最终为当前展示档位`);
+    assert.strictEqual(internals.defaultsLoaded, true, `7d/${order}: 默认值缓存已加载`);
+  }
+}
+console.log("config: 设置读取乱序 / 换线 / 轮次作废与默认值刷新失效 ✓");
+
 console.log("\nconfig: all assertions passed");
