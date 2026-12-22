@@ -33,10 +33,7 @@ import { fileLinkHoverTitle, resolvedFilePath } from "../src/webview/linkHovers"
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
 const read = (...parts: string[]): string => readFileSync(join(process.cwd(), ...parts), "utf8");
-const texts = {
-  openRealFileHint: (alt: string) => `按住 ${alt} 单击打开可编辑的真实文件`,
-  webFileBrowserHint: (modifier: string) => `按住 ${modifier} 单击，在浏览器中打开`,
-};
+const texts = dictionaryFor("zh");
 
 /** 渲染一份正文（与正文段同一套 Texts 上下文）。 */
 const render = (text: string, cwd?: string): string =>

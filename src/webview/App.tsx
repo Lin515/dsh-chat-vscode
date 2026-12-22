@@ -823,9 +823,10 @@ export function App() {
   /**
    * 文件链接的单击档（`dshChat.openRealFileOnClick`）。
    *
-   * 只影响正文锚点、行内代码与已发出的 `@文件` 引用；文件芯片、改动卡片、草稿
-   * 引用与工具节点的修饰键动作各有自己的固定语义。策略对象同时决定点击档位与
-   * 悬停要不要再提示 Alt，见 `fileLinks.ts`。
+   * 只影响正文锚点、行内代码与已发出的 `@文件` 的 VS Code 档（无 Ctrl/Cmd 时是否
+   * 请求真实文件；清单内文件仍先弹选择器）；文件芯片、改动卡片、草稿引用、工具
+   * 节点与清单内 Ctrl/Cmd 外部默认程序各有固定语义。策略对象同时决定悬停是否
+   * 还提示 Alt，见 `fileLinks.ts`。
    */
   const fileOpen = useMemo(
     () => fileOpenPolicy(state.openRealFileOnClick),

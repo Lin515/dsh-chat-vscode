@@ -690,6 +690,14 @@ export const MESSAGES = {
     zh: "无法在本机打开可编辑的真实文件（本机文件缺失、内容不一致或无法校验），已按只读方式打开",
     en: "The editable real file is not available on this machine (missing, different content, or could not be verified); opened read-only instead",
   },
+  /**
+   * 外部程序档（选择器里的系统默认 / 其他程序，以及清单内 Ctrl/Cmd）失败：目标没有
+   * 通过本机校验。只提示，不回退只读，不创建临时副本。启动失败另走 `openExternalFailed`。
+   */
+  externalFileUnavailable: {
+    zh: "外部程序只能打开已验证的本机文件。未打开此文件。",
+    en: "External apps can only open verified local files. This file was not opened.",
+  },
   producedMore: { zh: (count: number) => `+ ${count} 个文件`, en: (count: number) => `+ ${count} file${count === 1 ? "" : "s"}` },
   openChangesAria: { zh: (name: string) => `查看 ${name} 的改动`, en: (name: string) => `View changes in ${name}` },
   openChangesHint: {
@@ -1344,12 +1352,31 @@ export const MESSAGES = {
     en: (alt: string) => `Hold ${alt} and click to open the editable real file`,
   },
   /**
-   * HTML 家族文件的悬停提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
-   * Ctrl/Cmd 是原有的浏览器动作；参数是平台修饰键标签。
+   * 清单内文件的正文链接悬停：普通单击与 Alt 都弹出打开方式选择。
    */
-  webFileBrowserHint: {
-    zh: (modifier: string) => `按住 ${modifier} 单击，在浏览器中打开`,
-    en: (modifier: string) => `${modifier}+click to open in browser`,
+  openWithChoiceHint: {
+    zh: "单击选择打开方式（VS Code 或系统程序）",
+    en: "Click to choose how to open (VS Code or a system app)",
+  },
+  /** 清单内文件的正文链接：Ctrl/Cmd 直接用系统默认程序打开真实文件。 */
+  openWithDefaultHint: {
+    zh: (modifier: string) => `按住 ${modifier} 单击，用系统默认程序打开真实文件`,
+    en: (modifier: string) => `Hold ${modifier} and click to open the real file with the default app`,
+  },
+  /**
+   * 清单内文件且设置关闭：Alt 只让选择器中的 VS Code 项打开可编辑的真实文件。
+   * 参数是平台 Alt 标签。
+   */
+  openWithAltRealHint: {
+    zh: (alt: string) =>
+      `VS Code 默认只读；按住 ${alt} 单击可打开真实文件`,
+    en: (alt: string) =>
+      `VS Code: read-only by default. ${alt}-click for the real file.`,
+  },
+  /** 清单内文件且设置开启：选择器中的 VS Code 项打开可编辑的真实文件。 */
+  openWithSettingRealHint: {
+    zh: "VS Code 将打开真实文件",
+    en: "VS Code will open the real file",
   },
   /**
    * **草稿区**的引用提示（输入框的 title）：Alt 打开真实文件，Ctrl/Cmd 打开引用

@@ -129,10 +129,10 @@
 - [footnotes.test.ts](<footnotes.test.ts>) — GFM / mdast 脚注：首次与重复引用、缺定义、重复定义 last-wins、代码与转义、嵌套、仅有定义。
 - [fileLinks.test.ts](<fileLinks.test.ts>) — 正文文件链接三段链路（判定 / DOM 落地 / 样式）。
 - [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
-- [linkHovers.test.ts](<linkHovers.test.ts>) — 链接悬停标题（完整路径 / Alt 真实文件 / 完整地址）与 HTML 文件的浏览器打开判据（扩展名白名单、Ctrl/Cmd 分流与两端接线）。
+- [linkHovers.test.ts](<linkHovers.test.ts>) — 链接悬停标题（完整路径 / Alt 真实文件 / 完整地址）与正文文件链接的打开方式判据（`FILE_OPEN_EXTENSIONS` 清单、无 Ctrl 统一 `choose`、仅 Ctrl 命中发 `default`、`real` 独立与两端接线）。
 - [localPath.test.ts](<localPath.test.ts>) — 真实文件一致性准入：平台路径 / 字节纯判据，以及真控制器的外部连接按内容打开、不一致零误读、超限与缺大小回退、原连接只读回退。
-- [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — Office/WPS 文件链接的打开方式选择、真控制器门禁与过期复核、跨平台外部启动命令。
-- [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — jsdom 入口与真实组件驱动：正文文件链接普通单击 / Shift / Alt / Ctrl/Cmd 的点击判据与发帧，只有普通只读单击带 `plainClick`。
+- [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文打开方式选择器的真控制器测试：命中文件的普通 / Alt 选择与取消无动作、门禁与过期复核；VS Code 档真实 / 只读与回退，外部档只接受校验通过的本机原件（UNC 显式拒绝，超限等失败只提示、不打开、不回退），跨平台外部启动命令。
+- [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — jsdom 入口与真实组件驱动：正文文件链接普通单击 / Shift / Alt / Ctrl/Cmd 的点击判据与发帧（无 Ctrl 统一 `choose`、仅 Ctrl 命中发 `default`、`real` 独立、辅助 Markdown 的 Alt 仍可发 `real`、无 HTML 浏览器特例）。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。
 - [readingPlacement.test.ts](<readingPlacement.test.ts>) — 阅读定位端口行为断言：release 在写 `scrollTop` 之前、无效目标 no-op、取历史前后各放一次、300 帧跟踪与手势让位、查找两帧等待期的手势 / 切会话 / 换元素竞争（可注入 DOM 与帧源，真调用）。
 - [nodeOpen.test.ts](<nodeOpen.test.ts>) — 折叠节点展开态 + 过程折叠新口径（主动点开跑完不收回、新盒子贴底）。

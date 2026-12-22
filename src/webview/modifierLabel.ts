@@ -1,8 +1,9 @@
 /**
  * 悬停提示里的**平台修饰键标签**。
  *
- * - 打开可编辑真实文件：macOS 是 `Option`，Windows / Linux 是 `Alt`；
- * - HTML 浏览器等原有 Ctrl/Cmd 动作：macOS 是 `Cmd`，其余是 `Ctrl`。
+ * - 真实文件的 Alt/Option 档：macOS 是 `Option`，Windows / Linux 是 `Alt`；
+ * - Ctrl/Cmd 档（清单内正文文件用系统默认程序打开真实文件，其余入口的原有动作）：
+ *   macOS 是 `Cmd`，其余是 `Ctrl`。
  *
  * 只服务**文案**，不参与点击判据：点击一律看 `event.altKey` / `event.ctrlKey` /
  * `event.metaKey`（见 `fileLinks.ts` 的 `realFileRequested`）。分开的理由是两者来源

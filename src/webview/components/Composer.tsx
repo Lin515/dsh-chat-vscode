@@ -56,6 +56,7 @@ import { consumeEscape } from "../escapeOwner";
 import { clickGestureHandler, sendButtonView, watchModifierKeys } from "../composerSend";
 import { hitsAnyRect, mirrorBoxWidth } from "../composerMention";
 import { ComposerSessionDraft } from "../composerSessionDraft";
+import { READ_FILE_INTENT, REAL_FILE_INTENT } from "../fileLinks";
 import { openMentionTarget } from "../mentionOpen";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { scanCommandLinks, useCommandLinks } from "../commandLinks";
@@ -1238,8 +1239,8 @@ export function Composer({
                     ? texts.placeholderFollowUp
                     : texts.placeholderFirst
               }
-              // 草稿里的引用：Alt 打开真实文件，Ctrl/Cmd 打开引用（原有的只读动作，不是
-              // 正文普通单击，不携带 plainClick 标记）。
+              // 草稿里的引用：Alt 打开真实文件，Ctrl/Cmd 打开只读引用（原有动作）；
+              // 不进入正文的打开方式选择，也不触发外部程序。
               // 文本域是**纯文本**，做不出真正的行内链接，只能按光标位置判（见 `../mentionOpen`）。
               title={texts.mentionClickHint(altLabel(), modifierLabel())}
               {...completion.textareaProps}
@@ -1256,7 +1257,7 @@ export function Composer({
                   const span = scanCommandLinks(displayDraft, state.commands)
                     .find((item) => caret >= item.start && caret <= item.end);
                   commandLinks.openMenu(name, span && { start: span.start, end: span.end });
-                }, real ? "real" : "read");
+                }, real ? REAL_FILE_INTENT : READ_FILE_INTENT);
               }}
               // 手指光标：划到引用上方且按着修饰键才出现（判据与上面那条 onClick 同源）
               onMouseMove={(event) => {

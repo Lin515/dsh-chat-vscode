@@ -13,19 +13,17 @@
  * 这类普通代码会被猜成一堆假链接，而真正的路径本来就来自本轮的工具调用——那正是
  * 词表里有的东西。对不上（或同名文件不止一个）就保持惰性。
  *
- * 点开分三档（`fileOpenIntent`）：普通单击只读、Alt 打开可编辑真实文件、
- * Ctrl/Cmd + HTML 家族交系统浏览器（原有动作）。配了 `dshChat.openRealFileOnClick`
- * 时普通单击改走 Alt 那一档（真实文件不可达由宿主回退只读并提示），Alt 本身不变。
- * 正文入口显式传入 `policy`（包括配置关闭）：普通只读单击是 `plainRead`，发帧带
- * `plainClick` 供宿主区分；未传 `policy` 的辅助 Markdown 入口仍是 `read`，不带标记。
- * Ctrl/Cmd 下的只读档也不是普通单击，同走 `read`。文件芯片 / 改动卡片不走这一档——
- * 它们的普通单击已经是「看改动」，Alt 直接打开真实文件，其余修饰键保持原只读打开。
+ * 点开分两轴（`fileOpenIntent` 返回对象，不展开组合枚举）：正文入口显式传入
+ * `policy`（包括配置关闭）；未传 `policy` 的辅助 Markdown 与草稿只发只读 / 真实
+ * 文件，不带 `openWith`。清单判定与 `openWith` 档位见 `fileOpenIntent`。
+ * 文件芯片 / 改动卡片不走这一档——普通单击「看改动」、Alt 真实文件、其余只读。
  *
- * 纯函数、不碰 DOM 也不引 React：断言见 `scripts/fileLinks.test.ts`。DOM 那一步
- * （把命中的行内代码换成按钮）在 `webview/markdown/render.tsx`。
+ * 纯函数、不碰 DOM 也不引 React：断言见 `scripts/fileLinks.test.ts` 与
+ * `scripts/linkHovers.test.ts`。DOM 那一步（把命中的行内代码换成按钮）在
+ * `webview/markdown/render.tsx`。
  */
 import { basenameWorkspacePath } from "../shared/workspacePath";
-import { isBrowserOpenableFile } from "../shared/webFile";
+import { offersOpenChoice, type OpenWith } from "../shared/fileOpen";
 import type { WebviewToHost } from "../shared/ipc";
 
 /** 一个本地文件链接的目标：路径 + 可选起始行（1 基）。 */
@@ -129,22 +127,21 @@ export function externalLinkUrl(value: string): string | undefined {
 }
 
 /**
- * 文件类链接这一下点击要做什么。
+ * 文件链接这一下点击的意图：两条独立轴，不把组合展开成枚举。
  *
- * - `read`：只读虚拟资源且不带普通单击标记（Ctrl/Cmd 下的只读档、草稿引用，
- *   以及未传 `policy` 的非正文 Markdown）；
- * - `plainRead`：正文文件链接的普通只读单击（忽略 Shift）；`openFile` 帧带
- *   `plainClick: true`，供宿主识别可提供打开方式选择的正文入口；
- * - `real`：按住 Alt，在本机打开可编辑的真实文件（见宿主 `controller.openFile`
- *   的 `real` 分支；远端 / WSL / 容器会回退只读并提示）；
- * - `browser`：按住 Ctrl/Cmd 且目标是浏览器能直接打开的本地 web 文件，交给 Host
- *   原生打开（原有动作）。
- *
- * `plainRead` 只由正文入口显式传入 `policy` 的普通只读档产生：配置关闭与未传
- * `policy` 是两回事，后者（工具详情、轨迹、计划等辅助 Markdown）不能借普通只读
- * 单击拿到打开方式选择。
+ * - `real`：在 VS Code 中打开可编辑的真实文件（缺省 = 只读虚拟资源）；
+ * - `openWith`：向宿主请求打开方式选择（`"choose"`），或直接用系统默认程序打开
+ *   （`"default"`）。未传策略的辅助 Markdown 与草稿引用不发送这一轴。
  */
-export type FileOpenIntent = "read" | "plainRead" | "real" | "browser";
+export interface FileOpenIntent {
+  readonly real?: true;
+  readonly openWith?: OpenWith;
+}
+
+/** 只读虚拟资源（草稿与非正文入口）。 */
+export const READ_FILE_INTENT: FileOpenIntent = Object.freeze({});
+/** 请求 VS Code 打开可编辑的真实文件（草稿与非正文入口）。 */
+export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as const);
 
 /**
  * 文件链接的单击策略（`dshChat.openRealFileOnClick`）。
@@ -167,7 +164,7 @@ export function fileOpenPolicy(realFileOnClick: boolean | undefined): FileOpenPo
   return realFileOnClick === true ? { realFileOnClick: true } : DEFAULT_FILE_OPEN_POLICY;
 }
 
-/** 普通单击是否走真实文件那一档。 */
+/** 普通单击是否走真实文件那一档（只影响 VS Code 档）。 */
 export function plainClickOpensRealFile(policy: FileOpenPolicy = DEFAULT_FILE_OPEN_POLICY): boolean {
   return policy.realFileOnClick;
 }
@@ -175,57 +172,30 @@ export function plainClickOpensRealFile(policy: FileOpenPolicy = DEFAULT_FILE_OP
 /**
  * 悬停是否还要给「按住 Alt 打开真实文件」提示。
  *
- * 单击已经是真实文件时不再给（用户 2026-11-26 口径）；Alt 的行为本身仍保留，
- * 只是不必再提示。
+ * 单击已经是真实文件时不再给；Alt 的行为本身仍保留，只是不必再提示。清单内
+ * 文件另由 `linkHovers.ts` 说明选择器、Ctrl/Cmd 默认程序与 VS Code 档。
  */
 export function showsAltFileHint(policy: FileOpenPolicy = DEFAULT_FILE_OPEN_POLICY): boolean {
   return !policy.realFileOnClick;
 }
 
-/** 按住 Alt：打开真实文件这一档（与单击策略无关，始终成立）。 */
+/** 按住 Alt：在 VS Code 中请求真实文件（与单击策略无关，始终成立）。 */
 export function realFileRequested(event: { readonly altKey: boolean }): boolean {
   return event.altKey;
 }
 
 /**
- * 这一下点击要不要把本地 web 文件交给系统浏览器。
- *
- * 三处入口（正文锚点、行内代码链接、用户消息里的 `@` 引用）共用这一条判据，
- * 语义才不会各走各的：**只有按住 Ctrl/Cmd、且目标是浏览器能直接打开的本地 web
- * 文件**才换路（原有动作）。Alt 被真实文件档占用，不参与浏览器分流；普通文件
- * 按住 Ctrl/Cmd 仍是只读预览。文件芯片 / 改动卡片不在此列：那里 Alt 表示
- * “打开真实文件”，Ctrl/Cmd 等其它修饰键仍是原来的“直接打开只读文件、不要 diff”。
- * 文件链接单击档（`openRealFileOnClick`）也不影响这里：它只改普通单击的档位
- * （Alt 始终是真实文件），Ctrl/Cmd 的浏览器分流照旧。
- *
- * @param event 只读键盘修饰键的鼠标事件。
- * @param path 链接目标里的本地路径。
- */
-export function browserOpenRequested(
-  event: { readonly ctrlKey: boolean; readonly metaKey: boolean },
-  path: string,
-): boolean {
-  return (event.ctrlKey || event.metaKey) && isBrowserOpenableFile(path);
-}
-
-/**
  * 文件链接点击意图的唯一判据（正文锚点、行内代码、已发出的 `@文件` 共用）。
  *
- * 优先序：
- * 1. 按住 Alt → `real`；
- * 2. 配置打开且**没有**按 Ctrl/Cmd → `real`（普通单击复刻 Alt 链路，含行号、
- *    真实文件校验与失败回退提示）；
- * 3. 按住 Ctrl/Cmd 且目标是浏览器可打开的文件 → `browser`；
- * 4. 显式传入 `policy`、没有按 Ctrl/Cmd 且求值为 `read` → `plainRead`；
- * 5. 其余 → `read`。
+ * - 未传 `policy`（工具详情、计划、轨迹等辅助 Markdown）：Alt → `real`，其余只读，
+ *   不发 `openWith`。
+ * - 传了 `policy` 的正文入口：无 Ctrl/Cmd 时 `openWith: "choose"`（含清单外，
+ *   交宿主按最终 stat 裁决），`real` = 配置开启 || Alt；有 Ctrl/Cmd 时清单内
+ *   `openWith: "default"`（不带 `real`，Ctrl/Cmd+Alt 同样如此），清单外只读、
+ *   Ctrl/Cmd+Alt 仍按 Alt 请求真实文件。
  *
- * Alt 优先于 Ctrl/Cmd：同时按住两键时按真实文件处理。单击档刻意不越过 Ctrl/Cmd：
- * 那是用户显式按住的另一条修饰键动作，HTML 的浏览器入口不该被配置项抢走。
- * Shift 不参与判据：它跟随普通单击（配置关闭时也是 `plainRead`，配置打开时走
- * `real`；与 Ctrl/Cmd 同按时仍按 Ctrl/Cmd 的原档）。`policy` 未传表示不参与正文
- * 普通单击：即使配置缺省为关闭也返回不带标记的 `read`；`fileOpenPolicy(false)`
- * 或 `fileOpenPolicy(undefined)` 传进来时则仍是显式的正文策略。
- * 文件芯片 / 改动卡片的“Alt 真实文件、其余修饰键只读直接打开”不走这里，它们自己判。
+ * `fileOpenPolicy(false)` 与 `fileOpenPolicy(undefined)` 仍是显式正文策略。Shift
+ * 不参与判据。
  */
 export function fileOpenIntent(
   event: {
@@ -236,32 +206,35 @@ export function fileOpenIntent(
   path: string,
   policy?: FileOpenPolicy,
 ): FileOpenIntent {
-  if (realFileRequested(event)) return "real";
   const modifier = event.ctrlKey || event.metaKey;
-  if (plainClickOpensRealFile(policy) && !modifier) return "real";
-  if (browserOpenRequested(event, path)) return "browser";
-  return policy !== undefined && !modifier ? "plainRead" : "read";
+  if (policy === undefined) return realFileRequested(event) ? REAL_FILE_INTENT : READ_FILE_INTENT;
+  if (modifier) {
+    if (offersOpenChoice(path)) return { openWith: "default" };
+    return realFileRequested(event) ? REAL_FILE_INTENT : READ_FILE_INTENT;
+  }
+  if (plainClickOpensRealFile(policy) || realFileRequested(event)) {
+    return { openWith: "choose", real: true };
+  }
+  return { openWith: "choose" };
 }
 
 /**
  * 文件链接点击意图对应的唯一发帧构造（正文 Markdown 与已发出的 `@文件` 共用）。
  *
- * `plainClick` 只从 `plainRead` 产生，入口不需要各自记标记；浏览器档与只读 / 真实
- * 文件帧的互斥也在这一处收口。
+ * `openWith` 与 `real` 按各自的轴原样带上；没有浏览器专用帧。
  */
 export function fileOpenFrame(
   path: string,
   line: number | undefined,
-  intent: FileOpenIntent,
-): Extract<WebviewToHost, { type: "openFile" | "openFileInBrowser" }> {
-  if (intent === "browser") return { type: "openFileInBrowser", path };
+  intent: FileOpenIntent = READ_FILE_INTENT,
+): Extract<WebviewToHost, { type: "openFile" }> {
   return {
     type: "openFile",
     path,
     line,
     link: true,
-    ...(intent === "real" ? { real: true } : {}),
-    ...(intent === "plainRead" ? { plainClick: true } : {}),
+    ...(intent.real ? { real: true } : {}),
+    ...(intent.openWith ? { openWith: intent.openWith } : {}),
   };
 }
 

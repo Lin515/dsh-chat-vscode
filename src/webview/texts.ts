@@ -645,11 +645,16 @@ export interface Texts {
    */
   openRealFileHint: (alt: string) => string;
   /**
-   * 文件链接指向 HTML 家族时，悬停提示里追加的一行：按住 Ctrl/Cmd 单击
-   * 用系统浏览器打开（普通单击仍是只读预览）。参数是平台 Ctrl/Cmd 标签。
-   * `linkHovers.ts` 与 `markdown/render.tsx` 共用这一条。
+   * 清单内文件的正文链接（正文锚点 / 行内代码 / 已发出的 `@`）悬停：
+   * 普通单击与 Alt 都弹出打开方式选择。
    */
-  webFileBrowserHint: (modifier: string) => string;
+  openWithChoiceHint: string;
+  /** 清单内正文文件：按住 Ctrl/Cmd 单击，用系统默认程序打开真实文件。 */
+  openWithDefaultHint: (modifier: string) => string;
+  /** 清单内正文文件且设置关闭：Alt 让选择器中的 VS Code 项打开真实文件。 */
+  openWithAltRealHint: (alt: string) => string;
+  /** 清单内正文文件且设置开启：选择器中的 VS Code 项打开真实文件。 */
+  openWithSettingRealHint: string;
   /**
    * **草稿区**的引用提示（输入框的 title）：Alt 打开真实文件，Ctrl/Cmd 打开引用。
    * 两个参数分别是平台 Alt 标签与 Ctrl/Cmd 标签。

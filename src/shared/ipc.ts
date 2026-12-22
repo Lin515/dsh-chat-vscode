@@ -7,6 +7,7 @@ import type {
   SubagentView,
 } from "./chat";
 import type { ToolbarPreference, ToolbarPreferenceAction } from "./toolbarPreference";
+import type { OpenWith } from "./fileOpen";
 
 /**
  * 宿主 ↔ webview 消息协议。
@@ -553,16 +554,22 @@ export type WebviewToHost =
    * `line` 是导航参数（正整数，非法时忽略），不构成另一个文件身份。`link` 区分
    * 正文链接与文件芯片，也决定是否按当前执行目录解析相对引用。
    *
-   * `real` 是用户按住 Alt 的显式档：宿主在路径形态、本机存在性、大小与逐字节
-   * 内容校验都通过时用 `file:` 打开可编辑的真实文件；否则回退默认的只读虚拟资源
-   * 并提示。连接类型（内部 / 外部 / 桌面端）不参与准入。与 `diff` 同时出现时
-   * `real` 优先。
+   * `real` 是请求**在 VS Code 中打开可编辑真实文件**的独立一轴：宿主在路径形态、
+   * 本机存在性、大小与逐字节内容校验都通过时用 `file:` 打开；否则回退默认的只读
+   * 虚拟资源并提示 `@realFileUnavailable`。连接类型（内部 / 外部 / 桌面端）不参与
+   * 准入。与 `diff` 同时出现时 `real` 优先。外部程序永远只打开通过本机校验的真实
+   * 文件，校验不了或不是本机文件只提示 `@externalFileUnavailable`，不启动外部程序，
+   * 也不创建临时副本。
    *
-   * `plainClick` 标记正文文件链接的普通只读单击（不按 Ctrl/Cmd；Shift 跟随普通
-   * 单击，Alt 与开启 `openRealFileOnClick` 后的普通单击已走 `real`）。只由正文
-   * Markdown 锚点、行内代码与已发出的 `@文件` 发送；草稿的 Ctrl/Cmd 只读、工具
-   * 详情 / 轨迹 / 计划等非正文 Markdown 与 diff / 工具行不发送。宿主仅据此为只读档
-   * 提供 Office 打开方式选择，不能对其它 `openFile` 帧弹选择。
+   * `openWith` 只由正文 Markdown 锚点、行内代码与已发出的 `@文件` 发送：
+   * - `"choose"`：正文无 Ctrl/Cmd 时一律发送（含清单外），宿主按最终解析并 stat 的
+   *   路径裁决：清单内提供选择（VS Code / 系统默认程序 / 其他程序），清单外按原有
+   *   动作。可与 `real` 同现：VS Code 档据此选择真实文件或只读副本，外部程序档只开
+   *   通过校验的原件。
+   * - `"default"`：仅清单内且按住 Ctrl/Cmd（含与 Alt 组合）时发送，直接用系统默认
+   *   程序打开通过本机校验的原件；此时宿主忽略 `real`。
+   * 草稿、工具结果 / 计划 / 轨迹等辅助 Markdown、文件芯片、改动卡片与 diff 不发送
+   * `openWith`。正文清单外文件的 Ctrl/Cmd 仍只读、Alt 仍真实，与原有行为一致。
    */
   | {
       type: "openFile";
@@ -571,18 +578,9 @@ export type WebviewToHost =
       line?: number;
       link?: true;
       real?: true;
-      plainClick?: true;
+      openWith?: OpenWith;
       changes?: ChangeCoordinates;
     }
-  /**
-   * 用**系统浏览器**打开一个可渲染的 web 文件（正文文件链接按住 Ctrl/Cmd 单击）。
-   *
-   * 只服务 HTML 家族（白名单在 `shared/webFile.ts`）：普通单击仍走 `openFile`，
-   * Alt 走 `openFile` 的 `real`。`path` 与 `openFile` 同一口径；宿主须重新验
-   * 扩展名，并在执行世界确认目标与本机映射后才交给系统浏览器。不可用或系统拒绝时
-   * 明确告知，不静默。
-   */
-  | { type: "openFileInBrowser"; path: string }
   /**
    * 在**文件管理器中定位**一个目录（用户消息里 `@目录` 引用点开时走这条）。
    *

@@ -1,8 +1,12 @@
 /**
- * 正文里链接的悬停说明：**完整目标**（本地文件的绝对路径 / 外链地址），
- * 以及「按住 Alt 打开可编辑的真实文件」「按住 Ctrl/Cmd 在浏览器中打开 HTML」
- * 两档提示。文件链接的单击档（`dshChat.openRealFileOnClick`）打开后，单击本身
- * 已经走真实文件，Alt 那一行不再出现（动作仍保留；见 `fileLinks.showsAltFileHint`）。
+ * 正文里链接的悬停说明：**完整目标**（本地文件的绝对路径 / 外链地址）与按入口、
+ * 设置同步的点击提示。
+ *
+ * - 清单内文件的正文链接（正文锚点、行内代码、已发出的 `@文件`）说明单击 / Alt
+ *   弹出打开方式选择、Ctrl/Cmd 直接用系统默认程序打开真实文件，以及 VS Code 档
+ *   在配置关闭 / 开启时是打开只读副本还是可编辑的真实文件；设置只影响这一档。
+ * - 清单外文件沿用原提示：设置关闭（或未传策略）时给 Alt 提示，设置打开时只给路径。
+ * - 未传策略的辅助 Markdown 与草稿引用不进入选择器或外部程序，只保留 Alt 提示。
  *
  * 两条来源分别与点击那条链路同源：
  * - 本地文件先过 `parseFileLink`，再按会话 cwd 归一到绝对路径（`pathDisplay.ts`
@@ -15,22 +19,24 @@
  *
  * 纯函数与测试：见 `scripts/linkHovers.test.ts`。
  */
-import { isBrowserOpenableFile } from "../shared/webFile";
+import { offersOpenChoice } from "../shared/fileOpen";
 import { normalizeLinkTargetPath } from "../shared/workspacePath";
-import {
-  DEFAULT_FILE_OPEN_POLICY,
-  showsAltFileHint,
-  type FileOpenPolicy,
-} from "./fileLinks";
+import { showsAltFileHint, type FileOpenPolicy } from "./fileLinks";
 import { altLabel, modifierLabel } from "./modifierLabel";
 import { resolveDisplayPath } from "./pathDisplay";
 
-/** 悬停标题需要的文案（只取这两条，避免把整份 `Texts` 拖进纯函数测试）。 */
+/** 悬停标题需要的文案（只取这几条，避免把整份 `Texts` 拖进纯函数测试）。 */
 export interface LinkHoverTexts {
-  /** Alt 真实文件那一档（中英文在 `messages.ts` 唯一登记）。 */
+  /** 非清单文件：Alt 打开可编辑的真实文件。 */
   readonly openRealFileHint: (alt: string) => string;
-  /** HTML 类文件的 Ctrl/Cmd 浏览器提示。 */
-  readonly webFileBrowserHint: (modifier: string) => string;
+  /** 清单内文件正文入口：普通单击与 Alt 单击弹出打开方式选择。 */
+  readonly openWithChoiceHint: string;
+  /** 清单内文件正文入口：Ctrl/Cmd 直接用系统默认程序打开真实文件。 */
+  readonly openWithDefaultHint: (modifier: string) => string;
+  /** 清单内文件正文入口且设置关闭：Alt 让 VS Code 档打开真实文件。 */
+  readonly openWithAltRealHint: (alt: string) => string;
+  /** 清单内文件正文入口且设置打开：VS Code 档打开真实文件。 */
+  readonly openWithSettingRealHint: string;
 }
 
 /** 悬停标题的可选项：平台标签与当前单击档。 */
@@ -39,7 +45,7 @@ export interface FileLinkHoverOptions {
   readonly alt?: string;
   /** Ctrl/Cmd 标签；缺省按当前 webview 的平台算（测试可显式给）。 */
   readonly modifier?: string;
-  /** 文件链接单击档；缺省 = 单击只读副本。 */
+  /** 文件链接单击档；缺省表示未传策略的辅助 Markdown / 草稿入口。 */
   readonly policy?: FileOpenPolicy;
 }
 
@@ -55,13 +61,16 @@ export function resolvedFilePath(cwd: string | undefined, path: string): string 
 }
 
 /**
- * 文件链接的悬停标题：完整路径、Alt 真实文件提示；HTML 类文件再加一行 Ctrl/Cmd
- * 浏览器提示。单击已经是真实文件时省掉 Alt 那一行（见 `showsAltFileHint`）。
+ * 文件链接的悬停标题：完整路径，再按入口（是否传策略）与设置给出点击提示。
+ *
+ * 清单内文件的提示只在正文入口（传 `policy`）出现，与点击判据同源；清单外沿用
+ * `showsAltFileHint`：设置关闭时给 Alt 提示，设置打开时省掉，未传策略的辅助入口
+ * 与非正文只给 Alt 提示。
  *
  * @param cwd 会话工作目录（相对路径的解析基准）；没有时保留链接上的原样拼写。
  * @param path 链接目标里的路径（已由 `parseFileLink` 解码）。
- * @param texts 两档提示文案。
- * @param options 平台标签与单击档；都缺省时按当前平台与「单击只读副本」处理。
+ * @param texts 点击提示文案。
+ * @param options 平台标签与单击档；都缺省时按当前平台的辅助入口处理。
  */
 export function fileLinkHoverTitle(
   cwd: string | undefined,
@@ -69,12 +78,20 @@ export function fileLinkHoverTitle(
   texts: LinkHoverTexts,
   options: FileLinkHoverOptions = {},
 ): string {
-  const policy = options.policy ?? DEFAULT_FILE_OPEN_POLICY;
   const lines = [resolvedFilePath(cwd, path)];
-  if (showsAltFileHint(policy)) lines.push(texts.openRealFileHint(options.alt ?? altLabel()));
-  if (isBrowserOpenableFile(path)) {
-    lines.push(texts.webFileBrowserHint(options.modifier ?? modifierLabel()));
+  const alt = options.alt ?? altLabel();
+  const policy = options.policy;
+  if (policy !== undefined && offersOpenChoice(path)) {
+    lines.push(texts.openWithChoiceHint);
+    lines.push(texts.openWithDefaultHint(options.modifier ?? modifierLabel()));
+    lines.push(
+      showsAltFileHint(policy)
+        ? texts.openWithAltRealHint(alt)
+        : texts.openWithSettingRealHint,
+    );
+    return lines.join("\n");
   }
+  if (showsAltFileHint(policy)) lines.push(texts.openRealFileHint(alt));
   return lines.join("\n");
 }
 

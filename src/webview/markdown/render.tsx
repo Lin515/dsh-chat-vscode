@@ -66,10 +66,10 @@ interface RenderContext {
   readonly fileLinks: FileLinkPort | undefined;
   readonly cwd: string | undefined;
   /**
-   * 文件链接单击档（配置打开后普通单击也走真实文件；见 `fileLinks.ts`）。
+   * 文件链接单击档（决定正文无 Ctrl/Cmd 时是否请求 VS Code 真实文件；见 `fileLinks.ts`）。
    *
    * 只有正文由 Message 显式传入（配置关闭时也是显式策略）；工具详情、计划、轨迹
-   * 等辅助 Markdown 缺省 undefined，不应用配置也不发送普通单击标记。
+   * 等辅助 Markdown 缺省 undefined，不应用配置也不发送 `openWith`。
    */
   readonly policy: FileOpenPolicy | undefined;
   readonly texts: Texts;
@@ -86,7 +86,7 @@ export interface RenderMarkdownOptions {
   readonly phase: MarkdownPhase;
   readonly fileLinks?: FileLinkPort;
   readonly cwd?: string;
-  /** 文件链接单击档；仅正文显式传入，缺省表示非正文、不发送普通单击标记。 */
+  /** 文件链接单击档；仅正文显式传入，缺省表示非正文、不发送 `openWith`。 */
   readonly policy?: FileOpenPolicy;
   readonly texts: Texts;
 }

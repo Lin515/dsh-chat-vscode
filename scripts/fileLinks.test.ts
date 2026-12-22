@@ -19,12 +19,15 @@ import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown } from "../src/webview/components/Markdown";
-import { TextsContext, dictionaryFor } from "../src/webview/texts";
+import { TextsContext, dictionaryFor, resolveText } from "../src/webview/texts";
 import {
   basename,
   externalLinkUrl,
+  fileOpenFrame,
   fileLinkPort,
   parseFileLink,
+  READ_FILE_INTENT,
+  REAL_FILE_INTENT,
   resolveFileMention,
 } from "../src/webview/fileLinks";
 
@@ -343,31 +346,36 @@ console.log("fileLinks: 词表 = 本轮 produced ∪ deliverables ✓");
       /sameBytes\(remote\.data, localBytes\)/.test(controller),
     "真实文件打开要有本机路径形态、本机存在性与字节身份校验",
   );
-  assert.ok(
-    /case "openFileInBrowser": \{[\s\S]*?await this\.openFileInBrowser\(viewId, message\.path\);/.test(controller),
-    "宿主要有 openFileInBrowser 分支（HTML 文件的 Ctrl/Cmd 单击）",
-  );
-  assert.ok(
-    /private async openFileInBrowser\(viewId: string, path: string\): Promise<void> \{[\s\S]*?if \(!isBrowserOpenableFile\(stat\.absolutePath\)\) \{[\s\S]*?await this\.openThroughHost\(client, stat\.absolutePath, "open", sessionId\)/.test(
-      controller,
-    ),
-    "宿主这层要用同一份 web 文件白名单再验一次，并交给 Host 原生打开（不 Uri.file / 不本机 openExternal）",
-  );
 
   const ipc = read("src", "shared", "ipc.ts");
   assert.ok(
-    /type: "openFile"[\s\S]*?real\?: true[\s\S]*?plainClick\?: true/.test(ipc),
-    "openFile 要带可选行号、「来自链接」标记、真实文件 / 普通只读单击标记与改动坐标",
+    /type: "openFile"[\s\S]*?real\?: true[\s\S]*?openWith\?: OpenWith/.test(ipc),
+    "openFile 保留 real 轴，并用 openWith 表示打开方式选择 / 系统默认程序",
   );
   assert.ok(/\{ type: "openExternal"; url: string \}/.test(ipc), "要有 openExternal 这条帧");
   assert.ok(
-    /\{ type: "openFileInBrowser"; path: string \}/.test(ipc),
-    "要有 openFileInBrowser 这条帧（与 openFile 分开，宿主才能按 web 文件白名单收窄）",
+    !/openFileInBrowser/.test(ipc) && !/\bplainClick\b/.test(ipc),
+    "旧的 openFileInBrowser 与 plainClick 已从协议删除",
   );
+
+  // 草稿引用只发只读 / 真实两条轴，不进入正文的打开方式选择或外部程序。
+  assert.deepStrictEqual(fileOpenFrame("out/index.html", undefined, READ_FILE_INTENT), {
+    type: "openFile",
+    path: "out/index.html",
+    line: undefined,
+    link: true,
+  });
+  assert.deepStrictEqual(fileOpenFrame("out/index.html", undefined, REAL_FILE_INTENT), {
+    type: "openFile",
+    path: "out/index.html",
+    line: undefined,
+    link: true,
+    real: true,
+  });
   const composer = read("src", "webview", "components", "Composer.tsx");
   assert.ok(
-    /real \? "real" : "read"/.test(composer) && !/plainClick\s*:/.test(composer),
-    "草稿 Ctrl/Cmd 只读固定走不带标记的 read，只有 Alt 才走 real",
+    /real \? REAL_FILE_INTENT : READ_FILE_INTENT/.test(composer) && !/plainClick\s*:/.test(composer),
+    "草稿 Ctrl/Cmd 只读固定走 READ_FILE_INTENT，只有 Alt 才走 REAL_FILE_INTENT",
   );
 }
 console.log("fileLinks: 宿主侧行号落位 + 相对路径解析 + 外链白名单 ✓");
@@ -400,6 +408,22 @@ console.log("fileLinks: 宿主侧行号落位 + 相对路径解析 + 外链白�
   );
 }
 console.log("fileLinks: 路径:行号重试 + 链接/芯片措辞分开 ✓");
+
+// ---------- 8c. 文案：打开失败标记与外部程序不可用均可解析 ----------
+{
+  for (const locale of ["zh", "en"] as const) {
+    const texts = dictionaryFor(locale);
+    const notFound = resolveText("@fileNotFound:X:/a/b.ts", texts);
+    assert.notStrictEqual(notFound, "@fileNotFound:X:/a/b.ts");
+    assert.ok(notFound.includes("X:/a/b.ts"), `${locale} 的 fileNotFound 要带路径参数`);
+    for (const marker of ["@chipFileDeleted", "@externalFileUnavailable", "@realFileUnavailable", "@openExternalFailed"]) {
+      const resolved = resolveText(marker, texts);
+      assert.notStrictEqual(resolved, marker, `${locale} 缺 ${marker} 文案`);
+      assert.ok(resolved.length > 0);
+    }
+  }
+}
+console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解析 ✓");
 
 // ---------- 9. 样式：可点的行内代码要有可点的样子，且仍是一枚代码芯片 ----------
 

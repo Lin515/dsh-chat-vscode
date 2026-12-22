@@ -3,7 +3,7 @@ import type { ChangesSummaryView, DiffLayout, FileChangeKind, MessageSessionRef,
 import { changesTurnRoot } from "../../shared/changesSummary";
 import { localImageMediaType } from "../../shared/imageRef";
 import { post } from "../bridge";
-import { fileLinkPort, fileOpenIntent, type FileLinkPort, type FileOpenPolicy } from "../fileLinks";
+import { fileLinkPort, fileOpenIntent, READ_FILE_INTENT, type FileLinkPort, type FileOpenPolicy } from "../fileLinks";
 import { useFileOpenPolicy } from "../fileOpenPolicyContext";
 import { fileLinkHoverTitle, resolvedFilePath } from "../linkHovers";
 import { IconBranch } from "../icons";
@@ -88,9 +88,9 @@ function StreamText({
 const USER_COLLAPSE_LINES = 5;
 
 /**
- * 一条引用链接的悬停说明：先给**完整路径**，再说点开做什么（见 `../texts` 的
- * `mentionRevealFolder` / `mentionOpenSession`）。真实文件与 HTML 浏览器两档来自
- * 同一个构造器，与正文锚点 / 行内代码链接保持一致。
+ * 一条引用链接的悬停说明：先给**完整路径**，再按入口与设置给点击提示（来自
+ * `fileLinkHoverTitle`，与正文锚点 / 行内代码链接同源）。目录与会话的去向见
+ * `../texts` 的 `mentionRevealFolder` / `mentionOpenSession`。
  *
  * 文件引用只给路径与修饰键提示，**不写「打开这个文件」**：链接外观（蓝色、悬停
  * 下划线）已经说明单击能打开，再复述动作是噪音。
@@ -157,12 +157,11 @@ function renderMentionText(
           className="mention-link"
           title={mentionTitle(texts, target, policy, cwd)}
           onClick={(event) => {
-            // 已发出的引用：普通单击默认只读预览（正文入口的只读档带 plainClick，
-            // 供宿主区分）；配置打开后与 Alt 一样走可编辑的真实文件；Ctrl/Cmd +
-            // HTML 文件仍可交给系统浏览器，Ctrl/Cmd + 非 HTML 只读但不标记。
+            // 已发出的 @文件 与正文锚点 / 行内代码共用同一份点击意图：清单内
+            // 普通 / Alt 弹选择器，Ctrl/Cmd 走系统默认程序；其余按设置与 Alt。
             const intent = target.kind === "file"
               ? fileOpenIntent(event, target.path, policy)
-              : "read";
+              : READ_FILE_INTENT;
             openMentionTarget(target, commandLinks.openMenu, intent);
           }}
         >

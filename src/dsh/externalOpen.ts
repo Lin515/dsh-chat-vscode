@@ -1,35 +1,11 @@
 /**
  * 「用系统程序打开文件链接」的纯判据与启动命令。
  *
- * 只处理 **Office / WPS 文档** 的正文链接：这些文件在 VS Code 里通常只能落到占位页，
- * 交给与文件类型关联的桌面程序（本机是 WPS）更有用。普通文本、代码、图片、PDF 等
- * 不走这里，仍保持 VS Code 自己的打开/预览行为。
+ * 哪些扩展名提供打开方式选择由 `src/shared/fileOpen.ts` 统一裁决（界面与宿主同一份）；
+ * 本文件只负责宿主侧的打开意图、路径形状门禁，以及各平台实际的启动命令。
  *
  * 本文件不碰 `vscode`、不启动进程：可在离线测试里直接断言。
  */
-import { extname } from "node:path";
-
-/** 正文链接单击时提供「在 VS Code / 系统默认程序 / 其他程序」三选的扩展名。 */
-export const OFFICE_LINK_EXTENSIONS: readonly string[] = [
-  ".doc",
-  ".docx",
-  ".docm",
-  ".xls",
-  ".xlsx",
-  ".xlsm",
-  ".ppt",
-  ".pptx",
-  ".pptm",
-  ".odt",
-  ".ods",
-  ".odp",
-  ".rtf",
-  ".wps",
-  ".et",
-  ".dps",
-];
-
-const OFFICE_LINK_EXTENSION_SET = new Set(OFFICE_LINK_EXTENSIONS);
 
 /** 打开的三种选择。 */
 export type FileOpenChoice = "vscode" | "externalDefault" | "externalOther";
@@ -46,17 +22,24 @@ export type ExternalOpenMode = "default" | "other";
 export const EXTERNAL_OPEN_PATH_ENV = "DSH_CHAT_EXTERNAL_OPEN_PATH";
 
 /**
- * 这个文件是否应该弹出打开方式选择。
+ * 外部程序打开前必须拒绝的路径形状（`shared/fileOpen.ts` 已处理叶名冒号）。
  *
- * 只看最终解析出的文件名扩展名（大小写不敏感）；没有扩展名或不是 Office 文档时返回 false。
- * `foo.pptx.txt` 的扩展名是 `.txt`，不会被误判成演示文稿。
+ * - `unc`：`\\server\share` 与 `//server/share` 都算（Windows 与 POSIX 写法），
+ *   在访问本机文件系统之前拦截，避免把网络共享上的同名文件当成「本机原件」；
+ * - `drive-colon`：Windows 盘符路径中盘符之后还出现冒号（目录或文件名的备用数据流）。
+ *
+ * VS Code 真实文件档不使用这条门禁：它沿用原来的路径形态与逐字节校验规则。
  */
-export function offersOpenChoice(path: string): boolean {
-  return OFFICE_LINK_EXTENSION_SET.has(extname(path).toLowerCase());
+export type ExternalPathRejection = "unc" | "drive-colon";
+
+export function externalPathRejection(path: string): ExternalPathRejection | undefined {
+  if (/^(?:\\\\|\/\/)/u.test(path)) return "unc";
+  if (/^[A-Za-z]:[/\\]/u.test(path) && path.indexOf(":", 2) !== -1) return "drive-colon";
+  return undefined;
 }
 
 /**
- * 当前平台可用的选项顺序；`vscode` 永远在前（回车默认值仍是编辑器只读打开）。
+ * 当前平台可用的选项顺序；`vscode` 永远在前（VS Code 按本次点击意图打开只读预览或真实文件）。
  *
  * 「用其他程序打开」依赖 Windows 的 OpenAs 动词，目前只在 win32 提供。
  */

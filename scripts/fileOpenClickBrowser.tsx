@@ -15,6 +15,8 @@ interface Frame {
   [key: string]: unknown;
 }
 
+type OpenExtra = { readonly real?: true; readonly openWith?: "choose" | "default" };
+
 export async function run(): Promise<{ checks: number }> {
   let checks = 0;
   const check = (value: unknown, message: string): void => {
@@ -53,18 +55,13 @@ export async function run(): Promise<{ checks: number }> {
     if (element === undefined) throw new Error(`找不到文本为 ${text} 的 ${selector}：${host.innerHTML}`);
     return element;
   };
-  const open = (
-    path: string,
-    line: number | undefined,
-    extra: { readonly real?: true; readonly plainClick?: true } = {},
-  ): Frame => ({
+  const open = (path: string, line: number | undefined, extra: OpenExtra = {}): Frame => ({
     type: "openFile",
     path,
     ...(line === undefined ? {} : { line }),
     link: true,
     ...extra,
   });
-  const browser = (path: string): Frame => ({ type: "openFileInBrowser", path });
   const click = (
     element: Element,
     modifiers: MouseEventInit,
@@ -89,8 +86,44 @@ export async function run(): Promise<{ checks: number }> {
     );
   };
 
+  type Combo = {
+    readonly name: string;
+    readonly modifiers: MouseEventInit;
+    readonly ctrl: boolean;
+    readonly alt: boolean;
+  };
+  /** 正文矩阵：Shift 不改变结果；Ctrl/Cmd 在清单内走 default，清单外只读/Alt 真实。 */
+  const combos: readonly Combo[] = [
+    { name: "普通单击", modifiers: {}, ctrl: false, alt: false },
+    { name: "Shift+单击", modifiers: { shiftKey: true }, ctrl: false, alt: false },
+    { name: "Ctrl+单击", modifiers: { ctrlKey: true }, ctrl: true, alt: false },
+    { name: "Cmd+单击", modifiers: { metaKey: true }, ctrl: true, alt: false },
+    { name: "Ctrl+Shift+单击", modifiers: { ctrlKey: true, shiftKey: true }, ctrl: true, alt: false },
+    { name: "Alt+单击", modifiers: { altKey: true }, ctrl: false, alt: true },
+    { name: "Alt+Shift+单击", modifiers: { altKey: true, shiftKey: true }, ctrl: false, alt: true },
+    { name: "Ctrl+Alt+单击", modifiers: { ctrlKey: true, altKey: true }, ctrl: true, alt: true },
+    { name: "Cmd+Alt+单击", modifiers: { metaKey: true, altKey: true }, ctrl: true, alt: true },
+  ];
+  /**
+   * 正文入口预期：清单内无 Ctrl/Cmd 一律 choose（real=设置||Alt），Ctrl/Cmd 一律
+   * default（含与 Alt 同按，不再带 real）；清单外无 Ctrl/Cmd 仍发 choose（由宿主按
+   * 最终 stat 裁决），Ctrl/Cmd 只读，Ctrl/Cmd+Alt 按 Alt 真实文件。
+   */
+  const expectedBody = (list: boolean, policy: boolean, combo: Combo): OpenExtra => {
+    if (combo.ctrl) {
+      if (list) return { openWith: "default" };
+      return combo.alt ? { real: true } : {};
+    }
+    return policy || combo.alt
+      ? { openWith: "choose", real: true }
+      : { openWith: "choose" };
+  };
+
   try {
     const office = "docs/weekly-report.pptx";
+    const html = "out/index.html";
+    const pdf = "docs/manual.pdf";
+    const code = "src/a.ts";
     const body: MessageView = {
       id: "a:1",
       role: "assistant",
@@ -98,103 +131,95 @@ export async function run(): Promise<{ checks: number }> {
       segments: [{
         kind: "text",
         id: "answer",
-        text: `看 [周报](${office})、\`weekly-report.pptx\` 与 [网页](out/index.html)。`,
+        text: `看 [周报](${office})、[网页](${html})、[手册](${pdf})、[源码行](${code}#L12)、\`weekly-report.pptx\` 与 \`a.ts\`。`,
       }],
-      produced: [{ path: office, seq: 1 }],
+      produced: [
+        { path: office, seq: 1 },
+        { path: html, seq: 2 },
+        { path: pdf, seq: 3 },
+        { path: code, seq: 4 },
+      ],
     };
 
-    // 配置关闭：正文锚点与行内代码的普通单击（含 Shift）标 plainClick；
-    // Ctrl/Cmd 只读不标；Alt 与 Ctrl/Cmd + HTML 保持原档。
-    show(withPolicy(fileOpenPolicy(false), <Message message={body} />));
-    const closedTargets = [
-      { label: "Office 锚点", element: find(`a[href="${office}"]`), path: office, line: undefined },
-      { label: "Office 行内代码", element: find("code > button.file-mention"), path: office, line: undefined },
-    ];
-    for (const { label, element, path, line } of closedTargets) {
-      click(element, {}, open(path, line, { plainClick: true }), `${label} 普通单击`);
-      click(element, { shiftKey: true }, open(path, line, { plainClick: true }), `${label} Shift+单击`);
-      click(element, { ctrlKey: true }, open(path, line), `${label} Ctrl+单击`);
-      click(element, { metaKey: true }, open(path, line), `${label} Cmd+单击`);
-      click(element, { ctrlKey: true, shiftKey: true }, open(path, line), `${label} Ctrl+Shift+单击`);
-      click(element, { altKey: true }, open(path, line, { real: true }), `${label} Alt+单击`);
-      click(element, { altKey: true, shiftKey: true }, open(path, line, { real: true }), `${label} Alt+Shift+单击`);
+    // 正文锚点、行内代码：清单内（Office/HTML/PDF）与清单外（ts）的完整修饰键矩阵。
+    for (const [policyLabel, policy] of [["配置关闭", fileOpenPolicy(false)], ["配置打开", fileOpenPolicy(true)]] as const) {
+      show(withPolicy(policy, <Message message={body} />));
+      const targets = [
+        { label: "Office 锚点", element: find(`a[href="${office}"]`), path: office, line: undefined, list: true },
+        { label: "HTML 锚点", element: find(`a[href="${html}"]`), path: html, line: undefined, list: true },
+        { label: "PDF 锚点", element: find(`a[href="${pdf}"]`), path: pdf, line: undefined, list: true },
+        { label: "带行号源码锚点", element: find(`a[href="${code}#L12"]`), path: code, line: 12, list: false },
+        { label: "Office 行内代码", element: findText("code > button.file-mention", "weekly-report.pptx"), path: office, line: undefined, list: true },
+        { label: "源码行内代码", element: findText("code > button.file-mention", "a.ts"), path: code, line: undefined, list: false },
+      ];
+      for (const target of targets) {
+        for (const combo of combos) {
+          click(
+            target.element,
+            combo.modifiers,
+            open(target.path, target.line, expectedBody(target.list, policy.realFileOnClick, combo)),
+            `${policyLabel} ${target.label} ${combo.name}`,
+          );
+        }
+      }
     }
-    const closedHtml = find('a[href="out/index.html"]');
-    click(closedHtml, {}, open("out/index.html", undefined, { plainClick: true }), "配置关闭 HTML 普通单击");
-    click(closedHtml, { shiftKey: true }, open("out/index.html", undefined, { plainClick: true }), "配置关闭 HTML Shift+单击");
-    click(closedHtml, { ctrlKey: true }, browser("out/index.html"), "配置关闭 HTML Ctrl+单击");
-    click(closedHtml, { metaKey: true }, browser("out/index.html"), "配置关闭 HTML Cmd+单击");
-    click(closedHtml, { ctrlKey: true, shiftKey: true }, browser("out/index.html"), "配置关闭 HTML Ctrl+Shift+单击");
-    click(closedHtml, { altKey: true }, open("out/index.html", undefined, { real: true }), "配置关闭 HTML Alt+单击");
 
-    // 配置打开：普通单击（含 Shift）直接 real 且不标；Ctrl/Cmd 仍不进真实文件档。
-    show(withPolicy(fileOpenPolicy(true), <Message message={body} />));
-    const openTargets = [
-      { label: "Office 锚点", element: find(`a[href="${office}"]`), path: office, line: undefined },
-      { label: "Office 行内代码", element: find("code > button.file-mention"), path: office, line: undefined },
-    ];
-    for (const { label, element, path, line } of openTargets) {
-      click(element, {}, open(path, line, { real: true }), `配置打开 ${label} 普通单击`);
-      click(element, { shiftKey: true }, open(path, line, { real: true }), `配置打开 ${label} Shift+单击`);
-      click(element, { ctrlKey: true }, open(path, line), `配置打开 ${label} Ctrl+单击`);
-      click(element, { metaKey: true }, open(path, line), `配置打开 ${label} Cmd+单击`);
-      click(element, { altKey: true }, open(path, line, { real: true }), `配置打开 ${label} Alt+单击`);
-    }
-    const openHtml = find('a[href="out/index.html"]');
-    click(openHtml, {}, open("out/index.html", undefined, { real: true }), "配置打开 HTML 普通单击");
-    click(openHtml, { shiftKey: true }, open("out/index.html", undefined, { real: true }), "配置打开 HTML Shift+单击");
-    click(openHtml, { ctrlKey: true }, browser("out/index.html"), "配置打开 HTML Ctrl+单击");
-    click(openHtml, { metaKey: true }, browser("out/index.html"), "配置打开 HTML Cmd+单击");
-    click(openHtml, { altKey: true }, open("out/index.html", undefined, { real: true }), "配置打开 HTML Alt+单击");
-
-    // 已发出的 @文件：与正文锚点 / 行内代码同矩阵；草稿 Ctrl/Cmd 走 read 不带标记。
+    // 已发出的 @文件：与正文锚点 / 行内代码同矩阵；@path:line 原样带行号。
     const sent: MessageView = {
       id: "u:1",
       role: "user",
       ts: 1,
-      text: `看 @${office} 与 @out/index.html 的说明`,
+      text: `看 @${office} 与 @${html} 与 @${code} 与 @${office}:12 的说明`,
       segments: [],
     };
-    show(withPolicy(fileOpenPolicy(false), <Message message={sent} />));
-    const sentFile = findText("button.mention-link", `@${office}`);
-    click(sentFile, {}, open(office, undefined, { plainClick: true }), "已发送 @Office 普通单击");
-    click(sentFile, { shiftKey: true }, open(office, undefined, { plainClick: true }), "已发送 @Office Shift+单击");
-    click(sentFile, { ctrlKey: true }, open(office, undefined), "已发送 @Office Ctrl+单击");
-    click(sentFile, { metaKey: true }, open(office, undefined), "已发送 @Office Cmd+单击");
-    click(sentFile, { altKey: true }, open(office, undefined, { real: true }), "已发送 @Office Alt+单击");
-    const sentHtml = findText("button.mention-link", "@out/index.html");
-    click(sentHtml, {}, open("out/index.html", undefined, { plainClick: true }), "已发送 @HTML 普通单击");
-    click(sentHtml, { ctrlKey: true }, browser("out/index.html"), "已发送 @HTML Ctrl+单击");
-    click(sentHtml, { metaKey: true }, browser("out/index.html"), "已发送 @HTML Cmd+单击");
-    click(sentHtml, { altKey: true }, open("out/index.html", undefined, { real: true }), "已发送 @HTML Alt+单击");
+    for (const [policyLabel, policy] of [["配置关闭", fileOpenPolicy(false)], ["配置打开", fileOpenPolicy(true)]] as const) {
+      show(withPolicy(policy, <Message message={sent} />));
+      const targets = [
+        { label: "已发送 @Office", element: findText("button.mention-link", `@${office}`), path: office, line: undefined, list: true },
+        { label: "已发送 @HTML", element: findText("button.mention-link", `@${html}`), path: html, line: undefined, list: true },
+        { label: "已发送 @源码", element: findText("button.mention-link", `@${code}`), path: code, line: undefined, list: false },
+        { label: "已发送 @Office:12", element: findText("button.mention-link", `@${office}:12`), path: office, line: 12, list: true },
+      ];
+      for (const target of targets) {
+        for (const combo of combos) {
+          click(
+            target.element,
+            combo.modifiers,
+            open(target.path, target.line, expectedBody(target.list, policy.realFileOnClick, combo)),
+            `${policyLabel} ${target.label} ${combo.name}`,
+          );
+        }
+      }
+    }
 
-    show(withPolicy(fileOpenPolicy(true), <Message message={sent} />));
-    const sentFileOpen = findText("button.mention-link", `@${office}`);
-    click(sentFileOpen, {}, open(office, undefined, { real: true }), "配置打开已发送 @Office 普通单击");
-    click(sentFileOpen, { shiftKey: true }, open(office, undefined, { real: true }), "配置打开已发送 @Office Shift+单击");
-    click(sentFileOpen, { ctrlKey: true }, open(office, undefined), "配置打开已发送 @Office Ctrl+单击");
-    const sentHtmlOpen = findText("button.mention-link", "@out/index.html");
-    click(sentHtmlOpen, {}, open("out/index.html", undefined, { real: true }), "配置打开已发送 @HTML 普通单击");
-    click(sentHtmlOpen, { ctrlKey: true }, browser("out/index.html"), "配置打开已发送 @HTML Ctrl+单击");
-
-    // 未传 policy 的 Markdown（工具结果 / 计划 / 轨迹同类入口）：不吃配置、不带 plainClick。
+    // 未传 policy 的 Markdown（工具结果 / 计划 / 轨迹同类入口）：不吃配置、不发
+    // openWith；Alt 仍是原有真实文件档，Ctrl/Cmd 只读，不再有 HTML 浏览器特例。
     show(withPolicy(
       fileOpenPolicy(true),
       <Markdown
-        text={`[工具](${office})、\`weekly-report.pptx\` 与 [网页](out/index.html)。`}
+        text={`[工具](${office})、\`weekly-report.pptx\` 与 [网页](${html})。`}
         fileLinks={fileLinkPort([office])}
       />,
     ));
-    click(find(`a[href="${office}"]`), {}, open(office, undefined), "未传 policy Office 锚点普通单击");
-    click(find("code > button.file-mention"), {}, open(office, undefined), "未传 policy Office 行内代码普通单击");
-    click(find('a[href="out/index.html"]'), {}, open("out/index.html", undefined), "未传 policy HTML 普通单击");
-    click(find('a[href="out/index.html"]'), { ctrlKey: true }, browser("out/index.html"), "未传 policy HTML Ctrl+单击");
+    for (const target of [
+      { label: "辅助 Office 锚点", element: find(`a[href="${office}"]`), path: office },
+      { label: "辅助 Office 行内代码", element: findText("code > button.file-mention", "weekly-report.pptx"), path: office },
+      { label: "辅助 HTML 锚点", element: find(`a[href="${html}"]`), path: html },
+    ]) {
+      click(target.element, {}, open(target.path, undefined), `${target.label} 普通单击只读`);
+      click(target.element, { ctrlKey: true }, open(target.path, undefined), `${target.label} Ctrl+单击只读`);
+      click(target.element, { metaKey: true }, open(target.path, undefined), `${target.label} Cmd+单击只读`);
+      click(target.element, { altKey: true }, open(target.path, undefined, { real: true }), `${target.label} Alt+单击真实文件`);
+      click(target.element, { ctrlKey: true, altKey: true }, open(target.path, undefined, { real: true }), `${target.label} Ctrl+Alt+单击真实文件`);
+    }
 
     show(withPolicy(
       fileOpenPolicy(true),
       <ToolCardBody card={{ kind: "web_search", answer: `[工具结果](${office})`, sources: [], truncated: false }} />,
     ));
-    click(find(`a[href="${office}"]`), {}, open(office, undefined), "工具结果 Office 链接普通单击");
+    click(find(`a[href="${office}"]`), {}, open(office, undefined), "工具结果 Office 链接普通单击只读");
+    click(find(`a[href="${office}"]`), { ctrlKey: true }, open(office, undefined), "工具结果 Office 链接 Ctrl+单击只读");
+    click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true }), "工具结果 Office 链接 Alt+单击真实文件");
   } finally {
     flushSync(() => root.unmount());
     host.remove();

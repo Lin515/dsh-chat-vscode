@@ -13,8 +13,8 @@
  * 5. 普通文本里的路径不造链接；
  * 6. **已经发出去**的会话引用（落盘时被服务端折成 `@标题`、id 由召回清单带回来）按会
  *    话渲染，且同一条正文在没有清单时按形状是文件引用；
- * 7. `dshChat.openRealFileOnClick` 打开后，文件引用的悬停不再提示 Alt（动作仍保留），
- *    HTML 的 Ctrl/Cmd 浏览器提示照旧；助手正文启用同一策略，工具卡不启用。
+ * 7. `dshChat.openRealFileOnClick` 不影响清单内文件的悬停（仍说明选择器与 Ctrl/Cmd
+ *    默认程序）；清单外文件打开后不再提示 Alt；正文按该策略说明 VS Code 档，工具卡不启用。
  *
  * 另有一条样式断言：`.mention-link` 必须是**行内**元素、没有上下内边距——气泡的折叠
  * 判定量的是 `scrollHeight`，按钮把行盒撑高的话「5 行」的阈值就与实际行数对不上。
@@ -47,7 +47,7 @@ const posted: unknown[] = [];
 (globalThis as { acquireVsCodeApi?: unknown }).acquireVsCodeApi = () => ({ postMessage: (message: unknown) => posted.push(message) });
 const { Message } = await import("../src/webview/components/Message");
 const { ToolCardBody } = await import("../src/webview/components/ToolCards");
-const { openMentionTarget } = await import("../src/webview/mentionOpen");
+const { openMentionAt, openMentionTarget } = await import("../src/webview/mentionOpen");
 
 const zh = dictionaryFor("zh");
 const modifier = modifierLabel();
@@ -144,36 +144,49 @@ const sessionToken = (label: string, id: string): string =>
   console.log("mentionLinksUi: 目录引用用「展开目录」那一档提示 ✓");
 }
 
-// ---------- 2b. HTML 文件引用：完整路径 + Alt 真实文件 + Ctrl/Cmd 浏览器提示 ----------
+// ---------- 2b. 清单内文件引用：选择器 / Ctrl+Cmd 默认程序 / VS Code 档提示与发帧 ----------
 {
   const html = render("看 @out/index.html 的渲染结果", "zh", undefined, [], "D:/dev/app");
   assert.ok(
     html.includes(
-      `title="D:/dev/app/out/index.html\n${zh.openRealFileHint(alt)}\n${zh.webFileBrowserHint(modifier)}"`,
+      `title="D:/dev/app/out/index.html\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithAltRealHint(alt)}"`,
     ),
-    `HTML 文件引用要先给完整路径，再给 Alt 真实文件与 Ctrl/Cmd 浏览器提示：${html}`,
+    `清单内文件引用要先给完整路径，再说明选择器、Ctrl/Cmd 默认程序与 Alt 影响的 VS Code 档：${html}`,
   );
   posted.length = 0;
-  openMentionTarget({ kind: "file", path: "out/index.html" }, undefined, "browser");
-  assert.deepEqual(posted, [{ type: "openFileInBrowser", path: "out/index.html" }]);
-  posted.length = 0;
-  openMentionTarget({ kind: "file", path: "out/index.html" }, undefined, "real");
+  openMentionTarget({ kind: "file", path: "out/index.html", line: 7 }, undefined, { openWith: "default" });
   assert.deepEqual(posted, [
-    { type: "openFile", path: "out/index.html", line: undefined, link: true, real: true },
+    { type: "openFile", path: "out/index.html", line: 7, link: true, openWith: "default" },
   ]);
   posted.length = 0;
-  openMentionTarget({ kind: "file", path: "out/index.html" }, undefined, "plainRead");
+  openMentionTarget({ kind: "file", path: "out/index.html" }, undefined, { openWith: "choose", real: true });
   assert.deepEqual(posted, [
-    { type: "openFile", path: "out/index.html", line: undefined, link: true, plainClick: true },
+    { type: "openFile", path: "out/index.html", line: undefined, link: true, real: true, openWith: "choose" },
+  ]);
+  posted.length = 0;
+  openMentionTarget({ kind: "file", path: "out/index.html" }, undefined, { openWith: "choose" });
+  assert.deepEqual(posted, [
+    { type: "openFile", path: "out/index.html", line: undefined, link: true, openWith: "choose" },
+  ]);
+  posted.length = 0;
+  openMentionTarget({ kind: "file", path: "src/a.ts" }, undefined, { real: true });
+  assert.deepEqual(posted, [
+    { type: "openFile", path: "src/a.ts", line: undefined, link: true, real: true },
   ]);
   posted.length = 0;
   openMentionTarget({ kind: "file", path: "out/index.html" });
   assert.deepEqual(posted, [{ type: "openFile", path: "out/index.html", line: undefined, link: true }]);
   posted.length = 0;
-  console.log("mentionLinksUi: HTML 文件引用显示完整路径并按修饰键分流浏览器 / 真实文件 ✓");
+
+  // 草稿 Ctrl/Cmd 打开引用：即便目标是清单内文件，也只读、不发 openWith。
+  const draft = "看 @out/index.html 的说明";
+  assert.strictEqual(openMentionAt(draft, draft.indexOf("@") + 2), true);
+  assert.deepEqual(posted, [{ type: "openFile", path: "out/index.html", line: undefined, link: true }]);
+  posted.length = 0;
+  console.log("mentionLinksUi: 清单内文件引用显示完整提示并按两轴发帧（@file:line 保留行号） ✓");
 }
 
-// ---------- 2c. 单击档打开：Alt 提示省掉，HTML 浏览器提示保留 ----------
+// ---------- 2c. 单击档打开：清单外省掉 Alt 提示；清单内按设置说明 VS Code 档 ----------
 {
   const clickReal = fileOpenPolicy(true);
   const plainFile = render("先看 @src/a.ts 再改别的", "zh", undefined, [], undefined, clickReal);
@@ -187,14 +200,16 @@ const sessionToken = (label: string, id: string): string =>
   );
   const htmlFile = render("看 @out/index.html 的渲染结果", "zh", undefined, [], "D:/dev/app", clickReal);
   assert.ok(
-    htmlFile.includes(`title="D:/dev/app/out/index.html\n${zh.webFileBrowserHint(modifier)}"`),
-    `HTML 文件仍保留 Ctrl/Cmd 浏览器提示，只省掉 Alt 那一行：${htmlFile}`,
+    htmlFile.includes(
+      `title="D:/dev/app/out/index.html\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithSettingRealHint}"`,
+    ),
+    `清单内文件按设置说明 VS Code 将打开真实文件，选择器与 Ctrl/Cmd 默认程序不受设置影响：${htmlFile}`,
   );
   assert.ok(
-    !htmlFile.includes(zh.openRealFileHint(alt)),
-    `HTML 文件的 Alt 提示同样省掉：${htmlFile}`,
+    !htmlFile.includes(zh.openWithAltRealHint(alt)),
+    `设置已让 VS Code 打开真实文件时不再给 Alt 提示：${htmlFile}`,
   );
-  console.log("mentionLinksUi: 单击档打开后不再提示 Alt ✓");
+  console.log("mentionLinksUi: 单击档只影响 VS Code 档的悬停说明 ✓");
 }
 
 // ---------- 2d. 同一配置下，只改正文文件链接的单击策略 ----------
@@ -217,11 +232,15 @@ const sessionToken = (label: string, id: string): string =>
       ),
     ),
   ));
-  const browserHint = zh.webFileBrowserHint(modifier);
-  assert.ok(html.includes(`title="${bodyPath}\n${browserHint}"`), "正文省略 Alt 提示，保留 HTML 浏览器入口");
   assert.ok(
-    html.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}\n${browserHint}"`),
-    "工具结果仍保留 Alt 提示与浏览器入口，不继承正文的单击配置",
+    html.includes(
+      `title="${bodyPath}\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithSettingRealHint}"`,
+    ),
+    "正文清单内文件按设置说明 VS Code 档，选择器与 Ctrl/Cmd 默认程序照旧",
+  );
+  assert.ok(
+    html.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
+    "工具结果仍只保留 Alt 提示，不继承正文的单击配置，也不出现选择器或外部程序提示",
   );
   console.log("mentionLinksUi: 真实文件单击配置不作用于工具结果 ✓");
 }
