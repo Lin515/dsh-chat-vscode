@@ -961,12 +961,13 @@ export class ChatController implements vscode.Disposable {
   /** 窗口（viewId）→ 当前绑定的会话 id。未绑定的窗口是「空态」（还没有会话）。 */
   private readonly viewSessions = new Map<string, string>();
   /**
-   * 窗口（viewId）→ **当前绑定**的世代号（换绑 / 解绑 / 关窗时递增，见 `noteViewBindingChanged`）。
+   * 窗口（viewId）→ **当前绑定**的世代号（换绑 / 退回空态时递增，见 `noteViewBindingChanged`；
+   * 关窗时由 `unbindView` 删除条目）。
    *
    * 与 `viewActions` 的分工：后者记每个用户动作（发送、改模型等也占号），文件打开只需要
    * 在「绑定变了」时作废——否则一次发送就会取消正在等待的选择器。A→B→A 只看
    * `viewSessions` 会得到同一个会话 id，世代号却能识别这次回切；关窗时条目删除，同 id
-   * 重建会由全局面发号器拿到新号。
+   * 重建时再绑定会拿到新号。
    */
   private readonly viewBindings = new Map<string, number>();
   private viewBindingSeq = 0;
@@ -6338,11 +6339,10 @@ export class ChatController implements vscode.Disposable {
 
   /** 记下一次绑定变化（换绑 / 解绑）；关窗由 `unbindView` 删除条目。 */
   private noteViewBindingChanged(viewId: string): void {
-    this.viewBindingSeq = (this.viewBindingSeq ?? 0) + 1;
-    this.viewBindings.set(viewId, this.viewBindingSeq);
+    this.viewBindings.set(viewId, ++this.viewBindingSeq);
   }
 
-  /** 这个窗口当前的绑定世代；没有条目（未绑 / 已关窗 / 旧测试替身）时为 `undefined`。 */
+  /** 这个窗口当前的绑定世代；没有条目（未绑 / 已关窗）时为 `undefined`。 */
   private viewBindingOf(viewId: string): number | undefined {
     return this.viewBindings?.get(viewId);
   }
@@ -8855,14 +8855,8 @@ export class ChatController implements vscode.Disposable {
       // 账本还没有这一条时，用目录行的创建时刻打底，让新子代理在下发前就排好，而不是等打开
       // 标题清单那趟 `session/list` 回来才补时间、当场跳位（见 `subagentOrder.ts`）。已有
       // 判定时间不覆盖：创建时刻只是起始值，不是一条更新的活动。
-      // 删除 / 归档是肯定证据（与 `noteSubagentIndex` 同一判据）：目录事件 / 投影重放不能
-      // 把已清理的排序时间重新打底，否则归档或删除的子代理会重新参与排序。
-      if (
-        entry.createdAt !== undefined &&
-        !this.subagentActivityAt.has(entry.id) &&
-        !this.deletedSessionIds.has(entry.id) &&
-        !this.archivedSessionIds.has(entry.id)
-      ) {
+      // 删除和归档由 noteSubagentTime 统一拦截，目录重放也不能重新打底。
+      if (entry.createdAt !== undefined && !this.subagentActivityAt.has(entry.id)) {
         this.noteSubagentTime(entry.id, entry.createdAt);
       }
       // 目录来源给不出驻留状态与「用户已读」，两项都由宿主账本补齐（见 `decorateSubagent`）
@@ -14325,9 +14319,9 @@ export class ChatController implements vscode.Disposable {
         });
         return;
       } catch (error) {
-        this.log(`[open] 带行号打开失败（${path}）：${this.describeError(error)}；退回普通打开`);
         // 加载 / 显示失败期间绑定已失效：不退回普通打开，更不能打开旧资源。
         if (!stillCurrent()) return;
+        this.log(`[open] 带行号打开失败（${path}）：${this.describeError(error)}；退回普通打开`);
       }
     }
     if (!stillCurrent()) return;
