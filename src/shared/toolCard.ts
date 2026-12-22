@@ -304,8 +304,7 @@ export function liveToolSummaryFromReader(name: string, reader: ToolArgsReader):
   if (name === "apply_patch") return undefined;
   const variant = classifyTool(name);
   if (variant === "read" || variant === "write" || variant === "edit") {
-    // 只取已闭合的 `file_path`：摘要可以提前显示，打开目标仍由 `argumentPathOf`
-    // 的完整 JSON 门把关（`path` 也不在这里猜）。
+    // 标题优先用闭合的 file_path；path 也可作摘要，但用它打开文件仍须整份参数合法。
     const path = reader.stringField("file_path");
     if (path !== undefined && path !== "") return firstLine(path);
   }
