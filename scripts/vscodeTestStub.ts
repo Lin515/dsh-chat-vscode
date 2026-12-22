@@ -79,6 +79,27 @@ export function resetWarnings(): void {
 export function chooseWarningItem(call: WarningCallRecord, index: number): unknown {
   return call.items[index];
 }
+
+/**
+ * `vscode.window.showQuickPick` 的离线记录与应答。
+ *
+ * 打开方式选择器测试用：每次调用记录实际传入的选项和选项对象；应答函数拿到记录后
+ * 返回其中一项、原样返回 `undefined`（取消）或任意测试需要的值。
+ */
+export interface QuickPickCallRecord {
+  items: unknown[];
+  options: unknown;
+}
+export const quickPickCalls: QuickPickCallRecord[] = [];
+export type QuickPickResponder = (call: QuickPickCallRecord) => unknown;
+let quickPickResponder: QuickPickResponder = () => undefined;
+export function setQuickPickResponder(responder: QuickPickResponder): void {
+  quickPickResponder = responder;
+}
+export function resetQuickPick(): void {
+  quickPickCalls.length = 0;
+  quickPickResponder = () => undefined;
+}
 /**
  * 编辑器调用记录（离线断言用）。
  *
@@ -187,6 +208,15 @@ export const window = {
   },
   showInputBox: async () => undefined,
   showOpenDialog: async () => undefined,
+  showQuickPick: async (items: unknown, options?: unknown) => {
+    const resolved = await Promise.resolve(items);
+    const record: QuickPickCallRecord = {
+      items: Array.isArray(resolved) ? resolved : [],
+      options,
+    };
+    quickPickCalls.push(record);
+    return quickPickResponder(record);
+  },
   showTextDocument: async (document: { uri?: { fsPath?: string } }) => {
     editorCalls.shown.push(document?.uri?.fsPath ?? "");
     return undefined;

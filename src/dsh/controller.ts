@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
@@ -67,6 +68,13 @@ import { readAttachmentTarget, readOriginalTarget, writeAttachmentTarget } from 
 import { saveChatImage } from "./imageFiles";
 import { ConfigChangeRouter } from "./configChanges";
 import { fileChangeKind, isNotFoundError, resolveChipPath, sessionCreationCwd, splitPathLineSuffix, type FileExistence } from "./fileChange";
+import {
+  buildExternalOpenCommand,
+  fileOpenChoices,
+  offersOpenChoice,
+  type ExternalOpenMode,
+  type FileOpenChoice,
+} from "./externalOpen";
 import { missingDirectoryEntries, parentDirectoryEntry } from "./fileRefListing";
 import {
   hostPlatform,
@@ -14157,6 +14165,53 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     const opened = target;
+    if (
+      !real &&
+      diff !== true &&
+      changes === undefined &&
+      fromLink &&
+      offersOpenChoice(opened.stat.absolutePath)
+    ) {
+      const choice = await this.chooseFileOpenMode(opened.stat.absolutePath);
+      if (choice === undefined) return; // 用户按 Esc / 关掉选择器：什么都不做
+      if (choice !== "vscode") {
+        const mode: ExternalOpenMode = choice === "externalOther" ? "other" : "default";
+        if (await this.verifyLocalFileCopy(access, sessionId, opened.stat)) {
+          if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
+          try {
+            await this.launchFileExternally(opened.stat.absolutePath, mode);
+            this.log(
+              `[open] 已交给系统${mode === "other" ? "「打开方式」对话框" : "默认程序"}：${opened.stat.absolutePath}`,
+            );
+            return;
+          } catch (error) {
+            this.log(
+              `[open] 系统程序打开失败 ${opened.stat.absolutePath}：${this.describeError(error)}`,
+            );
+            if (viewId) {
+              this.notify({
+                sessionId: notifySession,
+                level: "warn",
+                kind: "openExternalFailed",
+                text: "@openExternalFailed",
+              });
+            }
+            return;
+          }
+        }
+        if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
+        // 本机没有可信的真实副本：与 Alt 真实文件同一口径，提示并回退只读虚拟资源
+        this.log(`[open] 真实文件不可用，回退只读虚拟资源：${opened.stat.absolutePath}`);
+        if (viewId) {
+          this.notify({
+            sessionId: notifySession,
+            level: "warn",
+            kind: "realFileUnavailable",
+            text: "@realFileUnavailable",
+          });
+        }
+      }
+    }
     if (real) {
       if (await this.openRealFile(access, sessionId, opened.stat, opened.line)) return;
       if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
@@ -14196,23 +14251,17 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 尝试把执行世界文件当**本机真实文件**打开（Alt 那一档）。
+   * 校验「执行世界报告的文件」与扩展宿主本机同路径文件确实是同一份内容。
    *
-   * 三道门缺一不可：
-   * 1. Host 给的绝对路径形态属于扩展宿主平台（Windows 盘符 / UNC，POSIX `/`）；
-   * 2. 本机 `workspace.fs` 能 stat 到同一个普通文件，且大小与 Host 报告一致；
-   * 3. 文件不超过 {@link REAL_FILE_VERIFY_BYTES}，并与 Host `readBytes` 逐字节一致。
-   *
-   * 连接类型（内部 / 外部 / 桌面端）不参与准入：外部连接也可能就是本机执行世界，
-   * 只要本机同路径文件的内容一致就按真实文件打开。任何一道失败都返回 `false`，
-   * 由调用方回退现有的只读虚拟资源并提示——绝不因为本机有同路径文件就直接打开。
-   * 超过校验上限的文件无法证明内容一致，同样回退。成功时返回 `true`。
+   * 「在编辑器打开真实文件」与「交给系统默认程序 / 打开方式对话框」都先走这一关：
+   * 只有本机同路径存在、是普通文件、大小一致，且在大小上限内逐字节一致才返回 true。
+   * 任一项不满足只记日志并返回 false，由调用方决定提示与只读回退；绝不凭文件名就把
+   * 本机另一份文件交给外部程序。
    */
-  private async openRealFile(
+  private async verifyLocalFileCopy(
     access: HostFileAccess,
     sessionId: string,
     stat: HostFileStat,
-    line?: number,
   ): Promise<boolean> {
     const platform = localPlatform(process.platform);
     if (!isLocalAbsolutePath(stat.absolutePath, platform)) {
@@ -14252,6 +14301,25 @@ export class ChatController implements vscode.Disposable {
       this.log(`[open] 真实文件的本机校验失败 ${stat.absolutePath}：${this.describeError(error)}`);
       return false;
     }
+    return true;
+  }
+
+  /**
+   * 尝试把执行世界文件当**本机真实文件**打开（Alt 那一档）。
+   *
+   * 先经 {@link verifyLocalFileCopy} 过三道门：路径形态属于扩展宿主平台、本机是同一份
+   * 普通文件且大小一致、在大小上限内逐字节一致。任何一道失败都返回 `false`，由调用方
+   * 回退现有的只读虚拟资源并提示——绝不因为本机有同路径文件就直接打开。
+   * 成功时用 `file:` 打开可编辑的真实文件。
+   */
+  private async openRealFile(
+    access: HostFileAccess,
+    sessionId: string,
+    stat: HostFileStat,
+    line?: number,
+  ): Promise<boolean> {
+    if (!(await this.verifyLocalFileCopy(access, sessionId, stat))) return false;
+    const uri = vscode.Uri.file(stat.absolutePath);
     try {
       if (isLineNumber(line)) {
         try {
@@ -14276,6 +14344,52 @@ export class ChatController implements vscode.Disposable {
       this.log(`[open] 真实文件打开失败 ${stat.absolutePath}：${this.describeError(error)}`);
       return false;
     }
+  }
+
+  /**
+   * 点 Office 文件链接时询问这次要怎样打开。
+   *
+   * 原生 QuickPick（VS Code 主题、键盘与无障碍都由编辑器接管）。第一项是原来的只读
+   * 虚拟资源路径；第二、三项走系统桌面程序，只有本机真实副本校验通过时才可打开。
+   * 返回 undefined 表示用户取消（调用方不应再打开任何东西）。
+   */
+  private async chooseFileOpenMode(path: string): Promise<FileOpenChoice | undefined> {
+    interface ChoiceItem extends vscode.QuickPickItem {
+      readonly choice: FileOpenChoice;
+    }
+    const labels: Record<FileOpenChoice, string> = {
+      vscode: vscode.l10n.t("Open in VS Code"),
+      externalDefault: vscode.l10n.t("Open with the system default app"),
+      externalOther: vscode.l10n.t("Open with another program…"),
+    };
+    const items: ChoiceItem[] = fileOpenChoices(process.platform).map((choice) => ({
+      label: labels[choice],
+      choice,
+    }));
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: vscode.l10n.t("Choose how to open {0}", basename(path)),
+    });
+    return picked?.choice;
+  }
+
+  /**
+   * 把已经校验过的本机文件交给桌面程序。
+   *
+   * `default` = 文件类型当前关联的默认程序；`other` = Windows「打开方式」对话框。
+   * 具体命令由 `externalOpen.buildExternalOpenCommand` 纯函数按平台构造。独立方法便于
+   * 离线测试用替身记录调用，不真的弹出 WPS。
+   */
+  private async launchFileExternally(path: string, mode: ExternalOpenMode): Promise<void> {
+    const command = buildExternalOpenCommand(process.platform, path, mode);
+    if (command === undefined) {
+      throw new Error(`No external open command for ${mode} on ${process.platform}`);
+    }
+    await new Promise<void>((resolve, reject) => {
+      execFile(command.file, [...command.args], { windowsHide: true }, (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
   }
 
   /**

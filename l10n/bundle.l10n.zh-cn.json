@@ -86,5 +86,9 @@
   "Requested shutdown of internal DSH and its supervisor.": "已请求停止内部 DSH 及其守护进程。",
   "Could not send the shutdown request to the internal DSH supervisor.": "未能向内部 DSH 守护进程发送停止请求。",
   "Internal DSH is disabled because dshChat.command is empty.": "dshChat.command 为空，内部 DSH 已禁用。",
-  "Connect to the internal DSH in this window before stopping or restarting it.": "请先在本窗口中连接内部 DSH，再停止或重启它。"
+  "Connect to the internal DSH in this window before stopping or restarting it.": "请先在本窗口中连接内部 DSH，再停止或重启它。",
+  "Open in VS Code": "在 VS Code 中打开",
+  "Open with the system default app": "用系统默认程序打开",
+  "Open with another program…": "用其他程序打开…",
+  "Choose how to open {0}": "选择打开 {0} 的方式"
 }

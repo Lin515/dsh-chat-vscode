@@ -45,6 +45,7 @@
 - [remoteFileSync.ts](<remoteFileSync.ts>) — 资源观察核心（不依赖 vscode）：版本→稳定递增 mtime、同 URI 引用计数、删除后保留观察并可恢复、单飞轮询与有界表。
 - [remoteFileSystem.ts](<remoteFileSystem.ts>) — VS Code 只读虚拟文件系统 provider：按原连接 id 解析、普通文件走二进制 RPC、change feed + 有界 restat。
 - [localPath.ts](<localPath.ts>) — 真实文件档的纯判据：平台路径形态与字节一致性比较；连接类型不参与准入，本机同路径内容一致才按原件打开。
+- [externalOpen.ts](<externalOpen.ts>) — Office/WPS 文件链接的「用系统程序打开」纯判据：扩展名白名单、可用选项与跨平台启动命令（Windows 默认程序 / OpenAs 对话框、macOS `open`、Linux `xdg-open`）。
 - [localImages.ts](<localImages.ts>) — 正文图片经执行世界读取成 data URL；全部引用都处理（只限并发），不设创建目录/扩展名/本地字节授权门，UNC 与控制字符在客户端拒绝。
 
 ## 附件、引用与图片
