@@ -41,6 +41,14 @@ import {
   for (const invalid of [undefined, null, "", "COMPACT", "verbose ", "unknown", 3, {}, []]) {
     assert.strictEqual(normalizeTranscriptView(invalid), undefined, `无效值 ${JSON.stringify(invalid)} 不猜档位`);
   }
+  // 旧值表是普通对象，原型链上的名字不能被当成旧档位。
+  for (const inherited of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+    assert.strictEqual(
+      normalizeTranscriptView(inherited),
+      undefined,
+      `原型链名字 ${inherited} 不当作旧档位`,
+    );
+  }
   assert.strictEqual(DEFAULT_TRANSCRIPT_VIEW_MODE, "detailed", "缺省常量与官方非 Desktop Web 默认一致");
   assert.deepStrictEqual([...COLLAPSE_TIMINGS], ["completion", "next-input"]);
   assert.deepStrictEqual([...FOLDED_REPLIES], ["all", "final"]);
@@ -71,6 +79,10 @@ console.log("transcriptView: 合法值 / 旧值 / 无效值 / 收起时机与回
   assert.strictEqual(resolveTranscriptView("verbose", false), "verbose");
   assert.strictEqual(resolveTranscriptView("normal", true), "detailed", "旧值映射优先于默认值");
   assert.strictEqual(resolveTranscriptView("expanded", false), "detailed");
+  for (const inherited of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+    assert.strictEqual(resolveTranscriptView(inherited, true), "standard", `原型链名字 ${inherited} 按 Desktop 默认回退`);
+    assert.strictEqual(resolveTranscriptView(inherited, false), "detailed", `原型链名字 ${inherited} 按 Web 默认回退`);
+  }
 }
 console.log("transcriptView: 默认档（Desktop standard / Web detailed）与旧值优先级 ✓");
 
@@ -181,7 +193,15 @@ console.log("transcriptView: 过程组头分组判据 ✓");
 {
   const controller = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
   assert.match(controller, /settings\.find\(\(item\) => item\?\.ns === "ui-chat"\)/, "宿主从 ui-chat 命名空间读取设置");
-  assert.match(controller, /transcriptView\?: unknown;[\s\S]{0,120}?collapseTiming\?: unknown;[\s\S]{0,120}?foldedReplies\?: unknown;/, "读取 transcriptView / collapseTiming / foldedReplies 字段");
+  // 按读取类型的起止边界取字段块，不用字符窗口：换行或注释变化不影响断言。
+  const readShapeStart = controller.indexOf("const value = (section?.value ?? {}) as {");
+  assert.ok(readShapeStart >= 0, "applyTranscriptView 从 ui-chat 的 value 读取设置");
+  const readShapeEnd = controller.indexOf("};", readShapeStart);
+  assert.ok(readShapeEnd > readShapeStart, "applyTranscriptView 的读取类型有闭合边界");
+  const readShape = controller.slice(readShapeStart, readShapeEnd);
+  for (const field of ["transcriptView", "collapseTiming", "foldedReplies"]) {
+    assert.ok(readShape.includes(`${field}?: unknown;`), `读取 ${field} 字段`);
+  }
   assert.match(controller, /this\.applyTranscriptView\(described\.namespaces \?\? \[\]\)/, "settings/describe 的结果喂给 applyTranscriptView");
   assert.match(controller, /patch\.transcriptView = nextView/, "档位变化写入 patch");
   assert.match(controller, /patch\.collapseTiming = nextTiming/, "收起时机变化写入 patch");

@@ -1611,7 +1611,7 @@ button.header-title.is-switcher > svg.is-open {
 }
 
 /* 过程组头（官方 ProcessGroupHeader）：类别摘要，或运行中活动 + 实时详情。
-   组正文初始收起；展开后限高 min(400px, 50vh)、组内滚动（官方同一口径）。 */
+   组正文展开后限高 min(400px, 50vh)、组内滚动（官方同一口径）。 */
 .process-group {
   display: flex;
   flex-direction: column;
@@ -1622,7 +1622,11 @@ button.header-title.is-switcher > svg.is-open {
   display: flex;
   align-items: center;
   gap: calc(6 * var(--dp));
+  /* 短标题保持自然宽度；长标题最多占满容器，标签收缩后单行省略，箭头不参与收缩。 */
   align-self: flex-start;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   margin: calc(2 * var(--dp)) 0;
   padding: calc(2 * var(--dp)) calc(4 * var(--dp));
   border: none;
@@ -1638,6 +1642,13 @@ button.header-title.is-switcher > svg.is-open {
 .process-group-head:hover {
   background: var(--hover);
   color: var(--fg);
+}
+
+.process-group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .process-group-chevron {

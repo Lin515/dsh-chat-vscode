@@ -3748,11 +3748,20 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
     join(process.cwd(), "src", "webview", "components", "Composer.tsx"),
     "utf8",
   );
+  // 按声明与 effect 的结构边界取源码，不用字符窗口：换行或注释变化不影响断言。
+  const fitHeightAt = composer.indexOf("const fitHeight = useCallback(");
+  const fitHeightDepsAt = composer.indexOf("}, [chatScroll, syncMirror]);", fitHeightAt);
   assert.ok(
-    /\}, \[draft, uiScale, fitHeight\]\)/.test(composer) &&
-      /const fitHeight = useCallback\(\(\) => \{[\s\S]{0,2200}?\}, \[chatScroll, syncMirror\]\);/.test(composer),
-    "输入框自适应高度的 effect 必须把界面倍率放进依赖（否则改完字号停在旧高度）；" +
-      "滚动端口与镜像对齐回调由 `fitHeight` 的依赖携带（两者恒定，不会让它多跑）",
+    fitHeightAt >= 0 && fitHeightDepsAt > fitHeightAt,
+    "fitHeight 的依赖只携带滚动端口与镜像对齐回调（两者恒定，不会让它多跑）",
+  );
+  const heightEffectDepsAt = composer.indexOf("}, [draft, uiScale, fitHeight]);");
+  const heightEffectAt = composer.lastIndexOf("useLayoutEffect(() => {", heightEffectDepsAt);
+  assert.ok(
+    heightEffectDepsAt >= 0 &&
+      heightEffectAt >= 0 &&
+      composer.slice(heightEffectAt, heightEffectDepsAt).includes("fitHeight();"),
+    "输入框自适应高度的 effect 必须把界面倍率放进依赖（否则改完字号停在旧高度）",
   );
 
   // JS 侧的倍率基准必须与 CSS 同一个数：两处分开写，只有断言能把它们钉在一起
@@ -3980,5 +3989,46 @@ console.log("styles: 工具行官方 leading / IN-OUT 网格 / 专用卡容器 �
   assert.match(rule(".turn-process-label"), /white-space:\s*nowrap/, "标签不折行");
 }
 console.log("styles: 整轮过程控件底部横线分隔与单行标签 ✓");
+
+// ---------- 过程组头：短标题保持自然宽度，长标题单行省略，箭头保留 ----------
+//
+// 真实 Message + 生产 CSS 在 320px 视口下，英文长过程标题会把按钮撑到 854px
+// （150 个连续 x，计算样式 normal / clip）。组头沿用整轮控件的省略规则：按钮最多占满
+// 容器，标签可收缩到内容以下并单行省略，chevron 不参与收缩；短标题仍由 align-self
+// 决定自然宽度，不铺满整行。
+{
+  const head = rule(".process-group-head");
+  assert.match(head, /align-self:\s*flex-start/, "短标题保持自然宽度，不铺满整行");
+  assert.match(head, /max-width:\s*100%/, "长标题最多占满容器，不能撑出侧栏");
+  assert.match(head, /min-width:\s*0/, "组头作为 flex 子项可收缩到内容宽度以下");
+  assert.match(head, /box-sizing:\s*border-box/, "max-width 包含内边距，长标题不因 padding 溢出");
+  // 整轮控件与过程组头的标签是同一类语义：省略规则必须一致。
+  for (const [property, value] of [
+    ["min-width", "0"],
+    ["overflow", "hidden"],
+    ["text-overflow", "ellipsis"],
+    ["white-space", "nowrap"],
+  ] as const) {
+    const declaration = new RegExp(`${property}:\\s*${value}\\s*;`);
+    assert.match(rule(".turn-process-label"), declaration, `整轮过程标签需要 ${property}: ${value}`);
+    assert.match(rule(".process-group-label"), declaration, `过程组头标签需要 ${property}: ${value}`);
+  }
+  for (const selector of [".turn-process-chevron", ".process-group-chevron"]) {
+    assert.match(rule(selector), /flex:\s*0 0 auto/, `${selector} 不参与收缩，箭头不被长标签挤走`);
+  }
+  assert.match(
+    rule('.process-group-head[aria-expanded="true"] .process-group-chevron'),
+    /transform:\s*rotate\(180deg\)/,
+    "展开后箭头仍翻转",
+  );
+  // 长标题的完整文案仍交给省略容器；箭头是它的兄弟节点，不随文字一起被裁掉。
+  const rows = readFileSync(join(process.cwd(), "src", "webview", "components", "Rows.tsx"), "utf8");
+  assert.ok(
+    rows.includes('<span className="process-group-label">{label}</span>') &&
+      rows.includes('<IconChevronDown size={14} className="process-group-chevron" />'),
+    "过程组头把完整 label 交给省略容器，箭头作为兄弟节点保留",
+  );
+}
+console.log("styles: 过程组头短标题自然宽度、长标签单行省略、箭头保留 ✓");
 
 console.log("\nstyles: all assertions passed");

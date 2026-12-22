@@ -39,7 +39,10 @@ const LEGACY_TRANSCRIPT_VIEW_MODES: Readonly<Record<string, TranscriptViewMode>>
 export function normalizeTranscriptView(value: unknown): TranscriptViewMode | undefined {
   if (typeof value !== "string") return undefined;
   if ((TRANSCRIPT_VIEW_MODES as readonly string[]).includes(value)) return value as TranscriptViewMode;
-  return LEGACY_TRANSCRIPT_VIEW_MODES[value];
+  // 只认自有键：`constructor` / `toString` / `__proto__` 等原型链名字不是旧档位。
+  return Object.hasOwn(LEGACY_TRANSCRIPT_VIEW_MODES, value)
+    ? LEGACY_TRANSCRIPT_VIEW_MODES[value]
+    : undefined;
 }
 
 /**
