@@ -32,7 +32,7 @@ export const Markdown = memo(function Markdown({
   fileLinks?: FileLinkPort;
   /** 会话工作目录：相对路径的悬停标题按它补全；缺省保留链接上的原样拼写。 */
   cwd?: string;
-  /** 仅助手正文传入配置策略；工具详情、计划和轨迹仍默认单击只读。 */
+  /** 仅助手正文显式传入配置策略；工具详情、计划和轨迹不传，既不应用配置也不标记普通单击。 */
   fileOpenPolicy?: FileOpenPolicy;
 }) {
   const texts = useTexts();

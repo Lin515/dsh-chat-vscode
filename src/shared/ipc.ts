@@ -557,6 +557,12 @@ export type WebviewToHost =
    * 内容校验都通过时用 `file:` 打开可编辑的真实文件；否则回退默认的只读虚拟资源
    * 并提示。连接类型（内部 / 外部 / 桌面端）不参与准入。与 `diff` 同时出现时
    * `real` 优先。
+   *
+   * `plainClick` 标记正文文件链接的普通只读单击（不按 Ctrl/Cmd；Shift 跟随普通
+   * 单击，Alt 与开启 `openRealFileOnClick` 后的普通单击已走 `real`）。只由正文
+   * Markdown 锚点、行内代码与已发出的 `@文件` 发送；草稿的 Ctrl/Cmd 只读、工具
+   * 详情 / 轨迹 / 计划等非正文 Markdown 与 diff / 工具行不发送。宿主仅据此为只读档
+   * 提供 Office 打开方式选择，不能对其它 `openFile` 帧弹选择。
    */
   | {
       type: "openFile";
@@ -565,6 +571,7 @@ export type WebviewToHost =
       line?: number;
       link?: true;
       real?: true;
+      plainClick?: true;
       changes?: ChangeCoordinates;
     }
   /**

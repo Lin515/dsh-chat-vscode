@@ -226,6 +226,8 @@ const entries = {
   // 改动清单坐标关联（根内相对 / 根外绝对 / 规范化根只做确定关联）：必须登记
   "build/changes-path.test.mjs": "scripts/changesPath.test.ts",
   "build/file-links.test.mjs": "scripts/fileLinks.test.ts",
+  // 正文文件链接普通单击的 plainClick 发帧（真组件 + 真点击事件链，离线 jsdom）
+  "build/file-open-click.test.mjs": "scripts/fileOpenClick.test.ts",
   // 正文链接里 Windows 盘符前多出的 `/`（执行世界归一 / 渲染 / 宿主接线）：必须登记
   "build/file-link-paths.test.mjs": "scripts/fileLinkPaths.test.ts",
   // 链接悬停标题与 HTML 文件的浏览器打开（修饰键判据 / 白名单 / 两端接线）：必须登记

@@ -356,13 +356,18 @@ console.log("fileLinks: 词表 = 本轮 produced ∪ deliverables ✓");
 
   const ipc = read("src", "shared", "ipc.ts");
   assert.ok(
-    /type: "openFile"[\s\S]*?real\?: true/.test(ipc),
-    "openFile 要带可选行号、「来自链接」标记、真实文件标记与改动坐标",
+    /type: "openFile"[\s\S]*?real\?: true[\s\S]*?plainClick\?: true/.test(ipc),
+    "openFile 要带可选行号、「来自链接」标记、真实文件 / 普通只读单击标记与改动坐标",
   );
   assert.ok(/\{ type: "openExternal"; url: string \}/.test(ipc), "要有 openExternal 这条帧");
   assert.ok(
     /\{ type: "openFileInBrowser"; path: string \}/.test(ipc),
     "要有 openFileInBrowser 这条帧（与 openFile 分开，宿主才能按 web 文件白名单收窄）",
+  );
+  const composer = read("src", "webview", "components", "Composer.tsx");
+  assert.ok(
+    /real \? "real" : "read"/.test(composer) && !/plainClick\s*:/.test(composer),
+    "草稿 Ctrl/Cmd 只读固定走不带标记的 read，只有 Alt 才走 real",
   );
 }
 console.log("fileLinks: 宿主侧行号落位 + 相对路径解析 + 外链白名单 ✓");

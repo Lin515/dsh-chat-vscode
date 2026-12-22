@@ -41,7 +41,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [composerSessionDraft.ts](<composerSessionDraft.ts>) — 可见会话标题与确定性 token 的区间绑定、编辑失效与重匹配；引用与斜杠命令的镜像分段和 Ctrl/Cmd 点击目标，绑定会话区间优先。
 - [composerMention.ts](<composerMention.ts>) — 草稿引用与斜杠命令的镜像分段、Ctrl/Cmd 命中与同排版几何，引用区间不被命令覆盖。
 - [mentionLinks.ts](<mentionLinks.ts>) — 已发正文的文件 / 目录 / 会话目标，sessionRefs 恢复会话身份。
-- [mentionOpen.ts](<mentionOpen.ts>) — 已发链接与草稿 Alt / Ctrl/Cmd 点击的分派：文件按只读 / 真实文件 / Ctrl+HTML 浏览器三档走 IPC，目录 / 会话 / 命令各走自己的入口。
+- [mentionOpen.ts](<mentionOpen.ts>) — 已发链接与草稿 Alt / Ctrl/Cmd 点击的分派：文件按只读 / 正文普通只读（带 `plainClick`）/ 真实文件 / Ctrl+HTML 浏览器走同一份发帧构造，草稿 Ctrl/Cmd 只读不带标记；目录 / 会话 / 命令各走自己的入口。
 - [commandLinks.tsx](<commandLinks.tsx>) — 斜杠目录识别、扫描与补全共用的词法边界、官方内置命令双语描述与筛选菜单端口；技能只打开服务端提供的指令文件，无路径时仅高亮。
 - [mentionNav.ts](<mentionNav.ts>) — 候选「上一层」的查询串：工作区内逐层回退、绝对形态（盘符 / UNC / POSIX 根）回退与盘根回工作区的回路，以及含 `..` 段相对查询按会话 cwd 深度的段算术（退到根就停）。
 - [pathDisplay.ts](<pathDisplay.ts>) — 路径的展示口径：单行标题的拆分省略，以及把候选 / 「上一层」行的展示路径解析成完整绝对路径（悬停标题，绝对与相对两侧都按根锚定语义消掉 `..`）。
@@ -85,7 +85,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 
 ## 内容、附件、任务与队列
 
-- [fileLinks.ts](<fileLinks.ts>) — Markdown 路径锚点与本轮文件 token；行内代码按「精确 / 唯一 basename / 产物参数别名」并入同一集合，只有唯一目标才可点；另给 `fileOpenIntent`（Alt 真实文件 / Ctrl+HTML 浏览器 / 普通只读）与单击档 `FileOpenPolicy`（`dshChat.openRealFileOnClick` 打开后普通单击复刻 Alt，且决定悬停是否还提示 Alt）的唯一判据。
+- [fileLinks.ts](<fileLinks.ts>) — Markdown 路径锚点与本轮文件 token；行内代码按「精确 / 唯一 basename / 产物参数别名」并入同一集合，只有唯一目标才可点；另给 `fileOpenIntent`（Alt 真实文件 / Ctrl+HTML 浏览器 / 显式策略下的正文普通只读 `plainRead` / 不带标记的 `read`）、`fileOpenFrame` 与单击档 `FileOpenPolicy`（`dshChat.openRealFileOnClick` 打开后普通单击复刻 Alt，且决定悬停是否还提示 Alt）的唯一判据；配置关闭但显式传入策略仍是正文普通单击，未传策略的辅助 Markdown 不发送 `plainClick`。
 - [fileOpenPolicyContext.ts](<fileOpenPolicyContext.ts>) — 把单击档放进 React 树：正文与已发出的引用共用同一份策略；缺省 Provider 时退回「单击只读副本」。
 - [linkHovers.ts](<linkHovers.ts>) — 正文链接的悬停标题（完整路径 / 完整地址、Alt 真实文件、HTML 的 Ctrl/Cmd 浏览器提示）；完整路径按执行目录归一链接目标（`/D:/…` 在 Windows 执行世界显示为 `D:/…`，POSIX 世界原样）；单击已是真实文件时省掉 Alt 那一行；标题由 `markdown/render.tsx` 在渲染时合并，不再做渲染后 DOM 注入。
 - [modifierLabel.ts](<modifierLabel.ts>) — 悬停文案的平台修饰键标签（Mac→Cmd，Win/Linux→Ctrl）；点击判据仍只看 ctrlKey / metaKey。

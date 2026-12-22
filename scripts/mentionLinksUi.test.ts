@@ -162,6 +162,11 @@ const sessionToken = (label: string, id: string): string =>
     { type: "openFile", path: "out/index.html", line: undefined, link: true, real: true },
   ]);
   posted.length = 0;
+  openMentionTarget({ kind: "file", path: "out/index.html" }, undefined, "plainRead");
+  assert.deepEqual(posted, [
+    { type: "openFile", path: "out/index.html", line: undefined, link: true, plainClick: true },
+  ]);
+  posted.length = 0;
   openMentionTarget({ kind: "file", path: "out/index.html" });
   assert.deepEqual(posted, [{ type: "openFile", path: "out/index.html", line: undefined, link: true }]);
   posted.length = 0;
