@@ -419,6 +419,20 @@ console.log("config: 控制器已接上 emit 帧 ✓");
     assert.deepStrictEqual(frames, [], "7b: 旧客户端响应不得推任何帧");
   }
 
+  // 热刷新本身跨越换线：即使新连接已有模型目录，也不能再替它拉默认值。
+  {
+    const { internals } = harness();
+    const old = deferred<Settings>();
+    internals.client = { settingsDescribe: () => old.promise };
+    const pending = internals.reloadSettings();
+    let calls = 0;
+    internals.adoptClient({ settingsDescribe: async () => { calls += 1; return newSettings; } });
+    internals.models = newGroups.groups;
+    old.resolve(oldSettings);
+    await pending;
+    assert.strictEqual(calls, 0, "旧热刷新不在新连接发起默认读取");
+  }
+
   // 7c. 连接轮次已作废（stale）：即使 client 与世代没变，设置 / 默认值响应也不得写入。
   {
     const { internals } = harness();

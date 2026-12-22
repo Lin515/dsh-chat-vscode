@@ -849,21 +849,6 @@ type OpenTarget =
   | { kind: "absent" }
   | { kind: "unavailable"; error: unknown };
 
-/**
- * 一次设置 / 模型目录读取的请求身份。
- *
- * 普通 HTTP 的响应不会随本地连接释放而被取消（见 `client.ts` / `transport.ts`），
- * 所以只按「当前 client」判还不够：同一连接上更新的读取可能已经被采纳，旧响应仍要
- * 凭序号让位；换线要看连接世代，连接轮次已作废时也不能写。`seq` 来自各自只增不减的
- * 计数器，只有最新发起的那一次能落状态。
- */
-interface ReadToken {
-  readonly client: DshClient | undefined;
-  readonly generation: number | undefined;
-  readonly seq: number;
-  readonly round?: ConnectionRound;
-}
-
 /** 服务器 → webview 的会话内容总控。 */
 export class ChatController implements vscode.Disposable {
   /**
@@ -1150,15 +1135,10 @@ export class ChatController implements vscode.Disposable {
   private readonly workspaceRegistrationPending = new Map<string, Promise<string | undefined>>();
   /** 连接世代：换 client 时 +1，参与工作区注册缓存的键（见上）。 */
   private connectionGeneration = 0;
-  /**
-   * 设置读取（图像能力 / 展示偏好 / 部署默认）与模型目录读取的请求代号。
-   *
-   * 写入任何读取结果前都要核对它们（见 `readTokenCurrent`）：首连、热重载与同一连接的
-   * 并发刷新都会发请求，普通 HTTP 的旧响应可能比新的更晚回来，不能把旧值写回状态。
-   */
-  private settingsReadSeq = 0;
-  private defaultsReadSeq = 0;
-  private modelsReadSeq = 0;
+  // 三类读取可并行，分别只采纳最后发起的请求。
+  private settingsRead?: symbol;
+  private defaultsRead?: symbol;
+  private modelsRead?: symbol;
   /**
    * 每个窗口**当前选中的新会话根**（工作区根或工作区外目录）。
    *
@@ -10335,14 +10315,17 @@ export class ChatController implements vscode.Disposable {
   private async reloadSettings(): Promise<void> {
     // 先作废更早发出的设置读取（首连或上一次刷新）：它们的迟到响应不能写回下面刚清掉的
     // 默认值缓存，也不能把 `defaultsLoaded` 置回 true 而挡掉这一轮应有的读取。
-    this.settingsReadSeq = (this.settingsReadSeq ?? 0) + 1;
-    this.defaultsReadSeq = (this.defaultsReadSeq ?? 0) + 1;
+    this.defaultsRead = undefined;
     // 部署默认是**有缓存**的（`agent-default-model` 与 `permission` 两个命名空间）：
     // 不清掉就永远读不到新值
     this.defaultModel = undefined;
     this.defaultPermission = undefined;
     this.defaultsLoaded = false;
+    const client = this.client;
+    const generation = this.connectionGeneration;
     await this.refreshImageCaps();
+    // 换线后旧刷新不能再向新连接发起默认读取，抢走它自己已在途的请求。
+    if (client !== this.client || generation !== this.connectionGeneration) return;
     // 模型目录还没到（首连的那一小段窗口）时不读默认模型：标签会退化成裸 id
     // 并被缓存住；那次连接流程自己会在 loadModels 之后读一遍。
     if (this.models.length > 0) await this.loadDefaults();
@@ -10383,35 +10366,27 @@ export class ChatController implements vscode.Disposable {
     return this.imageCaps.get(`${provider}:${model}`) ?? true;
   }
 
-  /** 为一次设置或模型目录读取取号：只有最后发起、仍属当前连接与轮次的那次可以落状态。 */
-  private nextReadToken(
-    kind: "settingsReadSeq" | "defaultsReadSeq" | "modelsReadSeq",
+  /** 旧 HTTP 响应可能晚于换线或同连接热刷新；把请求身份与它的校验绑定，避免校验错通道。 */
+  private beginSettingsRead(
+    kind: "settingsRead" | "defaultsRead" | "modelsRead",
     round?: ConnectionRound,
-  ): ReadToken {
-    const seq = (this[kind] = (this[kind] ?? 0) + 1);
-    return { client: this.client, generation: this.connectionGeneration, seq, round };
-  }
-
-  private readTokenCurrent(
-    token: ReadToken,
-    kind: "settingsReadSeq" | "defaultsReadSeq" | "modelsReadSeq",
-  ): boolean {
-    return (
-      token.seq === this[kind] &&
-      token.client === this.client &&
-      token.generation === this.connectionGeneration &&
-      token.round?.stale() !== true
-    );
+  ): () => boolean {
+    const client = this.client;
+    const generation = this.connectionGeneration;
+    const token = Symbol();
+    this[kind] = token;
+    return () => this[kind] === token && client === this.client &&
+      generation === this.connectionGeneration && !round?.stale();
   }
 
   private async refreshImageCaps(round?: ConnectionRound): Promise<void> {
     const client = this.client;
     if (!client) return;
-    const read = this.nextReadToken("settingsReadSeq", round);
+    const current = this.beginSettingsRead("settingsRead", round);
     try {
       const described = await client.settingsDescribe();
       // 旧连接 / 旧轮次 / 已被更新的读取取代：整份结果作废，不写任何设置状态。
-      if (!this.readTokenCurrent(read, "settingsReadSeq")) return;
+      if (!current()) return;
       const caps = new Map<string, boolean>();
       for (const section of described.namespaces ?? []) {
         const value = section.value as Record<string, any> | null | undefined;
@@ -10482,10 +10457,10 @@ export class ChatController implements vscode.Disposable {
   private async loadModels(round?: ConnectionRound): Promise<void> {
     const client = this.client;
     if (!client) return;
-    const read = this.nextReadToken("modelsReadSeq", round);
+    const current = this.beginSettingsRead("modelsRead", round);
     try {
       const catalog = await client.modelCatalog();
-      if (!this.readTokenCurrent(read, "modelsReadSeq")) return;
+      if (!current()) return;
       this.models = (catalog.groups ?? []).map((group) => ({
         id: group.id,
         name: group.name,
@@ -10502,7 +10477,7 @@ export class ChatController implements vscode.Disposable {
       // 图片能力来自设置命名空间，在选定默认/当前模型前刷新
       await this.refreshImageCaps(round);
       // 等设置期间可能有更新的目录请求或换线：旧这一趟不得继续改默认值与各域。
-      if (!this.readTokenCurrent(read, "modelsReadSeq")) return;
+      if (!current()) return;
       // 部署默认模型可能早已被读成「裸 id、没有档位表」的缓存——`loadDefaults` 不挑
       // 时机（重载窗口恢复会话的 baseline 那条路就会在目录到达前触发），而
       // `defaultsLoaded` 一旦置位就不再重读。目录到手就在这里把展示名 / 思考档位 /
@@ -10572,12 +10547,12 @@ export class ChatController implements vscode.Disposable {
       this.refreshPendingDefaults();
       return;
     }
-    const read = this.nextReadToken("defaultsReadSeq", round);
+    const current = this.beginSettingsRead("defaultsRead", round);
     try {
       const described = await client.settingsDescribe();
       // 旧连接 / 旧轮次 / 已被更新的读取取代：不写默认值，也不置 `defaultsLoaded`，
       // 否则会挡掉新一轮刚作废缓存后应有的读取。
-      if (!this.readTokenCurrent(read, "defaultsReadSeq")) return;
+      if (!current()) return;
       this.defaultsLoaded = true;
       const section = described.namespaces?.find((item) => item.ns === "agent-default-model");
       const value = section?.value as { provider?: string; model?: string; reasoningEffort?: string } | undefined;
