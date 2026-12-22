@@ -32,8 +32,8 @@ import {
 import { classifyTool, parseExitStatus, summaryKeys, terminalFailed } from "../shared/toolMeta";
 import { skillNameFromArgs } from "../shared/skill";
 import { todoChangesFromArgs, TodoHistoryIndex, type TodoChanges } from "../shared/todoChanges";
-import { deriveToolSummary, liveToolSummary, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
-import { applyPatchTargetsOf, argumentPathOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath } from "../shared/toolPath";
+import { deriveToolSummary, liveToolSummary, liveToolSummaryFromReader, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
+import { applyPatchTargetsOf, argumentPathOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath, ToolArgsReader } from "../shared/toolPath";
 import { toolDetailsOf } from "../shared/toolDetails";
 import { extraToolOf } from "../shared/extraTools";
 import {
@@ -654,6 +654,11 @@ export class SessionAdapter {
   private messages: MessageView[] = [];
   private readonly byId = new Map<string, MessageView>();
   private readonly toolSegments = new Map<string, { messageId: string; segmentId: string }>();
+  /**
+   * 每个流式工具行自己的顶层字段增量读取器：只保存扫描位置与字面量区间，随工具
+   * 对象一起回收（WeakMap，不建全局账本）。名称变化 / 参数被整体替换时丢掉重建。
+   */
+  private readonly toolArgsReaders = new WeakMap<ToolCallView, ToolArgsReader>();
   /**
    * 本会话窗口内的待办历史（`todo/write` 快照与 `todo_write` 调用起点）。
    *
@@ -2986,9 +2991,10 @@ export class SessionAdapter {
           tool.status = "running";
           const argsRaw = (tool.input ?? "") + chunk.argumentsDelta;
           // 专用行由参数直接派生视图：Office / CUA 的运行中视图必带 `tool.extra`，
-          // `present` / `read_image` 的摘要与路径另按精确名重算。普通长输入（write 等）
-          // 不做逐帧全量摘要 / diff 解析，只累加 input；timeline_tasks 只在结算后建视图。
-          if (nameChanged || tool.extra !== undefined || name === "present" || name === "read_image") {
+          // 名称变化时也要按新工具重算。普通稳定名（write / web_fetch / read_image 等）
+          // 不做逐帧全量摘要 / diff 解析：只用增量读取器取已闭合的顶层字段，长输入只
+          // 累加 input；timeline_tasks 只在结算后建视图。
+          if (nameChanged || tool.extra !== undefined) {
             // 复用 durable 建卡那条路：按最新累计参数重算摘要 / extra / card / 目标，
             // 原地更新同一段落与工具对象（id / startedAt / 所属消息保持不变）。
             this.upsertToolCall(Date.now(), callId, name, argsRaw, target.id, tool.parentCallId);
@@ -2996,7 +3002,15 @@ export class SessionAdapter {
             // 标题摘要与打开目标只用已闭合的顶层字段刷新：edit / read / write 的
             // file_path 一闭合就显示路径，bash / grep / run_code 等也能先显示各自摘要；
             // 不在这里重算 diff / todo / 整份 JSON，长输入仍只累加 input。
-            const live = liveToolSummary(name, argsRaw);
+            // 读取器只扫新增字符，已闭合字段后续帧直接查询。
+            const reader = this.toolArgsReaderOf(tool);
+            reader.update(argsRaw);
+            // `present` 在参数完整前按原文展示（presentFileNames 的既有口径），完整后
+            // 一次解析成文件名；其它工具暂时没有新的完整字段时保留已有摘要，不用半截
+            // 原始 JSON 覆盖（read_image 也走这一条）。
+            const live = name === "present"
+              ? (reader.complete ? presentFileNames(argsRaw) : argsRaw)
+              : liveToolSummaryFromReader(name, reader);
             if (live !== undefined) {
               tool.detail = live;
               tool.command = live;
@@ -3006,6 +3020,7 @@ export class SessionAdapter {
                 settled: false,
                 isError: false,
                 parentCallId: tool.parentCallId,
+                reader,
               });
             }
             tool.input = argsRaw;
@@ -3487,6 +3502,9 @@ export class SessionAdapter {
       const target = this.byId.get(existing.messageId);
       const segment = target?.segments.find((s) => s.id === existing.segmentId);
       if (target && segment && segment.kind === "tool") {
+        // 这一路是 durable / 名称变化 / 专用视图的完整重算：参数可能被整体替换，
+        // 丢掉旧的增量扫描状态，下一次流式增量按新累计串重建。
+        this.toolArgsReaders.delete(segment.tool);
         segment.tool.name = name;
         segment.tool.parentCallId = effectiveParentCallId;
         segment.tool.detail = summary.detail;
@@ -3554,6 +3572,16 @@ export class SessionAdapter {
       .get(entry.messageId)
       ?.segments.find((candidate) => candidate.id === entry.segmentId);
     return segment?.kind === "tool" ? segment.tool.name : undefined;
+  }
+
+  /** 取这个流式工具行的增量读取器；没有就建一个（随工具对象回收，不建全局账本）。 */
+  private toolArgsReaderOf(tool: ToolCallView): ToolArgsReader {
+    let reader = this.toolArgsReaders.get(tool);
+    if (!reader) {
+      reader = new ToolArgsReader();
+      this.toolArgsReaders.set(tool, reader);
+    }
+    return reader;
   }
 
   private finishToolCall(

@@ -983,6 +983,227 @@ console.log("thinkingStream: tool-call-delta 不给 write 逐帧全量重算且�
 }
 console.log("thinkingStream: tool-call-delta 标题摘要与路径随完整字段提前更新 ✓");
 
+// ---------- A3f. F1 / F6：稳定名流式增量不逐帧解析累计参数，图片读取不抖动 ----------
+{
+  const originalParse = JSON.parse;
+  let tracked = new Set<string>();
+  let parses = 0;
+  let injectedCalls = 0;
+  const injected = function (text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) {
+    injectedCalls += 1;
+    if (typeof text === "string" && tracked.has(text)) parses += 1;
+    return originalParse.call(JSON, text, reviver);
+  } as typeof JSON.parse;
+  try {
+    JSON.parse = injected;
+    // 注入式验证先读回确认生效，再开始计数。
+    assert.strictEqual(JSON.parse, injected, "JSON.parse 注入读回生效");
+    JSON.parse('"__injection_probe__"');
+    assert.strictEqual(injectedCalls, 1, "注入后的 JSON.parse 确实被调用");
+
+    // 1) write：content 在前，32 帧 1 KiB 增量不解析累计参数；file_path 闭合即显示/可打开。
+    {
+      const { adapter, messages } = harness();
+      const t = Date.now();
+      adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+      adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+      const find = () => {
+        const list = toolSegments(messages).filter((segment) => segment.tool.id === "write-content");
+        assert.strictEqual(list.length, 1, "同一 callId 只能有一条工具行");
+        return list[0]!;
+      };
+      let argsRaw = '{"content":"';
+      streamToolDelta(adapter, "att1", 0, "write-content", "write", argsRaw, t + 10);
+      const firstDetail = find().tool.detail;
+      const startedAt = find().tool.startedAt;
+      tracked = new Set<string>();
+      parses = 0;
+      let frame = 1;
+      for (let index = 0; index < 32; index += 1) {
+        const delta = "x".repeat(1024);
+        argsRaw += delta;
+        tracked.add(argsRaw);
+        streamToolDelta(adapter, "att1", frame++, "write-content", undefined, delta, t + 10 + frame);
+      }
+      assert.strictEqual(parses, 0, "write 内容在前：首帧之后 32 帧不 JSON.parse 累计参数");
+      assert.strictEqual(find().tool.detail, firstDetail, "没有闭合摘要字段时标题不被半截参数覆盖");
+      assert.strictEqual(find().tool.input, argsRaw);
+      assert.strictEqual(find().tool.startedAt, startedAt, "增量更新不换节点身份");
+      const tail = '","file_path":"/repo/big.txt"}';
+      argsRaw += tail;
+      tracked.add(argsRaw);
+      streamToolDelta(adapter, "att1", frame++, "write-content", undefined, tail, t + 100);
+      assert.strictEqual(find().tool.detail, "/repo/big.txt", "file_path 闭合后标题显示路径");
+      assert.strictEqual(find().tool.command, "/repo/big.txt");
+      assert.strictEqual(find().tool.filePath, "/repo/big.txt", "绝对 file_path 闭合即可作为打开目标");
+      assert.strictEqual(parses, 0, "file_path 闭合后的末帧也不解析累计参数");
+      adapter.applyEvent({
+        type: "tool/result",
+        seq: 2,
+        time: t + 110,
+        data: {
+          message: {
+            id: "r-write-content",
+            role: "tool",
+            toolCallId: "write-content",
+            source: { kind: "tool", callId: "write-content" },
+            content: [{ type: "text", text: "ok" }],
+          },
+        },
+      });
+      const settled = find().tool;
+      assert.strictEqual(settled.status, "ok");
+      assert.strictEqual(settled.startedAt, startedAt);
+      assert.ok(settled.diff && settled.diff.length > 0, "结算按完整参数补算 diff");
+      assert.strictEqual(settled.detail, "/repo/big.txt");
+    }
+
+    // 2) write：file_path 在前，file_path 一闭合就显示并给出打开目标，后续增量零解析。
+    {
+      const { adapter, messages } = harness();
+      const t = Date.now();
+      adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+      adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+      const find = () => toolSegments(messages).find((segment) => segment.tool.id === "write-path-first")!.tool;
+      let argsRaw = '{"file_path":"/repo/a.ts","content":"';
+      streamToolDelta(adapter, "att1", 0, "write-path-first", "write", argsRaw, t + 10);
+      assert.strictEqual(find().detail, "/repo/a.ts");
+      assert.strictEqual(find().filePath, "/repo/a.ts");
+      tracked = new Set<string>();
+      parses = 0;
+      let frame = 1;
+      for (let index = 0; index < 32; index += 1) {
+        const delta = "y".repeat(1024);
+        argsRaw += delta;
+        tracked.add(argsRaw);
+        streamToolDelta(adapter, "att1", frame++, "write-path-first", undefined, delta, t + 10 + frame);
+      }
+      assert.strictEqual(parses, 0, "file_path 在前时后续 32 帧零解析");
+      assert.strictEqual(find().detail, "/repo/a.ts");
+      assert.strictEqual(find().filePath, "/repo/a.ts");
+      argsRaw += '"}';
+      tracked.add(argsRaw);
+      streamToolDelta(adapter, "att1", frame++, "write-path-first", undefined, '"}', t + 100);
+      assert.strictEqual(parses, 0, "收尾帧仍直接用已闭合 file_path");
+      assert.strictEqual(find().detail, "/repo/a.ts");
+    }
+
+    // 3) web_fetch：url 已闭合但整串未完整时只显示 url，不解析累计参数。
+    {
+      const { adapter, messages } = harness();
+      const t = Date.now();
+      adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+      adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+      const find = () => toolSegments(messages).find((segment) => segment.tool.id === "web-fetch")!.tool;
+      let argsRaw = '{"url":"https://example.com/stream"}';
+      streamToolDelta(adapter, "att1", 0, "web-fetch", "web_fetch", argsRaw, t + 10);
+      assert.strictEqual(find().detail, "https://example.com/stream");
+      assert.strictEqual(find().filePath, undefined, "url 不是工程文件打开目标");
+      tracked = new Set<string>();
+      parses = 0;
+      let frame = 1;
+      for (const delta of [',"maxChars":2000', ',"timeoutMs":5000', "}"]) {
+        argsRaw += delta;
+        tracked.add(argsRaw);
+        streamToolDelta(adapter, "att1", frame++, "web-fetch", undefined, delta, t + 10 + frame);
+      }
+      assert.strictEqual(parses, 0, "web_fetch 后续帧不 JSON.parse 累计参数");
+      assert.strictEqual(find().detail, "https://example.com/stream");
+      assert.strictEqual(find().filePath, undefined);
+    }
+
+    // 4) F6：同一拆帧下普通 read 与 read_image 都保持首帧摘要，file_path 闭合才变路径。
+    for (const name of ["read", "read_image"] as const) {
+      const { adapter, messages } = harness();
+      const t = Date.now();
+      adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+      adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+      const id = `image-${name}`;
+      const find = () => toolSegments(messages).find((segment) => segment.tool.id === id)!.tool;
+      const deltas = ["{", '"file_path":"/tmp/shot', '.png"', "}"];
+      let argsRaw = "";
+      const seen: (string | undefined)[] = [];
+      for (let index = 0; index < deltas.length; index += 1) {
+        const delta = deltas[index]!;
+        argsRaw += delta;
+        if (index === 0) {
+          streamToolDelta(adapter, "att1", index, id, name, delta, t + 10 + index);
+          tracked = new Set<string>();
+          parses = 0;
+        } else {
+          tracked.add(argsRaw);
+          streamToolDelta(adapter, "att1", index, id, undefined, delta, t + 10 + index);
+        }
+        seen.push(find().detail);
+      }
+      assert.deepStrictEqual(
+        seen,
+        ["{", "{", "/tmp/shot.png", "/tmp/shot.png"],
+        `${name}：没有闭合字段时不被半截原始 JSON 覆盖，file_path 闭合即显示路径`,
+      );
+      assert.strictEqual(find().filePath, "/tmp/shot.png");
+      assert.strictEqual(parses, 0, `${name} 拆帧流式不 JSON.parse 累计参数`);
+    }
+
+    // 5) present：完整前按原文展示（既有口径），只在完整帧解析一次文件名。
+    {
+      const { adapter, messages } = harness();
+      const t = Date.now();
+      adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+      adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+      const find = () => toolSegments(messages).find((segment) => segment.tool.id === "present-live")!.tool;
+      let argsRaw = "{";
+      streamToolDelta(adapter, "att1", 0, "present-live", "present", argsRaw, t + 10);
+      tracked = new Set<string>();
+      parses = 0;
+      const partial = '"files":[{"path":"out/a.md"},';
+      argsRaw += partial;
+      tracked.add(argsRaw);
+      streamToolDelta(adapter, "att1", 1, "present-live", undefined, partial, t + 20);
+      assert.strictEqual(find().detail, argsRaw, "present 未完整时按原文展示");
+      assert.strictEqual(parses, 0, "present 半截参数不解析");
+      const complete = '{"path":"out/b.pdf"}]}';
+      argsRaw += complete;
+      tracked.add(argsRaw);
+      streamToolDelta(adapter, "att1", 2, "present-live", undefined, complete, t + 30);
+      assert.strictEqual(find().detail, "out/a.md, out/b.pdf");
+      assert.strictEqual(parses, 1, "present 只在完整帧解析一次文件名");
+    }
+
+    // 6) path：流式期可显示摘要，但打开目标必须等完整合法 JSON；完整帧只解析一次。
+    {
+      const { adapter, messages } = harness();
+      const t = Date.now();
+      adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+      adapter.applyAssistantStream({ type: "start", attemptId: "att1", revision: 1, turn: 1, step: 0 });
+      const find = () => toolSegments(messages).find((segment) => segment.tool.id === "write-via-path")!.tool;
+      let argsRaw = '{"path":"/repo/via-path.ts","content":"';
+      streamToolDelta(adapter, "att1", 0, "write-via-path", "write", argsRaw, t + 10);
+      assert.strictEqual(find().detail, "/repo/via-path.ts", "已闭合 path 可作摘要");
+      assert.strictEqual(find().filePath, undefined, "path 未完整时不能提前打开");
+      tracked = new Set<string>();
+      parses = 0;
+      let frame = 1;
+      for (let index = 0; index < 32; index += 1) {
+        const delta = "z".repeat(1024);
+        argsRaw += delta;
+        tracked.add(argsRaw);
+        streamToolDelta(adapter, "att1", frame++, "write-via-path", undefined, delta, t + 10 + frame);
+      }
+      assert.strictEqual(parses, 0, "path 已闭合但参数未完整时不解析累计参数");
+      assert.strictEqual(find().filePath, undefined, "未完整期间 path 仍不是打开目标");
+      argsRaw += '"}';
+      tracked.add(argsRaw);
+      streamToolDelta(adapter, "att1", frame++, "write-via-path", undefined, '"}', t + 100);
+      assert.strictEqual(find().filePath, "/repo/via-path.ts", "完整合法 JSON 的 path 才成为打开目标");
+      assert.strictEqual(parses, 1, "path 完整帧只做一次完整解析");
+    }
+  } finally {
+    JSON.parse = originalParse;
+  }
+}
+console.log("thinkingStream: 稳定名流式增量不逐帧解析累计参数、read_image 不抖动、path 只在完整 JSON 打开 ✓");
+
 // ---------- A4. 中途挂上（切走再回来 / 重载窗口）：没有 start 帧，要跟基线认领 attempt ----------
 //
 // 现场（用户 2026-09-21 报）：生成中离开这个会话，回来时那一轮会「分裂成两条思考
