@@ -37,4 +37,4 @@
 - [scheduleProjects.ts](<scheduleProjects.ts>) — 注册项目优先、会话目录回退的自动化工作目录候选及默认选择。
 - [cron.ts](<cron.ts>) — 官方 Cron 字段解析器的薄适配，只转拒绝形状；用于任务规范化与草稿比较，不另写 STAR 归约，也不承担时区 / 发生时刻算术。
 - `schedule.ts` — 自动化任务的显示与管理口径：频率 / 相对时间的措辞、运行时间草稿与 `change` 装配、cron 方言校验、时区清单与墙上时钟换算（服务端要求一次提交带上完整的新规则，拼错就是一次静默被拒的保存），以及新代的管理面纯函数（下一次运行时刻、归属过滤、编辑草稿 / 只提交改过的字段 / 冲突重放）。
-- [fileOpen.ts](<fileOpen.ts>) — 正文文件链接的打开方式清单与唯一判据：`FILE_OPEN_EXTENSIONS` 收齐 16 种 Office / WPS 文档、HTML 家族、`.pdf` 与 `.epub`，`offersOpenChoice` 按最终文件名扩展名（大小写不敏感）判断是否命中。正文无 Ctrl/Cmd 时一律发 `openWith: "choose"`，由宿主按 Host 确认后的目标扩展名决定是否弹选择器；仅 Ctrl/Cmd 且命中清单时界面发 `openWith: "default"`。它不决定真实文件或只读副本。
+- [fileOpen.ts](<fileOpen.ts>) — 正文文件链接的打开方式清单与唯一判据：`FILE_OPEN_EXTENSIONS` 收齐 16 种 Office / WPS 文档、HTML 家族、`.pdf` 与 `.epub`，`offersOpenChoice` 按最终文件名扩展名（大小写不敏感）判断是否命中，所有平台均排除文件名含冒号的目标。正文无 Ctrl/Cmd 时一律发 `openWith: "choose"`，由宿主按 Host 确认后的目标决定是否弹选择器；仅 Ctrl/Cmd 且命中清单时界面发 `openWith: "default"`。它不决定真实文件或只读副本。

@@ -99,6 +99,8 @@ VS Code 可以继续作为展示容器：远端内容用带连接与会话身份
 
 是否提供打开方式选择由最终解析出的文件名扩展名决定（大小写不敏感）：`shared/fileOpen.ts` 的 `FILE_OPEN_EXTENSIONS` 是唯一清单，包含 16 种 Office / WPS 文档（`.doc` / `.docx` / `.docm` / `.xls` / `.xlsx` / `.xlsm` / `.ppt` / `.pptx` / `.pptm` / `.odt` / `.ods` / `.odp` / `.rtf` / `.wps` / `.et` / `.dps`）、HTML 家族（`.html` / `.htm` / `.xhtml` / `.shtml`）、`.pdf`、`.epub`。`openFile` 帧的 `openWith?: "choose" | "default"` 与独立的 `real?: true` 是两个维度：正文无 Ctrl/Cmd（普通或 Alt）时一律发 `openWith: "choose"`，由宿主解析并复核目标扩展名后决定是否弹选择器；仅 Ctrl/Cmd 且界面命中清单时发 `openWith: "default"`，未命中的仅 Ctrl/Cmd 只读，Ctrl/Cmd+Alt 仍由 Alt 请求真实文件。`real` 表示 VS Code 档请求真实文件（配置开启或 Alt）。宿主按动作时的执行目录解析目标，在弹选择器或校验前复核；选择器或校验期间换线、切会话、窗口过期时，回来先复核，过期请求不打开任何目标。
 
+`offersOpenChoice` 对所有平台使用同一套文件名限制，避免把 Windows 备用数据流或盘符相对路径交给系统程序。最后一段文件名含冒号时，即使是 POSIX 上合法的 `report:2024.pdf`，也按下表的「其他文件」处理。绝对路径的盘符不在最后一段，链接中的行号也不是文件名的一部分。
+
 | 正文文件链接上的点击 | 命中清单 | 其他文件 |
 |---|---|---|
 | 普通单击 / Shift+单击 | 弹选择器：VS Code、系统默认程序，Windows 另有其他程序（系统「打开方式」对话框） | 配置 `dshChat.openRealFileOnClick` 开启时直接尝试真实文件，否则只读虚拟资源 |
