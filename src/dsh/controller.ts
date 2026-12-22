@@ -14439,6 +14439,8 @@ export class ChatController implements vscode.Disposable {
     }));
     const picked = await vscode.window.showQuickPick(items, {
       placeHolder: vscode.l10n.t("Choose how to open {0}", basename(path)),
+      // Alt+单击后松开 Alt 会让菜单栏短暂抢焦点，保持选择器打开，避免被失焦关闭。
+      ignoreFocusOut: true,
     });
     return picked?.choice;
   }

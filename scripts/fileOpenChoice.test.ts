@@ -403,6 +403,11 @@ function labelsOf(callIndex = 0): { choice?: string; label?: string }[] {
     (quickPickCalls[0]!.options as { placeHolder?: string }).placeHolder,
     "Choose how to open report.pdf",
   );
+  assert.strictEqual(
+    (quickPickCalls[0]!.options as { ignoreFocusOut?: boolean }).ignoreFocusOut,
+    true,
+    "只读档选择器须在 Alt 松开失焦后保持打开",
+  );
   assert.strictEqual(readonlyResult.opened.length, 1);
   assert.strictEqual(readonlyResult.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(readonlyResult.external, []);
@@ -413,6 +418,11 @@ function labelsOf(callIndex = 0): { choice?: string; label?: string }[] {
   assert.strictEqual(quickPickCalls.length, 1, "real 也弹选择器");
   assert.strictEqual(labelsOf()[0]!.label, "Open the real file in VS Code", "real 档标明真实文件");
   assert.strictEqual(labelsOf()[1]!.label, "Open the local original file with the system default app");
+  assert.strictEqual(
+    (quickPickCalls[0]!.options as { ignoreFocusOut?: boolean }).ignoreFocusOut,
+    true,
+    "真实档选择器须在 Alt 松开失焦后保持打开",
+  );
   assert.strictEqual(realResult.opened.length, 1);
   assert.strictEqual(realResult.opened[0]!.scheme, "file");
   assert.strictEqual(realResult.localStats, 1);
