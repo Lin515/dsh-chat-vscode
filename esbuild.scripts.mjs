@@ -217,6 +217,8 @@ const entries = {
   "build/workspace-path.test.mjs": "scripts/workspacePath.test.ts",
   // 真实文件打开的本机判据（平台形态 / 回环端点 / 字节身份）：必须登记
   "build/local-path.test.mjs": "scripts/localPath.test.ts",
+  // 文件链接的打开方式选择（Office 扩展名 / 三选一 QuickPick / 外部启动命令与离线接线）：必须登记
+  "build/file-open-choice.test.mjs": "scripts/fileOpenChoice.test.ts",
   // 工具行 / 产物 / 终端目录三套独立判据：必须登记
   "build/tool-path.test.mjs": "scripts/toolPath.test.ts",
   // 适配器把 parentCallId、meta、seq、turn 透传到上述判据（实时与重放同路）：必须登记
@@ -224,6 +226,8 @@ const entries = {
   // 改动清单坐标关联（根内相对 / 根外绝对 / 规范化根只做确定关联）：必须登记
   "build/changes-path.test.mjs": "scripts/changesPath.test.ts",
   "build/file-links.test.mjs": "scripts/fileLinks.test.ts",
+  // 正文文件链接普通单击的 plainClick 发帧（真组件 + 真点击事件链，离线 jsdom）
+  "build/file-open-click.test.mjs": "scripts/fileOpenClick.test.ts",
   // 正文链接里 Windows 盘符前多出的 `/`（执行世界归一 / 渲染 / 宿主接线）：必须登记
   "build/file-link-paths.test.mjs": "scripts/fileLinkPaths.test.ts",
   // 链接悬停标题与 HTML 文件的浏览器打开（修饰键判据 / 白名单 / 两端接线）：必须登记

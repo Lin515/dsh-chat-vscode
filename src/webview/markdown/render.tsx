@@ -25,8 +25,8 @@ import { post } from "../bridge";
 import { CodeBlock } from "../components/CodeBlock";
 import { MathView } from "../components/MathView";
 import {
-  DEFAULT_FILE_OPEN_POLICY,
   externalLinkUrl,
+  fileOpenFrame,
   fileOpenIntent,
   parseFileLink,
   type FileLinkPort,
@@ -65,8 +65,13 @@ interface RenderContext {
   readonly codeSources: ReadonlyMap<number, CodeSource>;
   readonly fileLinks: FileLinkPort | undefined;
   readonly cwd: string | undefined;
-  /** 文件链接单击档（配置打开后普通单击也走真实文件；见 `fileLinks.ts`）。 */
-  readonly policy: FileOpenPolicy;
+  /**
+   * 文件链接单击档（配置打开后普通单击也走真实文件；见 `fileLinks.ts`）。
+   *
+   * 只有正文由 Message 显式传入（配置关闭时也是显式策略）；工具详情、计划、轨迹
+   * 等辅助 Markdown 缺省 undefined，不应用配置也不发送普通单击标记。
+   */
+  readonly policy: FileOpenPolicy | undefined;
   readonly texts: Texts;
   readonly phase: MarkdownPhase;
   readonly inLink: boolean;
@@ -81,7 +86,7 @@ export interface RenderMarkdownOptions {
   readonly phase: MarkdownPhase;
   readonly fileLinks?: FileLinkPort;
   readonly cwd?: string;
-  /** 文件链接单击档；缺省 = 单击只读副本。 */
+  /** 文件链接单击档；仅正文显式传入，缺省表示非正文、不发送普通单击标记。 */
   readonly policy?: FileOpenPolicy;
   readonly texts: Texts;
 }
@@ -98,7 +103,7 @@ export function renderMarkdownDocument(
     codeSources: document.codeSources,
     fileLinks: options.fileLinks,
     cwd: options.cwd,
-    policy: options.policy ?? DEFAULT_FILE_OPEN_POLICY,
+    policy: options.policy,
     texts: options.texts,
     phase: options.phase,
     inLink: false,
@@ -784,17 +789,7 @@ function openMarkdownFile(
   context: RenderContext,
 ): void {
   const intent = fileOpenIntent(event, path, context.policy);
-  if (intent === "browser") {
-    post({ type: "openFileInBrowser", path });
-    return;
-  }
-  post({
-    type: "openFile",
-    path,
-    line,
-    link: true,
-    ...(intent === "real" ? { real: true } : {}),
-  });
+  post(fileOpenFrame(path, line, intent));
 }
 
 interface ImageState {

@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { isBrowserOpenableFile } from "../src/shared/webFile";
 import {
   browserOpenRequested,
+  fileOpenFrame,
   fileOpenIntent,
   fileOpenPolicy,
   showsAltFileHint,
@@ -111,9 +112,44 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
     "read",
     "Ctrl/Cmd 单击普通文件仍是只读预览（单击档只改无修饰键的单击）",
   );
-  // 缺省 / 坏值都当关闭
-  assert.strictEqual(fileOpenIntent(plain, "src/a.ts", fileOpenPolicy(undefined)), "read");
-  assert.strictEqual(fileOpenIntent(plain, "src/a.ts", fileOpenPolicy(false)), "read");
+  // 缺省 / 坏值都当关闭；但显式传入（即便配置关闭）仍属于正文策略，普通只读单击要标记。
+  assert.strictEqual(fileOpenIntent(plain, "src/a.ts", fileOpenPolicy(undefined)), "plainRead");
+  assert.strictEqual(fileOpenIntent(plain, "src/a.ts", fileOpenPolicy(false)), "plainRead");
+  // 未传 policy 的非正文入口既不吃配置，也不产生 plainClick 标记。
+  assert.strictEqual(fileOpenIntent(plain, "src/a.ts"), "read");
+  assert.strictEqual(fileOpenIntent(plain, "out/index.html"), "read");
+
+  const clickDefault = fileOpenPolicy(false);
+  const shift = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: true };
+  // Shift 跟随普通单击；与 Ctrl/Cmd、Alt 的组合由 jsdom 真实点击覆盖。
+  assert.strictEqual(fileOpenIntent(shift, "src/a.ts", clickDefault), "plainRead");
+  assert.strictEqual(fileOpenIntent(shift, "src/a.ts", clickReal), "real");
+
+  // 发帧集中构造：只有 plainRead 带 plainClick；read / real / browser 的旧字段不变。
+  assert.deepStrictEqual(fileOpenFrame("src/a.ts", 12, "plainRead"), {
+    type: "openFile",
+    path: "src/a.ts",
+    line: 12,
+    link: true,
+    plainClick: true,
+  });
+  assert.deepStrictEqual(fileOpenFrame("src/a.ts", undefined, "read"), {
+    type: "openFile",
+    path: "src/a.ts",
+    line: undefined,
+    link: true,
+  });
+  assert.deepStrictEqual(fileOpenFrame("src/a.ts", undefined, "real"), {
+    type: "openFile",
+    path: "src/a.ts",
+    line: undefined,
+    link: true,
+    real: true,
+  });
+  assert.deepStrictEqual(fileOpenFrame("out/index.html", undefined, "browser"), {
+    type: "openFileInBrowser",
+    path: "out/index.html",
+  });
   // 单击已是真实文件时省掉 Alt 提示（动作仍保留）
   assert.strictEqual(showsAltFileHint(clickReal), false);
   assert.strictEqual(showsAltFileHint(fileOpenPolicy(undefined)), true);

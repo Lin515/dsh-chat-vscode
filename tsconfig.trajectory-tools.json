@@ -78,8 +78,10 @@
     // 预设胶囊回帧前连点：浏览器入口与生产组件点击断言
     "scripts/agentPresetChipBrowser.test.ts",
     "scripts/agentPresetChipBrowser.tsx",
-    // 正文链接盘符归一的回归，与子代理悬停冻结（真渲染生产目录行的浏览器夹具）
+    // 正文链接盘符归一的回归、文件链接普通单击发帧（真渲染生产组件的浏览器夹具），与子代理悬停冻结
     "scripts/fileLinkPaths.test.ts",
+    "scripts/fileOpenClick.test.ts",
+    "scripts/fileOpenClickBrowser.tsx",
     "scripts/subagentHover.test.ts",
     "scripts/subagentHoverBrowser.tsx",
     // ESC 归属链回归（手写事件链驱动 webview 的真处理器，依赖闭包会走到 TSX 组件）

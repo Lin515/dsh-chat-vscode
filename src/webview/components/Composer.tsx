@@ -1238,7 +1238,8 @@ export function Composer({
                     ? texts.placeholderFollowUp
                     : texts.placeholderFirst
               }
-              // 草稿里的引用：Alt 打开真实文件，Ctrl/Cmd 打开引用（原有的只读动作）。
+              // 草稿里的引用：Alt 打开真实文件，Ctrl/Cmd 打开引用（原有的只读动作，不是
+              // 正文普通单击，不携带 plainClick 标记）。
               // 文本域是**纯文本**，做不出真正的行内链接，只能按光标位置判（见 `../mentionOpen`）。
               title={texts.mentionClickHint(altLabel(), modifierLabel())}
               {...completion.textareaProps}

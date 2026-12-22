@@ -5,7 +5,8 @@
  * 已发出消息里的链接（`components/Message.tsx` 的 `renderMentionText`）与草稿区的
  * Ctrl/Cmd+单击（`components/Composer.tsx`）共用这一份分派，三档目标各一条帧：
  *
- * - 文件 → 按 `FileOpenIntent` 三档：普通 `openFile`（只读虚拟资源）、
+ * - 文件 → 按 `FileOpenIntent` 分档：`openFile` 的只读虚拟资源（正文普通只读单击
+ *   带 `plainClick: true`，草稿 Ctrl/Cmd 等非普通单击走的 `read` 不带）、
  *   `real: true`（Alt，或 `dshChat.openRealFileOnClick` 打开后的普通单击，
  *   可编辑的真实文件）、`openFileInBrowser`（Ctrl/Cmd + HTML，原有系统浏览器动作）；
  * - 目录 → `revealPath`（宿主在资源管理器里展开它）；
@@ -16,15 +17,16 @@
  * 按动作时的执行目录解析，缺失时回退创建目录；已有绝对记录路径不重算。
  */
 import { post } from "./bridge";
-import type { FileOpenIntent } from "./fileLinks";
+import { fileOpenFrame, type FileOpenIntent } from "./fileLinks";
 import { mentionAt, type MentionLinkTarget } from "./mentionLinks";
 
 /**
  * 按目标种类打开一条引用。
  *
- * @param intent 只对文件目标有意义：`"read"` 普通只读、`"real"` 可编辑真实文件
- *   （Alt，或配置打开后的普通单击）、`"browser"` Ctrl/Cmd + HTML 交系统浏览器。
- *   目录 / 会话 / 命令目标忽略它。
+ * @param intent 只对文件目标有意义：`"plainRead"` 正文普通只读单击（带
+ *   `plainClick`）、`"read"` 不带普通单击标记的只读（草稿 Ctrl/Cmd 与非正文）、
+ *   `"real"` 可编辑真实文件（Alt，或配置打开后的普通单击）、`"browser"`
+ *   Ctrl/Cmd + HTML 交系统浏览器。目录 / 会话 / 命令目标忽略它。
  */
 export function openMentionTarget(
   target: MentionLinkTarget,
@@ -36,17 +38,7 @@ export function openMentionTarget(
       openCommand?.(target.name);
       return;
     case "file":
-      if (intent === "browser") {
-        post({ type: "openFileInBrowser", path: target.path });
-      } else {
-        post({
-          type: "openFile",
-          path: target.path,
-          line: target.line,
-          link: true,
-          ...(intent === "real" ? { real: true } : {}),
-        });
-      }
+      post(fileOpenFrame(target.path, target.line, intent));
       return;
     case "directory":
       post({ type: "revealPath", path: target.path });

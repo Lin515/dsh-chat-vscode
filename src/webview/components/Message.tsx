@@ -157,8 +157,9 @@ function renderMentionText(
           className="mention-link"
           title={mentionTitle(texts, target, policy, cwd)}
           onClick={(event) => {
-            // 已发出的引用：普通单击默认只读预览；配置打开后与 Alt 一样走
-            // 可编辑的真实文件；Ctrl/Cmd + HTML 文件仍可交给系统浏览器。
+            // 已发出的引用：普通单击默认只读预览（正文入口的只读档带 plainClick，
+            // 供宿主区分）；配置打开后与 Alt 一样走可编辑的真实文件；Ctrl/Cmd +
+            // HTML 文件仍可交给系统浏览器，Ctrl/Cmd + 非 HTML 只读但不标记。
             const intent = target.kind === "file"
               ? fileOpenIntent(event, target.path, policy)
               : "read";

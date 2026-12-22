@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
@@ -67,6 +68,14 @@ import { readAttachmentTarget, readOriginalTarget, writeAttachmentTarget } from 
 import { saveChatImage } from "./imageFiles";
 import { ConfigChangeRouter } from "./configChanges";
 import { fileChangeKind, isNotFoundError, resolveChipPath, sessionCreationCwd, splitPathLineSuffix, type FileExistence } from "./fileChange";
+import {
+  buildExternalOpenCommand,
+  externalOpenSpawnOptions,
+  fileOpenChoices,
+  offersOpenChoice,
+  type ExternalOpenMode,
+  type FileOpenChoice,
+} from "./externalOpen";
 import { missingDirectoryEntries, parentDirectoryEntry } from "./fileRefListing";
 import {
   hostPlatform,
@@ -11073,6 +11082,7 @@ export class ChatController implements vscode.Disposable {
           message.link === true,
           message.changes,
           message.real === true,
+          message.plainClick === true,
         );
         break;
       }
@@ -14045,6 +14055,10 @@ export class ChatController implements vscode.Disposable {
    * stat 到」当成历史对比的前提——文件在本轮之后被删掉，删除对比仍然打得开。
    * 快照不可用或新文件仍在时才回落普通打开。没有坐标时不再查本机 git。
    * `real` 与 `diff` 同时出现时以 `real` 为准：显式要编辑，不再转成对比。
+   * `plainClick` 只由正文链接的普通只读单击带 `true`，Shift+单击与普通单击同档，
+   * Ctrl/Cmd 等其它修饰键不进入这一档：只有这一档在 `fromLink`、Office/WPS 扩展名
+   * 命中且非 `real` / `diff` / 带 `changes` 时先弹打开方式选择器；缺标记（旧界面、
+   * Ctrl/Cmd 只读、文件芯片等）保持直接打开。
    *
    * **带坐标时 Host 清单是权威**：路径取清单里那一行的原始拼写（不信 webview 传来的
    * 拼写），根取该轮记录的目录（`changesTurnRoot`：清单 `cwd`，旧 Host 缺字段时回退
@@ -14065,6 +14079,7 @@ export class ChatController implements vscode.Disposable {
     fromLink = false,
     changes?: ChangeCoordinates,
     real = false,
+    plainClick = false,
   ): Promise<void> {
     const notifySession = viewId ? this.viewSessions.get(viewId) : undefined;
     const client = this.client;
@@ -14081,6 +14096,13 @@ export class ChatController implements vscode.Disposable {
       }
       return;
     }
+    // 下文多处 await 都可能跨过换线或切会话。每次回到同步段都复核这次打开的连接、
+    // 文件访问器与窗口绑定的会话是否仍是发起时那一份；过期就作废，不读盘也不打开
+    // 旧资源。没有窗口身份（viewId 缺省）时只看连接与访问器。
+    const stillCurrent = (): boolean =>
+      this.client === client &&
+      this.hostFiles === access &&
+      (viewId === undefined || this.viewSessions.get(viewId) === sessionId);
     // 带清单坐标：**只有 Host 清单确认了该行**才有可信的目标与根。清单还没到 / 已
     // 不可用 / 下标越界 / 摘要字段坏掉时一律不猜——既不拿创建目录当根，也不拿 webview
     // 传来的拼写或扩展宿主的 cwd 顶替（见下面 `trusted` 那一段）。
@@ -14089,7 +14111,7 @@ export class ChatController implements vscode.Disposable {
     let trusted = changes === undefined;
     if (changes) {
       const summary = await this.changesSummaryFor(sessionId, changes.seq);
-      if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
+      if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
       const listed = summary?.files[changes.index];
       // 有效摘要缺 `cwd` = 旧 Host（清单由创建目录的快照产出）：按原规则回退创建目录；
       // 有 `cwd` 就按 Host 记录的该轮根解析。路径取清单里的原始拼写，不信 webview。
@@ -14108,7 +14130,7 @@ export class ChatController implements vscode.Disposable {
     // 当前文件读不到只影响「补上下文」，不影响快照本身。显式真实文件优先。
     if (!real && diff === true && changes) {
       if (await this.openAgentChanges(sessionId, turnRoot, changes)) return;
-      if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
+      if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
     }
     // 没有可信目标（清单不可用 / 下标越界 / 摘要坏掉 / 相对拼写且无任何可信根）：
     // **不降级打开猜出来的文件**。相对拼写只能交给 Host 按创建根或 sandbox 根解释，
@@ -14129,7 +14151,7 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     const target = await this.statOpenTarget(access, sessionId, openPath, line, changes ? "literal" : "reference");
-    if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
+    if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
     if (target.kind === "absent") {
       this.log(`[open] 执行世界明确没有这个文件：${openPath}`);
       if (viewId) {
@@ -14157,18 +14179,52 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     const opened = target;
+    if (
+      !real &&
+      diff !== true &&
+      changes === undefined &&
+      fromLink &&
+      plainClick &&
+      offersOpenChoice(opened.stat.absolutePath)
+    ) {
+      const choice = await this.chooseFileOpenMode(opened.stat.absolutePath);
+      // 选择器期间可能已换线或切走窗口：回来先复核，过期绝不读盘也不要再开旧资源。
+      if (!stillCurrent()) return;
+      if (choice === undefined) return; // 用户按 Esc / 关掉选择器：什么都不做
+      if (choice !== "vscode") {
+        const mode: ExternalOpenMode = choice === "externalOther" ? "other" : "default";
+        if (await this.verifyLocalFileCopy(access, sessionId, opened.stat)) {
+          if (!stillCurrent()) return; // 校验期间已过期：不启动外部程序
+          try {
+            await this.launchFileExternally(opened.stat.absolutePath, mode);
+            this.log(
+              `[open] 已交给系统${mode === "other" ? "「打开方式」对话框" : "默认程序"}：${opened.stat.absolutePath}`,
+            );
+            return;
+          } catch (error) {
+            this.log(
+              `[open] 系统程序打开失败 ${opened.stat.absolutePath}：${this.describeError(error)}`,
+            );
+            if (viewId) {
+              this.notify({
+                sessionId: notifySession,
+                level: "warn",
+                kind: "openExternalFailed",
+                text: "@openExternalFailed",
+              });
+            }
+            return;
+          }
+        }
+        if (!stillCurrent()) return; // 校验期间已过期：不提示旧会话，也不开只读资源
+        // 本机没有可信的真实副本：与 Alt 真实文件同一口径，提示并回退只读虚拟资源。
+        this.reportRealFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
+      }
+    }
     if (real) {
       if (await this.openRealFile(access, sessionId, opened.stat, opened.line)) return;
-      if (this.client !== client || this.hostFiles !== access) return; // 迟到结果属于旧连接
-      this.log(`[open] 真实文件不可用，回退只读虚拟资源：${opened.stat.absolutePath}`);
-      if (viewId) {
-        this.notify({
-          sessionId: notifySession,
-          level: "warn",
-          kind: "realFileUnavailable",
-          text: "@realFileUnavailable",
-        });
-      }
+      if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
+      this.reportRealFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
     }
     const uri = remoteFileUri({
       connectionId: access.connectionId,
@@ -14196,23 +14252,36 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 尝试把执行世界文件当**本机真实文件**打开（Alt 那一档）。
-   *
-   * 三道门缺一不可：
-   * 1. Host 给的绝对路径形态属于扩展宿主平台（Windows 盘符 / UNC，POSIX `/`）；
-   * 2. 本机 `workspace.fs` 能 stat 到同一个普通文件，且大小与 Host 报告一致；
-   * 3. 文件不超过 {@link REAL_FILE_VERIFY_BYTES}，并与 Host `readBytes` 逐字节一致。
-   *
-   * 连接类型（内部 / 外部 / 桌面端）不参与准入：外部连接也可能就是本机执行世界，
-   * 只要本机同路径文件的内容一致就按真实文件打开。任何一道失败都返回 `false`，
-   * 由调用方回退现有的只读虚拟资源并提示——绝不因为本机有同路径文件就直接打开。
-   * 超过校验上限的文件无法证明内容一致，同样回退。成功时返回 `true`。
+   * 真实副本不可用时的统一回退提示：记日志并给发起会话一条通知，调用方随后落到
+   * 只读虚拟资源。Alt / 配置直开与选择器里的系统程序档共用这一处文案与归属。
    */
-  private async openRealFile(
+  private reportRealFileUnavailable(
+    viewId: string | undefined,
+    sessionId: string | undefined,
+    path: string,
+  ): void {
+    this.log(`[open] 真实文件不可用，回退只读虚拟资源：${path}`);
+    if (!viewId) return;
+    this.notify({
+      sessionId,
+      level: "warn",
+      kind: "realFileUnavailable",
+      text: "@realFileUnavailable",
+    });
+  }
+
+  /**
+   * 校验「执行世界报告的文件」与扩展宿主本机同路径文件确实是同一份内容。
+   *
+   * 「在编辑器打开真实文件」与「交给系统默认程序 / 打开方式对话框」都先走这一关：
+   * 只有本机同路径存在、是普通文件、大小一致，且在大小上限内逐字节一致才返回 true。
+   * 任一项不满足只记日志并返回 false，由调用方决定提示与只读回退；绝不凭文件名就把
+   * 本机另一份文件交给外部程序。
+   */
+  private async verifyLocalFileCopy(
     access: HostFileAccess,
     sessionId: string,
     stat: HostFileStat,
-    line?: number,
   ): Promise<boolean> {
     const platform = localPlatform(process.platform);
     if (!isLocalAbsolutePath(stat.absolutePath, platform)) {
@@ -14252,6 +14321,25 @@ export class ChatController implements vscode.Disposable {
       this.log(`[open] 真实文件的本机校验失败 ${stat.absolutePath}：${this.describeError(error)}`);
       return false;
     }
+    return true;
+  }
+
+  /**
+   * 尝试把执行世界文件当**本机真实文件**打开（Alt 那一档）。
+   *
+   * 先经 {@link verifyLocalFileCopy} 过三道门：路径形态属于扩展宿主平台、本机是同一份
+   * 普通文件且大小一致、在大小上限内逐字节一致。任何一道失败都返回 `false`，由调用方
+   * 回退现有的只读虚拟资源并提示——绝不因为本机有同路径文件就直接打开。
+   * 成功时用 `file:` 打开可编辑的真实文件。
+   */
+  private async openRealFile(
+    access: HostFileAccess,
+    sessionId: string,
+    stat: HostFileStat,
+    line?: number,
+  ): Promise<boolean> {
+    if (!(await this.verifyLocalFileCopy(access, sessionId, stat))) return false;
+    const uri = vscode.Uri.file(stat.absolutePath);
     try {
       if (isLineNumber(line)) {
         try {
@@ -14276,6 +14364,58 @@ export class ChatController implements vscode.Disposable {
       this.log(`[open] 真实文件打开失败 ${stat.absolutePath}：${this.describeError(error)}`);
       return false;
     }
+  }
+
+  /**
+   * 点 Office 文件链接时询问这次要怎样打开。
+   *
+   * 原生 QuickPick（VS Code 主题、键盘与无障碍都由编辑器接管）。第一项是原来的只读
+   * 虚拟资源路径；第二、三项走系统桌面程序，只有本机真实副本校验通过时才可打开。
+   * 返回 undefined 表示用户取消（调用方不应再打开任何东西）。
+   */
+  private async chooseFileOpenMode(path: string): Promise<FileOpenChoice | undefined> {
+    interface ChoiceItem extends vscode.QuickPickItem {
+      readonly choice: FileOpenChoice;
+    }
+    const labels: Record<FileOpenChoice, string> = {
+      vscode: vscode.l10n.t("Open in VS Code"),
+      externalDefault: vscode.l10n.t("Open with the system default app"),
+      externalOther: vscode.l10n.t("Open with another program…"),
+    };
+    const items: ChoiceItem[] = fileOpenChoices(process.platform).map((choice) => ({
+      label: labels[choice],
+      choice,
+    }));
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: vscode.l10n.t("Choose how to open {0}", basename(path)),
+    });
+    return picked?.choice;
+  }
+
+  /**
+   * 把已经校验过的本机文件交给桌面程序。
+   *
+   * `default` = 文件类型当前关联的默认程序；`other` = Windows「打开方式」对话框。
+   * 具体命令由 `externalOpen.buildExternalOpenCommand` 纯函数按平台构造。独立方法便于
+   * 离线测试用替身记录调用，不真的弹出 WPS。子进程固定不走 shell；Windows 的原始
+   * Unicode 路径只经子进程环境传入，并与父环境合并（见 `externalOpenSpawnOptions`）。
+   */
+  private async launchFileExternally(path: string, mode: ExternalOpenMode): Promise<void> {
+    const command = buildExternalOpenCommand(process.platform, path, mode);
+    if (command === undefined) {
+      throw new Error(`当前平台 ${process.platform} 不支持外部打开方式 ${mode}`);
+    }
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        command.file,
+        [...command.args],
+        { ...externalOpenSpawnOptions(command), windowsHide: true },
+        (error) => {
+          if (error) reject(error);
+          else resolve();
+        },
+      );
+    });
   }
 
   /**
