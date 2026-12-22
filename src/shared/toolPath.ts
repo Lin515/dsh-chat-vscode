@@ -302,8 +302,18 @@ export class ToolArgsReader {
  * 一次性结构完整判断（不调用 `JSON.parse`）：整串是单个 JSON 对象、字符串与转义
  * 合法、嵌套括号匹配、结尾只有空白。不校验数字 / 字面量拼写，不能替代
  * `JSON.parse`；调用方仍须 `try/catch`。正文或嵌套里的 `}` 不会被当成结尾。
+ *
+ * 先做 O(1) 候选快筛：跳过首尾 JSON 空白后，首字符不是 `{` 或末字符不是 `}`
+ * 就直接 false，不扫描全文（流式累计串每帧增长时，绝大多数帧在首尾就返回）；
+ * 首尾恰好是 `{` / `}` 但位于未闭合字符串里的情况仍交给完整结构扫描判定。
  */
 export function isCompleteJsonObject(raw: string): boolean {
+  let head = 0;
+  while (head < raw.length && isJsonWhitespace(raw[head] as string)) head += 1;
+  if (raw[head] !== "{") return false;
+  let tail = raw.length - 1;
+  while (tail >= 0 && isJsonWhitespace(raw[tail] as string)) tail -= 1;
+  if (tail < 0 || raw[tail] !== "}") return false;
   const reader = new ToolArgsReader();
   reader.update(raw);
   return reader.complete;

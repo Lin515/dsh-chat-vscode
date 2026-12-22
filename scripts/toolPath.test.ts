@@ -113,9 +113,11 @@ console.log("toolPath: 参数路径的精确参数门（含流式完整 file_pat
 {
   assert.strictEqual(isCompleteJsonObject('{"a":{"b":[1,2]},"c":"}"}'), true);
   assert.strictEqual(isCompleteJsonObject('{"a":"unterminated}'), false, "未闭合字符串即使末尾是 } 也不完整");
+  assert.strictEqual(isCompleteJsonObject('{"a":"tail}"'), false, "末尾恰是 } 但仍在未闭合字符串里");
   assert.strictEqual(isCompleteJsonObject('{"a":"\\q"}'), false, "非法转义不完整");
   assert.strictEqual(isCompleteJsonObject('{"a":[1,2}'), false, "括号不匹配不完整");
   assert.strictEqual(isCompleteJsonObject('{"a":1} trailing'), false, "尾随非空白不完整");
+  assert.strictEqual(isCompleteJsonObject('{"a":1} ]'), false, "末尾候选不是 }");
   assert.strictEqual(isCompleteJsonObject("[]"), false, "只认 JSON 对象");
   assert.strictEqual(isCompleteJsonObject(""), false);
   assert.strictEqual(isCompleteJsonObject(' {"a":1}\n'), true);

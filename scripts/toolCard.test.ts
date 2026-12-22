@@ -334,11 +334,19 @@ function settled(
   const originalParse = JSON.parse;
   let accumulated = "";
   let parses = 0;
-  JSON.parse = function (text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) {
+  let injectedCalls = 0;
+  const injected = function (text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) {
+    injectedCalls += 1;
     if (text === accumulated) parses += 1;
     return originalParse.call(JSON, text, reviver);
   } as typeof JSON.parse;
   try {
+    JSON.parse = injected;
+    // 注入式验证先读回确认生效，再开始计数。
+    assert.strictEqual(JSON.parse, injected, "JSON.parse 注入读回生效");
+    JSON.parse('"__injection_probe__"');
+    assert.strictEqual(injectedCalls, 1, "注入后的 JSON.parse 确实被调用");
+    parses = 0;
     const reader = new ToolArgsReader();
     accumulated = '{"content":"';
     reader.update(accumulated);
