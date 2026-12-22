@@ -18,7 +18,14 @@
  */
 import assert from "node:assert";
 import type { ToolCardView } from "../src/shared/chat";
-import { deriveToolSummary, liveToolSummary, todoProgressOf, toolCardOf } from "../src/shared/toolCard";
+import {
+  deriveToolSummary,
+  liveToolSummary,
+  liveToolSummaryFromReader,
+  todoProgressOf,
+  toolCardOf,
+} from "../src/shared/toolCard";
+import { ToolArgsReader } from "../src/shared/toolPath";
 
 /** 结算成功的一条工具结果（真实形状：内容块恰好一个 text）。 */
 function settled(
@@ -321,6 +328,52 @@ function settled(
   );
   assert.strictEqual(liveToolSummary("edit", '{"file_path":""'), undefined);
 }
+
+// ---------- 7c. 增量读取器：复用扫描状态，不逐帧 JSON.parse 累计参数 ----------
+{
+  const originalParse = JSON.parse;
+  let accumulated = "";
+  let parses = 0;
+  JSON.parse = function (text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) {
+    if (text === accumulated) parses += 1;
+    return originalParse.call(JSON, text, reviver);
+  } as typeof JSON.parse;
+  try {
+    const reader = new ToolArgsReader();
+    accumulated = '{"content":"';
+    reader.update(accumulated);
+    let summary = liveToolSummaryFromReader("write", reader);
+    for (let index = 0; index < 32; index += 1) {
+      accumulated += "x".repeat(1024);
+      reader.update(accumulated);
+      summary = liveToolSummaryFromReader("write", reader) ?? summary;
+    }
+    assert.strictEqual(summary, undefined, "内容在前且没有闭合摘要字段时不猜");
+    assert.strictEqual(parses, 0, "write 内容增量不 JSON.parse 累计参数");
+    accumulated += '","file_path":"/repo/a.ts"}';
+    reader.update(accumulated);
+    assert.strictEqual(liveToolSummaryFromReader("write", reader), "/repo/a.ts");
+    assert.strictEqual(parses, 0, "file_path 闭合后直接返回路径，不解析整串");
+  } finally {
+    JSON.parse = originalParse;
+  }
+
+  // 增量入口与一次性入口对同一累计串给出相同摘要。
+  for (const [name, raw] of [
+    ["edit", '{"file_path":"/repo/a.ts","old_string":"old'],
+    ["write", '{"path":"src/b.ts","content":"unfinished'],
+    ["bash", '{"command":"npm test","description":'],
+    ["grep", '{"pattern":"needle","path":"src'],
+    ["web_fetch", '{"url":"https://example.com","max'],
+    ["skill", '{"name":"dsh-doc","args":'],
+    ["unknown_tool", '{"payload":{"x":"nested"},"q":"later'],
+  ] as const) {
+    const reader = new ToolArgsReader();
+    reader.update(raw);
+    assert.strictEqual(liveToolSummaryFromReader(name, reader), liveToolSummary(name, raw), `${name} 增量与一次性摘要一致`);
+  }
+}
+console.log("toolCard: 增量摘要不逐帧解析累计参数、与一次性入口一致 ✓");
 
 // ---------- 8. todo_write：进度数字（官方 TodoRow 的 planSummary） ----------
 {

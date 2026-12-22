@@ -67,6 +67,370 @@ function pickString(args: Record<string, unknown>, keys: readonly string[]): str
   return undefined;
 }
 
+/** 一个 JSON 字符串字面量（含两端引号）在累计参数串里的区间。 */
+interface StringRange {
+  start: number;
+  end: number;
+}
+
+type ArgsReaderState =
+  | "start"
+  | "key"
+  | "colon"
+  | "value"
+  | "primitive"
+  | "container"
+  | "afterValue"
+  | "done"
+  | "dead";
+
+/** JSON 只认这四种空白；其它字符（如 NBSP）不是合法 JSON 分隔。 */
+function isJsonWhitespace(character: string): boolean {
+  return character === " " || character === "\t" || character === "\n" || character === "\r";
+}
+
+/**
+ * 顶层字符串字段的增量读取器（只服务流式标题 / 运行中详情的必要字段）。
+ *
+ * 与 `JSON.parse` 无关：只跟踪顶层对象结构，记录顶层字符串字面量的区间，按需解码。
+ * - `update(argsRaw)` 按累计串调用，只扫描上次之后新增的字符（不做整串前缀比较）；
+ *   已闭合字段只留下区间，后续帧直接查询，不重扫也不复制正文。
+ * - 假定每次传入的是上次的前缀扩展；长度变短会自动 `reset()`，等长或非追加替换
+ *   请调用方 `reset()` / 重建实例。
+ * - 只认**顶层**字段：嵌套对象 / 数组里的同名键不参与；非字符串值只跳过。
+ * - `complete` 只表示**结构完整**（括号平衡、字符串与转义合法、结尾只有空白），
+ *   不校验数字与 `true` / `false` / `null` 的拼写；它只用于决定是否值得尝试
+ *   `JSON.parse`，不替代 `JSON.parse` 的合法性判定。
+ */
+export class ToolArgsReader {
+  private text = "";
+  private at = 0;
+  private state: ArgsReaderState = "start";
+  private pendingKey: string | undefined;
+  private stringRole: "key" | "top" | "nested" | undefined;
+  private stringStart = 0;
+  private pendingEscape = false;
+  private hexRemaining = 0;
+  private brackets: string[] = [];
+  /** 每个顶层键**首次出现**的字符串字面量区间；首次是非字符串时不在表里。 */
+  private readonly fieldRanges = new Map<string, StringRange>();
+  private readonly seenKeys = new Set<string>();
+  /** 所有顶层字符串值（含重复键），按出现顺序，供 `firstString()` 使用。 */
+  private readonly stringRanges: StringRange[] = [];
+  private firstStringNextRange = 0;
+  private firstStringValue: string | undefined;
+
+  /**
+   * 传入最新累计参数串。只扫新增字符；缩短自动重置。返回 void。
+   * 不比较整串前缀：等长或非追加替换必须由调用方 `reset()` / 重建。
+   */
+  update(argsRaw: string): void {
+    if (argsRaw.length < this.text.length) this.reset();
+    if (argsRaw.length === this.text.length) return;
+    this.text = argsRaw;
+    this.scan();
+  }
+
+  /** 整串目前是结构完整、无尾随非空白的 JSON 对象。 */
+  get complete(): boolean {
+    return this.state === "done";
+  }
+
+  /** 已扫描到的字符位置（进度）。 */
+  get scannedLength(): number {
+    return this.at;
+  }
+
+  /** 该顶层键是否已经出现过（任意值类型，值是否闭合看 `complete`）。 */
+  hasField(key: string): boolean {
+    return this.seenKeys.has(key);
+  }
+
+  /**
+   * 该顶层键**首次出现**且已闭合的字符串值；未出现 / 未闭合 / 不是字符串 → undefined。
+   * 空串原样返回 `""`。按需从字面量区间解码，不缓存解码后的正文。
+   */
+  stringField(key: string): string | undefined {
+    const range = this.fieldRanges.get(key);
+    if (range === undefined) return undefined;
+    return decodeJsonString(this.text.slice(range.start, range.end));
+  }
+
+  /** 按给定键顺序取第一个非空已闭合顶层字符串（只查已扫描到的字段）。 */
+  firstStringOf(keys: readonly string[]): string | undefined {
+    for (const key of keys) {
+      const value = this.stringField(key);
+      if (value !== undefined && value !== "") return value;
+    }
+    return undefined;
+  }
+
+  /** 按出现顺序取第一个已闭合的非空顶层字符串。 */
+  firstString(): string | undefined {
+    if (this.firstStringValue !== undefined) return this.firstStringValue;
+    while (this.firstStringNextRange < this.stringRanges.length) {
+      const range = this.stringRanges[this.firstStringNextRange++]!;
+      const value = decodeJsonString(this.text.slice(range.start, range.end));
+      if (value !== undefined && value !== "") {
+        this.firstStringValue = value;
+        return value;
+      }
+    }
+    return undefined;
+  }
+
+  reset(): void {
+    this.text = "";
+    this.at = 0;
+    this.state = "start";
+    this.pendingKey = undefined;
+    this.stringRole = undefined;
+    this.stringStart = 0;
+    this.pendingEscape = false;
+    this.hexRemaining = 0;
+    this.brackets = [];
+    this.fieldRanges.clear();
+    this.seenKeys.clear();
+    this.stringRanges.length = 0;
+    this.firstStringNextRange = 0;
+    this.firstStringValue = undefined;
+  }
+
+  private scan(): void {
+    const text = this.text;
+    while (this.at < text.length && this.state !== "dead") {
+      const character = text[this.at] as string;
+      if (this.stringRole !== undefined) {
+        if (this.hexRemaining > 0) {
+          if (!/[0-9a-fA-F]/.test(character)) {
+            this.state = "dead";
+            return;
+          }
+          this.hexRemaining -= 1;
+          this.at += 1;
+          continue;
+        }
+        if (this.pendingEscape) {
+          this.pendingEscape = false;
+          if (character === "u") {
+            this.hexRemaining = 4;
+            this.at += 1;
+            continue;
+          }
+          if ('"\\/bfnrt'.includes(character)) {
+            this.at += 1;
+            continue;
+          }
+          this.state = "dead";
+          return;
+        }
+        if (character === "\\") {
+          this.pendingEscape = true;
+          this.at += 1;
+          continue;
+        }
+        if (character === '"') {
+          const end = this.at + 1;
+          this.finishString(end);
+          this.at = end;
+          continue;
+        }
+        if (character.charCodeAt(0) < 0x20) {
+          this.state = "dead";
+          return;
+        }
+        this.at += 1;
+        continue;
+      }
+      switch (this.state) {
+        case "start":
+          if (isJsonWhitespace(character)) {
+            this.at += 1;
+            continue;
+          }
+          if (character === "{") {
+            this.state = "key";
+            this.at += 1;
+            continue;
+          }
+          this.state = "dead";
+          return;
+        case "key":
+          if (isJsonWhitespace(character)) {
+            this.at += 1;
+            continue;
+          }
+          if (character === "}") {
+            this.state = "done";
+            this.at += 1;
+            continue;
+          }
+          if (character === '"') {
+            this.beginString("key", this.at);
+            this.at += 1;
+            continue;
+          }
+          this.state = "dead";
+          return;
+        case "colon":
+          if (isJsonWhitespace(character)) {
+            this.at += 1;
+            continue;
+          }
+          if (character === ":") {
+            this.state = "value";
+            this.at += 1;
+            continue;
+          }
+          this.state = "dead";
+          return;
+        case "value":
+          if (isJsonWhitespace(character)) {
+            this.at += 1;
+            continue;
+          }
+          if (character === '"') {
+            this.beginString("top", this.at);
+            this.at += 1;
+            continue;
+          }
+          if (character === "{" || character === "[") {
+            this.brackets.push(character);
+            this.state = "container";
+            this.at += 1;
+            continue;
+          }
+          if (character === "}" || character === "]" || character === ",") {
+            this.state = "dead";
+            return;
+          }
+          this.state = "primitive";
+          this.at += 1;
+          continue;
+        case "primitive":
+          if (character === ",") {
+            this.finishTopLevelValue();
+            this.state = "key";
+            this.at += 1;
+            continue;
+          }
+          if (character === "}") {
+            this.finishTopLevelValue();
+            this.state = "done";
+            this.at += 1;
+            continue;
+          }
+          if (character === "{" || character === "[" || character === "]" || character === '"') {
+            this.state = "dead";
+            return;
+          }
+          this.at += 1;
+          continue;
+        case "container":
+          if (character === '"') {
+            this.beginString("nested", this.at);
+            this.at += 1;
+            continue;
+          }
+          if (character === "{" || character === "[") {
+            this.brackets.push(character);
+            this.at += 1;
+            continue;
+          }
+          if (character === "}" || character === "]") {
+            const open = this.brackets.pop();
+            if ((character === "}" && open !== "{") || (character === "]" && open !== "[")) {
+              this.state = "dead";
+              return;
+            }
+            this.at += 1;
+            if (this.brackets.length === 0) {
+              this.finishTopLevelValue();
+              this.state = "afterValue";
+            }
+            continue;
+          }
+          this.at += 1;
+          continue;
+        case "afterValue":
+          if (isJsonWhitespace(character)) {
+            this.at += 1;
+            continue;
+          }
+          if (character === ",") {
+            this.state = "key";
+            this.at += 1;
+            continue;
+          }
+          if (character === "}") {
+            this.state = "done";
+            this.at += 1;
+            continue;
+          }
+          this.state = "dead";
+          return;
+        case "done":
+          if (isJsonWhitespace(character)) {
+            this.at += 1;
+            continue;
+          }
+          this.state = "dead";
+          return;
+        default:
+          return;
+      }
+    }
+  }
+
+  private beginString(role: "key" | "top" | "nested", start: number): void {
+    this.stringRole = role;
+    this.stringStart = start;
+    this.pendingEscape = false;
+    this.hexRemaining = 0;
+  }
+
+  private finishString(end: number): void {
+    const role = this.stringRole;
+    this.stringRole = undefined;
+    if (role === "key") {
+      const key = decodeJsonString(this.text.slice(this.stringStart, end));
+      if (key === undefined) {
+        this.state = "dead";
+        return;
+      }
+      this.pendingKey = key;
+      this.state = "colon";
+      return;
+    }
+    if (role === "top") {
+      const range: StringRange = { start: this.stringStart, end };
+      this.finishTopLevelValue(range);
+      this.state = "afterValue";
+    }
+  }
+
+  private finishTopLevelValue(range?: StringRange): void {
+    const key = this.pendingKey;
+    if (key !== undefined && !this.seenKeys.has(key)) {
+      this.seenKeys.add(key);
+      if (range !== undefined) this.fieldRanges.set(key, range);
+    }
+    if (range !== undefined) this.stringRanges.push(range);
+    this.pendingKey = undefined;
+  }
+}
+
+/**
+ * 一次性结构完整判断（不调用 `JSON.parse`）：整串是单个 JSON 对象、字符串与转义
+ * 合法、嵌套括号匹配、结尾只有空白。不校验数字 / 字面量拼写，不能替代
+ * `JSON.parse`；调用方仍须 `try/catch`。正文或嵌套里的 `}` 不会被当成结尾。
+ */
+export function isCompleteJsonObject(raw: string): boolean {
+  const reader = new ToolArgsReader();
+  reader.update(raw);
+  return reader.complete;
+}
+
 /**
  * 从一段（可能还在流式增长）的 JSON 文本里读一个**已闭合**的顶层字符串字段。
  *
@@ -83,37 +447,9 @@ function pickString(args: Record<string, unknown>, keys: readonly string[]): str
  * `path` 的兜底仍要求整份参数是合法 JSON。
  */
 export function completedTopLevelStringField(argsRaw: string, field: string): string | undefined {
-  const text = argsRaw;
-  let at = skipWhitespace(text, 0);
-  if (text[at] !== "{") return undefined;
-  at += 1;
-  while (at < text.length) {
-    at = skipWhitespace(text, at);
-    if (text[at] === "}") return undefined;
-    if (text[at] !== '"') return undefined;
-    const keyEnd = scanJsonString(text, at);
-    if (keyEnd === undefined) return undefined;
-    const key = decodeJsonString(text.slice(at, keyEnd));
-    if (key === undefined) return undefined;
-    at = skipWhitespace(text, keyEnd);
-    if (text[at] !== ":") return undefined;
-    at = skipWhitespace(text, at + 1);
-    if (key === field) {
-      if (text[at] !== '"') return undefined;
-      const valueEnd = scanJsonString(text, at);
-      if (valueEnd === undefined) return undefined;
-      return decodeJsonString(text.slice(at, valueEnd));
-    }
-    const valueEnd = skipJsonValue(text, at);
-    if (valueEnd === undefined) return undefined;
-    at = skipWhitespace(text, valueEnd);
-    if (text[at] === ",") {
-      at += 1;
-      continue;
-    }
-    return undefined;
-  }
-  return undefined;
+  const reader = new ToolArgsReader();
+  reader.update(argsRaw);
+  return reader.stringField(field);
 }
 
 /**
@@ -122,73 +458,9 @@ export function completedTopLevelStringField(argsRaw: string, field: string): st
  * 不算；遇到还没闭合的字段就停下，不跳过它去猜后面的值。
  */
 export function firstCompletedTopLevelString(argsRaw: string): string | undefined {
-  const text = argsRaw;
-  let at = skipWhitespace(text, 0);
-  if (text[at] !== "{") return undefined;
-  at += 1;
-  while (at < text.length) {
-    at = skipWhitespace(text, at);
-    if (text[at] === "}") return undefined;
-    if (text[at] !== '"') return undefined;
-    const keyEnd = scanJsonString(text, at);
-    if (keyEnd === undefined) return undefined;
-    at = skipWhitespace(text, keyEnd);
-    if (text[at] !== ":") return undefined;
-    at = skipWhitespace(text, at + 1);
-    if (text[at] === '"') {
-      const valueEnd = scanJsonString(text, at);
-      if (valueEnd === undefined) return undefined;
-      const decoded = decodeJsonString(text.slice(at, valueEnd));
-      if (decoded !== undefined && decoded !== "") return decoded;
-      at = skipWhitespace(text, valueEnd);
-    } else {
-      const valueEnd = skipJsonValue(text, at);
-      if (valueEnd === undefined) return undefined;
-      at = skipWhitespace(text, valueEnd);
-    }
-    if (text[at] === ",") {
-      at += 1;
-      continue;
-    }
-    return undefined;
-  }
-  return undefined;
-}
-
-/** 跳过空白，返回下一个非空白位置。 */
-function skipWhitespace(text: string, at: number): number {
-  while (at < text.length && /\s/.test(text[at] as string)) at += 1;
-  return at;
-}
-
-/**
- * 扫一个 JSON 字符串字面量，返回**收尾引号之后**的位置；未闭合或转义非法时
- * 返回 undefined。开始位置必须指向开引号。
- */
-function scanJsonString(text: string, start: number): number | undefined {
-  if (text[start] !== '"') return undefined;
-  let at = start + 1;
-  while (at < text.length) {
-    const character = text[at];
-    if (character === '"') return at + 1;
-    if (character === "\\") {
-      const escape = text[at + 1];
-      if (escape === undefined) return undefined;
-      if (escape === "u") {
-        const hex = text.slice(at + 2, at + 6);
-        if (!/^[0-9a-fA-F]{4}$/.test(hex)) return undefined;
-        at += 6;
-        continue;
-      }
-      if (!'"\\/bfnrt'.includes(escape)) return undefined;
-      at += 2;
-      continue;
-    }
-    // 未转义的控制字符不是合法 JSON 字符串
-    if (character.charCodeAt(0) < 0x20) return undefined;
-    at += 1;
-  }
-  return undefined;
+  const reader = new ToolArgsReader();
+  reader.update(argsRaw);
+  return reader.firstString();
 }
 
 /** 把已确认合法的 JSON 字符串字面量（含引号）解码成文本。 */
@@ -202,41 +474,6 @@ function decodeJsonString(literal: string): string | undefined {
 }
 
 /**
- * 跳过一个 JSON 值，返回它之后的位置；值还不完整时返回 undefined。
- *
- * 只做结构扫描（字符串、数组 / 对象深度、顶层逗号 / 收尾括号），不校验数字与
- * 字面量的语法——它的唯一用途是越过「不是目标键」的值，跳错也只会更保守地
- * 返回 undefined，不会凭空造出一个路径。
- */
-function skipJsonValue(text: string, start: number): number | undefined {
-  let at = start;
-  let depth = 0;
-  while (at < text.length) {
-    const character = text[at];
-    if (character === '"') {
-      const end = scanJsonString(text, at);
-      if (end === undefined) return undefined;
-      at = end;
-      continue;
-    }
-    if (character === "{" || character === "[") {
-      depth += 1;
-      at += 1;
-      continue;
-    }
-    if (character === "}" || character === "]") {
-      if (depth === 0) return at;
-      depth -= 1;
-      at += 1;
-      continue;
-    }
-    if (character === "," && depth === 0) return at;
-    at += 1;
-  }
-  return undefined;
-}
-
-/**
  * 从调用参数派生要打开的路径（官方 `argumentSummary` + `deriveFilePath`）。
  *
  * 只有官方 `FILE_PATH_VARIANTS`（read / write / edit 及其同变体工具）才谈得上文件。
@@ -246,9 +483,28 @@ function skipJsonValue(text: string, start: number): number | undefined {
  *
  * @param name 线格式工具名。
  * @param argsRaw 模型产出的原始 JSON 参数串。
+ * @param reader 流式帧的增量读取器（可选）：只扫新增字符；`path` 仍要求
+ *   `reader.complete` 且整串能通过 `JSON.parse`。不传时沿用整串扫描。
  */
-export function argumentPathOf(name: string, argsRaw: string): string | undefined {
+export function argumentPathOf(
+  name: string,
+  argsRaw: string,
+  reader?: ToolArgsReader,
+): string | undefined {
   if (!isFilePathTool(name)) return undefined;
+  if (reader !== undefined) {
+    const streamed = reader.stringField("file_path");
+    if (streamed !== undefined && streamed !== "") return firstLine(streamed);
+    // `path` 没有增量通道：先要求结构完整，再用 JSON.parse 验证整份参数合法。
+    if (!reader.complete) return undefined;
+    if (!reader.hasField("path") && !reader.hasField("file_path")) return undefined;
+    const args = parseArgs(argsRaw);
+    if (!args) return undefined;
+    const filePath = args.file_path;
+    if (typeof filePath === "string" && filePath !== "") return firstLine(filePath);
+    const picked = pickString(args, ["path", "file_path"]);
+    return picked === undefined ? undefined : firstLine(picked);
+  }
   // 与官方 `argumentSummary` 一样先看 `file_path`（`complete` 且 `text` 非空）
   const streamed = completedTopLevelStringField(argsRaw, "file_path");
   if (streamed !== undefined && streamed !== "") return firstLine(streamed);
@@ -324,6 +580,8 @@ export interface ToolRowPathFacts {
    * 而子调用的相对参数不是历史打开目标。
    */
   parentCallId?: string;
+  /** 流式帧的增量读取器（可选）：提供时只扫新增字符，不重复解析累计参数。 */
+  reader?: ToolArgsReader;
 }
 
 /**
@@ -347,7 +605,7 @@ export function toolRowFilePath(facts: ToolRowPathFacts): string | undefined {
       (facts.settled && !facts.isError && facts.parentCallId === undefined);
     return recordedPath ?? (canUseArgumentPath ? argumentPath : undefined);
   }
-  const argumentPath = argumentPathOf(facts.name, facts.argsRaw);
+  const argumentPath = argumentPathOf(facts.name, facts.argsRaw, facts.reader);
   if (argumentPath === undefined) return undefined;
   const recordedPath = facts.settled ? recordedAbsolutePath(facts.meta, "path") : undefined;
   const canUseArgumentPath =

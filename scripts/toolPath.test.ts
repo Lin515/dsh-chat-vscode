@@ -8,6 +8,8 @@
  */
 import assert from "node:assert";
 import {
+  isCompleteJsonObject,
+  ToolArgsReader,
   argumentPathOf,
   mutationResultPath,
   terminalCwdOf,
@@ -57,6 +59,87 @@ import {
   assert.strictEqual(argumentPathOf("read", JSON.stringify({ file_path: "   " })), "   ");
 }
 console.log("toolPath: 参数路径的精确参数门（含流式完整 file_path，path 不增量） ✓");
+
+// ---------- 1b. 顶层字符串增量读取器与结构完整判断 ----------
+{
+  const reader = new ToolArgsReader();
+  const first = '{"file_path":"/repo/a';
+  reader.update(first);
+  assert.strictEqual(reader.stringField("file_path"), undefined, "字段未闭合不返回");
+  assert.strictEqual(reader.complete, false);
+  assert.strictEqual(reader.scannedLength, first.length, "扫描进度等于已消费字符数");
+  const second = '{"file_path":"/repo/a.ts","content":"} not end';
+  reader.update(second);
+  assert.strictEqual(reader.stringField("file_path"), "/repo/a.ts", "字段闭合后后续帧可直接查询");
+  assert.strictEqual(reader.complete, false, "字符串里的 } 不是对象结束");
+  assert.strictEqual(reader.scannedLength, second.length, "只追加时继续推进扫描位置");
+  const third = '{"file_path":"/repo/a.ts","content":"} not end"}';
+  reader.update(third);
+  assert.strictEqual(reader.complete, true);
+  assert.strictEqual(reader.stringField("content"), "} not end", "正文里的 } 不误判，解码保留");
+  assert.strictEqual(reader.scannedLength, third.length);
+  reader.update(`${third}  \n`);
+  assert.strictEqual(reader.complete, true, "尾随空白仍算完整");
+  reader.update(`${third} x`);
+  assert.strictEqual(reader.complete, false, "尾随非空白不算完整");
+  // 缩短自动重置；等长 / 非追加替换由调用方 reset() 或重建（不做整串前缀比较）。
+  reader.update('{"x":');
+  assert.strictEqual(reader.stringField("x"), undefined);
+  assert.strictEqual(reader.complete, false);
+  reader.reset();
+  reader.update('{"x":"y"}');
+  assert.strictEqual(reader.stringField("x"), "y");
+}
+{
+  const reader = new ToolArgsReader();
+  const text = '{"payload":{"file_path":"/nested/a.ts"},"path":"top.ts","queries":["a","b"],"file_path":"/top/file.ts","escaped":"a\\n\\u4e2d\\"b"}';
+  reader.update(text);
+  assert.strictEqual(reader.complete, true);
+  assert.strictEqual(reader.stringField("file_path"), "/top/file.ts", "嵌套里的同名键不参与");
+  assert.strictEqual(reader.stringField("payload"), undefined, "非字符串值不返回");
+  assert.strictEqual(reader.stringField("queries"), undefined, "数组不是字符串");
+  assert.strictEqual(reader.firstStringOf(["missing", "path", "file_path"]), "top.ts", "按给定键顺序取首个非空");
+  assert.strictEqual(reader.firstString(), "top.ts", "firstString 按出现顺序，不取嵌套字符串");
+  assert.strictEqual(reader.stringField("escaped"), 'a\n中"b', "转义按 JSON 解码");
+
+  // 重复键：stringField 取首次出现（空串不跳过）；firstString 跳过空串。
+  const dup = new ToolArgsReader();
+  dup.update('{"a":"","a":"later","b":42,"b":"x"}');
+  assert.strictEqual(dup.stringField("a"), "", "首次出现是空串也原样返回");
+  assert.strictEqual(dup.firstStringOf(["a"]), undefined, "空串不算非空摘要");
+  assert.strictEqual(dup.stringField("b"), undefined, "首次出现不是字符串时不给值");
+  assert.strictEqual(dup.firstString(), "later", "firstString 跳过空串");
+}
+{
+  assert.strictEqual(isCompleteJsonObject('{"a":{"b":[1,2]},"c":"}"}'), true);
+  assert.strictEqual(isCompleteJsonObject('{"a":"unterminated}'), false, "未闭合字符串即使末尾是 } 也不完整");
+  assert.strictEqual(isCompleteJsonObject('{"a":"\\q"}'), false, "非法转义不完整");
+  assert.strictEqual(isCompleteJsonObject('{"a":[1,2}'), false, "括号不匹配不完整");
+  assert.strictEqual(isCompleteJsonObject('{"a":1} trailing'), false, "尾随非空白不完整");
+  assert.strictEqual(isCompleteJsonObject("[]"), false, "只认 JSON 对象");
+  assert.strictEqual(isCompleteJsonObject(""), false);
+  assert.strictEqual(isCompleteJsonObject(' {"a":1}\n'), true);
+}
+{
+  // argumentPathOf 的 reader 通道：file_path 可增量；path 只在结构完整且 JSON.parse 成功后可用。
+  const partial = '{"path":"/B/via-path.ts","content":"unfinished';
+  const stream = new ToolArgsReader();
+  stream.update(partial);
+  assert.strictEqual(argumentPathOf("write", partial, stream), undefined, "path 未完整时不能提前打开");
+  const complete = new ToolArgsReader();
+  complete.update('{"path":"/B/via-path.ts"}');
+  assert.strictEqual(argumentPathOf("write", '{"path":"/B/via-path.ts"}', complete), "/B/via-path.ts", "完整合法 JSON 的 path 才可用");
+  const malformed = '{"path":"/B/via-path.ts",}';
+  const malformedReader = new ToolArgsReader();
+  malformedReader.update(malformed);
+  assert.strictEqual(malformedReader.complete, true, "结构扫描不校验数字 / 字面量与尾逗号");
+  assert.strictEqual(argumentPathOf("write", malformed, malformedReader), undefined, "JSON.parse 失败仍不能打开 path");
+  const fileRaw = '{"file_path":"/B/a.ts","content":"still streaming';
+  const fileReader = new ToolArgsReader();
+  fileReader.update(fileRaw);
+  assert.strictEqual(argumentPathOf("write", fileRaw, fileReader), "/B/a.ts", "file_path 闭合即可");
+}
+console.log("toolPath: 增量顶层字符串读取 / 结构完整判断 / path 的完整 JSON 门 ✓");
 
 // ---------- 2. 工具行：记录值覆盖已有参数路径，不凭空造动作 ----------
 const row = (extra: Partial<Parameters<typeof toolRowFilePath>[0]>) =>

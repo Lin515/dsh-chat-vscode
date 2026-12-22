@@ -44,12 +44,7 @@
  */
 import type { ToolCardView, ToolImageCardRef, WebSourceView } from "./chat";
 import { classifyTool, summaryKeys } from "./toolMeta";
-import {
-  argumentPathOf,
-  completedTopLevelStringField,
-  firstCompletedTopLevelString,
-  terminalCwdOf,
-} from "./toolPath";
+import { terminalCwdOf, ToolArgsReader } from "./toolPath";
 
 /** 折卡片需要的全部事实（适配器在「建卡」与「结算」两处都能给齐）。 */
 export interface ToolCardFacts {
@@ -292,9 +287,8 @@ export function deriveToolSummary(name: string, argsRaw: string): string | undef
 }
 
 /**
- * 流式参数期可提前显示的一行摘要。
+ * 流式参数期可提前显示的一行摘要（用增量读取器，只查已扫描到的闭合字段）。
  *
- * 参数还在增长时，只读取已经闭合的顶层字符串字段，不逐帧解析整份 JSON：
  * - 文件类变体（read / write / edit / read_image 等）先看 `file_path`，一闭合就
  *   显示路径（官方 `argumentSummary` 的 `args.complete('file_path')` 判据）；
  * - 其余变体按各自摘要字段的顺序，某个字段一闭合就显示（如 bash / run_code 的
@@ -306,23 +300,33 @@ export function deriveToolSummary(name: string, argsRaw: string): string | undef
  * `apply_patch` 的补丁摘要仍只在完整参数上用 `patchSummaryOf` 计算（官方同判据），
  * 这里不猜补丁头。
  */
-export function liveToolSummary(name: string, argsRaw: string): string | undefined {
+export function liveToolSummaryFromReader(name: string, reader: ToolArgsReader): string | undefined {
   if (name === "apply_patch") return undefined;
   const variant = classifyTool(name);
   if (variant === "read" || variant === "write" || variant === "edit") {
-    const path = argumentPathOf(name, argsRaw);
-    if (path !== undefined) return path;
+    // 只取已闭合的 `file_path`：摘要可以提前显示，打开目标仍由 `argumentPathOf`
+    // 的完整 JSON 门把关（`path` 也不在这里猜）。
+    const path = reader.stringField("file_path");
+    if (path !== undefined && path !== "") return firstLine(path);
   }
   const keys = summaryKeys(variant);
-  for (const key of keys) {
-    const value = completedTopLevelStringField(argsRaw, key);
-    if (value !== undefined && value !== "") return firstLine(value);
-  }
+  const picked = reader.firstStringOf(keys);
+  if (picked !== undefined) return firstLine(picked);
   if (keys.length === 0) {
-    const first = firstCompletedTopLevelString(argsRaw);
+    const first = reader.firstString();
     if (first !== undefined) return firstLine(first);
   }
   return undefined;
+}
+
+/**
+ * 一次性流式摘要（无增量状态）：内部建一个 `ToolArgsReader` 扫一遍后交给
+ * `liveToolSummaryFromReader`。不解析整份 JSON。
+ */
+export function liveToolSummary(name: string, argsRaw: string): string | undefined {
+  const reader = new ToolArgsReader();
+  reader.update(argsRaw);
+  return liveToolSummaryFromReader(name, reader);
 }
 
 // ---------- 结果内容块 ----------
