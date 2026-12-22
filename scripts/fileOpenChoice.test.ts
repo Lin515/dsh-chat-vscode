@@ -142,6 +142,7 @@ console.log("fileOpenChoice: 系统默认程序 / OpenAs 命令构造与子进�
     ["Open the local original file with the system default app", "用系统默认程序打开本机原件"],
     ["Open the local original file with another program…", "用其他程序打开本机原件…"],
     ["Choose how to open {0}", "选择打开 {0} 的方式"],
+    ["Cancel", "取消"],
   ];
   const bundle = l10nZh as Record<string, string>;
   for (const [english, chinese] of labels) {
@@ -149,7 +150,7 @@ console.log("fileOpenChoice: 系统默认程序 / OpenAs 命令构造与子进�
     assert.notStrictEqual(english, chinese);
   }
 }
-console.log("fileOpenChoice: 选择器双语标签（只读副本 / 真实文件 / 本机原件） ✓");
+console.log("fileOpenChoice: 选择器双语标签（只读副本 / 真实文件 / 本机原件 / 取消） ✓");
 
 // ---------- 6. 真 ChatController 行为 ----------
 interface Scenario {
@@ -161,8 +162,8 @@ interface Scenario {
   lineSuffix?: number;
   /** `openWith` 字段；undefined 表示不发该字段。 */
   openWith?: unknown;
-  /** 给 QuickPick 的选择；undefined = 用户取消。 */
-  choice?: FileOpenChoice;
+  /** 给 QuickPick 的选择；`cancel` 选择末尾实存的取消项，undefined = 用户取消（Esc / 关闭）。 */
+  choice?: FileOpenChoice | "cancel";
   real?: boolean;
   launchFails?: boolean;
   localMissing?: boolean;
@@ -314,9 +315,18 @@ async function scenario(options: Scenario = {}) {
 
   resetQuickPick();
   setQuickPickResponder((call) => {
-    const picked = options.choice === undefined
-      ? undefined
-      : call.items.find((item) => (item as { choice?: FileOpenChoice }).choice === options.choice);
+    let picked: unknown;
+    if (options.choice === undefined) {
+      picked = undefined;
+    } else if (options.choice === "cancel") {
+      picked = call.items.at(-1);
+      assert.ok(picked, "fixture: 取消场景必须实际选中末尾存在的取消项");
+      const cancelItem = picked as { label?: string; choice?: FileOpenChoice };
+      assert.strictEqual(cancelItem.label, "Cancel", "fixture: 末尾项应为取消标签");
+      assert.strictEqual(cancelItem.choice, undefined, "fixture: 取消项不得携带 FileOpenChoice");
+    } else {
+      picked = call.items.find((item) => (item as { choice?: FileOpenChoice }).choice === options.choice);
+    }
     maybeExpire("choice");
     return picked;
   });
@@ -391,14 +401,22 @@ function labelsOf(callIndex = 0): { choice?: string; label?: string }[] {
   return quickPickCalls[callIndex]!.items as { choice?: string; label?: string }[];
 }
 
+function expectedPickerLabels(real: boolean): string[] {
+  return [
+    real ? "Open the real file in VS Code" : "Open a read-only copy in VS Code",
+    "Open the local original file with the system default app",
+    ...(process.platform === "win32" ? ["Open the local original file with another program…"] : []),
+    "Cancel",
+  ];
+}
+
 // 6a. 普通只读单击（无 Ctrl）：openWith:'choose' 弹一次选择器；第一项按 real 区分只读 / 真实。
 {
   const choices = fileOpenChoices(process.platform);
   const readonlyResult = await scenario({ name: "report.pdf", openWith: "choose", choice: "vscode" });
   assert.strictEqual(quickPickCalls.length, 1, "清单内 choose 应弹一次选择");
-  assert.deepStrictEqual(labelsOf().map((item) => item.choice), choices);
-  assert.strictEqual(labelsOf()[0]!.label, "Open a read-only copy in VS Code");
-  assert.strictEqual(labelsOf()[1]!.label, "Open the local original file with the system default app");
+  assert.deepStrictEqual(labelsOf().map((item) => item.choice ?? "cancel"), [...choices, "cancel"]);
+  assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(false));
   assert.strictEqual(
     (quickPickCalls[0]!.options as { placeHolder?: string }).placeHolder,
     "Choose how to open report.pdf",
@@ -416,8 +434,8 @@ function labelsOf(callIndex = 0): { choice?: string; label?: string }[] {
 
   const realResult = await scenario({ name: "report.pdf", openWith: "choose", real: true, choice: "vscode" });
   assert.strictEqual(quickPickCalls.length, 1, "real 也弹选择器");
+  assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(true));
   assert.strictEqual(labelsOf()[0]!.label, "Open the real file in VS Code", "real 档标明真实文件");
-  assert.strictEqual(labelsOf()[1]!.label, "Open the local original file with the system default app");
   assert.strictEqual(
     (quickPickCalls[0]!.options as { ignoreFocusOut?: boolean }).ignoreFocusOut,
     true,
@@ -444,14 +462,27 @@ function labelsOf(callIndex = 0): { choice?: string; label?: string }[] {
   }
 }
 
-// 6c. 取消（Esc / 关闭选择器）：什么都不做，不回退只读。
+// 6c. 取消：选择末尾取消项或按 Esc / 关闭选择器都什么都不做，不回退只读。
 {
+  for (const real of [false, true]) {
+    const result = await scenario({ openWith: "choose", real, choice: "cancel" });
+    assert.strictEqual(quickPickCalls.length, 1);
+    assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(real));
+    assert.deepStrictEqual(result.opened, [], `取消项（real=${real}）不打开任何目标`);
+    assert.deepStrictEqual(result.external, [], `取消项（real=${real}）不启动外部程序`);
+    assert.strictEqual(
+      result.localStats + result.localReads + result.hostReads,
+      0,
+      `取消项（real=${real}）不读本机或 Host`,
+    );
+    assert.deepStrictEqual(result.notifications, [], `取消项（real=${real}）不发通知`);
+  }
   const result = await scenario({ openWith: "choose" });
   assert.strictEqual(quickPickCalls.length, 1);
-  assert.deepStrictEqual(result.opened, []);
-  assert.deepStrictEqual(result.external, []);
-  assert.strictEqual(result.localStats + result.localReads + result.hostReads, 0);
-  assert.deepStrictEqual(result.notifications, []);
+  assert.deepStrictEqual(result.opened, [], "Esc / 关闭不打开任何目标");
+  assert.deepStrictEqual(result.external, [], "Esc / 关闭不启动外部程序");
+  assert.strictEqual(result.localStats + result.localReads + result.hostReads, 0, "Esc / 关闭不读本机或 Host");
+  assert.deepStrictEqual(result.notifications, [], "Esc / 关闭不发通知");
 }
 
 // 6d. 选择器里的 VS Code 真实项：本机校验失败仍回退只读副本并提示 realFileUnavailable。
@@ -487,7 +518,7 @@ for (const bad of [
   if (process.platform !== "win32") {
     const result = await scenario({ openWith: "choose", choice: "externalOther" });
     assert.strictEqual(quickPickCalls.length, 1);
-    assert.strictEqual(quickPickCalls[0]!.items.length, 2, "非 Windows 不提供其他程序选项");
+    assert.strictEqual(quickPickCalls[0]!.items.length, 3, "非 Windows 不提供其他程序选项，列表为 VS Code / 系统默认程序 / 取消");
     assert.deepStrictEqual(result.external, [], "选项不存在时等同取消，不启动外部程序");
     assert.deepStrictEqual(result.opened, [], "取消也不回退只读");
     assert.strictEqual(result.localStats + result.localReads + result.hostReads, 0);

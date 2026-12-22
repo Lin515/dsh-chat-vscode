@@ -91,5 +91,6 @@
   "Open a read-only copy in VS Code": "在 VS Code 中打开只读副本",
   "Open the local original file with the system default app": "用系统默认程序打开本机原件",
   "Open the local original file with another program…": "用其他程序打开本机原件…",
-  "Choose how to open {0}": "选择打开 {0} 的方式"
+  "Choose how to open {0}": "选择打开 {0} 的方式",
+  "Cancel": "取消"
 }

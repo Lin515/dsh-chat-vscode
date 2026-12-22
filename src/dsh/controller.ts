@@ -14420,11 +14420,13 @@ export class ChatController implements vscode.Disposable {
    *
    * 原生 QuickPick（VS Code 主题、键盘与无障碍都由编辑器接管）。VS Code 那一项按
    * `real` 区分真实文件 / 只读副本；系统两项都明确打开本机原件，且失败不回退。
-   * 返回 undefined 表示用户取消（调用方不应再打开任何东西）。
+   * 所有平台列表末尾都有本地化的「取消」项；返回 undefined 表示用户取消（选择取消项
+   * 或按 Esc / 关闭选择器；调用方不应再打开任何东西）。
    */
   private async chooseFileOpenMode(path: string, real: boolean): Promise<FileOpenChoice | undefined> {
     interface ChoiceItem extends vscode.QuickPickItem {
-      readonly choice: FileOpenChoice;
+      /** 取消项没有 choice，调用方按 undefined 处理。 */
+      readonly choice?: FileOpenChoice;
     }
     const labels: Record<FileOpenChoice, string> = {
       vscode: real
@@ -14437,6 +14439,7 @@ export class ChatController implements vscode.Disposable {
       label: labels[choice],
       choice,
     }));
+    items.push({ label: vscode.l10n.t("Cancel") });
     const picked = await vscode.window.showQuickPick(items, {
       placeHolder: vscode.l10n.t("Choose how to open {0}", basename(path)),
       // Alt+单击后松开 Alt 会让菜单栏短暂抢焦点，保持选择器打开，避免被失焦关闭。
