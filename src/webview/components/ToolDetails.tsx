@@ -6,7 +6,7 @@
  * 本组件只用现有基础图标画状态（完成 / 进行中）与折叠箭头。
  */
 import type { ToolCallView } from "../../shared/chat";
-import { parseToolArgs } from "../../shared/toolCard";
+import { completeToolArgs } from "../../shared/toolCard";
 import {
   detailStatusLabel,
   type DetailKey,
@@ -266,7 +266,7 @@ function localizedSummary(view: DetailsView, texts: Texts, locale: string): stri
 
 /** 官方 `subagentSummary`：流式期间读 `description`，旧调用/无描述时回退 `prompt` 首行。 */
 function subagentSummary(tool: ToolCallView): string {
-  const args = parseToolArgs(tool.input ?? "");
+  const args = completeToolArgs(tool.input ?? "");
   const description = typeof args?.description === "string" ? args.description.trimStart() : undefined;
   if (description) return description.split(/\r?\n/u, 1)[0] ?? "";
   const prompt = typeof args?.prompt === "string" ? args.prompt.trimStart() : undefined;
@@ -288,7 +288,7 @@ export function detailsHeading(
   const locale = textsLocale(texts);
   const key = TITLE_KEYS[tool.name];
   if (tool.name === "cordis_inspect") {
-    const args = parseToolArgs(tool.input ?? "");
+    const args = completeToolArgs(tool.input ?? "");
     const title = args?.query === undefined ? texts.toolTitleInspectProviders : texts.toolTitleQueryRuntime;
     const detail = tool.details
       ? (localizedSummary(tool.details, texts, locale) ?? tool.detail ?? "")

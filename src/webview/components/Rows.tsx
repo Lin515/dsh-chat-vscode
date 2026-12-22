@@ -18,7 +18,7 @@ import type {
   TurnStatsView,
 } from "../../shared/chat";
 import { classifyTool, toolTitleKey } from "../../shared/toolMeta";
-import { parseToolArgs } from "../../shared/toolCard";
+import { completeToolArgs } from "../../shared/toolCard";
 import { isCompleteJsonObject } from "../../shared/toolPath";
 import { skillInstructions } from "../../shared/skill";
 import { isInspectJsonOutput, workflowScriptOf } from "../../shared/toolSource";
@@ -85,12 +85,6 @@ import {
   IconTrajectory,
   toolRowIcon,
 } from "../icons";
-
-/** 结构完整的 JSON 对象参数：共享判断自带首尾候选快筛。 */
-function completeToolArgs(raw: string): Record<string, unknown> | undefined {
-  if (!isCompleteJsonObject(raw)) return undefined;
-  return parseToolArgs(raw);
-}
 
 type CompleteJsonValue = { ok: true; value: unknown } | { ok: false };
 
@@ -290,7 +284,7 @@ export function ToolRow({
   // 是**完整 JSON** 时取；半截参数保持原样（参数原文仍由下面的 inputText 透出）。
   const workflow = useMemo(() => {
     if (tool.name !== "workflow") return undefined;
-    if (!completeToolArgs(tool.input ?? "")) return undefined;
+    if (!isCompleteJsonObject(tool.input ?? "")) return undefined;
     return workflowScriptOf(tool.name, tool.input ?? "");
   }, [tool.name, tool.input]);
   const workflowScript = workflow?.code;

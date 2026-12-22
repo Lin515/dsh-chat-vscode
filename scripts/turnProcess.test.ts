@@ -69,11 +69,13 @@ const countsOf = (summary: ReturnType<typeof summarizeProcess>) =>
 function countFullParses<T>(run: () => T): { value: T; parsed: string[] } {
   const original = JSON.parse;
   const parsed: string[] = [];
-  JSON.parse = ((text: string, reviver?: (key: string, value: unknown) => unknown) => {
+  const counted = ((text: string, reviver?: (key: string, value: unknown) => unknown) => {
     parsed.push(text);
     return reviver === undefined ? original(text) : original(text, reviver as never);
   }) as typeof JSON.parse;
+  JSON.parse = counted;
   try {
+    assert.strictEqual(JSON.parse, counted, "确认已安装整串解析计数器");
     return { value: run(), parsed };
   } finally {
     JSON.parse = original;
@@ -626,8 +628,11 @@ console.log("turnProcess: 完整查询 / 数组详情保留，无需详情时跳
   // SSR 下 useLayoutEffect 的预期警告不进入测试输出。
   const quietly = <T,>(run: () => T): T => {
     const original = console.error;
-    console.error = () => {};
+    console.error = (...args) => {
+      if (!String(args[0]).includes("useLayoutEffect does nothing on the server")) original(...args);
+    };
     try {
+      assert.notStrictEqual(console.error, original);
       return run();
     } finally {
       console.error = original;
@@ -674,6 +679,11 @@ console.log("turnProcess: 完整查询 / 数组详情保留，无需详情时跳
       );
       assert.ok(html.includes(item.detail), `ToolRow ${item.name} 用已闭合字段显示标题 / 摘要`);
     }
+  }
+  for (const name of ["subagent", "subagent_fork", "cordis_inspect", "workflow"]) {
+    const input = '{"description":"文字里的 }';
+    const { parsed } = countFullParses(() => renderRow({ id: name, name, title: "", status: "running", input }));
+    assert.strictEqual(fullParsesOf(parsed, input), 0, `${name} 专用标题与正文不解析半截参数`);
   }
   const completeEdit = '{"file_path":"src/rows-edit.ts","old_string":"abc","new_string":"de"}';
   const editHtml = renderRow({

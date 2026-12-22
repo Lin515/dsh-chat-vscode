@@ -44,7 +44,7 @@
  */
 import type { ToolCardView, ToolImageCardRef, WebSourceView } from "./chat";
 import { classifyTool, summaryKeys } from "./toolMeta";
-import { terminalCwdOf, ToolArgsReader } from "./toolPath";
+import { isCompleteJsonObject, terminalCwdOf, ToolArgsReader } from "./toolPath";
 
 /** 折卡片需要的全部事实（适配器在「建卡」与「结算」两处都能给齐）。 */
 export interface ToolCardFacts {
@@ -246,6 +246,11 @@ export function parseToolArgs(argsRaw: string): Record<string, unknown> | undefi
   } catch {
     return undefined;
   }
+}
+
+/** 流式展示只在对象结构完整后才尝试解析；字段选择与 JSON 合法性仍交给原有解析器。 */
+export function completeToolArgs(raw: string): Record<string, unknown> | undefined {
+  return isCompleteJsonObject(raw) ? parseToolArgs(raw) : undefined;
 }
 
 /** 取首个非空字符串（官方 `pickString`：`""` 不算，未 trim）。 */

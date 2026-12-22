@@ -1,6 +1,5 @@
 import type { MessageView, Segment, ToolCallView } from "../shared/chat";
-import { parseToolArgs } from "../shared/toolCard";
-import { isCompleteJsonObject } from "../shared/toolPath";
+import { completeToolArgs } from "../shared/toolCard";
 import {
   stepRunsGrouped,
   type CollapseTiming,
@@ -234,12 +233,6 @@ function liveDetailFromArgs(args: Record<string, unknown>): string {
   return "";
 }
 
-/** 完整参数才解析整份 JSON；共享结构扫描自带首尾候选快筛，半截参数不做全文扫描。 */
-function completeToolArgs(raw: string): Record<string, unknown> | undefined {
-  if (!isCompleteJsonObject(raw)) return undefined;
-  return parseToolArgs(raw);
-}
-
 /**
  * 运行中工具的实时详情：按官方 `LIVE_TOOL_DETAIL_KEYS` 的顺序从参数里取第一条
  * 有文字的值；只有完整参数才解析全文，半截 / 不可解析的参数沿用适配器
@@ -250,13 +243,10 @@ function liveToolDetail(tool: ToolCallView): string {
     const detail = questionDetail(tool.question.items);
     if (detail !== "") return detail;
   }
-  const raw = tool.input ?? "";
-  if (raw !== "") {
-    const args = completeToolArgs(raw);
-    if (args) {
-      const detail = liveDetailFromArgs(args);
-      if (detail !== "") return detail;
-    }
+  const args = completeToolArgs(tool.input ?? "");
+  if (args) {
+    const detail = liveDetailFromArgs(args);
+    if (detail !== "") return detail;
   }
   return normalizeLiveDetail(tool.command ?? tool.detail ?? "");
 }
