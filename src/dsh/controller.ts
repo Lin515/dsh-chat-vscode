@@ -8855,7 +8855,14 @@ export class ChatController implements vscode.Disposable {
       // 账本还没有这一条时，用目录行的创建时刻打底，让新子代理在下发前就排好，而不是等打开
       // 标题清单那趟 `session/list` 回来才补时间、当场跳位（见 `subagentOrder.ts`）。已有
       // 判定时间不覆盖：创建时刻只是起始值，不是一条更新的活动。
-      if (entry.createdAt !== undefined && !this.subagentActivityAt.has(entry.id)) {
+      // 删除 / 归档是肯定证据（与 `noteSubagentIndex` 同一判据）：目录事件 / 投影重放不能
+      // 把已清理的排序时间重新打底，否则归档或删除的子代理会重新参与排序。
+      if (
+        entry.createdAt !== undefined &&
+        !this.subagentActivityAt.has(entry.id) &&
+        !this.deletedSessionIds.has(entry.id) &&
+        !this.archivedSessionIds.has(entry.id)
+      ) {
         this.noteSubagentTime(entry.id, entry.createdAt);
       }
       // 目录来源给不出驻留状态与「用户已读」，两项都由宿主账本补齐（见 `decorateSubagent`）
@@ -9507,6 +9514,8 @@ export class ChatController implements vscode.Disposable {
    */
   private noteSubagentTime(sessionId: string, at: number): boolean {
     if (!Number.isFinite(at) || at <= 0) return false;
+    // 删除 / 归档是肯定证据：排序账本与血缘索引同一清理口径，任何迟到重放都不得再打底。
+    if (this.deletedSessionIds.has(sessionId) || this.archivedSessionIds.has(sessionId)) return false;
     const known = this.subagentActivityAt.get(sessionId) ?? 0;
     if (at <= known) return false;
     this.subagentActivityAt.set(sessionId, at);

@@ -160,7 +160,11 @@ function makeDriver(state: { items: SummaryRow[] }) {
   const internals = controller as never as {
     client: unknown;
     connection: string;
-    scopes: Map<string, { adapter?: { applyEvent(event: unknown): void } }>;
+    scopes: Map<string, {
+      adapter?: { applyEvent(event: unknown): void };
+      catalog: { sessionId: string; entries: Entry[] };
+    }>;
+    applySubagentCatalogProjection(scope: unknown, value: unknown[], present: boolean): void;
     onEventFrame(frame: Record<string, unknown>): Promise<void>;
     openSubagent(viewId: string, id: string): Promise<void>;
     subagentActivityAt: Map<string, number>;
@@ -947,5 +951,55 @@ console.log("  ⑮ 在途列表保护计时帧：两本账同进退、收尾可�
   assert.deepStrictEqual(lastIds(d.frames, "v1"), [ID_C, ID_A, ID_B], "投影新行 C 同样当场排好，不依赖清单刷新");
 }
 console.log("  ⑯ 新建子代理登记即按创建时刻打底，打开清单不再跳位 ✓");
+
+// ---------- ⑰ 已归档 / 已删除子代理的目录重放不能重新打底排序时间 ----------
+//
+// 归档 / 删除会清掉排序时间与血缘索引，但父会话目录里的行还留着（标题树按账本过滤）。
+// `subagent/catalog` 事件重放与 `subagentCatalog` 投影重放都会再进 `mergeSubagentEntries`；
+// 打底必须与 `noteSubagentIndex` 使用同一删除 / 归档判据，也不能挡住新子代理正常打底。
+for (const cleanup of ["archive", "delete"] as const) {
+  const state = { items: [parentRow(), childRow(ID_A, 100), childRow(ID_B, 300)] };
+  const d = makeDriver(state);
+  await d.open("v1", ID_M);
+  await d.refresh();
+  d.catalog(ID_M, ID_A);
+  d.catalog(ID_M, ID_B);
+  assert.ok(d.internals.subagentActivityAt.has(ID_A), `${cleanup}: 前置 A 有排序时间`);
+  if (cleanup === "archive") {
+    await d.internals.archiveSession(ID_A);
+  } else {
+    d.internals.findSessionDir = () => undefined;
+    d.internals.sessions.push({ id: ID_A, running: false });
+    await d.internals.deleteSession(ID_A);
+  }
+  assert.ok(!d.internals.subagentActivityAt.has(ID_A), `${cleanup}: 清理后无排序时间`);
+  assert.ok(!d.internals.subagentIndex.has(ID_A), `${cleanup}: 清理后无血缘索引`);
+
+  // 第一路：父会话日志里的 `subagent/catalog` durable 事件重放（真适配器 → registerSubagent）。
+  d.catalog(ID_M, ID_A);
+  assert.ok(!d.internals.subagentActivityAt.has(ID_A), `${cleanup}: 目录事件重放不重填排序时间`);
+  assert.ok(!d.internals.subagentIndex.has(ID_A), `${cleanup}: 目录事件重放不重填血缘索引`);
+
+  // 第二路：`subagentCatalog` 投影重放（控制器的投影入口）。
+  const scope = d.internals.scopes.get(ID_M)!;
+  d.internals.applySubagentCatalogProjection(
+    scope,
+    [{ id: ID_A, createdAt: 900000, mode: "one-shot", label: ID_A }],
+    true,
+  );
+  assert.ok(!d.internals.subagentActivityAt.has(ID_A), `${cleanup}: 投影重放不重填排序时间`);
+  assert.ok(!d.internals.subagentIndex.has(ID_A), `${cleanup}: 投影重放不重填血缘索引`);
+
+  // 同一批投影里的正常新子代理仍按创建时刻打底：守卫不能误伤新行。
+  d.internals.applySubagentCatalogProjection(
+    scope,
+    [{ id: ID_C, createdAt: 900000, mode: "one-shot", label: ID_C }],
+    true,
+  );
+  assert.strictEqual(d.internals.subagentActivityAt.get(ID_C), 900000, `${cleanup}: 未归档新子代理仍正常打底`);
+  assert.ok(d.internals.subagentIndex.has(ID_C), `${cleanup}: 未归档新子代理仍进血缘索引`);
+  assert.strictEqual(lastIds(d.frames, "v1")?.[0], ID_C, `${cleanup}: 新子代理仍按创建时刻排到最前`);
+}
+console.log("  ⑰ 归档 / 删除后的目录事件与投影重放不重填排序时间 ✓");
 
 console.log("\nsubagentOrder: all assertions passed");
