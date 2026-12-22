@@ -167,7 +167,7 @@ function makeDriver(state: { items: SummaryRow[] }) {
     subagentSettlementsPending: Set<string>;
     subagentTimings: Map<string, SubagentTimingView>;
     subagentListLiveIds: Set<Set<string>>;
-    subagentIndex: Map<string, { id: string; parentSessionId: string; label?: string }>;
+    subagentIndex: Map<string, { id: string; parentSessionId: string; label?: string; createdAt?: number }>;
     sessionCwds: Map<string, string>;
     noteSubagentIndex(parentSessionId: string, entry: SubagentView): void;
     onControlFrame(frame: Record<string, unknown>): void;
@@ -905,5 +905,47 @@ console.log("  ⑭ 用户消息实时重排、目录后到也不丢时间、菜�
   }
 }
 console.log("  ⑮ 在途列表保护计时帧：两本账同进退、收尾可补记、无证据仍裁剪、在场不重推 ✓");
+
+// ---------- ⑯ 新建子代理在登记时按创建时刻打底：打开清单前已排好，清单刷新不再改顺序 ----------
+//
+// 缺陷现场：DSH 0.2.3-alpha.1 起，子代理的初始委派任务是 `agent-message`，服务端不再为
+// 它发 `api-session/activity`，`session/list` 的 `lastPromptAt` 也不计入它。登记时排序
+// 账本没有这一条 → 新子代理排在旧子代理后面；打开标题清单那趟 `session/list` 才把
+// `updatedAt`（= `createdAt`）写进账本 → 当场跳到最前。
+{
+  const state = { items: [parentRow(), childRow(ID_B, 300)] };
+  const d = makeDriver(state);
+  await d.open("v1", ID_M);
+  await d.refresh();
+  d.catalog(ID_M, ID_B);
+  assert.deepStrictEqual(lastIds(d.frames, "v1"), [ID_B], "前置：旧子代理 B 的判定时间是 300");
+
+  // A 建立：目录事件带 childCreatedAt（makeDriver.catalog 按 seq 递增）→ 登记即写进账本
+  d.catalog(ID_M, ID_A);
+  const createdAtA = d.internals.subagentIndex.get(ID_A)?.createdAt;
+  assert.strictEqual(typeof createdAtA, "number", "A 的目录事实带创建时刻");
+  assert.strictEqual(d.internals.subagentActivityAt.get(ID_A), createdAtA, "登记时即把创建时刻记进排序账本");
+  assert.deepStrictEqual(lastIds(d.frames, "v1"), [ID_A, ID_B], "不依赖 session/list：A 一登记就排到最前");
+
+  // 打开标题清单那趟 session/list 回来：updatedAt 等于 createdAt，不再是更新的时间，不重排
+  state.items.push(childRow(ID_A, createdAtA));
+  await d.titles();
+  assert.deepStrictEqual(lastIds(d.frames, "v1"), [ID_A, ID_B], "打开清单后顺序不变");
+  assert.strictEqual(d.internals.subagentActivityAt.get(ID_A), createdAtA, "同值的清单时间不改写账本");
+
+  // 投影路径同一条漏斗：`subagentCatalog` 投影新增的行拿到 createdAt 也当场打底
+  d.internals.onControlFrame({
+    type: "projection",
+    sessionId: ID_M,
+    seq: 500,
+    changes: [{
+      key: "subagentCatalog",
+      val: [{ id: ID_C, createdAt: 200000, mode: "one-shot", label: ID_C }],
+    }],
+  });
+  assert.strictEqual(d.internals.subagentActivityAt.get(ID_C), 200000, "投影登记的行也以 createdAt 打底");
+  assert.deepStrictEqual(lastIds(d.frames, "v1"), [ID_C, ID_A, ID_B], "投影新行 C 同样当场排好，不依赖清单刷新");
+}
+console.log("  ⑯ 新建子代理登记即按创建时刻打底，打开清单不再跳位 ✓");
 
 console.log("\nsubagentOrder: all assertions passed");

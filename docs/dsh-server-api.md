@@ -154,6 +154,10 @@
   改由 `workspace-root/change` 折叠，旧 `working-directory/change` 不再改变有效根。
   `workspaceFiles` 按有效根解析相对路径，改动清单另带固定的轮次 `cwd`，见「改动清单路由」。
   Web Host 的无票 `GET /` 返回 `401 unauthorized`；扩展仍须按[桌面端接入](<design-desktop.md>)的流程验票。
+- **子代理初始委派任务的来源改为 `agent-message`**（0.2.3-alpha.1）：它由子代理的父 Agent
+  发出并带 `senderSessionId`，不再是 `source.kind === 'user'`。服务端的 `api-session/activity`
+  与 `sessionListMetadata.lastPromptAt` 都只看人类用户消息，因此新子代理建立时不会再有这两条
+  时间更新；扩展在登记目录行时用 `createdAt` 给排序账本打底（见「子代理切换与排序」）。
 - **模型目录与桌面打开搬到独立命名空间**（0.2.3-alpha.4）：`session/modelCatalog` 改为
   `models/catalog`，`session/initializeDefaultModel` 改为 `models/initializeDefaultModel`，
   两者由设置控制器的 `models` Remote 提供（目录与部署默认模型属于部署级、不依赖会话）；

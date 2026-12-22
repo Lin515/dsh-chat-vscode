@@ -1104,10 +1104,12 @@ export interface SubagentView {
    * `subagent/catalog` durable 事件的 `childCreatedAt`；旧 `subagents/list` RPC 行没有，
    * 没有就是 `undefined`。
    *
-   * 用途**只有一处**：判定时间并列时决定先后（见 `dsh/subagentOrder.ts`）。判定时间是
-   * 用户消息与一轮收尾取新的结果，同一毫秒建出来的一批子代理会并列——那时若按「数组是
-   * 怎么攒起来的」排，父会话域的目录与子代理页的父目录快照可能给出两个顺序，进出子代理
-   * 就会看到先后变了。带上创建时刻，先后对所有来源都是同一个。
+   * 用途有两处：新子代理登记时、排序账本还没有这一条时，宿主把它记作**起始判定时间**
+   * （见 `controller.mergeSubagentEntries`；DSH 0.2.3-alpha.1 起初始委派任务不再发
+   * `api-session/activity`，不能等打开清单的 `session/list` 才补；已有判定时间不覆盖），
+   * 以及判定时间并列时决定先后（见 `dsh/subagentOrder.ts`）。同一毫秒建出来的一批子代理
+   * 会并列——那时若按「数组是怎么攒起来的」排，父会话域的目录与子代理页的父目录快照可能
+   * 给出两个顺序，进出子代理就会看到先后变了。带上创建时刻，先后对所有来源都是同一个。
    */
   createdAt?: number;
   /**

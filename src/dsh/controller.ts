@@ -8819,6 +8819,14 @@ export class ChatController implements vscode.Disposable {
       // 没打开过的祖先 / 兄弟）
       this.subagentSessionIds.add(entry.id);
       if (source !== "cache" || !this.subagentIndex.has(entry.id)) this.noteSubagentIndex(catalog.sessionId, entry);
+      // DSH 0.2.3-alpha.1 起，子代理的初始委派任务以 `agent-message` 落盘：服务端不再为它发
+      // `api-session/activity`，`session/list` 的 `lastPromptAt` 也不计入它。登记这一刻、排序
+      // 账本还没有这一条时，用目录行的创建时刻打底，让新子代理在下发前就排好，而不是等打开
+      // 标题清单那趟 `session/list` 回来才补时间、当场跳位（见 `subagentOrder.ts`）。已有
+      // 判定时间不覆盖：创建时刻只是起始值，不是一条更新的活动。
+      if (entry.createdAt !== undefined && !this.subagentActivityAt.has(entry.id)) {
+        this.noteSubagentTime(entry.id, entry.createdAt);
+      }
       // 目录来源给不出驻留状态与「用户已读」，两项都由宿主账本补齐（见 `decorateSubagent`）
       const known = this.decorateSubagent(entry);
       const existing = next.find((item) => item.id === known.id);
