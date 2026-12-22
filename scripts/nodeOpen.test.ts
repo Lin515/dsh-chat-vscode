@@ -147,13 +147,37 @@ console.log("nodeOpen: 端口读写与默认值 ✓");
       `${name} 的端口必须来自同一个 \`node\`——一条交互链路只开一个端口对象`,
     );
   }
+  /** 取一条完整的 `const <name> = …;` 声明：按语句边界截取，不按字符数开窗。 */
+  const declarationOf = (source: string, name: string): string => {
+    const start = source.indexOf(`const ${name} =`);
+    assert.notStrictEqual(start, -1, `找不到 const ${name} 声明`);
+    const end = source.indexOf(";", start);
+    assert.notStrictEqual(end, -1, `const ${name} 声明没有结束分号`);
+    return source.slice(start, end + 1);
+  };
+  /** 取一个 JSX 开标签：从 `<Name` 到它自己的 `>`，标签里的 prop 增删不影响判据。 */
+  const jsxOpenTag = (source: string, name: string): string => {
+    const start = source.indexOf(`<${name}`);
+    assert.notStrictEqual(start, -1, `找不到 <${name}>`);
+    const end = source.indexOf(">", start);
+    assert.notStrictEqual(end, -1, `<${name}> 开标签没有结束`);
+    return source.slice(start, end + 1);
+  };
+  const turnOpen = declarationOf(message, "turnOpen");
   assert.ok(
-    /turnChoice[\s\S]{0,80}?hasUserOpenedNode\(nodeOpen\.state, message\.segments\.filter\(isProcessSegment\)\)/.test(message),
+    turnOpen.includes("turnChoice") &&
+      turnOpen.includes("hasUserOpenedNode(nodeOpen.state, message.segments.filter(isProcessSegment))"),
     "整轮默认展不展开 = 用户点过整轮控件就听他的，否则看延后折叠例外或这一轮里有没有用户点开的节点",
   );
   assert.ok(
-    /<TurnProcessRow[\s\S]{0,200}?onToggle=\{toggleTurn\}/.test(message),
+    jsxOpenTag(message, "TurnProcessRow").includes("onToggle={toggleTurn}"),
     "整轮控件照旧在（用户想收起 / 展开这一整轮随时可以点）",
+  );
+  const groupOpen = declarationOf(message, "groupOpen");
+  assert.ok(
+    groupOpen.includes("groupChoice.get(group.anchorId)") &&
+      groupOpen.includes("hasUserOpenedNode(nodeOpen.state, group.segments)"),
+    "过程组默认展开：用户点过组头就听他的，否则看组内有没有用户主动开着的成员",
   );
   assert.ok(
     /new Map\(prev\)\.set\(group\.anchorId, !groupOpen\(group\)\)/.test(message),

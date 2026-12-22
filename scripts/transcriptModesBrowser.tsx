@@ -289,6 +289,133 @@ export function run(): { checks: number } {
     show("detailed", deferredMessage, { collapseTiming: "completion" });
     check(one(".turn-process")?.getAttribute("aria-expanded") === "false", "完成时收起：默认立即收起");
 
+    // ---------- 详细档同 key 跨态：运行中手动点开的节点，完成后分组仍可见 ----------
+    // 用同一个 key 连续渲染，不卸载 Message：节点展开态必须由消息持有并跨态保留。
+    const sameKey = (
+      mode: TranscriptViewMode,
+      message: MessageView,
+      extra: { collapseTiming?: CollapseTiming; foldedReplies?: FoldedReplies; deferCollapse?: boolean } = {},
+    ): void => {
+      render(<Message key="same-message-across-states" message={message} transcriptView={mode} {...extra} />);
+    };
+    const startSameKey = (
+      mode: TranscriptViewMode,
+      message: MessageView,
+      extra: { collapseTiming?: CollapseTiming; foldedReplies?: FoldedReplies; deferCollapse?: boolean } = {},
+    ): void => {
+      render(null);
+      sameKey(mode, message, extra);
+    };
+    const transitionRunning = base({
+      segments: [
+        { step: 0, kind: "thinking", id: "r-transition", text: "第一行思考\n第二行思考", streaming: true },
+        {
+          step: 0,
+          kind: "tool",
+          id: "tool:read-transition",
+          tool: {
+            id: "read-transition",
+            name: "read",
+            title: "",
+            detail: "src/a.ts",
+            status: "running",
+            input: '{"file_path":"src/a.ts"}',
+            startedAt: 1000,
+          },
+        },
+        { step: 1, kind: "text", id: "final-transition", text: "最终答案" },
+      ],
+      streaming: true,
+      endedAt: undefined,
+      turnStats: undefined,
+    });
+    const transitionDone = base({
+      segments: [
+        { step: 0, kind: "thinking", id: "r-transition", text: "第一行思考\n第二行思考" },
+        {
+          step: 0,
+          kind: "tool",
+          id: "tool:read-transition",
+          tool: { id: "read-transition", name: "read", title: "", detail: "src/a.ts", status: "ok", output: "文件内容" },
+        },
+        { step: 1, kind: "text", id: "final-transition", text: "最终答案" },
+      ],
+    });
+    startSameKey("detailed", transitionRunning);
+    check(one(".process-group-head") === null, "同 key 起点：详细档运行中平铺，没有过程组头");
+    let transitionRow = rowHeads().find((row) => row.textContent?.includes("src/a.ts"));
+    check(transitionRow?.getAttribute("aria-expanded") === "false", "同 key 起点：非锚点工具行初始收起");
+    click(transitionRow, "非锚点工具行");
+    check(transitionRow?.getAttribute("aria-expanded") === "true", "同 key 起点：用户手动打开非锚点工具行");
+    check(
+      (transitionRow?.closest(".row")?.querySelector(".row-body") ?? null) !== null,
+      "同 key 起点：手动打开后出现展开正文",
+    );
+    sameKey("detailed", transitionDone);
+    check(one(".turn-process")?.getAttribute("aria-expanded") === "true", "完成后有用户开着的节点 → 整轮不自动折");
+    let transitionGroup = one(".process-group-head");
+    check(
+      transitionGroup?.getAttribute("aria-expanded") === "true",
+      "完成后组内有用户开着的非锚点成员 → 该组默认打开（组首锚点并未被点开）",
+    );
+    transitionRow = rowHeads().find((row) => row.textContent?.includes("src/a.ts"));
+    check(transitionRow?.getAttribute("aria-expanded") === "true", "跨态后同一节点的展开状态保留");
+    check(host.textContent?.includes("文件内容") === true, "跨态后用户点开的节点正文仍可见");
+    control = one(".turn-process");
+    click(control, "整轮控件（显式关闭）");
+    check(control?.getAttribute("aria-expanded") === "false", "用户显式关闭整轮优先于组内开着的节点");
+    check(one(".process-group-head") === null && rowHeads().length === 0, "整轮收起后过程组与成员都不渲染");
+    click(control, "整轮控件（重新打开）");
+    transitionGroup = one(".process-group-head");
+    check(
+      transitionGroup?.getAttribute("aria-expanded") === "true",
+      "整轮重新展开后组仍按用户开着的成员默认打开",
+    );
+    transitionRow = rowHeads().find((row) => row.textContent?.includes("src/a.ts"));
+    check(transitionRow?.getAttribute("aria-expanded") === "true", "整轮收起再展开后节点状态不丢");
+    click(transitionGroup, "过程组头（显式关闭）");
+    check(transitionGroup?.getAttribute("aria-expanded") === "false", "用户显式关闭组优先于组内开着的成员");
+    check(rowHeads().length === 0, "显式关闭组后成员不渲染");
+    click(control, "整轮控件（组显式关闭后收起）");
+    click(control, "整轮控件（组显式关闭后展开）");
+    transitionGroup = one(".process-group-head");
+    check(transitionGroup?.getAttribute("aria-expanded") === "false", "整轮开合不覆盖用户显式关闭组的选择");
+    click(transitionGroup, "过程组头（重新打开）");
+    check(transitionGroup?.getAttribute("aria-expanded") === "true", "再次点开组恢复");
+    transitionRow = rowHeads().find((row) => row.textContent?.includes("src/a.ts"));
+    check(transitionRow?.getAttribute("aria-expanded") === "true", "组收起再打开后成员展开状态不丢");
+    check(host.textContent?.includes("文件内容") === true, "组重新打开后用户点开的正文仍可见");
+
+    // ---------- 没有手动打开过的组默认仍关闭 ----------
+    startSameKey("detailed", transitionRunning);
+    sameKey("detailed", transitionDone);
+    control = one(".turn-process");
+    check(control?.getAttribute("aria-expanded") === "false", "无手动打开：完成后整轮默认收起");
+    check(one(".process-group-head") === null, "无手动打开：整轮收起时过程组不渲染");
+    click(control, "整轮控件（无手动打开）");
+    transitionGroup = one(".process-group-head");
+    check(transitionGroup?.getAttribute("aria-expanded") === "false", "无手动打开：展开整轮后过程组仍默认关闭");
+    check(rowHeads().length === 0, "无手动打开：组内节点不渲染");
+
+    // ---------- next-input 例外解除后分组：手动开着的节点仍可见 ----------
+    startSameKey("detailed", transitionRunning, { collapseTiming: "next-input", deferCollapse: true });
+    transitionRow = rowHeads().find((row) => row.textContent?.includes("src/a.ts"));
+    click(transitionRow, "延后折叠例外中手动打开非锚点工具行");
+    check(transitionRow?.getAttribute("aria-expanded") === "true", "延后折叠例外中：节点已手动打开");
+    sameKey("detailed", transitionDone, { collapseTiming: "next-input", deferCollapse: true });
+    check(one(".process-group-head") === null, "延后折叠例外中：详细档仍平铺");
+    check(one(".turn-process")?.getAttribute("aria-expanded") === "true", "延后折叠例外中：整轮保持展开");
+    sameKey("detailed", transitionDone, { collapseTiming: "next-input", deferCollapse: false });
+    transitionGroup = one(".process-group-head");
+    check(transitionGroup !== null, "延后折叠例外解除后：详细档恢复过程分组");
+    check(
+      transitionGroup?.getAttribute("aria-expanded") === "true",
+      "延后折叠例外解除后：组内有用户开着的成员 → 该组默认打开",
+    );
+    transitionRow = rowHeads().find((row) => row.textContent?.includes("src/a.ts"));
+    check(transitionRow?.getAttribute("aria-expanded") === "true", "延后折叠例外解除后：成员展开状态保留");
+    check(host.textContent?.includes("文件内容") === true, "延后折叠例外解除后：用户点开的正文仍可见");
+
     return { checks };
   } finally {
     root.unmount();

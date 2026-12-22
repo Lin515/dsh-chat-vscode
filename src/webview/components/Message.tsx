@@ -399,7 +399,8 @@ export const Message = memo(function Message({
   const nodeOpen = useNodeOpen();
   // 工作步骤展示的手动开合状态：整轮控件一枚开关，过程组头各自一枚（键 = 组首段 id）。
   // 没点过时按策略的默认：已完成轮次收起、过程组正文初始收起；用户点开过的节点仍
-  // 让整轮保持展开（既有口径，见 nodeOpen.ts）。hooks 必须在早退之前（顺序固定）。
+  // 让整轮保持展开，组内有用户开着的成员时该组默认展开（口径见 nodeOpen.ts）。
+  // hooks 必须在早退之前（顺序固定）。
   const [turnChoice, setTurnChoice] = useState<boolean | undefined>(undefined);
   const [groupChoice, setGroupChoice] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // 用户消息的收缩态与「内容比 5 行高」这个事实（同上，必须在早退之前）。
@@ -579,11 +580,18 @@ export const Message = memo(function Message({
     || (turnChoice
       ?? (deferCollapse || hasUserOpenedNode(nodeOpen.state, message.segments.filter(isProcessSegment))));
   const toggleTurn = () => setTurnChoice(!turnOpen);
-  const groupOpen = (group: ProcessGroup) => groupChoice.get(group.anchorId) ?? false;
+  // 组头没点过时默认收起；但详细档运行中平铺时用户手动开着的节点，在完成或
+  // 「下次输入时收起」例外解除、改成过程组后仍要留在视野里——组内有用户主动
+  // 开着的成员就默认打开这一组。用户点过组头（收起或展开）以他的选择为准，
+  // 整轮控件收起时整组仍不渲染。
+  const groupOpen = (group: ProcessGroup) =>
+    groupChoice.get(group.anchorId) ?? hasUserOpenedNode(nodeOpen.state, group.segments);
   const toggleGroup = (group: ProcessGroup) =>
     setGroupChoice((prev) => new Map(prev).set(group.anchorId, !groupOpen(group)));
 
-  // 轮尾复制的载荷 = 本轮**最后一段正文**（与折叠边界同一条，见 `lastTextSegment`）。
+  // 轮尾复制的载荷 = 本轮**最后一段正文**（见 `lastTextSegment`）。复制与折叠边界
+  // 不是同一条规则：折叠按步骤判最终回答（`finalAnswerSegmentIds`），复制始终取
+  // 最后一段正文。
   // 不把工具前后的正文拼成「整条消息」：拼接会忽略工具内容、丢语义，而中间那些
   // 进度叙述也不该冒充回答（用户 2026-11-02 口径，官方轮尾同样只复制回答正文）。
   const replyText = lastTextSegment(message.segments)?.text ?? "";
