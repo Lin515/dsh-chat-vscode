@@ -19,15 +19,25 @@ import {
   externalOpenSpawnOptions,
   externalPathRejection,
   fileOpenChoices,
+  rememberFileOpenChoice,
+  rememberedFileOpenChoice,
   type ExternalOpenMode,
   type FileOpenChoice,
 } from "../src/dsh/externalOpen";
 import { HostFileError } from "../src/dsh/remoteFiles";
-import { FILE_OPEN_EXTENSIONS, offersOpenChoice } from "../src/shared/fileOpen";
+import { FILE_OPEN_EXTENSIONS, fileOpenExtension, offersOpenChoice } from "../src/shared/fileOpen";
 import { ChatController } from "../src/dsh/controller";
 import type { WebviewToHost } from "../src/shared/ipc";
 import l10nZh from "../l10n/bundle.l10n.zh-cn.json";
-import { quickPickCalls, resetQuickPick, setQuickPickResponder } from "./vscodeTestStub";
+import {
+  configUpdates,
+  informationMessages,
+  quickPickCalls,
+  resetQuickPick,
+  resetTestConfig,
+  setQuickPickResponder,
+  setTestConfigValue,
+} from "./vscodeTestStub";
 
 // ---------- 1. 共享清单：原 16 种 Office / WPS + HTML 家族、PDF、EPUB ----------
 {
@@ -74,6 +84,42 @@ console.log("fileOpenChoice: 外部路径形状门禁（UNC / 盘符后冒号）
   assert.deepStrictEqual(fileOpenChoices("linux"), ["vscode", "externalDefault"]);
 }
 console.log("fileOpenChoice: 平台可用选项 ✓");
+
+// ---------- 3b. 记住的打开方式：规范化扩展名、合法值、保留其它键 ----------
+{
+  assert.strictEqual(fileOpenExtension("C:\\tmp\\报告.PPTX"), ".pptx");
+  assert.strictEqual(fileOpenExtension("notes.txt"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "externalDefault" }, "C:\\a\\deck.PPTX"), "externalDefault");
+  assert.strictEqual(rememberedFileOpenChoice({ ".pdf": "vscode" }, "C:\\a\\report.pdf"), "vscode");
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "externalOther" }, "C:\\a\\deck.pptx"), "externalOther");
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "invalid" }, "C:\\a\\deck.pptx"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": 1 }, "C:\\a\\deck.pptx"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice({ ".txt": "vscode" }, "C:\\a\\notes.txt"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice(null, "C:\\a\\deck.pptx"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice(["vscode"], "C:\\a\\deck.pptx"), undefined);
+
+  const original = { ".pdf": "vscode", "custom-key": 7 };
+  const next = rememberFileOpenChoice(original, "C:\\a\\deck.PPTX", "externalDefault");
+  assert.deepStrictEqual(next, { ".pdf": "vscode", "custom-key": 7, ".pptx": "externalDefault" });
+  assert.deepStrictEqual(original, { ".pdf": "vscode", "custom-key": 7 }, "不修改原设置对象");
+  assert.deepStrictEqual(
+    rememberFileOpenChoice(undefined, "C:\\a\\deck.pptx", "externalOther"),
+    { ".pptx": "externalOther" },
+  );
+  assert.strictEqual(rememberFileOpenChoice({}, "C:\\a\\notes.txt", "vscode"), undefined);
+  assert.strictEqual(rememberFileOpenChoice({}, "C:\\a\\deck.pptx", "invalid" as FileOpenChoice), undefined);
+  assert.strictEqual(
+    l10nZh["Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}."]?.includes("dshChat.fileOpenChoices"),
+    true,
+    "记住提示有中文译文",
+  );
+  assert.ok(l10nZh["Only this time"] && l10nZh["Always open this way (remember this choice)"], "仅本次 / 始终打开两项有中文译文");
+  assert.ok(
+    l10nZh["Stop asking for {0}. To change or clear this choice, search for dshChat.fileOpenChoices in Settings."]?.includes("dshChat.fileOpenChoices"),
+    "总是打开项的说明写明清除设置的位置",
+  );
+}
+console.log("fileOpenChoice: 记住的打开方式（扩展名规范化 / 坏值回退 / 保留其它键） ✓");
 
 // ---------- 4. 启动命令：路径不内插 PowerShell；独立参数或子进程环境 ----------
 {
@@ -164,6 +210,8 @@ interface Scenario {
   openWith?: unknown;
   /** 给 QuickPick 的选择；`cancel` 选择末尾实存的取消项，undefined = 用户取消（Esc / 关闭）。 */
   choice?: FileOpenChoice | "cancel";
+  /** 第二步「仅本次 / 始终打开」：true = 始终（写设置），false/缺省 = 仅本次，`cancel` = 取消整次打开。 */
+  remember?: boolean | "cancel";
   real?: boolean;
   launchFails?: boolean;
   localMissing?: boolean;
@@ -180,6 +228,8 @@ interface Scenario {
   frame?: Record<string, unknown>;
   /** 假客户端的 getJson（带 changes 坐标的场景用）。 */
   getJson?: (url: string) => unknown;
+  /** 预置 `dshChat.fileOpenChoices` 里记住的设置（undefined = 尚未记住任何类型）。 */
+  settings?: unknown;
   /** 覆盖 DSH 客户端地址，证明外部准入不按连接类型判断。 */
   baseUrl?: string;
   /** 窗口是否为远端（Remote-SSH / WSL / 容器）。 */
@@ -314,7 +364,16 @@ async function scenario(options: Scenario = {}) {
   internals = controller as unknown as ControllerInternals;
 
   resetQuickPick();
+  resetTestConfig();
+  informationMessages.length = 0;
+  if (options.settings !== undefined) setTestConfigValue("fileOpenChoices", options.settings);
   setQuickPickResponder((call) => {
+    if (call.items.some((item) => "remember" in (item as object))) {
+      // 第二步：仅本次 / 始终打开 / 取消。默认「仅本次」，与不写设置的旧场景一致。
+      if (options.remember === "cancel") return call.items.at(-1);
+      const wanted = options.remember === true;
+      return call.items.find((item) => (item as { remember?: boolean }).remember === wanted);
+    }
     let picked: unknown;
     if (options.choice === undefined) {
       picked = undefined;
@@ -394,6 +453,8 @@ async function scenario(options: Scenario = {}) {
     hostReads,
     hostStats,
     readOptions,
+    settingsUpdates: configUpdates.map((update) => ({ ...update })),
+    informationMessages: [...informationMessages],
   };
 }
 
@@ -414,7 +475,7 @@ function expectedPickerLabels(real: boolean): string[] {
 {
   const choices = fileOpenChoices(process.platform);
   const readonlyResult = await scenario({ name: "report.pdf", openWith: "choose", choice: "vscode" });
-  assert.strictEqual(quickPickCalls.length, 1, "清单内 choose 应弹一次选择");
+  assert.strictEqual(quickPickCalls.length, 2, "清单内 choose：打开方式 + 是否记住两步");
   assert.deepStrictEqual(labelsOf().map((item) => item.choice ?? "cancel"), [...choices, "cancel"]);
   assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(false));
   assert.strictEqual(
@@ -433,7 +494,7 @@ function expectedPickerLabels(real: boolean): string[] {
   assert.deepStrictEqual(readonlyResult.notifications, []);
 
   const realResult = await scenario({ name: "report.pdf", openWith: "choose", real: true, choice: "vscode" });
-  assert.strictEqual(quickPickCalls.length, 1, "real 也弹选择器");
+  assert.strictEqual(quickPickCalls.length, 2, "real 也弹两步选择器");
   assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(true));
   assert.strictEqual(labelsOf()[0]!.label, "Open the real file in VS Code", "real 档标明真实文件");
   assert.strictEqual(
@@ -455,7 +516,7 @@ function expectedPickerLabels(real: boolean): string[] {
 {
   for (const name of ["page.html", "legacy.htm", "page.xhtml", "page.shtml", "report.pdf", "book.epub", "第48周-周报.pptx"]) {
     const result = await scenario({ name, openWith: "choose", choice: "vscode" });
-    assert.strictEqual(quickPickCalls.length, 1, `${name} 应弹选择器`);
+    assert.strictEqual(quickPickCalls.length, 2, `${name} 应弹两步选择器`);
     assert.strictEqual(result.opened.length, 1);
     assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
     assert.deepStrictEqual(result.external, []);
@@ -492,7 +553,7 @@ for (const bad of [
   { missingSize: true },
 ] as Scenario[]) {
   const result = await scenario({ openWith: "choose", real: true, choice: "vscode", ...bad });
-  assert.strictEqual(quickPickCalls.length, 1);
+  assert.strictEqual(quickPickCalls.length, 2);
   assert.strictEqual(result.opened.length, 1, "VS Code 真实项失败回退只读");
   assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(result.external, []);
@@ -506,7 +567,7 @@ for (const bad of [
   for (const real of [false, true]) {
     for (const [choice, mode] of modes) {
       const result = await scenario({ openWith: "choose", real, choice });
-      assert.strictEqual(quickPickCalls.length, 1);
+      assert.strictEqual(quickPickCalls.length, 2);
       assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode }]);
       assert.deepStrictEqual(result.opened, [], "系统程序档绝不再开 VS Code");
       assert.strictEqual(result.localStats, 1);
@@ -678,7 +739,7 @@ for (const real of [false, true]) {
       choice: "externalDefault",
       absolutePath,
     });
-    assert.strictEqual(quickPickCalls.length, 1, "清单内 choose 仍弹选择器");
+    assert.strictEqual(quickPickCalls.length, 2, "清单内 choose 仍弹两步选择器");
     assert.deepStrictEqual(chooseExternal.external, []);
     assert.deepStrictEqual(chooseExternal.opened, []);
     assert.strictEqual(chooseExternal.localStats + chooseExternal.localReads + chooseExternal.hostReads, 0);
@@ -728,7 +789,7 @@ for (const real of [false, true]) {
         assert.strictEqual(result.hostReads, 1);
         assert.deepStrictEqual(result.notifications, []);
       } else {
-        assert.strictEqual(quickPickCalls.length, 1);
+        assert.strictEqual(quickPickCalls.length, 2);
         assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
         assert.deepStrictEqual(result.external, []);
         assert.deepStrictEqual(result.notifications, []);
@@ -803,7 +864,7 @@ for (const mismatch of [
     choice: "externalDefault",
     remoteName: "ssh-remote",
   });
-  assert.strictEqual(quickPickCalls.length, 1);
+  assert.strictEqual(quickPickCalls.length, 2);
   assert.deepStrictEqual(remoteChooseExternal.external, []);
   assert.deepStrictEqual(remoteChooseExternal.opened, []);
   assert.strictEqual(
@@ -901,7 +962,11 @@ for (const mismatch of [
         choice: "vscode",
         stale,
       });
-      assert.strictEqual(quickPickCalls.length, 1, `${target}/${stale.when}: VS Code 真实项已弹选择器`);
+      assert.strictEqual(
+        quickPickCalls.length,
+        stale.when === "choice" ? 1 : 2,
+        `${target}/${stale.when}: VS Code 真实项已弹选择器（choice 过期不再进入是否记住步骤）`,
+      );
       assert.deepStrictEqual(realChoiceStale.opened, [], `${target}/${stale.when}: 过期不打开旧真实目标`);
       assert.deepStrictEqual(realChoiceStale.external, []);
       assert.deepStrictEqual(realChoiceStale.notifications, [], `${target}/${stale.when}: 过期不提示旧会话`);
@@ -918,6 +983,136 @@ for (const mismatch of [
   }
 }
 
+// ---------- 7. 仅本次 / 始终打开：第二步才决定是否写入设置，下次按扩展名直接复用 ----------
+{
+  const first = await scenario({
+    openWith: "choose",
+    choice: "externalDefault",
+    remember: true,
+  });
+  assert.strictEqual(quickPickCalls.length, 2, "首次没有记忆：打开方式 + 是否记住两步");
+  assert.deepStrictEqual(
+    labelsOf(1).map((item) => item.label),
+    ["Only this time", "Always open this way (remember this choice)", "Cancel"],
+    "第二步给出仅本次 / 始终打开（记住）/ 取消",
+  );
+  const rememberItems = quickPickCalls[1]!.items as {
+    label?: string;
+    detail?: string;
+    remember?: boolean;
+  }[];
+  assert.strictEqual(rememberItems[0]!.remember, false);
+  assert.ok(rememberItems[0]!.detail?.includes("next time"), "仅本次项说明下次仍会询问");
+  assert.strictEqual(rememberItems[1]!.remember, true);
+  assert.ok(
+    rememberItems[1]!.detail?.includes("dshChat.fileOpenChoices") && rememberItems[1]!.detail.includes("Settings"),
+    "始终打开项说明清除设置的设置项与位置",
+  );
+  assert.strictEqual(rememberItems[2]!.remember, undefined, "取消项不携带 remember");
+  assert.strictEqual(
+    (quickPickCalls[1]!.options as { placeHolder?: string; ignoreFocusOut?: boolean }).placeHolder,
+    "Remember this choice for .pptx?",
+  );
+  assert.strictEqual((quickPickCalls[1]!.options as { ignoreFocusOut?: boolean }).ignoreFocusOut, true);
+  assert.deepStrictEqual(first.external, [{ path: first.absolutePath, mode: "default" }]);
+  assert.strictEqual(first.settingsUpdates.length, 1, "选始终打开后写入一次用户设置");
+  assert.strictEqual(first.settingsUpdates[0]!.key, "fileOpenChoices");
+  assert.strictEqual(first.settingsUpdates[0]!.target, 1, "写入 Global 用户设置，不写工作区");
+  assert.deepStrictEqual(first.settingsUpdates[0]!.value, { ".pptx": "externalDefault" });
+  assert.ok(
+    first.informationMessages.some(
+      (message) =>
+        message.includes(".pptx") &&
+        message.includes("dshChat.fileOpenChoices") &&
+        message.includes("remove"),
+    ),
+    "写入后提示设置项并说明删除哪一项可恢复询问",
+  );
+
+  const remembered = first.settingsUpdates[0]!.value;
+  const second = await scenario({ openWith: "choose", settings: remembered });
+  assert.strictEqual(quickPickCalls.length, 0, "已记住：不再弹选择器");
+  assert.deepStrictEqual(second.external, [{ path: second.absolutePath, mode: "default" }]);
+  assert.deepStrictEqual(second.opened, []);
+  assert.deepStrictEqual(second.settingsUpdates, [], "复用记忆不重复写设置");
+  assert.deepStrictEqual(second.informationMessages, [], "复用记忆不再提示");
+}
+
+// 仅本次不写设置；第二步取消/关闭整次打开不执行动作。Ctrl/Cmd 显式 default 仍忽略记忆。
+{
+  const temporary = await scenario({
+    openWith: "choose",
+    choice: "externalDefault",
+    remember: false,
+  });
+  assert.strictEqual(quickPickCalls.length, 2, "仅本次也要经过第二步选择");
+  assert.deepStrictEqual(temporary.external, [{ path: temporary.absolutePath, mode: "default" }]);
+  assert.deepStrictEqual(temporary.settingsUpdates, [], "仅本次不写设置");
+  assert.deepStrictEqual(temporary.informationMessages, [], "仅本次不提示已记住");
+  const again = await scenario({ openWith: "choose", choice: "vscode" });
+  assert.strictEqual(quickPickCalls.length, 2, "上次仅本次：下次仍弹两步选择");
+  assert.deepStrictEqual(again.settingsUpdates, [], "默认仅本次不写设置");
+
+  const secondCancel = await scenario({
+    openWith: "choose",
+    choice: "externalDefault",
+    remember: "cancel",
+  });
+  assert.strictEqual(quickPickCalls.length, 2);
+  assert.deepStrictEqual(secondCancel.opened, [], "第二步取消不打开任何目标");
+  assert.deepStrictEqual(secondCancel.external, [], "第二步取消不启动外部程序");
+  assert.deepStrictEqual(secondCancel.settingsUpdates, [], "第二步取消不写设置");
+  assert.deepStrictEqual(secondCancel.notifications, [], "第二步取消不提示");
+
+  const ctrlDefault = await scenario({
+    openWith: "default",
+    settings: { ".pptx": "vscode" },
+  });
+  assert.strictEqual(quickPickCalls.length, 0);
+  assert.deepStrictEqual(ctrlDefault.external, [{ path: ctrlDefault.absolutePath, mode: "default" }]);
+  assert.deepStrictEqual(ctrlDefault.opened, []);
+}
+
+// 记住的是通用动作：VS Code 档仍随当次点击/配置决定只读或真实文件；坏值回退选择器并修正。
+{
+  const readonlyRemembered = await scenario({
+    openWith: "choose",
+    settings: { ".pptx": "vscode" },
+  });
+  assert.strictEqual(quickPickCalls.length, 0);
+  assert.strictEqual(readonlyRemembered.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(readonlyRemembered.external, []);
+  assert.strictEqual(readonlyRemembered.localStats, 0);
+
+  const realRemembered = await scenario({
+    openWith: "choose",
+    real: true,
+    settings: { ".pptx": "vscode" },
+  });
+  assert.strictEqual(quickPickCalls.length, 0);
+  assert.strictEqual(realRemembered.opened[0]!.scheme, "file");
+  assert.strictEqual(realRemembered.localStats, 1);
+
+  const healed = await scenario({
+    openWith: "choose",
+    choice: "externalDefault",
+    remember: true,
+    settings: { ".pptx": "bogus", ".pdf": "vscode", "other-key": true },
+  });
+  assert.strictEqual(quickPickCalls.length, 2, "坏记忆值当作没有记住，重新走两步");
+  assert.deepStrictEqual(healed.settingsUpdates[0]!.value, {
+    ".pptx": "externalDefault",
+    ".pdf": "vscode",
+    "other-key": true,
+  });
+
+  const cancelled = await scenario({ openWith: "choose", choice: "cancel" });
+  assert.strictEqual(quickPickCalls.length, 1, "第一步取消不再进入是否记住步骤");
+  assert.deepStrictEqual(cancelled.settingsUpdates, [], "取消不写设置");
+  assert.deepStrictEqual(cancelled.external, []);
+  assert.deepStrictEqual(cancelled.opened, []);
+}
+
 console.log(
-  "fileOpenChoice: 真 ChatController 选择器 / 只读与真实 / 外部成功与失败 / 伪装与 UNC / 远端 / 行号回退 / 过期 ✓",
+  "fileOpenChoice: 真 ChatController 选择器 / 只读与真实 / 外部成功与失败 / 伪装与 UNC / 远端 / 行号回退 / 过期 / 仅本次与始终打开及复用 ✓",
 );

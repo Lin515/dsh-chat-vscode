@@ -73,10 +73,12 @@ import {
   externalOpenSpawnOptions,
   externalPathRejection,
   fileOpenChoices,
+  rememberedFileOpenChoice as readRememberedFileOpenChoice,
+  rememberFileOpenChoice as writeRememberedFileOpenChoice,
   type ExternalOpenMode,
   type FileOpenChoice,
 } from "./externalOpen";
-import { offersOpenChoice, type OpenWith } from "../shared/fileOpen";
+import { fileOpenExtension, offersOpenChoice, type OpenWith } from "../shared/fileOpen";
 import { missingDirectoryEntries, parentDirectoryEntry } from "./fileRefListing";
 import {
   hostPlatform,
@@ -14202,11 +14204,25 @@ export class ChatController implements vscode.Disposable {
     // 转而打开 VS Code。`choose` 只有最终目标在清单内才弹选择器，否则沿用普通流程。
     let choice: FileOpenChoice = "vscode";
     if (explicitOpenWith === "choose" && offersOpenChoice(opened.stat.absolutePath)) {
-      const picked = await this.chooseFileOpenMode(opened.stat.absolutePath, real);
-      // 选择器期间可能已换线或切走窗口：回来先复核，过期绝不读盘也不要再开旧资源。
-      if (!stillCurrent()) return;
-      if (picked === undefined) return; // 用户按 Esc / 关掉选择器：什么都不做
-      choice = picked;
+      const remembered = this.rememberedFileOpenChoice(opened.stat.absolutePath);
+      if (remembered !== undefined) {
+        this.log(
+          `[open] 使用已记住的打开方式：${fileOpenExtension(opened.stat.absolutePath) ?? ""} → ${remembered}`,
+        );
+        choice = remembered;
+      } else {
+        const picked = await this.chooseFileOpenMode(opened.stat.absolutePath, real, stillCurrent);
+        // 选择器期间可能已换线或切走窗口：回来先复核，过期绝不读盘也不要再开旧资源。
+        if (!stillCurrent()) return;
+        if (picked === undefined) return; // 用户按 Esc / 关掉选择器：什么都不做
+        choice = picked.choice;
+        if (picked.remember) {
+          // 第二步选了「始终打开」才记住；仅本次 / 取消不写设置。写设置失败只记日志，
+          // 不影响本次打开；Ctrl/Cmd 的显式 default 档不经过这里。
+          await this.rememberFileOpenChoice(opened.stat.absolutePath, choice);
+          if (!stillCurrent()) return;
+        }
+      }
     } else if (explicitOpenWith === "default") {
       if (!offersOpenChoice(opened.stat.absolutePath)) {
         this.reportExternalFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
@@ -14424,14 +14440,58 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
+   * 读取 `dshChat.fileOpenChoices` 里为当前扩展名记住的打开方式；没有/值非法返回 undefined。
+   */
+  private rememberedFileOpenChoice(path: string): FileOpenChoice | undefined {
+    const raw = vscode.workspace
+      .getConfiguration("dshChat")
+      .get<unknown>("fileOpenChoices");
+    return readRememberedFileOpenChoice(raw, path);
+  }
+
+  /**
+   * 把本次选择按扩展名写入用户设置 `dshChat.fileOpenChoices`（不存在时新建对象，
+   * 保留其它扩展名与其它键）。写失败只记日志，不打断本次打开；清空对应项即可恢复
+   * 每次询问。保存成功后给一次原生信息提示，告诉用户去哪里修改。
+   */
+  private async rememberFileOpenChoice(path: string, choice: FileOpenChoice): Promise<void> {
+    const configuration = vscode.workspace.getConfiguration("dshChat");
+    const next = writeRememberedFileOpenChoice(
+      configuration.get<unknown>("fileOpenChoices"),
+      path,
+      choice,
+    );
+    if (next === undefined) return;
+    const extension = fileOpenExtension(path) ?? "";
+    try {
+      await configuration.update("fileOpenChoices", next, vscode.ConfigurationTarget.Global);
+      this.log(`[open] 已记住 ${extension} 的打开方式：${choice}`);
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          "Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}.",
+          extension,
+        ),
+      );
+    } catch (error) {
+      this.log(`[open] 无法记住 ${extension} 的打开方式：${this.describeError(error)}`);
+    }
+  }
+
+  /**
    * 正文文件链接命中 `shared/fileOpen` 清单时询问这次要怎样打开。
    *
    * 原生 QuickPick（VS Code 主题、键盘与无障碍都由编辑器接管）。VS Code 那一项按
    * `real` 区分真实文件 / 只读副本；系统两项都明确打开本机原件，且失败不回退。
-   * 所有平台列表末尾都有本地化的「取消」项；返回 undefined 表示用户取消（选择取消项
-   * 或按 Esc / 关闭选择器；调用方不应再打开任何东西）。
+   * 所有平台列表末尾都有本地化的「取消」项；选定动作后还要再选一次「仅本次打开 /
+   * 始终这样打开（记住）」，避免首次选择就被静默记住。任一步按 Esc、关掉选择器或选
+   * 取消都返回 undefined（调用方不应再打开任何东西）。返回的 remember 只在第二步
+   * 选「始终这样打开」时为 true。
    */
-  private async chooseFileOpenMode(path: string, real: boolean): Promise<FileOpenChoice | undefined> {
+  private async chooseFileOpenMode(
+    path: string,
+    real: boolean,
+    stillCurrent: () => boolean,
+  ): Promise<{ choice: FileOpenChoice; remember: boolean } | undefined> {
     interface ChoiceItem extends vscode.QuickPickItem {
       /** 取消项没有 choice，调用方按 undefined 处理。 */
       readonly choice?: FileOpenChoice;
@@ -14453,7 +14513,46 @@ export class ChatController implements vscode.Disposable {
       // Alt+单击后松开 Alt 会让菜单栏短暂抢焦点，保持选择器打开，避免被失焦关闭。
       ignoreFocusOut: true,
     });
-    return picked?.choice;
+    if (picked?.choice === undefined) return undefined;
+    // 第一步之后已换线/切走窗口：不再向旧窗口弹第二步，外层复核后直接结束。
+    if (!stillCurrent()) return undefined;
+    const remember = await this.chooseRememberOpenChoice(path);
+    return remember === undefined ? undefined : { choice: picked.choice, remember };
+  }
+
+  /**
+   * 打开方式选定后的第二步：仅本次打开，还是始终这样打开（按扩展名记住）。
+   *
+   * VS Code 的单选 QuickPick 没有独立复选框，所以用第二个原生选择器承载「始终打开 /
+   * 临时打开」二选一；两项的说明里都写明不记住或在哪里清除设置。返回 undefined 表示
+   * 取消（含 Esc / 关闭），调用方不打开任何文件。
+   */
+  private async chooseRememberOpenChoice(path: string): Promise<boolean | undefined> {
+    interface RememberItem extends vscode.QuickPickItem {
+      readonly remember?: boolean;
+    }
+    const extension = fileOpenExtension(path) ?? "";
+    const items: RememberItem[] = [
+      {
+        label: vscode.l10n.t("Only this time"),
+        detail: vscode.l10n.t("Do not remember; you will be asked again next time."),
+        remember: false,
+      },
+      {
+        label: vscode.l10n.t("Always open this way (remember this choice)"),
+        detail: vscode.l10n.t(
+          "Stop asking for {0}. To change or clear this choice, search for dshChat.fileOpenChoices in Settings.",
+          extension,
+        ),
+        remember: true,
+      },
+      { label: vscode.l10n.t("Cancel") },
+    ];
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: vscode.l10n.t("Remember this choice for {0}?", extension),
+      ignoreFocusOut: true,
+    });
+    return picked?.remember;
   }
 
   /**

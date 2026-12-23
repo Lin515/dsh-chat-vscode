@@ -92,5 +92,11 @@
   "Open the local original file with the system default app": "用系统默认程序打开本机原件",
   "Open the local original file with another program…": "用其他程序打开本机原件…",
   "Choose how to open {0}": "选择打开 {0} 的方式",
-  "Cancel": "取消"
+  "Cancel": "取消",
+  "Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}.": "已记住 {0} 的打开方式。要恢复每次询问，请在设置中搜索 dshChat.fileOpenChoices 并删除 {0} 这一项。",
+  "Only this time": "仅本次打开",
+  "Do not remember; you will be asked again next time.": "不记住；下次仍会询问。",
+  "Always open this way (remember this choice)": "始终这样打开（记住此选择）",
+  "Stop asking for {0}. To change or clear this choice, search for dshChat.fileOpenChoices in Settings.": "以后打开 {0} 不再询问。要修改或清除，请在设置中搜索 dshChat.fileOpenChoices。",
+  "Remember this choice for {0}?": "是否记住 {0} 的打开方式？"
 }

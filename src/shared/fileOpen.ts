@@ -39,7 +39,8 @@ const FILE_OPEN_EXTENSION_SET = new Set(FILE_OPEN_EXTENSIONS);
 export type OpenWith = "choose" | "default";
 
 /**
- * 这个路径的**字面文件名**是否以清单内的扩展名结尾。
+ * 这个路径的**字面文件名**对应的清单内扩展名（小写、带前导点）；不在清单内返回
+ * undefined。
  *
  * 只看最后一段文件名最后一个点之后的部分，大小写不敏感。以下都不算清单内文件：
  * - 没有扩展名，或整个文件名只有扩展名（`.pdf`、`..pdf`）；
@@ -47,14 +48,21 @@ export type OpenWith = "choose" | "default";
  * - 文件名含冒号（Win32 的备用数据流 `report.pdf:hidden`，或盘符相对写法）；
  * - 扩展名后还有 `?` / `#` 及其后内容。
  *
- * 相对 / 绝对路径、正反斜杠分隔符均可；不会解析 URL。
+ * 相对 / 绝对路径、正反斜杠分隔符均可；不会解析 URL。界面、宿主与「记住打开方式」
+ * 设置键共用这一份规范扩展名。
  */
-export function offersOpenChoice(path: string): boolean {
+export function fileOpenExtension(path: string): string | undefined {
   const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   const name = path.slice(separator + 1);
-  if (name.length === 0 || name.includes(":")) return false;
+  if (name.length === 0 || name.includes(":")) return undefined;
   const dot = name.lastIndexOf(".");
-  if (dot <= 0) return false;
-  if (!/[^\s.]/u.test(name.slice(0, dot))) return false;
-  return FILE_OPEN_EXTENSION_SET.has(name.slice(dot).toLowerCase());
+  if (dot <= 0) return undefined;
+  if (!/[^\s.]/u.test(name.slice(0, dot))) return undefined;
+  const extension = name.slice(dot).toLowerCase();
+  return FILE_OPEN_EXTENSION_SET.has(extension) ? extension : undefined;
+}
+
+/** 这个路径的**字面文件名**是否以清单内的扩展名结尾。 */
+export function offersOpenChoice(path: string): boolean {
+  return fileOpenExtension(path) !== undefined;
 }

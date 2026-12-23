@@ -15,7 +15,25 @@ class DisposableLike {
   }
 }
 
-const config = { get: () => undefined, has: () => false, update: async () => undefined };
+const configValues = new Map<string, unknown>();
+export const configUpdates: Array<{ key: string; value: unknown; target: unknown }> = [];
+const config = {
+  get: (key: string) => configValues.get(key),
+  has: (key: string) => configValues.has(key),
+  update: async (key: string, value: unknown, target?: unknown) => {
+    configUpdates.push({ key, value, target });
+    configValues.set(key, value);
+  },
+};
+export function setTestConfigValue(key: string, value: unknown): void {
+  configValues.set(key, value);
+}
+export function resetTestConfig(): void {
+  configValues.clear();
+  configUpdates.length = 0;
+}
+/** 只用得到 Global；更新设置时扩展显式传它（而不是落进工作区设置）。 */
+export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
 
 export const Disposable = DisposableLike;
 /**
@@ -129,6 +147,9 @@ export const editorCalls = {
  */
 export const nativeErrors: string[] = [];
 
+/** `showInformationMessage` 的原生提示记录（打开方式记住提示等）。 */
+export const informationMessages: string[] = [];
+
 /**
  * `window.createWebviewPanel` 的调用记录（编辑区面板落点断言用）。
  *
@@ -191,7 +212,10 @@ export const window = {
     nativeErrors.push(String(message));
     return undefined;
   },
-  showInformationMessage: async () => undefined,
+  showInformationMessage: async (message: unknown) => {
+    informationMessages.push(String(message));
+    return undefined;
+  },
   showWarningMessage: async (message: string, ...args: unknown[]) => {
     let options: WarningCallRecord["options"];
     let items: unknown[];
