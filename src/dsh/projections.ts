@@ -8,8 +8,10 @@
  */
 import {
   AUTO_REVIEW_PRESET,
+  goalRefOf,
   type ChatState,
   type GoalActivation,
+  type GoalRefView,
   type GoalView,
   type SubagentTimingView,
   type SubagentView,
@@ -120,11 +122,9 @@ export function goalActivationEventFromArgs(
  * 官方 activation source 的 `activeRef`：只有 durable 阶段是 `active`、且身份完整的
  * 目标才去读进程内授权（paused / blocked / complete 的状态由 phase 本身表达）。
  */
-export function activeGoalRef(goal: GoalView | undefined): { readonly id: string; readonly revision: number } | undefined {
+export function activeGoalRef(goal: GoalView | undefined): GoalRefView | undefined {
   if (!goal || goal.phase !== "active") return undefined;
-  if (typeof goal.id !== "string" || !goal.id) return undefined;
-  if (typeof goal.revision !== "number" || !Number.isFinite(goal.revision)) return undefined;
-  return { id: goal.id, revision: goal.revision };
+  return goalRefOf(goal);
 }
 
 /**

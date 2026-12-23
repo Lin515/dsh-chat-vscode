@@ -650,10 +650,39 @@ function adoptDurableText(
   delete segment.streaming;
 }
 
+/**
+ * 官方 `isVisibleChatNode` 对命令节点的聊天可见性口径。
+ *
+ * 只看聊天流：`permission` 命令（含失败）不显示；`team on` / `team off` 的待定与
+ * 成功回执不显示，失败仍显示。参数只按 trim 后精确匹配 `on` / `off`，不按大小写或
+ * 结果文案推断。durable 事件仍保留，供轨迹与原始记录查看。
+ */
+function isChatHiddenCommand(
+  name: string,
+  args: string | undefined,
+): boolean {
+  if (name === "permission") return true;
+  if (name === "team") {
+    const selection = args?.trim();
+    if (selection === "on" || selection === "off") return true;
+  }
+  return false;
+}
+
 export class SessionAdapter {
   private messages: MessageView[] = [];
   private readonly byId = new Map<string, MessageView>();
   private readonly toolSegments = new Map<string, { messageId: string; segmentId: string }>();
+  /**
+   * 只在聊天流里隐藏的命令（commandId → 已见到的命令身份）。
+   *
+   * 官方 `isVisibleChatNode` 对 `command` 节点只隐藏两类：`permission` 全部收掉；
+   * `team on` / `team off` 在待定与成功时收掉，失败仍显示。适配器在折叠时就不给它们
+   * 建段，避免轮前命令凭空造出一条 `a:0` 助手消息；原始事件仍留在 `seen` 里供轨迹
+   * 折叠使用。`team` 要等 `command/done` 才知道成败，所以把待定的身份记在这里，失败时
+   * 才补一条可见的错误行。
+   */
+  private readonly suppressedCommands = new Map<string, { name: string; args?: string }>();
   /**
    * 每个流式工具行自己的顶层字段增量读取器：只保存扫描位置与字面量区间，随工具
    * 对象一起回收（WeakMap，不建全局账本）。名称变化 / 参数被整体替换时丢掉重建。
@@ -1745,6 +1774,7 @@ export class SessionAdapter {
     this.messages = [];
     this.byId.clear();
     this.toolSegments.clear();
+    this.suppressedCommands.clear();
     this.todoHistory.clear();
     this.liveSegments.clear();
     this.turnEndSeqs.clear();
@@ -3056,6 +3086,7 @@ export class SessionAdapter {
     this.messages = [];
     this.byId.clear();
     this.toolSegments.clear();
+    this.suppressedCommands.clear();
     this.todoHistory.clear();
     this.liveSegments.clear();
     this.turnEndSeqs.clear();
@@ -3188,17 +3219,21 @@ export class SessionAdapter {
    * 斜杠命令节点：`command/run` ↔ `command/done` 按 `commandId` 配对。
    *
    * 两个事件都是**会话日志事件**（不是模型表层），所以不论命令从哪来——手打的
-   * 一行、还是界面上的按钮（权限预设、计划模式）——都会在这里留下一条可见记录。
-   * 官方 web 端同样把它渲染成持久节点；此前这两个类型在 `SILENT_EVENT_TYPES`
-   * 里，命令执行结果无处可见。
+   * 一行、还是界面上的按钮（计划模式、目标）——都会在这里留下一条可见记录。
+   * 例外是官方 `isVisibleChatNode` 的聊天可见性口径：`permission` 不显示，
+   * 待定 / 成功的 `team on|off` 也不显示（失败的仍显示）；原始事件仍留在轨迹里。
    */
   private upsertCommandRun(event: SessionWireEvent, data: Record<string, any>): void {
     const commandId = String(data.commandId ?? "");
     const name = String(data.name ?? "");
     if (!commandId || !name) return;
+    const args = typeof data.args === "string" && data.args.trim() ? data.args.trim() : undefined;
+    if (isChatHiddenCommand(name, args)) {
+      this.suppressedCommands.set(commandId, { name, args });
+      return;
+    }
     const message = this.ensureAssistantMessage(event.time);
     const id = `cmd:${commandId}`;
-    const args = typeof data.args === "string" && data.args.trim() ? data.args.trim() : undefined;
     const command: CommandRunView = { commandId, name, args, state: "running" };
     const index = message.segments.findIndex((segment) => segment.id === id);
     if (index >= 0) {
@@ -3224,6 +3259,25 @@ export class SessionAdapter {
     const id = `cmd:${commandId}`;
     const ok = data.kind !== "error";
     const text = typeof data.text === "string" && data.text ? data.text : undefined;
+    const suppressed = this.suppressedCommands.get(commandId);
+    if (suppressed !== undefined) {
+      this.suppressedCommands.delete(commandId);
+      // 官方的 team 开关只在失败时保留可见行；成功与待定一样收掉
+      if (suppressed.name === "team" && !ok) {
+        const message = this.ensureAssistantMessage(event.time);
+        const command: CommandRunView = {
+          commandId,
+          name: suppressed.name,
+          args: suppressed.args,
+          state: "error",
+          text,
+        };
+        const segment: Segment = { kind: "command", id, command };
+        this.pushSegment(message, segment);
+        this.emit({ type: "message/append", messageId: message.id, segment });
+      }
+      return;
+    }
     for (const message of this.messages) {
       const segment = message.segments.find((s) => s.id === id);
       if (segment?.kind !== "command") continue;

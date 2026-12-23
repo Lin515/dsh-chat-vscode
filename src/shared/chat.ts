@@ -1038,6 +1038,25 @@ export interface GoalView {
 }
 
 /**
+ * 目标条操作使用的 CAS 身份（官方 `goals/pause|resume|clear|edit` 的 `ref`）。
+ *
+ * 只有 `id` 与 `revision` 都完整时才能交给目标 Remote；缺任一项就当作暂时拿不到
+ * 身份，不发请求，避免猜一个 revision 覆盖掉别的窗口刚改过的目标。
+ */
+export interface GoalRefView {
+  readonly id: string;
+  readonly revision: number;
+}
+
+/** 从目标条数据取 CAS 身份；身份不完整时返回 undefined。 */
+export function goalRefOf(goal: GoalView | undefined): GoalRefView | undefined {
+  if (!goal) return undefined;
+  if (typeof goal.id !== "string" || !goal.id) return undefined;
+  if (typeof goal.revision !== "number" || !Number.isFinite(goal.revision)) return undefined;
+  return { id: goal.id, revision: goal.revision };
+}
+
+/**
  * 目标条两个动作的**唯一判据**，逐字取自官方 `GoalBar`：
  * - `pause`：`phase === 'active' && activation === 'armed'`；
  * - `resume`：`phase !== 'active' || activation === 'disarmed'`；

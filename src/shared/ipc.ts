@@ -475,11 +475,24 @@ export type WebviewToHost =
   /** 切换权限模式。 */
   | { type: "setPermission"; permission: string }
   /**
+   * 目标条操作（官方 `GoalBar` 的 `goals/pause|resume|clear|edit` Remote）。
+   *
+   * 不走 `/goal` 命令通道：命令会在对话里留下 `command/run` 节点，而官方这些按钮
+   * 只改目标、不产生聊天记录。`ref` 是目标当前的 `{id, revision}`，用于服务端 CAS。
+   */
+  | {
+      type: "goalAction";
+      action: "pause" | "resume" | "clear" | "edit";
+      ref: { id: string; revision: number };
+      objective?: string;
+    }
+  /**
    * 执行一条斜杠命令（`commands/execute`）。
    *
-   * 界面里所有「按钮化的命令」（权限预设、进入/退出计划模式）都走这里，
-   * 不走会话 prompt：`/plan` 这类命令**必须**经命令通道，把它拼进消息正文
-   * 服务端不认（实测见 `scripts/planCommandProbe.ts`）。
+   * 界面里的「按钮化命令」（进入 / 退出计划模式）走这里，不走会话 prompt：
+   * `/plan` 这类命令**必须**经命令通道，把它拼进消息正文服务端不认（实测见
+   * `scripts/planCommandProbe.ts`）。权限切换由宿主的 `setPermission` 走这里；
+   * 目标条操作改走 `goalAction` 的目标 Remote，不写 `/goal` 命令节点。
    */
   | { type: "runCommand"; line: string }
   /** 审批工具调用。 */

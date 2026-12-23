@@ -12,6 +12,7 @@ import {
 import {
   AUTO_REVIEW_PRESET,
   goalBarActions,
+  goalRefOf,
   type GoalView,
   type ModelOptionView,
   type QueuedMessageView,
@@ -1571,9 +1572,9 @@ export function Composer({
  * 没有目标（`undefined`/`null`）与 phase 为 `complete` 的目标**都不占位**——
  * 已完成的目标留在条上只会挡住输入区。
  *
- * 三个操作走**命令通道**（`/goal pause|resume|clear`）而不是目标专用 RPC：
- * `/goal` 命令处理器调的就是同一个目标服务，而命令结果会作为命令节点留在
- * 对话里（看得见生效没有），不必再造一套 RPC 与错误通道。
+ * 三个操作与官方 `GoalBar` 一样走目标 Remote（`goals/pause|resume|clear|edit`），
+ * 不写 `/goal` 命令节点：命令节点会留在对话里，而这些按钮在官方只改目标、不留
+ * 聊天记录。只有用户手打的 `/goal` 才经命令通道执行。
  */
 function GoalBar({ goal }: { goal: GoalView | undefined }) {
   const texts = useTexts();
@@ -1623,19 +1624,18 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
           ? texts.goalInactive
           : texts.goalActive;
   const actions = goalBarActions(goal);
-  const run = (action: "pause" | "resume" | "clear") =>
-    post({ type: "runCommand", line: `/goal ${action}` });
+  const ref = goalRefOf(goal);
+  const run = (action: "pause" | "resume" | "clear") => {
+    if (ref) post({ type: "goalAction", action, ref });
+  };
   /**
-   * 提交内联编辑走 `/goal edit <objective>`：与暂停 / 恢复 / 清除同一条命令通道，
-   * 结果会作为命令节点留在对话里（看得见生效没有）。
-   *
-   * 目标正文必须先压成**一行**：命令是按行解析的，正文里的换行会把剩下的部分
-   * 变成第二条命令。空正文不提交（服务端也会拒），直接退出编辑态。
+   * 提交内联编辑走 `goals/edit` Remote（与暂停 / 恢复 / 清除同一条目标通道），
+   * 不产生聊天记录。空正文不提交（服务端也会拒），直接退出编辑态。
    */
   const save = () => {
-    const objective = (draft ?? "").replace(/\s*\n\s*/g, " ").trim();
+    const objective = (draft ?? "").trim();
     setDraft(undefined);
-    if (objective) post({ type: "runCommand", line: `/goal edit ${objective}` });
+    if (objective && ref) post({ type: "goalAction", action: "edit", ref, objective });
   };
   if (draft !== undefined) {
     return (

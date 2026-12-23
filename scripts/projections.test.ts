@@ -43,7 +43,7 @@ import {
   withSubagentActivity,
 } from "../src/dsh/projections";
 import { replayFollowSnapshot } from "../src/dsh/projectionIngest";
-import { goalBarActions, type GoalActivation, type GoalView } from "../src/shared/chat";
+import { goalBarActions, goalRefOf, type GoalActivation, type GoalView } from "../src/shared/chat";
 
 // ---------- 0. plan：生效状态要算上 pending，不是裸 active ----------
 //
@@ -269,6 +269,12 @@ console.log("projections: goal 的四态词表+未知值降级+blockedReason ✓
     roundsStarted: 1,
   });
   assert.deepStrictEqual(goalBarActions(paused), { pause: false, resume: true });
+  // 目标条操作（与 activeGoalRef 不同）：paused 也能取 CAS 身份；缺 id / revision 就不给
+  assert.deepStrictEqual(goalRefOf(activeGoal), { id: "g-1", revision: 3 });
+  assert.deepStrictEqual(goalRefOf(paused), { id: "g-1", revision: 4 });
+  assert.strictEqual(goalRefOf(undefined), undefined);
+  assert.strictEqual(goalRefOf({ objective: "x", phase: "active", rounds: 0 }), undefined);
+  assert.strictEqual(goalRefOf({ id: "g-1", objective: "x", phase: "active", rounds: 0 }), undefined);
   const complete = goalFromProjection({
     goal: { id: "g-1", revision: 4, objective: "x", phase: "complete", maxGoalRounds: 8 },
     roundsStarted: 1,
@@ -337,6 +343,18 @@ console.log("projections: goal 的进程内 activation（goals/get + 事件 + id
   const receiver = { request(method: string, args: unknown) { rpcCalls.push([method, args]); return Promise.resolve(undefined); } };
   await DshClient.prototype.getGoal.call(receiver as unknown as DshClient, "wire-session");
   assert.deepStrictEqual(rpcCalls, [["goals/get", { agentId: "wire-session" }]]);
+  rpcCalls.length = 0;
+  const wireRef = { id: "g-1", revision: 3 };
+  await DshClient.prototype.goalPause.call(receiver as unknown as DshClient, "wire-session", wireRef);
+  await DshClient.prototype.goalResume.call(receiver as unknown as DshClient, "wire-session", wireRef);
+  await DshClient.prototype.goalClear.call(receiver as unknown as DshClient, "wire-session", wireRef);
+  await DshClient.prototype.goalEdit.call(receiver as unknown as DshClient, "wire-session", wireRef, "new goal");
+  assert.deepStrictEqual(rpcCalls, [
+    ["goals/pause", { agentId: "wire-session", ref: wireRef }],
+    ["goals/resume", { agentId: "wire-session", ref: wireRef }],
+    ["goals/clear", { agentId: "wire-session", ref: wireRef }],
+    ["goals/edit", { agentId: "wire-session", ref: wireRef, request: { objective: "new goal" } }],
+  ]);
   const VIEW = "view-goal";
   const SESSION = "session-goal";
 
@@ -368,6 +386,22 @@ console.log("projections: goal 的进程内 activation（goals/get + 事件 + id
     async getGoal(sessionId: string) {
       state.calls.push({ method: "goals/get", args: { agentId: sessionId } });
       return state.goal;
+    },
+    async goalPause(sessionId: string, ref: { id: string; revision: number }) {
+      state.calls.push({ method: "goals/pause", args: { agentId: sessionId, ref } });
+      return undefined;
+    },
+    async goalResume(sessionId: string, ref: { id: string; revision: number }) {
+      state.calls.push({ method: "goals/resume", args: { agentId: sessionId, ref } });
+      return undefined;
+    },
+    async goalClear(sessionId: string, ref: { id: string; revision: number }) {
+      state.calls.push({ method: "goals/clear", args: { agentId: sessionId, ref } });
+      return undefined;
+    },
+    async goalEdit(sessionId: string, ref: { id: string; revision: number }, objective: string) {
+      state.calls.push({ method: "goals/edit", args: { agentId: sessionId, ref, request: { objective } } });
+      return undefined;
     },
     async listSessions() {
       return { items: [] };
@@ -500,6 +534,27 @@ console.log("projections: goal 的进程内 activation（goals/get + 事件 + id
   assert.ok(
     !state.calls.some((call) => call.method === "goals/get"),
     "非 active 目标不读 activation（官方 activeRef 同款）",
+  );
+
+  // ⑥ 目标条操作走 goals/* Remote，不写 /goal 命令节点
+  state.calls.length = 0;
+  const actionRef = { id: "g-1", revision: 5 };
+  await controller.handle({ type: "goalAction", action: "pause", ref: actionRef }, VIEW);
+  await controller.handle({ type: "goalAction", action: "resume", ref: actionRef }, VIEW);
+  await controller.handle({ type: "goalAction", action: "clear", ref: actionRef }, VIEW);
+  await controller.handle({ type: "goalAction", action: "edit", ref: actionRef, objective: "  new goal  " }, VIEW);
+  // 坏 ref 与空 objective 不发出请求
+  await controller.handle({ type: "goalAction", action: "pause", ref: { id: "", revision: 5 } }, VIEW);
+  await controller.handle({ type: "goalAction", action: "edit", ref: actionRef, objective: "   " }, VIEW);
+  assert.deepStrictEqual(state.calls, [
+    { method: "goals/pause", args: { agentId: SESSION, ref: actionRef } },
+    { method: "goals/resume", args: { agentId: SESSION, ref: actionRef } },
+    { method: "goals/clear", args: { agentId: SESSION, ref: actionRef } },
+    { method: "goals/edit", args: { agentId: SESSION, ref: actionRef, request: { objective: "new goal" } } },
+  ]);
+  assert.ok(
+    !state.calls.some((call) => call.method === "commands/execute"),
+    "目标条按钮不通过 /goal 命令通道，不能在聊天流里留下命令节点",
   );
 }
 console.log("projections: goal activation 生命周期（真控制器：投影/广播/revision/非 active）✓");

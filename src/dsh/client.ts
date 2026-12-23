@@ -12,6 +12,7 @@ import {
   type SessionAddress,
   type SessionFollowRequest,
 } from "./protocol";
+import type { GoalRefView } from "../shared/chat";
 
 /** 业务错误（HTTP 200 里带回的 ok:false）。 */
 export class DshApiError extends Error {
@@ -1108,6 +1109,30 @@ export class DshClient {
    */
   getGoal(sessionId: string): Promise<unknown> {
     return this.request(METHODS.goalGet, { agentId: sessionId });
+  }
+
+  /**
+   * 目标条操作：与官方 `ui-goal` 的 `GoalBar` 一致走 `goals/*` Remote，
+   * 不再用 `/goal pause|resume|clear|edit` 命令，避免在对话里留下命令节点。
+   *
+   * 线参数：`pause` / `resume` / `clear` 是 `{agentId, ref}`；`edit` 另有
+   * `{request: {objective}}`。`ref` 是 CAS 身份（`id` + `revision`），
+   * 目标已被别的窗口改动时服务端会拒绝，由调用方按失败处理。
+   */
+  goalPause(sessionId: string, ref: GoalRefView): Promise<unknown> {
+    return this.request(METHODS.goalPause, { agentId: sessionId, ref });
+  }
+
+  goalResume(sessionId: string, ref: GoalRefView): Promise<unknown> {
+    return this.request(METHODS.goalResume, { agentId: sessionId, ref });
+  }
+
+  goalClear(sessionId: string, ref: GoalRefView): Promise<unknown> {
+    return this.request(METHODS.goalClear, { agentId: sessionId, ref });
+  }
+
+  goalEdit(sessionId: string, ref: GoalRefView, objective: string): Promise<unknown> {
+    return this.request(METHODS.goalEdit, { agentId: sessionId, ref, request: { objective } });
   }
 
   /**

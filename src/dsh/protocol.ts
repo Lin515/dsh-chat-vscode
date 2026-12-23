@@ -250,6 +250,11 @@ export const METHODS = {
   sessionOpenWorkspacePath: "session/openWorkspacePath",
   /** 当前目标的进程内视图（含 activation），线参数为 {agentId: sessionId}。 */
   goalGet: "goals/get",
+  /** 目标条操作（官方 `GoalBar` 的 Remote）：线参数 `{agentId, ref}` 或带 `request`。 */
+  goalEdit: "goals/edit",
+  goalPause: "goals/pause",
+  goalResume: "goals/resume",
+  goalClear: "goals/clear",
   /**
    * 人的停止请求（`dsh-api-job-controller` 的 `job.kill`，0.1.7-alpha.1 起）：
    * 参数 `{request: {sessionId, jobId}}`，回 `{outcome: 'requested' | 'already-finished'}`——

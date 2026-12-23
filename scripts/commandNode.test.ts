@@ -82,11 +82,11 @@ console.log("commandNode: command/run 建节点、command/done 按 id 结算 ✓
 {
   const { adapter, message } = harness();
   adapter.applyEvent(
-    wire("command/run", { commandId: "cmd-2", name: "permission", args: " read-only" }) as never,
+    wire("command/run", { commandId: "cmd-2", name: "plan", args: " off" }) as never,
   );
   assert.strictEqual(
     message("a:0").segments[0].command?.args,
-    "read-only",
+    "off",
     "args 只做首尾空白裁剪（分隔空白含在 wire 值里）",
   );
 }
@@ -133,6 +133,130 @@ console.log("commandNode: 配对不到 run 时仍保留结果 ✓");
   );
 }
 console.log("commandNode: 缺字段的事件不建节点 ✓");
+
+// ---------- 5b. 聊天可见性：permission 始终不建聊天节点，原始事件留给轨迹 ----------
+
+{
+  const { adapter, frames } = harness();
+  const apply = (event: Record<string, unknown>) =>
+    adapter.applyFrame({ type: "event", event } as never);
+  apply(wire("command/run", {
+    commandId: "cmd-perm-1",
+    name: "permission",
+    args: " workspace-write",
+    source: { kind: "user" },
+  }));
+  apply(wire("command/done", {
+    commandId: "cmd-perm-1",
+    kind: "success",
+    text: "preset workspace-write",
+  }));
+  apply(wire("command/run", {
+    commandId: "cmd-perm-2",
+    name: "permission",
+    args: " danger-full-access",
+    source: { kind: "user" },
+  }));
+  apply(wire("command/done", {
+    commandId: "cmd-perm-2",
+    kind: "error",
+    text: "denied",
+  }));
+  assert.deepStrictEqual(adapter.snapshotMessages(), [], "permission 成功 / 失败都不产生聊天消息");
+  assert.deepStrictEqual(
+    frames.filter((frame) => frame.type.startsWith("message/") || frame.type === "messages/reset"),
+    [],
+    "隐藏的 permission 命令不能留下空助手消息或任何消息帧",
+  );
+  const raw = adapter.trajectoryEvents();
+  assert.strictEqual(raw.filter((event) => event.type === "command/run").length, 2);
+  assert.strictEqual(raw.filter((event) => event.type === "command/done").length, 2);
+  assert.ok(
+    raw.some((event) => event.type === "command/run" && event.data.name === "permission"),
+    "原始 permission 事件仍留给轨迹折叠",
+  );
+}
+console.log("commandNode: permission 命令只在聊天流隐藏，轨迹原始事件保留 ✓");
+
+// ---------- 5c. 聊天可见性：team on/off 待定与成功隐藏，失败与其它参数保留 ----------
+
+{
+  const { adapter } = harness();
+  const apply = (event: Record<string, unknown>) =>
+    adapter.applyFrame({ type: "event", event } as never);
+  const run = (commandId: string, args: string) =>
+    apply(wire("command/run", { commandId, name: "team", args }));
+  const done = (commandId: string, kind: string, text: string) =>
+    apply(wire("command/done", { commandId, kind, text }));
+
+  run("team-pending", " on ");
+  assert.deepStrictEqual(adapter.snapshotMessages(), [], "待定的 team on 在官方聊天流里不显示");
+  done("team-pending", "success", "Agent Teams enabled.");
+  assert.deepStrictEqual(adapter.snapshotMessages(), [], "成功的 team on 回执仍隐藏");
+
+  run("team-fail", " off");
+  done("team-fail", "error", "Save failed");
+  const failed = adapter.snapshotMessages();
+  assert.strictEqual(failed.length, 1, "失败的 team 开关要显示出来");
+  const failedCommand = failed[0].segments.find((segment) => segment.kind === "command");
+  assert.ok(failedCommand && failedCommand.kind === "command");
+  assert.deepStrictEqual(failedCommand.command, {
+    commandId: "team-fail",
+    name: "team",
+    args: "off",
+    state: "error",
+    text: "Save failed",
+  });
+
+  run("team-status", " status");
+  assert.strictEqual(
+    adapter.snapshotMessages()[0].segments.filter((segment) => segment.kind === "command").length,
+    2,
+    "team status 不是开关回执，照常显示",
+  );
+  run("team-upper", " ON");
+  assert.strictEqual(
+    adapter.snapshotMessages()[0].segments.filter((segment) => segment.kind === "command").length,
+    3,
+    "只有 trim 后精确的 on / off 才算开关，ON 不推断成开关",
+  );
+}
+console.log("commandNode: team on/off 的待定与成功隐藏，失败与其它参数保留 ✓");
+
+// ---------- 5d. 加载更早 / 重折后可见性不变 ----------
+
+{
+  const { adapter } = harness();
+  const apply = (event: Record<string, unknown>) =>
+    adapter.applyFrame({ type: "event", event } as never);
+  apply(wire("command/run", {
+    commandId: "cmd-refold-perm",
+    name: "permission",
+    args: " workspace-write",
+  }));
+  apply(wire("command/done", {
+    commandId: "cmd-refold-perm",
+    kind: "success",
+    text: "preset workspace-write",
+  }));
+  apply(wire("command/run", { commandId: "cmd-refold-team", name: "team", args: " off" }));
+  apply(wire("command/done", {
+    commandId: "cmd-refold-team",
+    kind: "success",
+    text: "Agent Teams disabled.",
+  }));
+  adapter.prependRecords([
+    { type: "event", event: wire("turn/start", { turn: 1 }) },
+  ] as never, false);
+  const messages = adapter.snapshotMessages();
+  assert.strictEqual(messages.length, 1, "重折后只剩真正的助手消息");
+  assert.deepStrictEqual(
+    messages[0].segments.filter((segment) => segment.kind === "command"),
+    [],
+    "重折不能把 permission / team 开关重新带回聊天流",
+  );
+}
+console.log("commandNode: 重折后隐藏命令仍不回到聊天流 ✓");
 
 // ---------- 6. 本轮文件改动：成功的 write/edit 才计入，按首次出现去重 ----------
 

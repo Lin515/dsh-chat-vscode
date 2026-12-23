@@ -10980,6 +10980,46 @@ export class ChatController implements vscode.Disposable {
         break;
       }
 
+      case "goalAction": {
+        const scope = this.scopeOfView(viewId);
+        if (!scope || !this.client) break;
+        const ref = message.ref;
+        if (
+          !ref
+          || typeof ref.id !== "string"
+          || !ref.id
+          || typeof ref.revision !== "number"
+          || !Number.isFinite(ref.revision)
+        ) {
+          break;
+        }
+        const sessionId = scope.sessionId;
+        try {
+          switch (message.action) {
+            case "pause":
+              await this.client.goalPause(sessionId, ref);
+              break;
+            case "resume":
+              await this.client.goalResume(sessionId, ref);
+              break;
+            case "clear":
+              await this.client.goalClear(sessionId, ref);
+              break;
+            case "edit": {
+              const objective = typeof message.objective === "string" ? message.objective.trim() : "";
+              if (!objective) break;
+              await this.client.goalEdit(sessionId, ref, objective);
+              break;
+            }
+            default:
+              break;
+          }
+        } catch (error) {
+          this.reportError(vscode.l10n.t("Failed to update the goal"), error);
+        }
+        break;
+      }
+
       case "runCommand": {
         // 界面上的按钮化命令（权限预设、进入/退出计划模式）。成功与失败都靠
         // command/run ↔ command/done 折出的节点呈现，这里只补「命令不存在」这种
