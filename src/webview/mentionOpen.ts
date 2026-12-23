@@ -7,7 +7,7 @@
  *
  * - 文件 → 按 `FileOpenIntent` 的两条轴发 `openFile`：`real` 请求 VS Code 打开
  *   可编辑的真实文件，`openWith` 请求正文清单内文件的打开方式选择或系统默认程序
- *   （见 `fileLinks.ts`）。草稿引用只发只读或真实文件，不带 `openWith`，不进入
+ *   （见 `fileOpenPort.ts`）。草稿引用只发只读或真实文件，不带 `openWith`，不进入
  *   打开方式选择器，也不触发外部程序；
  * - 目录 → `revealPath`（宿主在资源管理器里展开它）；
  * - 会话 → `openInEditor` + `sessionId`（宿主**新开一个标签页**打开那条会话；不是
@@ -17,7 +17,7 @@
  * 按动作时的执行目录解析，缺失时回退创建目录；已有绝对记录路径不重算。
  */
 import { post } from "./bridge";
-import { fileOpenFrame, READ_FILE_INTENT, type FileOpenIntent } from "./fileLinks";
+import { fileOpenFrame, READ_FILE_INTENT, type FileOpenIntent } from "./fileOpenPort";
 import { mentionAt, type MentionLinkTarget } from "./mentionLinks";
 
 /**

@@ -41,7 +41,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [composerSessionDraft.ts](<composerSessionDraft.ts>) — 可见会话标题与确定性 token 的区间绑定、编辑失效与重匹配；引用与斜杠命令的镜像分段和 Ctrl/Cmd 点击目标，绑定会话区间优先。
 - [composerMention.ts](<composerMention.ts>) — 草稿引用与斜杠命令的镜像分段、Ctrl/Cmd 命中与同排版几何，引用区间不被命令覆盖。
 - [mentionLinks.ts](<mentionLinks.ts>) — 已发正文的文件 / 目录 / 会话目标，sessionRefs 恢复会话身份。
-- [mentionOpen.ts](<mentionOpen.ts>) — 已发链接与草稿点击的分派：已发文件目标按 `fileOpenIntent` / `fileOpenFrame` 发出 `openFile`（含 `openWith` 与独立的 `real`），草稿仍只有 Alt 打开真实文件、Ctrl/Cmd 打开只读引用，不进入打开方式选择或外部程序；目录 / 会话 / 命令各走自己的入口。
+- [mentionOpen.ts](<mentionOpen.ts>) — 已发链接与草稿点击的分派：已发文件目标用 `markdownFileOpenPort` 产出的动作经 `fileOpenFrame` 发出 `openFile`（含 `openWith` 与独立的 `real`），草稿仍只有 Alt 打开真实文件、Ctrl/Cmd 打开只读引用，不进入打开方式选择或外部程序；目录 / 会话 / 命令各走自己的入口。
 - [commandLinks.tsx](<commandLinks.tsx>) — 斜杠目录识别、扫描与补全共用的词法边界、官方内置命令双语描述与筛选菜单端口；技能只打开服务端提供的指令文件，无路径时仅高亮。
 - [mentionNav.ts](<mentionNav.ts>) — 候选「上一层」的查询串：工作区内逐层回退、绝对形态（盘符 / UNC / POSIX 根）回退与盘根回工作区的回路，以及含 `..` 段相对查询按会话 cwd 深度的段算术（退到根就停）。
 - [pathDisplay.ts](<pathDisplay.ts>) — 路径的展示口径：单行标题的拆分省略，以及把候选 / 「上一层」行的展示路径解析成完整绝对路径（悬停标题，绝对与相对两侧都按根锚定语义消掉 `..`）。
@@ -85,9 +85,10 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 
 ## 内容、附件、任务与队列
 
-- [fileLinks.ts](<fileLinks.ts>) — Markdown 路径锚点与本轮文件 token；行内代码按「精确 / 唯一 basename / 产物参数别名」并入同一集合，只有唯一目标才可点；另给 `fileOpenIntent`、`fileOpenFrame` 与单击档 `FileOpenPolicy`（`dshChat.openRealFileOnClick`，并决定悬停是否还提示 Alt）的唯一判据。正文无 Ctrl/Cmd 时统一发 `openWith: "choose"`，由宿主按最终目标判定是否弹选择器；仅 Ctrl/Cmd 且命中 `FILE_OPEN_EXTENSIONS` 时发 `openWith: "default"`，未命中的仅 Ctrl/Cmd 只读，Ctrl/Cmd+Alt 仍由 Alt 请求真实文件。`real` 独立表示 VS Code 请求真实文件（命中清单为配置开启或 Alt，其他文件仅按配置的普通单击与 Alt）。未传策略的辅助 Markdown 不应用配置、不发 `openWith`，Alt 仍按原行为发 `real`。
-- [fileOpenPolicyContext.ts](<fileOpenPolicyContext.ts>) — 把单击档放进 React 树：正文与已发出的引用共用同一份策略；缺省 Provider 时退回「单击只读副本」。
-- [linkHovers.ts](<linkHovers.ts>) — 正文链接的悬停标题（完整路径 / 完整地址）；命中清单的类型提示单击可选打开程序、`Ctrl/Cmd` 用系统默认程序打开真实文件，其他类型提示 Alt 打开真实文件。完整路径按执行目录归一链接目标（`/D:/…` 在 Windows 执行世界显示为 `D:/…`，POSIX 世界原样）；配置开启后省掉 Alt 那一行。标题由 `markdown/render.tsx` 在渲染时合并，不再做渲染后 DOM 注入。
+- [fileLinks.ts](<fileLinks.ts>) — Markdown 路径锚点与本轮文件 token；行内代码按「精确 / 唯一 basename / 产物参数别名」并入同一集合，只有唯一目标才可点。
+- [fileOpenPort.ts](<fileOpenPort.ts>) — 文件打开入口的唯一控制模块：`FileOpenPolicy`（`dshChat.openRealFileOnClick`）、点击动作、`fileOpenFrame` 与悬停标题都由这里的入口端口一起产出。`markdownFileOpenPort` 控制正文锚点、行内代码与已发出的 `@文件`：无 Ctrl/Cmd 时统一发 `openWith: "choose"`，仅 Ctrl/Cmd 命中 `FILE_OPEN_EXTENSIONS` 时发 `openWith: "default"`，`real` 独立表示 VS Code 档按配置开启或 Alt 请求真实文件。`auxiliaryMarkdownFileOpenPort` 控制工具详情、计划、轨迹等辅助 Markdown：只跟随真实 / 只读档，不发 `openWith`，Shift 不改变结果。`directFileOpenPort` 控制工具行摘要、工具文件列表、补丁文件卡与无坐标文件芯片：只跟随真实 / 只读档，Alt 恒真实、Ctrl/Cmd/Shift 恒只读。`changesFileOpenPort` 控制带本轮坐标的文件芯片与改动卡片：普通单击看 diff、Alt 真实、其余修饰键只读，不跟随单击配置。受配置控制的端口在配置开启后普通单击请求真实文件，同时从悬停标题里省掉 Alt 提示；所有端口的悬停与点击读取同一份策略。
+- [fileOpenPolicyContext.ts](<fileOpenPolicyContext.ts>) — 把单击档放进 React 树：正文、已发出的引用、辅助 Markdown 与直接打开入口共用同一份策略；缺省 Provider 时退回「单击只读副本」。
+- [linkHovers.ts](<linkHovers.ts>) — 链接悬停的共用基础：完整路径（按执行目录归一链接目标，`/D:/…` 在 Windows 执行世界显示为 `D:/…`，POSIX 世界原样）、外链完整地址，以及作者 title 与提示的合并。点击提示由 `fileOpenPort.ts` 的入口端口给出，标题由 `markdown/render.tsx` 在渲染时合并。
 - [modifierLabel.ts](<modifierLabel.ts>) — 悬停文案的平台修饰键标签（Mac→Cmd，Win/Linux→Ctrl）；点击判据仍只看 ctrlKey / metaKey。
 - [localImages.ts](<localImages.ts>) — 正文图片交宿主读取，缓存按连接、会话与有效执行目录隔离；图片叶节点自持 pending / ready / failed。
 - [imagePreview.ts](<imagePreview.ts>) — 原图浮层的开合订阅、滚轮缩放 / 拖动几何与「复原」端口；1 为适配视口，缩放锚定光标、平移受边界约束。

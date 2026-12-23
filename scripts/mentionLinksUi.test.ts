@@ -13,8 +13,9 @@
  * 5. 普通文本里的路径不造链接；
  * 6. **已经发出去**的会话引用（落盘时被服务端折成 `@标题`、id 由召回清单带回来）按会
  *    话渲染，且同一条正文在没有清单时按形状是文件引用；
- * 7. `dshChat.openRealFileOnClick` 不影响清单内文件的悬停（仍说明选择器与 Ctrl/Cmd
- *    默认程序）；清单外文件打开后不再提示 Alt；正文按该策略说明 VS Code 档，工具卡不启用。
+ * 7. `dshChat.openRealFileOnClick` 不影响清单内正文文件的悬停（仍说明选择器与 Ctrl/Cmd
+ *    默认程序）；清单外文件按该策略省掉 Alt 提示；正文按该策略说明 VS Code 档，工具卡
+ *    只跟随真实 / 只读档，不出现选择器或外部程序提示。
  *
  * 另有一条样式断言：`.mention-link` 必须是**行内**元素、没有上下内边距——气泡的折叠
  * 判定量的是 `scrollHeight`，按钮把行盒撑高的话「5 行」的阈值就与实际行数对不上。
@@ -31,7 +32,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CommandView, MessageView } from "../src/shared/chat";
 import { CommandLinksContext, scanCommandLinks, commandDescription } from "../src/webview/commandLinks";
-import { fileOpenPolicy, type FileOpenPolicy } from "../src/webview/fileLinks";
+import { fileOpenPolicy, type FileOpenPolicy } from "../src/webview/fileOpenPort";
 import { FileOpenPolicyContext } from "../src/webview/fileOpenPolicyContext";
 import { altLabel, modifierLabel } from "../src/webview/modifierLabel";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
@@ -196,7 +197,7 @@ const sessionToken = (label: string, id: string): string =>
   );
   assert.ok(
     !plainFile.includes(zh.openRealFileHint(alt)),
-    `Alt 提示必须省掉（动作本身仍保留，见 fileOpenIntent）：${plainFile}`,
+    `Alt 提示必须省掉（动作本身仍保留，见 markdownFileOpenPort）：${plainFile}`,
   );
   const htmlFile = render("看 @out/index.html 的渲染结果", "zh", undefined, [], "D:/dev/app", clickReal);
   assert.ok(
@@ -207,12 +208,12 @@ const sessionToken = (label: string, id: string): string =>
   );
   assert.ok(
     !htmlFile.includes(zh.openWithAltRealHint(alt)),
-    `设置已让 VS Code 打开真实文件时不再给 Alt 提示：${htmlFile}`,
+    `设置已让 VS Code 打开真实文件时省掉 Alt 提示：${htmlFile}`,
   );
   console.log("mentionLinksUi: 单击档只影响 VS Code 档的悬停说明 ✓");
 }
 
-// ---------- 2d. 同一配置下，只改正文文件链接的单击策略 ----------
+// ---------- 2d. 同一配置下：正文按完整档位，工具结果只跟随真实 / 只读档 ----------
 {
   const bodyPath = "./reply/index.html";
   const toolPath = "./tool/index.html";
@@ -222,27 +223,37 @@ const sessionToken = (label: string, id: string): string =>
     ts: Date.now(),
     segments: [{ kind: "text", id: "answer", text: `[正文](${bodyPath})` }],
   };
-  const html = quietly(() => renderToStaticMarkup(
-    createElement(FileOpenPolicyContext.Provider, { value: fileOpenPolicy(true) },
-      createElement(TextsContext.Provider, { value: zh },
-        createElement(Message, { message }),
-        createElement(ToolCardBody, {
-          card: { kind: "web_search", answer: `[工具结果](${toolPath})`, sources: [], truncated: false },
-        }),
+  const renderWith = (policy: FileOpenPolicy, node: ReturnType<typeof createElement>): string =>
+    quietly(() => renderToStaticMarkup(
+      createElement(FileOpenPolicyContext.Provider, { value: policy },
+        createElement(TextsContext.Provider, { value: zh }, node),
       ),
-    ),
-  ));
+    ));
+  const toolCard = createElement(ToolCardBody, {
+    card: { kind: "web_search", answer: `[工具结果](${toolPath})`, sources: [], truncated: false },
+  });
+  const html = renderWith(fileOpenPolicy(true), createElement(Message, { message }));
   assert.ok(
     html.includes(
       `title="${bodyPath}\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithSettingRealHint}"`,
     ),
     "正文清单内文件按设置说明 VS Code 档，选择器与 Ctrl/Cmd 默认程序照旧",
   );
+  const toolOn = renderWith(fileOpenPolicy(true), toolCard);
   assert.ok(
-    html.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
-    "工具结果仍只保留 Alt 提示，不继承正文的单击配置，也不出现选择器或外部程序提示",
+    toolOn.includes(`title="${toolPath}"`),
+    "工具结果跟随单击档：配置打开后省掉 Alt 提示",
   );
-  console.log("mentionLinksUi: 真实文件单击配置不作用于工具结果 ✓");
+  assert.ok(
+    !toolOn.includes(zh.openWithChoiceHint) && !toolOn.includes(zh.openWithDefaultHint(modifier)),
+    "工具结果不出现选择器或外部程序提示",
+  );
+  const toolOff = renderWith(fileOpenPolicy(false), toolCard);
+  assert.ok(
+    toolOff.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
+    "配置关闭时工具结果仍保留 Alt 提示",
+  );
+  console.log("mentionLinksUi: 正文按完整档位，工具结果只跟随真实 / 只读档 ✓");
 }
 
 // ---------- 3. 纯文本消息：一个链接按钮都不该出现 ----------

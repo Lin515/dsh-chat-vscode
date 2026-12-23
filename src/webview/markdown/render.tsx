@@ -24,14 +24,17 @@ import { isRemoteImageRef } from "../../shared/imageRef";
 import { post } from "../bridge";
 import { CodeBlock } from "../components/CodeBlock";
 import { MathView } from "../components/MathView";
+import { externalLinkUrl, parseFileLink, type FileLinkPort } from "../fileLinks";
 import {
-  externalLinkUrl,
+  auxiliaryMarkdownFileOpenPort,
+  DEFAULT_FILE_OPEN_POLICY,
   fileOpenFrame,
-  fileOpenIntent,
-  parseFileLink,
-  type FileLinkPort,
+  markdownFileOpenPort,
+  type AuxiliaryMarkdownFileOpenPort,
+  type FileOpenModifiers,
   type FileOpenPolicy,
-} from "../fileLinks";
+  type MarkdownFileOpenPort,
+} from "../fileOpenPort";
 import { openImagePreview } from "../imagePreview";
 import {
   failedImageText,
@@ -40,7 +43,7 @@ import {
   resolveLocalImage,
   useLocalImageScopeVersion,
 } from "../localImages";
-import { externalLinkHoverTitle, fileLinkHoverTitle, mergeHoverTitle } from "../linkHovers";
+import { externalLinkHoverTitle, mergeHoverTitle } from "../linkHovers";
 import type { Texts } from "../texts";
 import type { MarkdownDocument } from "./parse";
 import { mathFenceSource, mathSourceOf, type MathSource } from "./math";
@@ -65,13 +68,10 @@ interface RenderContext {
   readonly codeSources: ReadonlyMap<number, CodeSource>;
   readonly fileLinks: FileLinkPort | undefined;
   readonly cwd: string | undefined;
-  /**
-   * 文件链接单击档（决定正文无 Ctrl/Cmd 时是否请求 VS Code 真实文件；见 `fileLinks.ts`）。
-   *
-   * 只有正文由 Message 显式传入（配置关闭时也是显式策略）；工具详情、计划、轨迹
-   * 等辅助 Markdown 缺省 undefined，不应用配置也不发送 `openWith`。
-   */
-  readonly policy: FileOpenPolicy | undefined;
+  /** 正文文件链接端口；与辅助 Markdown 端口二选一。 */
+  readonly markdownFileOpen: MarkdownFileOpenPort | undefined;
+  /** 辅助 Markdown 文件链接端口；没有正文端口时使用。 */
+  readonly auxiliaryFileOpen: AuxiliaryMarkdownFileOpenPort | undefined;
   readonly texts: Texts;
   readonly phase: MarkdownPhase;
   readonly inLink: boolean;
@@ -86,8 +86,10 @@ export interface RenderMarkdownOptions {
   readonly phase: MarkdownPhase;
   readonly fileLinks?: FileLinkPort;
   readonly cwd?: string;
-  /** 文件链接单击档；仅正文显式传入，缺省表示非正文、不发送 `openWith`。 */
+  /** 正文文件链接单击档；仅正文显式传入。 */
   readonly policy?: FileOpenPolicy;
+  /** 非正文 Markdown 的单击档；缺省按单击只读处理。 */
+  readonly auxiliaryPolicy?: FileOpenPolicy;
   readonly texts: Texts;
 }
 
@@ -96,6 +98,15 @@ export function renderMarkdownDocument(
   document: MarkdownDocument,
   options: RenderMarkdownOptions,
 ): ReactNode {
+  const markdownFileOpen = options.policy === undefined
+    ? undefined
+    : markdownFileOpenPort({ policy: options.policy, texts: options.texts });
+  const auxiliaryFileOpen = markdownFileOpen === undefined
+    ? auxiliaryMarkdownFileOpenPort({
+        policy: options.auxiliaryPolicy ?? DEFAULT_FILE_OPEN_POLICY,
+        texts: options.texts,
+      })
+    : undefined;
   const context: RenderContext = {
     source: document.source,
     definitions: document.definitions,
@@ -103,7 +114,8 @@ export function renderMarkdownDocument(
     codeSources: document.codeSources,
     fileLinks: options.fileLinks,
     cwd: options.cwd,
-    policy: options.policy,
+    markdownFileOpen,
+    auxiliaryFileOpen,
     texts: options.texts,
     phase: options.phase,
     inLink: false,
@@ -451,7 +463,7 @@ function renderInlineCode(value: string, key: Key, context: RenderContext): Reac
         <button
           type="button"
           className="file-mention"
-          title={fileLinkHoverTitle(context.cwd, mention, context.texts, { policy: context.policy })}
+          title={fileOpenTitle(context, mention)}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -587,7 +599,7 @@ function renderAnchor(node: Link, key: Key, context: RenderContext): ReactNode {
   const file = parseFileLink(node.url);
   const external = file === undefined ? externalLinkUrl(node.url) : undefined;
   const hint = file !== undefined
-    ? fileLinkHoverTitle(context.cwd, file.path, context.texts, { policy: context.policy })
+    ? fileOpenTitle(context, file.path)
     : external === undefined
       ? undefined
       : externalLinkHoverTitle(external);
@@ -785,11 +797,19 @@ function renderUnknown(node: RootContent, key: Key, context: RenderContext): Rea
 function openMarkdownFile(
   path: string,
   line: number | undefined,
-  event: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean },
+  event: FileOpenModifiers,
   context: RenderContext,
 ): void {
-  const intent = fileOpenIntent(event, path, context.policy);
-  post(fileOpenFrame(path, line, intent));
+  const action = context.markdownFileOpen !== undefined
+    ? context.markdownFileOpen.action(event, path)
+    : context.auxiliaryFileOpen!.action(event);
+  post(fileOpenFrame(path, line, action));
+}
+
+function fileOpenTitle(context: RenderContext, path: string): string {
+  return context.markdownFileOpen !== undefined
+    ? context.markdownFileOpen.title(context.cwd, path)
+    : context.auxiliaryFileOpen!.title(context.cwd, path);
 }
 
 interface ImageState {

@@ -3,7 +3,7 @@ import type { ChangesSummaryView } from "../../shared/chat";
 import { CHANGES_CARD_VISIBLE, resolveChangePath, visibleChangeFiles } from "../../shared/changesSummary";
 import { post } from "../bridge";
 import { IconChevronDown } from "../icons";
-import { realFileRequested } from "../fileLinks";
+import { changesFileOpenPort } from "../fileOpenPort";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { useTexts } from "../texts";
 
@@ -45,6 +45,11 @@ export function ChangesCard({
   const texts = useTexts();
   const altKeyLabel = altLabel();
   const modifierKeyLabel = modifierLabel();
+  const fileOpen = changesFileOpenPort({
+    texts,
+    alt: altKeyLabel,
+    modifier: modifierKeyLabel,
+  });
   const [expanded, setExpanded] = useState(false);
   const { seq } = coordinates;
   const missing = summary === undefined;
@@ -118,7 +123,7 @@ export function ChangesCard({
             type="button"
             key={file.path}
             className="changes-card-row"
-            title={`${resolveChangePath(root, file.path) ?? file.path}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openChangesHint(altKeyLabel)}`}
+            title={fileOpen.title(resolveChangePath(root, file.path) ?? file.path)}
             aria-label={texts.openChangesAria(file.display)}
             // 悬停 / 键盘聚焦即预热：点击时大概率已经命中缓存（见上面的 prefetch）
             onPointerEnter={() => prefetch(index)}
@@ -126,14 +131,10 @@ export function ChangesCard({
             onClick={(event) => {
               // 坐标带的是 Host 清单里的**原始下标**：折叠只是不铺出来，不重排
               // `files`，所以 `shown` 里的位置与它一致（可见行总是从 0 开始切）。
-              // 有了这份坐标，宿主才能打开本轮快照的对比——提交之后照样看得到。
-              // 任意修饰键仍是原来的「直接打开只读文件、不要 diff」；Alt 另叠真实文件档。
-              const direct = hasModifier(event);
               post({
                 type: "openFile",
                 path: file.path,
-                diff: !direct,
-                ...(realFileRequested(event) ? { real: true } : {}),
+                ...fileOpen.action(event),
                 changes: { seq, index, turn: summary.turn },
               });
             }}
@@ -170,9 +171,4 @@ export function ChangesCard({
       ) : null}
     </div>
   );
-}
-
-/** 与文件芯片同一套点击意图：默认看改动，Alt 打开真实文件，其余修饰键保持原只读直接打开。 */
-function hasModifier(event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): boolean {
-  return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
 }

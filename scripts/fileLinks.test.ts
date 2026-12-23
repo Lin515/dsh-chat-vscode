@@ -23,13 +23,11 @@ import { TextsContext, dictionaryFor, resolveText } from "../src/webview/texts";
 import {
   basename,
   externalLinkUrl,
-  fileOpenFrame,
   fileLinkPort,
   parseFileLink,
-  READ_FILE_INTENT,
-  REAL_FILE_INTENT,
   resolveFileMention,
 } from "../src/webview/fileLinks";
+import { fileOpenFrame, READ_FILE_INTENT, REAL_FILE_INTENT } from "../src/webview/fileOpenPort";
 
 /** 裸路径词表的精确 / 唯一 basename 匹配（无产物别名）。 */
 const matchFileMention = (paths: readonly string[], token: string) =>

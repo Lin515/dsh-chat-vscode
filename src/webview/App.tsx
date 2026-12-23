@@ -20,7 +20,7 @@ import { TodoPanel } from "./components/TodoPanel";
 import { ToolbarPreferences } from "./components/ToolbarPreferences";
 import { Spinner } from "./components/primitives";
 import { AppState, useAppState, type PanelKind } from "./state";
-import { fileOpenPolicy } from "./fileLinks";
+import { fileOpenPolicy } from "./fileOpenPort";
 import { FileOpenPolicyContext } from "./fileOpenPolicyContext";
 import { TODO_PANEL_DEFAULT, todosOpenIn, toggleTodos, type TodoPanelState } from "./todoPanel";
 import { changesSummaryKey, turnsWithChangesCard } from "../shared/changesSummary";
@@ -821,12 +821,13 @@ export function App() {
     return paths;
   }, [state.commands]);
   /**
-   * 文件链接的单击档（`dshChat.openRealFileOnClick`）。
+   * 文件打开入口的单击档（`dshChat.openRealFileOnClick`）。
    *
-   * 只影响正文锚点、行内代码与已发出的 `@文件` 的 VS Code 档（无 Ctrl/Cmd 时是否
-   * 请求真实文件；清单内文件仍先弹选择器）；文件芯片、改动卡片、草稿引用、工具
-   * 节点与清单内 Ctrl/Cmd 外部默认程序各有固定语义。策略对象同时决定悬停是否
-   * 还提示 Alt，见 `fileLinks.ts`。
+   * 正文锚点、行内代码、已发出的 `@文件`、辅助 Markdown 文件链接、工具行摘要、
+   * 工具文件列表、补丁文件卡与无本轮坐标的文件芯片的普通单击按它决定真实文件或
+   * 只读副本；Alt 始终真实，Ctrl/Cmd 等显式只读不变。带本轮坐标的文件芯片与改动
+   * 卡片普通单击看改动，草稿引用只读。策略交给 `fileOpenPort.ts` 的入口端口后，
+   * 点击动作与悬停标题由同一个端口一起产出。
    */
   const fileOpen = useMemo(
     () => fileOpenPolicy(state.openRealFileOnClick),

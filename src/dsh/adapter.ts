@@ -524,7 +524,7 @@ function summarizeTool(
   // 摘要口径完全交给 `shared/toolCard.deriveToolSummary`（官方 `deriveSummary` 的
   // 逐条对齐）：queries 数组拼接 → 变体字段表 → 参数里第一个非空字符串 → 原始首行。
   // `command` 只表示「展开区要显示的完整原文」，它非空时界面**不把 detail 当文件路径**
-  // （见 Rows.tsx 的 onDetailActivate），所以按变体给：文件类给路径、其余给摘要本身。
+  // （见 Rows.tsx 的 detailPath），所以按变体给：文件类给路径、其余给摘要本身。
   // 流式参数里已闭合的顶层摘要字段优先（例如 edit 的 file_path 一闭合就能显示），
   // 其余情况沿用完整参数 / 原始首行的既有口径。
   const detail = liveToolSummary(name, argsRaw) ?? deriveToolSummary(name, argsRaw);

@@ -13,18 +13,13 @@
  * 这类普通代码会被猜成一堆假链接，而真正的路径本来就来自本轮的工具调用——那正是
  * 词表里有的东西。对不上（或同名文件不止一个）就保持惰性。
  *
- * 点开分两轴（`fileOpenIntent` 返回对象，不展开组合枚举）：正文入口显式传入
- * `policy`（包括配置关闭）；未传 `policy` 的辅助 Markdown 与草稿只发只读 / 真实
- * 文件，不带 `openWith`。清单判定与 `openWith` 档位见 `fileOpenIntent`。
- * 文件芯片 / 改动卡片不走这一档——普通单击「看改动」、Alt 真实文件、其余只读。
+ * 本文件只回答「哪些文字是文件目标、行内代码对应哪个唯一目标」。点击行为与悬停
+ * 提示统一由 `fileOpenPort.ts` 的入口端口决定。
  *
- * 纯函数、不碰 DOM 也不引 React：断言见 `scripts/fileLinks.test.ts` 与
- * `scripts/linkHovers.test.ts`。DOM 那一步（把命中的行内代码换成按钮）在
- * `webview/markdown/render.tsx`。
+ * 纯函数、不碰 DOM 也不引 React：断言见 `scripts/fileLinks.test.ts`。DOM 那一步
+ * （把命中的行内代码换成按钮）在 `webview/markdown/render.tsx`。
  */
 import { basenameWorkspacePath } from "../shared/workspacePath";
-import { offersOpenChoice, type OpenWith } from "../shared/fileOpen";
-import type { WebviewToHost } from "../shared/ipc";
 
 /** 一个本地文件链接的目标：路径 + 可选起始行（1 基）。 */
 export interface FileLinkTarget {
@@ -124,118 +119,6 @@ export function externalLinkUrl(value: string): string | undefined {
     // 相对地址（`./doc`）在这里就失败——那是文件链接那条路的事
     return undefined;
   }
-}
-
-/**
- * 文件链接这一下点击的意图：两条独立轴，不把组合展开成枚举。
- *
- * - `real`：在 VS Code 中打开可编辑的真实文件（缺省 = 只读虚拟资源）；
- * - `openWith`：向宿主请求打开方式选择（`"choose"`），或直接用系统默认程序打开
- *   （`"default"`）。未传策略的辅助 Markdown 与草稿引用不发送这一轴。
- */
-export interface FileOpenIntent {
-  readonly real?: true;
-  readonly openWith?: OpenWith;
-}
-
-/** 只读虚拟资源（草稿与非正文入口）。 */
-export const READ_FILE_INTENT: FileOpenIntent = Object.freeze({});
-/** 请求 VS Code 打开可编辑的真实文件（草稿与非正文入口）。 */
-export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as const);
-
-/**
- * 文件链接的单击策略（`dshChat.openRealFileOnClick`）。
- *
- * 默认单击只读、Alt 真实文件；开关打开后单击直接走真实文件那一档。之所以做成
- * **一个策略对象**而不是让每个入口各读一次配置：点击判据与悬停说明必须同步——
- * 单击已经是真实文件时，悬停里「按住 Alt 打开真实文件」那一行就是多余的
- * （动作仍保留，见 {@link showsAltFileHint}）。
- */
-export interface FileOpenPolicy {
-  /** 单击（无修饰键）直接打开可编辑的真实文件。 */
-  readonly realFileOnClick: boolean;
-}
-
-/** 缺省策略：单击只读副本。 */
-export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = Object.freeze({ realFileOnClick: false });
-
-/** 宿主下发的布尔（缺省 / 坏值一律当关闭）。 */
-export function fileOpenPolicy(realFileOnClick: boolean | undefined): FileOpenPolicy {
-  return realFileOnClick === true ? { realFileOnClick: true } : DEFAULT_FILE_OPEN_POLICY;
-}
-
-/** 普通单击是否走真实文件那一档（只影响 VS Code 档）。 */
-export function plainClickOpensRealFile(policy: FileOpenPolicy = DEFAULT_FILE_OPEN_POLICY): boolean {
-  return policy.realFileOnClick;
-}
-
-/**
- * 悬停是否还要给「按住 Alt 打开真实文件」提示。
- *
- * 单击已经是真实文件时不再给；Alt 的行为本身仍保留，只是不必再提示。清单内
- * 文件另由 `linkHovers.ts` 说明选择器、Ctrl/Cmd 默认程序与 VS Code 档。
- */
-export function showsAltFileHint(policy: FileOpenPolicy = DEFAULT_FILE_OPEN_POLICY): boolean {
-  return !policy.realFileOnClick;
-}
-
-/** 按住 Alt：在 VS Code 中请求真实文件（与单击策略无关，始终成立）。 */
-export function realFileRequested(event: { readonly altKey: boolean }): boolean {
-  return event.altKey;
-}
-
-/**
- * 文件链接点击意图的唯一判据（正文锚点、行内代码、已发出的 `@文件` 共用）。
- *
- * - 未传 `policy`（工具详情、计划、轨迹等辅助 Markdown）：Alt → `real`，其余只读，
- *   不发 `openWith`。
- * - 传了 `policy` 的正文入口：无 Ctrl/Cmd 时 `openWith: "choose"`（含清单外，
- *   交宿主按最终 stat 裁决），`real` = 配置开启 || Alt；有 Ctrl/Cmd 时清单内
- *   `openWith: "default"`（不带 `real`，Ctrl/Cmd+Alt 同样如此），清单外只读、
- *   Ctrl/Cmd+Alt 仍按 Alt 请求真实文件。
- *
- * `fileOpenPolicy(false)` 与 `fileOpenPolicy(undefined)` 仍是显式正文策略。Shift
- * 不参与判据。
- */
-export function fileOpenIntent(
-  event: {
-    readonly altKey: boolean;
-    readonly ctrlKey: boolean;
-    readonly metaKey: boolean;
-  },
-  path: string,
-  policy?: FileOpenPolicy,
-): FileOpenIntent {
-  const modifier = event.ctrlKey || event.metaKey;
-  if (policy === undefined) return realFileRequested(event) ? REAL_FILE_INTENT : READ_FILE_INTENT;
-  if (modifier) {
-    if (offersOpenChoice(path)) return { openWith: "default" };
-    return realFileRequested(event) ? REAL_FILE_INTENT : READ_FILE_INTENT;
-  }
-  if (plainClickOpensRealFile(policy) || realFileRequested(event)) {
-    return { openWith: "choose", real: true };
-  }
-  return { openWith: "choose" };
-}
-
-/**
- * 文件链接点击意图对应的唯一发帧构造（正文 Markdown 与已发出的 `@文件` 共用）。
- *
- * `openWith` 与 `real` 按各自的轴原样带上；没有浏览器专用帧。
- */
-export function fileOpenFrame(
-  path: string,
-  line: number | undefined,
-  intent: FileOpenIntent = READ_FILE_INTENT,
-): Extract<WebviewToHost, { type: "openFile" }> {
-  return {
-    type: "openFile",
-    path,
-    line,
-    link: true,
-    ...(intent.real ? { real: true } : {}),
-    ...(intent.openWith ? { openWith: intent.openWith } : {}),
-  };
 }
 
 /**

@@ -13,7 +13,6 @@ import type { ChatState, ToolFileTargetView } from "../../shared/chat";
 import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
-import { realFileRequested } from "../fileLinks";
 import { IconChevronDownOutline } from "../icons";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { splitPath } from "../pathDisplay";
@@ -80,6 +79,18 @@ export interface RowModifierAction {
   hint: string;
 }
 
+/**
+ * 可点击的行摘要端口：动作与完整悬停标题一起给出，避免两边各自判断。
+ *
+ * 工具行摘要文件链接由 `fileOpenPort.ts` 的入口端口同时产出点击动作与标题。
+ */
+export interface RowDetailAction {
+  /** 完整悬停标题（路径 + 该入口的点击提示）。 */
+  readonly title: string;
+  /** 鼠标或键盘激活；缺省事件表示键盘激活。 */
+  activate(event?: ReactMouseEvent<HTMLElement>): void;
+}
+
 /** 一个可折叠的单行过程行（思考、工具、用量…），沿用 Continue 的导轨观感。 */
 export function Row({
   icon,
@@ -90,8 +101,7 @@ export function Row({
   detailSuffix,
   fileTargets,
   diffStat,
-  onDetailActivate,
-  detailHint,
+  detailAction,
   modifier,
   meta,
   open,
@@ -133,19 +143,14 @@ export function Row({
    */
   diffStat?: { added: number; removed: number };
   /**
-   * detail 是**可点的文件路径**时给一个动作（官方把摘要做成 `fileLink` 按钮）。
+   * detail 是**可点的文件路径**时的动作与悬停标题（官方把摘要做成 `fileLink` 按钮）。
    *
-   * 普通单击仍开只读预览；带 Alt 的事件由调用方判成真实文件。这里做成行内
-   * `<span role="link">` 而不是嵌套 `<button>`：行头本身已经是一个切换展开的按钮，
-   * HTML 不允许按钮嵌套按钮。用 role/tabIndex + Enter/Space 保住键盘可达，点击时
-   * `stopPropagation` 免得顺手把行展开了。
+   * 普通单击按调用方传入的单击配置决定真实文件或只读预览；带 Alt 的事件由调用方
+   * 判成真实文件。这里做成行内 `<span role="link">` 而不是嵌套 `<button>`：行头
+   * 本身已经是一个切换展开的按钮，HTML 不允许按钮嵌套按钮。用 role/tabIndex +
+   * Enter/Space 保住键盘可达，点击时 `stopPropagation` 免得顺手把行展开了。
    */
-  onDetailActivate?: (event?: ReactMouseEvent<HTMLElement>) => void;
-  /**
-   * detail 的动作提示（没有行头 `modifier` 的路径行用）：只在该 detail 真的可点时给。
-   * 与 `onDetailActivate` 同生共死，避免出现「有提示没动作」。
-   */
-  detailHint?: string;
+  detailAction?: RowDetailAction;
   /**
    * 行头的修饰键动作：Alt 打开可编辑真实文件，Ctrl/Cmd 保留原来的只读直接打开。
    *
@@ -178,9 +183,7 @@ export function Row({
   const targetHint = showTargets ? `${texts.readonlyCopyHint(modifierLabel())}\n${texts.toolOpenFileHint(altLabel())}` : undefined;
   const detailTitle = openable
     ? `${detail}\n${modifier.hint}`
-    : detailHint !== undefined && detail !== undefined
-      ? `${detail}\n${detailHint}`
-      : detail;
+    : detailAction?.title ?? detail;
   return (
     <div className={`row${open ? " is-open" : ""}`}>
       <button
@@ -195,7 +198,7 @@ export function Row({
               type: "openFile",
               path: targetPath,
               diff: false,
-              ...(realFileRequested(event) ? { real: true } : {}),
+              ...(event.altKey ? { real: true } : {}),
             });
             return;
           }
@@ -237,7 +240,7 @@ export function Row({
         <span className="row-title">{title}</span>
         {detailPrefix ? <span className="row-detail-prefix">{detailPrefix}</span> : null}
         {/* detail 过长时会被裁掉，所以补 title：即使截断，悬停仍能看到完整内容。
-            路径类 detail 若带 onDetailActivate，则整块变成可点的文件链接。 */}
+            路径类 detail 若带 detailAction，则整块变成可点的文件链接。 */}
         {showTargets ? (
           <span className="row-file-targets">
             {fileTargets.map((target, index) => (
@@ -272,7 +275,7 @@ export function Row({
                 {parts.dir}
               </span>
             ) : null}
-            {onDetailActivate ? (
+            {detailAction ? (
               <span
                 className="row-detail-name is-link"
                 role="link"
@@ -280,13 +283,13 @@ export function Row({
                 onClick={(event) => {
                   // 别顺手把行展开了（这也是用 span 而不是嵌套 button 的原因）
                   event.stopPropagation();
-                  onDetailActivate(event);
+                  detailAction.activate(event);
                 }}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" && event.key !== " ") return;
                   event.preventDefault();
                   event.stopPropagation();
-                  onDetailActivate();
+                  detailAction.activate();
                 }}
               >
                 {parts.name}

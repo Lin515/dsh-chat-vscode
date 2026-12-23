@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { post } from "../bridge";
 import { useCommandLinks } from "../commandLinks";
 import { consumeEscape } from "../escapeOwner";
@@ -27,6 +27,7 @@ import {
   formatDuration,
   Popover,
   Row,
+  type RowDetailAction,
   type RowModifierAction,
   useElapsed,
   useSelectionFreeze,
@@ -65,7 +66,8 @@ import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
-import { realFileRequested } from "../fileLinks";
+import { changesFileOpenPort, directFileOpenPort } from "../fileOpenPort";
+import { useFileOpenPolicy } from "../fileOpenPolicyContext";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { basenameChangePath, changeIndexForPath, resolveChangePath } from "../../shared/changesSummary";
 import { basenameWorkspacePath } from "../../shared/workspacePath";
@@ -255,8 +257,23 @@ export function ToolRow({
   const open = forceOpen || (node.open ?? false);
   const describeTool = useDescribeTool();
   const texts = useTexts();
+  const fileOpenPolicy = useFileOpenPolicy();
   const altKeyLabel = altLabel();
   const modifierKeyLabel = modifierLabel();
+  const detailFileOpen = directFileOpenPort({
+    policy: fileOpenPolicy,
+    texts,
+    alt: altKeyLabel,
+    modifier: modifierKeyLabel,
+    presentation: { diff: "never", readonlyCopy: false, altHint: "real" },
+  });
+  const filesFileOpen = directFileOpenPort({
+    policy: fileOpenPolicy,
+    texts,
+    alt: altKeyLabel,
+    modifier: modifierKeyLabel,
+    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "real" },
+  });
   const { icon: defaultIcon, iconClass, verb } = describeTool(tool.name);
   const bodyRef = useRef<HTMLDivElement>(null);
   const running = tool.status === "running" || tool.status === "pending";
@@ -582,6 +599,20 @@ export function ToolRow({
         ].join("\n"),
       }
     : undefined;
+  const detailPath =
+    !heading && !generic && !todo && !isPresent && !isApplyPatch && tool.detail && !tool.command && !modifier
+      ? tool.detail
+      : undefined;
+  const detailAction: RowDetailAction | undefined = detailPath === undefined
+    ? undefined
+    : {
+        title: detailFileOpen.title(detailPath),
+        activate: (event) => post({
+          type: "openFile",
+          path: detailPath,
+          ...detailFileOpen.action(event),
+        }),
+      };
 
   const row = (
     <Row
@@ -606,26 +637,9 @@ export function ToolRow({
       detailSuffix={rowDetailSuffix}
       diffStat={diffStat}
       // detail 是文件路径时可点：官方把摘要做成 `fileLink`，点了用侧栏预览打开。
-      // 这里只在路径确实存在（不是命令行/查询串）时才挂链接——`tool.command` 类
-      // 的 detail 点了会去打开一个不存在的文件。
-      onDetailActivate={
-        // 已有「Ctrl/Cmd 单击打开」的节点不再把详情做成普通点击链接：同一行不能
-        // 一半要求修饰键、一半不要求（文件类节点的 `command` 通常就是路径，本就走不到这里）。
-        !heading && !generic && !todo && !isPresent && !isApplyPatch && tool.detail && !tool.command && !modifier
-          ? (event) =>
-              post({
-                type: "openFile",
-                path: tool.detail as string,
-                diff: false,
-                ...(event && realFileRequested(event) ? { real: true } : {}),
-              })
-          : undefined
-      }
-      detailHint={
-        !heading && !generic && !todo && !isPresent && !isApplyPatch && tool.detail && !tool.command && !modifier
-          ? texts.openRealFileHint(altKeyLabel)
-          : undefined
-      }
+      // 这里只在路径确实存在（不是命令行/查询串）时才挂动作与标题——`tool.command`
+      // 类的 detail 点了会去打开一个不存在的文件。
+      detailAction={detailAction}
       {...(modifier === undefined ? {} : { modifier })}
       meta={meta}
       open={open}
@@ -820,15 +834,12 @@ export function ToolRow({
             <button
               key={file.path}
               className="lump-btn"
-              title={`${file.path}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openRealFileHint(altKeyLabel)}`}
-              onClick={(event) =>
-                post({
-                  type: "openFile",
-                  path: file.path,
-                  diff: wantsChanges(event),
-                  ...(realFileRequested(event) ? { real: true } : {}),
-                })
-              }
+              title={filesFileOpen.title(file.path)}
+              onClick={(event) => post({
+                type: "openFile",
+                path: file.path,
+                ...filesFileOpen.action(event),
+              })}
             >
               <IconExternal size={12} />
               {file.path}
@@ -2460,9 +2471,10 @@ export function CommandRow({ command, node }: { command: CommandRunView; node: N
  * 只有静态计数，展开/收起是扩展自己的便利能力，交互形态与官方交付行的
  * 展开/收起按钮一致）。
  *
- * 芯片的**普通点击是看改动**（`diff`：有清单坐标时宿主打开本轮快照对比；没有
- * 可用对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git），
- * 按住 Alt 才打开可编辑的真实文件；Ctrl/Cmd/Shift 保留原来的只读直接打开。
+ * 芯片带清单坐标时**普通点击是看改动**（`diff`：宿主打开本轮快照对比；没有可用
+ * 对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git），按住 Alt 才
+ * 打开可编辑的真实文件；没有坐标时普通单击直接打开文件，真实或只读跟随
+ * `dshChat.openRealFileOnClick`。Ctrl/Cmd/Shift 始终保留原来的只读直接打开。
  * 两行用同一套点击语义，同一个文件不会因为模型申报没申报交付而行为不同
  * （见 `wantsChanges`）。
  */
@@ -2495,8 +2507,21 @@ export function FileChips({
   changes?: { seq: number; turn: number; files: readonly ChangedFileView[] };
 }) {
   const texts = useTexts();
+  const fileOpenPolicy = useFileOpenPolicy();
   const altKeyLabel = altLabel();
   const modifierKeyLabel = modifierLabel();
+  const directFileOpen = directFileOpenPort({
+    policy: fileOpenPolicy,
+    texts,
+    alt: altKeyLabel,
+    modifier: modifierKeyLabel,
+    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "changes" },
+  });
+  const changesFileOpen = changesFileOpenPort({
+    texts,
+    alt: altKeyLabel,
+    modifier: modifierKeyLabel,
+  });
   // 每行独立记忆展开态；消息重渲染（新 segment 追加）不重置
   const [expanded, setExpanded] = useState(false);
   // 收起按钮的显隐只看「有没有被藏过的文件」：展开后 shown 就是全部，
@@ -2516,6 +2541,7 @@ export function FileChips({
         const fullPath = listed
           ? resolveChangePath(root, listed.path) ?? listed.path
           : resolvedFilePath(root, file.path);
+        const fileOpen = coordinates === undefined ? directFileOpen : changesFileOpen;
         return (
           <button
             key={file.path}
@@ -2524,9 +2550,7 @@ export function FileChips({
               deleted
                 ? // 已删除的文件没有「只读副本」可开（磁盘上已经没有了），只说明事实
                   `${fullPath}\n${texts.fileDeletedHint}`
-                : file.description
-                  ? `${fullPath}\n${file.description}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openChangesHint(altKeyLabel)}`
-                  : `${fullPath}\n${texts.readonlyCopyHint(modifierKeyLabel)}\n${texts.openChangesHint(altKeyLabel)}`
+                : fileOpen.title(fullPath, file.description ? [file.description] : [])
             }
             // 无障碍标题走词典：旧写法在这里用模板串硬拼中文全角括号
             // （`${path}（${...}）`），英文界面下会露出全角括号
@@ -2534,13 +2558,10 @@ export function FileChips({
               deleted ? texts.deletedFileAria(file.path) : texts.openChangesAria(file.path)
             }
             onClick={(event) => {
-              // 任意修饰键仍是原来的「直接打开、不要 diff」；Alt 另叠真实文件档。
-              const direct = !wantsChanges(event);
               post({
                 type: "openFile",
                 path: file.path,
-                diff: !direct,
-                ...(realFileRequested(event) ? { real: true } : {}),
+                ...fileOpen.action(event),
                 ...(coordinates ? { changes: coordinates } : {}),
               });
             }}
@@ -2585,14 +2606,4 @@ function changeCoordinates(
   if (!changes) return undefined;
   const index = changeIndexForPath(changes.files, root, path);
   return index === undefined ? undefined : { seq: changes.seq, turn: changes.turn, index };
-}
-
-/**
- * 文件芯片点击的意图：默认**看改动**（有清单坐标时宿主按坐标取本轮快照对比；
- * 没有可用对比时由宿主按执行世界的访问结果决定，不在界面假定本机 Git 回退）；
- * Ctrl/Cmd/Shift 是原来的「直接打开只读文件、不要 diff」，Alt 则打开可编辑的真实
- * 文件——对比窗口里看内容不方便时的逃生口，同一份文件不必另找入口。
- */
-function wantsChanges(event: MouseEvent): boolean {
-  return !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
 }

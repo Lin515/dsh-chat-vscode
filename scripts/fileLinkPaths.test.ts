@@ -29,7 +29,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { normalizeLinkTargetPath } from "../src/shared/workspacePath";
 import { Markdown } from "../src/webview/components/Markdown";
 import { parseFileLink } from "../src/webview/fileLinks";
-import { fileLinkHoverTitle, resolvedFilePath } from "../src/webview/linkHovers";
+import { auxiliaryMarkdownFileOpenPort, fileOpenPolicy } from "../src/webview/fileOpenPort";
+import { resolvedFilePath } from "../src/webview/linkHovers";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
 const read = (...parts: string[]): string => readFileSync(join(process.cwd(), ...parts), "utf8");
@@ -167,12 +168,17 @@ console.log("fileLinkPaths: 百分号编码与行号定位不影响归一口径 
   // 相对链接照旧拼执行目录
   assert.strictEqual(resolvedFilePath("D:/dev/proj", "src/a.ts"), "D:/dev/proj/src/a.ts");
 
+  const auxiliary = auxiliaryMarkdownFileOpenPort({
+    policy: fileOpenPolicy(false),
+    texts,
+    alt: "Alt",
+  });
   assert.strictEqual(
-    fileLinkHoverTitle("D:/dev/proj", "/D:/dev/proj/src/a.ts", texts, { alt: "Alt" }),
+    auxiliary.title("D:/dev/proj", "/D:/dev/proj/src/a.ts"),
     `D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
-    fileLinkHoverTitle("/home/u/proj", "/D:/dev/proj/src/a.ts", texts, { alt: "Alt" }),
+    auxiliary.title("/home/u/proj", "/D:/dev/proj/src/a.ts"),
     `/D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
   );
 }

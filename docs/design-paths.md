@@ -95,7 +95,7 @@ VS Code 可以继续作为展示容器：远端内容用带连接与会话身份
 
 ## 正文文件链接的打开方式
 
-正文 Markdown 文件链接、行内代码文件链接与已发出的 `@文件` 引用共用点击意图（`fileOpenIntent`）和发帧构造（`fileOpenFrame`）。只有正文入口显式传入 `dshChat.openRealFileOnClick` 策略；工具详情、计划、轨迹等辅助 Markdown 不传策略，不应用配置、不发 `openWith`，普通单击只读，Alt 仍按原行为请求真实文件。草稿引用、附件芯片、工具节点、本轮改动卡片与目录 reveal 各有自己的显式分派，不进入打开方式选择器，也不触发系统程序打开；文件芯片与改动卡片仍是普通单击看 diff、Alt 打开真实文件、Ctrl/Cmd/Shift 只读直接打开。附件、图片与选区引用保持各自原有动作。
+文件打开入口的点击动作、悬停标题与发帧构造统一由 `fileOpenPort.ts` 的端口给出。正文 Markdown 文件链接、行内代码文件链接与已发出的 `@文件` 引用共用 `markdownFileOpenPort` 与 `fileOpenFrame`：正文入口显式传入 `dshChat.openRealFileOnClick` 策略。工具详情、计划、轨迹等辅助 Markdown 使用 `auxiliaryMarkdownFileOpenPort`，跟随同一策略的真实 / 只读档，但不发 `openWith`，不进入选择器或外部程序。直接打开文件的按钮（工具行摘要、工具文件列表、补丁文件卡与没有本轮坐标的文件芯片）使用 `directFileOpenPort`：配置打开后普通单击请求真实文件，Alt 始终请求真实文件，Ctrl/Cmd/Shift 保持只读直接打开。辅助 Markdown 与正文链接一样 Ctrl/Cmd 只读、Shift 不改变结果。每个端口的 `title` 与 `action` 读取同一份策略：配置开启后，普通单击即打开真实文件的入口在悬停里省掉 Alt 提示；普通单击仍开合节点、看 diff 或只定位光标的入口（含带本轮坐标的文件芯片、改动卡片、草稿引用与行头修饰键动作）继续显示 Alt 提示。文件芯片与改动卡片带本轮坐标时使用 `changesFileOpenPort`：普通单击看 diff、Alt 打开真实文件、Ctrl/Cmd/Shift 只读直接打开。草稿引用、附件芯片、目录 reveal 与带坐标的改动入口不进入打开方式选择器，也不触发系统程序打开。附件、图片与选区引用保持各自原有动作。
 
 是否提供打开方式选择由最终解析出的文件名扩展名决定（大小写不敏感）：`shared/fileOpen.ts` 的 `FILE_OPEN_EXTENSIONS` 是唯一清单，包含 16 种 Office / WPS 文档（`.doc` / `.docx` / `.docm` / `.xls` / `.xlsx` / `.xlsm` / `.ppt` / `.pptx` / `.pptm` / `.odt` / `.ods` / `.odp` / `.rtf` / `.wps` / `.et` / `.dps`）、HTML 家族（`.html` / `.htm` / `.xhtml` / `.shtml`）、`.pdf`、`.epub`。`openFile` 帧的 `openWith?: "choose" | "default"` 与独立的 `real?: true` 是两个维度：正文无 Ctrl/Cmd（普通或 Alt）时一律发 `openWith: "choose"`，由宿主解析并复核目标扩展名后决定是否弹选择器；仅 Ctrl/Cmd 且界面命中清单时发 `openWith: "default"`，未命中的仅 Ctrl/Cmd 只读，Ctrl/Cmd+Alt 仍由 Alt 请求真实文件。`real` 表示 VS Code 档请求真实文件（配置开启或 Alt）。宿主按动作时的执行目录解析目标，在弹选择器或校验前复核；选择器或校验期间换线、切会话、窗口过期时，回来先复核，过期请求不打开任何目标。
 
@@ -108,7 +108,7 @@ VS Code 可以继续作为展示容器：远端内容用带连接与会话身份
 | Ctrl/Cmd+单击 / Ctrl/Cmd+Shift+单击 | 跳过选择器，用系统默认程序打开本机原件 | 只读虚拟资源 |
 | Ctrl/Cmd+Alt+单击 | 跳过选择器，用系统默认程序打开本机原件 | 直接尝试真实文件 |
 
-- **VS Code 档**是唯一按「配置开启或按 Alt/Option」决定真实或只读的档位：满足条件时请求真实文件，校验成功即打开真实文件，失败回退只读虚拟资源并提示；未满足条件时直接打开只读虚拟资源。配置只影响这一档，不改变外部程序的校验要求，也不让其他文件的 Ctrl/Cmd 变成真实文件。
+- **VS Code 档**是唯一按「配置开启或按 Alt/Option」决定真实或只读的档位：满足条件时请求真实文件，校验成功即打开真实文件，失败回退只读虚拟资源并提示；未满足条件时直接打开只读虚拟资源。配置只影响这一档，不改变外部程序的校验要求，也不让其他文件的 Ctrl/Cmd 变成真实文件。同一配置也作用于辅助 Markdown 与直接打开文件的按钮：只改 VS Code 档的真实 / 只读选择，不引入选择器或外部程序。
 - **外部档**（选择器中的系统默认程序、Windows 其他程序，以及命中清单的 Ctrl/Cmd、Ctrl/Cmd+Alt）只打开通过本机校验的真实文件；校验或启动失败只提示、不打开、不回退到只读虚拟资源，也不换程序重试。命中清单的 Ctrl/Cmd+Alt 一律走这一档。Shift 不改变点击结果；选择器末尾的「取消」、Esc 与关闭选择器均不作任何动作。扩展不为任何打开创建临时文件或只读副本；外部程序只会收到通过校验的本机原件路径，是否另存由其决定。
 
 ### 真实文件校验与失败
@@ -145,7 +145,7 @@ Host 在一轮开始时固定改动记录的根，并通过清单的 `cwd` 下�
 | 正文与清单关联 | 正文普通相对引用用当前执行目录（缺失时用创建目录）；清单悬停、打开与补上下文用该轮的固定根。`fileLinks` 累计别名判歧义，`changeIndexForPath` 只关联唯一清单目标，不以路径代替坐标 |
 | 执行世界访问 | `HostFileAccess` 集中处理会话范围、规范化目标、分页文本、普通文件字节及存在性三态；`binaryRpc` 校验并还原二进制 RPC 附件 |
 | VS Code 展示资源 | 只读档走 `dsh-chat-world` 文件系统，保留连接、会话与路径身份；普通字节走 `workspaceFiles/readBytes`，不借媒体路由限额代替文件契约。VS Code 档请求真实文件（配置或 Alt）时走 `dsh/localPath` 的路径形态守门与 `openRealFile` 的本机存在性、普通文件、大小、8 MiB 上限与逐字节一致性校验；失败回退只读并提示，连接类型不参与准入 |
-| 打开方式 | 正文文件链接的清单与判据在 `shared/fileOpen.ts`（`FILE_OPEN_EXTENSIONS` / `offersOpenChoice`），点击分派在 `fileOpenIntent` / `fileOpenFrame`；系统启动命令在 `dsh/externalOpen.ts`。外部档只接受本机校验通过的真实文件并显式拒绝 UNC，失败只提示、不打开、不回退 |
+| 打开方式 | 正文文件链接的清单与判据在 `shared/fileOpen.ts`（`FILE_OPEN_EXTENSIONS` / `offersOpenChoice`），点击分派、悬停标题与发帧构造在 `webview/fileOpenPort.ts`；系统启动命令在 `dsh/externalOpen.ts`。外部档只接受本机校验通过的真实文件并显式拒绝 UNC，失败只提示、不打开、不回退 |
 | 资源刷新 | `RemoteFileSync` 按版本驱动刷新，观察按 URI 引用计数并有容量上限；删除后继续观察以支持重建，未知错误不报删除，迟到旧查询不覆盖新事件 |
 | 快照与对比 | 对比按 Host 坐标取 hunk，补全文本只读同一执行世界；改动行的坐标来自清单自身的 `seq` / 原始 `index`，折叠不重编号 |
 | 图片与附件 | 正文图片走认证媒体路由；已记录的用户本机附件原件与下载副本保留本地来源，其余路径不能直接变成本机文件 |
@@ -162,7 +162,7 @@ Host 在一轮开始时固定改动记录的根，并通过清单的 `cwd` 下�
 - **参数别名**：完整相对参数、唯一 basename、多个别名指向一文件、同名 / 同别名指向多文件、跨轮次隔离；悬停与打开选同一目标。
 - **清单身份**：根内相对与根外绝对共存，header 拼写与规范化根不同，坐标只绑定唯一目标；读取不可用时不能从另一世界补上下文。
 - **执行世界隔离**：本机与远端同形同名但内容不同，Windows / POSIX 混合客户端，断线、权限拒绝、缺 header.cwd 与切连接迟到响应；不得误读本机、误报删除或复用错误缓存。
-- **真实文件与打开方式**：内部后台、桌面端与外部连接按同一套本机校验准入；VS Code 档校验失败回退只读并提示，外部档（含 UNC、远程窗口、超过 8 MiB 或任何校验失败）只提示、不打开、不回退。正文链接共用 `FILE_OPEN_EXTENSIONS` / `offersOpenChoice` 与 `fileOpenIntent`：无 Ctrl/Cmd 一律 `openWith: "choose"` 由宿主按最终目标判定，仅 Ctrl/Cmd 命中时发 `openWith: "default"`，`real` 独立；命中文件普通与 Alt 弹选择器、Ctrl/Cmd 走系统默认，其他文件保持普通按配置、Alt 真实、Ctrl/Cmd 只读；命中文件 Ctrl/Cmd+Alt 一律外部默认，取消选择器无动作，Shift 不影响。辅助 Markdown 普通单击只读、Alt 仍请求真实文件且不发 `openWith`；草稿、芯片、改动卡片不触发选择器或外部程序；HTML 无单独浏览器特例。
+- **真实文件与打开方式**：内部后台、桌面端与外部连接按同一套本机校验准入；VS Code 档校验失败回退只读并提示，外部档（含 UNC、远程窗口、超过 8 MiB 或任何校验失败）只提示、不打开、不回退。正文链接共用 `FILE_OPEN_EXTENSIONS` / `offersOpenChoice` 与 `markdownFileOpenPort`：无 Ctrl/Cmd 一律 `openWith: "choose"` 由宿主按最终目标判定，仅 Ctrl/Cmd 命中时发 `openWith: "default"`，`real` 独立；命中文件普通与 Alt 弹选择器、Ctrl/Cmd 走系统默认，其他文件保持普通按配置、Alt 真实、Ctrl/Cmd 只读；命中文件 Ctrl/Cmd+Alt 一律外部默认，取消选择器无动作，Shift 不影响。辅助 Markdown 使用 `auxiliaryMarkdownFileOpenPort`，直接打开文件的按钮使用 `directFileOpenPort`：两者跟随 `realFileOnClick`（配置打开后普通单击真实），Alt 请求真实文件、Ctrl/Cmd 只读，且不发 `openWith`；按钮的 Shift 也只读，辅助 Markdown 与正文链接一样 Shift 不改变结果。带本轮坐标的文件芯片与改动卡片使用 `changesFileOpenPort`，普通单击看 diff，不跟随单击档；草稿、芯片、改动卡片与工具节点不触发选择器或外部程序；HTML 无单独浏览器特例。
 - **媒体**：根外绝对图片由 provider 裁决、相对图片执行根及创建根回退、UNC / 控制字符拒绝、服务端超限、图片异步恢复；未经验证的本机打开 / reveal / 外部程序动作不可用，显式下载只声明为副本。
 
 走真实文件系统的夹具使用平台原生临时目录；跨平台路径语义使用纯字符串或 provider 替身。新增离线测试登记到脚本构建入口，常规验证与真实探针批准仍遵守[AGENTS](<../AGENTS.md>)。

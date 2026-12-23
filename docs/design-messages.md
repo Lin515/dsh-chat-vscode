@@ -14,11 +14,11 @@
 
 ## 正文链接的悬停与打开方式
 
-普通正文相对文件链接按动作时的执行目录解释，缺失时回退创建目录，工具行 / 产物使用各自判据选出的目标，行内代码可由本轮操作的参数别名匹配记录路径。悬停与点击共用同一目标；已有绝对目标时悬停给出完整路径与打开提示：命中清单的类型说明单击可选打开程序、`Ctrl/Cmd` 用系统默认程序打开真实文件；其他类型提示「按住 Alt 打开可编辑的真实文件」。配置开启后悬停不再重复 Alt 提示（动作仍保留）。执行目录与创建目录都缺失时只保留原样拼写、不冒充绝对位置；外链给出完整地址。文件芯片、本轮改动行与交付行同样以目标路径作悬停首行，芯片上只画文件名。记录值、别名判歧义、执行世界访问与验证边界统一见[文件路径](<design-paths.md>)。
+普通正文相对文件链接按动作时的执行目录解释，缺失时回退创建目录，工具行 / 产物使用各自判据选出的目标，行内代码可由本轮操作的参数别名匹配记录路径。悬停与点击共用同一目标；已有绝对目标时悬停给出完整路径与打开提示：命中清单的类型说明单击可选打开程序、`Ctrl/Cmd` 用系统默认程序打开真实文件；其他类型提示「按住 Alt 打开可编辑的真实文件」。配置开启后悬停省掉 Alt 提示（动作仍保留）；直接打开文件的按钮、文件卡与辅助 Markdown 由同一策略省掉 Alt 提示，Ctrl/Cmd 只读提示保留。执行目录与创建目录都缺失时只保留原样拼写、不冒充绝对位置；外链给出完整地址。文件芯片、本轮改动行与交付行同样以目标路径作悬停首行，芯片上只画文件名。记录值、别名判歧义、执行世界访问与验证边界统一见[文件路径](<design-paths.md>)。
 
 外链由扩展的 `openExternal` 帧交给系统，系统按受信域名决定是否先问一次，**一次点击只走这一条**。正文锚点的点击因此必须 `stopPropagation`：VS Code 的 webview 外层页本身还挂着 click 监听，会把同一个锚点再转成一次 `did-click-link`，而且不检查 `defaultPrevented`；两条都跑就是一次点击打开两次。页内锚点（`#…`）仍放行给外层页滚动。
 
-正文 Markdown 锚点、行内代码文件链接与已发出的 `@文件` 引用共用 `fileOpenIntent` / `fileOpenFrame`：无 Ctrl/Cmd 时统一发 `openWith: "choose"`，由宿主按最终目标是否属于 `shared/fileOpen.ts` 的 `FILE_OPEN_EXTENSIONS` 决定是否弹选择器（VS Code、系统默认程序，Windows 另有其他程序）；仅 Ctrl/Cmd 且命中清单时发 `openWith: "default"`，直接交给系统默认程序。`real` 与 `openWith` 独立：只有 VS Code 档按配置开启或 Alt 请求真实文件，校验失败回退只读并提示；外部程序只打开通过本机校验的真实文件，失败只提示、不打开、不回退。取消选择器无动作，Shift 不影响。正文入口传 `dshChat.openRealFileOnClick` 策略；辅助 Markdown 不传策略、不应用配置、不发 `openWith`，普通单击只读，Alt 仍按原行为请求真实文件；草稿引用、附件芯片、工具节点与改动卡片不进入选择器或外部打开。文件芯片与本轮改动行仍是普通单击看改动、Alt 打开真实文件、Ctrl/Cmd/Shift 只读直接打开；目录引用仍走资源管理器 reveal。完整表格与校验规则见[文件路径](<design-paths.md>)。
+正文 Markdown 锚点、行内代码文件链接与已发出的 `@文件` 引用共用 `markdownFileOpenPort` 与 `fileOpenFrame`：无 Ctrl/Cmd 时统一发 `openWith: "choose"`，由宿主按最终目标是否属于 `shared/fileOpen.ts` 的 `FILE_OPEN_EXTENSIONS` 决定是否弹选择器（VS Code、系统默认程序，Windows 另有其他程序）；仅 Ctrl/Cmd 且命中清单时发 `openWith: "default"`，直接交给系统默认程序。`real` 与 `openWith` 独立：只有 VS Code 档按配置开启或 Alt 请求真实文件，校验失败回退只读并提示；外部程序只打开通过本机校验的真实文件，失败只提示、不打开、不回退。取消选择器无动作，Shift 不影响。正文入口传 `dshChat.openRealFileOnClick` 策略；工具详情、计划、轨迹等辅助 Markdown 使用 `auxiliaryMarkdownFileOpenPort`，只跟随真实 / 只读档，不发 `openWith`，普通单击按配置、Alt 真实、Ctrl/Cmd 只读；工具行摘要、工具文件列表、补丁文件卡与无本轮坐标的文件芯片使用 `directFileOpenPort`，普通单击按配置决定真实或只读，Alt 真实、Ctrl/Cmd/Shift 只读，不进入选择器或外部打开；辅助 Markdown 与正文链接一样 Ctrl/Cmd 只读、Shift 不改变结果。草稿引用、附件芯片与工具节点不进入选择器或外部打开。带本轮坐标的文件芯片与改动卡片使用 `changesFileOpenPort`：普通单击看改动、Alt 打开真实文件、Ctrl/Cmd/Shift 只读直接打开；目录引用走资源管理器 reveal。完整表格与校验规则见[文件路径](<design-paths.md>)。
 
 ## 改动对比的来源
 

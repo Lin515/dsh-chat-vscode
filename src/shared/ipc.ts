@@ -581,8 +581,10 @@ export type WebviewToHost =
    *   通过校验的原件。
    * - `"default"`：仅清单内且按住 Ctrl/Cmd（含与 Alt 组合）时发送，直接用系统默认
    *   程序打开通过本机校验的原件；此时宿主忽略 `real`。
-   * 草稿、工具结果 / 计划 / 轨迹等辅助 Markdown、文件芯片、改动卡片与 diff 不发送
-   * `openWith`。正文清单外文件的 Ctrl/Cmd 仍只读、Alt 仍真实，与原有行为一致。
+   * 草稿、工具结果 / 计划 / 轨迹等辅助 Markdown、文件芯片、改动卡片、工具行与 diff
+   * 不发送 `openWith`；辅助 Markdown 与直接打开文件的按钮只按
+   * `dshChat.openRealFileOnClick` / Alt 决定是否带 `real`。正文清单外文件的 Ctrl/Cmd
+   * 仍只读、Alt 仍真实，与原有行为一致。
    */
   | {
       type: "openFile";

@@ -1,5 +1,7 @@
 import { memo, useMemo } from "react";
-import type { FileLinkPort, FileOpenPolicy } from "../fileLinks";
+import type { FileLinkPort } from "../fileLinks";
+import type { FileOpenPolicy } from "../fileOpenPort";
+import { useFileOpenPolicy } from "../fileOpenPolicyContext";
 import { parseMarkdown } from "../markdown/parse";
 import { renderMarkdownDocument } from "../markdown/render";
 import type { MarkdownPhase } from "../markdown/types";
@@ -32,14 +34,26 @@ export const Markdown = memo(function Markdown({
   fileLinks?: FileLinkPort;
   /** 会话工作目录：相对路径的悬停标题按它补全；缺省保留链接上的原样拼写。 */
   cwd?: string;
-  /** 仅助手正文显式传入配置策略；工具详情、计划和轨迹不传，不应用配置也不发送 `openWith`。 */
+  /**
+   * 仅助手正文显式传入完整策略（含打开方式选择器与系统默认程序）。工具详情、计划
+   * 和轨迹不传：它们从 React 树取 `dshChat.openRealFileOnClick`，只跟随真实 / 只读
+   * 档，不发送 `openWith`，也不触发外部程序。
+   */
   fileOpenPolicy?: FileOpenPolicy;
 }) {
   const texts = useTexts();
+  const contextPolicy = useFileOpenPolicy();
   const document = useMemo(() => parseMarkdown(text, phase), [text, phase]);
   return (
     <div className="md">
-      {renderMarkdownDocument(document, { phase, fileLinks, cwd, policy: fileOpenPolicy, texts })}
+      {renderMarkdownDocument(document, {
+        phase,
+        fileLinks,
+        cwd,
+        policy: fileOpenPolicy,
+        auxiliaryPolicy: fileOpenPolicy === undefined ? contextPolicy : undefined,
+        texts,
+      })}
     </div>
   );
 });

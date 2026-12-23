@@ -57,7 +57,7 @@ import { consumeEscape } from "../escapeOwner";
 import { clickGestureHandler, sendButtonView, watchModifierKeys } from "../composerSend";
 import { hitsAnyRect, mirrorBoxWidth } from "../composerMention";
 import { ComposerSessionDraft } from "../composerSessionDraft";
-import { READ_FILE_INTENT, REAL_FILE_INTENT } from "../fileLinks";
+import { READ_FILE_INTENT, REAL_FILE_INTENT } from "../fileOpenPort";
 import { openMentionTarget } from "../mentionOpen";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { scanCommandLinks, useCommandLinks } from "../commandLinks";

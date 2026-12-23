@@ -11,20 +11,16 @@
  *
  * 样式在独立的 `styles/tool-files.css`（由入口统一导入）。
  */
-import { type CSSProperties, type MouseEvent } from "react";
+import { type CSSProperties } from "react";
 import type { ToolCardView, ToolFileTargetView } from "../../shared/chat";
 import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
-import { realFileRequested } from "../fileLinks";
+import { directFileOpenPort } from "../fileOpenPort";
+import { useFileOpenPolicy } from "../fileOpenPolicyContext";
 import { IconExternal } from "../icons";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { useTexts } from "../texts";
 import { ImageGallery } from "./Images";
-
-/** 与 Rows.tsx 里现有文件芯片同口径：默认看改动，Ctrl/Cmd/Shift 直接只读打开，Alt 打开真实文件。 */
-function wantsChanges(event: MouseEvent<HTMLButtonElement>): boolean {
-  return !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
-}
 
 /**
  * 官方单图展示框（`singleFit`）：长边 240dp，渲染宽高比钳到 [0.25, 4]（超出部分
@@ -101,16 +97,13 @@ export function ImageToolCard({
 /** `apply_patch` 展开体里的文件目标列表。 */
 export function PatchTargets({ targets }: { targets: readonly ToolFileTargetView[] }) {
   const texts = useTexts();
-  const readonlyHint = texts.readonlyCopyHint(modifierLabel());
-  const realHint = texts.toolOpenFileHint(altLabel());
-  const open = (event: MouseEvent<HTMLButtonElement>, path: string) => {
-    post({
-      type: "openFile",
-      path,
-      diff: wantsChanges(event),
-      ...(realFileRequested(event) ? { real: true } : {}),
-    });
-  };
+  const fileOpen = directFileOpenPort({
+    policy: useFileOpenPolicy(),
+    texts,
+    alt: altLabel(),
+    modifier: modifierLabel(),
+    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "tool" },
+  });
   return (
     <div className="tool-patch-targets">
       {targets.map((target) => (
@@ -127,8 +120,12 @@ export function PatchTargets({ targets }: { targets: readonly ToolFileTargetView
             <button
               type="button"
               className="lump-btn tool-patch-link"
-              title={`${target.filePath}\n${readonlyHint}\n${realHint}`}
-              onClick={(event) => open(event, target.filePath as string)}
+              title={fileOpen.title(target.filePath)}
+              onClick={(event) => post({
+                type: "openFile",
+                path: target.filePath as string,
+                ...fileOpen.action(event),
+              })}
             >
               <IconExternal size={12} />
               {target.label}

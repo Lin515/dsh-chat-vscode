@@ -6,7 +6,7 @@
  *   macOS 是 `Cmd`，其余是 `Ctrl`。
  *
  * 只服务**文案**，不参与点击判据：点击一律看 `event.altKey` / `event.ctrlKey` /
- * `event.metaKey`（见 `fileLinks.ts` 的 `realFileRequested`）。分开的理由是两者来源
+ * `event.metaKey`（见 `fileOpenPort.ts` 的入口端口）。分开的理由是两者来源
  * 不同——按哪个键由用户所在这台机器决定，而 webview 的 `navigator` 正是跑在用户侧
  * 的那一份；执行世界 / 扩展宿主可能是另一台机器。
  *

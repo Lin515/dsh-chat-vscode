@@ -326,14 +326,12 @@ console.log("changesCard: 宿主按需读取（认证路由 + 按连接作废）
   assert.ok(/post\(\{ type: "requestChanges", sessionId, seq \}\)/.test(card), "缺清单时卡片要发一次请求");
   assert.ok(/summary === undefined/.test(card), "「还没问过」与「Host 说没有」在卡片里必须分开判");
   assert.ok(/summary\.files\.length === 0\) return null/.test(card), "Host 没列出文件时没有卡片");
-  // 文件行的悬停：完整路径 → Ctrl/Cmd 只读副本 → Alt 真实文件。只读那一档排前面，
-  // 两条修饰键动作各占一行，普通单击（看改动）不复述。
-  const rowTitle = card.slice(card.indexOf('className="changes-card-row"'), card.indexOf("aria-label={texts.openChangesAria"));
-  const pathAt = rowTitle.indexOf("resolveChangePath(root, file.path)");
+  // 文件行的点击与悬停标题来自同一个改动入口端口；悬停顺序由端口矩阵断言覆盖。
+  assert.ok(/changesFileOpenPort\(/.test(card), "改动卡片使用统一文件打开端口");
   assert.ok(
-    pathAt >= 0 && pathAt < rowTitle.indexOf("readonlyCopyHint(") &&
-      rowTitle.indexOf("readonlyCopyHint(") < rowTitle.indexOf("openChangesHint("),
-    "悬停顺序必须是路径、只读副本、真实文件",
+    /title=\{fileOpen\.title\(resolveChangePath\(root, file\.path\)/.test(card) &&
+      /\.\.\.fileOpen\.action\(event\)/.test(card),
+    "文件行从同一端口取悬停标题与点击动作",
   );
 
   const message = readFileSync(join(SRC, "webview", "components", "Message.tsx"), "utf8");
