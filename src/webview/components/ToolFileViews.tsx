@@ -11,7 +11,7 @@
  *
  * 样式在独立的 `styles/tool-files.css`（由入口统一导入）。
  */
-import { Fragment, type CSSProperties, type MouseEvent } from "react";
+import { type CSSProperties, type MouseEvent } from "react";
 import type { ToolCardView, ToolFileTargetView } from "../../shared/chat";
 import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
@@ -113,31 +113,28 @@ export function PatchTargets({ targets }: { targets: readonly ToolFileTargetView
   };
   return (
     <div className="tool-patch-targets">
-      {targets.map((target, index) => (
-        <Fragment key={target.id}>
-          {index > 0 ? <span className="tool-patch-separator">,</span> : null}
-          <span className="tool-patch-target">
-            {target.from === undefined ? null : (
-              <>
-                <span className="tool-patch-from">{target.from}</span>
-                {PATCH_TARGET_MOVE}
-              </>
-            )}
-            {target.filePath === undefined ? (
-              <span className="tool-patch-static">{target.label}</span>
-            ) : (
-              <button
-                type="button"
-                className="lump-btn tool-patch-link"
-                title={`${target.filePath}\n${readonlyHint}\n${realHint}`}
-                onClick={(event) => open(event, target.filePath as string)}
-              >
-                <IconExternal size={12} />
-                {target.label}
-              </button>
-            )}
-          </span>
-        </Fragment>
+      {targets.map((target) => (
+        <span className="tool-patch-target" key={target.id}>
+          {target.from === undefined ? null : (
+            <>
+              <span className="tool-patch-from">{target.from}</span>
+              {PATCH_TARGET_MOVE}
+            </>
+          )}
+          {target.filePath === undefined ? (
+            <span className="tool-patch-static">{target.label}</span>
+          ) : (
+            <button
+              type="button"
+              className="lump-btn tool-patch-link"
+              title={`${target.filePath}\n${readonlyHint}\n${realHint}`}
+              onClick={(event) => open(event, target.filePath as string)}
+            >
+              <IconExternal size={12} />
+              {target.label}
+            </button>
+          )}
+        </span>
       ))}
     </div>
   );

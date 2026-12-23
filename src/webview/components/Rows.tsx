@@ -291,6 +291,18 @@ export function ToolRow({
   // 只认精确 write；原始参数仍在视图模型里，轨迹与其它工具不变。
   const showWriteBody = tool.name === "write" && (writePreview !== undefined || hasDiff);
   /**
+   * 文件修改族（官方同一个 FileMutationRow）：`write` / `edit` / `apply_patch`。
+   * 官方这一族从不把原始参数体交给通用 IN/OUT；本扩展沿用同一口径，避免把
+   * 转义后的补丁 JSON 当成可读正文。
+   */
+  const isFileMutation = tool.name === "write" || tool.name === "edit" || tool.name === "apply_patch";
+  /**
+   * 成功结算却没有 diff 的文件修改行（例如 `apply_patch` 只新增文件）：
+   * 参数是转义 JSON，结果通常只有 “Success. Updated the following files”，
+   * 两者都没有阅读价值，按官方文件行直接省略。失败时仍保留错误正文。
+   */
+  const omitMutationIo = isFileMutation && tool.status === "ok" && !hasDiff && !showWriteBody;
+  /**
    * 工具卡（官方 `ToolRow` 的 card 槽位）：读取 / 搜索 / 终端 / 网页。
    *
    * **有卡片就不再渲染 IN/OUT**——官方同一条规则（`card !== null` 时 `bodyText` 为
@@ -335,7 +347,8 @@ export function ToolRow({
       ? { lang: "javascript", code: workflowScript }
       : undefined;
   // 出错时结果文本（失败原因）比 diff 更有用，两者都显示
-  const showOutput = Boolean(tool.output) && !hasTodoChanges && (!hasDiff || tool.status === "error");
+  const showOutput =
+    Boolean(tool.output) && !hasTodoChanges && !omitMutationIo && (!hasDiff || tool.status === "error");
   /**
    * 结果里**真的拿到了字节**的图（`read_image`、截图等工具的 image 内容块）。
    * 字节到达前数组里是空串（`ImageGallery` 自己会滤掉并返回 null），按长度算会先
@@ -446,7 +459,7 @@ export function ToolRow({
    */
   // 官方 `ReadImageRow` 不渲染参数体（路径摘要就是唯一的参数交互）；`PresentRow`
   // 也只有可展开的原始结果。两者都不再落进通用 IN/OUT。
-  const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent;
+  const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent && !isFileMutation;
   const showIoCard =
     !specialized && !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&
     (showInput || showOutput || hasImages);
@@ -656,6 +669,13 @@ export function ToolRow({
           <TodoChanges changes={todoChanges} />
         </div>
       ) : null}
+      {/* 文件目标列表属于节点导航，先于 diff / IN-OUT 阅读内容；官方把它放在行头摘要，
+          本扩展在展开体里保留同一份可键盘访问的列表。 */}
+      {openableTargets ? (
+        <div className="row-body tool-patch-targets-body">
+          <PatchTargets targets={openableTargets} />
+        </div>
+      ) : null}
       {hasDiff && diff && !showWriteBody ? (
         <div ref={diffRef} className="row-body">
           {/* 写入节点固化单栏：整篇新建，双栏会有一整列是空的（用户 2026-09-16 口径） */}
@@ -686,11 +706,6 @@ export function ToolRow({
         <div ref={bodyRef} className="row-body">
           <ToolSpecialCopyActions input={inputText} output={shownOutput || presentCard.details} />
           <PresentBody details={presentCard.details} />
-        </div>
-      ) : null}
-      {openableTargets ? (
-        <div className="row-body">
-          <PatchTargets targets={openableTargets} />
         </div>
       ) : null}
       {/* `run_code` 与 workflow：正文是代码块；`run_code` 下面照旧给 OUT

@@ -52,6 +52,7 @@ export function run(wire: string): void {
     const body = host.querySelector(".row-body")?.textContent ?? "";
     check(body.trim() && body.includes(expected), `展开体应包含 ${expected}`);
     check(Boolean(host.querySelector(".io-card")) === !specialized, "专用正文与通用输入输出必须互斥");
+    if (tool === samples.patch) check(!host.querySelector(".io-card"), "成功且无 diff 的补丁行省略通用 IN/OUT");
     if (tool.output?.includes("<b>raw</b>")) check(!host.querySelector(".row-body b"), "结果中的标签必须当作文本");
     flushSync(() => head()?.click());
     check(head()?.getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "再次单击应收起正文");
@@ -160,7 +161,7 @@ export function run(wire: string): void {
       const job = inspect(samples.output, locale, true, "hello");
       if (!job.includes(dictionaryFor(locale).toolCodeBlock)) throw new Error("无语言的任务输出使用本地化代码块标题");
       inspect(samples.receipt, locale, true, "核对回放");
-      inspect(samples.patch, locale, false, "src/c.ts");
+      inspect(samples.patch, locale, true, "src/c.ts");
       empty.add(inspect(samples.empty, locale, true, ""));
       for (const tool of [samples.failed, samples.malformed, samples.split, samples.spill, samples.noTimeline, ...samples.generic]) {
         inspect(tool, locale, false, tool.output!);

@@ -1094,6 +1094,18 @@ button.header-title.is-switcher > svg.is-open {
   overflow-y: auto;
 }
 
+/* IN/OUT 两段各自滚动，外层只做 16dp 圆角框。原生滚动条若贴到外框边缘，上下端会
+   被圆角弧线裁掉；外层留 6dp 内边距、滚动区随之内收，段内边距同步各减 6dp，
+   正文仍保持原来的 16dp 水平、12dp 垂直留白。 */
+.row-body.io-card:has(> .io-section) {
+  padding: calc(6 * var(--dp));
+  overflow: hidden;
+}
+
+.row-body.io-card:has(> .io-section) > .io-section {
+  padding: calc(6 * var(--dp)) calc(10 * var(--dp));
+}
+
 /* 标签与复制按钮同属一个逻辑抬头行：`display: contents` 让它们直接参与外层网格，
    标签落在左侧标签槽（贴顶）、按钮落在最右列，正文从右侧正文列开始。 */
 .io-head {

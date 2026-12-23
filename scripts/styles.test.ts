@@ -1076,8 +1076,8 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
     "run_code / workflow 的正文用 CodeBlock（官方 `formatToolBody` 的 code 分支）",
   );
   assert.ok(
-    /const showInput = Boolean\(inputText\) && !codeCard && !isReadImage && !isPresent;/.test(rows),
-    "run_code 只省掉 IN 段：输出照常渲染（官方对 code 变体 `cardBody = null`，OUT 仍在）",
+    /const showInput = Boolean\(inputText\) && !codeCard && !isReadImage && !isPresent && !isFileMutation;/.test(rows),
+    "run_code 只省掉 IN 段：输出照常渲染；文件修改族与官方一样不把原始参数 JSON 当作输入正文",
   );
   assert.ok(
     /diffStat=\{diffStat\}/.test(rows),
@@ -3953,7 +3953,25 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   assert.match(ioSection, /display:\s*grid/, "IN/OUT 段用官方网格：左标签槽 + 右正文");
   assert.match(ioSection, /max-height:\s*calc\(150 \* var\(--dp\)\)/, "IN/OUT 每段限高 150dp 各自滚动");
   assert.match(rule(".io-label"), /position:\s*sticky/, "IN/OUT 标签贴顶");
+  assert.match(
+    rule(".row-body.io-card:has(> .io-section)"),
+    /padding:\s*calc\(6 \* var\(--dp\)\)[^}]*overflow:\s*hidden/s,
+    "IN/OUT 外层只做圆角框并让出 6dp，原生滚动条不经过圆角裁剪区",
+  );
+  assert.match(
+    rule(".row-body.io-card:has(> .io-section) > .io-section"),
+    /padding:\s*calc\(6 \* var\(--dp\)\) calc\(10 \* var\(--dp\)\)/,
+    "IN/OUT 段内边距同步收回 6dp，正文仍保持原留白",
+  );
   const stylesRoot = join(process.cwd(), "src", "webview", "styles");
+  const fileStyles = readFileSync(join(stylesRoot, "tool-files.css"), "utf8");
+  const patchTargetsBody = /\.row-body\.tool-patch-targets-body\s*\{([^}]*)\}/.exec(fileStyles)?.[1] ?? "";
+  assert.match(
+    patchTargetsBody,
+    /margin:\s*calc\(4 \* var\(--dp\)\) 0 calc\(4 \* var\(--dp\)\) calc\(4 \* var\(--dp\)\)/,
+    "文件目标列表与 diff / IN-OUT 使用同一 4dp 左缩进，外宽一致",
+  );
+  assert.match(patchTargetsBody, /border-radius:\s*calc\(16 \* var\(--dp\)\)/, "文件目标列表沿用详情卡圆角");
   const cards = readFileSync(join(stylesRoot, "toolCards.css"), "utf8");
   const diffStyles = readFileSync(join(stylesRoot, "toolDiff.css"), "utf8");
   for (const [kind, color] of [["add", "success"], ["del", "error"]]) {

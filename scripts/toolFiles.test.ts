@@ -1323,10 +1323,34 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
   assert.ok(html.includes('<span class="tool-patch-from">src/from.ts</span> → '), "移动显示源 → 目标");
   assert.ok(html.includes('<span class="tool-patch-static">src/gone.ts</span>'));
   assert.strictEqual((html.match(/class="tool-patch-target"/g) ?? []).length, 3);
-  assert.strictEqual((html.match(/class="row-body io-card"/g) ?? []).length, 1, "补丁行仍只有一份通用 IN/OUT");
-  assert.strictEqual(bodyCount(html), 2, "目标列表一个框 + IN/OUT 一个框");
+  assert.ok(!html.includes("tool-patch-separator"), "文件卡片之间用间距分隔，不插入逗号");
+  assert.strictEqual((html.match(/class="row-body io-card"/g) ?? []).length, 0, "成功且无 diff 的补丁行省略通用 IN/OUT");
+  assert.ok(!html.includes("io-label"), "原始补丁参数与成功回执不再作为 IN/OUT 正文");
+  assert.ok(!html.includes("Success. Updated the following files:"), "成功回执不再重复渲染");
+  assert.strictEqual(bodyCount(html), 1, "只剩文件目标一个阅读框");
   assert.ok(html.includes("编辑"), "apply_patch 有自有标题");
   assert.ok(!html.includes("is-file-openable"), "多文件没有整行打开动作，不挂行头修饰键提示");
+
+  const diffHtml = render({
+    ...patchTool,
+    id: "call-patch-diff",
+    diff: [{ path: "src/old.ts", lines: [{ kind: "add", text: "added" }], added: 1, removed: 0 }],
+  });
+  const targetsAt = diffHtml.indexOf('class="tool-patch-targets"');
+  const diffAt = diffHtml.indexOf('class="diff ');
+  assert.ok(targetsAt >= 0 && diffAt > targetsAt, "有 diff 时文件目标列表仍排在 diff 之前");
+  assert.ok(diffHtml.includes('class="row-body tool-patch-targets-body"'), "文件目标列表使用与 diff 对齐的阅读框");
+  assert.ok(!diffHtml.includes("io-card"), "有 diff 时不再渲染 IN/OUT");
+
+  const failedPatch = render({
+    ...patchTool,
+    id: "call-patch-failed",
+    status: "error",
+    output: "Patch rejected before any change",
+    fileTargets: undefined,
+  });
+  assert.ok(failedPatch.includes("Patch rejected before any change"), "失败补丁仍显示可读的错误输出");
+  assert.ok(!failedPatch.includes("io-label\">输入"), "失败补丁也不把转义 JSON 参数当作输入正文");
 
   // 失败 / 运行中的补丁行不渲染逐文件可打开列表（官方只在成功行给逐文件链接）
   for (const status of ["error", "stopped", "running"] as const) {
