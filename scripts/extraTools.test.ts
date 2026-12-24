@@ -3,7 +3,7 @@
  *
  * 1. 纯模型：`extraToolOf` 的启用条件、参数推导、回执全量校验与运行态；
  * 2. 渲染：`extraHeading` 的标题 / 摘要 / 图标与 `ExtraToolBody` 的真实 SSR HTML
- *    （IN/OUT 卡、CUA 截图图库、源码块、Timeline 任务卡的只读语义）；
+ *    （IN/OUT 卡、CUA 截图图库、媒体分区的 is-media 豁免、源码块、Timeline 任务卡的只读语义）；
  * 3. 样式不变量：`.row-body.tool-special` 的公共去框不在这里重复写。
  *
  * 不连接真实 DSH、不启动浏览器、不消耗模型 token。
@@ -635,6 +635,8 @@ function renderBody(view: ExtraToolView, tool: ToolCallView, texts = zh): string
   assert.ok(html.includes("typescript"), "源码块语言为 typescript");
   assert.ok(html.includes("const app = await cua.getApp"), "代码正文保留");
   assert.ok(html.includes("shot.png (800x600px，1234 字节)"), "OUT 文本里图片显示名称与尺寸");
+  assert.ok(html.includes('class="tool-section-body io-body is-media"'), "图文混合只让正文限高滚动");
+  assert.ok(html.indexOf("Captured") >= 0 && html.indexOf("Captured") < html.indexOf("row-body-images"), "正文在图库前");
   assert.ok(html.includes("row-body-images") && html.includes("<img"), "结果图片仍由现有图库显示");
   assert.ok(html.includes("输出") && !html.includes(">输入<"), "源码行只显示 OUT，不重复显示 IN");
   console.log("extraTools: cua_run_code 源码 + OUT + 结果图库 ✓");
@@ -827,7 +829,10 @@ const RECEIPT: TimelineTaskReceipt = {
   );
   assert.ok(view && view.kind === "cua");
   const ready = renderBody(view, toolWith(view, { images: ["data:image/png;base64,AAA"] }), zh);
-  assert.ok(ready.includes("extra-cua-gallery"));
+  assert.ok(
+    ready.includes('class="tool-section-body extra-cua-gallery is-media"'),
+    "截图图库分区复用 is-media 解除限高，图片不裁切",
+  );
   assert.ok(ready.includes("row-body-images") && ready.includes("<img"));
   assert.ok(!ready.includes("tool-section io-section"), "截图加载完成后不重复显示 IN/OUT");
   assert.ok(!ready.includes("&quot;method&quot;"), "图库替代参数文本");
@@ -836,6 +841,7 @@ const RECEIPT: TimelineTaskReceipt = {
   assert.ok(loading.includes("tool-section io-section"), "图片字节未到齐时显示 IN/OUT 占位");
   assert.ok(loading.includes("shot.png (800x600px，1234 字节)"), "图片占位文字含名称与尺寸");
   assert.ok(!loading.includes("<img"), "空 data URL 不渲染碎图");
+  assert.ok(!loading.includes("is-media"), "图片未加载时仍限制占位文字高度");
 
   const noImages = renderBody(view, toolWith(view), zh);
   assert.ok(noImages.includes("tool-section io-section") && noImages.includes("shot.png (800x600px，1234 字节)"));
@@ -849,6 +855,7 @@ const RECEIPT: TimelineTaskReceipt = {
   assert.ok(clickWithImage && clickWithImage.kind === "cua");
   const clickHtml = renderBody(clickWithImage, toolWith(clickWithImage, { images: ["data:image/png;base64,AAA"] }), zh);
   assert.ok(clickHtml.includes("tool-section io-section") && !clickHtml.includes("<img"));
+  assert.ok(!clickHtml.includes("is-media"), "只显示图片说明时仍限制文字高度");
 
   // 失败的 screenshot 不显示图库，OUT 标红。
   const failedView = extraToolOf(
@@ -861,7 +868,22 @@ const RECEIPT: TimelineTaskReceipt = {
   assert.ok(failedView && failedView.kind === "cua");
   const failedHtml = renderBody(failedView, toolWith(failedView, { status: "error", images: ["data:image/png;base64,AAA"] }), zh);
   assert.ok(failedHtml.includes("tool-section io-section") && failedHtml.includes("data-error") && !failedHtml.includes("<img"));
+  assert.ok(!failedHtml.includes("is-media"), "截图失败时仍限制错误文本高度");
   console.log("extraTools: CUA 展开体 SSR（截图图库 / 加载中回退 / 失败态）✓");
+}
+
+{
+  // 纯图：只有图库、没有 OUT 正文，输出分区仍成立并解除限高。
+  const imageOnly = extraToolOf(facts("cua_run_code", {}, { argsRaw: "", content: [] }));
+  assert.ok(imageOnly && imageOnly.kind === "cua_run_code");
+  const imageOnlyHtml = renderBody(imageOnly, toolWith(imageOnly, { images: ["data:image/png;base64,AAA"] }), zh);
+  assert.ok(imageOnlyHtml.includes(">输出<"), "只有图库时仍给「输出」标题");
+  assert.ok(
+    imageOnlyHtml.includes('class="tool-section-body io-body is-media"'),
+    "ExtraIoCard 的 IoSection 有 media 时正文挂 is-media",
+  );
+  assert.ok(imageOnlyHtml.includes("row-body-images") && imageOnlyHtml.includes("<img"), "纯图形态保留图库");
+  assert.ok(!imageOnlyHtml.includes("io-text"), "没有 OUT 正文时不画文本占位");
 }
 
 {
@@ -878,6 +900,7 @@ const RECEIPT: TimelineTaskReceipt = {
   assert.ok(outputOnly && outputOnly.kind === "cua_run_code");
   const outputOnlyHtml = renderBody(outputOnly, toolWith(outputOnly), en);
   assert.ok(!outputOnlyHtml.includes("tool-section code-block"));
+  assert.ok(!outputOnlyHtml.includes("is-media"), "纯文输出保持限高");
   assert.ok(outputOnlyHtml.includes("tool-section io-section") && outputOnlyHtml.includes("OUT") && outputOnlyHtml.includes("hello"));
 
   const failedCode = extraToolOf(

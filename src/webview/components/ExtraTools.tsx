@@ -262,6 +262,9 @@ export function extraHeading(
 /**
  * 展开区的输入 / 输出段：与通用工具共用 `.tool-section.io-section` 结构，每段
  * 的复制按钮只出现在该段抬头；隐藏的输入 / 输出不渲染按钮。
+ *
+ * 输出段带图库时正文挂 `is-media`（通用工具的媒体豁免）：解除该分区限高，
+ * 图文混合时由 `.tool-section-body.is-media > .io-text` 让正文自己限高滚动。
  */
 function ExtraIoCard({
   input,
@@ -301,6 +304,7 @@ function ExtraIoCard({
           label={texts.toolOutput}
           copyText={hasOutput ? output : undefined}
           copyTitle={texts.toolCopyOutput}
+          bodyClassName={media ? "is-media" : undefined}
           active={active}
           openedWhileActive={openedWhileActive}
         >
@@ -502,7 +506,7 @@ export function ExtraToolBody({
         images.length === (tool.images?.length ?? 0);
       if (screenshot) {
         return (
-          <ToolSection bodyClassName="extra-cua-gallery">
+          <ToolSection bodyClassName="extra-cua-gallery is-media">
             <ImageGallery alt={texts.toolImageAlt} sources={images.map((src) => ({ src }))} />
           </ToolSection>
         );
