@@ -1352,11 +1352,11 @@ export const MESSAGES = {
     en: (alt: string) => `Hold ${alt} and click to open the editable real file`,
   },
   /**
-   * 清单内文件的正文链接悬停：普通单击与 Alt 都弹出打开方式选择。
+   * 清单内文件的正文链接悬停：普通单击与 Alt 请求选择打开方式（已记住的扩展名直接打开）。
    */
   openWithChoiceHint: {
-    zh: "单击选择打开方式（VS Code 或系统程序）",
-    en: "Click to choose how to open (VS Code or a system app)",
+    zh: "单击按已记住的方式打开，未设置时询问",
+    en: "Click to use your saved choice or choose how to open this file",
   },
   /** 清单内文件的正文链接：Ctrl/Cmd 直接用系统默认程序打开真实文件。 */
   openWithDefaultHint: {
@@ -1364,7 +1364,7 @@ export const MESSAGES = {
     en: (modifier: string) => `Hold ${modifier} and click to open the real file with the default app`,
   },
   /**
-   * 清单内文件且设置关闭：Alt 只让选择器中的 VS Code 项打开可编辑的真实文件。
+   * 清单内文件且设置关闭：Alt 只影响 VS Code 打开方式，不改变已记住的程序。
    * 参数是平台 Alt 标签。
    */
   openWithAltRealHint: {
@@ -1373,10 +1373,10 @@ export const MESSAGES = {
     en: (alt: string) =>
       `VS Code: read-only by default. ${alt}-click for the real file.`,
   },
-  /** 清单内文件且设置开启：选择器中的 VS Code 项打开可编辑的真实文件。 */
+  /** 清单内文件且设置开启：VS Code 档请求打开真实文件。 */
   openWithSettingRealHint: {
-    zh: "VS Code 将打开真实文件",
-    en: "VS Code will open the real file",
+    zh: "使用 VS Code 时将请求打开真实文件",
+    en: "VS Code will try to open the real file",
   },
   /**
    * **草稿区**的引用提示（输入框的 title）：Alt 打开真实文件，Ctrl/Cmd 打开引用
@@ -1710,6 +1710,27 @@ export const MESSAGES = {
   toolbarPreferencesMoveDown: {
     zh: (name: string) => `降低${name}的优先级`,
     en: (name: string) => `Lower priority for ${name}`,
+  },
+  fileOpenTitle: { zh: "选择打开方式", en: "Choose how to open" },
+  fileOpenVsCodeReal: {
+    zh: "在 VS Code 中打开真实文件",
+    en: "VS Code · Editable file",
+  },
+  fileOpenVsCodeReadonly: {
+    zh: "在 VS Code 中打开只读副本",
+    en: "VS Code · Read-only copy",
+  },
+  fileOpenExternalDefault: {
+    zh: "用系统默认程序打开本机原件",
+    en: "Default app · Local original",
+  },
+  fileOpenExternalOther: {
+    zh: "用其他程序打开本机原件…",
+    en: "Another app… · Local original",
+  },
+  fileOpenRemember: {
+    zh: (extension: string) => `记住 ${extension} 文件的打开方式`,
+    en: (extension: string) => `Remember how to open ${extension} files`,
   },
   toolbarPreferencesEffort: { zh: "思考档位", en: "Reasoning effort" },
   toolbarPreferencesAttach: { zh: "添加附件", en: "Attach files" },

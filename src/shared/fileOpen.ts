@@ -38,6 +38,18 @@ const FILE_OPEN_EXTENSION_SET = new Set(FILE_OPEN_EXTENSIONS);
 /** 正文文件链接的打开方式轴：选择程序 / 直接交给系统默认程序。 */
 export type OpenWith = "choose" | "default";
 
+/** 只记住程序，不记住本次是否请求可编辑原件。 */
+export type FileOpenChoice = "vscode" | "externalDefault" | "externalOther";
+
+/** 路径、绑定和可用动作由宿主持有，界面仅展示本次选择所需的内容。 */
+export interface FileOpenPrompt {
+  readonly requestId: number;
+  readonly fileName: string;
+  readonly extension: string;
+  readonly real: boolean;
+  readonly choices: readonly FileOpenChoice[];
+}
+
 /**
  * 这个路径的**字面文件名**对应的清单内扩展名（小写、带前导点）；不在清单内返回
  * undefined。

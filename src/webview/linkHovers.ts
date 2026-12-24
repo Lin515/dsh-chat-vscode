@@ -29,7 +29,7 @@ import { resolveDisplayPath } from "./pathDisplay";
 export interface LinkHoverTexts {
   /** 非清单文件：Alt 打开可编辑的真实文件。 */
   readonly openRealFileHint: (alt: string) => string;
-  /** 清单内文件正文入口：普通单击与 Alt 单击弹出打开方式选择。 */
+  /** 清单内文件正文入口：普通单击与 Alt 单击优先使用已记住的方式，未设置时再询问。 */
   readonly openWithChoiceHint: string;
   /** 清单内文件正文入口：Ctrl/Cmd 直接用系统默认程序打开真实文件。 */
   readonly openWithDefaultHint: (modifier: string) => string;

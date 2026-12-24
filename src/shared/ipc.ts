@@ -7,7 +7,7 @@ import type {
   SubagentView,
 } from "./chat";
 import type { ToolbarPreference, ToolbarPreferenceAction } from "./toolbarPreference";
-import type { OpenWith } from "./fileOpen";
+import type { FileOpenChoice, FileOpenPrompt, OpenWith } from "./fileOpen";
 
 /**
  * 宿主 ↔ webview 消息协议。
@@ -65,6 +65,8 @@ export interface SelectionContextView {
 }
 
 export type HostToWebview =
+  /** 只投递给发起打开的视图；null 撤回未完成的选择。 */
+  | { type: "ui/fileOpenPrompt"; prompt: FileOpenPrompt | null }
   /** webview 通信探测的回执，不进入会话状态。 */
   | { type: "view/pong"; id: number }
   /** 首次连接时的一次性全量快照。 */
@@ -563,7 +565,7 @@ export type WebviewToHost =
    *
    * `openWith` 只由正文 Markdown 锚点、行内代码与已发出的 `@文件` 发送：
    * - `"choose"`：正文无 Ctrl/Cmd 时一律发送（含清单外），宿主按最终解析并 stat 的
-   *   路径裁决：清单内提供选择（VS Code / 系统默认程序 / 其他程序），清单外按原有
+   *   路径裁决：清单内复用可用偏好或提供选择，清单外按原有
    *   动作。可与 `real` 同现：VS Code 档据此选择真实文件或只读副本，外部程序档只开
    *   通过校验的原件。
    * - `"default"`：仅清单内且按住 Ctrl/Cmd（含与 Alt 组合）时发送，直接用系统默认
@@ -581,6 +583,8 @@ export type WebviewToHost =
       openWith?: OpenWith;
       changes?: ChangeCoordinates;
     }
+  /** 只响应本视图的待选请求，不接受界面重传文件路径。选择 null 表示取消。 */
+  | { type: "fileOpenDecision"; requestId: number; choice: FileOpenChoice | null; remember: boolean }
   /**
    * 在**文件管理器中定位**一个目录（用户消息里 `@目录` 引用点开时走这条）。
    *

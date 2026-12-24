@@ -6,10 +6,8 @@
  *
  * 本文件不碰 `vscode`、不启动进程：可在离线测试里直接断言。
  */
-import { fileOpenExtension } from "../shared/fileOpen";
-
-/** 打开的三种选择。 */
-export type FileOpenChoice = "vscode" | "externalDefault" | "externalOther";
+import { fileOpenExtension, type FileOpenChoice } from "../shared/fileOpen";
+import { isRecord } from "../shared/jsonValue";
 
 /** 系统外部打开方式：默认关联程序 / 系统「打开方式」对话框。 */
 export type ExternalOpenMode = "default" | "other";
@@ -40,25 +38,27 @@ export function externalPathRejection(path: string): ExternalPathRejection | und
 }
 
 /**
- * 当前平台可用的选项顺序；`vscode` 永远在前（VS Code 按本次点击意图打开只读预览或真实文件）。
+ * 当前环境可用的选项顺序；`vscode` 永远在前（VS Code 按本次点击意图打开只读预览或真实文件）。
  *
- * 「用其他程序打开」依赖 Windows 的 OpenAs 动词，目前只在 win32 提供。
+ * 「用其他程序打开」依赖 Windows 的 OpenAs 动词，目前只在 win32 提供；
+ * 远端窗口（`remote === true`）本机程序无法打开远端原件，只提供 `vscode`。
  */
-export function fileOpenChoices(platform: NodeJS.Platform = process.platform): FileOpenChoice[] {
+export function fileOpenChoices(
+  platform: NodeJS.Platform = process.platform,
+  remote = false,
+): FileOpenChoice[] {
+  if (remote) return ["vscode"];
   return platform === "win32"
     ? ["vscode", "externalDefault", "externalOther"]
     : ["vscode", "externalDefault"];
 }
-
-/** 设置 `dshChat.fileOpenChoices` 的键：规范化的小写扩展名（如 `.pptx`）。 */
-export type RememberedFileOpenSettings = Readonly<Record<string, unknown>>;
 
 function isRememberedChoice(value: unknown): value is FileOpenChoice {
   return value === "vscode" || value === "externalDefault" || value === "externalOther";
 }
 
 /**
- * 读取「记住的打开方式」：只认 `dshChat.fileOpenChoices` 里当前扩展名对应的合法值。
+ * 从设置对象读取「记住的打开方式」：只认 `dshChat.fileOpenChoices` 里当前扩展名对应的合法值。
  *
  * 设置形状异常、值不是三个合法选项之一、或文件不在 `shared/fileOpen` 清单内时返回
  * undefined，调用方回到选择器（坏设置不能让打开链路失效）。
@@ -69,8 +69,8 @@ export function rememberedFileOpenChoice(
 ): FileOpenChoice | undefined {
   const extension = fileOpenExtension(path);
   if (extension === undefined) return undefined;
-  if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return undefined;
-  const value = (settings as Record<string, unknown>)[extension];
+  if (!isRecord(settings)) return undefined;
+  const value = settings[extension];
   return isRememberedChoice(value) ? value : undefined;
 }
 
@@ -86,10 +86,7 @@ export function rememberFileOpenChoice(
 ): Record<string, unknown> | undefined {
   const extension = fileOpenExtension(path);
   if (extension === undefined || !isRememberedChoice(choice)) return undefined;
-  const base =
-    settings !== null && typeof settings === "object" && !Array.isArray(settings)
-      ? { ...(settings as Record<string, unknown>) }
-      : {};
+  const base = isRecord(settings) ? { ...settings } : {};
   base[extension] = choice;
   return base;
 }

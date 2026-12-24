@@ -18,6 +18,7 @@ import { NotificationBar, NotificationsPanel } from "./components/Notifications"
 import { TrajectoryView } from "./components/Trajectory";
 import { TodoPanel } from "./components/TodoPanel";
 import { ToolbarPreferences } from "./components/ToolbarPreferences";
+import { FileOpenPromptLayer } from "./components/FileOpenDialog";
 import { Spinner } from "./components/primitives";
 import { AppState, useAppState, type PanelKind } from "./state";
 import { fileOpenPolicy } from "./fileLinks";
@@ -1384,6 +1385,7 @@ export function App() {
           onClose={() => dispatch({ type: "ui/closeToolbarPreferences" })}
         />
       ) : null}
+      <FileOpenPromptLayer />
       </UiScaleContext.Provider>
       </LocaleContext.Provider>
       </CommandLinksContext.Provider>

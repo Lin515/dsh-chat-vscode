@@ -29,12 +29,15 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 try {
   dom.window.eval(`
     globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    // jsdom 不提供浏览器顶层模态行为，只补开合；焦点与布局另在预览中验证。
+    HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function () { this.open = false; };
     Range.prototype.getBoundingClientRect = () => new DOMRect();
     globalThis.__fileOpenFrames = [];
     globalThis.acquireVsCodeApi = () => ({ postMessage(frame) { __fileOpenFrames.push(frame); } });
   `);
   const result: unknown = await dom.window.eval(`${bundled.outputFiles[0]!.text}\nFileOpenClickTests.run()`);
-  console.log("fileOpenClick: 正文锚点 / 行内代码 / 已发送 @文件 的 openWith / real 与修饰键矩阵通过", result);
+  console.log("fileOpenClick: 正文链接与修饰键发帧、单步选择与取消通过", result);
 } finally {
   dom.window.close();
 }

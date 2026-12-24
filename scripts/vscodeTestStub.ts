@@ -15,25 +15,39 @@ class DisposableLike {
   }
 }
 
+/** 记录写入目标，供偏好隔离断言使用。 */
+export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
+
 const configValues = new Map<string, unknown>();
+const workspaceConfigValues = new Map<string, unknown>();
 export const configUpdates: Array<{ key: string; value: unknown; target: unknown }> = [];
 const config = {
-  get: (key: string) => configValues.get(key),
-  has: (key: string) => configValues.has(key),
+  get: (key: string) => workspaceConfigValues.has(key) ? workspaceConfigValues.get(key) : configValues.get(key),
+  has: (key: string) => workspaceConfigValues.has(key) || configValues.has(key),
+  inspect: (key: string) => {
+    const globalValue = configValues.get(key);
+    const workspaceValue = workspaceConfigValues.get(key);
+    if (globalValue === undefined && workspaceValue === undefined) return undefined;
+    return { key, globalValue, workspaceValue };
+  },
   update: async (key: string, value: unknown, target?: unknown) => {
     configUpdates.push({ key, value, target });
-    configValues.set(key, value);
+    if (target === ConfigurationTarget.Workspace) workspaceConfigValues.set(key, value);
+    else configValues.set(key, value);
   },
 };
 export function setTestConfigValue(key: string, value: unknown): void {
   configValues.set(key, value);
 }
+/** 模拟工作区设置覆盖：合并后的 `get` 优先读它，而 `inspect` 仍分开暴露 global/workspace。 */
+export function setTestWorkspaceConfigValue(key: string, value: unknown): void {
+  workspaceConfigValues.set(key, value);
+}
 export function resetTestConfig(): void {
   configValues.clear();
+  workspaceConfigValues.clear();
   configUpdates.length = 0;
 }
-/** 只用得到 Global；更新设置时扩展显式传它（而不是落进工作区设置）。 */
-export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
 
 export const Disposable = DisposableLike;
 /**

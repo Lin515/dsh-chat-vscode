@@ -646,14 +646,14 @@ export interface Texts {
   openRealFileHint: (alt: string) => string;
   /**
    * 清单内文件的正文链接（正文锚点 / 行内代码 / 已发出的 `@`）悬停：
-   * 普通单击与 Alt 都弹出打开方式选择。
+   * 普通单击与 Alt 请求打开方式选择（已记住该扩展名时由宿主直接使用记住的方式）。
    */
   openWithChoiceHint: string;
   /** 清单内正文文件：按住 Ctrl/Cmd 单击，用系统默认程序打开真实文件。 */
   openWithDefaultHint: (modifier: string) => string;
-  /** 清单内正文文件且设置关闭：Alt 让选择器中的 VS Code 项打开真实文件。 */
+  /** 清单内正文文件且设置关闭：Alt 让 VS Code 档请求打开真实文件。 */
   openWithAltRealHint: (alt: string) => string;
-  /** 清单内正文文件且设置开启：选择器中的 VS Code 项打开真实文件。 */
+  /** 清单内正文文件且设置开启：VS Code 档请求打开真实文件。 */
   openWithSettingRealHint: string;
   /**
    * **草稿区**的引用提示（输入框的 title）：Alt 打开真实文件，Ctrl/Cmd 打开引用。
@@ -962,6 +962,13 @@ export interface Texts {
   toolbarPreferencesEnableItem: (name: string) => string;
   toolbarPreferencesMoveUp: (name: string) => string;
   toolbarPreferencesMoveDown: (name: string) => string;
+  /** 「选择打开方式」对话框标题与各选项文案。 */
+  fileOpenTitle: string;
+  fileOpenVsCodeReal: string;
+  fileOpenVsCodeReadonly: string;
+  fileOpenExternalDefault: string;
+  fileOpenExternalOther: string;
+  fileOpenRemember: (extension: string) => string;
   toolbarPreferencesEffort: string;
   toolbarPreferencesAttach: string;
   toolbarPreferencesSpeed: string;
