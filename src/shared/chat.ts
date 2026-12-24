@@ -1811,11 +1811,8 @@ export interface ChatState {
    * 在 VS Code 中直接打开文件时请求可编辑的真实文件，而不是只读副本
    * （对应 `dshChat.openRealFileOnClick`）。
    *
-   * 作用于正文锚点、行内代码、已发出的 `@文件`、辅助 Markdown 文件链接、工具行
-   * 摘要、工具文件列表、补丁文件卡与无本轮坐标的文件芯片；不改变正文清单内是否
-   * 弹打开方式选择器、Ctrl/Cmd 外部默认程序，也不改变带本轮坐标的文件芯片与改动
-   * 卡片的「单击看改动」。Alt 始终请求真实文件，Ctrl/Cmd/Shift 仍只读直接打开。
-   * 真实文件不可达时由宿主回退只读副本并在通知里说明（与 Alt 那一档同一条链路）。
+   * 只控制普通单击直接打开文件时的 VS Code 档，不改变打开方式选择、外部程序
+   * 或本轮改动对比。入口与修饰键规则见 `fileOpenPort.ts`。
    */
   openRealFileOnClick?: boolean;
   /**

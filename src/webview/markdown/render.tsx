@@ -26,13 +26,10 @@ import { CodeBlock } from "../components/CodeBlock";
 import { MathView } from "../components/MathView";
 import { externalLinkUrl, parseFileLink, type FileLinkPort } from "../fileLinks";
 import {
-  auxiliaryMarkdownFileOpenPort,
+  fileOpenPorts,
   DEFAULT_FILE_OPEN_POLICY,
   fileOpenFrame,
-  markdownFileOpenPort,
-  type AuxiliaryMarkdownFileOpenPort,
   type FileOpenModifiers,
-  type FileOpenPolicy,
   type MarkdownFileOpenPort,
 } from "../fileOpenPort";
 import { openImagePreview } from "../imagePreview";
@@ -68,10 +65,8 @@ interface RenderContext {
   readonly codeSources: ReadonlyMap<number, CodeSource>;
   readonly fileLinks: FileLinkPort | undefined;
   readonly cwd: string | undefined;
-  /** 正文文件链接端口；与辅助 Markdown 端口二选一。 */
-  readonly markdownFileOpen: MarkdownFileOpenPort | undefined;
-  /** 辅助 Markdown 文件链接端口；没有正文端口时使用。 */
-  readonly auxiliaryFileOpen: AuxiliaryMarkdownFileOpenPort | undefined;
+  /** 当前文档唯一的文件链接端口：正文或辅助端口由渲染入口决定。 */
+  readonly fileOpen: MarkdownFileOpenPort;
   readonly texts: Texts;
   readonly phase: MarkdownPhase;
   readonly inLink: boolean;
@@ -86,10 +81,12 @@ export interface RenderMarkdownOptions {
   readonly phase: MarkdownPhase;
   readonly fileLinks?: FileLinkPort;
   readonly cwd?: string;
-  /** 正文文件链接单击档；仅正文显式传入。 */
-  readonly policy?: FileOpenPolicy;
-  /** 非正文 Markdown 的单击档；缺省按单击只读处理。 */
-  readonly auxiliaryPolicy?: FileOpenPolicy;
+  /**
+   * 当前文档的文件链接端口。`Markdown` 按正文 / 辅助入口传入
+   * `useFileOpenPorts()` 的对应端口；直接调用本函数未给端口时按缺省只读的辅助入口
+   * 处理，不把辅助链接升级成正文。
+   */
+  readonly fileOpen?: MarkdownFileOpenPort;
   readonly texts: Texts;
 }
 
@@ -98,15 +95,8 @@ export function renderMarkdownDocument(
   document: MarkdownDocument,
   options: RenderMarkdownOptions,
 ): ReactNode {
-  const markdownFileOpen = options.policy === undefined
-    ? undefined
-    : markdownFileOpenPort({ policy: options.policy, texts: options.texts });
-  const auxiliaryFileOpen = markdownFileOpen === undefined
-    ? auxiliaryMarkdownFileOpenPort({
-        policy: options.auxiliaryPolicy ?? DEFAULT_FILE_OPEN_POLICY,
-        texts: options.texts,
-      })
-    : undefined;
+  const fileOpen = options.fileOpen
+    ?? fileOpenPorts({ policy: DEFAULT_FILE_OPEN_POLICY, texts: options.texts }).auxiliary;
   const context: RenderContext = {
     source: document.source,
     definitions: document.definitions,
@@ -114,8 +104,7 @@ export function renderMarkdownDocument(
     codeSources: document.codeSources,
     fileLinks: options.fileLinks,
     cwd: options.cwd,
-    markdownFileOpen,
-    auxiliaryFileOpen,
+    fileOpen,
     texts: options.texts,
     phase: options.phase,
     inLink: false,
@@ -800,16 +789,11 @@ function openMarkdownFile(
   event: FileOpenModifiers,
   context: RenderContext,
 ): void {
-  const action = context.markdownFileOpen !== undefined
-    ? context.markdownFileOpen.action(event, path)
-    : context.auxiliaryFileOpen!.action(event);
-  post(fileOpenFrame(path, line, action));
+  post(fileOpenFrame(path, line, context.fileOpen.action(event, path)));
 }
 
 function fileOpenTitle(context: RenderContext, path: string): string {
-  return context.markdownFileOpen !== undefined
-    ? context.markdownFileOpen.title(context.cwd, path)
-    : context.auxiliaryFileOpen!.title(context.cwd, path);
+  return context.fileOpen.title(context.cwd, path);
 }
 
 interface ImageState {

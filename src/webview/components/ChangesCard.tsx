@@ -3,8 +3,7 @@ import type { ChangesSummaryView } from "../../shared/chat";
 import { CHANGES_CARD_VISIBLE, resolveChangePath, visibleChangeFiles } from "../../shared/changesSummary";
 import { post } from "../bridge";
 import { IconChevronDown } from "../icons";
-import { changesFileOpenPort } from "../fileOpenPort";
-import { altLabel, modifierLabel } from "../modifierLabel";
+import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { useTexts } from "../texts";
 
 /**
@@ -43,13 +42,7 @@ export function ChangesCard({
   root?: string;
 }) {
   const texts = useTexts();
-  const altKeyLabel = altLabel();
-  const modifierKeyLabel = modifierLabel();
-  const fileOpen = changesFileOpenPort({
-    texts,
-    alt: altKeyLabel,
-    modifier: modifierKeyLabel,
-  });
+  const { changes: fileOpen } = useFileOpenPorts();
   const [expanded, setExpanded] = useState(false);
   const { seq } = coordinates;
   const missing = summary === undefined;

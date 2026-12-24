@@ -29,7 +29,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { normalizeLinkTargetPath } from "../src/shared/workspacePath";
 import { Markdown } from "../src/webview/components/Markdown";
 import { parseFileLink } from "../src/webview/fileLinks";
-import { auxiliaryMarkdownFileOpenPort, fileOpenPolicy } from "../src/webview/fileOpenPort";
+import { fileOpenPorts, fileOpenPolicy } from "../src/webview/fileOpenPort";
 import { resolvedFilePath } from "../src/webview/linkHovers";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
@@ -168,18 +168,19 @@ console.log("fileLinkPaths: 百分号编码与行号定位不影响归一口径 
   // 相对链接照旧拼执行目录
   assert.strictEqual(resolvedFilePath("D:/dev/proj", "src/a.ts"), "D:/dev/proj/src/a.ts");
 
-  const auxiliary = auxiliaryMarkdownFileOpenPort({
+  const { auxiliary } = fileOpenPorts({
     policy: fileOpenPolicy(false),
     texts,
     alt: "Alt",
+    modifier: "Ctrl",
   });
   assert.strictEqual(
     auxiliary.title("D:/dev/proj", "/D:/dev/proj/src/a.ts"),
-    `D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
+    `D:/dev/proj/src/a.ts\n${texts.readonlyCopyHint("Ctrl")}\n${texts.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
     auxiliary.title("/home/u/proj", "/D:/dev/proj/src/a.ts"),
-    `/D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
+    `/D:/dev/proj/src/a.ts\n${texts.readonlyCopyHint("Ctrl")}\n${texts.openRealFileHint("Alt")}`,
   );
 }
 console.log("fileLinkPaths: 悬停按执行世界给完整路径（Windows / POSIX 成对） ✓");

@@ -48,6 +48,7 @@ const posted: unknown[] = [];
 (globalThis as { acquireVsCodeApi?: unknown }).acquireVsCodeApi = () => ({ postMessage: (message: unknown) => posted.push(message) });
 const { Message } = await import("../src/webview/components/Message");
 const { ToolCardBody } = await import("../src/webview/components/ToolCards");
+const { Markdown } = await import("../src/webview/components/Markdown");
 const { openMentionAt, openMentionTarget } = await import("../src/webview/mentionOpen");
 
 const zh = dictionaryFor("zh");
@@ -197,7 +198,7 @@ const sessionToken = (label: string, id: string): string =>
   );
   assert.ok(
     !plainFile.includes(zh.openRealFileHint(alt)),
-    `Alt 提示必须省掉（动作本身仍保留，见 markdownFileOpenPort）：${plainFile}`,
+    `Alt 提示必须省掉（动作本身仍保留）：${plainFile}`,
   );
   const htmlFile = render("看 @out/index.html 的渲染结果", "zh", undefined, [], "D:/dev/app", clickReal);
   assert.ok(
@@ -241,17 +242,61 @@ const sessionToken = (label: string, id: string): string =>
   );
   const toolOn = renderWith(fileOpenPolicy(true), toolCard);
   assert.ok(
-    toolOn.includes(`title="${toolPath}"`),
-    "工具结果跟随单击档：配置打开后省掉 Alt 提示",
+    toolOn.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}"`),
+    "工具结果跟随单击档：配置打开后保留 Ctrl/Cmd 只读提示并省掉 Alt 提示",
   );
+  assert.ok(!toolOn.includes(zh.openRealFileHint(alt)), "工具结果配置打开后不提示 Alt");
   assert.ok(
     !toolOn.includes(zh.openWithChoiceHint) && !toolOn.includes(zh.openWithDefaultHint(modifier)),
     "工具结果不出现选择器或外部程序提示",
   );
   const toolOff = renderWith(fileOpenPolicy(false), toolCard);
   assert.ok(
-    toolOff.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
-    "配置关闭时工具结果仍保留 Alt 提示",
+    toolOff.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}\n${zh.openRealFileHint(alt)}"`),
+    "配置关闭时工具结果保留 Ctrl/Cmd 只读提示，Alt 提示在最后",
+  );
+  // 没有正文端口 / 显式正文策略标记的 Markdown 始终走辅助端口：即使树上有策略
+  // Provider，也不能升级成正文（不发 openWith，不出现选择器或外部程序提示）。
+  const auxiliaryMarkdown = renderWith(
+    fileOpenPolicy(true),
+    createElement(Markdown, { text: `[工具](${toolPath})` }),
+  );
+  assert.ok(
+    auxiliaryMarkdown.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}"`),
+    `Provider 下的无标记 Markdown 仍按辅助端口渲染：${auxiliaryMarkdown}`,
+  );
+  assert.ok(
+    !auxiliaryMarkdown.includes(zh.openWithChoiceHint) &&
+      !auxiliaryMarkdown.includes(zh.openWithDefaultHint(modifier)) &&
+      !auxiliaryMarkdown.includes(zh.openWithSettingRealHint),
+    "辅助 Markdown 不得因树上有 Provider 而升级成正文",
+  );
+  // 显式传入正文入口标识的独立渲染仍走正文端口（策略取上下文）。
+  const explicitBody = renderWith(
+    fileOpenPolicy(true),
+    createElement(Markdown, { text: `[正文](${bodyPath})`, fileOpenMode: "body" }),
+  );
+  assert.ok(
+    explicitBody.includes(
+      `title="${bodyPath}\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithSettingRealHint}"`,
+    ),
+    `显式 fileOpenMode="body" 的 Markdown 按正文端口渲染：${explicitBody}`,
+  );
+  // 无 Provider 的离线渲染保持缺省只读的辅助档。
+  const noProvider = quietly(() => renderToStaticMarkup(
+    createElement(
+      TextsContext.Provider,
+      { value: zh },
+      createElement(Markdown, { text: `[辅助](${toolPath})` }),
+    ),
+  ));
+  assert.ok(
+    noProvider.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}\n${zh.openRealFileHint(alt)}"`),
+    `无 Provider 时辅助 Markdown 使用缺省只读策略：${noProvider}`,
+  );
+  assert.ok(
+    !noProvider.includes(zh.openWithChoiceHint) && !noProvider.includes(zh.openWithDefaultHint(modifier)),
+    "无 Provider 的辅助 Markdown 不出现正文的选择器 / 外部程序提示",
   );
   console.log("mentionLinksUi: 正文按完整档位，工具结果只跟随真实 / 只读档 ✓");
 }

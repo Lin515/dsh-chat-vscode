@@ -1092,7 +1092,7 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
     "`+N -M` 必须由 diff hunk 累加而来（官方 diffTotals 口径）",
   );
   assert.ok(
-    /const detailPath =[\s\S]*?!tool\.command[\s\S]*?detailAction:[\s\S]*?detailFileOpen\.title\(detailPath\)[\s\S]*?detailFileOpen\.action\(event\)/.test(rows),
+    /const detailPath =[\s\S]*?!tool\.command[\s\S]*?detailAction:[\s\S]*?direct\.title\(detailPath\)[\s\S]*?direct\.action\(event\)/.test(rows),
     "路径类 detail 的点击与悬停标题由同一端口给出；命令行类的 detail 不能当路径打开",
   );
   assert.ok(

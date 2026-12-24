@@ -66,8 +66,7 @@ import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
-import { changesFileOpenPort, directFileOpenPort } from "../fileOpenPort";
-import { useFileOpenPolicy } from "../fileOpenPolicyContext";
+import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { basenameChangePath, changeIndexForPath, resolveChangePath } from "../../shared/changesSummary";
 import { basenameWorkspacePath } from "../../shared/workspacePath";
@@ -257,23 +256,9 @@ export function ToolRow({
   const open = forceOpen || (node.open ?? false);
   const describeTool = useDescribeTool();
   const texts = useTexts();
-  const fileOpenPolicy = useFileOpenPolicy();
+  const { direct } = useFileOpenPorts();
   const altKeyLabel = altLabel();
   const modifierKeyLabel = modifierLabel();
-  const detailFileOpen = directFileOpenPort({
-    policy: fileOpenPolicy,
-    texts,
-    alt: altKeyLabel,
-    modifier: modifierKeyLabel,
-    presentation: { diff: "never", readonlyCopy: false, altHint: "real" },
-  });
-  const filesFileOpen = directFileOpenPort({
-    policy: fileOpenPolicy,
-    texts,
-    alt: altKeyLabel,
-    modifier: modifierKeyLabel,
-    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "real" },
-  });
   const { icon: defaultIcon, iconClass, verb } = describeTool(tool.name);
   const bodyRef = useRef<HTMLDivElement>(null);
   const running = tool.status === "running" || tool.status === "pending";
@@ -617,11 +602,11 @@ export function ToolRow({
   const detailAction: RowDetailAction | undefined = detailPath === undefined
     ? undefined
     : {
-        title: detailFileOpen.title(detailPath),
+        title: direct.title(detailPath),
         activate: (event) => post({
           type: "openFile",
           path: detailPath,
-          ...detailFileOpen.action(event),
+          ...direct.action(event),
         }),
       };
 
@@ -845,11 +830,11 @@ export function ToolRow({
             <button
               key={file.path}
               className="lump-btn"
-              title={filesFileOpen.title(file.path)}
+              title={direct.title(file.path)}
               onClick={(event) => post({
                 type: "openFile",
                 path: file.path,
-                ...filesFileOpen.action(event),
+                ...direct.action(event),
               })}
             >
               <IconExternal size={12} />
@@ -2517,21 +2502,7 @@ export function FileChips({
   changes?: { seq: number; turn: number; files: readonly ChangedFileView[] };
 }) {
   const texts = useTexts();
-  const fileOpenPolicy = useFileOpenPolicy();
-  const altKeyLabel = altLabel();
-  const modifierKeyLabel = modifierLabel();
-  const directFileOpen = directFileOpenPort({
-    policy: fileOpenPolicy,
-    texts,
-    alt: altKeyLabel,
-    modifier: modifierKeyLabel,
-    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "changes" },
-  });
-  const changesFileOpen = changesFileOpenPort({
-    texts,
-    alt: altKeyLabel,
-    modifier: modifierKeyLabel,
-  });
+  const ports = useFileOpenPorts();
   // 每行独立记忆展开态；消息重渲染（新 segment 追加）不重置
   const [expanded, setExpanded] = useState(false);
   // 收起按钮的显隐只看「有没有被藏过的文件」：展开后 shown 就是全部，
@@ -2551,7 +2522,7 @@ export function FileChips({
         const fullPath = listed
           ? resolveChangePath(root, listed.path) ?? listed.path
           : resolvedFilePath(root, file.path);
-        const fileOpen = coordinates === undefined ? directFileOpen : changesFileOpen;
+        const fileOpen = coordinates === undefined ? ports.direct : ports.changes;
         return (
           <button
             key={file.path}

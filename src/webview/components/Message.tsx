@@ -4,8 +4,8 @@ import { changesTurnRoot } from "../../shared/changesSummary";
 import { localImageMediaType } from "../../shared/imageRef";
 import { post } from "../bridge";
 import { fileLinkPort, type FileLinkPort } from "../fileLinks";
-import { markdownFileOpenPort, READ_FILE_INTENT, type MarkdownFileOpenPort } from "../fileOpenPort";
-import { useFileOpenPolicy } from "../fileOpenPolicyContext";
+import { READ_FILE_INTENT, type MarkdownFileOpenPort } from "../fileOpenPort";
+import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { resolvedFilePath } from "../linkHovers";
 import { IconBranch } from "../icons";
 import { CopyButton } from "./CopyButton";
@@ -71,10 +71,9 @@ function StreamText({
     [text, streaming],
   );
   const shown = useSelectionFreeze(ref, snapshot);
-  const fileOpenPolicy = useFileOpenPolicy();
   return (
     <div ref={ref} className="md-wrapper">
-      <Markdown text={shown.text} phase={shown.phase} fileLinks={fileLinks} cwd={cwd} fileOpenPolicy={fileOpenPolicy} />
+      <Markdown text={shown.text} phase={shown.phase} fileLinks={fileLinks} cwd={cwd} fileOpenMode="body" />
     </div>
   );
 }
@@ -275,8 +274,7 @@ function UserBubble({
 }) {
   const texts = useTexts();
   const commandLinks = useCommandLinks();
-  const policy = useFileOpenPolicy();
-  const fileOpen = markdownFileOpenPort({ policy, texts });
+  const { body: fileOpen } = useFileOpenPorts();
   return (
     <div
       className={`bubble${expanded ? "" : " is-clamped"}`}

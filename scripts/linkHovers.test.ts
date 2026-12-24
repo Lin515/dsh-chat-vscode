@@ -12,15 +12,11 @@
 import assert from "node:assert";
 import { FILE_OPEN_EXTENSIONS, offersOpenChoice } from "../src/shared/fileOpen";
 import {
-  auxiliaryMarkdownFileOpenPort,
-  changesFileOpenPort,
-  directFileOpenPort,
   fileOpenFrame,
   fileOpenPolicy,
-  markdownFileOpenPort,
+  fileOpenPorts,
   READ_FILE_INTENT,
   REAL_FILE_INTENT,
-  type FileOpenPolicy,
 } from "../src/webview/fileOpenPort";
 import {
   externalLinkHoverTitle,
@@ -32,6 +28,13 @@ import { dictionaryFor, resolveText } from "../src/webview/texts";
 
 const zh = dictionaryFor("zh");
 const en = dictionaryFor("en");
+const ctrlLabels = { alt: "Alt", modifier: "Ctrl" };
+const cmdLabels = { alt: "Option", modifier: "Cmd" };
+const off = fileOpenPolicy(false);
+const on = fileOpenPolicy(true);
+const zhOff = fileOpenPorts({ policy: off, texts: zh, ...ctrlLabels });
+const zhOn = fileOpenPorts({ policy: on, texts: zh, ...ctrlLabels });
+const enMac = fileOpenPorts({ policy: off, texts: en, ...cmdLabels });
 
 // ---------- 1. 共用清单：原 16 种 Office/WPS + HTML 家族 + PDF/EPUB ----------
 {
@@ -100,6 +103,7 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
     altKey: false,
     ctrlKey: false,
     metaKey: false,
+    shiftKey: false,
     ...keys,
   });
   const plain = ev();
@@ -115,11 +119,9 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
   const list = ["docs/report.pptx", "out/index.html", "docs/manual.pdf", "books/guide.epub", "site/page.XHTML"];
   const other = ["src/a.ts", "notes.md", "archive.htmlx", "report.pdf "];
 
-  const off = fileOpenPolicy(false);
-  const on = fileOpenPolicy(true);
   assert.deepStrictEqual(fileOpenPolicy(undefined), off, "缺省 / 坏值一律当配置关闭");
-  const bodyOff = markdownFileOpenPort({ policy: off, texts: zh, alt: "Alt", modifier: "Ctrl" });
-  const bodyOn = markdownFileOpenPort({ policy: on, texts: zh, alt: "Alt", modifier: "Ctrl" });
+  const bodyOff = zhOff.body;
+  const bodyOn = zhOn.body;
 
   // 配置关闭、清单内：普通 / Alt 都 choose，Ctrl/Cmd（含与 Alt 组合）只发 default（不带 real）。
   for (const path of list) {
@@ -210,140 +212,105 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
     line: undefined,
     link: true,
   });
-}
-console.log("linkHovers: 清单内 choose/default 与 real 两轴矩阵、清单外原行为、发帧字段 ✓");
-
-// ---------- 2b. 直接打开文件的按钮 / 链接：只跟随真实 / 只读档 ----------
-{
-  const ev = (keys: { altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}) => ({
-    altKey: false,
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    ...keys,
-  });
-  const plain = ev();
-  const shift = ev({ shiftKey: true });
-  const ctrl = ev({ ctrlKey: true });
-  const meta = ev({ metaKey: true });
-  const ctrlShift = ev({ ctrlKey: true, shiftKey: true });
-  const metaShift = ev({ metaKey: true, shiftKey: true });
-  const alt = ev({ altKey: true });
-  const altShift = ev({ altKey: true, shiftKey: true });
-  const ctrlAlt = ev({ ctrlKey: true, altKey: true });
-  const metaAlt = ev({ metaKey: true, altKey: true });
-  const off = fileOpenPolicy(false);
-  const on = fileOpenPolicy(true);
+  console.log("linkHovers: 清单内 choose/default 与 real 两轴矩阵、清单外原行为、发帧字段 ✓");
 
   // 辅助 Markdown：配置关闭时普通 / Ctrl/Cmd/Shift 只读，Alt 真实；配置打开后普通
-  // 与 Shift 真实，Ctrl/Cmd 仍只读，Alt 仍真实。键盘激活按普通单击处理。
-  const auxiliaryOff = auxiliaryMarkdownFileOpenPort({ policy: off, texts: zh, alt: "Alt" });
-  const auxiliaryOn = auxiliaryMarkdownFileOpenPort({ policy: on, texts: zh, alt: "Alt" });
+  // 与 Shift 真实，Ctrl/Cmd 仍只读，Alt 仍真实。键盘激活按普通单击处理。路径参数
+  // 与正文同形但被忽略，绝不因目标是清单内文件而发送 openWith。
+  const auxiliaryOff = zhOff.auxiliary;
+  const auxiliaryOn = zhOn.auxiliary;
   for (const key of [plain, shift, ctrl, meta, ctrlShift, metaShift]) {
-    assert.deepStrictEqual(auxiliaryOff.action(key), READ_FILE_INTENT);
+    assert.deepStrictEqual(auxiliaryOff.action(key, "docs/report.pptx"), READ_FILE_INTENT);
   }
   for (const key of [alt, altShift, ctrlAlt, metaAlt]) {
-    assert.deepStrictEqual(auxiliaryOff.action(key), REAL_FILE_INTENT);
+    assert.deepStrictEqual(auxiliaryOff.action(key, "docs/report.pptx"), REAL_FILE_INTENT);
   }
   for (const key of [plain, shift, alt, altShift, ctrlAlt, metaAlt]) {
-    assert.deepStrictEqual(auxiliaryOn.action(key), REAL_FILE_INTENT);
+    assert.deepStrictEqual(auxiliaryOn.action(key, "docs/report.pptx"), REAL_FILE_INTENT);
   }
   for (const key of [ctrl, meta, ctrlShift, metaShift]) {
-    assert.deepStrictEqual(auxiliaryOn.action(key), READ_FILE_INTENT);
+    assert.deepStrictEqual(auxiliaryOn.action(key, "docs/report.pptx"), READ_FILE_INTENT);
   }
   assert.deepStrictEqual(auxiliaryOff.action(), READ_FILE_INTENT);
   assert.deepStrictEqual(auxiliaryOn.action(), REAL_FILE_INTENT);
+  for (const action of [
+    auxiliaryOff.action(plain, "docs/report.pptx"),
+    auxiliaryOn.action(plain, "docs/report.pptx"),
+    auxiliaryOff.action(alt, "docs/report.pptx"),
+  ]) {
+    assert.ok(!("openWith" in action), "辅助 Markdown 绝不发送 openWith");
+  }
 
   // 直接打开按钮：Alt 恒真实，Ctrl/Cmd/Shift 恒只读；配置打开后无修饰键的普通单击
-  // 才请求真实文件，普通单击带 diff: true，任何修饰键都直接打开。
-  const button = (policy: FileOpenPolicy) =>
-    directFileOpenPort({
-      policy,
-      texts: zh,
-      alt: "Alt",
-      modifier: "Ctrl",
-      presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "tool" },
-    });
-  const buttonOff = button(off);
-  const buttonOn = button(on);
-  assert.deepStrictEqual(buttonOff.action(plain), { diff: true });
-  assert.deepStrictEqual(buttonOff.action(shift), { diff: false });
-  assert.deepStrictEqual(buttonOff.action(ctrl), { diff: false });
-  assert.deepStrictEqual(buttonOff.action(meta), { diff: false });
-  assert.deepStrictEqual(buttonOff.action(alt), { diff: false, real: true });
-  assert.deepStrictEqual(buttonOff.action(ctrlAlt), { diff: false, real: true });
-  assert.deepStrictEqual(buttonOff.action(altShift), { diff: false, real: true });
-  assert.deepStrictEqual(buttonOff.action(), { diff: true });
-  assert.deepStrictEqual(buttonOn.action(plain), { diff: true, real: true });
-  assert.deepStrictEqual(buttonOn.action(shift), { diff: false });
-  assert.deepStrictEqual(buttonOn.action(ctrl), { diff: false });
-  assert.deepStrictEqual(buttonOn.action(meta), { diff: false });
-  assert.deepStrictEqual(buttonOn.action(ctrlShift), { diff: false });
-  assert.deepStrictEqual(buttonOn.action(metaShift), { diff: false });
-  assert.deepStrictEqual(buttonOn.action(alt), { diff: false, real: true });
-  assert.deepStrictEqual(buttonOn.action(ctrlAlt), { diff: false, real: true });
-  assert.deepStrictEqual(buttonOn.action(), { diff: true, real: true });
-
-  const detailOn = directFileOpenPort({
-    policy: on,
-    texts: zh,
-    alt: "Alt",
-    modifier: "Ctrl",
-    presentation: { diff: "never", readonlyCopy: false, altHint: "real" },
-  });
-  assert.deepStrictEqual(detailOn.action(plain), { diff: false, real: true });
-  assert.deepStrictEqual(detailOn.action(), { diff: false, real: true });
-  assert.deepStrictEqual(detailOn.action(ctrl), { diff: false });
-
-  // 带本轮坐标的改动入口：不跟随单击配置，普通单击看改动、Alt 真实、其余修饰键只读。
-  const changes = changesFileOpenPort({ texts: zh, alt: "Alt", modifier: "Ctrl" });
-  assert.deepStrictEqual(changes.action(plain), { diff: true });
-  assert.deepStrictEqual(changes.action(shift), { diff: false });
-  assert.deepStrictEqual(changes.action(ctrl), { diff: false });
-  assert.deepStrictEqual(changes.action(meta), { diff: false });
-  assert.deepStrictEqual(changes.action(alt), { diff: false, real: true });
-  assert.deepStrictEqual(changes.action(ctrlAlt), { diff: false, real: true });
-  assert.deepStrictEqual(changes.action(), { diff: true });
+  // 才请求真实文件。所有组合一律 diff: false，且绝不发送 openWith。
+  for (const key of [plain, undefined]) {
+    assert.deepStrictEqual(zhOff.direct.action(key), { diff: false });
+    assert.deepStrictEqual(zhOn.direct.action(key), { diff: false, real: true });
+  }
+  for (const { direct, changes } of [zhOff, zhOn]) {
+    assert.deepStrictEqual(changes.action(plain), { diff: true });
+    assert.deepStrictEqual(changes.action(), { diff: true });
+    for (const port of [direct, changes]) {
+      for (const key of [shift, ctrl, meta, ctrlShift, metaShift]) {
+        assert.deepStrictEqual(port.action(key), { diff: false });
+      }
+      for (const key of [alt, ctrlAlt, metaAlt, altShift]) {
+        assert.deepStrictEqual(port.action(key), { diff: false, real: true });
+      }
+    }
+  }
 }
 console.log("linkHovers: 辅助 Markdown、直接按钮与改动入口的动作矩阵 ✓");
+
+// ---------- 2c. 一棵树共享的四个端口：同一份策略 / 词典 / 平台标签 ----------
+{
+  const ports = fileOpenPorts({
+    policy: fileOpenPolicy(false),
+    texts: zh,
+    alt: "Option",
+    modifier: "Cmd",
+  });
+  assert.strictEqual(new Set([ports.body, ports.auxiliary, ports.direct, ports.changes]).size, 4);
+  const plain = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
+  assert.deepStrictEqual(ports.direct.action(plain), { diff: false });
+  assert.deepStrictEqual(ports.direct.action({ ...plain, altKey: true }), { diff: false, real: true });
+  assert.deepStrictEqual(ports.changes.action(plain), { diff: true });
+  assert.strictEqual(
+    ports.auxiliary.title("D:/dev/app", "src/a.ts"),
+    `D:/dev/app/src/a.ts\n${zh.readonlyCopyHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+  );
+  assert.strictEqual(
+    ports.direct.title("src/a.ts", ["文件描述"]),
+    `src/a.ts\n文件描述\n${zh.readonlyCopyHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+  );
+  assert.strictEqual(
+    ports.changes.title("src/a.ts"),
+    `src/a.ts\n${zh.readonlyCopyHint("Cmd")}\n${zh.openChangesHint("Option")}`,
+  );
+  assert.strictEqual(
+    ports.body.title("D:/dev/app", "src/a.ts"),
+    `D:/dev/app/src/a.ts\n${zh.openRealFileHint("Option")}`,
+  );
+}
+console.log("linkHovers: 四个端口由同一份策略 / 词典 / 平台标签构造，辅助与直接入口共用标题组成 ✓");
 
 // ---------- 3. 悬停标题：完整路径 + 按入口与设置同步的提示 ----------
 {
   const path = "out/index.html";
   const resolved = "D:/dev/app/out/index.html";
-  const bodyOffZh = markdownFileOpenPort({
-    policy: fileOpenPolicy(false),
-    texts: zh,
-    alt: "Alt",
-    modifier: "Ctrl",
-  });
-  const bodyOnZh = markdownFileOpenPort({
-    policy: fileOpenPolicy(true),
-    texts: zh,
-    alt: "Alt",
-    modifier: "Ctrl",
-  });
+  const { body: bodyOffZh, auxiliary: auxiliaryOff, direct: buttonOff, changes } = zhOff;
+  const { body: bodyOnZh, auxiliary: auxiliaryOn, direct: buttonOn } = zhOn;
   assert.strictEqual(
     bodyOffZh.title("D:/dev/app", path),
     `${resolved}\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openWithAltRealHint("Alt")}`,
   );
-  const bodyOnCmd = markdownFileOpenPort({
-    policy: fileOpenPolicy(true),
-    texts: zh,
-    alt: "Option",
-    modifier: "Cmd",
-  });
+  const bodyOnCmd = fileOpenPorts({ policy: on, texts: zh, ...cmdLabels }).body;
   assert.strictEqual(
     bodyOnCmd.title("D:/dev/app", path),
     `${resolved}\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint("Cmd")}\n${zh.openWithSettingRealHint}`,
   );
   // 英文词典同构，使用平台标签。
-  const bodyOffEn = markdownFileOpenPort({
-    policy: fileOpenPolicy(false),
-    texts: en,
-    alt: "Option",
-    modifier: "Cmd",
-  });
+  const { body: bodyOffEn, auxiliary: auxiliaryEn, direct: macDirect } = enMac;
   assert.strictEqual(
     bodyOffEn.title("D:/dev/app", path),
     `${resolved}\n${en.openWithChoiceHint}\n${en.openWithDefaultHint("Cmd")}\n${en.openWithAltRealHint("Option")}`,
@@ -361,71 +328,52 @@ console.log("linkHovers: 辅助 Markdown、直接按钮与改动入口的动作�
     source,
   );
 
-  // 辅助 Markdown：清单内文件也不说明选择器或外部程序；配置关闭保留 Alt 提示。
-  const auxiliaryOff = auxiliaryMarkdownFileOpenPort({
-    policy: fileOpenPolicy(false),
-    texts: zh,
-    alt: "Alt",
-  });
-  const auxiliaryOn = auxiliaryMarkdownFileOpenPort({
-    policy: fileOpenPolicy(true),
-    texts: zh,
-    alt: "Alt",
-  });
+  // 辅助 Markdown：清单内文件也不说明选择器或外部程序；两档都给 Ctrl/Cmd 只读提示，
+  // 配置关闭时 Alt 在最后，配置打开后省掉 Alt。
   for (const target of [path, "src/a.ts", "docs/weekly-report.pdf"]) {
-    const expected = auxiliaryOff.title("D:/dev/app", target);
-    assert.ok(expected.endsWith(`\n${zh.openRealFileHint("Alt")}`), `辅助入口只保留 Alt 提示：${expected}`);
+    const resolved = resolvedFilePath("D:/dev/app", target);
+    const expected = `${resolved}\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`;
+    assert.strictEqual(auxiliaryOff.title("D:/dev/app", target), expected);
     assert.ok(!expected.includes(zh.openWithChoiceHint) && !expected.includes(zh.openWithDefaultHint("Ctrl")));
     const on = auxiliaryOn.title("D:/dev/app", target);
-    assert.strictEqual(on, resolvedFilePath("D:/dev/app", target), "配置打开后只保留完整路径");
+    assert.strictEqual(on, `${resolved}\n${zh.readonlyCopyHint("Ctrl")}`, "配置打开后只保留完整路径与只读提示");
+    assert.ok(!on.includes(zh.openRealFileHint("Alt")), "配置打开后省掉 Alt 提示");
     assert.ok(
       !on.includes(zh.openWithChoiceHint) && !on.includes(zh.openWithDefaultHint("Ctrl")),
       "直接入口不出现选择器或外部程序提示",
     );
   }
+  assert.strictEqual(
+    auxiliaryEn.title("D:/dev/app", path),
+    `${resolved}\n${en.readonlyCopyHint("Cmd")}\n${en.openRealFileHint("Option")}`,
+    "辅助入口使用注入的平台标签",
+  );
 
-  // 直接打开按钮：配置关闭保留 Alt 提示，配置打开后只保留完整路径与只读提示。
-  const buttonOff = directFileOpenPort({
-    policy: fileOpenPolicy(false),
-    texts: zh,
-    alt: "Alt",
-    modifier: "Ctrl",
-    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "tool" },
-  });
-  const buttonOn = directFileOpenPort({
-    policy: fileOpenPolicy(true),
-    texts: zh,
-    alt: "Alt",
-    modifier: "Ctrl",
-    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "tool" },
-  });
+  // 直接打开按钮：所有入口共用同一种悬停组成——路径 / 详情 → Ctrl/Cmd 只读副本 →
+  // 配置关闭时的 Alt 真实文件。配置打开后省掉 Alt，不再按入口位置切换 Alt 文案。
   assert.strictEqual(
     buttonOff.title("src/a.ts"),
-    `src/a.ts\n${zh.readonlyCopyHint("Ctrl")}\n${zh.toolOpenFileHint("Alt")}`,
+    `src/a.ts\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
     buttonOn.title("src/a.ts"),
     `src/a.ts\n${zh.readonlyCopyHint("Ctrl")}`,
   );
-  const detailOff = directFileOpenPort({
-    policy: fileOpenPolicy(false),
-    texts: zh,
-    alt: "Alt",
-    modifier: "Ctrl",
-    presentation: { diff: "never", readonlyCopy: false, altHint: "real" },
-  });
-  const detailOn = directFileOpenPort({
-    policy: fileOpenPolicy(true),
-    texts: zh,
-    alt: "Alt",
-    modifier: "Ctrl",
-    presentation: { diff: "never", readonlyCopy: false, altHint: "real" },
-  });
-  assert.strictEqual(detailOff.title("src/a.ts"), `src/a.ts\n${zh.openRealFileHint("Alt")}`);
-  assert.strictEqual(detailOn.title("src/a.ts"), "src/a.ts");
+  assert.strictEqual(
+    buttonOff.title("src/a.ts", ["文件描述"]),
+    `src/a.ts\n文件描述\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+  );
+  assert.strictEqual(
+    buttonOn.title("src/a.ts", ["文件描述"]),
+    `src/a.ts\n文件描述\n${zh.readonlyCopyHint("Ctrl")}`,
+  );
+  assert.strictEqual(
+    macDirect.title("src/a.ts"),
+    `src/a.ts\n${en.readonlyCopyHint("Cmd")}\n${en.openRealFileHint("Option")}`,
+    "直接入口使用注入的平台标签",
+  );
 
   // 改动入口不跟随单击配置：悬停固定给只读与 Alt 提示，附加说明位于路径之后。
-  const changes = changesFileOpenPort({ texts: zh, alt: "Alt", modifier: "Ctrl" });
   assert.strictEqual(
     changes.title("src/a.ts", ["文件描述"]),
     `src/a.ts\n文件描述\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openChangesHint("Alt")}`,

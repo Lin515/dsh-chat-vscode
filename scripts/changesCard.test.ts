@@ -327,7 +327,14 @@ console.log("changesCard: 宿主按需读取（认证路由 + 按连接作废）
   assert.ok(/summary === undefined/.test(card), "「还没问过」与「Host 说没有」在卡片里必须分开判");
   assert.ok(/summary\.files\.length === 0\) return null/.test(card), "Host 没列出文件时没有卡片");
   // 文件行的点击与悬停标题来自同一个改动入口端口；悬停顺序由端口矩阵断言覆盖。
-  assert.ok(/changesFileOpenPort\(/.test(card), "改动卡片使用统一文件打开端口");
+  assert.ok(
+    /const \{ changes: fileOpen \} = useFileOpenPorts\(\)/.test(card),
+    "改动卡片从统一的文件打开端口 hook 取改动入口，不自行构造或重复传策略 / 词典 / 标签",
+  );
+  assert.ok(
+    !/\bfileOpenPorts\(|altLabel|modifierLabel/.test(card),
+    "调用点不直接构造端口，也不重复读取策略或平台标签",
+  );
   assert.ok(
     /title=\{fileOpen\.title\(resolveChangePath\(root, file\.path\)/.test(card) &&
       /\.\.\.fileOpen\.action\(event\)/.test(card),

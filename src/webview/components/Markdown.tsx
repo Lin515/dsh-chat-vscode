@@ -1,7 +1,6 @@
 import { memo, useMemo } from "react";
 import type { FileLinkPort } from "../fileLinks";
-import type { FileOpenPolicy } from "../fileOpenPort";
-import { useFileOpenPolicy } from "../fileOpenPolicyContext";
+import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { parseMarkdown } from "../markdown/parse";
 import { renderMarkdownDocument } from "../markdown/render";
 import type { MarkdownPhase } from "../markdown/types";
@@ -25,7 +24,7 @@ export const Markdown = memo(function Markdown({
   phase = "settled",
   fileLinks,
   cwd,
-  fileOpenPolicy,
+  fileOpenMode = "auxiliary",
 }: {
   text: string;
   /** 生成中 / 完成态；决定 GFM 或本地数学解析臂。 */
@@ -35,14 +34,15 @@ export const Markdown = memo(function Markdown({
   /** 会话工作目录：相对路径的悬停标题按它补全；缺省保留链接上的原样拼写。 */
   cwd?: string;
   /**
-   * 仅助手正文显式传入完整策略（含打开方式选择器与系统默认程序）。工具详情、计划
-   * 和轨迹不传：它们从 React 树取 `dshChat.openRealFileOnClick`，只跟随真实 / 只读
-   * 档，不发送 `openWith`，也不触发外部程序。
+   * 文件链接入口的形态：只有助手正文显式传 `"body"`，使用正文端口（含打开方式
+   * 选择器与系统默认程序）。工具详情、计划和轨迹不传，默认 `"auxiliary"`：使用
+   * 辅助端口，只跟随真实 / 只读档，不发送 `openWith`，也不触发外部程序——即使树上
+   * 有策略 Provider 也不会升级成正文。
    */
-  fileOpenPolicy?: FileOpenPolicy;
+  fileOpenMode?: "body" | "auxiliary";
 }) {
   const texts = useTexts();
-  const contextPolicy = useFileOpenPolicy();
+  const fileOpen = useFileOpenPorts()[fileOpenMode];
   const document = useMemo(() => parseMarkdown(text, phase), [text, phase]);
   return (
     <div className="md">
@@ -50,8 +50,7 @@ export const Markdown = memo(function Markdown({
         phase,
         fileLinks,
         cwd,
-        policy: fileOpenPolicy,
-        auxiliaryPolicy: fileOpenPolicy === undefined ? contextPolicy : undefined,
+        fileOpen,
         texts,
       })}
     </div>

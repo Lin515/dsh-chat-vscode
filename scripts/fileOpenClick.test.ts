@@ -1,9 +1,8 @@
 /**
- * 正文文件链接的普通单击发帧：真实 React 组件 + 真点击事件链（离线 jsdom）。
+ * 文件入口的单击发帧、悬停与无障碍标题：生产组件 + 真实点击事件链（离线 jsdom）。
  *
- * 覆盖 Markdown 锚点、行内代码、已发出的 @文件（含 @file:line），以及配置关闭 /
- * 打开、未传 policy 的辅助 Markdown、工具结果与修饰键组合；只观察 acquireVsCodeApi
- * 发出的帧，不连接 DSH、不调用系统程序。行内代码、工具结果等使用生产组件直接渲染。
+ * 覆盖正文、辅助 Markdown、直接打开与改动对比，以及配置、语言和坐标变化。
+ * 只观察界面和 acquireVsCodeApi 发出的帧，不连接 DSH、不调用系统程序。
  */
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -34,7 +33,7 @@ try {
     globalThis.acquireVsCodeApi = () => ({ postMessage(frame) { __fileOpenFrames.push(frame); } });
   `);
   const result: unknown = await dom.window.eval(`${bundled.outputFiles[0]!.text}\nFileOpenClickTests.run()`);
-  console.log("fileOpenClick: 正文锚点 / 行内代码 / 已发送 @文件 的 openWith / real 与修饰键矩阵通过", result);
+  console.log("fileOpenClick: 正文、辅助链接、直接打开与改动入口的发帧及提示通过", result);
 } finally {
   dom.window.close();
 }

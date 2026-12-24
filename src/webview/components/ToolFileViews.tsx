@@ -15,10 +15,8 @@ import { type CSSProperties } from "react";
 import type { ToolCardView, ToolFileTargetView } from "../../shared/chat";
 import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
-import { directFileOpenPort } from "../fileOpenPort";
-import { useFileOpenPolicy } from "../fileOpenPolicyContext";
+import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { IconExternal } from "../icons";
-import { altLabel, modifierLabel } from "../modifierLabel";
 import { useTexts } from "../texts";
 import { ImageGallery } from "./Images";
 
@@ -96,14 +94,7 @@ export function ImageToolCard({
 
 /** `apply_patch` 展开体里的文件目标列表。 */
 export function PatchTargets({ targets }: { targets: readonly ToolFileTargetView[] }) {
-  const texts = useTexts();
-  const fileOpen = directFileOpenPort({
-    policy: useFileOpenPolicy(),
-    texts,
-    alt: altLabel(),
-    modifier: modifierLabel(),
-    presentation: { diff: "onPlainClick", readonlyCopy: true, altHint: "tool" },
-  });
+  const { direct: fileOpen } = useFileOpenPorts();
   return (
     <div className="tool-patch-targets">
       {targets.map((target) => (
