@@ -286,6 +286,7 @@ console.log("i18n: 消息表每条都有中英两份，带参的登记成函数�
     ["uploadFailedReason", "@uploadFailedReason:disk full", ["disk full"]],
     ["injectedChars", "@injectedChars:7.0K", ["7.0K"]],
     ["tokensPerSecond", "@tokensPerSecond:12.3", ["12.3"]],
+    ["openFileAria", "@openFileAria:a.ts", ["a.ts"]],
     ["openChangesAria", "@openChangesAria:a.ts", ["a.ts"]],
     ["deletedFileAria", "@deletedFileAria:a.ts", ["a.ts"]],
     ["forkedTitle", "@forkedTitle:Title", ["Title"]],

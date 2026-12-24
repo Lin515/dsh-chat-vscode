@@ -699,18 +699,14 @@ export const MESSAGES = {
     en: "External apps can only open verified local files. This file was not opened.",
   },
   producedMore: { zh: (count: number) => `+ ${count} 个文件`, en: (count: number) => `+ ${count} file${count === 1 ? "" : "s"}` },
+  openFileAria: { zh: (name: string) => `打开文件 ${name}`, en: (name: string) => `Open file ${name}` },
   openChangesAria: { zh: (name: string) => `查看 ${name} 的改动`, en: (name: string) => `View changes in ${name}` },
   openChangesHint: {
     zh: (alt: string) => `按住 ${alt} 打开可编辑的真实文件`,
     en: (alt: string) => `Hold ${alt} to open the editable real file`,
   },
   /**
-   * 修饰键的**只读副本**那一档（Ctrl/Cmd 单击，原有动作）：节点行、文件芯片、
-   * 本轮改动行共用。
-   *
-   * 这些位置普通单击是开合节点 / 看改动 / 看快照对比，只读打开只在按住修饰键时
-   * 发生——没有提示就没人知道这条路。它排在 Alt 那一档**前面一行**：同一枚元素上
-   * 先给原有动作，再给扩展新增的真实文件动作。
+   * 显式打开只读副本的提示。与 Alt 提示同时出现时，只读提示在前。
    */
   readonlyCopyHint: {
     zh: (modifier: string) => `按住 ${modifier} 单击打开只读副本`,

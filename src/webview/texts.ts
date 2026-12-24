@@ -253,7 +253,9 @@ export interface Texts {
   changesCardCollapseAria: string;
   /** 产出文件超出展示上限时的剩余计数（也是「展开全部」按钮的文案）。 */
   producedMore: (count: number) => string;
-  /** 文件芯片的无障碍标题（点击查看该文件的改动）。 */
+  /** 无改动坐标的文件芯片：打开文件，是否只读由单击策略决定。 */
+  openFileAria: (name: string) => string;
+  /** 带改动坐标的文件芯片及改动卡片：查看该文件的改动。 */
   openChangesAria: (name: string) => string;
   /** 助手消息里图片块的无障碍文本（工具结果图片另有一份，见 `toolImageAlt`）。 */
   messageImageAlt: string;
@@ -297,7 +299,7 @@ export interface Texts {
   contextRelayFrom: (session: string) => string;
   contextRecallCounts: (retained: number, omitted: number) => string;
   contextRecallTruncated: string;
-  /** 文件芯片的悬停说明：默认看改动、按住 Alt 打开可编辑的真实文件。 */
+  /** 改动入口的悬停说明：默认看改动、按住 Alt 打开可编辑的真实文件。 */
   openChangesHint: (alt: string) => string;
   /**
    * 修饰键的只读副本那一档（节点行 / 文件芯片 / 本轮改动行共用）：

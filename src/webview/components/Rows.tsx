@@ -2475,8 +2475,7 @@ export function CommandRow({ command, node }: { command: CommandRunView; node: N
  * 对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git），按住 Alt 才
  * 打开可编辑的真实文件；没有坐标时普通单击直接打开文件，真实或只读跟随
  * `dshChat.openRealFileOnClick`。Ctrl/Cmd/Shift 始终保留原来的只读直接打开。
- * 两行用同一套点击语义，同一个文件不会因为模型申报没申报交付而行为不同
- * （见 `wantsChanges`）。
+ * 产物和交付使用同一套点击语义，由是否命中本轮改动清单决定。
  */
 export function FileChips({
   label,
@@ -2552,10 +2551,9 @@ export function FileChips({
                   `${fullPath}\n${texts.fileDeletedHint}`
                 : fileOpen.title(fullPath, file.description ? [file.description] : [])
             }
-            // 无障碍标题走词典：旧写法在这里用模板串硬拼中文全角括号
-            // （`${path}（${...}）`），英文界面下会露出全角括号
             aria-label={
-              deleted ? texts.deletedFileAria(file.path) : texts.openChangesAria(file.path)
+              deleted ? texts.deletedFileAria(file.path)
+                : coordinates ? texts.openChangesAria(file.path) : texts.openFileAria(file.path)
             }
             onClick={(event) => {
               post({
