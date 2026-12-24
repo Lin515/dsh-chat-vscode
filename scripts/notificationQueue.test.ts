@@ -663,8 +663,16 @@ async function open(h: Harness, viewId: string, sessionId: string): Promise<void
   h.frames.length = 0;
 
   const failure = "permission preset rejected: raw detail";
-  h.commandReply = { result: { kind: "error", text: failure } };
-  await h.c.handle({ type: "runCommand", line: "/permission plan" }, "v1");
+  let reply!: (value: unknown) => void;
+  h.commandReply = new Promise((resolve) => { reply = resolve; });
+  const changing = h.c.handle({ type: "setPermission", permission: "plan" }, "v1");
+  assert.deepStrictEqual(h.commandCalls, [{ agentId: S1, line: "/permission plan" }]);
+  await h.c.openSession("v1", S2);
+  assert.strictEqual(h.c.viewSessions.get("v1"), S2, "回执到达前窗口已切换会话");
+  reply({ result: { kind: "error", text: failure } });
+  await changing;
+  assert.deepStrictEqual(h.c.notifications.visible(S2), [], "旧权限请求的失败不通知新会话");
+  await h.c.openSession("v1", S1);
   assert.strictEqual(h.c.notifications.pendingCount(), 1, "permission 按钮失败补一条会话错误通知");
   const notice = h.c.notifications.visible(S1)[0];
   assert.ok(notice, "通知落在发起会话上");
