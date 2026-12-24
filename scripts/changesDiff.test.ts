@@ -19,6 +19,7 @@ import assert from "node:assert";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as vscode from "vscode";
 import { buildAgentDiffTexts, decodeChangesDiff, type AgentDiff } from "../src/dsh/changesDiff";
 import { HostFileAccess, sameExecutionPath } from "../src/dsh/remoteFiles";
 
@@ -222,10 +223,14 @@ console.log("changesDiff: 无 hunk 时显示「没有行差异」，不假装有
     "新文件仍遵旧口径：执行世界还在就打开文件，不显示「空 → 全文」的 diff",
   );
   assert.ok(
-    /private async openAgentChanges\(\s*sessionId: string,\s*root: string \| undefined,\s*coordinates: ChangeCoordinates,\s*\)/u.test(
+    /private async openAgentChanges\(\s*sessionId: string,\s*root: string \| undefined,\s*coordinates: ChangeCoordinates,\s*stillCurrent: \(\) => boolean,\s*\)/u.test(
       controller,
     ),
-    "打开本轮快照收坐标与该轮记录根（sessionId + seq + index + root），不再附带点击目标的绝对路径",
+    "打开本轮快照收坐标、该轮记录根与发起时的仍当前检查，不再附带点击目标的绝对路径",
+  );
+  assert.ok(
+    /await this\.openAgentChanges\(sessionId, turnRoot, changes, stillCurrent\)/u.test(controller),
+    "openFile 要把已有的连接 / 访问器 / 会话 / 绑定世代检查传给本轮快照打开",
   );
   assert.ok(
     !/targetAbsolute/u.test(controller) && !/currentAbsolute/u.test(controller),
@@ -340,6 +345,15 @@ const DIFF_TEXT = {
   coarse: false,
   hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-a", "+b"] }],
 };
+/** `workspaceFiles/read` 的一页合法线格式：当前文件只有一行 `b`，与 DIFF_TEXT 的 new 侧一致。 */
+const readPage = (path: string) => ({
+  absolutePath: path,
+  version: "v1",
+  offset: 1,
+  text: "b",
+  lines: 1,
+  eof: true,
+});
 
 /** 一份清单线格式（`cwd: undefined` = 旧 Host 缺字段；其余值原样过线，好测坏值）。 */
 const summaryWire = (cwd: unknown, path = FILE) => ({
@@ -372,13 +386,23 @@ interface Rail {
   resolveSummary?: (value: unknown) => void;
 }
 
+interface RailOptions {
+  summary?: unknown;
+  /** `/api/changes.diff` 的应答；可传 Promise，由用例控制延迟 / 失败。 */
+  diff?: unknown;
+  deferSummary?: boolean;
+  /** `workspaceFiles/read` 的应答；可传 Promise，由用例控制延迟 / 失败。 */
+  read?: unknown;
+  missing?: string;
+}
+
 /**
  * 一条连接的假客户端 + 记账表。
  *
  * `summary` / `diff` 就是两条路由回给 `client.getJson` 的 JSON（`undefined` = 404，
  * 与真客户端同义）。`read` 回一页合法线格式（`b` 一行），证明回填真的拿到了当前文本。
  */
-function rail(options: { summary?: unknown; diff?: unknown; deferSummary?: boolean; missing?: string }): {
+function rail(options: RailOptions): {
   state: Rail;
   client: {
     getJson(path: string): Promise<unknown>;
@@ -406,7 +430,7 @@ function rail(options: { summary?: unknown; diff?: unknown; deferSummary?: boole
         const path = typeof params?.path === "string" ? params.path : "";
         if (method === "workspaceFiles/read") {
           state.reads.push(path);
-          return { absolutePath: path, version: "v1", offset: 1, text: "b", lines: 1, eof: true };
+          return options.read ?? readPage(path);
         }
         if (method === "workspaceFiles/stat") {
           state.stats.push(path);
@@ -422,7 +446,7 @@ function rail(options: { summary?: unknown; diff?: unknown; deferSummary?: boole
 }
 
 function makeHarness(
-  options: { workingDirectory?: string; creationCwd?: string | null } & Parameters<typeof rail>[0] = {},
+  options: { workingDirectory?: string; creationCwd?: string | null } & RailOptions = {},
 ) {
   const server = {
     externalUrl: undefined,
@@ -434,9 +458,10 @@ function makeHarness(
     dispose() {},
     snapshot: () => ({ status: { state: "stopped" } }),
   };
+  const logs: string[] = [];
   const controller = new ChatController(
     server as never,
-    () => undefined,
+    (line) => logs.push(line),
     emptyMemento() as never,
     emptyMemento() as never,
     { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
@@ -450,6 +475,9 @@ function makeHarness(
     viewSessions: Map<string, string>;
     scopes: Map<string, unknown>;
     sessionCwds: Map<string, string>;
+    viewBindings: Map<string, number>;
+    viewBindingSeq: number;
+    noteViewBindingChanged(viewId: string): void;
   };
   internals.connection = "connected";
   internals.client = client;
@@ -462,6 +490,8 @@ function makeHarness(
     },
   };
   internals.viewSessions.set("v1", SESSION);
+  internals.viewBindings.set("v1", 1);
+  internals.viewBindingSeq = 1;
   internals.scopes.set(SESSION, { sessionId: SESSION, workingDirectory: options.workingDirectory });
   if (options.creationCwd !== null) internals.sessionCwds.set(SESSION, options.creationCwd ?? ROOT_A);
   const notifications = (
@@ -476,7 +506,7 @@ function makeHarness(
   controller.subscribe((target, frame) => {
     frames.push({ target, frame: frame as unknown as Record<string, unknown> });
   });
-  return { controller, state, client, internals, notifications, frames };
+  return { controller, state, client, internals, notifications, frames, logs };
 }
 
 /** 一次「卡片行 / 产物行带坐标点击」。 */
@@ -705,5 +735,158 @@ console.log("changesDiff: 清单字面身份贯穿打开、回填、降级；普
   );
 }
 console.log("changesDiff: 清单根决定回填读哪个文件；不可信目标不猜、换线不串线 ✓");
+
+// ---------- 6e. 延迟返回：同连接切走再切回 / 关窗重建后的旧对比不得打开或回退 ----------
+//
+// `openFile` 的 `stillCurrent` 同时看连接、文件访问器、窗口绑定会话与绑定世代。这里让
+// `loadAgentDiff` / `access.readText` 延迟到切换之后才返回（成功或失败），确认旧请求不再
+// 读文本、不铺对比、不回退普通打开、不提示旧会话，也不把过期失败记成当前视图的错误。
+
+type StaleView = "switchBack" | "closeRebuild";
+type Harness = ReturnType<typeof makeHarness>;
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  throw new Error(`changesDiff: 等待超时（${label}）`);
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function expireView(h: Harness, target: StaleView): void {
+  const client = h.internals.client;
+  const hostFiles = h.internals.hostFiles;
+  if (target === "switchBack") {
+    // 同一条连接内切到别的会话再切回：会话 id 回到原值，只有绑定世代能识别这次 A→B→A。
+    h.internals.viewSessions.set("v1", "session-changes-other");
+    h.internals.noteViewBindingChanged("v1");
+    h.internals.viewSessions.set("v1", SESSION);
+    h.internals.noteViewBindingChanged("v1");
+  } else {
+    // 关窗后同一 viewId 重建并绑回同一条会话：新实例拿新世代。
+    h.internals.viewBindings.delete("v1");
+    h.internals.viewSessions.delete("v1");
+    h.internals.viewSessions.set("v1", SESSION);
+    h.internals.noteViewBindingChanged("v1");
+  }
+  assert.strictEqual(h.internals.client, client, "过期场景必须仍是同一条连接");
+  assert.strictEqual(h.internals.hostFiles, hostFiles, "过期场景必须仍是同一个文件访问器");
+}
+
+const openLogs = (h: Harness): string[] => h.logs.filter((line) => line.startsWith("[open]"));
+
+for (const target of ["switchBack", "closeRebuild"] as const) {
+  {
+    // 取数迟到：切走再切回 / 关窗重建期间 Host 才回 changes.diff，不许再读当前文本或铺对比。
+    const gate = deferred<unknown>();
+    const h = makeHarness({ summary: summaryWire(ROOT_B), diff: gate.promise });
+    const pending = click(h.controller, {});
+    await waitFor(
+      () => h.state.json.some((path) => path.startsWith("/api/changes.diff")),
+      `${target}: diff 请求已发出`,
+    );
+    assert.strictEqual(h.state.reads.length, 0, `${target}: 取数期间还没有读当前文本`);
+    expireView(h, target);
+    gate.resolve(DIFF_TEXT);
+    await pending;
+    assert.strictEqual(h.state.reads.length, 0, `${target}: 过期后不再读当前文本`);
+    assert.strictEqual(h.state.diffTexts.length, 0, `${target}: 过期后不铺旧对比`);
+    assert.deepStrictEqual(h.state.stats, [], `${target}: 过期对比不得回退普通打开`);
+    assert.strictEqual(h.notifications.pendingCount(), 0, `${target}: 过期不提示旧会话`);
+    assert.deepStrictEqual(openLogs(h), [], `${target}: 过期取数不留打开日志`);
+  }
+
+  {
+    // 取数失败迟到：错误属于旧视图，不记当前失败、不回退。
+    const gate = deferred<unknown>();
+    const h = makeHarness({ summary: summaryWire(ROOT_B), diff: gate.promise });
+    const pending = click(h.controller, {});
+    await waitFor(
+      () => h.state.json.some((path) => path.startsWith("/api/changes.diff")),
+      `${target}: diff 请求已发出（失败闸）`,
+    );
+    expireView(h, target);
+    gate.reject(new Error("fixture: stale changes.diff failed"));
+    await pending;
+    assert.strictEqual(h.state.reads.length, 0, `${target}: 过期取数失败不读当前文本`);
+    assert.strictEqual(h.state.diffTexts.length, 0, `${target}: 过期取数失败不铺旧对比`);
+    assert.deepStrictEqual(h.state.stats, [], `${target}: 过期取数失败不回退普通打开`);
+    assert.strictEqual(h.notifications.pendingCount(), 0, `${target}: 过期取数失败不提示旧会话`);
+    assert.deepStrictEqual(openLogs(h), [], `${target}: 过期取数失败不记打开错误`);
+  }
+
+  {
+    // 当前文本迟到（成功）：读回也不能铺旧对比，更不能回退打开。
+    const gate = deferred<unknown>();
+    const h = makeHarness({ summary: summaryWire(ROOT_B), diff: DIFF_TEXT, read: gate.promise });
+    const pending = click(h.controller, {});
+    await waitFor(() => h.state.reads.length === 1, `${target}: read 请求已发出`);
+    assert.strictEqual(h.state.diffTexts.length, 0, `${target}: 文本回来前还未创建对比`);
+    expireView(h, target);
+    gate.resolve(readPage(h.state.reads[0]!));
+    await pending;
+    assert.strictEqual(h.state.diffTexts.length, 0, `${target}: 迟到文本不铺旧对比`);
+    assert.deepStrictEqual(h.state.stats, [], `${target}: 迟到文本不得回退普通打开`);
+    assert.strictEqual(h.notifications.pendingCount(), 0, `${target}: 迟到文本不提示旧会话`);
+    assert.deepStrictEqual(openLogs(h), [], `${target}: 迟到文本不留打开日志`);
+  }
+
+  {
+    // 当前文本迟到（失败）：不记过期错误、不铺片段、不回退、不提示。
+    const gate = deferred<unknown>();
+    const h = makeHarness({ summary: summaryWire(ROOT_B), diff: DIFF_TEXT, read: gate.promise });
+    const pending = click(h.controller, {});
+    await waitFor(() => h.state.reads.length === 1, `${target}: read 请求已发出（失败闸）`);
+    expireView(h, target);
+    gate.reject(new Error("fixture: stale read failed"));
+    await pending;
+    assert.strictEqual(h.state.diffTexts.length, 0, `${target}: 过期文本失败不铺旧对比`);
+    assert.deepStrictEqual(h.state.stats, [], `${target}: 过期文本失败不回退普通打开`);
+    assert.strictEqual(h.notifications.pendingCount(), 0, `${target}: 过期文本失败不提示旧会话`);
+    assert.deepStrictEqual(openLogs(h), [], `${target}: 过期文本失败不记打开错误`);
+  }
+}
+
+{
+  // `vscode.diff` 的命令等待期间绑定失效：命令的迟到失败不能回退普通打开或记成当前错误。
+  const h = makeHarness({ summary: summaryWire(ROOT_B), diff: DIFF_TEXT });
+  const commands = vscode.commands as unknown as {
+    executeCommand(command: string, ...args: unknown[]): Promise<unknown>;
+  };
+  const originalExecuteCommand = commands.executeCommand;
+  const atDiffCommand = deferred<undefined>();
+  const commandResult = deferred<never>();
+  commands.executeCommand = async (command: string, ...args: unknown[]) => {
+    if (command === "vscode.diff") {
+      atDiffCommand.resolve(undefined);
+      return await commandResult.promise;
+    }
+    return originalExecuteCommand(command, ...args);
+  };
+  try {
+    const pending = click(h.controller, {});
+    await atDiffCommand.promise;
+    expireView(h, "switchBack");
+    commandResult.reject(new Error("fixture: stale vscode.diff failed"));
+    await pending;
+  } finally {
+    commands.executeCommand = originalExecuteCommand;
+  }
+  assert.deepStrictEqual(h.state.stats, [], "打开命令失败且过期不回退普通打开");
+  assert.strictEqual(h.notifications.pendingCount(), 0, "打开命令失败且过期不提示旧会话");
+  assert.deepStrictEqual(openLogs(h), [], "打开命令失败且过期不记打开错误");
+}
+
+console.log("changesDiff: 迟到 diff / 当前文本 / 打开命令（成功与失败）过期不回退、不记旧错误 ✓");
 
 console.log("\nchangesDiff: all assertions passed");

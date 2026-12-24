@@ -14284,7 +14284,7 @@ export class ChatController implements vscode.Disposable {
     // 先试历史快照：坐标为 session + seq + index，是 Host 清单里的唯一身份。
     // 当前文件读不到只影响「补上下文」，不影响快照本身。显式真实文件优先。
     if (!real && diff === true && changes) {
-      if (await this.openAgentChanges(sessionId, turnRoot, changes)) return;
+      if (await this.openAgentChanges(sessionId, turnRoot, changes, stillCurrent)) return;
       if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
     }
     // 没有可信目标（清单不可用 / 下标越界 / 摘要坏掉 / 相对拼写且无任何可信根）：
@@ -15212,6 +15212,7 @@ export class ChatController implements vscode.Disposable {
     sessionId: string,
     root: string | undefined,
     coordinates: ChangeCoordinates,
+    stillCurrent: () => boolean,
   ): Promise<boolean> {
     const client = this.client;
     const access = this.hostFiles;
@@ -15219,9 +15220,10 @@ export class ChatController implements vscode.Disposable {
     const started = Date.now();
     const fetchStarted = Date.now();
     const diff = await this.loadAgentDiff(sessionId, coordinates.seq, coordinates.index);
+    // 期间换了连接、文件访问器或窗口绑定：结果属于旧 Host / 旧视图，丢掉且不记当前失败。
+    if (!stillCurrent()) return false;
     const fetchedMs = Date.now() - fetchStarted;
-    // 期间换了连接：这份对比属于上一个 Host，丢掉（不能把 A 的改动画在 B 的会话上）
-    if (!diff || this.client !== client || this.hostFiles !== access) {
+    if (!diff) {
       this.log(
         `[open] 没有可用的本轮改动对比（旧会话 / 已重启 / 形状不合规 / 取数失败）：` +
           `seq=${coordinates.seq} index=${coordinates.index}（取数 ${fetchedMs}ms）`,
@@ -15243,13 +15245,15 @@ export class ChatController implements vscode.Disposable {
         const read = await access.readText(sessionId, currentTarget, {
           maxBytes: AGENT_DIFF_READ_LIMIT,
         });
+        if (!stillCurrent()) return false; // 等待期间过期：不把旧文本铺进新视图
         current = read.text;
       } catch (error) {
+        // 等待期间已过期：旧请求的错误不记成当前视图的失败，也不让它触发回退。
+        if (!stillCurrent()) return false;
         // 当前文件不在了 / 读不了：仍可用 hunk 片段，但不能从另一世界回填。
         this.log(`[open] 本轮对比的当前文本不可用 ${currentTarget}：${describeHostFileError(error)}`);
       }
     }
-    if (this.client !== client || this.hostFiles !== access) return false;
     // **新文件口径不跟着变**（用户 2026-09-14 拍板）：点开就是看文件，不是看
     // 「空 → 全文」的 diff。执行世界里还在就交回普通打开；只有文件已经不在了
     // （内容眼看要丢）才用本轮快照把它显示出来。
@@ -15271,6 +15275,8 @@ export class ChatController implements vscode.Disposable {
       );
       return true;
     } catch (error) {
+      // 等待期间已过期：旧请求的失败不回退普通打开，也不记成当前视图的错误。
+      if (!stillCurrent()) return false;
       this.log(`[open] 打开本轮改动对比失败 ${diff.display}：${this.describeError(error)}`);
       return false;
     }
