@@ -4085,6 +4085,45 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
 }
 console.log("styles: 工具行统一外框 / 分区横线 / 抬头固定正文滚动 / IN-OUT 纵向布局 ✓");
 
+// ---------- 工具媒体分区：窄栏图库收窄到可用宽度，read_image 与普通消息不受影响 ----------
+// 320px 侧栏实测：`.extra-cua-gallery` / `.io-body.is-media` 的可用宽只有 202 / 198px，
+// 图按钮和图片却固守 220dp，右缘被 `.row-body.tool-detail` 的 overflow:hidden 裁掉。
+// 图按钮最多占满分区、图片不超过按钮；220dp 上限与图片原始比例保留。
+{
+  const baseImg = rule(".row-body-images img");
+  assert.match(baseImg, /max-width:\s*calc\(220 \* var\(--dp\)\)/, "基础图库保留 220dp 宽度上限");
+  assert.match(baseImg, /max-height:\s*calc\(180 \* var\(--dp\)\)/, "基础图库保留 180dp 高度上限");
+
+  const mediaThumb = rule(
+    ".tool-section-body.is-media:not(.tool-image-body) .row-body-images .image-thumb",
+  );
+  assert.match(
+    mediaThumb,
+    /max-width:\s*min\(calc\(220 \* var\(--dp\)\),\s*100%\)/,
+    "媒体分区的图按钮不超过分区可用宽度，同时保留 220dp 上限",
+  );
+  assert.match(mediaThumb, /min-width:\s*0/, "图按钮作为 flex 子项可收缩到内容宽度以下");
+
+  const mediaThumbImg = rule(
+    ".tool-section-body.is-media:not(.tool-image-body) .row-body-images .image-thumb img",
+  );
+  assert.match(mediaThumbImg, /max-width:\s*100%/, "媒体分区的图片不超过图按钮宽度");
+  assert.match(mediaThumbImg, /height:\s*auto/, "媒体分区的图片收窄时保持原始比例");
+
+  // read_image 的 `.tool-image-body` 不进上面两条规则（同一元素带 is-media 但被 :not 排除），
+  // 其专属固定框与 object-fit 仍由 tool-files.css 提供。
+  const readImageCss = readFileSync(join(process.cwd(), "src", "webview", "styles", "tool-files.css"), "utf8");
+  const readImageThumb = /\.tool-image-body \.row-body-images \.image-thumb\s*\{([^}]*)\}/.exec(readImageCss)?.[1] ?? "";
+  assert.match(readImageThumb, /width:\s*calc\(64 \* var\(--dp\)\)/, "read_image 多图仍固定 64dp 方框");
+  assert.match(readImageThumb, /height:\s*calc\(64 \* var\(--dp\)\)/, "read_image 多图仍固定 64dp 方框");
+  const readImageThumbImg =
+    /\.tool-image-body \.row-body-images \.image-thumb img\s*\{([^}]*)\}/.exec(readImageCss)?.[1] ?? "";
+  assert.match(readImageThumbImg, /width:\s*100%/, "read_image 图片仍填满专属按钮");
+  assert.match(readImageThumbImg, /height:\s*100%/, "read_image 图片仍填满专属按钮");
+  assert.match(readImageThumbImg, /object-fit:\s*cover/, "read_image 仍按专属 object-fit 填充");
+}
+console.log("styles: 工具媒体分区窄栏图库按钮与图片不越出分区，read_image 专属尺寸不受影响 ✓");
+
 // ---------- 整轮过程控件：底部横线分隔，长标签省略 ----------
 //
 // 整轮控件与过程组头、工具行同处一个列向流里，只靠颜色区分不开；官方
