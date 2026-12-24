@@ -1409,6 +1409,12 @@ console.log("styles: 连接条按钮不被裁切、文字可让位 ✓");
     !/\.tool-card\.is-terminal \.tool-card-body/.test(css),
     "终端卡不许再给自己加一层滚动区——那就是「两层垂直滚动条」的来源",
   );
+  const cardChildren = /^[ \t]*\.tool-card-body > \*[ \t]*\{([\s\S]*?)\}/mu.exec(css)?.[1] ?? "";
+  assert.match(
+    cardChildren,
+    /flex:\s*none\s*;/,
+    "工具卡正文是限高的纵向 flex 滚动区，直接子项不能参与收缩：多行文字被压回最小高度后仍按完整行数绘制，会叠到后续行上",
+  );
   // 横幅顶部对齐：左侧命令行可能有多行，`align-items: center` 会把右侧的复制按钮
   // 与退出码胶囊垂到命令块的中间行，看着像贴在命令上（用户 2026-11-02 口径）。
   assert.match(

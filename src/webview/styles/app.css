@@ -1303,6 +1303,13 @@ button.header-title.is-switcher > svg.is-open {
   overflow-wrap: anywhere;
 }
 
+/* 工具卡的正文同时是限高的纵向滚动区。子项若沿用 flex 的默认收缩（或行文本的
+   flex: 1 1 auto），长行被折成多行后会压回最小高度，文字仍按原有行数绘制并叠到
+   后续行上；只允许正文区滚动，行盒必须保持自然高度。 */
+.tool-card-body > * {
+  flex: none;
+}
+
 /* 搜索卡的文件头：路径 + 命中条数，整行可点（折叠这一文件的命中） */
 .tool-card-file {
   display: flex;
