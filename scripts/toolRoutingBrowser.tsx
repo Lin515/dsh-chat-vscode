@@ -452,7 +452,8 @@ export function run(wire: string): void {
       inspect(samples.webSearch, locale, dedicatedBody(".tool-card.is-web-search"), "答案是 X");
       inspect(samples.webFetch, locale, dedicatedBody(".tool-card.is-web-fetch"), "https://example.com/a");
       inspect(samples.runCode, locale, dedicatedBody(".tool-section.code-block", "toolOutput"), "return 1 + 1;");
-      inspect(samples.editError, locale, dedicatedBody(".tool-section.diff", "toolOutput"), "boom");
+      inspect(samples.editError, locale, genericBody, "boom");
+      inspect(samples.editErrorWithDiff, locale, dedicatedBody(".tool-section.diff", "toolOutput"), "partially applied");
       inspect(samples.skill, locale, dedicatedBody(".skill-section"), "# Build");
       // job_output 的正文是详情里的输出代码块：只保留它自己的局部复制（不带状态尾注），
       // 不再出现调用参数（屏幕上看不到）或重复的输出复制。
@@ -472,8 +473,12 @@ export function run(wire: string): void {
       copyCheck(samples.webFetch, locale, {});
       copyCheck(samples.runCode, locale, { output: "2", copies: ["return 1 + 1;"] });
       copyCheck(samples.editError, locale, {
+        input: JSON.stringify({ file_path: "a.ts", old_string: "old", new_string: "new" }, null, 2),
         output: "boom",
-        copies: [diffClipboardText(samples.editError.diff ?? [])],
+      });
+      copyCheck(samples.editErrorWithDiff, locale, {
+        output: "boom",
+        copies: [diffClipboardText(samples.editErrorWithDiff.diff ?? [])],
       });
       copyCheck(samples.skill, locale, { copies: ["# Build\nbody"] });
       copyCheck(samples.office, locale, { output: "Converted\npage 1" });

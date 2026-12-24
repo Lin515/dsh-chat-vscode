@@ -196,9 +196,10 @@ const cases = {
     truncated: false,
   }),
   runCode: replay("run_code", { description: "calc", code: "return 1 + 1;" }, "2"),
-  editError: replayWithContent("edit", { file_path: "a.ts", old_string: "old", new_string: "new" }, [
-    { type: "text", text: "boom" },
-  ], { isError: true }),
+  editError: replay("edit", { file_path: "a.ts", old_string: "old", new_string: "new" }, "boom", true),
+  editErrorWithDiff: replay("edit", { file_path: "a.ts", old_string: "old", new_string: "new" }, "boom", true, {
+    diffs: [{ path: "a.ts", oldText: "before", newText: "partially applied" }],
+  }),
   skill: replay("skill", { name: "build" }, "<skill_instructions>\n# Build\nbody\n</skill_instructions>"),
   patch: replay("apply_patch", { input: [
     "*** Begin Patch", "*** Add File: src/a.ts", "+new", "*** Update File: src/b.ts",
