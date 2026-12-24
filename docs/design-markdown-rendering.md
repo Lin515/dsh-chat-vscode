@@ -94,7 +94,7 @@ type CodeBlockProps = {
 | [Trajectory.tsx](<../src/webview/components/Trajectory.tsx>) 的 `previewMarkdown`、`outputDetail` | 已投影的 Markdown 按完成态显示；不改 ledger、虚拟化、定位回执、源记录视图和纯文本摘要算法 |
 | [Markdown.tsx](<../src/webview/components/Markdown.tsx>) / [CodeBlock.tsx](<../src/webview/components/CodeBlock.tsx>) | 统一文档树和叶节点入口；阶段 2 已移除旧分块、整篇 innerHTML 与水合所有权，`Markdown.tsx` 只做 `parseMarkdown` + `renderMarkdownDocument` 的薄包装 |
 | [FindBar.tsx](<../src/webview/components/FindBar.tsx>)、[contextMenu.ts](<../src/webview/contextMenu.ts>) | 着色 span 跨节点搜索、FindBar 辅助层过滤、复制 / 引用（原生选区，不做数学去重）及边界判定；不扩大快捷键接管区域 |
-| [markdown/render.tsx](<../src/webview/markdown/render.tsx>) 的链接 / 图片叶节点、[fileOpenPort.ts](<../src/webview/fileOpenPort.ts>)、[linkHovers.ts](<../src/webview/linkHovers.ts>)、[localImages.ts](<../src/webview/localImages.ts>) | 目标判据与作用域保留，节点由 React 拥有；旧 `hydrateFileMentions` / `hydrateLocalImages` 已删除，不能再对 React 树做命令式 DOM 改写 |
+| [markdown/render.tsx](<../src/webview/markdown/render.tsx>) 的链接 / 图片叶节点、[fileOpenPort.ts](<../src/webview/fileOpenPort.ts>)、[linkHovers.ts](<../src/webview/linkHovers.ts>)、[localImages.ts](<../src/webview/localImages.ts>) | 目标判据与作用域保留，节点由 React 拥有；链接与图片由叶节点直接渲染，不对 React 树做渲染后 DOM 改写 |
 | [app.css](<../src/webview/styles/app.css>)、[tokens.css](<../src/webview/styles/tokens.css>) | 适配树结构引起的选择器差异，保留现有视觉 token 与尺度；限定高亮、数学新增样式的作用域 |
 | [chatView.ts](<../src/chatView.ts>)、[esbuild.mjs](<../esbuild.mjs>)、[package.json](<../package.json>) | 本地字体、CSS URL、发布白名单、依赖裁剪及 CSP 验证；无协议和宿主能力新增 |
 | [markdown.test.ts](<../scripts/markdown.test.ts>)、[footnotes.test.ts](<../scripts/footnotes.test.ts>)、[markdownSource.test.ts](<../scripts/markdownSource.test.ts>)、[localImageResolve.test.ts](<../scripts/localImageResolve.test.ts>) 等 | 已迁到真实新入口：SSR 行为、代码源文逐字符、图片解析范围与回帧；保留原夹具表达的安全与行为不变量 |
@@ -161,11 +161,11 @@ GFM 对多段脚注、重复定义、复杂分隔符等边缘输入可能与迁�
 
 ## 链接、图片与生命周期
 
-- 复用 `parseFileLink`、`fileOpenFrame` 与 `fileOpenPort.ts` 的入口端口。正文入口传 `dshChat.openRealFileOnClick` 策略给 `markdownFileOpenPort`；工具详情、计划和轨迹等辅助 Markdown 从 React 树取同一策略交给 `auxiliaryMarkdownFileOpenPort`。端口同时产出点击动作与悬停标题：正文无 Ctrl/Cmd 时统一发 `openWith: "choose"`，仅 Ctrl/Cmd 命中 `FILE_OPEN_EXTENSIONS` 时发 `openWith: "default"`，`real` 独立；辅助 Markdown 只跟随真实 / 只读档，不发 `openWith`，按配置或 Alt 请求真实文件、Ctrl/Cmd 只读，Shift 不改变结果。打开方式与校验规则见[文件路径](<design-paths.md>)。`#` 页内锚点保持原路，危险 / 未认可 scheme 不导航。
+- 复用 `parseFileLink`、`fileOpenFrame` 与 `fileOpenPort.ts` 的入口端口。正文链接走 `body` 端口，工具详情、计划和轨迹等辅助 Markdown 走 `auxiliary` 端口，共用策略、词典与平台标签；本管线只负责在渲染时把端口产出的标题与点击动作接到链接叶节点。完整点击、悬停与配置规则见[文件路径](<design-paths.md#文件打开入口的点击与悬停>)。`#` 页内锚点保持原路，危险 / 未认可 scheme 不导航。
 - 外链仍只发一次 `openExternal`，必须 `preventDefault` + `stopPropagation` 防止 VS Code 外层再开一次。不能复制官方 URL 白名单而丢相对路径、盘符路径、带行号目标、`%5C` 或邮件链接等现有判据。
 - 行内代码的文件目标继续由 `FileLinkPort` 精确 / 唯一别名判定，不能按“像路径”猜。词表晚于正文到达、cwd 变化、语言变化时按钮与悬停必须更新，悬停和点击持有同一个解析目标，歧义时不挂动作。
 - 图片沿用 `localImages` 的执行世界读取、连接 + 会话缓存、有限并发和失败占位。HTTPS 图保留 no-referrer / lazy / async，HTTP 图仍拒绝；不增加远端 fetch、桌面文件路由、本机读盘回退或认证重定向。
-- React 渲染的图片 / 按钮由 React 叶节点完全拥有。旧 `hydrateFileMentions`（replaceChildren）与 `hydrateLocalImages`（换 src / 失败节点）已在阶段 2 删除；图片 pending / ready / failed 由 `markdown/render.tsx` 的 `MarkdownImage` 自持，链接 title 在渲染时合并，不再有渲染后 DOM 改写。
+- React 渲染的图片 / 按钮由 React 叶节点完全拥有，不在渲染后做 DOM 水合或改写。图片 pending / ready / failed 由 `markdown/render.tsx` 的 `MarkdownImage` 自持，链接 title 在渲染时合并。
 - scope 改变即使 text 不变，也要清掉旧 data URL、失败占位和目标闭包，按新连接 / 会话重新请求；迟到 Promise / 回帧不得写新树。回帧前浏览器加载失败不是最终失败。卸载 / 重挂、同内容换会话、重连与重试都已回归。
 - SSR / Node 测试导入不能在模块顶层强制访问 DOM 或加载字体；代码高亮沿用官方无 DOM 的延迟预热。普通 React Markdown 和直接 CodeBlock 可被无头测试导入；阶段 4 的公式排版须在无 DOM 时安全回退，不在导入期初始化排版；原始 HTML 本来就只输出文字。
 

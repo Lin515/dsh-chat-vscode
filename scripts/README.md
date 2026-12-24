@@ -129,10 +129,10 @@
 - [footnotes.test.ts](<footnotes.test.ts>) — GFM / mdast 脚注：首次与重复引用、缺定义、重复定义 last-wins、代码与转义、嵌套、仅有定义。
 - [fileLinks.test.ts](<fileLinks.test.ts>) — 正文文件链接三段链路（判定 / DOM 落地 / 样式）。
 - [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
-- [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口矩阵：正文、辅助 Markdown、直接打开按钮与改动入口的点击动作和悬停标题；覆盖 `FILE_OPEN_EXTENSIONS` 清单、无 Ctrl 统一 `choose`、仅 Ctrl 命中发 `default`、`real` 独立、配置开启时 Alt 提示隐藏，以及完整路径 / 完整地址与两端接线。
+- [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口与正文发帧：点击动作、悬停标题、策略、词典、平台标签，覆盖正文清单、辅助 Markdown、直接按钮、改动入口及两档悬停。
 - [localPath.test.ts](<localPath.test.ts>) — 真实文件一致性准入：平台路径 / 字节纯判据，以及真控制器的外部连接按内容打开、不一致零误读、超限与缺大小回退、原连接只读回退。
 - [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文打开方式选择器的真控制器测试：命中文件的普通 / Alt 选择与取消无动作、门禁与过期复核；VS Code 档真实 / 只读与回退，外部档只接受校验通过的本机原件（UNC 显式拒绝，超限等失败只提示、不打开、不回退），跨平台外部启动命令。
-- [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — jsdom 入口与真实组件驱动：正文文件链接普通单击 / Shift / Alt / Ctrl/Cmd 的点击判据与发帧（无 Ctrl 统一 `choose`、仅 Ctrl 命中发 `default`、`real` 独立、无 HTML 浏览器特例）；辅助 Markdown、补丁文件卡、工具行摘要、工具文件列表与无坐标文件芯片跟随单击档（配置打开后普通单击真实，Alt 真实、Ctrl/Cmd/Shift 只读，不发送 `openWith`），带坐标的文件芯片与改动卡片普通单击看改动。
+- [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — 文件打开端口的 jsdom 入口与真实组件点击接线：正文、辅助 Markdown、直接按钮、带坐标芯片与改动卡片的动作、帧字段与悬停随配置同步。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。
 - [readingPlacement.test.ts](<readingPlacement.test.ts>) — 阅读定位端口行为断言：release 在写 `scrollTop` 之前、无效目标 no-op、取历史前后各放一次、300 帧跟踪与手势让位、查找两帧等待期的手势 / 切会话 / 换元素竞争（可注入 DOM 与帧源，真调用）。
 - [nodeOpen.test.ts](<nodeOpen.test.ts>) — 折叠节点展开态 + 过程折叠新口径（主动点开跑完不收回、新盒子贴底）。
@@ -160,7 +160,7 @@
 - [approvalQuestionRender.test.ts](<approvalQuestionRender.test.ts>) — 授权卡 SSR 渲染：目标、范围、双语展示文案、默认不记忆、应用风险说明、系统输入授权和远端图标过滤。
 - [approvalQuestionBrowser.test.ts](<approvalQuestionBrowser.test.ts>) / [approvalQuestionBrowser.tsx](<approvalQuestionBrowser.tsx>) — 独立 DOM realm 点击生产授权卡：默认只回普通 approve label、勾选记忆后按方向回 `remember` label、重复点击只发一笔、系统输入无勾选框；不连接真实 DSH。
 - [questionRecord.test.ts](<questionRecord.test.ts>) / [questionRecordBrowser.tsx](<questionRecordBrowser.tsx>) — 独立 DOM realm 点击生产 Message 的 tool/question 记录入口，验证中英文、阈值/坏值、逐题前后复看、只读权威答案、整组复制、配置/题数变化与填写提交后的记录交接；同入口可在 Chromium 执行，不连接真实 DSH。
-- [toolRowRender.test.ts](<toolRowRender.test.ts>) — 工具节点渲染断言：技能节点只显示 SKILL 正文（无参数 / 输出标题），读 / 写 / 编辑与技能只在真有可打开目标时提示 Ctrl/Cmd 单击打开；write 未完成原文、空内容、中断失败、安全文本、仅 write 与 diff 交接。
+- [toolRowRender.test.ts](<toolRowRender.test.ts>) — 工具节点渲染断言：技能正文、读 / 写 / 编辑与技能的行头动作和提示、write 预览与 diff 交接。
 - [writePreview.test.ts](<writePreview.test.ts>) — 同一生产解码接口的完整／不完整 JSON、每个二段切点及逐字符切分、转义／代理对／CRLF／末尾空白、根键与嵌套干扰、无效回退、身份／替换重置、重放及大文本追加。
 - [codeBlock.test.ts](<codeBlock.test.ts>) — 代码块默认折展：超过 20 行默认收起（含 `aria-expanded` 与完整正文），20 行及以内没有折展入口、保持展开；SSR 在 settled / streaming 都不初始化高亮引擎，输出纯文本。
 - [modifierHeld.test.ts](<modifierHeld.test.ts>) — Ctrl/Cmd 全局修饰键状态：按住时给可打开文件节点加下划线的根类来源、指针事件补键盘焦点缺席、失焦 / 页面隐藏清理与引用计数卸载。
