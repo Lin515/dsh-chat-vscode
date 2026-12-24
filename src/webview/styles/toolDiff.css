@@ -9,7 +9,7 @@
 
 /* 官方 DiffBlock 正文的上下留白（顶部由语言条 / 路径行自己的内边距给出）。 */
 .row-body.tool-detail > .diff > .diff-body {
-  padding: 0 0 calc(20 * var(--dp));
+  padding: 0 0 calc(14 * var(--dp));
 }
 
 /* 官方 CodeToolbar 的语言条，未知或混合语言时使用通用代码块标题。 */
@@ -19,7 +19,7 @@
   align-items: center;
   gap: calc(12 * var(--dp));
   min-width: 0;
-  padding: calc(10 * var(--dp)) calc(18 * var(--dp)) calc(8 * var(--dp)) calc(22 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(18 * var(--dp)) calc(6 * var(--dp)) calc(22 * var(--dp));
   color: var(--muted);
   font-family: var(--font-family);
   font-size: var(--font-size-2xs);

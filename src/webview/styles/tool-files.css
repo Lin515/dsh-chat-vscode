@@ -135,6 +135,12 @@
   min-width: 0;
 }
 
+/* 目标按钮区是节点导航：上下留白相等，按钮自身的内容垂直居中，避免视觉上
+   贴着上一栏或靠上对齐。 */
+.patch-targets-section > .tool-section-body {
+  padding: calc(7 * var(--dp)) calc(16 * var(--dp));
+}
+
 .tool-patch-target {
   display: inline-flex;
   align-items: center;
@@ -154,15 +160,18 @@
 .tool-patch-link {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: calc(4 * var(--dp));
   min-width: 0;
+  min-height: calc(28 * var(--dp));
   max-width: 100%;
-  padding: calc(2 * var(--dp)) calc(6 * var(--dp));
+  padding: 0 calc(8 * var(--dp));
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--description);
   font: inherit;
+  line-height: 1.5;
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;

@@ -1090,7 +1090,7 @@ button.header-title.is-switcher > svg.is-open {
   gap: calc(8 * var(--dp));
   flex: none;
   min-width: 0;
-  padding: calc(10 * var(--dp)) calc(16 * var(--dp)) calc(6 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(16 * var(--dp)) calc(4 * var(--dp));
   color: var(--muted);
   font-family: var(--mono);
   font-size: var(--font-size);
@@ -1125,7 +1125,7 @@ button.header-title.is-switcher > svg.is-open {
 
 .tool-section-body {
   min-width: 0;
-  padding: calc(2 * var(--dp)) calc(16 * var(--dp)) calc(12 * var(--dp));
+  padding: calc(2 * var(--dp)) calc(16 * var(--dp)) calc(8 * var(--dp));
   max-height: var(--tool-section-max-height);
   overflow-y: auto;
   overflow-x: hidden;

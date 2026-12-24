@@ -3993,6 +3993,11 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   const head = rule(".tool-section-head");
   assert.match(head, /display:\s*flex/, "抬头是独立的一行");
   assert.match(head, /flex:\s*none/, "抬头固定，不参与正文滚动");
+  assert.match(
+    head,
+    /padding:\s*calc\(8 \* var\(--dp\)\) calc\(16 \* var\(--dp\)\) calc\(4 \* var\(--dp\)\)/,
+    "分区抬头维持紧凑的上下留白",
+  );
   assert.match(rule(".tool-section-title"), /text-overflow:\s*ellipsis/, "标题过长省略");
   assert.match(rule(".tool-section-title"), /white-space:\s*nowrap/, "标题不折行");
   const actions = rule(".tool-section-actions");
@@ -4002,6 +4007,11 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   assert.match(sectionBody, /max-height:\s*var\(--tool-section-max-height\)/, "每个分区正文各自限高");
   assert.match(sectionBody, /overflow-y:\s*auto/, "每个分区正文独立纵向滚动");
   assert.match(sectionBody, /overflow-x:\s*hidden/, "长内容横向不撑破统一外框");
+  assert.match(
+    sectionBody,
+    /padding:\s*calc\(2 \* var\(--dp\)\) calc\(16 \* var\(--dp\)\) calc\(8 \* var\(--dp\)\)/,
+    "分区正文维持紧凑的上下留白",
+  );
   assert.match(rule(".tool-section-body.is-media"), /max-height:\s*none/, "图片正文不受文本限高");
   assert.match(rule(".tool-section-body.is-media"), /overflow:\s*visible/);
 
@@ -4015,6 +4025,18 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   const fileStyles = readFileSync(join(stylesRoot, "tool-files.css"), "utf8");
   assert.ok(!/\.row-body\.tool-patch-targets-body\s*\{/.test(fileStyles), "文件目标列表不再自画小框 / 4dp 缩进");
   assert.match(fileStyles, /\.tool-patch-targets\s*\{[^}]*display:\s*flex/s, "文件目标列表只负责内部排版");
+  const targetsBody = /\.patch-targets-section > \.tool-section-body\s*\{([^}]*)\}/.exec(fileStyles)?.[1] ?? "";
+  assert.match(
+    targetsBody,
+    /padding:\s*calc\(7 \* var\(--dp\)\) calc\(16 \* var\(--dp\)\);/,
+    "文件目标区上下留白相等，按钮不再视觉上靠上",
+  );
+  const patchLink = /\.tool-patch-link\s*\{([^}]*)\}/.exec(fileStyles)?.[1] ?? "";
+  assert.match(patchLink, /display:\s*inline-flex/, "文件目标按钮是行内弹性盒");
+  assert.match(patchLink, /align-items:\s*center/, "文件目标按钮内容垂直居中");
+  assert.match(patchLink, /min-height:\s*calc\(28 \* var\(--dp\)\)/, "文件目标按钮有稳定的最小高度");
+  assert.match(patchLink, /line-height:\s*1\.5/, "文件目标按钮使用统一行高居中文本");
+  assert.match(patchLink, /padding:\s*0 calc\(8 \* var\(--dp\)\)/, "文件目标按钮靠弹性盒居中而不是上下不对称内边距");
   const cards = readFileSync(join(stylesRoot, "toolCards.css"), "utf8");
   assert.match(
     cards,
@@ -4038,6 +4060,11 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   assert.match(commandLines, /overflow-x:\s*hidden/, "终端长命令横向不撑破横幅");
   const diffStyles = readFileSync(join(stylesRoot, "toolDiff.css"), "utf8");
   assert.ok(!/\.row-body:has\(> \.diff\)/.test(diffStyles), "旧的 diff 小框规则已删除");
+  assert.match(
+    diffStyles,
+    /\.row-body\.tool-detail > \.diff > \.diff-body\s*\{[^}]*padding:\s*0 0 calc\(14 \* var\(--dp\)\)/s,
+    "diff 正文收紧底部留白",
+  );
   for (const [kind, color] of [["add", "success"], ["del", "error"]]) {
     const group = ["line", "cell"]
       .map((part) => `.row-body.tool-detail > .diff .diff-${part}.is-${kind}`)
