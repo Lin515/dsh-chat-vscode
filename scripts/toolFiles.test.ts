@@ -1350,9 +1350,17 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
     fileTargets: undefined,
   });
   assert.ok(failedPatch.includes("Patch rejected before any change"), "失败补丁仍显示可读的错误输出");
-  assert.ok(!failedPatch.includes("io-label\">输入"), "失败补丁也不把转义 JSON 参数当作输入正文");
+  assert.ok(failedPatch.includes('class="row-body io-card"'), "失败补丁回退到通用 IN/OUT，保留原参数与错误");
+  assert.ok(failedPatch.includes('io-label">输入') && failedPatch.includes('io-label">输出'), "失败补丁同时给出原参数与错误正文");
+  assert.ok(failedPatch.includes("&quot;input&quot;") && failedPatch.includes("Begin Patch"), "失败补丁保留原参数展示");
+  assert.ok(
+    failedPatch.includes(`title="${dictionaryFor("zh").toolCopyInput}"`) &&
+      failedPatch.includes(`title="${dictionaryFor("zh").toolCopyOutput}"`),
+    "失败补丁的原参数与错误输出都可复制",
+  );
 
-  // 失败 / 运行中的补丁行不渲染逐文件可打开列表（官方只在成功行给逐文件链接）
+  // 失败 / 运行中的补丁行不渲染逐文件可打开列表（官方只在成功行给逐文件链接），
+  // 但通用 IN/OUT 的原参数、错误与复制能力必须保留。
   for (const status of ["error", "stopped", "running"] as const) {
     const row = render({
       ...patchTool,
@@ -1361,6 +1369,9 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
       fileTargets: targets.map((target) => ({ ...target, filePath: undefined })),
     });
     assert.ok(!row.includes("tool-patch-targets"), `${status} 行不渲染逐文件目标列表`);
+    assert.ok(row.includes('class="row-body io-card"'), `${status} 补丁行保留通用 IN/OUT 回退`);
+    assert.ok(row.includes("&quot;input&quot;") && row.includes(patchTool.output!), `${status} 补丁行保留原参数与输出`);
+    assert.ok(row.includes(`title="${dictionaryFor("zh").toolCopyInput}"`), `${status} 补丁行可复制原参数`);
   }
 }
 console.log("toolFiles: ToolRow 的 apply_patch 逐文件目标（新增/移动/删除）只列一次 ✓");

@@ -40,7 +40,12 @@ const openNode: NodeOpenPort = {
   setOpen: () => {},
 };
 
-function render(tool: ToolCallView, skillPath?: string, locale: "zh" | "en" = "zh"): string {
+function render(
+  tool: ToolCallView,
+  skillPath?: string,
+  locale: "zh" | "en" = "zh",
+  onInspectCall?: (callId: string) => void,
+): string {
   return renderToStaticMarkup(
     createElement(
       TextsContext.Provider,
@@ -49,6 +54,7 @@ function render(tool: ToolCallView, skillPath?: string, locale: "zh" | "en" = "z
         tool,
         node: openNode,
         ...(skillPath === undefined ? {} : { skillPath }),
+        ...(onInspectCall === undefined ? {} : { onInspectCall }),
       }),
     ),
   );
@@ -245,7 +251,11 @@ console.log("toolRowRender: 读取节点带起始行，编辑节点只打开文�
     const interrupted = render(write('{"content":"partial', { status, output: "not saved" }));
     assert.ok(interrupted.includes("partial") && interrupted.includes("参数尚未完整") && interrupted.includes("not saved"));
   }
-  assert.ok(!render(write(String.raw`{"content":"bad\q"}`)).includes("write-preview"), "无效JSON回退原参数");
+  const invalid = render(write(String.raw`{"content":"bad\q"}`));
+  assert.ok(!invalid.includes("write-preview"), "无效JSON不回显原文预览");
+  assert.ok(invalid.includes('class="row-body io-card"') && invalid.includes("io-label"), "无效 write 回退到既有通用 IN/OUT 参数展示");
+  assert.ok(invalid.includes("&quot;content&quot;") && invalid.includes("bad\\q"), "回退显示原始参数原文");
+  assert.ok(invalid.includes('title="复制输入"'), "回退保留输入复制能力");
   assert.ok(!render(write('{"content":"edit"}', { name: "edit" })).includes("write-preview"));
   const diff = render(write('{"content":"raw preview"}', {
     status: "ok", diff: [{ path: "a.ts", lines: [{ kind: "add", text: "final diff" }], added: 1, removed: 0 }],
@@ -258,6 +268,107 @@ console.log("toolRowRender: 读取节点带起始行，编辑节点只打开文�
   assert.match(textDiff, /diff-lang-bar[\s\S]*代码块[\s\S]*<button[\s\S]*diff-hunk/, "纯文本差异也有标题与复制工具条");
 }
 console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅write/diff交接 ✓");
+
+// ---------- 3a. 文件修改行：只对成功且无 diff 的 edit / apply_patch 省略通用 IN/OUT ----------
+{
+  const mutation = (
+    name: string,
+    status: ToolCallView["status"],
+    input: string,
+    overrides: Partial<ToolCallView> = {},
+  ): ToolCallView => ({
+    id: `call-mutation-${name}-${status}`, name, title: "", detail: "a.ts", status, input, ...overrides,
+  });
+  const zh = dictionaryFor("zh");
+  const copyCount = (html: string, title: string) => html.split(`title="${title}"`).length - 1;
+  const invalidWrite = String.raw`{"content":"bad\q"}`;
+
+  for (const status of ["running", "pending", "error", "stopped"] as const) {
+    const html = render(mutation("write", status, invalidWrite, { output: "write failed: bad args" }));
+    assert.ok(!html.includes("write-preview"), `${status} 无效 write 不显示原文预览`);
+    assert.ok(html.includes('class="row-body io-card"'), `${status} 无效 write 保留通用 IN/OUT 卡`);
+    assert.ok(html.includes("&quot;content&quot;") && html.includes("bad\\q"), `${status} 无效 write 显示原参数`);
+    assert.ok(html.includes("write failed: bad args"), `${status} 无效 write 显示错误正文`);
+    assert.strictEqual(copyCount(html, zh.toolCopyInput), 1, `${status} 无效 write 保留输入复制`);
+    assert.strictEqual(copyCount(html, zh.toolCopyOutput), 1, `${status} 无效 write 保留输出复制`);
+  }
+  for (const status of ["running", "pending", "error", "stopped"] as const) {
+    const html = render(mutation("edit", status, '{"file_path":"a.ts","old_string":"old', { output: "edit interrupted" }));
+    assert.ok(html.includes('class="row-body io-card"'), `${status} 未完成 edit 保留通用 IN/OUT 卡`);
+    assert.ok(html.includes("&quot;old_string&quot;") && html.includes("edit interrupted"), `${status} 未完成 edit 保留原参数与错误`);
+    assert.strictEqual(copyCount(html, zh.toolCopyInput), 1, `${status} 未完成 edit 可复制输入`);
+    assert.strictEqual(copyCount(html, zh.toolCopyOutput), 1, `${status} 未完成 edit 可复制输出`);
+  }
+  const interruptedEdit = render(mutation("edit", "stopped", JSON.stringify({
+    file_path: "a.ts", old_string: "old", new_string: "new",
+  }), { output: "edit interrupted" }));
+  assert.ok(
+    interruptedEdit.includes("&quot;old_string&quot;") && interruptedEdit.includes("&quot;new_string&quot;"),
+    "中断 edit 的完整参数同样回退展示",
+  );
+  assert.strictEqual(copyCount(interruptedEdit, zh.toolCopyInput), 1, "中断 edit 的完整参数可复制");
+  assert.strictEqual(copyCount(interruptedEdit, zh.toolCopyOutput), 1, "中断 edit 的错误输出可复制");
+
+  for (const name of ["edit", "apply_patch"] as const) {
+    const input = name === "edit"
+      ? JSON.stringify({ file_path: "a.ts", old_string: "old", new_string: "new" })
+      : JSON.stringify({ input: "*** Begin Patch\n*** Add File: a.ts\n+new\n*** End Patch" });
+    const html = render(mutation(name, "ok", input, { output: "Success. Updated the following files:" }));
+    assert.ok(!html.includes("io-card") && !html.includes("io-label"), `成功且无 diff 的 ${name} 省略通用 IN/OUT`);
+    assert.ok(!html.includes("Success. Updated the following files:"), `成功且无 diff 的 ${name} 不重复成功回执`);
+    assert.strictEqual(copyCount(html, zh.toolCopyInput), 0, `成功且无 diff 的 ${name} 不再保留无用的输入复制`);
+    assert.ok(html.includes("is-static"), `成功且无 diff 的 ${name} 没有正文时不显示可开合箭头`);
+  }
+
+  const invalidSuccess = render(mutation("write", "ok", invalidWrite, { output: "Wrote a.ts" }));
+  assert.ok(!invalidSuccess.includes("write-preview"), "成功状态但参数无效的 write 不猜预览");
+  assert.ok(
+    invalidSuccess.includes('class="row-body io-card"') && invalidSuccess.includes("&quot;content&quot;"),
+    "成功状态但参数无效的 write 仍回退到既有参数展示",
+  );
+  assert.strictEqual(copyCount(invalidSuccess, zh.toolCopyInput), 1, "成功状态但参数无效的 write 仍可复制原参数");
+
+  const preview = render(mutation("write", "ok", JSON.stringify({
+    file_path: "a.ts", content: "fresh content",
+  }), { output: "Wrote a.ts" }));
+  assert.ok(preview.includes("write-preview") && preview.includes("fresh content"), "有效 write 预览照常显示");
+  assert.ok(!preview.includes("&quot;content&quot;"), "有效 write 预览不再重复原始 JSON 参数");
+  assert.strictEqual(copyCount(preview, zh.toolCopyInput), 0, "write 预览不为原始 JSON 参数再给一份输入复制");
+  assert.ok(preview.includes("Wrote a.ts"), "write 的成功回执仍单独显示在输出区");
+
+  const diffWrite = render(mutation("write", "ok", JSON.stringify({
+    file_path: "a.ts", content: "raw preview",
+  }), {
+    output: "Wrote a.ts",
+    diff: [{ path: "a.ts", lines: [{ kind: "add", text: "final diff" }], added: 1, removed: 0 }],
+  }));
+  assert.ok(
+    diffWrite.includes("final diff") && !diffWrite.includes("raw preview") && !diffWrite.includes("write-preview"),
+    "既有 diff 接管，不重复展示预览",
+  );
+  assert.ok(!diffWrite.includes("io-card") && !diffWrite.includes("Wrote a.ts"), "有效 diff 接管后不重复渲染成功回执");
+}
+console.log("toolRowRender: 文件修改行仅成功且无 diff 时省略通用 IN/OUT，失败/中断/无效 write 回退保留参数、错误与复制 ✓");
+
+// ---------- 3b. 成功且无 diff、无目标列表的单文件 apply_patch：有效查看动作让行保持可开合 ----------
+{
+  const singlePatch = (): ToolCallView => ({
+    id: "call-single-patch",
+    name: "apply_patch",
+    title: "",
+    detail: "src/only.ts",
+    status: "ok",
+    input: JSON.stringify({ input: "*** Begin Patch\n*** Add File: src/only.ts\n+one\n*** End Patch" }),
+    output: "Success. Updated the following files:",
+  });
+  const withoutAction = render(singlePatch());
+  assert.ok(withoutAction.includes("is-static") && !withoutAction.includes('class="row-body'), "没有正文且无查看动作时不新增空壳");
+  const withAction = render(singlePatch(), undefined, "zh", () => undefined);
+  assert.ok(withAction.includes("row-inspect") && withAction.includes("查看"), "有效查看动作随展开体渲染");
+  assert.ok(!withAction.includes("is-static"), "有效查看动作让单文件补丁行保持可开合");
+  assert.ok(!withAction.includes("io-card") && !withAction.includes("Success. Updated the following files:"), "单文件补丁仍省略无用的通用 IN/OUT 与成功回执");
+}
+console.log("toolRowRender: 单文件 apply_patch 的有效查看动作计入可开合正文，无动作时不新增空壳 ✓");
 
 {
   const html = render({

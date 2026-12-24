@@ -309,16 +309,20 @@ export function ToolRow({
   const showWriteBody = tool.name === "write" && (writePreview !== undefined || hasDiff);
   /**
    * 文件修改族（官方同一个 FileMutationRow）：`write` / `edit` / `apply_patch`。
-   * 官方这一族从不把原始参数体交给通用 IN/OUT；本扩展沿用同一口径，避免把
-   * 转义后的补丁 JSON 当成可读正文。
+   * 有 diff 或 write 原文预览时用各自的专用正文；只有成功且无 diff 的 `edit` /
+   * `apply_patch` 才省略没有阅读价值的通用 IN/OUT，失败、中断、运行中与无效 write
+   * 保留原参数和错误。
    */
   const isFileMutation = tool.name === "write" || tool.name === "edit" || tool.name === "apply_patch";
   /**
-   * 成功结算却没有 diff 的文件修改行（例如 `apply_patch` 只新增文件）：
+   * 成功结算却没有 diff 的 `edit` / `apply_patch`（例如只新增一个文件）：
    * 参数是转义 JSON，结果通常只有 “Success. Updated the following files”，
-   * 两者都没有阅读价值，按官方文件行直接省略。失败时仍保留错误正文。
+   * 两者都没有阅读价值，按官方文件行直接省略。失败、中断、运行中一律保留原参数
+   * 与错误输出；`write` 不在此列——有效参数已有原文预览，无效 / 缺失参数的
+   * 「回退到既有参数展示」承诺（docs/design-messages.md 的「write 参数原文预览」）
+   * 不能因为结算成功而被省略。
    */
-  const omitMutationIo = isFileMutation && tool.status === "ok" && !hasDiff && !showWriteBody;
+  const omitMutationIo = isFileMutation && tool.name !== "write" && tool.status === "ok" && !hasDiff;
   /**
    * 工具卡（官方 `ToolRow` 的 card 槽位）：读取 / 搜索 / 终端 / 网页。
    *
@@ -346,6 +350,12 @@ export function ToolRow({
     isApplyPatch && tool.status === "ok" && tool.fileTargets?.some((target) => target.filePath !== undefined) === true
       ? tool.fileTargets
       : undefined;
+  /**
+   * 展开体底部的「在轨迹里查看这次调用」：只有同时拿到调用 id 与落点回调才是
+   * 有效动作。它本身没有别的正文，必须算进 `hasBody`，否则成功且无 diff、无目标
+   * 列表的单文件 `apply_patch` 会丢掉开合入口，运行中展开后也收不回去。
+   */
+  const hasInspectAction = Boolean(tool.id && onInspectCall);
   /**
    * `todo_write` 成功结算后的历史差异卡（官方 `TodoRow` 的 `details` 槽）。
    * 有它时展开区画差异卡、不再画通用 IN/OUT；运行中 / 失败 / 中断 / 坏参数时
@@ -476,7 +486,7 @@ export function ToolRow({
    */
   // 官方 `ReadImageRow` 不渲染参数体（路径摘要就是唯一的参数交互）；`PresentRow`
   // 也只有可展开的原始结果。两者都不再落进通用 IN/OUT。
-  const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent && !isFileMutation;
+  const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent && !omitMutationIo;
   const showIoCard =
     !specialized && !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&
     (showInput || showOutput || hasImages);
@@ -520,7 +530,8 @@ export function ToolRow({
     Boolean(exitMeta) ||
     hasImages ||
     openableTargets !== undefined ||
-    (tool.files?.length ?? 0) > 0;
+    (tool.files?.length ?? 0) > 0 ||
+    (isFileMutation && hasInspectAction);
 
   // `todo_write`：官方 `TodoRow` 的标题与进度摘要（`{done}/{total} 已完成 · 正在做 X`），
   // 行尾不可压缩的 suffix 先放历史差异摘要（新增/更新/移除，或「清单没有变化」），

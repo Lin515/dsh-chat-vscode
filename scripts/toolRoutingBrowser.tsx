@@ -154,6 +154,82 @@ export function run(wire: string): void {
     }
     if (hits !== 0) throw new Error(`${tool.name}: 折叠态为复制额外解析了参数 JSON`);
   }
+  function singlePatchToggle(): void {
+    const input = JSON.stringify({
+      input: ["*** Begin Patch", "*** Add File: src/only.ts", "+one", "*** End Patch"].join("\n"),
+    });
+    const running: ToolCallView = {
+      id: "call-single-patch",
+      name: "apply_patch",
+      title: "",
+      detail: "src/only.ts",
+      command: "src/only.ts",
+      status: "running",
+      input,
+      output: "",
+    };
+    const settled: ToolCallView = {
+      ...running,
+      status: "ok",
+      output: "Success. Updated the following files:",
+    };
+    const texts = dictionaryFor("zh");
+    const inspected: string[] = [];
+    let current = running;
+    let open = false;
+    let withCallback = true;
+    function render() {
+      root.render(<LocaleContext.Provider value="zh"><TextsContext.Provider value={texts}>
+        <ToolRow key={current.id} tool={current} node={{ open, openedWhileActive: false,
+          setOpen: (next) => { open = next; render(); },
+        }} {...(withCallback ? { onInspectCall: (callId: string) => { inspected.push(callId); } } : {})} />
+      </TextsContext.Provider></LocaleContext.Provider>);
+    }
+    const check = (ok: unknown, why: string) => {
+      if (!ok) throw new Error(`单文件补丁开合（${current.status}/${withCallback ? "有回调" : "无回调"}）：${why}：${host.innerHTML}`);
+    };
+    const head = () => host.querySelector<HTMLButtonElement>("button.row-head")!;
+    const click = () => { flushSync(() => head().click()); };
+    flushSync(render);
+    check(head().getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "初始必须收起");
+    click();
+    check(head().getAttribute("aria-expanded") === "true" && host.querySelector(".row-running") !== null, "运行中点击行头必须能展开状态体");
+    current = settled;
+    flushSync(render);
+    check(head().getAttribute("aria-expanded") === "true" && host.querySelector(".row-inspect") !== null, "运行中展开后结算仍保持展开并可访问查看按钮");
+    check(!host.querySelector(".io-card") && !host.textContent?.includes("Success. Updated"), "成功且无 diff 仍省略通用 IN/OUT 与成功回执");
+    click();
+    check(head().getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "结算后点击行头必须能收起");
+    click();
+    check(head().getAttribute("aria-expanded") === "true", "收起后再次点击必须能展开");
+    const inspectButton = host.querySelector<HTMLButtonElement>("button.row-inspect");
+    check(inspectButton !== null, "展开后存在查看轨迹按钮");
+    flushSync(() => inspectButton!.click());
+    check(inspected.length === 1 && inspected[0] === "call-single-patch", "查看按钮回调收到本次调用 id");
+
+    // 没有正文、没有查看动作：不新增可展开的空壳。
+    withCallback = false;
+    open = false;
+    flushSync(render);
+    check(
+      head().getAttribute("aria-expanded") === "false" && head().classList.contains("is-static") && !host.querySelector(".row-body"),
+      "无正文且无动作时必须不可展开、无空壳",
+    );
+    click();
+    check(open === false && head().getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "无正文且无动作时点击行头不得展开空壳");
+    // 无回调时运行中手动展开，结算后没有正文也没有动作，不应新增空壳。
+    current = running;
+    flushSync(render);
+    check(open === false, "无回调时重新进入运行态仍从收起开始");
+    click();
+    check(head().getAttribute("aria-expanded") === "true" && host.querySelector(".row-running") !== null, "无回调时运行中仍可手动展开状态体");
+    current = settled;
+    flushSync(render);
+    check(
+      !host.querySelector(".row-body") && !host.querySelector(".row-inspect") && head().classList.contains("is-static"),
+      "无回调时结算后没有正文与动作，不新增空壳",
+    );
+  }
   try {
     const empty = new Set<string>();
     for (const locale of ["zh", "en"] as const) {
@@ -246,6 +322,7 @@ export function run(wire: string): void {
     if (empty.size !== 2) throw new Error("终端空态必须随界面语言切换");
     collapsedNoParse(samples.cua);
     collapsedNoParse(samples.office);
+    singlePatchToggle();
   } finally {
     flushSync(() => root.unmount());
     host.remove();

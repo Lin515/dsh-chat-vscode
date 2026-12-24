@@ -1076,8 +1076,12 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
     "run_code / workflow 的正文用 CodeBlock（官方 `formatToolBody` 的 code 分支）",
   );
   assert.ok(
-    /const showInput = Boolean\(inputText\) && !codeCard && !isReadImage && !isPresent && !isFileMutation;/.test(rows),
-    "run_code 只省掉 IN 段：输出照常渲染；文件修改族与官方一样不把原始参数 JSON 当作输入正文",
+    /const showInput = Boolean\(inputText\) && !codeCard && !isReadImage && !isPresent && !omitMutationIo;/.test(rows),
+    "run_code 只省掉 IN 段：输出照常渲染；只有成功且无 diff 的 edit / apply_patch 省略通用 IN/OUT，失败、中断、运行中与无效 write 仍回退到原参数展示",
+  );
+  assert.ok(
+    /const omitMutationIo = isFileMutation && tool\.name !== "write" && tool\.status === "ok" && !hasDiff;/.test(rows),
+    "省略通用 IN/OUT 仅限成功且无 diff 的 edit / apply_patch；write 的无效参数回退不能被省略",
   );
   assert.ok(
     /diffStat=\{diffStat\}/.test(rows),
