@@ -17,6 +17,7 @@
  * 运行：npm test
  */
 import assert from "node:assert";
+import { createRequire } from "node:module";
 import {
   activeGoalRef,
   agentPresetFromProjection,
@@ -44,6 +45,7 @@ import {
 } from "../src/dsh/projections";
 import { replayFollowSnapshot } from "../src/dsh/projectionIngest";
 import { goalBarActions, goalRefOf, type GoalActivation, type GoalView } from "../src/shared/chat";
+import type { WebviewToHost } from "../src/shared/ipc";
 
 // ---------- 0. plan：生效状态要算上 pending，不是裸 active ----------
 //
@@ -1318,5 +1320,176 @@ console.log("projections: subagentCatalog 纯解析（无 activity）✓");
   assert.deepStrictEqual(agentPresetsFromList(undefined, true), { options: [], selectable: false });
 }
 console.log("projections: agentPreset 投影 + roster 目录（坏预设与选择可见性）✓");
+
+// ---------- 8. GoalBar 内联编辑：冻结原 ref / 正文，按身份隔离草稿 ----------
+//
+// 复审问题：点击编辑只存了 draft 字符串，保存时才用 `goalRefOf(goal)` 取**最新**
+// revision；别的窗口先提交使 revision 增长后，本窗保存会把它刚写的新正文覆盖掉。
+// 这里用 jsdom + 真实 React DOM 驱动生产 `GoalBar`，只观察真正发出的目标帧。
+{
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require("jsdom") as typeof import("jsdom");
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "https://goal-edit.test.invalid/",
+  });
+  const globals = globalThis as unknown as Record<string, unknown>;
+  globals.window = dom.window;
+  globals.document = dom.window.document;
+  globals.HTMLElement = dom.window.HTMLElement;
+  globals.Element = dom.window.Element;
+  globals.Node = dom.window.Node;
+  globals.Event = dom.window.Event;
+  globals.KeyboardEvent = dom.window.KeyboardEvent;
+  globals.MessageEvent = dom.window.MessageEvent;
+  globals.MutationObserver = dom.window.MutationObserver;
+  globals.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+  globals.requestAnimationFrame = (callback: FrameRequestCallback): number =>
+    setTimeout(() => callback(Date.now()), 0) as unknown as number;
+  globals.cancelAnimationFrame = (handle: number): void => clearTimeout(handle);
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  globals.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  dom.window.Range.prototype.getBoundingClientRect = () => new dom.window.DOMRect();
+
+  const frames: Extract<WebviewToHost, { type: "goalAction" }>[] = [];
+  globals.acquireVsCodeApi = () => ({
+    postMessage(frame: unknown) {
+      if ((frame as { type?: unknown }).type === "goalAction") {
+        frames.push(frame as Extract<WebviewToHost, { type: "goalAction" }>);
+      }
+    },
+    setState() {},
+  });
+
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { act } = React;
+  const { GoalBar } = await import("../src/webview/components/Composer");
+  const { TextsContext, dictionaryFor } = await import("../src/webview/texts");
+  const texts = dictionaryFor("zh");
+
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (goal: GoalView | undefined, sessionId: string | undefined): void => {
+    act(() => {
+      root.render(
+        React.createElement(
+          TextsContext.Provider,
+          { value: texts },
+          React.createElement(GoalBar, { goal, sessionId }),
+        ),
+      );
+    });
+  };
+  const button = (title: string): HTMLButtonElement => {
+    const found = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((item) => item.title === title);
+    assert.ok(found, `找不到按钮：${title}`);
+    return found;
+  };
+  const input = (): HTMLInputElement | null =>
+    container.querySelector<HTMLInputElement>("input.goal-edit-input");
+  const click = (element: Element): void => {
+    act(() => {
+      (element as HTMLElement).click();
+    });
+  };
+  const type = (value: string): void => {
+    const element = input();
+    assert.ok(element, "编辑输入框应当存在");
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+    assert.ok(setter, "输入框 value setter 可用");
+    act(() => {
+      setter.call(element, value);
+      element.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.strictEqual(input()?.value, value, "输入的草稿应当回显在输入框里");
+  };
+  const goalAt = (revision: number, over: Partial<GoalView> = {}): GoalView => ({
+    id: "g-1",
+    revision,
+    objective: "旧目标",
+    phase: "active",
+    rounds: 1,
+    maxRounds: 8,
+    activation: "armed",
+    ...over,
+  });
+
+  // ① 编辑期间同 id 的 revision / 正文都前进：草稿与占位符不变，保存仍发原 ref。
+  render(goalAt(1), "s-1");
+  click(button(texts.goalEdit));
+  type("本窗修改");
+  render(goalAt(2, { objective: "别窗新提交" }), "s-1");
+  assert.strictEqual(input()?.value, "本窗修改", "别窗的投影不覆盖本窗正在编辑的草稿");
+  assert.strictEqual(input()?.placeholder, "旧目标", "占位符冻结为进入编辑时的正文");
+  click(button(texts.goalSave));
+  assert.strictEqual(input(), null, "保存后退出编辑态");
+  assert.deepStrictEqual(
+    frames,
+    [{ type: "goalAction", action: "edit", ref: { id: "g-1", revision: 1 }, objective: "本窗修改" }],
+    "保存必须使用进入编辑时冻结的 ref（revision 1），而不是最新 revision 2",
+  );
+
+  // ② 正常编辑：重新点编辑拿当前最新正文与 ref，Enter 保存并 trim。
+  frames.length = 0;
+  click(button(texts.goalEdit));
+  assert.strictEqual(input()?.value, "别窗新提交", "重新进入编辑读当前最新正文");
+  type("  重新编辑后的目标  ");
+  act(() => {
+    input()!.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  assert.strictEqual(input(), null, "Enter 保存后退出编辑态");
+  assert.deepStrictEqual(
+    frames,
+    [{ type: "goalAction", action: "edit", ref: { id: "g-1", revision: 2 }, objective: "重新编辑后的目标" }],
+    "正常编辑使用进入时的当前 ref，正文 trim 后提交",
+  );
+
+  // ③ 切换会话 / 目标 id：旧草稿随子组件卸载丢弃，切回原会话 / 原 id 也不复活。
+  frames.length = 0;
+  const current = goalAt(2, { objective: "别窗新提交" });
+  click(button(texts.goalEdit));
+  type("A 的草稿");
+  render(goalAt(2, { objective: "会话 B 目标" }), "s-B");
+  assert.strictEqual(input(), null, "切到别的会话（目标 id 相同）不显示旧草稿");
+  render(current, "s-1");
+  assert.strictEqual(input(), null, "切回原会话也不恢复旧草稿");
+  click(button(texts.goalEdit));
+  type("A 的草稿");
+  render(goalAt(2, { id: "g-2", objective: "目标 B" }), "s-1");
+  assert.strictEqual(input(), null, "目标 id 变化时不把旧草稿带进新目标");
+  render(current, "s-1");
+  assert.strictEqual(input(), null, "切回原目标 id 也不恢复旧草稿");
+  assert.deepStrictEqual(frames, [], "身份变化丢弃旧草稿，不发出任何目标请求");
+
+  // ④ pause / resume / clear 不经过编辑快照，仍使用操作发生时的最新 ref。
+  frames.length = 0;
+  render(goalAt(3), "s-1");
+  click(button(texts.goalPause));
+  render(goalAt(4, { phase: "paused", activation: undefined }), "s-1");
+  click(button(texts.goalResume));
+  render(goalAt(5, { phase: "blocked", activation: undefined }), "s-1");
+  click(button(texts.goalClear));
+  assert.deepStrictEqual(
+    frames,
+    [
+      { type: "goalAction", action: "pause", ref: { id: "g-1", revision: 3 } },
+      { type: "goalAction", action: "resume", ref: { id: "g-1", revision: 4 } },
+      { type: "goalAction", action: "clear", ref: { id: "g-1", revision: 5 } },
+    ],
+    "pause / resume / clear 继续使用操作发生时的最新 ref",
+  );
+
+  act(() => {
+    root.unmount();
+  });
+  container.remove();
+  dom.window.close();
+}
+console.log("projections: GoalBar 编辑冻结 ref / 正文，正常保存且身份隔离（真实 React DOM）✓");
 
 console.log("\nprojections: all assertions passed");

@@ -13,6 +13,7 @@ import {
   AUTO_REVIEW_PRESET,
   goalBarActions,
   goalRefOf,
+  type GoalRefView,
   type GoalView,
   type ModelOptionView,
   type QueuedMessageView,
@@ -1035,7 +1036,7 @@ export function Composer({
   return (
     <div className="composer">
       {/* 目标条：官方 dock 在输入框上方的同一个位置（`conversation.input.dock`） */}
-      <GoalBar goal={state.goal} />
+      <GoalBar goal={state.goal} sessionId={state.session?.id} />
       {/* 待处理的审批 / 提问接管输入区（官方 `conversation.composer` 的 `pendingInteraction`
           选举）：卡片常驻视野、就在你敲字的地方，而不是滚上去就看不见。
           已答过的卡不在这里——它们留在对话流里当记录（见 Message.tsx）。
@@ -1576,10 +1577,18 @@ export function Composer({
  * 不写 `/goal` 命令节点：命令节点会留在对话里，而这些按钮在官方只改目标、不留
  * 聊天记录。只有用户手打的 `/goal` 才经命令通道执行。
  */
-function GoalBar({ goal }: { goal: GoalView | undefined }) {
+export function GoalBar({ goal, sessionId }: { goal: GoalView | undefined; sessionId: string | undefined }) {
+  if (!goal || goal.phase === "complete") return null;
+  // 会话或目标 id 变化即换 key 重挂子组件，旧草稿连同冻结的 ref 一起丢弃；
+  // 同一目标仅 revision 更新时 key 不变，编辑现场保持进入时的那份快照。
+  const identity = JSON.stringify([sessionId ?? null, goal.id ?? null]);
+  return <GoalBarContent key={identity} goal={goal} />;
+}
+
+function GoalBarContent({ goal }: { goal: GoalView }) {
   const texts = useTexts();
-  // 内联编辑的草稿：undefined = 不在编辑态。必须放在早退之前（hooks 顺序固定）
-  const [draft, setDraft] = useState<string | undefined>(undefined);
+  // 内联编辑的快照：undefined = 不在编辑态
+  const [edit, setEdit] = useState<GoalEditSnapshot | undefined>(undefined);
   // 目标正文默认一行截断，展开后显示全文（再点收起）
   const [expanded, setExpanded] = useState(false);
   const objectiveRef = useRef<HTMLSpanElement>(null);
@@ -1595,7 +1604,7 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
    * 一起藏掉——按钮一旦因截断出现过，就一直留到收起为止。
    */
   const [truncated, setTruncated] = useState(false);
-  const objective = goal?.objective;
+  const objective = goal.objective;
   useLayoutEffect(() => {
     if (expanded || !objective) return;
     const el = objectiveRef.current;
@@ -1610,7 +1619,6 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [expanded, objective]);
-  if (!goal || goal.phase === "complete") return null;
   // 官方 `GoalBar` 的 active 标签分两种：进程内授权 armed 才是「进行中的目标」，
   // disarmed（恢复会话 / fork 后服务端会解除续跑）显示「已暂停的目标」。
   // 授权**未知**（`goals/get` 还没回来 / 旧服务端没有这个端点）时不猜 armed，
@@ -1633,11 +1641,13 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
    * 不产生聊天记录。空正文不提交（服务端也会拒），直接退出编辑态。
    */
   const save = () => {
-    const objective = (draft ?? "").trim();
-    setDraft(undefined);
-    if (objective && ref) post({ type: "goalAction", action: "edit", ref, objective });
+    if (!edit) return;
+    const objective = edit.draft.trim();
+    const snapshot = edit.ref;
+    setEdit(undefined);
+    if (objective && snapshot) post({ type: "goalAction", action: "edit", ref: snapshot, objective });
   };
-  if (draft !== undefined) {
+  if (edit) {
     return (
       <div className="goal-bar is-editing">
         <span className="goal-icon" aria-hidden>
@@ -1647,10 +1657,13 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
           className="goal-edit-input"
           aria-label={texts.goalEdit}
           // 用原正文当占位符：输入框空着也知道在改什么
-          placeholder={goal.objective}
-          value={draft}
+          placeholder={edit.objective}
+          value={edit.draft}
           autoFocus
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setEdit((current) => (current ? { ...current, draft: value } : current));
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") save();
             else if (event.key === "Escape") {
@@ -1658,14 +1671,14 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
               // 停止生成）会跟着触发——用户只是想取消改目标，结果把正在跑的这一轮
               // 也中止了（见 escapeOwner.ts）
               consumeEscape(event);
-              setDraft(undefined);
+              setEdit(undefined);
             }
           }}
         />
         <button className="goal-action" title={texts.goalSave} onClick={save}>
           <IconCheck size={12} />
         </button>
-        <button className="goal-action" title={texts.goalCancel} onClick={() => setDraft(undefined)}>
+        <button className="goal-action" title={texts.goalCancel} onClick={() => setEdit(undefined)}>
           <IconClose size={12} />
         </button>
       </div>
@@ -1719,7 +1732,13 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
       <button
         className="goal-action"
         title={texts.goalEdit}
-        onClick={() => setDraft(goal.objective)}
+        onClick={() =>
+          setEdit({
+            ref: goalRefOf(goal),
+            objective: goal.objective,
+            draft: goal.objective,
+          })
+        }
       >
         <IconPencil size={12} />
       </button>
@@ -1728,6 +1747,16 @@ function GoalBar({ goal }: { goal: GoalView | undefined }) {
       </button>
     </div>
   );
+}
+
+/**
+ * 内联编辑一打开就冻结的现场：`ref` 是进入编辑时的 CAS 身份，保存不跟随
+ * 后来到达的最新 revision；`objective` 是进入编辑时的正文，作空白输入框的占位符。
+ */
+interface GoalEditSnapshot {
+  readonly ref: GoalRefView | undefined;
+  readonly objective: string;
+  readonly draft: string;
 }
 
 /**
