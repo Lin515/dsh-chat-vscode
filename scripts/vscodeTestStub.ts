@@ -15,7 +15,39 @@ class DisposableLike {
   }
 }
 
-const config = { get: () => undefined, has: () => false, update: async () => undefined };
+/** 记录写入目标，供偏好隔离断言使用。 */
+export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
+
+const configValues = new Map<string, unknown>();
+const workspaceConfigValues = new Map<string, unknown>();
+export const configUpdates: Array<{ key: string; value: unknown; target: unknown }> = [];
+const config = {
+  get: (key: string) => workspaceConfigValues.has(key) ? workspaceConfigValues.get(key) : configValues.get(key),
+  has: (key: string) => workspaceConfigValues.has(key) || configValues.has(key),
+  inspect: (key: string) => {
+    const globalValue = configValues.get(key);
+    const workspaceValue = workspaceConfigValues.get(key);
+    if (globalValue === undefined && workspaceValue === undefined) return undefined;
+    return { key, globalValue, workspaceValue };
+  },
+  update: async (key: string, value: unknown, target?: unknown) => {
+    configUpdates.push({ key, value, target });
+    if (target === ConfigurationTarget.Workspace) workspaceConfigValues.set(key, value);
+    else configValues.set(key, value);
+  },
+};
+export function setTestConfigValue(key: string, value: unknown): void {
+  configValues.set(key, value);
+}
+/** 模拟工作区设置覆盖：合并后的 `get` 优先读它，而 `inspect` 仍分开暴露 global/workspace。 */
+export function setTestWorkspaceConfigValue(key: string, value: unknown): void {
+  workspaceConfigValues.set(key, value);
+}
+export function resetTestConfig(): void {
+  configValues.clear();
+  workspaceConfigValues.clear();
+  configUpdates.length = 0;
+}
 
 export const Disposable = DisposableLike;
 /**
@@ -129,6 +161,9 @@ export const editorCalls = {
  */
 export const nativeErrors: string[] = [];
 
+/** `showInformationMessage` 的原生提示记录（打开方式记住提示等）。 */
+export const informationMessages: string[] = [];
+
 /**
  * `window.createWebviewPanel` 的调用记录（编辑区面板落点断言用）。
  *
@@ -191,7 +226,10 @@ export const window = {
     nativeErrors.push(String(message));
     return undefined;
   },
-  showInformationMessage: async () => undefined,
+  showInformationMessage: async (message: unknown) => {
+    informationMessages.push(String(message));
+    return undefined;
+  },
   showWarningMessage: async (message: string, ...args: unknown[]) => {
     let options: WarningCallRecord["options"];
     let items: unknown[];

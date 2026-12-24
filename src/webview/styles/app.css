@@ -8456,3 +8456,141 @@ textarea.composer-input {
 .toolbar-preferences-up {
   transform: rotate(180deg);
 }
+
+/* ============================ 选择打开方式 ============================ */
+
+.file-open-dialog {
+  --file-open-gutter: min(calc(12 * var(--dp)), 4vmin);
+  width: min(calc(340 * var(--dp)), calc(100% - 2 * var(--file-open-gutter)));
+  max-width: none;
+  max-height: calc(100% - 2 * var(--file-open-gutter));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 calc(8 * var(--dp)) calc(28 * var(--dp)) rgb(0 0 0 / 32%);
+}
+
+.file-open-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-open-dialog::backdrop {
+  background: rgb(0 0 0 / 38%);
+}
+
+.file-open-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(12 * var(--dp));
+  border-bottom: 1px solid var(--border);
+}
+
+.file-open-header h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-open-close {
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
+}
+
+.file-open-body {
+  min-height: 0;
+  padding: calc(10 * var(--dp)) calc(12 * var(--dp)) calc(12 * var(--dp));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.file-open-file-name {
+  margin: 0 0 calc(8 * var(--dp));
+  color: var(--description);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-open-options {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--dp));
+}
+
+.file-open-option {
+  display: flex;
+  align-items: center;
+  gap: calc(9 * var(--dp));
+  width: 100%;
+  max-width: 100%;
+  min-height: calc(32 * var(--dp));
+  padding: calc(6 * var(--dp)) calc(9 * var(--dp));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--editor-bg);
+  color: var(--fg);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.file-open-option:hover {
+  background: var(--hover);
+  border-color: var(--border-focus);
+}
+
+.file-open-option-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--description);
+}
+
+.file-open-option:hover .file-open-option-icon {
+  color: var(--fg);
+}
+
+.file-open-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-open-remember {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  margin-top: calc(10 * var(--dp));
+  color: var(--description);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.file-open-remember-input {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--vscode-focusBorder, var(--primary));
+}
+
+.file-open-remember span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -74,9 +74,9 @@ import {
   externalPathRejection,
   fileOpenChoices,
   type ExternalOpenMode,
-  type FileOpenChoice,
 } from "./externalOpen";
-import { offersOpenChoice, type OpenWith } from "../shared/fileOpen";
+import { readFileOpenPreference, saveFileOpenPreference } from "./fileOpenPreferences";
+import { fileOpenExtension, offersOpenChoice, type FileOpenChoice, type FileOpenPrompt, type OpenWith } from "../shared/fileOpen";
 import { missingDirectoryEntries, parentDirectoryEntry } from "./fileRefListing";
 import {
   hostPlatform,
@@ -370,6 +370,12 @@ function readOpenRealFileOnClick(): boolean {
 /** 严格校验 webview 的 `openWith` 枚举；其它值一律视为未请求外部动作。 */
 function readOpenWith(value: unknown): OpenWith | undefined {
   return value === "choose" || value === "default" ? value : undefined;
+}
+
+interface PendingFileOpenRequest {
+  readonly prompt: FileOpenPrompt;
+  readonly stillCurrent: () => boolean;
+  readonly resolve: (decision: { choice: FileOpenChoice; remember: boolean } | undefined) => void;
 }
 
 /**
@@ -1040,6 +1046,9 @@ export class ChatController implements vscode.Disposable {
    * 「旧的重复投递」吃掉。窗口数有界，条目随 `unbindView` 清理。
    */
   private readonly copyFailureWatermarks = new Map<string, number>();
+  /** 每窗口最多一个挂起的「打开方式」模态请求（见 `chooseFileOpenMode`）。 */
+  private readonly fileOpenRequests = new Map<string, PendingFileOpenRequest>();
+  private fileOpenRequestSeq = 0;
   /**
    * 窗口的最近活动顺序（末尾 = 最近活动）。命令面板入口（新建/历史/停止/加选区…）
    * 都指向「最近活动的那个窗口」——VS Code 没有 API 问用户此刻在看哪个视图，
@@ -3367,6 +3376,7 @@ export class ChatController implements vscode.Disposable {
     this.viewActions.delete(viewId);
     // 关窗同样是绑定失效：删除后旧打开请求捕获的世代号对不上，同 id 重建也会取新号。
     this.viewBindings.delete(viewId);
+    this.cancelFileOpenPrompt(viewId, false);
     // 窗口级的根选择 / 历史范围随窗口一起消失（viewId 是每次 webview 实例现铸的，
     // 留着只会让这两张表只增不减；同 id 重建会重新按默认偏好初始化）。
     this.viewRootChoices.delete(viewId);
@@ -3680,6 +3690,24 @@ export class ChatController implements vscode.Disposable {
   /** 明文许可的生命周期边界：终态、显式新连接 / 重启或窗口释放。端点变化由 observeEndpoint 管。 */
   private resetPlaintextConsent(): void {
     this.transportConsent?.invalidate();
+  }
+
+  /** 撤回某窗口挂起的「打开方式」模态；`notifyView` 为真时向仍存活的窗口推 `null` 关框。 */
+  private cancelFileOpenPrompt(viewId: string, notifyView: boolean): void {
+    const pending = this.fileOpenRequests?.get(viewId);
+    if (!pending) return;
+    this.fileOpenRequests.delete(viewId);
+    pending.resolve(undefined);
+    if (notifyView && this.listeners) {
+      this.emitToView(viewId, { type: "ui/fileOpenPrompt", prompt: null });
+    }
+  }
+
+  /** 连接更换或窗口释放：撤回所有挂起的打开方式请求，关闭仍存活窗口的模态框。 */
+  private cancelAllFileOpenPrompts(notifyViews: boolean): void {
+    for (const viewId of [...(this.fileOpenRequests?.keys() ?? [])]) {
+      this.cancelFileOpenPrompt(viewId, notifyViews);
+    }
   }
 
   /**
@@ -4822,6 +4850,7 @@ export class ChatController implements vscode.Disposable {
     // 终态就是连接生命周期的终结：明文许可与挂起确认一并作废。即使状态早已是同一终态，
     // 也要让其间新启动的显式动作（如 setToken 等待输入 / 确认）的迟到应答失效。
     if (state === "error" || state === "stopped") this.resetPlaintextConsent();
+    if (state === "disconnected" || state === "error" || state === "stopped") this.cancelAllFileOpenPrompts(true);
     // 自动重连的断线窗口里，旧 HTTP 请求可能先于下一次 connected 回调返回。
     if (this.connection === "connected" && state !== "connected") {
       // 不能等到 onConnected 重开流：同一 client 的旧回执和重试定时器此刻就须失效。
@@ -4974,6 +5003,7 @@ export class ChatController implements vscode.Disposable {
    */
   private adoptClient(client: DshClient | undefined): void {
     if (this.client === client) return;
+    this.cancelAllFileOpenPrompts(true);
     // 初次本地后台连接不是执行世界切换；已建立过连接后，不以 cwd 字符串相同当作同一世界。
     const firstInternalConnection = this.connectionGeneration === 0 && client !== undefined && this.target?.kind === "internal";
     if (!firstInternalConnection) this.selection.executionWorldChanged();
@@ -6340,6 +6370,7 @@ export class ChatController implements vscode.Disposable {
   /** 记下一次绑定变化（换绑 / 解绑）；关窗由 `unbindView` 删除条目。 */
   private noteViewBindingChanged(viewId: string): void {
     this.viewBindings.set(viewId, ++this.viewBindingSeq);
+    this.cancelFileOpenPrompt(viewId, true);
   }
 
   /** 这个窗口当前的绑定世代；没有条目（未绑 / 已关窗）时为 `undefined`。 */
@@ -10668,6 +10699,8 @@ export class ChatController implements vscode.Disposable {
         // 新页面：界面的「复制失败请求号」从头开始，宿主那份水位跟着清掉
         // （否则新页面的第一次失败会被当成旧号重复投递而丢掉）
         this.copyFailureWatermarks.delete(viewId);
+        // 页面重载后旧 JS 上下文的模态已不存在；只清挂起账本，不向新页面推 null。
+        this.cancelFileOpenPrompt(viewId, false);
         // 首帧快照**先行**：locale/字号等外观设置全在里面。接回会话要先等激活期那次自动
         // 连接（`awaitActivationConnect`）——整个连接期间快照都出不去，界面只能停在词典
         // 缺省（英文）上，直到连接结算才翻成中文（用户报的「启动总是先英文」）。
@@ -11207,6 +11240,10 @@ export class ChatController implements vscode.Disposable {
         );
         break;
       }
+
+      case "fileOpenDecision":
+        this.resolveFileOpenDecision(viewId, message);
+        break;
 
       case "revealPath": {
         // 目录引用（用户消息里的 `@目录`）：解析口径与 openFile 完全一致
@@ -14174,7 +14211,7 @@ export class ChatController implements vscode.Disposable {
    *
    * `openWith` 只在正文链接（`link === true`）、非 `diff`、无 `changes` 坐标、且值
    * 严格是 `choose` / `default` 时生效：`choose` 在 Host 最终确认的路径命中
-   * `shared/fileOpen` 清单时先弹原生选择器（与 `real` 无关），VS Code 那一项按 `real`
+   * `shared/fileOpen` 清单时先弹聊天 webview 单步选择模态框（与 `real` 无关），VS Code 那一项按 `real`
    * 区分只读副本 / 真实文件，系统两项明确是本机原件；`default` 跳过选择器直接走系统
    * 默认程序。系统程序档共用本机真实文件校验，失败只提示
    * `externalFileUnavailable` 并结束，绝不改开 VS Code 只读副本。`default` 明确要求
@@ -14311,12 +14348,29 @@ export class ChatController implements vscode.Disposable {
     // 回退到了另一个文件，或 Host 映射出的绝对路径拼写不同），安全停止并提示，不能
     // 转而打开 VS Code。`choose` 只有最终目标在清单内才弹选择器，否则沿用普通流程。
     let choice: FileOpenChoice = "vscode";
+    let remember = false;
     if (explicitOpenWith === "choose" && offersOpenChoice(opened.stat.absolutePath)) {
-      const picked = await this.chooseFileOpenMode(opened.stat.absolutePath, real);
-      // 选择器期间可能已换线或切走窗口：回来先复核，过期绝不读盘也不要再开旧资源。
-      if (!stillCurrent()) return;
-      if (picked === undefined) return; // 用户按 Esc / 关掉选择器：什么都不做
-      choice = picked;
+      const choices = fileOpenChoices(process.platform, Boolean(vscode.env.remoteName));
+      const remembered = readFileOpenPreference(opened.stat.absolutePath, choices);
+      if (remembered !== undefined) {
+        this.log(
+          `[open] 使用已记住的打开方式：${fileOpenExtension(opened.stat.absolutePath) ?? ""} → ${remembered}`,
+        );
+        choice = remembered;
+      } else {
+        const picked = await this.chooseFileOpenMode(
+          opened.stat.absolutePath,
+          real,
+          choices,
+          viewId,
+          stillCurrent,
+        );
+        // 选择器期间可能已换线或切走窗口：回来先复核，过期绝不读盘也不要再开旧资源。
+        if (!stillCurrent()) return;
+        if (picked === undefined) return; // 用户按 Esc / 关掉选择器：什么都不做
+        choice = picked.choice;
+        remember = picked.remember;
+      }
     } else if (explicitOpenWith === "default") {
       if (!offersOpenChoice(opened.stat.absolutePath)) {
         this.reportExternalFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
@@ -14324,9 +14378,13 @@ export class ChatController implements vscode.Disposable {
       }
       choice = "externalDefault";
     }
+    // 只在打开成功后保存。等待校验、加载文档或启动程序时，发起视图可能已切换会话。
+    const rememberAfterOpen = (): Promise<void> | undefined => {
+      if (remember && stillCurrent()) return this.saveRememberedFileOpenChoice(opened.stat.absolutePath, choice);
+    };
     if (choice !== "vscode") {
       const mode: ExternalOpenMode = choice === "externalOther" ? "other" : "default";
-      await this.openExternalFile(
+      const ok = await this.openExternalFile(
         access,
         sessionId,
         opened.stat,
@@ -14335,10 +14393,13 @@ export class ChatController implements vscode.Disposable {
         notifySession,
         stillCurrent,
       );
+      if (ok) return rememberAfterOpen();
       return;
     }
     if (real) {
-      if (await this.openRealFile(access, sessionId, opened.stat, opened.line, stillCurrent)) return;
+      if (await this.openRealFile(access, sessionId, opened.stat, opened.line, stillCurrent)) {
+        return rememberAfterOpen();
+      }
       if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
       this.reportRealFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
     }
@@ -14357,7 +14418,7 @@ export class ChatController implements vscode.Disposable {
           preview: true,
           ...(position ? { selection: new vscode.Range(position, position) } : {}),
         });
-        return;
+        return rememberAfterOpen();
       } catch (error) {
         // 加载 / 显示失败期间绑定已失效：不退回普通打开，更不能打开旧资源。
         if (!stillCurrent()) return;
@@ -14367,6 +14428,7 @@ export class ChatController implements vscode.Disposable {
     if (!stillCurrent()) return;
     try {
       await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
+      return rememberAfterOpen();
     } catch (error) {
       this.log(`[open] 打开失败 ${path}：${this.describeError(error)}`);
     }
@@ -14539,36 +14601,84 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 正文文件链接命中 `shared/fileOpen` 清单时询问这次要怎样打开。
-   *
-   * 原生 QuickPick（VS Code 主题、键盘与无障碍都由编辑器接管）。VS Code 那一项按
-   * `real` 区分真实文件 / 只读副本；系统两项都明确打开本机原件，且失败不回退。
-   * 所有平台列表末尾都有本地化的「取消」项；返回 undefined 表示用户取消（选择取消项
-   * 或按 Esc / 关闭选择器；调用方不应再打开任何东西）。
+   * 把已成功的本次选择按扩展名写入全局用户设置 `dshChat.fileOpenChoices`。
+   * 写失败只记日志；保存成功后给一次原生信息提示，告诉用户去哪里清除。
    */
-  private async chooseFileOpenMode(path: string, real: boolean): Promise<FileOpenChoice | undefined> {
-    interface ChoiceItem extends vscode.QuickPickItem {
-      /** 取消项没有 choice，调用方按 undefined 处理。 */
-      readonly choice?: FileOpenChoice;
+  private async saveRememberedFileOpenChoice(path: string, choice: FileOpenChoice): Promise<void> {
+    const extension = fileOpenExtension(path) ?? "";
+    try {
+      await saveFileOpenPreference(path, choice);
+      this.log(`[open] 已记住 ${extension} 的打开方式：${choice}`);
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          "Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}.",
+          extension,
+        ),
+      );
+    } catch (error) {
+      this.log(`[open] 无法记住 ${extension} 的打开方式：${this.describeError(error)}`);
     }
-    const labels: Record<FileOpenChoice, string> = {
-      vscode: real
-        ? vscode.l10n.t("Open the real file in VS Code")
-        : vscode.l10n.t("Open a read-only copy in VS Code"),
-      externalDefault: vscode.l10n.t("Open the local original file with the system default app"),
-      externalOther: vscode.l10n.t("Open the local original file with another program…"),
+  }
+
+  /**
+   * 正文文件链接命中 `shared/fileOpen` 清单时向发起窗口的聊天 webview 发模态框询问。
+   *
+   * 单步完成：界面一次发回 `choice`（`null` = 取消）与 `remember`。只接受同一窗口、
+   * 当前 `requestId`、绑定未变且属于 `prompt.choices` 的决定；取消、失效、替换、
+   * `ready` 重载、窗口解绑与控制器销毁都会结算并清理挂起项，结果不可重放。
+   */
+  private chooseFileOpenMode(
+    path: string,
+    real: boolean,
+    choices: readonly FileOpenChoice[],
+    viewId: string | undefined,
+    stillCurrent: () => boolean,
+  ): Promise<{ choice: FileOpenChoice; remember: boolean } | undefined> {
+    if (!viewId || !stillCurrent()) return Promise.resolve(undefined);
+    // 同窗口已有旧模态：直接以新提示替换（界面收到新 prompt 即切换，无需先插一帧 null）。
+    this.cancelFileOpenPrompt(viewId, false);
+    const prompt: FileOpenPrompt = {
+      requestId: ++this.fileOpenRequestSeq,
+      fileName: basenameWorkspacePath(path) || path,
+      extension: fileOpenExtension(path) ?? "",
+      real,
+      choices: [...choices],
     };
-    const items: ChoiceItem[] = fileOpenChoices(process.platform).map((choice) => ({
-      label: labels[choice],
-      choice,
-    }));
-    items.push({ label: vscode.l10n.t("Cancel") });
-    const picked = await vscode.window.showQuickPick(items, {
-      placeHolder: vscode.l10n.t("Choose how to open {0}", basename(path)),
-      // Alt+单击后松开 Alt 会让菜单栏短暂抢焦点，保持选择器打开，避免被失焦关闭。
-      ignoreFocusOut: true,
+    return new Promise((resolve) => {
+      this.fileOpenRequests.set(viewId, {
+        prompt,
+        stillCurrent,
+        resolve,
+      });
+      this.emitToView(viewId, { type: "ui/fileOpenPrompt", prompt });
+      if (!stillCurrent()) this.cancelFileOpenPrompt(viewId, true);
     });
-    return picked?.choice;
+  }
+
+  /** 处理 `fileOpenDecision`：逐字段验形状与归属，命中后先清表再结算（绝不重放）。 */
+  private resolveFileOpenDecision(
+    viewId: string,
+    message: { requestId?: unknown; choice?: unknown; remember?: unknown },
+  ): void {
+    const pending = this.fileOpenRequests?.get(viewId);
+    if (!pending) return;
+    if (
+      typeof message.requestId !== "number" ||
+      !Number.isSafeInteger(message.requestId) ||
+      message.requestId !== pending.prompt.requestId ||
+      typeof message.remember !== "boolean"
+    ) {
+      return;
+    }
+    if (!pending.stillCurrent() || message.choice === null) {
+      this.cancelFileOpenPrompt(viewId, true);
+      return;
+    }
+    const choice = pending.prompt.choices.find((item) => item === message.choice);
+    if (choice === undefined) return;
+    this.fileOpenRequests.delete(viewId);
+    pending.resolve({ choice, remember: message.remember });
+    this.emitToView(viewId, { type: "ui/fileOpenPrompt", prompt: null });
   }
 
   /**
@@ -14603,7 +14713,7 @@ export class ChatController implements vscode.Disposable {
    * 外部专属门禁先拦：远端窗口（`vscode.env.remoteName`，与 DSH 连接类型无关）不启动
    * 桌面程序；UNC 网络路径与 Windows 盘符后冒号在访问本机文件系统之前拒绝。任何
    * 失败只发 `externalFileUnavailable` 并结束，不回退 VS Code；启动失败发
-   * `openExternalFailed`。
+   * `openExternalFailed`。返回是否真正启动成功且调用方仍当前有效（供「记住」判据）。
    */
   private async openExternalFile(
     access: HostFileAccess,
@@ -14613,35 +14723,35 @@ export class ChatController implements vscode.Disposable {
     viewId: string | undefined,
     notifySession: string | undefined,
     stillCurrent: () => boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (vscode.env.remoteName) {
       this.log(
         `[open] 远端窗口（${vscode.env.remoteName}）不能启动本机系统程序：${stat.absolutePath}`,
       );
       this.reportExternalFileUnavailable(viewId, notifySession, stat.absolutePath);
-      return;
+      return false;
     }
     const rejected = externalPathRejection(stat.absolutePath);
     if (rejected !== undefined) {
       this.log(`[open] 拒绝系统程序打开（${rejected}）：${stat.absolutePath}`);
       this.reportExternalFileUnavailable(viewId, notifySession, stat.absolutePath);
-      return;
+      return false;
     }
     if (!(await this.verifyLocalFileCopy(access, sessionId, stat, stillCurrent))) {
-      if (!stillCurrent()) return; // 校验期间已过期：不提示旧会话，也不开只读资源
+      if (!stillCurrent()) return false; // 校验期间已过期：不提示旧会话，也不开只读资源
       this.reportExternalFileUnavailable(viewId, notifySession, stat.absolutePath);
-      return;
+      return false;
     }
-    if (!stillCurrent()) return; // 校验期间已过期：不启动外部程序
+    if (!stillCurrent()) return false; // 校验期间已过期：不启动外部程序
     try {
       await this.launchFileExternally(stat.absolutePath, mode);
       this.log(
         `[open] 已交给系统${mode === "other" ? "「打开方式」对话框" : "默认程序"}：${stat.absolutePath}`,
       );
+      return stillCurrent();
     } catch (error) {
       this.log(`[open] 系统程序打开失败 ${stat.absolutePath}：${this.describeError(error)}`);
-      if (!stillCurrent()) return;
-      if (viewId) {
+      if (viewId && stillCurrent()) {
         this.notify({
           sessionId: notifySession,
           level: "warn",
@@ -14649,6 +14759,7 @@ export class ChatController implements vscode.Disposable {
           text: "@openExternalFailed",
         });
       }
+      return false;
     }
   }
 
@@ -15876,6 +15987,7 @@ export class ChatController implements vscode.Disposable {
     this.disposed = true;
     // 窗口释放：挂起的明文 HTTP 确认应答一律作废（迟到的允许不得再放行）。
     this.resetPlaintextConsent();
+    this.cancelAllFileOpenPrompts(false);
     this.loginRetry = undefined;
     this.selection.dispose();
     this.trajectoryResults.closeAll();

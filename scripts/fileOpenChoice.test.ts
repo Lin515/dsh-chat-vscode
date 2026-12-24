@@ -2,9 +2,13 @@
  * 文件链接的打开方式选择（共享判据 + 真 ChatController 离线行为）。
  *
  * 扩展名清单与 `openWith` 的契约来自 `shared/fileOpen.ts`；宿主按 Host 最终 stat
- * 的绝对路径再判一次。真控制器经 `handle` 走消息分派，覆盖：VS Code 只读 / 真实与
- * 系统默认程序 / 其他程序的组合，取消，清单外与异常帧，Host stat 路径伪装，UNC 与
- * 盘符冒号，Remote-SSH 窗口，本机逐字节校验失败、Host 身份不一致、启动失败与过期。
+ * 的绝对路径再判一次。真控制器经 `handle` 走消息分派：发起 `openFile` 后宿主只向发起
+ * 窗口发 `ui/fileOpenPrompt`，测试从收到的真实 `FileOpenPrompt` 取 `requestId` 再经
+ * `handle` 回 `fileOpenDecision`（并发在 `openFile` 挂起期间结算，不走内部旁路）。
+ * 覆盖：VS Code 只读 / 真实与系统默认程序 / 其他程序的组合，单步取消，错视图 / 错 id /
+ * 非法字段 / 清单外选项拒绝与重放防护，提示替换，ready 重载 / 窗口销毁 / 换连接 / 销毁
+ * 清理，Host stat 路径伪装，UNC 与盘符冒号，Remote-SSH 窗口，工作区配置覆盖隔离，
+ * 本机逐字节校验失败、Host 身份不一致、启动失败与过期，以及仅成功后保存的全局记忆。
  *
  * 只测本地、离线部分：不启动 DSH、不真的调用 PowerShell / WPS / 浏览器，不写磁盘。
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
@@ -19,15 +23,30 @@ import {
   externalOpenSpawnOptions,
   externalPathRejection,
   fileOpenChoices,
+  rememberFileOpenChoice,
+  rememberedFileOpenChoice,
   type ExternalOpenMode,
-  type FileOpenChoice,
 } from "../src/dsh/externalOpen";
 import { HostFileError } from "../src/dsh/remoteFiles";
-import { FILE_OPEN_EXTENSIONS, offersOpenChoice } from "../src/shared/fileOpen";
+import {
+  FILE_OPEN_EXTENSIONS,
+  fileOpenExtension,
+  offersOpenChoice,
+  type FileOpenChoice,
+  type FileOpenPrompt,
+} from "../src/shared/fileOpen";
 import { ChatController } from "../src/dsh/controller";
-import type { WebviewToHost } from "../src/shared/ipc";
+import type { HostToWebview, WebviewToHost } from "../src/shared/ipc";
 import l10nZh from "../l10n/bundle.l10n.zh-cn.json";
-import { quickPickCalls, resetQuickPick, setQuickPickResponder } from "./vscodeTestStub";
+import {
+  configUpdates,
+  informationMessages,
+  quickPickCalls,
+  resetQuickPick,
+  resetTestConfig,
+  setTestConfigValue,
+  setTestWorkspaceConfigValue,
+} from "./vscodeTestStub";
 
 // ---------- 1. 共享清单：原 16 种 Office / WPS + HTML 家族、PDF、EPUB ----------
 {
@@ -67,13 +86,63 @@ console.log("fileOpenChoice: 共享扩展名清单（22 种）与字面末扩展
 }
 console.log("fileOpenChoice: 外部路径形状门禁（UNC / 盘符后冒号） ✓");
 
-// ---------- 3. 各平台选项：externalOther 只在 Windows 提供 ----------
+// ---------- 3. 各平台选项：externalOther 只在 Windows 提供；远端只有 vscode ----------
 {
   assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "externalDefault", "externalOther"]);
   assert.deepStrictEqual(fileOpenChoices("darwin"), ["vscode", "externalDefault"]);
   assert.deepStrictEqual(fileOpenChoices("linux"), ["vscode", "externalDefault"]);
+  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode"]);
+  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode"]);
 }
-console.log("fileOpenChoice: 平台可用选项 ✓");
+console.log("fileOpenChoice: 平台与远端可用选项 ✓");
+
+// ---------- 3b. 记住的打开方式：规范化扩展名、合法值、保留其它键；保留成功提示译文 ----------
+{
+  assert.strictEqual(fileOpenExtension("C:\\tmp\\报告.PPTX"), ".pptx");
+  assert.strictEqual(fileOpenExtension("notes.txt"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "externalDefault" }, "C:\\a\\deck.PPTX"), "externalDefault");
+  assert.strictEqual(rememberedFileOpenChoice({ ".pdf": "vscode" }, "C:\\a\\report.pdf"), "vscode");
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "externalOther" }, "C:\\a\\deck.pptx"), "externalOther");
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "invalid" }, "C:\\a\\deck.pptx"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": 1 }, "C:\\a\\deck.pptx"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice({ ".txt": "vscode" }, "C:\\a\\notes.txt"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice(null, "C:\\a\\deck.pptx"), undefined);
+  assert.strictEqual(rememberedFileOpenChoice(["vscode"], "C:\\a\\deck.pptx"), undefined);
+
+  const original = { ".pdf": "vscode", "custom-key": 7 };
+  const next = rememberFileOpenChoice(original, "C:\\a\\deck.PPTX", "externalDefault");
+  assert.deepStrictEqual(next, { ".pdf": "vscode", "custom-key": 7, ".pptx": "externalDefault" });
+  assert.deepStrictEqual(original, { ".pdf": "vscode", "custom-key": 7 }, "不修改原设置对象");
+  assert.deepStrictEqual(
+    rememberFileOpenChoice(undefined, "C:\\a\\deck.pptx", "externalOther"),
+    { ".pptx": "externalOther" },
+  );
+  assert.strictEqual(rememberFileOpenChoice({}, "C:\\a\\notes.txt", "vscode"), undefined);
+  assert.strictEqual(rememberFileOpenChoice({}, "C:\\a\\deck.pptx", "invalid" as FileOpenChoice), undefined);
+  assert.strictEqual(
+    l10nZh["Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}."]?.includes("dshChat.fileOpenChoices"),
+    true,
+    "记住提示有中文译文",
+  );
+
+  // 废弃的原生两步 QuickPick 文案不再留在 l10n bundle。
+  for (const removed of [
+    "Open the real file in VS Code",
+    "Open a read-only copy in VS Code",
+    "Open the local original file with the system default app",
+    "Open the local original file with another program…",
+    "Choose how to open {0}",
+    "Cancel",
+    "Only this time",
+    "Do not remember; you will be asked again next time.",
+    "Always open this way (remember this choice)",
+    "Stop asking for {0}. To change or clear this choice, search for dshChat.fileOpenChoices in Settings.",
+    "Remember this choice for {0}?",
+  ]) {
+    assert.strictEqual(removed in l10nZh, false, `废弃原生选择器译文应移除：${removed}`);
+  }
+}
+console.log("fileOpenChoice: 记住的打开方式（纯函数 / 成功提示保留 / 废弃 l10n 清理） ✓");
 
 // ---------- 4. 启动命令：路径不内插 PowerShell；独立参数或子进程环境 ----------
 {
@@ -134,25 +203,16 @@ console.log("fileOpenChoice: 平台可用选项 ✓");
 }
 console.log("fileOpenChoice: 系统默认程序 / OpenAs 命令构造与子进程环境 ✓");
 
-// ---------- 5. 选择器双语译文：明确区分 VS Code 只读 / 真实、系统项为本机原件 ----------
-{
-  const labels: [string, string][] = [
-    ["Open the real file in VS Code", "在 VS Code 中打开真实文件"],
-    ["Open a read-only copy in VS Code", "在 VS Code 中打开只读副本"],
-    ["Open the local original file with the system default app", "用系统默认程序打开本机原件"],
-    ["Open the local original file with another program…", "用其他程序打开本机原件…"],
-    ["Choose how to open {0}", "选择打开 {0} 的方式"],
-    ["Cancel", "取消"],
-  ];
-  const bundle = l10nZh as Record<string, string>;
-  for (const [english, chinese] of labels) {
-    assert.strictEqual(bundle[english], chinese, `选择器译文：${english}`);
-    assert.notStrictEqual(english, chinese);
-  }
-}
-console.log("fileOpenChoice: 选择器双语标签（只读副本 / 真实文件 / 本机原件 / 取消） ✓");
+// ---------- 5. 真 ChatController 行为 ----------
+const VIEW = "open-choice-view";
+const OTHER_VIEW = "open-choice-other-view";
+const SESSION = "open-choice-session";
+const DATA = new Uint8Array([1, 2, 3, 4]);
+const VERIFY_LIMIT = 8 * 1024 * 1024;
 
-// ---------- 6. 真 ChatController 行为 ----------
+type StaleWhen = "hostStat" | "choice" | "localRead" | "hostRead" | "docLoad" | "showDoc";
+type StaleTarget = "client" | "hostFiles" | "view" | "binding" | "closeRebuild";
+
 interface Scenario {
   /** 正文链接文件名（默认命中清单的演示文稿）。 */
   name?: string;
@@ -162,10 +222,14 @@ interface Scenario {
   lineSuffix?: number;
   /** `openWith` 字段；undefined 表示不发该字段。 */
   openWith?: unknown;
-  /** 给 QuickPick 的选择；`cancel` 选择末尾实存的取消项，undefined = 用户取消（Esc / 关闭）。 */
+  /** 默认应答的选择：`undefined` / `"cancel"` 发送 `choice: null`（Esc / 取消）。 */
   choice?: FileOpenChoice | "cancel";
+  /** 默认应答的 `remember`（缺省 false）。 */
+  remember?: boolean;
   real?: boolean;
   launchFails?: boolean;
+  vscodeOpenFails?: boolean;
+  failSave?: boolean;
   localMissing?: boolean;
   localSize?: number;
   localData?: Uint8Array;
@@ -180,26 +244,40 @@ interface Scenario {
   frame?: Record<string, unknown>;
   /** 假客户端的 getJson（带 changes 坐标的场景用）。 */
   getJson?: (url: string) => unknown;
+  /** 预置全局 `dshChat.fileOpenChoices`（undefined = 尚未记住任何类型）。 */
+  settings?: unknown;
+  /** 预置工作区级 `dshChat.fileOpenChoices` 覆盖（应被忽略）。 */
+  workspaceSettings?: unknown;
   /** 覆盖 DSH 客户端地址，证明外部准入不按连接类型判断。 */
   baseUrl?: string;
   /** 窗口是否为远端（Remote-SSH / WSL / 容器）。 */
   remoteName?: string;
-  /** 在某个 await 返回前制造过期（换连接 / 换 hostFiles / 窗口切会话）。 */
+  /** 在某个 await 返回前制造过期（换连接 / 换 hostFiles / 窗口切会话 / 改绑定）。 */
   stale?: { when: StaleWhen; target: StaleTarget };
   /** 在某个 await 返回前模拟一次与绑定无关的用户动作（发送消息等会占窗口动作号）。 */
   unrelatedAction?: StaleWhen;
   /** 带行号只读路径：文档加载 / 显示失败。 */
   docOpenFails?: boolean;
   showFails?: boolean;
+  /** 第二个并发打开的相对路径（供同窗口提示替换测试）。 */
+  extraOpenName?: string;
+  /**
+   * 模态框弹出后的自定义交互（发错视图 / 错 id / 重放 / 替换 / 生命周期等）。
+   * 返回 false 表示自行完成结算（不再发默认 decision）；缺省 true（继续发默认 decision）。
+   */
+  onPrompt?: (ctx: PromptContext) => Promise<boolean | void> | boolean | void;
+  /** 打开流程结算后执行（例如断言迟到 / 重放帧无副作用）。 */
+  afterOpen?: (ctx: PromptContext) => Promise<void> | void;
 }
 
-type StaleWhen = "hostStat" | "choice" | "localRead" | "hostRead" | "docLoad" | "showDoc";
-type StaleTarget = "client" | "hostFiles" | "view" | "binding" | "closeRebuild";
-
-const VIEW = "open-choice-view";
-const SESSION = "open-choice-session";
-const DATA = new Uint8Array([1, 2, 3, 4]);
-const VERIFY_LIMIT = 8 * 1024 * 1024;
+interface PromptContext {
+  controller: ChatController;
+  prompt: FileOpenPrompt | undefined;
+  prompts: FileOpenPrompt[];
+  nextPrompt: (afterCount?: number) => Promise<FileOpenPrompt>;
+  hostFrames: { target: "all" | string; frame: HostToWebview }[];
+  sendDecision: (fields: Record<string, unknown>, viewId?: string) => Promise<void>;
+}
 
 interface ControllerInternals {
   client: unknown;
@@ -209,16 +287,35 @@ interface ControllerInternals {
   viewBindingSeq: number;
   viewActions: Map<string, number>;
   viewActionSeq: number;
+  fileOpenRequests: Map<string, unknown>;
+  fileOpenRequestSeq: number;
   noteViewBindingChanged(viewId: string): void;
   beginViewAction(viewId: string): { viewId: string; epoch: number };
+  adoptClient(client: unknown): void;
   scopes: Map<string, { sessionId: string; workingDirectory: string }>;
+}
+
+async function withTimeout<T>(promise: Promise<T>, label: string, ms = 3000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`超时：${label}`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 async function scenario(options: Scenario = {}) {
   const name = options.name ?? "第48周-周报.pptx";
-  const basePath = join(tmpdir(), "dsh-chat-open-choice", name);
-  const dir = join(tmpdir(), "dsh-chat-open-choice");
+  const baseDir = join(tmpdir(), "dsh-chat-open-choice");
+  const basePath = join(baseDir, name);
   const framePath = options.lineSuffix === undefined ? basePath : `${basePath}:${options.lineSuffix}`;
+  const extraBasePath = options.extraOpenName === undefined ? undefined : join(baseDir, options.extraOpenName);
+  const allowedPaths = new Set([framePath, basePath, extraBasePath].filter(Boolean));
   const absolutePath = options.absolutePath ?? basePath;
   const opened: { scheme?: string; fsPath?: string; query?: string }[] = [];
   const external: { path: string; mode: string }[] = [];
@@ -229,6 +326,14 @@ async function scenario(options: Scenario = {}) {
     level?: string;
     sessionId?: string;
   }[] = [];
+  const hostFrames: { target: "all" | string; frame: HostToWebview }[] = [];
+  const prompts: FileOpenPrompt[] = [];
+  const promptWaiters: ((prompt: FileOpenPrompt) => void)[] = [];
+  const nextPrompt = (afterCount = prompts.length): Promise<FileOpenPrompt> => {
+    if (prompts.length > afterCount) return Promise.resolve(prompts[afterCount]!);
+    return new Promise<FileOpenPrompt>((resolve) => promptWaiters.push(resolve));
+  };
+  const promptArrived = nextPrompt(0);
   let localStats = 0;
   let localReads = 0;
   let hostReads = 0;
@@ -262,7 +367,7 @@ async function scenario(options: Scenario = {}) {
         internals.viewSessions.set(VIEW, "open-choice-other-session");
         internals.scopes.set("open-choice-other-session", {
           sessionId: "open-choice-other-session",
-          workingDirectory: dir,
+          workingDirectory: baseDir,
         });
         break;
       case "binding":
@@ -271,7 +376,7 @@ async function scenario(options: Scenario = {}) {
         internals.viewSessions.set(VIEW, "open-choice-other-session");
         internals.scopes.set("open-choice-other-session", {
           sessionId: "open-choice-other-session",
-          workingDirectory: dir,
+          workingDirectory: baseDir,
         });
         internals.noteViewBindingChanged(VIEW);
         internals.viewSessions.set(VIEW, SESSION);
@@ -292,18 +397,17 @@ async function scenario(options: Scenario = {}) {
 
   const access = {
     connectionId: "open-choice-connection",
+    close() {},
     async stat(sessionId: string, requested: string) {
       assert.strictEqual(sessionId, SESSION);
-      assert.ok(
-        requested === framePath || requested === basePath,
-        `fixture: unexpected stat path ${requested}`,
-      );
+      assert.ok(allowedPaths.has(requested), `fixture: unexpected stat path ${requested}`);
+      const requestAbsolute = options.absolutePath ?? requested.replace(/:\d+$/u, "");
       hostStats++;
       if (options.lineSuffix !== undefined && hostStats === 1) {
         throw new HostFileError("absent", `fixture: literal path ${requested} absent`);
       }
       maybeExpire("hostStat");
-      return hostStat;
+      return requestAbsolute === hostStat.absolutePath ? hostStat : { ...hostStat, absolutePath: requestAbsolute };
     },
     async readBytes(sessionId: string, requested: string, readOptionsArg?: unknown) {
       assert.strictEqual(sessionId, SESSION);
@@ -333,9 +437,54 @@ async function scenario(options: Scenario = {}) {
     viewBindingSeq: 1,
     viewActions: new Map([[VIEW, 1]]),
     viewActionSeq: 1,
-    scopes: new Map([[SESSION, { sessionId: SESSION, workingDirectory: dir }]]),
+    fileOpenRequests: new Map(),
+    fileOpenRequestSeq: 100,
+    scopes: new Map([[SESSION, { sessionId: SESSION, workingDirectory: baseDir }]]),
     sessionCwds: new Map(),
     changesSummaries: new Map(),
+    listeners: new Set(),
+    viewKinds: new Map(),
+    viewOrder: [VIEW],
+    viewRootChoices: new Map(),
+    viewHistoryScopes: new Map(),
+    pendingPanelOpens: new Map(),
+    copyFailureWatermarks: new Map(),
+    readyViews: new Set(),
+    restoreAwaiting: new Map(),
+    restoreHints: new Map(),
+    panelTitles: new Map(),
+    panelTitleValues: new Map(),
+    revealers: new Map(),
+    menuQueries: new Map(),
+    pendingMessages: new Map(),
+    sessions: [],
+    followRetryTimers: new Map(),
+    followRetries: new Map(),
+    followGenerations: new Map(),
+    hostFileConnections: new Map(),
+    internalActionListeners: new Set(),
+    selection: {
+      viewClosed() {},
+      replay() {},
+      dispose() {},
+      bindingChanged() {},
+      executionWorldChanged() {},
+    },
+    trajectoryResults: { close() {}, closeAll() {} },
+    attachments: { release() {}, dispose() {} },
+    attempts: { dispose() {} },
+    server: { dispose() {} },
+    windowState: { dispose() {} },
+    closeJobWatch() {},
+    dropViewers() {},
+    noteSessionLeft() {},
+    emitSessionLists() {},
+    persistWindowState() {},
+    isSessionGenerating: () => false,
+    snapshotFor: () => ({}),
+    emitToolbarPreference() {},
+    resumeRestoreHint: async () => {},
+    hasRestorePending: () => true,
     log: () => undefined,
     notify: (input: { kind?: string; text?: string; level?: string; sessionId?: string }) => {
       notifications.push(input);
@@ -346,30 +495,30 @@ async function scenario(options: Scenario = {}) {
     },
   }) as unknown as ChatController;
   internals = controller as unknown as ControllerInternals;
-
-  resetQuickPick();
-  setQuickPickResponder((call) => {
-    let picked: unknown;
-    if (options.choice === undefined) {
-      picked = undefined;
-    } else if (options.choice === "cancel") {
-      picked = call.items.at(-1);
-      assert.ok(picked, "fixture: 取消场景必须实际选中末尾存在的取消项");
-      const cancelItem = picked as { label?: string; choice?: FileOpenChoice };
-      assert.strictEqual(cancelItem.label, "Cancel", "fixture: 末尾项应为取消标签");
-      assert.strictEqual(cancelItem.choice, undefined, "fixture: 取消项不得携带 FileOpenChoice");
-    } else {
-      picked = call.items.find((item) => (item as { choice?: FileOpenChoice }).choice === options.choice);
+  controller.subscribe((target, frame) => {
+    hostFrames.push({ target, frame });
+    if (target === VIEW && frame.type === "ui/fileOpenPrompt" && frame.prompt !== null) {
+      prompts.push(frame.prompt);
+      for (const resolve of promptWaiters.splice(0)) resolve(frame.prompt);
     }
-    maybeExpire("choice");
-    return picked;
   });
 
+  resetQuickPick();
+  resetTestConfig();
+  informationMessages.length = 0;
+  if (options.settings !== undefined) setTestConfigValue("fileOpenChoices", options.settings);
+  if (options.workspaceSettings !== undefined) setTestWorkspaceConfigValue("fileOpenChoices", options.workspaceSettings);
+
   const oldFs = vscode.workspace.fs;
+  const config = vscode.workspace.getConfiguration("dshChat");
+  const oldUpdate = config.update;
   const oldOpenTextDocument = vscode.workspace.openTextDocument;
   const oldCommand = vscode.commands.executeCommand;
   const oldShowTextDocument = vscode.window.showTextDocument;
   const oldRemoteName = vscode.env.remoteName;
+  if (options.failSave) {
+    config.update = async () => { throw new Error("fixture: config update failed"); };
+  }
   Object.assign(vscode.workspace, {
     fs: {
       async stat() {
@@ -391,6 +540,7 @@ async function scenario(options: Scenario = {}) {
     return oldOpenTextDocument(uri as never);
   };
   vscode.commands.executeCommand = async (_command: string, uri: unknown) => {
+    if (options.vscodeOpenFails) throw new Error("fixture: vscode.open failed");
     opened.push(uri as { scheme?: string; fsPath?: string; query?: string });
     return undefined as never;
   };
@@ -403,6 +553,20 @@ async function scenario(options: Scenario = {}) {
     },
   });
   Object.assign(vscode.env, { remoteName: options.remoteName });
+
+  let currentPrompt: FileOpenPrompt | undefined;
+  const ctx: PromptContext = {
+    controller,
+    get prompt() {
+      return currentPrompt;
+    },
+    prompts,
+    nextPrompt,
+    hostFrames,
+    sendDecision: async (fields, viewId = VIEW) => {
+      await controller.handle({ type: "fileOpenDecision", ...fields } as unknown as WebviewToHost, viewId);
+    },
+  };
   try {
     const frame = {
       type: "openFile",
@@ -412,14 +576,41 @@ async function scenario(options: Scenario = {}) {
       ...(options.real === true ? { real: true } : {}),
       ...options.frame,
     };
-    await controller.handle(frame as unknown as WebviewToHost, VIEW);
+    const openPromise = controller.handle(frame as unknown as WebviewToHost, VIEW);
+    const first = await withTimeout(
+      Promise.race([
+        openPromise.then(() => "done" as const),
+        promptArrived.then(() => "prompt" as const),
+      ]),
+      "openFile 或首个 ui/fileOpenPrompt",
+    );
+    if (first === "prompt") {
+      currentPrompt = prompts[0]!;
+      if (options.stale?.when === "choice" || options.unrelatedAction === "choice") maybeExpire("choice");
+      const handled = options.onPrompt ? await options.onPrompt(ctx) : undefined;
+      if (handled !== false) {
+        const choice = options.choice === undefined || options.choice === "cancel" ? null : options.choice;
+        await ctx.sendDecision({ requestId: currentPrompt.requestId, choice, remember: options.remember ?? false });
+      }
+    }
+    await withTimeout(openPromise, "openFile 结算");
+    if (options.afterOpen) await options.afterOpen(ctx);
   } finally {
+    config.update = oldUpdate;
     Object.assign(vscode.workspace, { fs: oldFs });
     vscode.workspace.openTextDocument = oldOpenTextDocument;
     vscode.commands.executeCommand = oldCommand;
     Object.assign(vscode.window, { showTextDocument: oldShowTextDocument });
     Object.assign(vscode.env, { remoteName: oldRemoteName });
   }
+  const nullPromptsToView = hostFrames.filter(
+    (entry) => entry.target === VIEW && entry.frame.type === "ui/fileOpenPrompt" && entry.frame.prompt === null,
+  ).length;
+  const promptTargets = hostFrames
+    .filter((entry) => entry.frame.type === "ui/fileOpenPrompt")
+    .map((entry) => entry.target);
+  assert.strictEqual(quickPickCalls.length, 0, "单步模态链路不得再调用原生 showQuickPick");
+  const pendingRequests = (controller as unknown as ControllerInternals).fileOpenRequests.size;
   return {
     path: basePath,
     absolutePath,
@@ -437,38 +628,29 @@ async function scenario(options: Scenario = {}) {
     hostReads,
     hostStats,
     readOptions,
+    settingsUpdates: configUpdates.map((update) => ({ ...update })),
+    informationMessages: [...informationMessages],
+    prompts,
+    prompt: prompts[0],
+    nullPromptsToView,
+    promptTargets,
+    pendingRequests,
   };
 }
 
-function labelsOf(callIndex = 0): { choice?: string; label?: string }[] {
-  return quickPickCalls[callIndex]!.items as { choice?: string; label?: string }[];
-}
-
-function expectedPickerLabels(real: boolean): string[] {
-  return [
-    real ? "Open the real file in VS Code" : "Open a read-only copy in VS Code",
-    "Open the local original file with the system default app",
-    ...(process.platform === "win32" ? ["Open the local original file with another program…"] : []),
-    "Cancel",
-  ];
-}
-
-// 6a. 普通只读单击（无 Ctrl）：openWith:'choose' 弹一次选择器；第一项按 real 区分只读 / 真实。
+// 6a. 普通只读单击（无 Ctrl）：openWith:'choose' 发一次 ui/fileOpenPrompt 单步模态；VS Code 按 real 区分。
 {
   const choices = fileOpenChoices(process.platform);
   const readonlyResult = await scenario({ name: "report.pdf", openWith: "choose", choice: "vscode" });
-  assert.strictEqual(quickPickCalls.length, 1, "清单内 choose 应弹一次选择");
-  assert.deepStrictEqual(labelsOf().map((item) => item.choice ?? "cancel"), [...choices, "cancel"]);
-  assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(false));
-  assert.strictEqual(
-    (quickPickCalls[0]!.options as { placeHolder?: string }).placeHolder,
-    "Choose how to open report.pdf",
-  );
-  assert.strictEqual(
-    (quickPickCalls[0]!.options as { ignoreFocusOut?: boolean }).ignoreFocusOut,
-    true,
-    "只读档选择器须在 Alt 松开失焦后保持打开",
-  );
+  assert.strictEqual(readonlyResult.prompts.length, 1, "清单内 choose：只弹一次单步模态");
+  assert.deepStrictEqual(readonlyResult.prompt, {
+    requestId: readonlyResult.prompt!.requestId,
+    fileName: "report.pdf",
+    extension: ".pdf",
+    real: false,
+    choices,
+  });
+  assert.ok(readonlyResult.promptTargets.every((target) => target === VIEW), "模态只定向发给发起 view");
   assert.strictEqual(readonlyResult.opened.length, 1);
   assert.strictEqual(readonlyResult.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(readonlyResult.external, []);
@@ -476,14 +658,8 @@ function expectedPickerLabels(real: boolean): string[] {
   assert.deepStrictEqual(readonlyResult.notifications, []);
 
   const realResult = await scenario({ name: "report.pdf", openWith: "choose", real: true, choice: "vscode" });
-  assert.strictEqual(quickPickCalls.length, 1, "real 也弹选择器");
-  assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(true));
-  assert.strictEqual(labelsOf()[0]!.label, "Open the real file in VS Code", "real 档标明真实文件");
-  assert.strictEqual(
-    (quickPickCalls[0]!.options as { ignoreFocusOut?: boolean }).ignoreFocusOut,
-    true,
-    "真实档选择器须在 Alt 松开失焦后保持打开",
-  );
+  assert.strictEqual(realResult.prompts.length, 1, "real 也只弹一次单步模态");
+  assert.strictEqual(realResult.prompt!.real, true, "prompt.real 标明真实文件意图");
   assert.strictEqual(realResult.opened.length, 1);
   assert.strictEqual(realResult.opened[0]!.scheme, "file");
   assert.strictEqual(realResult.localStats, 1);
@@ -494,38 +670,41 @@ function expectedPickerLabels(real: boolean): string[] {
   assert.deepStrictEqual(realResult.notifications, []);
 }
 
-// 6b. 所有清单内类型（含 HTML 家族与 PDF / EPUB）都走同一套选择器，没有 HTML 特化。
+// 6b. 所有清单内类型（含 HTML 家族与 PDF / EPUB）都走同一套单步模态，没有 HTML 特化。
 {
   for (const name of ["page.html", "legacy.htm", "page.xhtml", "page.shtml", "report.pdf", "book.epub", "第48周-周报.pptx"]) {
     const result = await scenario({ name, openWith: "choose", choice: "vscode" });
-    assert.strictEqual(quickPickCalls.length, 1, `${name} 应弹选择器`);
+    assert.strictEqual(result.prompts.length, 1, `${name} 应弹一次单步模态`);
     assert.strictEqual(result.opened.length, 1);
     assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
     assert.deepStrictEqual(result.external, []);
   }
 }
 
-// 6c. 取消：选择末尾取消项或按 Esc / 关闭选择器都什么都不做，不回退只读。
+// 6c. 取消：choice:null（含 Esc / 关闭与显式取消）什么都不做、不回退只读，并清理挂起与关框。
 {
   for (const real of [false, true]) {
-    const result = await scenario({ openWith: "choose", real, choice: "cancel" });
-    assert.strictEqual(quickPickCalls.length, 1);
-    assert.deepStrictEqual(labelsOf().map((item) => item.label), expectedPickerLabels(real));
-    assert.deepStrictEqual(result.opened, [], `取消项（real=${real}）不打开任何目标`);
-    assert.deepStrictEqual(result.external, [], `取消项（real=${real}）不启动外部程序`);
-    assert.strictEqual(
-      result.localStats + result.localReads + result.hostReads,
-      0,
-      `取消项（real=${real}）不读本机或 Host`,
-    );
-    assert.deepStrictEqual(result.notifications, [], `取消项（real=${real}）不发通知`);
+    for (const choice of ["cancel", undefined] as const) {
+      const result = await scenario({ openWith: "choose", real, choice });
+      assert.strictEqual(result.prompts.length, 1);
+      assert.deepStrictEqual(result.opened, [], `取消（real=${real}）不打开任何目标`);
+      assert.deepStrictEqual(result.external, [], `取消（real=${real}）不启动外部程序`);
+      assert.strictEqual(result.localStats + result.localReads + result.hostReads, 0, "取消不读本机或 Host");
+      assert.deepStrictEqual(result.notifications, [], "取消不发通知");
+      assert.strictEqual(result.nullPromptsToView, 1, "取消后宿主回一帧 prompt:null 幂等关框");
+      assert.strictEqual(result.pendingRequests, 0, "取消后挂起表清空");
+    }
   }
-  const result = await scenario({ openWith: "choose" });
-  assert.strictEqual(quickPickCalls.length, 1);
-  assert.deepStrictEqual(result.opened, [], "Esc / 关闭不打开任何目标");
-  assert.deepStrictEqual(result.external, [], "Esc / 关闭不启动外部程序");
-  assert.strictEqual(result.localStats + result.localReads + result.hostReads, 0, "Esc / 关闭不读本机或 Host");
-  assert.deepStrictEqual(result.notifications, [], "Esc / 关闭不发通知");
+  // 取消后重放同一 requestId 的旧选择也绝不能再次触发打开。
+  const replay = await scenario({
+    openWith: "choose",
+    choice: "cancel",
+    afterOpen: async (ctx) => {
+      await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "vscode", remember: false });
+    },
+  });
+  assert.deepStrictEqual(replay.opened, [], "取消后迟到 / 重放 decision 不重放打开");
+  assert.deepStrictEqual(replay.external, []);
 }
 
 // 6d. 选择器里的 VS Code 真实项：本机校验失败仍回退只读副本并提示 realFileUnavailable。
@@ -535,7 +714,7 @@ for (const bad of [
   { missingSize: true },
 ] as Scenario[]) {
   const result = await scenario({ openWith: "choose", real: true, choice: "vscode", ...bad });
-  assert.strictEqual(quickPickCalls.length, 1);
+  assert.strictEqual(result.prompts.length, 1);
   assert.strictEqual(result.opened.length, 1, "VS Code 真实项失败回退只读");
   assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(result.external, []);
@@ -549,7 +728,8 @@ for (const bad of [
   for (const real of [false, true]) {
     for (const [choice, mode] of modes) {
       const result = await scenario({ openWith: "choose", real, choice });
-      assert.strictEqual(quickPickCalls.length, 1);
+      assert.strictEqual(result.prompts.length, 1);
+      assert.deepStrictEqual(result.prompt!.choices, fileOpenChoices(process.platform));
       assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode }]);
       assert.deepStrictEqual(result.opened, [], "系统程序档绝不再开 VS Code");
       assert.strictEqual(result.localStats, 1);
@@ -559,13 +739,39 @@ for (const bad of [
     }
   }
   if (process.platform !== "win32") {
-    const result = await scenario({ openWith: "choose", choice: "externalOther" });
-    assert.strictEqual(quickPickCalls.length, 1);
-    assert.strictEqual(quickPickCalls[0]!.items.length, 3, "非 Windows 不提供其他程序选项，列表为 VS Code / 系统默认程序 / 取消");
-    assert.deepStrictEqual(result.external, [], "选项不存在时等同取消，不启动外部程序");
-    assert.deepStrictEqual(result.opened, [], "取消也不回退只读");
-    assert.strictEqual(result.localStats + result.localReads + result.hostReads, 0);
-    assert.deepStrictEqual(result.notifications, []);
+    const result = await scenario({
+      openWith: "choose",
+      choice: "externalOther",
+      onPrompt: async (ctx) => {
+        assert.ok(!ctx.prompt!.choices.includes("externalOther"), "非 Windows 清单不含 externalOther");
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "externalOther", remember: false });
+        assert.strictEqual(ctx.prompts.length, 1, "清单外 choice 不得触发结算 / 重开");
+        assert.strictEqual(ctx.prompt!.choices.includes("externalOther"), false);
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: null, remember: false });
+      },
+    });
+    assert.strictEqual(result.prompts.length, 1, "非 Windows 只弹一次选择框");
+    assert.strictEqual(result.prompts[0]!.choices.includes("externalOther"), false);
+    assert.deepStrictEqual(result.external, [], "清单外选项被拒：不启动外部程序");
+    assert.deepStrictEqual(result.opened, [], "随后取消不回退只读");
+  }
+  // 默认应答选择清单外 externalOther 时，因不结算需显式补取消。
+  if (process.platform !== "win32") {
+    const forged = await scenario({
+      openWith: "choose",
+      choice: "externalOther",
+      onPrompt: async (ctx) => {
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "externalOther", remember: true });
+        assert.deepStrictEqual(ctx.hostFrames.filter((e) => e.frame.type === "ui/fileOpenPrompt").at(-1)?.frame, {
+          type: "ui/fileOpenPrompt",
+          prompt: ctx.prompt,
+        }, "非法 choice 不应产生新模态或 null 关框");
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: null, remember: false });
+      },
+    });
+    assert.deepStrictEqual(forged.external, []);
+    assert.deepStrictEqual(forged.opened, []);
+    assert.deepStrictEqual(forged.settingsUpdates, []);
   }
 }
 
@@ -577,7 +783,7 @@ for (const real of [false, true]) {
     real,
     baseUrl: "https://remote.example",
   });
-  assert.strictEqual(quickPickCalls.length, 0, "default 不弹选择器");
+  assert.strictEqual(result.prompts.length, 0, "default 不弹模态框");
   assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
   assert.deepStrictEqual(result.opened, []);
   assert.strictEqual(result.localStats, 1);
@@ -589,14 +795,14 @@ for (const real of [false, true]) {
 // 6g. 清单外 / 无有效意图：沿用原流程（普通请求与 choose）；default 明确要求外部则安全停止提示。
 {
   const chooseOutside = await scenario({ name: "notes.txt", openWith: "choose", choice: "vscode" });
-  assert.strictEqual(quickPickCalls.length, 0, "清单外 choose 不弹选择器");
+  assert.strictEqual(chooseOutside.prompts.length, 0, "清单外 choose 不弹模态框");
   assert.strictEqual(chooseOutside.opened.length, 1);
   assert.strictEqual(chooseOutside.opened[0]!.scheme, "dsh-chat-world");
   assert.strictEqual(chooseOutside.localStats + chooseOutside.localReads + chooseOutside.hostReads, 0);
   assert.deepStrictEqual(chooseOutside.notifications, []);
 
   const defaultOutside = await scenario({ name: "notes.txt", openWith: "default" });
-  assert.strictEqual(quickPickCalls.length, 0);
+  assert.strictEqual(defaultOutside.prompts.length, 0);
   assert.deepStrictEqual(defaultOutside.opened, [], "明确 default 但不在清单：不能转开 VS Code");
   assert.deepStrictEqual(defaultOutside.external, []);
   assert.strictEqual(defaultOutside.localStats + defaultOutside.localReads + defaultOutside.hostReads, 0);
@@ -609,7 +815,7 @@ for (const real of [false, true]) {
     ["report.pdf", true, "file"],
   ] as const) {
     const result = await scenario({ name, real });
-    assert.strictEqual(quickPickCalls.length, 0, "无 openWith 不弹选择器");
+    assert.strictEqual(result.prompts.length, 0, "无 openWith 不弹模态框");
     assert.strictEqual(result.opened.length, 1);
     assert.strictEqual(result.opened[0]!.scheme, scheme);
     assert.deepStrictEqual(result.external, []);
@@ -620,14 +826,14 @@ for (const real of [false, true]) {
 // 6h. 旧 plainClick 字段、非法枚举与异常上下文都不能触发外部动作。
 {
   const oldFrame = await scenario({ name: "report.pdf", frame: { plainClick: true } });
-  assert.strictEqual(quickPickCalls.length, 0, "旧 plainClick 不再识别");
+  assert.strictEqual(oldFrame.prompts.length, 0, "旧 plainClick 不再识别");
   assert.strictEqual(oldFrame.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(oldFrame.external, []);
   assert.strictEqual(oldFrame.localStats + oldFrame.localReads + oldFrame.hostReads, 0);
 
   for (const openWith of ["externalDefault", "other", "", 1, true, null, {}] as unknown[]) {
     const result = await scenario({ name: "report.pdf", frame: { openWith } });
-    assert.strictEqual(quickPickCalls.length, 0, `非法枚举不弹：${JSON.stringify(openWith)}`);
+    assert.strictEqual(result.prompts.length, 0, `非法枚举不弹：${JSON.stringify(openWith)}`);
     assert.strictEqual(result.opened.length, 1);
     assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
     assert.deepStrictEqual(result.external, []);
@@ -641,7 +847,7 @@ for (const real of [false, true]) {
   ] as const) {
     for (const openWith of ["choose", "default"] as const) {
       const result = await scenario({ name: "report.pdf", frame: { ...frame, openWith } });
-      assert.strictEqual(quickPickCalls.length, 0, `${JSON.stringify(frame)} 不发选择器`);
+      assert.strictEqual(result.prompts.length, 0, `${JSON.stringify(frame)} 不发模态框`);
       assert.strictEqual(result.opened.length, 1);
       assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
       assert.deepStrictEqual(result.external, []);
@@ -650,7 +856,7 @@ for (const real of [false, true]) {
   }
 
   const diff = await scenario({ name: "report.pdf", openWith: "choose", frame: { diff: true } });
-  assert.strictEqual(quickPickCalls.length, 0, "diff 不发选择器");
+  assert.strictEqual(diff.prompts.length, 0, "diff 不发模态框");
   assert.strictEqual(diff.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(diff.external, []);
 
@@ -668,7 +874,7 @@ for (const real of [false, true]) {
     getJson: async () => summary,
   });
   assert.ok(changes.requests.some((url) => url.startsWith("/api/changes.summary")), "带 changes 仍先取 Host 清单");
-  assert.strictEqual(quickPickCalls.length, 0);
+  assert.strictEqual(changes.prompts.length, 0);
   assert.strictEqual(changes.opened.length, 1);
   assert.strictEqual(changes.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(changes.external, []);
@@ -689,14 +895,14 @@ for (const real of [false, true]) {
   ];
   for (const absolutePath of disguised) {
     const stop = await scenario({ name: "report.pdf", openWith: "default", absolutePath });
-    assert.strictEqual(quickPickCalls.length, 0);
+    assert.strictEqual(stop.prompts.length, 0);
     assert.deepStrictEqual(stop.opened, [], `default 最终不在清单：不能开 VS Code（${absolutePath}）`);
     assert.deepStrictEqual(stop.external, [], `default 最终不在清单：不启动外部（${absolutePath}）`);
     assert.strictEqual(stop.localStats + stop.localReads + stop.hostReads, 0, `不得访问本机（${absolutePath}）`);
     assert.deepStrictEqual(stop.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
 
     const normal = await scenario({ name: "report.pdf", openWith: "choose", choice: "vscode", absolutePath });
-    assert.strictEqual(quickPickCalls.length, 0, `choose 最终不在清单：不弹选择器（${absolutePath}）`);
+    assert.strictEqual(normal.prompts.length, 0, `choose 最终不在清单：不弹模态框（${absolutePath}）`);
     assert.strictEqual(normal.opened.length, 1);
     assert.strictEqual(normal.opened[0]!.scheme, "dsh-chat-world");
     assert.deepStrictEqual(normal.external, []);
@@ -705,11 +911,11 @@ for (const real of [false, true]) {
   }
 }
 
-// 6j. 外部不允许 UNC：在访问本机文件系统前拦截；VS Code 只读分支不受影响。
+// 6j. 外部不允许 UNC：在访问本机文件系统前拦截；VS Code 只读分支不受影响；失败不记忆。
 {
   for (const absolutePath of ["\\\\server\\share\\report.pdf", "//server/share/report.pdf"]) {
     const stop = await scenario({ name: "report.pdf", openWith: "default", absolutePath });
-    assert.strictEqual(quickPickCalls.length, 0);
+    assert.strictEqual(stop.prompts.length, 0);
     assert.deepStrictEqual(stop.external, [], `UNC 不调用外部启动器：${absolutePath}`);
     assert.deepStrictEqual(stop.opened, [], "外部失败不回退 VS Code");
     assert.strictEqual(stop.localStats + stop.localReads + stop.hostReads, 0, "访问本机前拦截 UNC");
@@ -719,13 +925,16 @@ for (const real of [false, true]) {
       name: "report.pdf",
       openWith: "choose",
       choice: "externalDefault",
+      remember: true,
       absolutePath,
     });
-    assert.strictEqual(quickPickCalls.length, 1, "清单内 choose 仍弹选择器");
+    assert.strictEqual(chooseExternal.prompts.length, 1, "清单内 choose 仍弹一次模态框");
     assert.deepStrictEqual(chooseExternal.external, []);
     assert.deepStrictEqual(chooseExternal.opened, []);
     assert.strictEqual(chooseExternal.localStats + chooseExternal.localReads + chooseExternal.hostReads, 0);
     assert.deepStrictEqual(chooseExternal.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
+    assert.deepStrictEqual(chooseExternal.settingsUpdates, [], "UNC 外部失败不写记忆设置");
+    assert.deepStrictEqual(chooseExternal.informationMessages, []);
 
     const chooseVscode = await scenario({
       name: "report.pdf",
@@ -756,14 +965,14 @@ for (const real of [false, true]) {
           assert.deepStrictEqual(result.opened, [], "回退到清单外：default 不能转开 VS Code");
           assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
         } else {
-          assert.strictEqual(quickPickCalls.length, 0);
+          assert.strictEqual(result.prompts.length, 0);
           assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
           assert.deepStrictEqual(result.notifications, []);
         }
         assert.deepStrictEqual(result.external, []);
         assert.strictEqual(result.localStats + result.localReads + result.hostReads, 0);
       } else if (openWith === "default") {
-        assert.strictEqual(quickPickCalls.length, 0);
+        assert.strictEqual(result.prompts.length, 0);
         assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
         assert.deepStrictEqual(result.opened, []);
         assert.strictEqual(result.localStats, 1);
@@ -771,7 +980,7 @@ for (const real of [false, true]) {
         assert.strictEqual(result.hostReads, 1);
         assert.deepStrictEqual(result.notifications, []);
       } else {
-        assert.strictEqual(quickPickCalls.length, 1);
+        assert.strictEqual(result.prompts.length, 1);
         assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
         assert.deepStrictEqual(result.external, []);
         assert.deepStrictEqual(result.notifications, []);
@@ -780,7 +989,7 @@ for (const real of [false, true]) {
   }
 }
 
-// 6l. 外部校验与 VS Code 真实校验共用同一套 8MiB 本机逐字节门；外部失败只提示并结束。
+// 6l. 外部校验与 VS Code 真实校验共用同一套 8MiB 本机逐字节门；外部失败只提示并结束且不写记忆。
 for (const bad of [
   { localMissing: true },
   { localSize: DATA.length + 1 },
@@ -792,12 +1001,14 @@ for (const bad of [
 ] as Scenario[]) {
   for (const request of [
     { openWith: "default" },
-    { openWith: "choose", choice: "externalDefault" },
+    { openWith: "choose", choice: "externalDefault", remember: true },
   ] as Scenario[]) {
     const result = await scenario({ name: "report.pdf", ...request, ...bad });
     assert.deepStrictEqual(result.external, [], "校验失败绝不放行外部程序");
     assert.deepStrictEqual(result.opened, [], "外部失败绝不回退 VS Code 只读副本");
     assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
+    assert.deepStrictEqual(result.settingsUpdates, [], "校验失败不写记忆");
+    assert.deepStrictEqual(result.informationMessages, [], "校验失败不弹已记住提示");
     if (bad.statBytes !== undefined || bad.missingSize) {
       assert.strictEqual(result.localReads, 0, "超限 / 缺大小时不读任何字节");
       assert.strictEqual(result.hostReads, 0);
@@ -823,37 +1034,54 @@ for (const mismatch of [
   assert.strictEqual(result.localReads, 0, "Host 身份 / 完整性不一致时不再读本机字节");
 }
 
-// 6n. 外部启动失败：明确提示 openExternalFailed，不静默、不改开 VS Code。
+// 6n. 外部启动失败：明确提示 openExternalFailed，不静默、不改开 VS Code；选「记住」也不落盘。
 {
   const result = await scenario({ openWith: "default", launchFails: true });
   assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
   assert.deepStrictEqual(result.opened, []);
   assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["openExternalFailed"]);
+
+  const chosen = await scenario({ openWith: "choose", choice: "externalDefault", remember: true, launchFails: true });
+  assert.strictEqual(chosen.prompts.length, 1);
+  assert.deepStrictEqual(chosen.notifications.map((item) => item.kind), ["openExternalFailed"]);
+  assert.deepStrictEqual(chosen.settingsUpdates, [], "启动器失败不持久化失败方式");
+  assert.deepStrictEqual(chosen.informationMessages, []);
 }
 
-// 6o. 远端窗口（Remote-SSH 等）：外部专属准入在访问本机前拦截；VS Code 两档不受影响。
+// 6o. 远端窗口（Remote-SSH 等）：模态只给 vscode，外部不显示也不复用；Ctrl/Cmd default 仍拒绝。
 {
   const remoteDefault = await scenario({ name: "report.pdf", openWith: "default", remoteName: "ssh-remote" });
-  assert.strictEqual(quickPickCalls.length, 0);
+  assert.strictEqual(remoteDefault.prompts.length, 0);
   assert.deepStrictEqual(remoteDefault.external, [], "远端窗口不能调本机桌面程序");
   assert.deepStrictEqual(remoteDefault.opened, []);
   assert.strictEqual(remoteDefault.localStats + remoteDefault.localReads + remoteDefault.hostReads, 0);
   assert.deepStrictEqual(remoteDefault.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
 
-  const remoteChooseExternal = await scenario({
-    name: "report.pdf",
+  // 远端仍弹只有 vscode 的单步模态，尊重取消；伪造外部选项不在 choices 内被拒。
+  const remoteCancel = await scenario({ openWith: "choose", remoteName: "ssh-remote", choice: "cancel" });
+  assert.strictEqual(remoteCancel.prompts.length, 1, "远端只有一项仍弹，尊重取消");
+  assert.deepStrictEqual(remoteCancel.prompt!.choices, ["vscode"], "远端 prompt.choices 只有 vscode");
+  assert.deepStrictEqual(remoteCancel.opened, []);
+  assert.deepStrictEqual(remoteCancel.notifications, []);
+
+  // 远端伪造 externalDefault（不在 prompt.choices 内）：宿主忽略，随后改选 vscode 正常执行。
+  const remoteForged = await scenario({
     openWith: "choose",
-    choice: "externalDefault",
     remoteName: "ssh-remote",
+    onPrompt: async (ctx) => {
+      await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "externalDefault", remember: true });
+      await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "vscode", remember: true });
+    },
   });
-  assert.strictEqual(quickPickCalls.length, 1);
-  assert.deepStrictEqual(remoteChooseExternal.external, []);
-  assert.deepStrictEqual(remoteChooseExternal.opened, []);
-  assert.strictEqual(
-    remoteChooseExternal.localStats + remoteChooseExternal.localReads + remoteChooseExternal.hostReads,
-    0,
+  assert.strictEqual(remoteForged.prompts.length, 1);
+  assert.deepStrictEqual(remoteForged.external, [], "远端伪造外部 choice 不启动外部程序");
+  assert.deepStrictEqual(
+    remoteForged.settingsUpdates.map((u) => u.value),
+    [{ ".pptx": "vscode" }],
+    "被拒的外部 choice 绝不写入记忆（后续合法 vscode 才写入 vscode）",
   );
-  assert.deepStrictEqual(remoteChooseExternal.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
+  assert.strictEqual(remoteForged.opened.length, 1);
+  assert.strictEqual(remoteForged.opened[0]!.scheme, "dsh-chat-world");
 
   const remoteChooseVscode = await scenario({
     name: "report.pdf",
@@ -861,9 +1089,32 @@ for (const mismatch of [
     choice: "vscode",
     remoteName: "ssh-remote",
   });
+  assert.strictEqual(remoteChooseVscode.prompts.length, 1);
+  assert.deepStrictEqual(remoteChooseVscode.prompt!.choices, ["vscode"]);
   assert.strictEqual(remoteChooseVscode.opened.length, 1);
   assert.strictEqual(remoteChooseVscode.opened[0]!.scheme, "dsh-chat-world", "远端窗口 VS Code 只读仍可用");
   assert.deepStrictEqual(remoteChooseVscode.notifications, []);
+
+  // 远端窗口不能复用全局已记住的外部项（记忆里的 externalDefault 不在当前 choices 内）。
+  const remoteRememberedExternal = await scenario({
+    openWith: "choose",
+    settings: { ".pptx": "externalDefault" },
+    choice: "vscode",
+    remoteName: "ssh-remote",
+  });
+  assert.strictEqual(remoteRememberedExternal.prompts.length, 1, "远端不复用外部记忆，改弹 vscode 模态");
+  assert.deepStrictEqual(remoteRememberedExternal.prompt!.choices, ["vscode"]);
+  assert.deepStrictEqual(remoteRememberedExternal.external, []);
+  assert.strictEqual(remoteRememberedExternal.opened[0]!.scheme, "dsh-chat-world");
+
+  // 远端已记住 vscode 时正常复用，不弹窗。
+  const remoteRememberedVscode = await scenario({
+    openWith: "choose",
+    settings: { ".pptx": "vscode" },
+    remoteName: "ssh-remote",
+  });
+  assert.strictEqual(remoteRememberedVscode.prompts.length, 0);
+  assert.strictEqual(remoteRememberedVscode.opened[0]!.scheme, "dsh-chat-world");
 
   const remoteReal = await scenario({ name: "report.pdf", real: true, remoteName: "ssh-remote" });
   assert.strictEqual(remoteReal.opened.length, 1);
@@ -879,20 +1130,26 @@ for (const mismatch of [
   const staleTargets: StaleTarget[] = ["client", "hostFiles", "view"];
   for (const target of staleTargets) {
     for (const choice of ["vscode", "externalDefault"] as const) {
-      const result = await scenario({ openWith: "choose", choice, stale: { when: "choice", target } });
-      assert.strictEqual(quickPickCalls.length, 1, `${target}/${choice}: 已弹选择器`);
+      const result = await scenario({
+        openWith: "choose",
+        choice,
+        remember: true,
+        stale: { when: "choice", target },
+      });
+      assert.strictEqual(result.prompts.length, 1, `${target}/${choice}: 已弹模态框`);
       assert.deepStrictEqual(result.external, [], `${target}/${choice}: 过期不启动外部程序`);
       assert.deepStrictEqual(result.opened, [], `${target}/${choice}: 过期不打开旧资源`);
       assert.strictEqual(
         result.localStats + result.localReads + result.hostReads,
         0,
-        `${target}/${choice}: 选择器返回后过期不读本机或 Host 字节`,
+        `${target}/${choice}: 模态返回后过期不读本机或 Host 字节`,
       );
       assert.deepStrictEqual(result.notifications, [], `${target}/${choice}: 过期不提示旧会话`);
+      assert.deepStrictEqual(result.settingsUpdates, [], `${target}/${choice}: 过期不写记忆设置`);
     }
 
     const statStale = await scenario({ openWith: "default", stale: { when: "hostStat", target } });
-    assert.strictEqual(quickPickCalls.length, 0, `${target}: stat 过期不弹选择器`);
+    assert.strictEqual(statStale.prompts.length, 0, `${target}: stat 过期不弹模态框`);
     assert.deepStrictEqual(statStale.external, []);
     assert.deepStrictEqual(statStale.opened, [], `${target}: stat 过期不打开旧资源`);
     assert.strictEqual(statStale.hostStats, 1);
@@ -932,7 +1189,7 @@ for (const mismatch of [
       assert.deepStrictEqual(realStale.notifications, [], `${target}/${when}: VS Code 真实档过期不提示`);
     }
 
-    // 选择器选了 VS Code 真实项：选择期间 / Host 等待 / 本机读取期间过期都不能打开旧目标。
+    // 模态框选了 VS Code 真实项：选择期间 / Host 等待 / 本机读取期间过期都不能打开旧目标。
     for (const stale of [
       { when: "choice" as const, target },
       { when: "hostRead" as const, target },
@@ -944,7 +1201,7 @@ for (const mismatch of [
         choice: "vscode",
         stale,
       });
-      assert.strictEqual(quickPickCalls.length, 1, `${target}/${stale.when}: VS Code 真实项已弹选择器`);
+      assert.strictEqual(realChoiceStale.prompts.length, 1, `${target}/${stale.when}: 模态已弹出一次`);
       assert.deepStrictEqual(realChoiceStale.opened, [], `${target}/${stale.when}: 过期不打开旧真实目标`);
       assert.deepStrictEqual(realChoiceStale.external, []);
       assert.deepStrictEqual(realChoiceStale.notifications, [], `${target}/${stale.when}: 过期不提示旧会话`);
@@ -966,7 +1223,7 @@ for (const mismatch of [
   for (const target of ["binding", "closeRebuild"] as const) {
     for (const choice of ["vscode", "externalDefault"] as const) {
       const result = await scenario({ openWith: "choose", choice, stale: { when: "choice", target } });
-      assert.strictEqual(quickPickCalls.length, 1, `${target}/${choice}: 选择器已弹出`);
+      assert.strictEqual(result.prompts.length, 1, `${target}/${choice}: 模态框已弹出`);
       assert.deepStrictEqual(result.opened, [], `${target}/${choice}: 回切或重建后不打开旧资源`);
       assert.deepStrictEqual(result.external, [], `${target}/${choice}: 回切或重建后不启动外部程序`);
       assert.strictEqual(
@@ -994,7 +1251,7 @@ for (const mismatch of [
   assert.strictEqual(actionAtStat.external.length, 1, "hostStat 等待期间无关动作不取消外部打开");
   assert.deepStrictEqual(actionAtStat.notifications, []);
   const actionAtChoice = await scenario({ openWith: "choose", choice: "vscode", unrelatedAction: "choice" });
-  assert.strictEqual(actionAtChoice.opened.length, 1, "选择器等待期间无关动作不取消只读打开");
+  assert.strictEqual(actionAtChoice.opened.length, 1, "模态框等待期间无关动作不取消只读打开");
   assert.strictEqual(actionAtChoice.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(actionAtChoice.notifications, []);
 }
@@ -1030,7 +1287,6 @@ console.log("fileOpenChoice: 绑定世代（A→B→A / 关窗重建）与无关
     assert.deepStrictEqual(showFailed.opened, [], `${target}: 显示失败且过期不退回 vscode.open`);
     assert.deepStrictEqual(showFailed.notifications, []);
   }
-  // 未过期时失败仍按原行为退回普通打开；成功时正常显示带行号文档。
   const loadFailed = await scenario({ name: "notes.txt", frame: { line: 2 }, docOpenFails: true });
   assert.strictEqual(loadFailed.opened.length, 1, "未过期加载失败仍退回普通打开");
   assert.strictEqual(loadFailed.opened[0]!.scheme, "dsh-chat-world");
@@ -1044,6 +1300,350 @@ console.log("fileOpenChoice: 绑定世代（A→B→A / 关窗重建）与无关
 }
 console.log("fileOpenChoice: 带行号只读加载 / 显示失败兜底的绑定复核 ✓");
 
-console.log(
-  "fileOpenChoice: 真 ChatController 选择器 / 只读与真实 / 外部成功与失败 / 伪装与 UNC / 远端 / 行号回退 / 过期 ✓",
-);
+// 6s. 错误视图 / 错误 requestId / 非法 remember / 非整数 requestId 都拒收；正确后重放无效。
+{
+  for (const badDecision of [
+    { label: "其它视图发 externalDefault+remember", view: OTHER_VIEW, choice: "externalDefault", remember: true, delta: 0 },
+    { label: "错 requestId", view: VIEW, choice: "externalDefault", remember: true, delta: 999 },
+    { label: "非整数 requestId", view: VIEW, choice: "vscode", remember: false, delta: 0.5 },
+    { label: "remember 为字符串", view: VIEW, choice: "vscode", remember: "true", delta: 0 },
+    { label: "remember 为数字", view: VIEW, choice: "vscode", remember: 1, delta: 0 },
+    { label: "choice 类型非法", view: VIEW, choice: 123, remember: false, delta: 0 },
+  ] as const) {
+    const result = await scenario({
+      name: "report.pdf",
+      openWith: "choose",
+      onPrompt: async (ctx) => {
+        const id = ctx.prompt!.requestId;
+        await ctx.sendDecision(
+          { requestId: id + badDecision.delta, choice: badDecision.choice, remember: badDecision.remember },
+          badDecision.view,
+        );
+        assert.strictEqual(resultFrameCount(ctx.hostFrames), 1, `${badDecision.label}：不应产生关框或新提示帧`);
+        assert.strictEqual(ctx.prompts.length, 1, `${badDecision.label}：挂起请求未被错误结算`);
+        // 好帧仍正常结算同一个挂起请求。
+        await ctx.sendDecision({ requestId: id, choice: "vscode", remember: false });
+      },
+    });
+    assert.strictEqual(result.prompts.length, 1);
+    assert.strictEqual(result.opened.length, 1, `${badDecision.label} 被拒后好帧正常打开 VS Code 只读`);
+    assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
+    assert.deepStrictEqual(result.external, []);
+    assert.deepStrictEqual(result.settingsUpdates, [], "错视图 remember=true 不得写入本窗口记忆");
+  }
+
+  // 已结算后重放同一 requestId：第一次已打开 1 次，重放不再打开也不再写记忆。
+  const once = await scenario({
+    openWith: "choose",
+    choice: "vscode",
+    remember: false,
+    afterOpen: async (ctx) => {
+      const framesBefore = ctx.hostFrames.length;
+      await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "externalDefault", remember: true });
+      assert.strictEqual(ctx.hostFrames.length, framesBefore, "已结算请求收到重放帧无输出");
+    },
+  });
+  assert.strictEqual(once.opened.length, 1, "只读目标只打开一次");
+  assert.deepStrictEqual(once.external, [], "重放不得追加外部打开");
+  assert.deepStrictEqual(once.settingsUpdates, [], "重放不得再写记忆");
+  assert.strictEqual(once.pendingRequests, 0);
+
+  // 跨请求重放 + 同窗口替换合并：真实发第二个 openFile 替换第一个模态，
+  // 请求 1 的 id 在请求 2 弹出后失效（发旧 id 被忽略）；随后取消请求 2，仅一次 null、无打开。
+  const replaced = await scenario({
+    name: "report.pdf",
+    openWith: "choose",
+    choice: "vscode",
+    extraOpenName: "deck.pptx",
+    onPrompt: async (ctx) => {
+      const firstId = ctx.prompt!.requestId;
+      const secondOpen = ctx.controller.handle(
+        {
+          type: "openFile",
+          path: join(tmpdir(), "dsh-chat-open-choice", "deck.pptx"),
+          link: true,
+          openWith: "choose",
+        } as unknown as WebviewToHost,
+        VIEW,
+      );
+      const second = await withTimeout(ctx.nextPrompt(1), "第二个替换提示");
+      assert.ok(second.requestId !== firstId, "替换请求必须分配新 requestId");
+      assert.strictEqual(ctx.prompts[0]!.fileName, "report.pdf");
+      assert.strictEqual(second.fileName, "deck.pptx", "替换提示的 fileName 是第二个目标");
+      assert.strictEqual(second.extension, ".pptx", "替换提示的 extension 是第二个目标扩展名");
+      // 旧 id 现在已失效：发旧 id 的 decision 必须被忽略。
+      await ctx.sendDecision({ requestId: firstId, choice: "externalDefault", remember: true });
+      assert.strictEqual(resultNullFrames(ctx.hostFrames), 0, "替换后旧 id 的 decision 不应产生 null 帧");
+      assert.strictEqual(ctx.prompts.length, 2, "旧 id 不触发额外提示");
+      // 新 id 取消：产生且只产生一帧 prompt:null。
+      await ctx.sendDecision({ requestId: second.requestId, choice: null, remember: false });
+      assert.strictEqual(resultNullFrames(ctx.hostFrames), 1, "取消第二个请求只发一次 null 关框");
+      await withTimeout(secondOpen, "第二个 openFile 结算");
+      return false; // 两个 openFile 均已结算：不再走默认 decision
+    },
+  });
+  assert.strictEqual(replaced.prompts.length, 2, "替换过程发两次新 prompt（不插中间 null）");
+  assert.strictEqual(replaced.nullPromptsToView, 1, "仅第二次请求取消时发一帧 null");
+  assert.deepStrictEqual(replaced.opened, [], "旧请求被替换取消 + 新请求取消：不打开任何文件");
+  assert.deepStrictEqual(replaced.external, []);
+  assert.deepStrictEqual(replaced.settingsUpdates, []);
+  assert.strictEqual(replaced.pendingRequests, 0);
+}
+function resultFrameCount(frames: { frame: HostToWebview }[]): number {
+  return frames.filter((entry) => entry.frame.type === "ui/fileOpenPrompt").length;
+}
+console.log("fileOpenChoice: 错视图 / 错 id / 非法字段 / 不可重放 / 同窗口替换 ✓");
+function resultNullFrames(frames: { target: "all" | string; frame: HostToWebview }[]): number {
+  return frames.filter((entry) => entry.frame.type === "ui/fileOpenPrompt" && entry.frame.prompt === null).length;
+}
+
+// 6u. 生命周期清理：绑定变化推 null 关框并结算；ready 重载只清挂起；unbindView / dispose 清挂起。
+{
+  // 1) 绑定变化（A→B）：noteViewBindingChanged 主动推 null 给存活窗口，promise 以取消结算。
+  {
+    const result = await scenario({
+      openWith: "choose",
+      choice: "vscode",
+      onPrompt: async (ctx) => {
+        (ctx.controller as unknown as ControllerInternals).noteViewBindingChanged(VIEW);
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "vscode", remember: true });
+      },
+    });
+    assert.strictEqual(result.prompts.length, 1);
+    assert.strictEqual(result.nullPromptsToView, 1, "绑定变化必须向存活窗口推 prompt:null");
+    assert.deepStrictEqual(result.opened, [], "绑定变化后迟到 decision 不再打开");
+    assert.deepStrictEqual(result.external, []);
+    assert.deepStrictEqual(result.settingsUpdates, []);
+    assert.strictEqual(result.pendingRequests, 0);
+  }
+  // 2) ready 重载：只清挂起、不推 null（新页面本来就没有旧模态）；旧 id decision 被拒。
+  {
+    const result = await scenario({
+      openWith: "choose",
+      choice: "vscode",
+      onPrompt: async (ctx) => {
+        await ctx.controller.handle({ type: "ready" } as unknown as WebviewToHost, VIEW);
+        assert.strictEqual(resultNullFrames(ctx.hostFrames), 0, "ready 不向新页面推 prompt:null");
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "vscode", remember: true });
+      },
+    });
+  assert.strictEqual(result.nullPromptsToView, 0);
+    assert.deepStrictEqual(result.opened, [], "ready 后旧 requestId 不得再触发打开");
+    assert.strictEqual(result.pendingRequests, 0);
+  }
+  // 3) unbindView（窗口销毁）：只清挂起、不推 null；同 id 重建视图收到旧 decision 也无效。
+  {
+    const result = await scenario({
+      openWith: "choose",
+      choice: "vscode",
+      onPrompt: async (ctx) => {
+        const c = ctx.controller as unknown as {
+          unbindView: (viewId: string) => void;
+          viewSessions: Map<string, string>;
+          viewBindings: Map<string, number>;
+          viewOrder: string[];
+        };
+        c.unbindView(VIEW);
+        assert.strictEqual(resultNullFrames(ctx.hostFrames), 0, "unbindView 不向已销毁窗口推 null");
+        // 同 id 重建并绑回同会话：新世代仍拒绝旧 decision。
+        c.viewSessions.set(VIEW, SESSION);
+        c.viewBindings.set(VIEW, ++(ctx.controller as unknown as ControllerInternals).viewBindingSeq);
+        c.viewOrder.push(VIEW);
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "externalDefault", remember: true });
+      },
+    });
+    assert.deepStrictEqual(result.opened, []);
+    assert.deepStrictEqual(result.external, []);
+    assert.strictEqual(result.pendingRequests, 0);
+  }
+  // 4) dispose：清理挂起且不发 null 帧，promise 结算不打开。
+  {
+    const result = await scenario({
+      openWith: "choose",
+      choice: "vscode",
+      onPrompt: async (ctx) => {
+        ctx.controller.dispose();
+        assert.strictEqual(resultNullFrames(ctx.hostFrames), 0);
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "vscode", remember: false });
+      },
+    });
+    assert.deepStrictEqual(result.opened, []);
+    assert.deepStrictEqual(result.external, []);
+    assert.strictEqual(result.pendingRequests, 0);
+  }
+  // 5) 换连接 adoptClient：向存活窗口推 null 并作废打开。
+  {
+    const result = await scenario({
+      openWith: "choose",
+      choice: "vscode",
+      onPrompt: async (ctx) => {
+        (ctx.controller as unknown as ControllerInternals).adoptClient({
+          baseUrl: "http://127.0.0.1:7777",
+          getJson: async () => undefined,
+        });
+        await ctx.sendDecision({ requestId: ctx.prompt!.requestId, choice: "vscode", remember: false });
+      },
+    });
+    assert.strictEqual(result.nullPromptsToView, 1, "换连接推 null 关框");
+    assert.deepStrictEqual(result.opened, []);
+    assert.strictEqual(result.pendingRequests, 0);
+  }
+}
+console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adoptClient 清理 ✓");
+
+// 6v. 单步「记住」：vscode 与外部都在本次成功后写全局；仅本次不写；复用不重复写不弹提示。
+{
+  // VS Code 只读 + remember:true 也记住；再次打开直接复用不弹窗。
+  const firstVscode = await scenario({ openWith: "choose", choice: "vscode", remember: true });
+  assert.strictEqual(firstVscode.prompts.length, 1, "无记忆只弹一次单步模态");
+  assert.deepStrictEqual(firstVscode.settingsUpdates, [
+    { key: "fileOpenChoices", value: { ".pptx": "vscode" }, target: vscode.ConfigurationTarget.Global },
+  ]);
+  assert.ok(
+    firstVscode.informationMessages.some(
+      (message) => message.includes(".pptx") && message.includes("dshChat.fileOpenChoices") && message.includes("remove"),
+    ),
+    "保存成功提示应包含扩展名、设置键和清除方法",
+  );
+  assert.strictEqual(firstVscode.informationMessages.length, 1);
+  const againVscode = await scenario({ openWith: "choose", settings: { ".pptx": "vscode" } });
+  assert.strictEqual(againVscode.prompts.length, 0, "已记住 vscode：不再弹模态框");
+  assert.strictEqual(againVscode.opened[0]!.scheme, "dsh-chat-world", "记住 vscode 后按当次 real 打开只读");
+  assert.deepStrictEqual(againVscode.settingsUpdates, []);
+  assert.deepStrictEqual(againVscode.informationMessages, []);
+
+  // VS Code 真实项 + remember:true：成功打开真实文件后保存，当次 real 为 true 开 file。
+  const firstReal = await scenario({ openWith: "choose", real: true, choice: "vscode", remember: true });
+  assert.strictEqual(firstReal.opened[0]!.scheme, "file");
+  assert.strictEqual(firstReal.settingsUpdates.length, 1);
+  // 记忆不记 real：下次 real:false 复用 vscode 时开只读预览。
+  const reuseReadonly = await scenario({ openWith: "choose", real: false, settings: { ".pptx": "vscode" } });
+  assert.strictEqual(reuseReadonly.prompts.length, 0);
+  assert.strictEqual(reuseReadonly.opened[0]!.scheme, "dsh-chat-world");
+
+  // 外部 + remember:true：成功启动后保存；下次复用不弹。
+  const firstExternal = await scenario({
+    openWith: "choose",
+    choice: "externalDefault",
+    remember: true,
+  });
+  assert.strictEqual(firstExternal.prompts.length, 1);
+  assert.deepStrictEqual(firstExternal.external, [{ path: firstExternal.absolutePath, mode: "default" }]);
+  assert.strictEqual(firstExternal.settingsUpdates.length, 1);
+  assert.strictEqual(firstExternal.settingsUpdates[0]!.target, vscode.ConfigurationTarget.Global);
+  assert.deepStrictEqual(firstExternal.settingsUpdates[0]!.value, { ".pptx": "externalDefault" });
+  assert.strictEqual(firstExternal.informationMessages.length, 1);
+  const remembered = firstExternal.settingsUpdates[0]!.value;
+  const second = await scenario({ openWith: "choose", settings: remembered });
+  assert.strictEqual(second.prompts.length, 0, "已记住外部项：不再弹模态框");
+  assert.deepStrictEqual(second.external, [{ path: second.absolutePath, mode: "default" }]);
+  assert.deepStrictEqual(second.opened, []);
+  assert.deepStrictEqual(second.settingsUpdates, [], "复用记忆不重复写设置");
+  assert.deepStrictEqual(second.informationMessages, [], "复用记忆不再提示");
+
+  // 仅本次不写设置；下次仍弹一次。
+  const temporary = await scenario({ openWith: "choose", choice: "externalDefault", remember: false });
+  assert.deepStrictEqual(temporary.settingsUpdates, []);
+  assert.deepStrictEqual(temporary.informationMessages, []);
+  const again = await scenario({ openWith: "choose", choice: "vscode" });
+  assert.strictEqual(again.prompts.length, 1, "上次仅本次：下次仍弹一次单步模态");
+
+  // Ctrl/Cmd 显式 default 忽略记忆且不写记忆。
+  const ctrlDefault = await scenario({ openWith: "default", settings: { ".pptx": "vscode" } });
+  assert.strictEqual(ctrlDefault.prompts.length, 0);
+  assert.deepStrictEqual(ctrlDefault.external, [{ path: ctrlDefault.absolutePath, mode: "default" }]);
+  assert.deepStrictEqual(ctrlDefault.settingsUpdates, []);
+
+  // 坏记忆值回退弹一次模态；保存时保留其它键。
+  const healed = await scenario({
+    openWith: "choose",
+    choice: "externalDefault",
+    remember: true,
+    settings: { ".pptx": "bogus", ".pdf": "vscode", "other-key": true },
+  });
+  assert.strictEqual(healed.prompts.length, 1);
+  assert.deepStrictEqual(healed.settingsUpdates[0]!.value, {
+    ".pptx": "externalDefault",
+    ".pdf": "vscode",
+    "other-key": true,
+  });
+
+  for (const failure of [
+    { vscodeOpenFails: true },
+    { real: true, stale: { when: "hostRead", target: "binding" } },
+    { frame: { line: 2 }, stale: { when: "docLoad", target: "view" } },
+  ] as const) {
+    const failed = await scenario({ openWith: "choose", choice: "vscode", remember: true, ...failure });
+    assert.strictEqual(failed.prompts.length, 1);
+    assert.deepStrictEqual(failed.opened, []);
+    assert.deepStrictEqual(failed.settingsUpdates, [], "VS Code 打开失败或过期时不保存偏好");
+    assert.deepStrictEqual(failed.informationMessages, []);
+  }
+
+  // 保存抛错：本次打开已完成（vscode 档），只记日志不弹成功提示、不写全局值。
+  const saveFailedVscode = await scenario({
+    openWith: "choose",
+    choice: "vscode",
+    remember: true,
+    failSave: true,
+  });
+  assert.strictEqual(saveFailedVscode.opened.length, 1, "写设置失败不阻断本次打开");
+  assert.deepStrictEqual(saveFailedVscode.settingsUpdates, []);
+  assert.deepStrictEqual(saveFailedVscode.informationMessages, [], "写设置失败不弹已记住提示");
+
+  const saveFailedExternal = await scenario({
+    openWith: "choose",
+    choice: "externalDefault",
+    remember: true,
+    failSave: true,
+  });
+  assert.strictEqual(saveFailedExternal.external.length, 1, "写设置失败不影响外部打开结果");
+  assert.deepStrictEqual(saveFailedExternal.informationMessages, []);
+}
+console.log("fileOpenChoice: 单步记住（vscode / 外部 / 成功后保存 / 复用 / 失败不写） ✓");
+
+// 6w. 工作区覆盖隔离：工作区 fileOpenChoices 不生效也不混入全局；远端不显示也不复用外部项。
+{
+  // 工作区覆盖 externalDefault：全局无值时必须弹模态，且不会自动启动外部。
+  const wsOnly = await scenario({
+    name: "report.pdf",
+    openWith: "choose",
+    choice: "vscode",
+    workspaceSettings: { ".pdf": "externalDefault" },
+  });
+  assert.strictEqual(wsOnly.prompts.length, 1, "工作区覆盖不得被当成全局记忆复用");
+  assert.strictEqual(wsOnly.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(wsOnly.external, []);
+
+  // 工作区覆盖 vscode 但全局已记忆 externalDefault：仍按全局记忆走外部，不受工作区覆盖干扰。
+  const globalWins = await scenario({
+    name: "report.pdf",
+    openWith: "choose",
+    settings: { ".pdf": "externalDefault" },
+    workspaceSettings: { ".pdf": "vscode" },
+  });
+  assert.strictEqual(globalWins.prompts.length, 0, "忽略工作区覆盖，复用全局 externalDefault");
+  assert.deepStrictEqual(globalWins.external, [{ path: globalWins.absolutePath, mode: "default" }]);
+
+  // 工作区覆盖含其它扩展名（如 .xlsx）：保存 .pdf 记忆时绝不把工作区的 .xlsx 写进全局。
+  const noPollution = await scenario({
+    name: "report.pdf",
+    openWith: "choose",
+    choice: "vscode",
+    remember: true,
+    workspaceSettings: { ".pdf": "externalDefault", ".xlsx": "externalDefault" },
+  });
+  assert.strictEqual(noPollution.prompts.length, 1);
+  assert.strictEqual(noPollution.settingsUpdates.length, 1);
+  assert.deepStrictEqual(noPollution.settingsUpdates[0]!.value, { ".pdf": "vscode" }, "不把工作区值写进全局记忆");
+
+  // 远端不显示外部项：prompt.choices 仅 ['vscode']（在 6o 也已覆盖，这里再钉住 Windows 本地外部门禁不变）。
+  const remotePrompt = await scenario({
+    name: "report.pdf",
+    openWith: "choose",
+    choice: "vscode",
+    remoteName: "ssh-remote",
+  });
+  assert.deepStrictEqual(remotePrompt.prompt!.choices, ["vscode"]);
+}
+console.log("fileOpenChoice: 工作区覆盖隔离与远端可用项 ✓");

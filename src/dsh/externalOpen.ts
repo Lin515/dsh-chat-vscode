@@ -6,9 +6,8 @@
  *
  * 本文件不碰 `vscode`、不启动进程：可在离线测试里直接断言。
  */
-
-/** 打开的三种选择。 */
-export type FileOpenChoice = "vscode" | "externalDefault" | "externalOther";
+import { fileOpenExtension, type FileOpenChoice } from "../shared/fileOpen";
+import { isRecord } from "../shared/jsonValue";
 
 /** 系统外部打开方式：默认关联程序 / 系统「打开方式」对话框。 */
 export type ExternalOpenMode = "default" | "other";
@@ -39,14 +38,57 @@ export function externalPathRejection(path: string): ExternalPathRejection | und
 }
 
 /**
- * 当前平台可用的选项顺序；`vscode` 永远在前（VS Code 按本次点击意图打开只读预览或真实文件）。
+ * 当前环境可用的选项顺序；`vscode` 永远在前（VS Code 按本次点击意图打开只读预览或真实文件）。
  *
- * 「用其他程序打开」依赖 Windows 的 OpenAs 动词，目前只在 win32 提供。
+ * 「用其他程序打开」依赖 Windows 的 OpenAs 动词，目前只在 win32 提供；
+ * 远端窗口（`remote === true`）本机程序无法打开远端原件，只提供 `vscode`。
  */
-export function fileOpenChoices(platform: NodeJS.Platform = process.platform): FileOpenChoice[] {
+export function fileOpenChoices(
+  platform: NodeJS.Platform = process.platform,
+  remote = false,
+): FileOpenChoice[] {
+  if (remote) return ["vscode"];
   return platform === "win32"
     ? ["vscode", "externalDefault", "externalOther"]
     : ["vscode", "externalDefault"];
+}
+
+function isRememberedChoice(value: unknown): value is FileOpenChoice {
+  return value === "vscode" || value === "externalDefault" || value === "externalOther";
+}
+
+/**
+ * 从设置对象读取「记住的打开方式」：只认 `dshChat.fileOpenChoices` 里当前扩展名对应的合法值。
+ *
+ * 设置形状异常、值不是三个合法选项之一、或文件不在 `shared/fileOpen` 清单内时返回
+ * undefined，调用方回到选择器（坏设置不能让打开链路失效）。
+ */
+export function rememberedFileOpenChoice(
+  settings: unknown,
+  path: string,
+): FileOpenChoice | undefined {
+  const extension = fileOpenExtension(path);
+  if (extension === undefined) return undefined;
+  if (!isRecord(settings)) return undefined;
+  const value = settings[extension];
+  return isRememberedChoice(value) ? value : undefined;
+}
+
+/**
+ * 生成记住 `choice` 之后的新设置对象（保留其它扩展名与用户手写的其它键）。
+ *
+ * 只做浅拷贝；不修改入参。文件不在清单内或 choice 非法时返回 undefined（不写设置）。
+ */
+export function rememberFileOpenChoice(
+  settings: unknown,
+  path: string,
+  choice: FileOpenChoice,
+): Record<string, unknown> | undefined {
+  const extension = fileOpenExtension(path);
+  if (extension === undefined || !isRememberedChoice(choice)) return undefined;
+  const base = isRecord(settings) ? { ...settings } : {};
+  base[extension] = choice;
+  return base;
 }
 
 /**

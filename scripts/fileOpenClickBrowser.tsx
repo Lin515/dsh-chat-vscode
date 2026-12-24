@@ -3,11 +3,14 @@ import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { MessageView, ToolCallView } from "../src/shared/chat";
+import type { FileOpenChoice, FileOpenPrompt } from "../src/shared/fileOpen";
 import { ChangesCard } from "../src/webview/components/ChangesCard";
+import { FileOpenPromptLayer } from "../src/webview/components/FileOpenDialog";
 import { Message } from "../src/webview/components/Message";
 import { Markdown } from "../src/webview/components/Markdown";
 import { FileChips, ToolRow } from "../src/webview/components/Rows";
 import { ToolCardBody } from "../src/webview/components/ToolCards";
+import { dispatchEscape } from "../src/webview/escapeOwner";
 import { fileLinkPort } from "../src/webview/fileLinks";
 import { fileOpenPolicy, type FileOpenPolicy } from "../src/webview/fileOpenPort";
 import { FileOpenPolicyContext } from "../src/webview/fileOpenPolicyContext";
@@ -447,6 +450,49 @@ export async function run(): Promise<{ checks: number }> {
         `${policyLabel} 改动卡片普通单击看改动，仍保留 Alt 提示：${row.title}`,
       );
     }
+
+    // 通过生产消息桥驱动对话框，而不是直接调用组件回调。
+    show(<FileOpenPromptLayer />);
+    const prompt: FileOpenPrompt = {
+      requestId: 1, fileName: "manual.PDF", extension: ".pdf", real: false,
+      choices: ["vscode", "externalDefault", "externalOther"],
+    };
+    const receive = (value: FileOpenPrompt | null) => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "ui/fileOpenPrompt", prompt: value } }));
+    };
+    const push = (value: FileOpenPrompt | null) => flushSync(() => receive(value));
+    const checkbox = () => find('dialog[open] input[type="checkbox"]') as HTMLInputElement;
+    const decision = (requestId: number, choice: FileOpenChoice | null, remember = false) =>
+      ({ type: "fileOpenDecision", requestId, choice, remember });
+    push(prompt);
+    check(!checkbox().checked && host.querySelectorAll("input").length === 1, "只有默认关闭的记忆勾选框，无搜索框");
+    check(find("dialog").textContent?.includes(prompt.fileName), "显示原始文件名");
+    check(checkbox().labels?.[0]?.textContent?.includes(prompt.extension), "勾选框说明含规范化扩展名");
+    flushSync(() => checkbox().click());
+    check(checkbox().checked && !frames.length, "勾选只更新本地状态，不提前保存");
+    click(find('[data-choice="externalDefault"]'), {}, decision(1, "externalDefault", true), "选择程序同时提交记忆");
+    check(!host.querySelector("dialog"), "提交后无二次确认");
+    push({ ...prompt, requestId: 2, real: true, choices: ["vscode"] });
+    check(!checkbox().checked && host.querySelectorAll("[data-choice]").length === 1, "新请求重置勾选且只呈现可用项");
+    click(find('[data-choice="vscode"]'), {}, decision(2, "vscode"), "默认仅本次");
+    push({ ...prompt, requestId: 3 });
+    flushSync(() => checkbox().click());
+    flushSync(() => check(dispatchEscape(new KeyboardEvent("keydown", { key: "Escape" })) === "layer", "Esc 被模态层消费"));
+    check(canonical(frames.splice(0)) === canonical([decision(3, null)]) && !host.querySelector("dialog"), "Esc 取消且不记忆");
+    push({ ...prompt, requestId: 4 });
+    flushSync(() => checkbox().click());
+    const oldOption = find('[data-choice="externalDefault"]');
+    flushSync(() => {
+      receive({ ...prompt, requestId: 5, fileName: "deck.pptx", extension: ".pptx" });
+      check(oldOption.isConnected, "模拟新请求到达、旧按钮仍在界面的时间窗口");
+      oldOption.click();
+    });
+    check(find("dialog").textContent?.includes("deck.pptx") && !frames.length, "旧按钮不得为新文件提交选择");
+    check(!checkbox().checked && !frames.length, "宿主替换请求不继承上次勾选");
+    click(find(".file-open-close"), {}, decision(5, null), "关闭只取消当前请求");
+    push({ ...prompt, requestId: 6 });
+    push(null);
+    check(!host.querySelector("dialog") && !frames.length, "宿主撤回不再回传结果");
   } finally {
     flushSync(() => root.unmount());
     host.remove();

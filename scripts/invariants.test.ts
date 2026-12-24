@@ -16,6 +16,18 @@
 import assert from "node:assert";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import * as vscode from "vscode";
+import { fileOpenChoices } from "../src/dsh/externalOpen";
+import {
+  readFileOpenPreference,
+  saveFileOpenPreference,
+} from "../src/dsh/fileOpenPreferences";
+import {
+  configUpdates,
+  resetTestConfig,
+  setTestConfigValue,
+  setTestWorkspaceConfigValue,
+} from "./vscodeTestStub";
 
 /** 递归收集 src 下的 .ts（不含 .d.ts）与 .tsx。 */
 function sourceFiles(dir: string): string[] {
@@ -267,7 +279,8 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   //     （且它决定扩展去连哪一份本机服务），`dshChat.internalCaFile` / `dshChat.externalCaFile`
   //     分别决定内部 / 外部目标额外信任哪个 CA，`dshChat.trustSystemCertificates` 决定是否
   //     信任宿主系统证书库（工作区里的设置文件就能把连接导向伪造的服务）；
-  //     `dshChat.supervisorIdleSec` 决定内部守护进程无控制连接时多久自动退场。
+  //     `dshChat.supervisorIdleSec` 决定内部守护进程无控制连接时多久自动退场；
+  //     `dshChat.fileOpenChoices` 可让正文链接跳过询问，直接请求启动本机程序。
   //     它们都必须是 `machine` 作用域：
   //     工作区（尤其是克隆来的别人的仓库）不许覆盖它们。
   type SettingSchema = { scope?: string; type?: string; default?: unknown; order?: number };
@@ -299,15 +312,12 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "dshChat.externalCaFile",
     "dshChat.trustSystemCertificates",
     "dshChat.supervisorIdleSec",
+    "dshChat.fileOpenChoices",
   ]) {
     assert.strictEqual(
       properties[key]?.scope,
       "machine",
-      `${key} 必须是 "scope": "machine"——否则工作区的 .vscode/settings.json 就能覆盖它` +
-        `（command 是经 shell 执行的命令，url 决定凭据发到哪个服务器，desktopExecutable 是要拉起的可执行文件，` +
-        `internalCaFile / externalCaFile 决定对应目标额外信任哪个 TLS CA，` +
-        `trustSystemCertificates 决定是否信任宿主系统证书库，` +
-        `supervisorIdleSec 决定内部守护进程无控制连接时的自动退场等待）`,
+      `${key} 必须是 "scope": "machine"——否则工作区的 .vscode/settings.json 就能覆盖它`,
     );
   }
   assert.strictEqual(
@@ -388,6 +398,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
           "dshChat.fontSize",
           "dshChat.questionBatch",
           "dshChat.openRealFileOnClick",
+          "dshChat.fileOpenChoices",
         ],
       },
       {
@@ -870,6 +881,70 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   console.log(
     `invariants: 本机路径清零（仓库落盘位置 / 用户主目录 / 本机扩展清单 ${localTokens.length} 条）：扫了 ${files.length} 个文件 ✓`,
   );
+}
+
+// ---------- 8. 记住打开方式只读写用户层，忽略工作区覆盖 ----------
+{
+  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode"]);
+  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode"]);
+  assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "externalDefault", "externalOther"]);
+
+  const allChoices = fileOpenChoices("win32");
+  const deck = join("dir", "deck.PPTX");
+  const stubConfig = vscode.workspace.getConfiguration("dshChat");
+  const originalUpdate = stubConfig.update;
+  try {
+    resetTestConfig();
+    assert.strictEqual(readFileOpenPreference(deck, allChoices), undefined);
+
+    // 只有工作区写了值：即使合并后的 get 能读到，readFileOpenPreference 也必须当没记住。
+    const workspace = { ".pptx": "externalDefault", ".docx": "externalOther" };
+    setTestWorkspaceConfigValue("fileOpenChoices", workspace);
+    assert.deepStrictEqual(stubConfig.get("fileOpenChoices"), workspace, "夹具确认工作区覆盖已生效");
+    assert.strictEqual(readFileOpenPreference(deck, allChoices), undefined);
+
+    // 写入只合全局层：不能把 workspace 里对 .docx 的值带进 Global，也不能覆盖其它全局键。
+    setTestConfigValue("fileOpenChoices", { ".pdf": "externalDefault", ".pptx": "vscode" });
+    assert.strictEqual(readFileOpenPreference(deck, allChoices), "vscode");
+    await saveFileOpenPreference(deck, "externalOther");
+    assert.deepStrictEqual(configUpdates.at(-1), {
+      key: "fileOpenChoices",
+      value: { ".pdf": "externalDefault", ".pptx": "externalOther" },
+      target: vscode.ConfigurationTarget.Global,
+    });
+    assert.strictEqual(readFileOpenPreference(deck, allChoices), "externalOther");
+
+    // 当前环境不支持的选项（如非 Windows 的 externalOther）按未记忆处理。
+    assert.strictEqual(readFileOpenPreference(deck, fileOpenChoices("darwin")), undefined);
+    assert.strictEqual(readFileOpenPreference(deck, fileOpenChoices("win32", true)), undefined);
+
+    // 清单外路径不触发写入。
+    await saveFileOpenPreference(join("dir", "notes.txt"), "vscode");
+    assert.strictEqual(configUpdates.length, 1);
+    assert.strictEqual(readFileOpenPreference(join("dir", "notes.txt"), allChoices), undefined);
+
+    // 写失败必须抛错（不吞错、不弹提示）。
+    stubConfig.update = async () => {
+      throw new Error("fixture: global update failed");
+    };
+    await assert.rejects(saveFileOpenPreference(deck, "vscode"), /fixture: global update failed/);
+
+    // 同一宿主的两个视图可同时提交不同后缀，配置写入完成前 inspect 仍返回旧值。
+    stubConfig.update = async (...args) => {
+      await Promise.resolve();
+      return originalUpdate(...args);
+    };
+    await Promise.all([
+      saveFileOpenPreference("a.html", "vscode"),
+      saveFileOpenPreference("b.epub", "externalDefault"),
+    ]);
+    assert.strictEqual(readFileOpenPreference("a.html", allChoices), "vscode");
+    assert.strictEqual(readFileOpenPreference("b.epub", allChoices), "externalDefault");
+  } finally {
+    stubConfig.update = originalUpdate;
+    resetTestConfig();
+  }
+  console.log("invariants: 记住打开方式只读写 Global、忽略工作区覆盖且不支持的选项按未记忆 ✓");
 }
 
 console.log("\ninvariants: all assertions passed");

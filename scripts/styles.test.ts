@@ -1939,6 +1939,14 @@ console.log("styles: 轨迹整页占用会话窗口（输入区移出布局但�
   const button = rule(".toolbar-preferences-button");
   assert.match(button, /max-width:\s*100%/, "按钮不超出对话框宽度");
   assert.match(button, /overflow-wrap:\s*anywhere/, "按钮文案过长时就地折行");
+
+  const openDialog = rule(".file-open-dialog");
+  assert.match(openDialog, /width:\s*min\(/, "文件选择框不能比窄栏宽");
+  assert.match(openDialog, /max-height:\s*calc\(/, "矮窗口内文件选择框不能超出视口");
+  assert.match(rule(".file-open-body"), /overflow:\s*auto/, "文件选择框内容过高时可滚动");
+  for (const selector of [".file-open-file-name", ".file-open-option-label"]) {
+    assert.match(rule(selector), /text-overflow:\s*ellipsis/, `${selector} 长文本应可省略`);
+  }
 }
 console.log("styles: 失联横幅与新增窄栏元素的可收窄 / 截断语义 ✓");
 

@@ -88,10 +88,5 @@
   "Could not send the shutdown request to the internal DSH supervisor.": "未能向内部 DSH 守护进程发送停止请求。",
   "Internal DSH is disabled because dshChat.command is empty.": "dshChat.command 为空，内部 DSH 已禁用。",
   "Connect to the internal DSH in this window before stopping or restarting it.": "请先在本窗口中连接内部 DSH，再停止或重启它。",
-  "Open the real file in VS Code": "在 VS Code 中打开真实文件",
-  "Open a read-only copy in VS Code": "在 VS Code 中打开只读副本",
-  "Open the local original file with the system default app": "用系统默认程序打开本机原件",
-  "Open the local original file with another program…": "用其他程序打开本机原件…",
-  "Choose how to open {0}": "选择打开 {0} 的方式",
-  "Cancel": "取消"
+  "Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}.": "已记住 {0} 的打开方式。要恢复每次询问，请在设置中搜索 dshChat.fileOpenChoices 并删除 {0} 这一项。"
 }

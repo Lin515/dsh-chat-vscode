@@ -131,8 +131,8 @@
 - [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
 - [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口与正文发帧：点击动作、悬停标题、策略、词典、平台标签，覆盖正文清单、辅助 Markdown、直接按钮、改动入口及两档悬停。
 - [localPath.test.ts](<localPath.test.ts>) — 真实文件一致性准入：平台路径 / 字节纯判据，以及真控制器的外部连接按内容打开、不一致零误读、超限与缺大小回退、原连接只读回退。
-- [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文打开方式选择器的真控制器测试：命中文件的普通 / Alt 选择与取消无动作、门禁与过期复核；VS Code 档真实 / 只读与回退，外部档只接受校验通过的本机原件（UNC 显式拒绝，超限等失败只提示、不打开、不回退），跨平台外部启动命令。
-- [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — 文件打开端口的 jsdom 入口与真实组件点击接线：正文、辅助 Markdown、直接按钮、带坐标芯片与改动卡片的动作、帧字段与悬停随配置同步。
+- [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文文件打开的控制器测试：选择与取消、按扩展名记忆、用户设置隔离、绑定过期、VS Code 档真实 / 只读与回退、外部原件校验与跨平台启动命令。
+- [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — 文件打开端口和单步选择框的 jsdom 点击回归：各入口发帧、悬停、勾选、取消及新请求重置。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。
 - [readingPlacement.test.ts](<readingPlacement.test.ts>) — 阅读定位端口行为断言：release 在写 `scrollTop` 之前、无效目标 no-op、取历史前后各放一次、300 帧跟踪与手势让位、查找两帧等待期的手势 / 切会话 / 换元素竞争（可注入 DOM 与帧源，真调用）。
 - [nodeOpen.test.ts](<nodeOpen.test.ts>) — 折叠节点展开态 + 过程折叠新口径（主动点开跑完不收回、新盒子贴底）。
@@ -233,7 +233,7 @@
 - [i18n.test.ts](<i18n.test.ts>) — 宿主发给 webview 的每条文案可翻 + VS Code 原生 UI 层（`hostText.ts` + l10n bundle）不漂移 + 界面按运行时字符串查表的那几处（工具自有标题）在两份词典里都有译文。
 - [hostLog.test.ts](<hostLog.test.ts>) — 日志写入器在输出通道已关闭时必须活下来（防 `EADDRINUSE` 级联缺陷）。
 - [configChanges.test.ts](<configChanges.test.ts>) — 配置文件热重载：`$events` 的 emit 帧 → 客户端要重读的动作。
-- [invariants.test.ts](<invariants.test.ts>) — 源码级不变量：`switch` 里不得有重复 `case`。
+- [invariants.test.ts](<invariants.test.ts>) — 源码与配置不变量，包括重复 `case`、机器级配置范围、打开偏好的用户层隔离与并发保存。
 - [manifest.test.ts](<manifest.test.ts>) — `package.json` 图标口径（编辑器标题栏「新建对话窗口」必须是鲸鱼），以及发布包白名单与 Node 版本单一来源（`.nvmrc`）。
 - [windowState.test.ts](<windowState.test.ts>) — 工作区窗口状态缓存的跨重启往返语义。
 - [readRange.test.ts](<readRange.test.ts>) — `read` 工具行号区间解析（meta 优先，整篇读取不标注）。
