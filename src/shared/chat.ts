@@ -256,7 +256,8 @@ export interface ToolCallView {
    * 编辑类工具的结构化 diff（edit / str_replace / write）。
    *
    * 展开时优先渲染它而不是 `output` 的确认句；结果带 `meta.diffs` 时以它为准，
-   * 否则用参数里的 old/new 文本兜底（运行中也就能看到将要改什么）。
+   * 否则用参数里的 old/new 文本兜底（运行中就能看到将要改什么；成功结算仍保留
+   * 该预览，edit 失败 / 中断且没有真实结果 diff 时则不挂参数推导的 diff）。
    */
   diff?: DiffHunkView[];
   /** 图片结果（data URL）。 */

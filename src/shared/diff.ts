@@ -212,6 +212,12 @@ function pickString(args: Record<string, unknown>, keys: string[]): string | und
   return undefined;
 }
 
+/** 是否属于用 old/new 参数推导编辑预览的工具（含 `str_replace_editor`）。 */
+export function isEditArgDiffTool(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.includes("edit") || lower.includes("replace");
+}
+
 /**
  * 从工具调用参数推导 diff（结果还没回来时用）。
  *
@@ -221,7 +227,7 @@ function pickString(args: Record<string, unknown>, keys: string[]): string | und
  */
 export function hunksFromToolArgs(name: string, argsRaw: string): DiffHunkView[] | undefined {
   const lower = name.toLowerCase();
-  const isEdit = lower.includes("edit") || lower.includes("replace");
+  const isEdit = isEditArgDiffTool(name);
   const isWrite = !isEdit && (lower.startsWith("write") || lower === "create_file");
   if (!isEdit && !isWrite) return undefined;
 

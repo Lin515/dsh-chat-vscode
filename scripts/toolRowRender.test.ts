@@ -30,6 +30,7 @@ import { altLabel, modifierLabel } from "../src/webview/modifierLabel";
 
 const { ToolRow, modifierTargetOf } = await import("../src/webview/components/Rows");
 const { TextsContext, dictionaryFor } = await import("../src/webview/texts");
+const { SessionAdapter } = await import("../src/dsh/adapter");
 const alt = altLabel();
 const modifier = modifierLabel();
 
@@ -58,6 +59,28 @@ function render(
       }),
     ),
   );
+}
+
+/**
+ * 用真实 `SessionAdapter` 折事件，取回目标调用最后下发的工具视图。
+ *
+ * 这里不看适配器内部字段，只消费它真正发给界面的 `message/append` /
+ * `message/segment` 帧；测试随后把同一份视图交给 `ToolRow` 做 SSR。
+ */
+function toolFromAdapter(callId: string, events: ReadonlyArray<Record<string, unknown>>): ToolCallView {
+  const tools = new Map<string, ToolCallView>();
+  const adapter = new SessionAdapter((frame) => {
+    if (
+      (frame.type === "message/append" || frame.type === "message/segment") &&
+      frame.segment.kind === "tool"
+    ) {
+      tools.set(frame.segment.tool.id, frame.segment.tool);
+    }
+  });
+  for (const event of events) adapter.applyEvent(event as never);
+  const tool = tools.get(callId);
+  assert.ok(tool, `适配器应通过消息帧下发 ${callId}`);
+  return tool;
 }
 
 const SKILL_OUTPUT = [
@@ -360,6 +383,114 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
   assert.ok(!diffWrite.includes("io-section") && !diffWrite.includes("Wrote a.ts"), "有效 diff 接管后不重复渲染成功回执");
 }
 console.log("toolRowRender: 文件修改行仅成功且无 diff 时省略通用 IN/OUT，失败/中断/无效 write 回退保留参数、错误与复制 ✓");
+
+// ---------- 3a-bis. 真实适配器链路：失败 / 中断 edit 的参数回退与结果 diff 优先 ----------
+{
+  const args = { file_path: "src/a.ts", old_string: "const before = 1;", new_string: "const after = 2;" };
+  const call = (seq: number, callId: string, name: string, value: unknown) => ({
+    type: "tool/call", seq, time: 1000 + seq * 10,
+    data: { callId, name, arguments: JSON.stringify(value) },
+  });
+  const result = (seq: number, callId: string, text: string, options: { isError?: boolean; meta?: unknown } = {}) => ({
+    type: "tool/result", seq, time: 1000 + seq * 10,
+    data: {
+      turn: 1, step: 1, ...(options.meta === undefined ? {} : { meta: options.meta }),
+      message: {
+        id: `m-${callId}`, role: "tool", toolCallId: callId, isError: options.isError === true,
+        content: [{ type: "text", text }], source: { kind: "tool", callId },
+      },
+    },
+  });
+  const zh = dictionaryFor("zh");
+  const copyCount = (html: string, title: string) => html.split(`title="${title}"`).length - 1;
+  const rowBodies = (html: string) => (html.match(/class="row-body(?!-)/g) ?? []).length;
+  const fallback = (tool: ToolCallView, label: string) => {
+    assert.strictEqual(tool.diff, undefined, `${label}: 不保留参数推导 diff`);
+    const html = render(tool);
+    assert.ok(html.includes("&quot;old_string&quot;") && html.includes("&quot;new_string&quot;"), `${label}: 显示完整原参数`);
+    assert.ok(html.includes("const before = 1;") && html.includes("const after = 2;"), `${label}: 参数值完整`);
+    assert.ok(!html.includes("diff-hunk") && !html.includes("diff-lang"), `${label}: 不渲染参数 diff`);
+    assert.strictEqual(rowBodies(html), 1, `${label}: 唯一阅读外框`);
+    assert.strictEqual((html.match(/&quot;old_string&quot;/g) ?? []).length, 1, `${label}: 原参数只有一份正文`);
+    assert.strictEqual(copyCount(html, zh.toolCopyInput), 1, `${label}: 一份输入局部复制`);
+    return html;
+  };
+
+  // 失败：isError 结果没有 meta.diffs；迟到的完整 tool/call 也不能把推导 diff 挂回来。
+  const failedId = "call-adapter-edit-failed";
+  const failedEvents = [call(1, failedId, "edit", args), result(2, failedId, "Error: old_string not found", { isError: true })];
+  const failed = toolFromAdapter(failedId, failedEvents);
+  assert.strictEqual(failed.status, "error");
+  const failedHtml = fallback(failed, "失败 edit");
+  assert.ok(failedHtml.includes("Error: old_string not found"), "失败 edit 显示错误结果");
+  assert.strictEqual(copyCount(failedHtml, zh.toolCopyOutput), 1, "失败 edit 一份输出局部复制");
+  const lateFailed = toolFromAdapter(failedId, [...failedEvents, call(3, failedId, "edit", args)]);
+  assert.strictEqual(lateFailed.status, "error", "迟到的 tool/call 不改回运行中");
+  assert.strictEqual(lateFailed.diff, undefined, "迟到参数不重新挂上推导 diff");
+
+  // 中断：turn/end abort 合成未结算调用，没有真实结果 diff。
+  const stoppedId = "call-adapter-edit-interrupted";
+  const stopped = toolFromAdapter(stoppedId, [
+    { type: "turn/start", seq: 1, time: 1000, data: { turn: 1 } },
+    call(2, stoppedId, "edit", args),
+    { type: "turn/end", seq: 3, time: 1040, data: { turn: 1, reason: { kind: "aborted" } } },
+  ]);
+  assert.strictEqual(stopped.status, "stopped");
+  const stoppedHtml = fallback(stopped, "中断 edit");
+  assert.strictEqual(copyCount(stoppedHtml, zh.toolCopyOutput), 0, "合成中断无结果正文，不给空输出复制");
+
+  // 真实结果 diff 始终优先：成功、失败都取 meta.diffs；失败同时保留错误正文。
+  const metaArgs = { file_path: "src/a.ts", old_string: "PARAM_OLD", new_string: "PARAM_NEW" };
+  const meta = { diffs: [{ path: "src/a.ts", oldText: "RESULT_OLD", newText: "RESULT_NEW" }] };
+  const hasResultDiff = (tool: ToolCallView) =>
+    tool.diff?.some((hunk) => hunk.lines.some((line) => line.text === "RESULT_NEW")) === true;
+  for (const isError of [false, true]) {
+    const callId = `call-adapter-edit-meta-${isError ? "failed" : "ok"}`;
+    const events = [
+      call(1, callId, "edit", metaArgs),
+      result(2, callId, isError ? "Error: partially applied" : "Success. Updated the following files:", { isError, meta }),
+    ];
+    const settled = toolFromAdapter(callId, events);
+    assert.strictEqual(settled.status, isError ? "error" : "ok");
+    assert.ok(hasResultDiff(settled), `${isError ? "失败" : "成功"} edit 优先取结果 meta.diffs`);
+    const html = render(settled);
+    assert.ok(html.includes("RESULT_NEW") && !html.includes("PARAM_OLD") && !html.includes("&quot;old_string&quot;"), "真实结果 diff 接管正文，不回退参数");
+    if (isError) {
+      assert.ok(html.includes("Error: partially applied"), "失败 edit 的 diff 与错误同时显示");
+      assert.strictEqual(copyCount(html, zh.toolCopyOutput), 1, "失败 edit 的 diff 与错误输出保留局部复制");
+      assert.ok(hasResultDiff(toolFromAdapter(callId, [...events, call(3, callId, "edit", metaArgs)])), "迟到 tool/call 不覆盖真实结果 diff");
+    }
+  }
+
+  // 成功与运行中的参数预览继续保留；write 与 apply_patch 行为不变。
+  const runningId = "call-adapter-edit-running";
+  const running = toolFromAdapter(runningId, [call(1, runningId, "edit", metaArgs)]);
+  assert.strictEqual(running.status, "running");
+  assert.ok(running.diff?.length, "运行中保留参数预览");
+  const runningHtml = render(running);
+  assert.ok(runningHtml.includes("PARAM_NEW") && !runningHtml.includes("&quot;old_string&quot;"), "运行中预览进入正文");
+  const okId = "call-adapter-edit-ok";
+  const ok = toolFromAdapter(okId, [call(1, okId, "edit", metaArgs), result(2, okId, "Success. Updated the following files:")]);
+  assert.ok(ok.status === "ok" && (ok.diff?.length ?? 0) > 0 && render(ok).includes("PARAM_NEW"), "成功且无 meta.diffs 仍保留参数预览");
+
+  const writeId = "call-adapter-write-failed";
+  const failedWrite = toolFromAdapter(writeId, [
+    call(1, writeId, "write", { file_path: "src/a.ts", content: "write body" }),
+    result(2, writeId, "Error: write failed", { isError: true }),
+  ]);
+  assert.ok(failedWrite.status === "error" && (failedWrite.diff?.length ?? 0) > 0, "失败 write 的参数预览保持既有行为");
+  assert.ok(render(failedWrite).includes("write body"), "失败 write 仍显示既有正文");
+
+  const patchId = "call-adapter-patch-failed";
+  const failedPatch = toolFromAdapter(patchId, [
+    call(1, patchId, "apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** End Patch" }),
+    result(2, patchId, "Error: patch failed", { isError: true }),
+  ]);
+  assert.ok(failedPatch.status === "error" && failedPatch.diff === undefined, "apply_patch 无参数推导 diff，行为不变");
+  const patchHtml = render(failedPatch);
+  assert.ok(patchHtml.includes("*** Begin Patch") && patchHtml.includes("Error: patch failed") && !patchHtml.includes("diff-hunk"), "失败 apply_patch 仍显示原参数与错误");
+}
+console.log("toolRowRender: 真实适配器下失败/中断 edit 回退原参数与错误，真实结果 diff、成功与运行中预览及 write/apply_patch 行为保持 ✓");
 
 // ---------- 3b. 成功且无 diff、无目标列表的单文件 apply_patch：有效查看动作让行保持可开合 ----------
 {

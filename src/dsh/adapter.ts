@@ -20,7 +20,7 @@ import type {
   ToolCallView,
   UsageView,
 } from "../shared/chat";
-import { hunksFromMeta, hunksFromToolArgs } from "../shared/diff";
+import { hunksFromMeta, hunksFromToolArgs, isEditArgDiffTool } from "../shared/diff";
 import {
   parseCatalogEntries,
   parseInstructionChanges,
@@ -3564,7 +3564,12 @@ export class SessionAdapter {
         segment.tool.detail = summary.detail;
         segment.tool.command = summary.command;
         segment.tool.input = argsRaw;
-        segment.tool.diff = summary.diff;
+        // 已结算的失败 / 中断 edit 不重新挂上参数推导的预览（那会再次遮住原参数）；
+        // 已有的 diff 只可能是真实结果带来的，必须保留。运行中 / 成功仍随参数刷新。
+        const keepSettledEditDiff =
+          (segment.tool.status === "error" || segment.tool.status === "stopped") &&
+          isEditArgDiffTool(name);
+        if (!keepSettledEditDiff) segment.tool.diff = summary.diff;
         segment.tool.todo = summary.todo;
         segment.tool.filePath = filePath;
         segment.tool.fileTargets = name !== "apply_patch" ? undefined : applyPatchTargetsOf({
@@ -3768,6 +3773,11 @@ export class SessionAdapter {
     // 结果里的真实 hunk（3 行上下文，由工具自己算）优先于参数推导的预览
     const fromMeta = hunksFromMeta(meta);
     if (fromMeta) tool.diff = fromMeta;
+    else if ((failedRow || options.interrupted) && isEditArgDiffTool(tool.name)) {
+      // 失败 / 中断且没有真实结果 diff：edit 的 old/new 推导只是成功前的预览，
+      // 不能当作结果 diff 遮住原参数与错误。write 的参数预览保持既有行为。
+      tool.diff = undefined;
+    }
     // 读取节点：只读了一段时把行号记下来，界面缀在文件名后（整篇读取不标注）
     if (!failed && !options.interrupted) tool.readLines = readLinesOf(tool, output, meta);
     // 图片结果：`read_image` 回带一个 image 内容块，`attachment` 是**不透明句柄**
