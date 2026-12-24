@@ -420,41 +420,49 @@ function DetailItem({
 
 /**
  * 展开区详情体：渲染记录值、字段、状态、分组、Markdown 与代码块。
- * 外层 `.row-body.tool-special` 的公共去框由行壳样式负责；这里只画内部卡片。
+ * 它是 `.row-body.tool-detail` 里的一个 `.tool-section`：caption 固定、`.td-body`
+ * 独立滚动；外框与段间分隔由行壳的统一布局负责。
  */
 export function ToolDetails({ view }: { view: DetailsView }) {
   const texts = useTexts();
   const locale = useLocale() ?? textsLocale(texts);
   const render = (value: DetailsText): string => detailText(value, texts, locale);
+  const singleCode =
+    view.items.length === 1 &&
+    view.items[0]?.code !== undefined &&
+    view.items[0].groups === undefined &&
+    view.unchanged === undefined;
   return (
-    <div
-      className="td-root"
+    <section
+      className="tool-section td-root"
       data-compact={view.compact || undefined}
       data-caption={view.caption !== undefined || undefined}
     >
-      {view.caption !== undefined && <div className="td-caption">{render(view.caption)}</div>}
-      {view.items.length === 0 ? (
-        <p className="td-empty">{view.empty === undefined ? "" : render(view.empty)}</p>
-      ) : (
-        <ul className="td-list">
-          {view.items.map((item, index) => (
-            <DetailItem key={index} item={item} texts={texts} locale={locale} />
-          ))}
-        </ul>
-      )}
-      {view.unchanged !== undefined && (
-        <details className="td-unchanged">
-          <summary>
-            <IconChevronRight size={12} />
-            {render(view.unchanged.label)}
-          </summary>
+      {view.caption !== undefined && <div className="tool-section-head td-caption">{render(view.caption)}</div>}
+      <div className={`tool-section-body td-body${singleCode ? " is-single-code" : ""}`}>
+        {view.items.length === 0 ? (
+          <p className="td-empty">{view.empty === undefined ? "" : render(view.empty)}</p>
+        ) : (
           <ul className="td-list">
-            {view.unchanged.items.map((item, index) => (
+            {view.items.map((item, index) => (
               <DetailItem key={index} item={item} texts={texts} locale={locale} />
             ))}
           </ul>
-        </details>
-      )}
-    </div>
+        )}
+        {view.unchanged !== undefined && (
+          <details className="td-unchanged">
+            <summary>
+              <IconChevronRight size={12} />
+              {render(view.unchanged.label)}
+            </summary>
+            <ul className="td-list">
+              {view.unchanged.items.map((item, index) => (
+                <DetailItem key={index} item={item} texts={texts} locale={locale} />
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </section>
   );
 }

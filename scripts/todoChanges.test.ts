@@ -610,7 +610,7 @@ function renderTodo(changes: NonNullable<ToolCallView["todoChanges"]>, locale: "
     createElement(
       TextsContext.Provider,
       { value: texts },
-      createElement("div", { className: "row-body tool-special todo-changes-body" }, createElement(TodoChanges, { changes })),
+      createElement("div", { className: "row-body tool-detail" }, createElement(TodoChanges, { changes })),
     ),
   );
 }
@@ -704,7 +704,11 @@ console.log("todoRender: 移动标注 / 不可比较 / 首次空清单 / 无变�
   assert.ok(html.includes("0/5 已完成 · Build"), "进度摘要含首个进行中项");
   assert.ok(html.includes('class="row-detail-name">0/5 已完成 · Build</span>') && !html.includes("row-detail-dir"), "进度分数不能被拆成目录与文件名");
   assert.ok(html.includes("新增 1 · 更新 1 · 移除 1 · +2"), `行尾差异摘要与 +N 按官方顺序拼接：${html}`);
-  assert.ok(html.includes("row-body tool-special todo-changes-body"), "详情卡挂在不带框的 row-body.tool-special 内");
+  assert.ok(
+    html.includes('class="row-body tool-detail"') && html.includes('class="tool-section todo-detail"') &&
+      html.includes("tool-section-head todo-detail-caption") && html.includes("tool-section-body todo-detail-body"),
+    "待办差异卡是统一外框里的一个 tool-section，抬头固定、正文独立滚动",
+  );
   assert.ok(html.includes("与上次清单相比") && html.includes("todo-detail-unchanged"));
   assert.ok(!html.includes("io-label") && !html.includes("&quot;todos&quot;"), "有差异卡时不再渲染通用 IN/OUT");
   assert.ok(!html.includes("Updated todo list: 0 pending"), "结果回执正文不混进差异卡");
@@ -723,7 +727,7 @@ console.log("todoRender: 移动标注 / 不可比较 / 首次空清单 / 无变�
     output: undefined,
   };
   const runningHtml = renderRow(running, "zh");
-  assert.ok(runningHtml.includes("row-running") && !runningHtml.includes("todo-changes-body"));
+  assert.ok(runningHtml.includes("row-running-section") && !runningHtml.includes("todo-changes-body"));
   const failed: ToolCallView = {
     ...tool,
     status: "error",
@@ -731,7 +735,7 @@ console.log("todoRender: 移动标注 / 不可比较 / 首次空清单 / 无变�
     output: "boom",
   };
   const failedHtml = renderRow(failed, "zh");
-  assert.ok(failedHtml.includes("io-card") && failedHtml.includes("boom") && !failedHtml.includes("todo-changes-body"));
+  assert.ok(failedHtml.includes("io-section") && failedHtml.includes("boom") && !failedHtml.includes("todo-changes-body"));
   assert.ok(!failedHtml.includes("新增 1"), "错误行不显示差异摘要");
   const bad: ToolCallView = {
     ...tool,
@@ -740,7 +744,7 @@ console.log("todoRender: 移动标注 / 不可比较 / 首次空清单 / 无变�
     todoChanges: undefined,
   };
   const badHtml = renderRow(bad, "zh");
-  assert.ok(badHtml.includes("更新任务清单") && badHtml.includes("io-card") && !badHtml.includes("todo-changes-body"), "坏参数仍显示待办节点名，但展开体回退通用 IN/OUT");
+  assert.ok(badHtml.includes("更新任务清单") && badHtml.includes("io-section") && !badHtml.includes("todo-changes-body"), "坏参数仍显示待办节点名，但展开体回退通用 IN/OUT");
 }
 console.log("todoRender: 行摘要 / 差异摘要 +N / 详情卡替代 IN/OUT / 回退 ✓");
 
@@ -763,18 +767,14 @@ console.log("todoRender: 行尾摘要的零变化 / 不可比较分支 ✓");
     assert.ok(match, `todoChanges.css 缺少选择器 ${selector}`);
     return match[1] ?? "";
   };
-  const shell = rule(".row-body.tool-special.todo-changes-body");
-  for (const declaration of ["padding: 0", "border: 0", "background: none", "max-height: none", "overflow: visible"]) {
-    assert.ok(shell.includes(declaration), `待办挂载位应去掉外框并放开限高：${declaration}`);
-  }
   const root = rule(".todo-detail");
-  assert.match(root, /margin:\s*calc\(4 \* var\(--dp\)\) 0 calc\(4 \* var\(--dp\)\) calc\(4 \* var\(--dp\)\)/, "卡片自身留出官方 4px 外边距");
-  assert.match(root, /border:\s*0\.5px solid var\(--border\)/);
-  assert.match(root, /background:\s*var\(--code-bg\)/);
   assert.match(root, /color:\s*var\(--description\)/);
+  assert.match(root, /white-space:\s*normal/);
+  assert.ok(!css.includes(".row-body.tool-special"), "外框不再由待办样式另写一套");
+  assert.match(rule(".todo-detail-body"), /padding:\s*0/, "正文滚动区由行壳 section 提供内边距");
   const list = rule(".todo-detail-list");
-  assert.match(list, /max-height:\s*calc\(320 \* var\(--dp\)\)/);
-  assert.match(list, /overflow-y:\s*auto/);
+  assert.match(list, /padding:\s*0/);
+  assert.doesNotMatch(list, /max-height|overflow-y/, "滚动交给 .todo-detail-body，列表自己不再限高");
   assert.match(rule(".todo-detail-item[data-change=\"added\"] .todo-detail-status"), /color:\s*var\(--success\)/);
   assert.match(rule(".todo-detail-item[data-change=\"removed\"] .todo-detail-status"), /color:\s*var\(--error\)/);
   assert.match(rule(".todo-detail-item[data-change=\"removed\"] .todo-detail-text"), /text-decoration:\s*line-through/);

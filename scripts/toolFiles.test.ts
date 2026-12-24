@@ -1203,14 +1203,15 @@ const bodyCount = (html: string) => (html.match(/class="row-body(?!-)/g) ?? []).
     },
   };
   const html = render(imageTool);
-  assert.ok(html.includes('class="tool-card is-image"'), "read_image 展开为图片卡");
+  assert.ok(html.includes('class="tool-section tool-card is-image"'), "read_image 展开为统一外框里的图片卡分区");
+  assert.ok(html.includes('class="tool-section-body tool-image-body is-media"'), "图片卡正文是独立的不限高滚动区");
   assert.ok(html.includes('<div class="tool-image-path">/repo/shot.png</div>'));
   assert.ok(html.includes('<div class="tool-image-size">640x480px，1234 字节</div>'));
   assert.ok(html.includes('<div class="tool-image-extra">note one</div>'));
   assert.strictEqual((html.match(/<img /g) ?? []).length, 1, "图只画一次");
   assert.strictEqual((html.match(/class="row-body-images"/g) ?? []).length, 1, "只有一个图库");
   assert.strictEqual(bodyCount(html), 1, "图片卡只占一个阅读框");
-  assert.ok(!html.includes("io-card") && !html.includes("io-label"), "有图片卡时不再渲染通用 IN/OUT");
+  assert.ok(!html.includes("io-section") && !html.includes("io-label"), "有图片卡时不再渲染通用 IN/OUT");
   assert.ok(!html.includes("&quot;file_path&quot;"), "参数 JSON 不重复出现");
   assert.ok(!html.includes(ENVELOPE), "模型侧信封原文不进图片卡正文");
 
@@ -1259,7 +1260,7 @@ console.log("toolFiles: ToolRow 的 read_image 图片卡替代通用 IN/OUT，�
   assert.ok(html.includes("交付文件"), "present 有自有标题");
   assert.match(html, /交付文件<\/span><span class="row-detail-prefix">已交付<\/span><span class="row-detail is-text"/, "状态紧跟标题、先于文件名");
   assert.strictEqual(bodyCount(html), 1, "交付正文只占一个阅读框");
-  assert.ok(!html.includes("io-card") && !html.includes("io-label"), "present 不渲染通用 IN/OUT");
+  assert.ok(!html.includes("io-section") && !html.includes("io-label"), "present 不渲染通用 IN/OUT");
   assert.ok(!html.includes("&quot;files&quot;"), "参数 JSON 不重复出现");
   assert.ok(html.includes("tool-present-output mono"), "交付正文只渲染一次");
   assert.strictEqual((html.match(/class="tool-present-output/g) ?? []).length, 1);
@@ -1279,8 +1280,8 @@ console.log("toolFiles: ToolRow 的 read_image 图片卡替代通用 IN/OUT，�
     assert.ok(row.includes(`class="row-detail-prefix">${label}</span>`), `${status} 显示状态「${label}」`);
     if (status === "running" || status === "pending") {
       assert.ok(!row.includes("tool-present-output"), "运行中尚未有结果正文");
-      assert.ok(row.includes("row-running"), "运行中仍有状态体");
-      assert.ok(!row.includes("io-card"), "运行中也不落到通用 IN/OUT");
+      assert.ok(row.includes("row-running-section"), "运行中仍有状态体");
+      assert.ok(!row.includes("io-section"), "运行中也不落到通用 IN/OUT");
     }
   }
   const failed = render({
@@ -1324,7 +1325,7 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
   assert.ok(html.includes('<span class="tool-patch-static">src/gone.ts</span>'));
   assert.strictEqual((html.match(/class="tool-patch-target"/g) ?? []).length, 3);
   assert.ok(!html.includes("tool-patch-separator"), "文件卡片之间用间距分隔，不插入逗号");
-  assert.strictEqual((html.match(/class="row-body io-card"/g) ?? []).length, 0, "成功且无 diff 的补丁行省略通用 IN/OUT");
+  assert.strictEqual((html.match(/class="tool-section io-section"/g) ?? []).length, 0, "成功且无 diff 的补丁行省略通用 IN/OUT");
   assert.ok(!html.includes("io-label"), "原始补丁参数与成功回执不再作为 IN/OUT 正文");
   assert.ok(!html.includes("Success. Updated the following files:"), "成功回执不再重复渲染");
   assert.strictEqual(bodyCount(html), 1, "只剩文件目标一个阅读框");
@@ -1337,10 +1338,14 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
     diff: [{ path: "src/old.ts", lines: [{ kind: "add", text: "added" }], added: 1, removed: 0 }],
   });
   const targetsAt = diffHtml.indexOf('class="tool-patch-targets"');
-  const diffAt = diffHtml.indexOf('class="diff ');
+  const diffAt = diffHtml.indexOf('class="tool-section diff');
   assert.ok(targetsAt >= 0 && diffAt > targetsAt, "有 diff 时文件目标列表仍排在 diff 之前");
-  assert.ok(diffHtml.includes('class="row-body tool-patch-targets-body"'), "文件目标列表使用与 diff 对齐的阅读框");
-  assert.ok(!diffHtml.includes("io-card"), "有 diff 时不再渲染 IN/OUT");
+  assert.ok(
+    diffHtml.includes('class="tool-section patch-targets-section"') &&
+      diffHtml.includes('class="tool-section-body tool-patch-targets-body"'),
+    "文件目标列表与 diff 共用统一外框，各自是一个 section",
+  );
+  assert.ok(!diffHtml.includes("io-section"), "有 diff 时不再渲染 IN/OUT");
 
   const failedPatch = render({
     ...patchTool,
@@ -1350,7 +1355,7 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
     fileTargets: undefined,
   });
   assert.ok(failedPatch.includes("Patch rejected before any change"), "失败补丁仍显示可读的错误输出");
-  assert.ok(failedPatch.includes('class="row-body io-card"'), "失败补丁回退到通用 IN/OUT，保留原参数与错误");
+  assert.ok(failedPatch.includes('class="row-body tool-detail"') && failedPatch.includes("tool-section io-section"), "失败补丁回退到统一外框里的通用 IN/OUT，保留原参数与错误");
   assert.ok(failedPatch.includes('io-label">输入') && failedPatch.includes('io-label">输出'), "失败补丁同时给出原参数与错误正文");
   assert.ok(failedPatch.includes("&quot;input&quot;") && failedPatch.includes("Begin Patch"), "失败补丁保留原参数展示");
   assert.ok(
@@ -1369,7 +1374,7 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
       fileTargets: targets.map((target) => ({ ...target, filePath: undefined })),
     });
     assert.ok(!row.includes("tool-patch-targets"), `${status} 行不渲染逐文件目标列表`);
-    assert.ok(row.includes('class="row-body io-card"'), `${status} 补丁行保留通用 IN/OUT 回退`);
+    assert.ok(row.includes('class="row-body tool-detail"') && row.includes("tool-section io-section"), `${status} 补丁行保留通用 IN/OUT 回退`);
     assert.ok(row.includes("&quot;input&quot;") && row.includes(patchTool.output!), `${status} 补丁行保留原参数与输出`);
     assert.ok(row.includes(`title="${dictionaryFor("zh").toolCopyInput}"`), `${status} 补丁行可复制原参数`);
   }

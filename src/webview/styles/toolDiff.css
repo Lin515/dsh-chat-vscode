@@ -1,26 +1,19 @@
 /*
  * 工具行 diff 的官方对齐样式（edit / apply_patch / write 的 DiffView）。
  *
- * 仅作用于 `.row-body:has(> .diff)`：外层阅读框充当官方的代码卡，行背景与
- * 增删色带铺到卡片边缘，路径行使用正文等宽字号，卡顶显示语言和复制操作。
- * 其它区域的 `.diff` / `.row-body` 不受影响；正文仍取 --font-size。
+ * DiffView 是 `.row-body.tool-detail` 里的一个 `.tool-section`：`.diff-lang-bar`
+ * 是固定抬头（`.tool-section-head`），`.diff-body` 是独立滚动区
+ * （`.tool-section-body`）。行背景与增删色带铺到正文区边缘，路径行使用正文
+ * 等宽字号，卡顶显示语言和复制操作；其它区域的 `.diff` 不受影响。
  */
 
-/* 阅读框让出内边距，行底色与 3dp 增删色带才能贴到卡片左右边缘；圆角沿用官方代码卡的大圆角。 */
-.row-body:has(> .diff) {
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  padding: 0;
-  background: var(--code-bg);
-  border-radius: calc(16 * var(--dp));
-}
-
 /* 官方 DiffBlock 正文的上下留白（顶部由语言条 / 路径行自己的内边距给出）。 */
-.row-body:has(> .diff) > .diff {
-  padding-bottom: calc(20 * var(--dp));
+.row-body.tool-detail > .diff > .diff-body {
+  padding: 0 0 calc(20 * var(--dp));
 }
 
 /* 官方 CodeToolbar 的语言条，未知或混合语言时使用通用代码块标题。 */
-.row-body:has(> .diff) .diff-lang-bar {
+.row-body.tool-detail > .diff .diff-lang-bar {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -34,7 +27,7 @@
   white-space: nowrap;
 }
 
-.row-body:has(> .diff) .diff-lang {
+.row-body.tool-detail > .diff .diff-lang {
   flex: 1 1 auto;
   overflow: hidden;
   color: var(--muted);
@@ -43,7 +36,7 @@
 }
 
 /* 路径行对齐官方 DiffBlock 的 path 行：等宽正文档、中等字重、次要前景色。 */
-.row-body:has(> .diff) .diff-head {
+.row-body.tool-detail > .diff .diff-head {
   gap: calc(8 * var(--dp));
   padding: calc(6 * var(--dp)) calc(14 * var(--dp)) calc(4 * var(--dp)) calc(22 * var(--dp));
   color: var(--description);
@@ -53,65 +46,65 @@
   line-height: 1.5;
 }
 
-.row-body:has(> .diff) .diff-path {
+.row-body.tool-detail > .diff .diff-path {
   color: inherit;
 }
 
-.row-body:has(> .diff) .diff-stat {
+.row-body.tool-detail > .diff .diff-stat {
   font-size: var(--font-size-2xs);
   font-weight: 400;
   white-space: nowrap;
 }
 
 /* 官方行：左右各 22dp 内边距，最小一行高，单栏与双栏同样缩进。 */
-.row-body:has(> .diff) .diff-line,
-.row-body:has(> .diff) .diff-cell {
+.row-body.tool-detail > .diff .diff-line,
+.row-body.tool-detail > .diff .diff-cell {
   box-sizing: border-box;
   min-height: 1lh;
   padding: 0 calc(22 * var(--dp));
 }
 
 /* 官方用「- 」「+ 」「  」两字符前缀，正文从第三列开始。 */
-.row-body:has(> .diff) .diff-sign {
+.row-body.tool-detail > .diff .diff-sign {
   flex: 0 0 2ch;
   text-align: left;
 }
 
 /* 官方增删底色（暗色为 12% 主题色混合），并给整行铺上 3dp 行首色带。 */
-.row-body:has(> .diff) .diff-line.is-add,
-.row-body:has(> .diff) .diff-cell.is-add {
+.row-body.tool-detail > .diff .diff-line.is-add,
+.row-body.tool-detail > .diff .diff-cell.is-add {
   background: color-mix(in srgb, var(--success) 12%, transparent);
   box-shadow: inset calc(3 * var(--dp)) 0 0 var(--success);
 }
 
-.row-body:has(> .diff) .diff-line.is-del,
-.row-body:has(> .diff) .diff-cell.is-del {
+.row-body.tool-detail > .diff .diff-line.is-del,
+.row-body.tool-detail > .diff .diff-cell.is-del {
   background: color-mix(in srgb, var(--error) 12%, transparent);
   box-shadow: inset calc(3 * var(--dp)) 0 0 var(--error);
 }
 
 /* 官方整行取增删语义色；语法 token 自带的内联颜色仍优先，高亮保持原样。 */
-.row-body:has(> .diff) .diff-line.is-add .diff-text,
-.row-body:has(> .diff) .diff-cell.is-add .diff-text {
+.row-body.tool-detail > .diff .diff-line.is-add .diff-text,
+.row-body.tool-detail > .diff .diff-cell.is-add .diff-text {
   color: var(--success);
 }
 
-.row-body:has(> .diff) .diff-line.is-del .diff-text,
-.row-body:has(> .diff) .diff-cell.is-del .diff-text {
+.row-body.tool-detail > .diff .diff-line.is-del .diff-text,
+.row-body.tool-detail > .diff .diff-cell.is-del .diff-text {
   color: var(--error);
 }
 
-.row-body:has(> .diff) .diff-line.is-add .diff-sign,
-.row-body:has(> .diff) .diff-cell.is-add .diff-sign {
+.row-body.tool-detail > .diff .diff-line.is-add .diff-sign,
+.row-body.tool-detail > .diff .diff-cell.is-add .diff-sign {
   color: var(--success);
 }
 
-.row-body:has(> .diff) .diff-line.is-del .diff-sign,
-.row-body:has(> .diff) .diff-cell.is-del .diff-sign {
+.row-body.tool-detail > .diff .diff-line.is-del .diff-sign,
+.row-body.tool-detail > .diff .diff-cell.is-del .diff-sign {
   color: var(--error);
 }
 
 /* 截断提示与正文同一条左边界。 */
-.row-body:has(> .diff) .diff-more {
+.row-body.tool-detail > .diff .diff-more {
   padding: calc(2 * var(--dp)) calc(22 * var(--dp));
 }

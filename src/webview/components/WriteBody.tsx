@@ -6,9 +6,14 @@ import { useTexts } from "../texts";
 import { DiffView } from "./Diff";
 import { CodeText } from "./HighlightedText";
 import { CopyButton } from "./CopyButton";
-import { useSelectionFreeze, useStickyBody } from "./primitives";
+import { useSelectionFreeze } from "./primitives";
+import { ToolSection } from "./ToolLayout";
 
-/** write 原文与既有 diff 共用一个阅读盒子，划选期间连同呈现方式一并冻结。 */
+/**
+ * write 原文与既有 diff 共用外层的唯一 `.row-body.tool-detail`，各自是其中一个
+ * `.tool-section`；`ref` 始终挂在真正滚动的 `.tool-section-body` 上，划选期间
+ * 连同呈现方式一并冻结，运行中由该段的 `useStickyBody` 贴底。
+ */
 export function WriteBody({ preview, diff, layout, active, openedWhileActive, path }: {
   preview?: WritePreview;
   diff?: DiffHunkView[];
@@ -24,37 +29,45 @@ export function WriteBody({ preview, diff, layout, active, openedWhileActive, pa
   const shown = useSelectionFreeze(ref, { preview, diff, layout });
   const hasDiff = Boolean(shown.diff?.length);
   const lang = languageForPath(path);
-  useStickyBody(ref, true, active, openedWhileActive);
+  if (hasDiff && shown.diff) {
+    return (
+      <DiffView
+        hunks={shown.diff}
+        layout={shown.layout}
+        unified
+        phase={active ? "streaming" : "settled"}
+        {...(lang === undefined ? {} : { fallbackLang: lang })}
+        bodyRef={ref}
+        active={active}
+        openedWhileActive={openedWhileActive}
+      />
+    );
+  }
   return (
-    <div ref={ref} className={`row-body${hasDiff ? "" : " io-card write-preview"}`}>
-      {hasDiff && shown.diff ? (
-        <DiffView
-          hunks={shown.diff}
-          layout={shown.layout}
-          unified
-          phase={active ? "streaming" : "settled"}
-          {...(lang === undefined ? {} : { fallbackLang: lang })}
-        />
-      ) : (
-        <div className="io-section">
-          <div className="io-head">
-            <span className="io-label">{texts.toolWritePreview}</span>
-            {/* 预览态没有 diff（结果还没回来，或结果里没有 hunk）：复制的是屏幕上那段
-                原文，与官方写入节点的代码工具条同义——真有了 diff 就由 DiffView 自己给
-                复制入口，这里整段不渲染。 */}
-            {(shown.preview?.text ?? "") !== "" ? (
-              <CopyButton text={shown.preview?.text ?? ""} />
-            ) : null}
-          </div>
-          <span className="row-running-hint">{shown.preview?.complete ? texts.toolWritePreviewHint : texts.toolWritePreviewPartialHint}</span>
-          <CodeText
-            className="io-text mono"
-            text={shown.preview?.text ?? ""}
-            active={!active}
-            {...(lang === undefined ? {} : { lang })}
-          />
-        </div>
-      )}
-    </div>
+    <ToolSection
+      className="io-section write-preview"
+      headClassName="io-head"
+      titleClassName="io-label"
+      title={texts.toolWritePreview}
+      actions={
+        (shown.preview?.text ?? "") !== "" ? (
+          <CopyButton text={shown.preview?.text ?? ""} />
+        ) : undefined
+      }
+      bodyClassName="io-body"
+      bodyRef={ref}
+      active={active}
+      openedWhileActive={openedWhileActive}
+    >
+      <span className="row-running-hint">
+        {shown.preview?.complete ? texts.toolWritePreviewHint : texts.toolWritePreviewPartialHint}
+      </span>
+      <CodeText
+        className="io-text mono"
+        text={shown.preview?.text ?? ""}
+        active={!active}
+        {...(lang === undefined ? {} : { lang })}
+      />
+    </ToolSection>
   );
 }

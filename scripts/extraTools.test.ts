@@ -624,13 +624,14 @@ function renderBody(view: ExtraToolView, tool: ToolCallView, texts = zh): string
   assert.ok(withImage && withImage.kind === "cua_run_code");
   const tool = toolWith(withImage, { images: ["data:image/png;base64,AAA"] });
   const html = renderBody(withImage, tool, zh);
-  assert.ok(html.includes("extra-code-nested"), "源码与输出缩进在官方 nested 引导线内");
-  assert.ok(html.includes("extra-code-heading") && html.includes("源代码"), "展开体直接显示「源代码」说明行，不依赖额外点击");
-  const headingAt = html.indexOf("extra-code-heading");
-  const codeAt = html.indexOf("extra-code-scroll");
-  const outAt = html.indexOf("extra-io-card");
-  assert.ok(headingAt >= 0 && codeAt > headingAt && outAt > codeAt, "顺序为说明行 → 源码块 → OUT 卡");
-  assert.ok(html.includes("extra-code-scroll"), "源码块在展开体里");
+  assert.ok(html.includes("tool-section code-block"), "源码是统一外框内的一个分区");
+  assert.ok(html.includes("源代码"), "源码段抬头直接显示「源代码」，不依赖额外点击");
+  const headingAt = html.indexOf("源代码");
+  const codeAt = html.indexOf("const app = await cua.getApp");
+  const outAt = html.indexOf('class="tool-section io-section"');
+  assert.ok(headingAt >= 0 && codeAt > headingAt && outAt > codeAt, "顺序为源码段抬头 → 源码 → 输出段");
+  assert.ok(html.includes("tool-section-head") && html.includes("tool-section-body"), "源码段有固定抬头与独立滚动正文");
+  assert.ok(html.includes('class="tool-section io-section"'), "输出段是同一外框里的相邻 section");
   assert.ok(html.includes("typescript"), "源码块语言为 typescript");
   assert.ok(html.includes("const app = await cua.getApp"), "代码正文保留");
   assert.ok(html.includes("shot.png (800x600px，1234 字节)"), "OUT 文本里图片显示名称与尺寸");
@@ -776,7 +777,7 @@ const RECEIPT: TimelineTaskReceipt = {
   );
   assert.ok(view && view.kind === "office");
   const html = renderBody(view, toolWith(view), zh);
-  assert.ok(html.includes("extra-io-card"));
+  assert.ok(html.includes('class="tool-section io-section"') && html.includes('class="tool-section-head io-head"'));
   assert.ok(html.includes(">输出<"));
   assert.ok(html.includes("Converted"));
   assert.ok(!html.includes(">输入<"), "Office 行只显示 OUT");
@@ -805,11 +806,11 @@ const RECEIPT: TimelineTaskReceipt = {
   );
   assert.ok(view && view.kind === "cua");
   const html = renderBody(view, toolWith(view), zh);
-  assert.ok(html.includes("extra-io-card"));
+  assert.ok(html.includes('class="tool-section io-section"'));
   assert.ok(html.includes(">输入<") && html.includes(">输出<"), "CUA 展开体同时显示 IN/OUT");
   assert.ok(html.includes("&quot;method&quot;: &quot;click&quot;"), "参数 JSON 缩进后展示");
   assert.ok(html.includes("clicked\nsecond"), "结果文本按换行连接");
-  assert.ok(html.includes("extra-io-divider"));
+  assert.strictEqual((html.match(/<section class="tool-section io-section">/g) ?? []).length, 2, "输入与输出各是一个 section，靠相邻横线分隔");
   assert.ok(!html.includes("data-error"));
   console.log("extraTools: CUA 展开体 SSR（IN/OUT 卡）✓");
 }
@@ -828,16 +829,16 @@ const RECEIPT: TimelineTaskReceipt = {
   const ready = renderBody(view, toolWith(view, { images: ["data:image/png;base64,AAA"] }), zh);
   assert.ok(ready.includes("extra-cua-gallery"));
   assert.ok(ready.includes("row-body-images") && ready.includes("<img"));
-  assert.ok(!ready.includes("extra-io-card"), "截图加载完成后不重复显示 IN/OUT");
+  assert.ok(!ready.includes("tool-section io-section"), "截图加载完成后不重复显示 IN/OUT");
   assert.ok(!ready.includes("&quot;method&quot;"), "图库替代参数文本");
 
   const loading = renderBody(view, toolWith(view, { images: [""] }), zh);
-  assert.ok(loading.includes("extra-io-card"), "图片字节未到齐时显示 IN/OUT 占位");
+  assert.ok(loading.includes("tool-section io-section"), "图片字节未到齐时显示 IN/OUT 占位");
   assert.ok(loading.includes("shot.png (800x600px，1234 字节)"), "图片占位文字含名称与尺寸");
   assert.ok(!loading.includes("<img"), "空 data URL 不渲染碎图");
 
   const noImages = renderBody(view, toolWith(view), zh);
-  assert.ok(noImages.includes("extra-io-card") && noImages.includes("shot.png (800x600px，1234 字节)"));
+  assert.ok(noImages.includes("tool-section io-section") && noImages.includes("shot.png (800x600px，1234 字节)"));
 
   // 非 screenshot 动作即使带图也走 IO（图片按文字显示）。
   const clickWithImage = extraToolOf(
@@ -847,7 +848,7 @@ const RECEIPT: TimelineTaskReceipt = {
   );
   assert.ok(clickWithImage && clickWithImage.kind === "cua");
   const clickHtml = renderBody(clickWithImage, toolWith(clickWithImage, { images: ["data:image/png;base64,AAA"] }), zh);
-  assert.ok(clickHtml.includes("extra-io-card") && !clickHtml.includes("<img"));
+  assert.ok(clickHtml.includes("tool-section io-section") && !clickHtml.includes("<img"));
 
   // 失败的 screenshot 不显示图库，OUT 标红。
   const failedView = extraToolOf(
@@ -859,7 +860,7 @@ const RECEIPT: TimelineTaskReceipt = {
   );
   assert.ok(failedView && failedView.kind === "cua");
   const failedHtml = renderBody(failedView, toolWith(failedView, { status: "error", images: ["data:image/png;base64,AAA"] }), zh);
-  assert.ok(failedHtml.includes("extra-io-card") && failedHtml.includes("data-error") && !failedHtml.includes("<img"));
+  assert.ok(failedHtml.includes("tool-section io-section") && failedHtml.includes("data-error") && !failedHtml.includes("<img"));
   console.log("extraTools: CUA 展开体 SSR（截图图库 / 加载中回退 / 失败态）✓");
 }
 
@@ -868,16 +869,16 @@ const RECEIPT: TimelineTaskReceipt = {
   const codeOnly = extraToolOf(facts("cua_run_code", { code: "const a = 1" }, { settled: false }));
   assert.ok(codeOnly && codeOnly.kind === "cua_run_code");
   const codeOnlyHtml = renderBody(codeOnly, toolWith(codeOnly, { status: "running" }), en);
-  assert.ok(codeOnlyHtml.includes("extra-code-scroll") && codeOnlyHtml.includes("const a = 1"));
-  assert.ok(!codeOnlyHtml.includes("extra-io-card"), "运行中无输出时不画 OUT 卡");
+  assert.ok(codeOnlyHtml.includes("tool-section code-block") && codeOnlyHtml.includes("const a = 1"));
+  assert.ok(!codeOnlyHtml.includes("tool-section io-section"), "运行中无输出时不画 OUT 段");
 
   const outputOnly = extraToolOf(
     facts("cua_run_code", {}, { argsRaw: "", output: "hello", content: [{ type: "text", text: "hello" }] }),
   );
   assert.ok(outputOnly && outputOnly.kind === "cua_run_code");
   const outputOnlyHtml = renderBody(outputOnly, toolWith(outputOnly), en);
-  assert.ok(!outputOnlyHtml.includes("extra-code-scroll"));
-  assert.ok(outputOnlyHtml.includes("extra-io-card") && outputOnlyHtml.includes("OUT") && outputOnlyHtml.includes("hello"));
+  assert.ok(!outputOnlyHtml.includes("tool-section code-block"));
+  assert.ok(outputOnlyHtml.includes("tool-section io-section") && outputOnlyHtml.includes("OUT") && outputOnlyHtml.includes("hello"));
 
   const failedCode = extraToolOf(
     facts("cua_run_code", { code: "throw new Error()" }, { isError: true, output: "boom" }),
@@ -962,28 +963,26 @@ const RECEIPT: TimelineTaskReceipt = {
 {
   const css = readFileSync(join(process.cwd(), "src", "webview", "styles", "extraTools.css"), "utf8");
   const selectors = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  assert.ok(!selectors.includes("row-body.tool-special"), "公共去框由 shell 的全局样式负责，不在这里重复写");
+  assert.ok(!selectors.includes("row-body.tool-special"), "旧的不带框挂载位已经移除");
   assert.ok(!css.includes("--dsw-"), "只用扩展 tokens，不引用官方主题变量");
-  assert.ok(/\.extra-io-card\s*\{[^}]*grid-template-columns:\s*max-content minmax\(0,\s*1fr\)/s.test(css));
-  assert.ok(/\.extra-io-card\s*\{[^}]*margin:\s*calc\(4 \* var\(--dp\)\) 0 calc\(4 \* var\(--dp\)\) calc\(4 \* var\(--dp\)\)/s.test(css), "IN/OUT 卡对齐官方 ioCard 的 4px 左缩进与上下间距");
-  assert.ok(/\.extra-io-card\s*\{[^}]*border-radius:\s*var\(--radius\)/s.test(css), "IN/OUT 卡用大一级圆角对齐官方 ioCard");
-  assert.ok(/\.extra-io-section\s*\{[^}]*grid-template-columns:\s*subgrid/s.test(css));
-  assert.ok(/\.extra-io-section\s*\{[^}]*max-height:/s.test(css), "IN/OUT 各段各自限高滚动");
-  assert.ok(/\.extra-io-text\s*\{[^}]*white-space:\s*pre-wrap/s.test(css));
-  assert.ok(/\.extra-io-text\[data-error\]\s*\{[^}]*color:\s*var\(--error\)/s.test(css));
-  assert.ok(/\.extra-code-scroll\s*\{[^}]*max-height:\s*calc\(260 \* var\(--dp\)\)/s.test(css));
-  assert.ok(/\.extra-code-scroll\s*\{[^}]*overflow-y:\s*auto/s.test(css));
-  assert.ok(/\.extra-code-nested\s*\{[^}]*margin:\s*calc\(4 \* var\(--dp\)\) 0 calc\(2 \* var\(--dp\)\) calc\(22 \* var\(--dp\)\)/s.test(css), "源码区缩进到官方 nested 的 22px 引导线");
-  assert.ok(/\.extra-code-nested\s*\{[^}]*padding-left:\s*calc\(8 \* var\(--dp\)\)/s.test(css));
-  assert.ok(/\.extra-code-nested\s*\{[^}]*border-left:\s*0\.5px solid var\(--border\)/s.test(css));
-  assert.ok(/\.extra-code-heading\s*\{[^}]*display:\s*flex/s.test(css));
-  assert.ok(!/\.extra-code-heading\s*\{[^}]*cursor:\s*pointer/s.test(css), "「源代码」说明行不是无功能按钮");
+  // IN/OUT 与源码分区现在走 ToolLayout 的 `.tool-section`，这里不能再留旧的卡片 / 引导线规则。
+  for (const legacy of [".extra-io-card", ".extra-io-section", ".extra-io-text", ".extra-code-scroll", ".extra-code-nested", ".extra-code-heading"]) {
+    assert.ok(!selectors.includes(legacy), `专用样式不再保留旧结构 ${legacy}`);
+  }
+  const timelineCard = /\.extra-timeline-card\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
+  assert.ok(timelineCard !== "", "Timeline 卡样式仍存在");
+  assert.ok(
+    !/border:|border-radius:|background:|margin:/.test(timelineCard),
+    `Timeline 卡不再自画第二圈外框 / 外边距（外框归 .row-body.tool-detail）：${timelineCard.trim()}`,
+  );
+  assert.ok(/\.extra-timeline-head\s*\{[^}]*display:\s*flex/s.test(css), "Timeline 抬头是固定 head");
+  assert.ok(/\.extra-timeline-body\s*\{[^}]*padding:\s*0/s.test(css), "Timeline 正文滚动区由 section body 提供内边距");
   assert.ok(/\.extra-timeline-task\s*\{/.test(css) && !/\.extra-timeline-task\s*\{[^}]*cursor:\s*pointer/s.test(css), "只读任务行没有手型光标");
   assert.ok(!css.includes("timeline-card-open"), "不放打开任务树的按钮样式");
   assert.ok(!css.includes(".extra-timeline-task:hover"), "只读任务行没有悬停底色");
   assert.ok(css.includes("@container extra-timeline-card"), "窄侧栏容器查询");
   assert.ok(css.includes("@container extra-timeline-card (max-width: calc(360em / 13))"), "容器断点随字号联动");
-  console.log("extraTools: extraTools.css 样式不变量（去框不重复 / 子网格 / 限高 / 只读行 / 容器查询）✓");
+  console.log("extraTools: extraTools.css 样式不变量（统一 section / 只读行 / 容器查询）✓");
 }
 
 console.log("extraTools: 全部断言通过 ✓");

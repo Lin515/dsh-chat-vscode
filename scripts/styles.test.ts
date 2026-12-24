@@ -1064,15 +1064,15 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
       /\{showIoCard \? \(/.test(rows),
     "IN/OUT 只在**既没有 diff 也没有卡片**时渲染（官方 diff 类给 DiffBlock、读取/搜索/终端/网页给各自的卡，再套 IN/OUT 就是重复）",
   );
-  assert.ok(/className="io-label">\{texts\.toolInput\}/.test(rows), "输入段要有标签");
-  assert.ok(/className="io-label">\{texts\.toolOutput\}/.test(rows), "输出段要有标签");
+  assert.ok(/label=\{texts\.toolInput\}/.test(rows), "输入段要有标签");
+  assert.ok(/label=\{texts\.toolOutput\}/.test(rows), "输出段要有标签");
   assert.ok(
-    /hasCard && card \? \(/.test(rows) && /<ToolCardBody card=\{card\} \/>/.test(rows),
+    /hasCard && card \?/.test(rows) && /<ToolCardBody card=\{card\}[^>]*\/>/.test(rows),
     "有卡片时要渲染工具卡（用户 2026-09-16：工具的展开区重在与可读性与输出，不显示完整参数）",
   );
   assert.ok(
     /const codeSource = codeCard !== undefined[\s\S]{0,240}?workflowScript !== undefined/.test(rows) &&
-      /<CodeBlock lang=\{codeSource\.lang\} code=\{codeSource\.code\} \/>/.test(rows),
+      /<CodeBlock[\s\S]{0,240}?lang=\{codeSource\.lang\}[\s\S]{0,120}?code=\{codeSource\.code\}/.test(rows),
     "run_code / workflow 的正文用 CodeBlock（官方 `formatToolBody` 的 code 分支）",
   );
   assert.ok(
@@ -1522,35 +1522,50 @@ console.log("styles: 工具卡各自复制，助手轮尾只复制最后一段�
   const rows = readFileSync(join(process.cwd(), "src", "webview", "components", "Rows.tsx"), "utf8");
   // 工具行：`running` = status 还在跑（running / pending）
   assert.ok(
-    /useStickyBody\(diffRef, open && hasDiff && !showWriteBody, running, node\.openedWhileActive\)/.test(rows) &&
-      /useStickyBody\(\s*bodyRef,\s*open && !hasDiff && \(showOutput \|\| hasCard \|\| hasTodoChanges \|\| hasImageCard \|\| hasPresentCard \|\| Boolean\(codeSource\)\),\s*running,\s*node\.openedWhileActive,?\s*\)/.test(rows),
-    "工具行的两个 body（diff 段 / 结果-卡片段）都要传 `running`：跑着就贴底看最新输出",
+    /<ToolSection[\s\S]{0,300}?className="row-running-section"[\s\S]*?active=\{running\}/.test(rows) &&
+      /<DiffView[\s\S]{0,500}?active=\{running\}/.test(rows) &&
+      /<CodeBlock[\s\S]{0,300}?active=\{running\}/.test(rows),
+    "工具行的运行状态 / diff / 源码段都传 `running`：跑着就贴底看最新输出",
   );
   const writeBody = readFileSync(join(process.cwd(), "src", "webview", "components", "WriteBody.tsx"), "utf8");
   assert.ok(
-    /useStickyBody\(ref, true, active, openedWhileActive\)/.test(writeBody) &&
-      /useSelectionFreeze\(ref, \{ preview, diff, layout \}\)/.test(writeBody) &&
-      /<div ref=\{ref\} className=/.test(writeBody) &&
+    /useSelectionFreeze\(ref, \{ preview, diff, layout \}\)/.test(writeBody) &&
+      /bodyRef=\{ref\}/.test(writeBody) &&
       /active=\{running\} openedWhileActive=\{node\.openedWhileActive\}/.test(rows),
-    "write 原文与 diff 必须共用阅读盒子和完整选区冻结，活性沿用工具状态",
+    "write 原文与 diff 的选区冻结 ref 必须绑定实际滚动的 section body，活性沿用工具状态",
   );
-  // 运行中的工具行**唯一的**滚动盒子是 IN 卡（卡片在跑的时候不渲染），它此前压根没有
-  // ref，于是永远停在顶部——用户报的正是这个形态。渲染判据与定位判据必须是同一份
-  // `showIoCard`，两处各写一份必然漂移。
+  // 每个分区（`.tool-section-body`）自己绑定滚动 ref 与贴底规则；判据只留一份。
   assert.ok(
     rows.match(/const showIoCard =/g)?.length === 1 && /const showIoCard =[^;]*!isSkill[^;]*\|\| hasImages\);/.test(rows),
-    "IN/OUT 卡的渲染判据只留一份（showIoCard），渲染与滚动定位共用它；技能节点明确排除；图片结果也算输出",
+    "IN/OUT 卡的渲染判据只留一份（showIoCard）；技能节点明确排除；图片结果也算输出",
   );
   assert.ok(
-    /useStickyBody\(ioRef, open && \(showIoCard \|\| showSkill\), running, node\.openedWhileActive\)/.test(rows) &&
-      /\{showIoCard \? \(\s*\n\s*\/\/[^\n]*\n\s*<div ref=\{ioRef\} className=\{`row-body io-card\$\{hasImages \? " is-media" : ""\}`\}>/.test(rows),
-    "IN 卡要真的绑上 ioRef 并传 running（少了 ref，那条滚动条永远停在顶部）；技能正文共用同一个盒子",
+    /<IoSection[\s\S]{0,500}?label=\{texts\.toolInput\}/.test(rows) &&
+      /<IoSection[\s\S]{0,500}?label=\{texts\.toolOutput\}/.test(rows),
+    "通用 IN/OUT 用 IoSection：每个 section 的正文自己绑定滚动与贴底",
+  );
+  const toolLayout = readFileSync(join(process.cwd(), "src", "webview", "components", "ToolLayout.tsx"), "utf8");
+  assert.ok(
+    /useStickyBody\(ref, true, active, openedWhileActive\)/.test(toolLayout) &&
+      /<div ref=\{ref\} className=\{`tool-section-body\$\{bodyClassName/.test(toolLayout),
+    "ToolSection 的贴底 / 置顶 ref 必须挂在真正滚动的 .tool-section-body 上",
   );
   assert.ok(
-    /useStickyBody\(runningRef, open && runningBody, running, node\.openedWhileActive\)/.test(rows) &&
-      /<div ref=\{runningRef\} className="row-body mono row-running">/.test(rows),
-    "「运行中」那块自己也是滚动盒子（长命令会撑开），同样要贴底——一个展开区里两条滚动条不该各朝一头",
+    /<ToolSection\s+className="row-running-section"[\s\S]*?active=\{running\}\s+openedWhileActive=\{node\.openedWhileActive\}/.test(rows),
+    "「运行中」状态段是统一外框里的一个 section，同样带活性与展开意图",
   );
+  assert.ok(
+    /<ToolSection\s+className="row-running-section"[\s\S]{0,400}?headClassName="row-running-head"[\s\S]{0,200}?head=\{/.test(rows),
+    "运行状态抬头用 ToolSection 的自定义 head（图标 + 文本），不再套普通 title 槽",
+  );
+  const runningHead = rule(".row-running-head");
+  assert.match(runningHead, /display:\s*flex/, "运行状态抬头与正文分离");
+  assert.match(runningHead, /flex-wrap:\s*wrap/, "窄栏里运行状态文案可换行，不溢出外框");
+  assert.match(runningHead, /color:\s*var\(--info\)/, "运行状态沿用 info 蓝色");
+  assert.match(runningHead, /gap:\s*calc\(5 \* var\(--dp\)\)/, "图标与文案保持 5dp 间距");
+  const runningHeadText = /\.row-running-head\s*>\s*span:last-child\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(runningHeadText, /min-width:\s*0/, "运行状态文本可收缩");
+  assert.match(runningHeadText, /overflow-wrap:\s*anywhere/, "长运行时间 / 长文案在窄栏内断行，不撑破外框");
   assert.ok(
     /useStickyBody\(bodyRef, open, streaming === true, node\.openedWhileActive\)/.test(rows),
     "思考节点传 streaming（它逐 token 增长）",
@@ -1563,20 +1578,20 @@ console.log("styles: 工具卡各自复制，助手轮尾只复制最后一段�
     /useStickyBody\(bodyRef, open\);/.test(rows),
     "注入节点（系统提示词等）永远不会「进行中」，保持默认置顶",
   );
-  // 七处可展开节点：工具行 4 个滚动盒子（diff / 卡片-结果 / IN 卡 / 运行状态块）
-  // + 思考 + 命令 + 注入；只有注入那一处不传「进行中」（也不传展开意图）
+  // 工具行各分区的滚动 / 贴底已经归 ToolSection 统一处理；Rows 里只剩
+  // 思考 + 命令 + 注入三处非工具节点，只有注入那一处不传「进行中」。
   const calls = rows.match(/useStickyBody\([^;]*\)/g) ?? [];
   assert.strictEqual(
     calls.length,
-    7,
-    `Rows.tsx 里应当有 7 处 useStickyBody，实际：${JSON.stringify(calls)}`,
+    3,
+    `Rows.tsx 里应当有 3 处 useStickyBody（思考 / 命令 / 注入），实际：${JSON.stringify(calls)}`,
   );
   const withActive = calls.filter((call) => (call.match(/,/g) ?? []).length >= 2);
   const withoutActive = calls.filter((call) => (call.match(/,/g) ?? []).length < 2);
   assert.strictEqual(
     withActive.length,
-    6,
-    `应当有六处传「进行中」（工具 4 + 思考 + 命令），实际：${JSON.stringify(withActive)}`,
+    2,
+    `应当有两处传「进行中」（思考 + 命令），实际：${JSON.stringify(withActive)}`,
   );
   assert.deepStrictEqual(
     withoutActive,
@@ -1586,8 +1601,8 @@ console.log("styles: 工具卡各自复制，助手轮尾只复制最后一段�
   const withIntent = calls.filter((call) => /node\.openedWhileActive,?\s*\)$/.test(call.trim()));
   assert.strictEqual(
     withIntent.length,
-    6,
-    `传「进行中」的六处都要把展开意图一起传下去（跑完那一刻新出现的盒子按它定位），实际：${JSON.stringify(withIntent)}`,
+    2,
+    `传「进行中」的两处都要把展开意图一起传下去（跑完那一刻新出现的盒子按它定位），实际：${JSON.stringify(withIntent)}`,
   );
 }
 console.log("styles: 节点展开后——进行中的贴底、已结束的置顶（跑完不重定位；运行中点开的贴底） ✓");
@@ -1606,10 +1621,10 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
 // ② 工具卡与节点直系代码卡清掉自己的框；正文 Markdown 里的代码卡仍是独立卡片；
 // ③ 图片框只取消限高；④ 内容字号取 --font-size，不再读编辑器字号。
 {
-  const shared = /\.row-body,\s*\.row-exit,\s*\.question\.is-record\s*\{([\s\S]*?)\n\}/.exec(css);
+  const shared = /\.row-body,\s*\.question\.is-record\s*\{([\s\S]*?)\n\}/.exec(css);
   assert.ok(
     shared,
-    "`.row-body` / `.row-exit` / `.question.is-record` 必须共用同一组阅读框声明——分成三处写迟早各自漂移",
+    "`.row-body` 与 `.question.is-record` 必须共用同一组阅读框声明——分成两处写迟早各自漂移",
   );
   const frame = shared[1];
   assert.ok(/border:\s*1px solid/.test(frame), `阅读框要有整圈边框（不是只有一条左边线），现在是 "${frame.trim()}"`);
@@ -1626,7 +1641,7 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
   assert.ok(/font-size:\s*var\(--font-size\)/.test(frame), "阅读框的内容字号统一取 --font-size");
   assert.ok(/line-height:\s*1\.5/.test(frame), "阅读框内容行高统一 1.5");
 
-  // ① 问卷记录 / 退出状态只共用外框，不许再留自己的 padding / 边宽 / 字号覆盖
+  // ① 问卷记录只共用外框，不许再留自己的 padding / 边宽 / 字号覆盖
   const recordBlocks = [...css.matchAll(/\.question\.is-record\s*\{([^}]*)\}/g)].map((match) => match[1]);
   assert.strictEqual(
     recordBlocks.length,
@@ -1636,11 +1651,14 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
   assert.ok(!/border-left:/.test(recordBlocks[0]), "问卷记录不许再把外框左边加粗");
   const recordDetail = rule(".question.is-record .question-detail");
   assert.ok(/line-height:\s*1\.5/.test(recordDetail), "问卷记录的计划正文行高跟共用阅读框（1.5）");
-  const exit = rule(".row-exit");
-  assert.ok(!/padding:/.test(exit), "退出状态不许改外框 padding");
-  assert.ok(!/border-left:/.test(exit), "退出状态不许把外框左边加粗成强调线");
-  assert.ok(!/font-size:/.test(exit), "退出状态字号随共用阅读框，不再单独压小");
+  // 退出状态行是统一工具外框里的固定页脚（不随正文滚动），用文字颜色表达警告 / 错误。
+  const exit = rule(".tool-detail-exit");
   assert.ok(/color:\s*var\(--warning\)/.test(exit), "退出状态用文字颜色表达警告");
+  assert.match(rule(".tool-detail-exit.is-error"), /color:\s*var\(--error\)/, "错误退出用错误色");
+  const exitRow = /\.tool-detail-exit,\s*\.tool-detail-footer\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(exitRow, /flex:\s*none/, "退出状态行不参与外框伸缩，不被正文挤压");
+  assert.ok(!/overflow-y:\s*(?:auto|scroll)/.test(exitRow), "退出状态行不单独滚动");
+  assert.match(exitRow, /padding:\s*calc\(8 \* var\(--dp\)\) calc\(16 \* var\(--dp\)\)/, "退出状态行沿用页脚内边距");
 
   // ② 工具卡 / 节点代码卡：唯一阅读框归外层 .row-body
   const toolCard = rule(".tool-card");
@@ -1661,7 +1679,7 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
     /background:\s*var\(--editor-bg\)/.test(mdCode) && /outline:\s*1px solid/.test(mdCode),
     "正文 Markdown 里的代码卡仍保留自己的卡片分区",
   );
-  const fade = rule(".row-body > .code-block.is-collapsed .code-block-body::after");
+  const fade = rule(".row-body:not(.tool-detail) > .code-block.is-collapsed .code-block-body::after");
   assert.ok(
     /var\(--node-body-solid\)/.test(fade) && !/var\(--node-body-bg\)/.test(fade),
     "节点代码卡收起渐隐必须用与外框合成后的实色，半透明底色遮不住文字",
@@ -1672,8 +1690,8 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
   // 只有卡片 / diff / 代码这些非 IN/OUT 形态才退回独立图库块兜底。
   const rowsSrc = readFileSync(join(process.cwd(), "src", "webview", "components", "Rows.tsx"), "utf8");
   assert.ok(
-    /className=\{`row-body io-card\$\{hasImages \? " is-media" : ""\}`\}/.test(rowsSrc),
-    "含图时 IN/OUT 卡自己挂 is-media（图不再单独占一个 `.row-body.is-media`）",
+    /bodyClassName=\{hasImages \? "is-media" : undefined\}/.test(rowsSrc),
+    "含图时输出分区的滚动 body 自己挂 is-media（图不再单独占一个阅读框）",
   );
   assert.match(
     rowsSrc,
@@ -1685,17 +1703,17 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
     /\{hasImages && !showIoCard && !hasImageCard && !extra \? \([\s\S]{0,200}?<ImageGallery/,
     "独立图库块只作为卡片 / diff / 代码形态的兜底，不能与 IN/OUT 卡同时出现",
   );
-  const media = rule(".row-body.is-media");
-  assert.ok(
-    /max-height:\s*none/.test(media) && /overflow:\s*visible/.test(media),
-    "图片那一档不吃文本展开体的 320px 限高与内滚（图是拿来看的）",
-  );
+  const mediaText = /\.tool-section-body\.is-media\s*>\s*\.io-text\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(mediaText, /max-height:\s*var\(--tool-section-max-height\)/, "图文混合时正文自己限高，不随图撑开整个节点");
+  assert.match(mediaText, /overflow-y:\s*auto/, "图文混合时正文自己滚动");
+  assert.match(mediaText, /overflow-x:\s*hidden/, "长行不横向撑破外框");
+  assert.ok(!/^\.row-body\.is-media\s*\{/m.test(css), "旧的整框不限高规则已移除，改由分区正文承担");
   assert.ok(
     /\.row-body \.row-body-images\s*\{[^}]*margin:\s*0/.test(css),
     "进框之后图库自己不再留那 18px 缩进（缩进由框提供）",
   );
   assert.ok(
-    /\.row-body \.io-section \.row-body-images\s*\{[^}]*margin:\s*calc\(4 \* var\(--dp\)\) 0 0/.test(css),
+    /\.row-body \.io-body \.row-body-images\s*\{[^}]*margin:\s*calc\(4 \* var\(--dp\)\) 0 0/.test(css),
     "接在「输出」正文下方的图与正文留 4dp 间距，但不另加缩进 / 外框",
   );
   assert.ok(
@@ -3864,7 +3882,7 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
       const iconGlyph =
         (selector === ".td-status" || selector === ".todo-detail-status") && value === "calc(16 * var(--dp))";
       const hiddenDot =
-        selector === ".row-body:has(> .tool-card.is-terminal) .tool-card-state" && value === "0";
+        selector === ".row-body.tool-detail > .tool-card.is-terminal .tool-card-state" && value === "0";
       assert.ok(
         iconGlyph || hiddenDot,
         `${name} 的 ${selector} 字号 "${value}" 不是字号档位 token，也不是既有图标 / 隐藏文本例外`,
@@ -3951,54 +3969,121 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   );
   assert.match(rule(".node-detail"), /color:\s*var\(--description\)/, "新工具中性节点色跟随主题");
 
-  const special = rule(".row-body.tool-special");
+  const detail = rule(".row-body.tool-detail");
   for (const declaration of [
     "padding: 0",
-    "border: none",
-    "background: none",
+    "border-radius: calc(16 * var(--dp))",
+    "background: var(--code-bg)",
     "max-height: none",
-    "overflow: visible",
+    "overflow: hidden",
+    "display: flex",
   ]) {
-    assert.ok(special.includes(declaration), `专用卡片容器必须让出外框：${declaration}`);
+    assert.ok(detail.includes(declaration), `统一工具外框必须声明：${declaration}`);
   }
+  assert.match(detail, /--tool-section-max-height:\s*calc\(280 \* var\(--dp\)\)/, "分区正文限高变量为 280dp");
+  const separator = /\.row-body\.tool-detail\s*>\s*\*\s*\+\s*\*\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(
+    separator,
+    /border-top:\s*1px solid var\(--border\)/,
+    "统一外框内相邻直接子项（分区 / 页脚 / 退出状态）之间用贯穿全宽的横线分隔，只有 footer 时首项无横线",
+  );
+  const section = rule(".tool-section");
+  assert.match(section, /display:\s*flex/, "分区用 flex 纵向布局");
+  assert.match(section, /flex-direction:\s*column/, "标题在上、正文在下，不再左右分栏");
+  const head = rule(".tool-section-head");
+  assert.match(head, /display:\s*flex/, "抬头是独立的一行");
+  assert.match(head, /flex:\s*none/, "抬头固定，不参与正文滚动");
+  assert.match(rule(".tool-section-title"), /text-overflow:\s*ellipsis/, "标题过长省略");
+  assert.match(rule(".tool-section-title"), /white-space:\s*nowrap/, "标题不折行");
+  const actions = rule(".tool-section-actions");
+  assert.match(actions, /margin-left:\s*auto/, "复制动作靠右");
+  assert.match(actions, /flex:\s*none/, "复制动作不被正文压缩");
+  const sectionBody = rule(".tool-section-body");
+  assert.match(sectionBody, /max-height:\s*var\(--tool-section-max-height\)/, "每个分区正文各自限高");
+  assert.match(sectionBody, /overflow-y:\s*auto/, "每个分区正文独立纵向滚动");
+  assert.match(sectionBody, /overflow-x:\s*hidden/, "长内容横向不撑破统一外框");
+  assert.match(rule(".tool-section-body.is-media"), /max-height:\s*none/, "图片正文不受文本限高");
+  assert.match(rule(".tool-section-body.is-media"), /overflow:\s*visible/);
+
   const ioSection = rule(".io-section");
-  assert.match(ioSection, /display:\s*grid/, "IN/OUT 段用官方网格：左标签槽 + 右正文");
-  assert.match(ioSection, /max-height:\s*calc\(150 \* var\(--dp\)\)/, "IN/OUT 每段限高 150dp 各自滚动");
-  assert.match(rule(".io-label"), /position:\s*sticky/, "IN/OUT 标签贴顶");
-  assert.match(
-    rule(".row-body.io-card:has(> .io-section)"),
-    /padding:\s*calc\(6 \* var\(--dp\)\)[^}]*overflow:\s*hidden/s,
-    "IN/OUT 外层只做圆角框并让出 6dp，原生滚动条不经过圆角裁剪区",
-  );
-  assert.match(
-    rule(".row-body.io-card:has(> .io-section) > .io-section"),
-    /padding:\s*calc\(6 \* var\(--dp\)\) calc\(10 \* var\(--dp\)\)/,
-    "IN/OUT 段内边距同步收回 6dp，正文仍保持原留白",
-  );
+  assert.doesNotMatch(ioSection, /display:\s*grid/, "IN/OUT 段不再用左右三列网格");
+  assert.doesNotMatch(ioSection, /max-height:/, "限高交给 .tool-section-body，io-section 自身不再滚动");
+  assert.doesNotMatch(rule(".io-label"), /position:\s*sticky/, "标签在滚动区外，不再靠 sticky 贴顶");
+  assert.ok(!/\.io-head\s*\{[^}]*display:\s*contents/s.test(css), "io-head 不再 display:contents 把标签塞进三列网格");
+
   const stylesRoot = join(process.cwd(), "src", "webview", "styles");
   const fileStyles = readFileSync(join(stylesRoot, "tool-files.css"), "utf8");
-  const patchTargetsBody = /\.row-body\.tool-patch-targets-body\s*\{([^}]*)\}/.exec(fileStyles)?.[1] ?? "";
-  assert.match(
-    patchTargetsBody,
-    /margin:\s*calc\(4 \* var\(--dp\)\) 0 calc\(4 \* var\(--dp\)\) calc\(4 \* var\(--dp\)\)/,
-    "文件目标列表与 diff / IN-OUT 使用同一 4dp 左缩进，外宽一致",
-  );
-  assert.match(patchTargetsBody, /border-radius:\s*calc\(16 \* var\(--dp\)\)/, "文件目标列表沿用详情卡圆角");
+  assert.ok(!/\.row-body\.tool-patch-targets-body\s*\{/.test(fileStyles), "文件目标列表不再自画小框 / 4dp 缩进");
+  assert.match(fileStyles, /\.tool-patch-targets\s*\{[^}]*display:\s*flex/s, "文件目标列表只负责内部排版");
   const cards = readFileSync(join(stylesRoot, "toolCards.css"), "utf8");
+  assert.match(
+    cards,
+    /\.row-body\.tool-detail > \.tool-card:not\(\.is-image\)\s*\{[^}]*gap:\s*0/s,
+    "结构化卡片是统一外框里的分区，不再套第二圈框",
+  );
+  assert.ok(!/\.row-body:has\(> \.tool-card/.test(cards), "旧的 :has 卡片小框规则已删除");
+  // 读取卡：窄栏里文件名与语言可省略，计数 / 复制动作条换到下一行，不与标题重叠。
+  assert.match(
+    cards,
+    /\.row-body\.tool-detail > \.tool-card\.is-read \.tool-card-banner\s*\{[^}]*flex-wrap:\s*wrap/s,
+    "读取卡抬头允许换行，窄栏里动作条不压住文件名",
+  );
+  const readHeading = /\.row-body\.tool-detail > \.tool-card\.is-read \.tool-card-heading\s*\{([^}]*)\}/.exec(cards)?.[1] ?? "";
+  assert.match(readHeading, /min-width:\s*0/, "读取标题可收缩省略");
+  assert.match(readHeading, /flex:\s*1 1 calc\(120 \* var\(--dp\)\)/, "读取标题保留最小可读宽度后让动作条换行");
+  // 终端长命令只在横幅内自己的滚动区滚动，状态点 / 退出码 / 复制留在固定区。
+  const commandLines = /\.row-body\.tool-detail > \.tool-card\.is-terminal \.tool-card-commandlines\s*\{([^}]*)\}/.exec(cards)?.[1] ?? "";
+  assert.match(commandLines, /max-height:\s*calc\(90 \* var\(--dp\)\)/, "终端长命令自己限高");
+  assert.match(commandLines, /overflow-y:\s*auto/, "终端长命令在横幅内滚动");
+  assert.match(commandLines, /overflow-x:\s*hidden/, "终端长命令横向不撑破横幅");
   const diffStyles = readFileSync(join(stylesRoot, "toolDiff.css"), "utf8");
+  assert.ok(!/\.row-body:has\(> \.diff\)/.test(diffStyles), "旧的 diff 小框规则已删除");
   for (const [kind, color] of [["add", "success"], ["del", "error"]]) {
-    const group = ["line", "cell"].map((part) => `.row-body:has(> .diff) .diff-${part}.is-${kind}`).join(",\n");
+    const group = ["line", "cell"]
+      .map((part) => `.row-body.tool-detail > .diff .diff-${part}.is-${kind}`)
+      .join(",\n");
     const body = diffStyles.replaceAll("\r\n", "\n").split(`${group} {`)[1]?.split("}")[0] ?? "";
     assert.ok(body.includes(`box-shadow: inset calc(3 * var(--dp)) 0 0 var(--${color})`), "单双栏差异应共用增删色带");
   }
-  assert.match(cards, /\.row-body:has\(> \.tool-card:not\(\.is-image\)\)\s*\{[^}]*padding:\s*0;/, "结构化卡片接管内边距，不影响图片卡");
   for (const file of ["toolDetails.css", "todoChanges.css"]) {
     const style = readFileSync(join(stylesRoot, file), "utf8");
-    assert.match(style, /border-radius:\s*calc\(16 \* var\(--dp\)\);/, `${file} 使用详情卡的统一圆角`);
-    assert.match(style, /background:\s*var\(--code-bg\);/, `${file} 使用主题提供的代码块底色`);
+    assert.ok(!style.includes("border-radius: calc(16 * var(--dp))"), `${file} 不再自画外框圆角`);
+    assert.ok(
+      !/\.(?:td-root|todo-detail)\s*\{[^}]*background:/s.test(style),
+      `${file} 的根分区不再自画卡片底色（外框归 .tool-detail）`,
+    );
   }
+  // 详情单项长代码（job_output 等）：外层正文不滚，标题 / 语言 / 复制 / 折展固定，只滚代码正文。
+  const detailStyles = readFileSync(join(stylesRoot, "toolDetails.css"), "utf8");
+  const singleCode = /\.td-body\.is-single-code\s*\{([^}]*)\}/.exec(detailStyles)?.[1] ?? "";
+  assert.match(singleCode, /display:\s*flex/, "单项长代码的正文用纵向 flex 分配高度");
+  assert.match(singleCode, /flex-direction:\s*column/);
+  assert.match(singleCode, /overflow:\s*hidden/, "单项长代码的 td-body 整块不滚，只滚代码正文");
+  const singleCodeBlock = /\.td-body\.is-single-code \.td-code > \.code-block\s*\{([^}]*)\}/.exec(detailStyles)?.[1] ?? "";
+  assert.match(singleCodeBlock, /display:\s*flex/);
+  assert.match(singleCodeBlock, /flex-direction:\s*column/);
+  assert.match(singleCodeBlock, /min-height:\s*0/, "代码块可收缩，长代码不把外框撑开");
+  assert.match(singleCodeBlock, /outline:\s*none/, "单项代码不再套详情内的第二圈卡片描边");
+  assert.match(singleCodeBlock, /border-radius:\s*0/, "单项代码不再留详情内卡片圆角");
+  assert.match(singleCodeBlock, /background:\s*transparent/, "单项代码底色归统一外框，不叠第二层");
+  const singleCodeDivider =
+    /\.td-body\.is-single-code \.td-item > \.td-code:not\(:only-child\)\s*\{([^}]*)\}/.exec(detailStyles)?.[1] ?? "";
+  assert.match(singleCodeDivider, /max-width:\s*none/, "单项代码分隔线不吃父级 max-width 约束，横线贯穿整行");
+  assert.match(singleCodeDivider, /margin-inline:\s*calc\(-14 \* var\(--dp\)\)/, "分隔线向两侧铺满详情宽度");
+  assert.match(singleCodeDivider, /border-top:\s*1px solid var\(--border\)/, "单项代码用全宽横线与上方元数据分隔");
+  const singleCodeBody = /\.td-body\.is-single-code \.td-code \.code-block-body\s*\{([^}]*)\}/.exec(detailStyles)?.[1] ?? "";
+  assert.match(singleCodeBody, /flex:\s*1 1 auto/, "代码正文吃掉剩余高度");
+  assert.match(singleCodeBody, /min-height:\s*0/);
+  assert.match(singleCodeBody, /overflow-y:\s*auto/, "只有代码正文纵向滚动");
+  assert.match(singleCodeBody, /overflow-x:\s*hidden/);
+  const singleCodeHead =
+    /\.td-body\.is-single-code \.td-code \.code-block-head,\s*\.td-body\.is-single-code \.td-code \.code-block-expand\s*\{([^}]*)\}/.exec(detailStyles)?.[1] ?? "";
+  assert.match(singleCodeHead, /flex:\s*none/, "代码语言栏 / 复制 / 折展按钮固定在滚动区外");
+  const singleCodeCollapsed =
+    /\.td-body\.is-single-code \.td-code \.code-block\.is-collapsed \.code-block-body\s*\{([^}]*)\}/.exec(detailStyles)?.[1] ?? "";
+  assert.match(singleCodeCollapsed, /overflow:\s*hidden/, "收起渐隐仍裁切代码正文，不出现内滚条");
 }
-console.log("styles: 工具行官方 leading / IN-OUT 网格 / 专用卡容器 ✓");
+console.log("styles: 工具行统一外框 / 分区横线 / 抬头固定正文滚动 / IN-OUT 纵向布局 ✓");
 
 // ---------- 整轮过程控件：底部横线分隔，长标签省略 ----------
 //

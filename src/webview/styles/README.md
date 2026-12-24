@@ -17,11 +17,11 @@ webview 的样式入口，上层见[界面导航](<../README.md>)。
 
 ## 节点内容框与字号
 
-节点展开区里的每一段阅读内容都套一次 `.row-body`（`.row-exit` 与问卷记录共用同一组基础声明）。通用输入输出、详情与待办卡片采用 4dp 缩进和 16dp 圆角；读、搜、终端与网页由卡片内部分区提供留白。`apply_patch` 的逐文件目标列表与 diff / IN-OUT 使用同一外宽并排在它们之前；成功且无 diff 的文件修改行不渲染通用 IN/OUT，失败时仍保留错误输出。多段内容各自保留 ref、限高与贴底，不合并独立的阅读盒。
+节点展开区里的每一段阅读内容都套一次 `.row-body`（问卷记录共用同一组基础声明）。工具行展开体统一为一个 `.row-body.tool-detail` 外框，框内按 `.tool-section` 分区：`.tool-section-head`（标题与局部复制）固定在滚动区外，`.tool-section-body` 自己限高滚动，相邻分区用横线分隔（父容器直接相邻子项 `> * + *`）；不再叠第二层卡片框，也不整框限高。通用输入输出、write 预览、diff、工具卡、源码、详情、待办与注入正文都按这套结构呈现，各段不再左右分栏；工具外框与其他阅读框同宽（左缩进 18dp）。`apply_patch` 的逐文件目标列表与 diff / IN-OUT 使用同一外宽并排在它们之前；成功且无 diff 的文件修改行不渲染通用 IN/OUT，失败时仍保留错误输出。每个分区各自保留滚动 ref、限高与贴底，不合并独立的滚动区。
 
-普通外框只归 `.row-body`：工具卡 `.tool-card` 与节点直系代码卡 `.row-body > .code-block` 不再画自己的边框 / 底色 / 圆角。专用展开体用 `.row-body.tool-special` 移除外框与限高，由内部视图负责分区和滚动。正文 Markdown 里的 `.code-block` 不是节点的直接子元素，继续保留自己的卡片分区。`.row-body.is-action` 是动作行（inspect 按钮），不是阅读内容，保持无框。
+普通外框只归 `.row-body`：工具卡 `.tool-card` 与节点直系代码卡 `.row-body > .code-block` 不再画自己的边框 / 底色 / 圆角。正文 Markdown 里的 `.code-block` 不是节点的直接子元素，继续保留自己的卡片分区。
 
-IN/OUT 的外层圆角框不自行滚动，由两段 `.io-section` 各自限高滚动。外层让出 6dp 内边距、段内边距同步收回，原生滚动条因此落在圆角弧线之内，不会被上下圆角裁掉。
+IN/OUT 的外层圆角框不自行滚动，由各段 `.tool-section-body` 各自限高滚动（`--tool-section-max-height` 统一 280dp），标题不随正文滚动；`.tool-section-body.is-media` 为图片段解除限高，图文混合时只有正文（`.io-text`）限高滚动、图片不裁切。详情单项长代码（`.td-body.is-single-code`）把标题、说明、语言栏与复制留在滚动区外，只让 `.code-block-body` 滚动。
 
 内容字号只取 `--font-size`（来自 `dshChat.fontSize`），等宽内容只换 `--mono` 字族并使用 1.5 行高；不再有 `--mono-size`，也不读取 `--vscode-editor-font-size`。路径、行号、计数等辅助标注仍可用更小的档位；Markdown 标题与数学保持相对字号。任务态审批 / 待答问卷 / 输入区计划审阅是交互面板，不使用节点阅读框。
 

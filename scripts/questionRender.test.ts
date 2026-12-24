@@ -467,7 +467,7 @@ console.log("questionRender: 只撤下被输入区接管的那一条 ✓");
   );
 
   assert.ok(html.includes("已作答 1 题"), `工具节点要画成问卷记录卡：${html.slice(0, 400)}`);
-  assert.ok(!/io-card/.test(html), "不再画通用 IN/OUT（参数 JSON 与答案 JSON 都不出现）");
+  assert.ok(!/io-section/.test(html), "不再画通用 IN/OUT（参数 JSON 与答案 JSON 都不出现）");
   assert.ok(!html.includes("questions"), "参数 JSON 不该露出来");
   assert.match(html, /<button class="row-head" aria-expanded="false">/,
     "单题工具节点也默认收起");

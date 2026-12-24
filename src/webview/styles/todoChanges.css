@@ -1,36 +1,18 @@
 /*
  * `todo_write` 历史差异卡（官方 `ToolDetails.module.css` 的待办子集）。
  *
- * 外层 `.row-body.tool-special` 是工具行展开体里不带内边距与边框的挂载位；真正的
- * 卡片面由 `.todo-detail` 自己画（官方 `.root` 的边距、细边框、圆角、代码块底色）。
+ * 展开体统一由 `.row-body.tool-detail` 外框与 `.tool-section` 分区承载；本卡的
+ * `.todo-detail` 是其中一个分区，caption 是固定抬头、正文独立滚动。
  * 颜色全部走本扩展的主题 token，尺寸走设计像素 `--dp`，与其它工具卡同一套尺度。
  * 组件与模型见 `src/webview/components/TodoChanges.tsx` / `src/shared/todoChanges.ts`。
  */
 
-/* 不带框的挂载位：去掉 `.row-body` 阅读框的内边距、边框、底色与 320px 限高；
-   保留它给节点展开体的左侧缩进。`.tool-special` 的通用声明由主样式提供，这里
-   重复一份同语义兜底，保证单独预览本卡时也是官方那种「无框外挂、内层成卡」。 */
-.row-body.tool-special.todo-changes-body {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  max-height: none;
-  overflow: visible;
-  white-space: normal;
-}
-
 .todo-detail {
   --todo-border-soft: color-mix(in srgb, var(--fg) 10%, transparent);
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  border: 0.5px solid var(--border);
-  border-radius: calc(16 * var(--dp));
-  background: var(--code-bg);
   color: var(--description);
   font-family: var(--font-family);
   font-size: var(--font-size);
   line-height: calc(20 * var(--dp));
-  overflow: hidden;
   white-space: normal;
 }
 
@@ -38,8 +20,10 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: calc(320 * var(--dp));
-  overflow-y: auto;
+}
+
+.todo-detail-body {
+  padding: 0;
 }
 
 .todo-detail-item,
@@ -56,6 +40,7 @@
   padding: calc(10 * var(--dp)) calc(14 * var(--dp)) calc(6 * var(--dp));
   color: var(--muted);
   font-size: var(--font-size-xs);
+  font-family: var(--font-family);
 }
 
 .todo-detail-heading {

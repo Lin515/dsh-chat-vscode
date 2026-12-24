@@ -253,7 +253,11 @@ console.log("toolRowRender: 读取节点带起始行，编辑节点只打开文�
   }
   const invalid = render(write(String.raw`{"content":"bad\q"}`));
   assert.ok(!invalid.includes("write-preview"), "无效JSON不回显原文预览");
-  assert.ok(invalid.includes('class="row-body io-card"') && invalid.includes("io-label"), "无效 write 回退到既有通用 IN/OUT 参数展示");
+  assert.ok(
+    invalid.includes('class="row-body tool-detail"') && invalid.includes("tool-section io-section") &&
+      invalid.includes("io-label"),
+    "无效 write 回退到统一外框里的通用 IN/OUT 参数展示",
+  );
   assert.ok(invalid.includes("&quot;content&quot;") && invalid.includes("bad\\q"), "回退显示原始参数原文");
   assert.ok(invalid.includes('title="复制输入"'), "回退保留输入复制能力");
   assert.ok(!render(write('{"content":"edit"}', { name: "edit" })).includes("write-preview"));
@@ -261,7 +265,7 @@ console.log("toolRowRender: 读取节点带起始行，编辑节点只打开文�
     status: "ok", diff: [{ path: "a.ts", lines: [{ kind: "add", text: "final diff" }], added: 1, removed: 0 }],
   }));
   assert.ok(diff.includes("final diff") && !diff.includes("raw preview"), "既有diff接管，不重复展示");
-  assert.ok(diff.includes('class="diff-lang">typescript</span>'), "从文件路径识别差异语言");
+  assert.ok(diff.includes('class="tool-section-title diff-lang">typescript</span>'), "从文件路径识别差异语言");
   const textDiff = render(write('{"content":"a"}', {
     status: "ok", diff: [{ path: "a.txt", lines: [{ kind: "add", text: "a" }], added: 1, removed: 0 }],
   }));
@@ -286,7 +290,10 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
   for (const status of ["running", "pending", "error", "stopped"] as const) {
     const html = render(mutation("write", status, invalidWrite, { output: "write failed: bad args" }));
     assert.ok(!html.includes("write-preview"), `${status} 无效 write 不显示原文预览`);
-    assert.ok(html.includes('class="row-body io-card"'), `${status} 无效 write 保留通用 IN/OUT 卡`);
+    assert.ok(
+      html.includes('class="row-body tool-detail"') && html.includes("tool-section io-section"),
+      `${status} 无效 write 在统一外框里保留通用 IN/OUT 分区`,
+    );
     assert.ok(html.includes("&quot;content&quot;") && html.includes("bad\\q"), `${status} 无效 write 显示原参数`);
     assert.ok(html.includes("write failed: bad args"), `${status} 无效 write 显示错误正文`);
     assert.strictEqual(copyCount(html, zh.toolCopyInput), 1, `${status} 无效 write 保留输入复制`);
@@ -294,7 +301,10 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
   }
   for (const status of ["running", "pending", "error", "stopped"] as const) {
     const html = render(mutation("edit", status, '{"file_path":"a.ts","old_string":"old', { output: "edit interrupted" }));
-    assert.ok(html.includes('class="row-body io-card"'), `${status} 未完成 edit 保留通用 IN/OUT 卡`);
+    assert.ok(
+      html.includes('class="row-body tool-detail"') && html.includes("tool-section io-section"),
+      `${status} 未完成 edit 在统一外框里保留通用 IN/OUT 分区`,
+    );
     assert.ok(html.includes("&quot;old_string&quot;") && html.includes("edit interrupted"), `${status} 未完成 edit 保留原参数与错误`);
     assert.strictEqual(copyCount(html, zh.toolCopyInput), 1, `${status} 未完成 edit 可复制输入`);
     assert.strictEqual(copyCount(html, zh.toolCopyOutput), 1, `${status} 未完成 edit 可复制输出`);
@@ -314,7 +324,7 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
       ? JSON.stringify({ file_path: "a.ts", old_string: "old", new_string: "new" })
       : JSON.stringify({ input: "*** Begin Patch\n*** Add File: a.ts\n+new\n*** End Patch" });
     const html = render(mutation(name, "ok", input, { output: "Success. Updated the following files:" }));
-    assert.ok(!html.includes("io-card") && !html.includes("io-label"), `成功且无 diff 的 ${name} 省略通用 IN/OUT`);
+    assert.ok(!html.includes("io-section") && !html.includes("io-label"), `成功且无 diff 的 ${name} 省略通用 IN/OUT`);
     assert.ok(!html.includes("Success. Updated the following files:"), `成功且无 diff 的 ${name} 不重复成功回执`);
     assert.strictEqual(copyCount(html, zh.toolCopyInput), 0, `成功且无 diff 的 ${name} 不再保留无用的输入复制`);
     assert.ok(html.includes("is-static"), `成功且无 diff 的 ${name} 没有正文时不显示可开合箭头`);
@@ -323,7 +333,8 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
   const invalidSuccess = render(mutation("write", "ok", invalidWrite, { output: "Wrote a.ts" }));
   assert.ok(!invalidSuccess.includes("write-preview"), "成功状态但参数无效的 write 不猜预览");
   assert.ok(
-    invalidSuccess.includes('class="row-body io-card"') && invalidSuccess.includes("&quot;content&quot;"),
+    invalidSuccess.includes('class="row-body tool-detail"') && invalidSuccess.includes("tool-section io-section") &&
+      invalidSuccess.includes("&quot;content&quot;"),
     "成功状态但参数无效的 write 仍回退到既有参数展示",
   );
   assert.strictEqual(copyCount(invalidSuccess, zh.toolCopyInput), 1, "成功状态但参数无效的 write 仍可复制原参数");
@@ -346,7 +357,7 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
     diffWrite.includes("final diff") && !diffWrite.includes("raw preview") && !diffWrite.includes("write-preview"),
     "既有 diff 接管，不重复展示预览",
   );
-  assert.ok(!diffWrite.includes("io-card") && !diffWrite.includes("Wrote a.ts"), "有效 diff 接管后不重复渲染成功回执");
+  assert.ok(!diffWrite.includes("io-section") && !diffWrite.includes("Wrote a.ts"), "有效 diff 接管后不重复渲染成功回执");
 }
 console.log("toolRowRender: 文件修改行仅成功且无 diff 时省略通用 IN/OUT，失败/中断/无效 write 回退保留参数、错误与复制 ✓");
 
@@ -366,7 +377,7 @@ console.log("toolRowRender: 文件修改行仅成功且无 diff 时省略通用 
   const withAction = render(singlePatch(), undefined, "zh", () => undefined);
   assert.ok(withAction.includes("row-inspect") && withAction.includes("查看"), "有效查看动作随展开体渲染");
   assert.ok(!withAction.includes("is-static"), "有效查看动作让单文件补丁行保持可开合");
-  assert.ok(!withAction.includes("io-card") && !withAction.includes("Success. Updated the following files:"), "单文件补丁仍省略无用的通用 IN/OUT 与成功回执");
+  assert.ok(!withAction.includes("io-section") && !withAction.includes("Success. Updated the following files:"), "单文件补丁仍省略无用的通用 IN/OUT 与成功回执");
 }
 console.log("toolRowRender: 单文件 apply_patch 的有效查看动作计入可开合正文，无动作时不新增空壳 ✓");
 
@@ -377,7 +388,11 @@ console.log("toolRowRender: 单文件 apply_patch 的有效查看动作计入可
     card: { kind: "code", code: "return 42" }, output: "result: 42",
   });
   assert.match(html, /row-title">List files<\/span>/);
-  assert.match(html, /extra-code-nested[\s\S]*extra-code-heading[\s\S]*extra-code-scroll[\s\S]*return 42[\s\S]*io-card[\s\S]*result: 42/);
+  assert.match(
+    html,
+    /class="row-body tool-detail"[\s\S]*class="tool-section code-block[\s\S]*源代码[\s\S]*return 42[\s\S]*class="tool-section io-section"[\s\S]*io-label">输出<\/span>[\s\S]*result: 42/,
+    "源码段与输出段同处唯一外框，按分区先后排列",
+  );
   assert.strictEqual(html.split("return 42").length, 2, "源码和输出各自可复制，输入不重复展示");
 }
 
@@ -401,12 +416,12 @@ console.log("toolRowRender: 单文件 apply_patch 的有效查看动作计入可
 }
 console.log("toolRowRender: workflow script/code 代码块与其余参数共存、不重复 ✓");
 
-// ---------- 4b. 节点阅读盒：每个内容段各套一层 .row-body，内部卡片不再套第二圈 ----------
+// ---------- 4b. 节点阅读盒：整个工具行一个统一外框，框内每个内容段各是一个 section ----------
 //
-// 外框的视觉规则归 CSS；这里钉的是**产出的 DOM 结构**：工具卡 / 节点代码卡是
-// `.row-body` 的直接子元素，内部不再出现 `card-body` 之类的第二层框；同节点有
-// 多段阅读内容（workflow 的脚本 + 其余参数）时，每段各自是一个 `.row-body`，
-// 不强行合并成一个滚动盒。单卡只应有一个阅读框。
+// 外框的视觉规则归 CSS；这里钉的是**产出的 DOM 结构**：工具卡 / 节点代码卡 /
+// 通用 IN-OUT 都是同一个 `.row-body.tool-detail` 里的 `.tool-section`，内部不再
+// 出现 `card-body` 之类的第二层框；同节点有多段内容（workflow 的脚本 + 其余参数）
+// 也共用一个外框、靠分区横线隔开，滚动仍由各分区自己的 body 承担。
 {
   const read = render({
     id: "call-read-frame", name: "read", title: "", detail: "a.ts", status: "ok",
@@ -418,8 +433,8 @@ console.log("toolRowRender: workflow script/code 代码块与其余参数共存�
   });
   assert.match(
     read,
-    /<div class="row-body"><div class="tool-card is-read">/,
-    "工具卡必须是 .row-body 的直接子元素（外框只有一层）",
+    /<div class="row-body tool-detail"><section class="tool-section tool-card is-read">/,
+    "工具卡是唯一 .row-body.tool-detail 外框里的一个 section",
   );
   assert.ok(!read.includes('class="card-body"'), "不再用 .card-body 把外框让给内层卡片");
   assert.strictEqual((read.match(/class="row-body/g) ?? []).length, 1, "单卡节点只应有一个阅读框");
@@ -429,16 +444,18 @@ console.log("toolRowRender: workflow script/code 代码块与其余参数共存�
     input: JSON.stringify({ script: "const value = 1;", objective: "demo" }),
     output: "workflow done",
   });
-  assert.match(
-    workflow,
-    /<div class="row-body"><div class="code-block/,
-    "节点正文代码卡必须是 .row-body 的直接子元素（不让代码卡再画一圈 outline）",
-  );
+  assert.match(workflow, /<div class="row-body tool-detail">/, "workflow 只渲染一个统一外框");
+  assert.match(workflow, /<section class="tool-section code-block/, "源码是统一外框里的一个分区");
   assert.ok(!workflow.includes('class="card-body"'), "节点代码卡也不再走 .card-body 让框");
   assert.strictEqual(
     (workflow.match(/class="row-body/g) ?? []).length,
-    2,
-    "代码与其余参数是两个阅读段，各自套一次同样的框（不合并滚动盒）",
+    1,
+    "代码与其余参数共用同一个外框，不再各画一层阅读框",
+  );
+  assert.strictEqual(
+    (workflow.match(/<section class="tool-section/g) ?? []).length,
+    3,
+    "代码 / 输入 / 输出各是一个 section，滚动仍各自独立",
   );
 }
 console.log("toolRowRender: 节点内容各段套同一阅读框，工具卡/代码卡不套第二圈 ✓");
@@ -467,15 +484,11 @@ console.log("toolRowRender: 节点内容各段套同一阅读框，工具卡/代
       1,
       `${name}: 结果图不再单独开一个阅读框（整节点只有一个输出框）`,
     );
+    assert.match(html, /class="tool-section-body io-body is-media"/, `${name}: 含图的输出分区不吃文本段的限高`);
     assert.match(
       html,
-      /class="row-body io-card is-media"/,
-      `${name}: 含图的 IN/OUT 卡不吃文本展开体的 320px 限高`,
-    );
-    assert.match(
-      html,
-      /<div class="io-section"><div class="io-head"><span class="io-label">输出<\/span>[\s\S]*?image\/png image[\s\S]*?class="row-body-images"[\s\S]*?<img/,
-      `${name}: 图必须排在「输出」正文之后、同一个 \`.io-section\` 里`,
+      /<section class="tool-section io-section"><div class="tool-section-head io-head">[\s\S]*?<span class="tool-section-title io-label">输出<\/span>[\s\S]*?<div class="tool-section-body io-body is-media">[\s\S]*?image\/png image[\s\S]*?class="row-body-images"[\s\S]*?<img/,
+      `${name}: 图必须排在「输出」正文之后、同一个 \`.io-section\` 的滚动正文里`,
     );
   }
 
@@ -486,7 +499,7 @@ console.log("toolRowRender: 节点内容各段套同一阅读框，工具卡/代
 
   const pending = render(imageTool("read_image", { images: [""] }));
   assert.ok(!pending.includes("row-body-images"), "字节未到的空图不占位");
-  assert.ok(!pending.includes("io-card is-media"), "没有真实图片时不挂不限高档");
+  assert.ok(!pending.includes("io-body is-media"), "没有真实图片时不挂不限高档");
 }
 console.log("toolRowRender: 结果图接在输出正文下方、与输出共用阅读框 ✓");
 
@@ -587,6 +600,8 @@ console.log("toolRowRender: read 卡共享着色面、完整窗口正文与缺 l
   const writeBody = readFileSync(join(process.cwd(), "src", "webview", "components", "WriteBody.tsx"), "utf8");
   assert.match(writeBody, /phase=\{active \? "streaming" : "settled"\}/, "write/ edit 的 diff 由工具活性决定");
   assert.match(writeBody, /active=\{!active\}/, "write 原文预览只在水合后着色");
+  assert.match(writeBody, /useSelectionFreeze\(ref, \{ preview, diff, layout \}\)/, "选区冻结仍绑定实际滚动区 ref");
+  assert.match(writeBody, /bodyRef=\{ref\}/, "write 预览与 diff 的 ref 传给真正滚动的 section body");
   const rowsSource = readFileSync(join(process.cwd(), "src", "webview", "components", "Rows.tsx"), "utf8");
   assert.match(rowsSource, /phase=\{running \? "streaming" : "settled"\}/, "Rows 把 running 明确翻译成 streaming");
 }

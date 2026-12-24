@@ -1,30 +1,16 @@
 /*
  * 文件类工具节点的专用视图样式（read_image 图片卡 / apply_patch 文件目标 /
- * present 原始结果）。官方这三类节点的展开体都直接贴在行头下，只有内容自己的
- * 展示面（图片框、present 回执框）带圆角与底色；这里用 `:has()` 把外层
- * `.row-body` 阅读框还原成无框挂载位，不再套第二层卡片。
+ * present 原始结果）。它们都是 `.row-body.tool-detail` 外框里的 `.tool-section`；
+ * 这里只负责分区内部排版，不再另画一层卡片框。
  */
 
 /* ── read_image：官方 `ReadImageRow` 的图库 + 说明 ───────────────────── */
-
-.row-body.is-media:has(.tool-image-body) {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  max-height: none;
-  overflow: visible;
-  white-space: normal;
-}
 
 .tool-image-body {
   display: flex;
   flex-direction: column;
   gap: 0;
   min-width: 0;
-  /* 官方 `imageBody`：与行头留 4dp，并相对行左缘缩进 4dp */
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
 }
 
 /* 图库是这次调用的正文：官方 `gallery` 的间距与最大宽度 */
@@ -141,13 +127,6 @@
   color: inherit;
 }
 
-/* 展开体的逐文件目标：可打开的用与现有文件芯片同档的按钮，保留键盘可达 */
-.row-body.tool-patch-targets-body {
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  border-radius: calc(16 * var(--dp));
-  background: var(--code-bg);
-}
-
 .tool-patch-targets {
   display: flex;
   flex-wrap: wrap;
@@ -215,26 +194,19 @@
   margin-left: calc(8 * var(--dp));
 }
 
-/* ── present：官方 `PresentRow` 的原始回执框 ────────────────────────── */
+/* ── present：官方 `PresentRow` 的原始回执（外框由 tool-detail 提供） ── */
 
-.row-body:has(> .tool-present-output) {
+.present-body {
+  padding: calc(12 * var(--dp)) calc(16 * var(--dp));
+}
+
+/* 官方 `.output`：等宽原文取正文基准字号可折行；不再自画圆角底色框。 */
+.tool-present-output {
   margin: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: none;
-  max-height: none;
-  overflow: visible;
-  white-space: normal;
-}
-
-/* 官方 `.output`：8dp 上下留白、12dp 内边距、圆角底色框，等宽原文取正文基准字号可折行 */
-.tool-present-output {
-  margin: calc(8 * var(--dp)) calc(4 * var(--dp));
-  padding: calc(12 * var(--dp));
-  border: 0;
-  border-radius: var(--radius);
-  background: var(--node-body-bg);
   color: var(--description);
   font-family: var(--mono);
   font-size: var(--font-size);

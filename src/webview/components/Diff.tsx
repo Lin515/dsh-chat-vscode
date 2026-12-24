@@ -9,6 +9,7 @@ import { CopyButton } from "./CopyButton";
 import { useCodeHighlight } from "./useCodeHighlight";
 import { useTexts } from "../texts";
 import { dp, useUiScale } from "../uiScale";
+import { ToolSection } from "./ToolLayout";
 
 /**
  * 编辑类节点的 diff 渲染。
@@ -188,6 +189,9 @@ export function DiffView({
   unified,
   phase = "streaming",
   fallbackLang,
+  bodyRef,
+  active = false,
+  openedWhileActive = false,
 }: {
   hunks: DiffHunkView[];
   layout?: DiffLayout;
@@ -197,6 +201,11 @@ export function DiffView({
   phase?: MarkdownPhase;
   /** hunk 没有 path 或扩展名不认识时的语言回退（通常来自工具参数里的文件路径）。 */
   fallbackLang?: string;
+  /** 正文滚动区 ref：调用方（write 预览）用它冻结选区。 */
+  bodyRef?: RefObject<HTMLDivElement>;
+  /** 是否仍在增长（运行中贴底）。 */
+  active?: boolean;
+  openedWhileActive?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const wide = useWideEnough(ref);
@@ -211,13 +220,25 @@ export function DiffView({
       ? firstLanguage
       : undefined;
   return (
-    <div ref={ref} className={`diff md-code-surface${split ? " is-split" : ""}`}>
-      {hunks.length > 0 ? (
-        <div className="diff-lang-bar">
-          <span className="diff-lang">{language ?? texts.toolCodeBlock}</span>
-          <CopyButton text={diffText} />
-        </div>
-      ) : null}
+    <ToolSection
+      rootRef={ref}
+      className={`diff md-code-surface${split ? " is-split" : ""}`}
+      headClassName="diff-lang-bar"
+      head={
+        hunks.length > 0 ? (
+          <>
+            <span className="tool-section-title diff-lang">{language ?? texts.toolCodeBlock}</span>
+            <div className="tool-section-actions">
+              <CopyButton text={diffText} />
+            </div>
+          </>
+        ) : undefined
+      }
+      bodyClassName="diff-body"
+      bodyRef={bodyRef}
+      active={active}
+      openedWhileActive={openedWhileActive}
+    >
       {hunks.map((hunk, index) => (
         <Hunk
           key={index}
@@ -227,6 +248,6 @@ export function DiffView({
           lang={languages[index]}
         />
       ))}
-    </div>
+    </ToolSection>
   );
 }

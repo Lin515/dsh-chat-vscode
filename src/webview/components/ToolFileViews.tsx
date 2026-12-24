@@ -19,6 +19,7 @@ import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { IconExternal } from "../icons";
 import { useTexts } from "../texts";
 import { ImageGallery } from "./Images";
+import { CopyButton } from "./CopyButton";
 
 /**
  * 官方单图展示框（`singleFit`）：长边 240dp，渲染宽高比钳到 [0.25, 4]（超出部分
@@ -67,8 +68,15 @@ export function ImageToolCard({
     ...(ref === undefined ? {} : { width: ref.width, height: ref.height }),
   }));
   return (
-    <div className="tool-card is-image">
-      <div className="tool-image-body" style={fitStyle}>
+    <section className="tool-section tool-card is-image">
+      {card.extraText !== undefined && card.extraText !== "" ? (
+        <div className="tool-section-head">
+          <div className="tool-section-actions">
+            <CopyButton text={card.extraText} />
+          </div>
+        </div>
+      ) : null}
+      <div className="tool-section-body tool-image-body is-media" style={fitStyle}>
         {shown.length > 0 ? <ImageGallery alt={texts.toolImageAlt} sources={sources} /> : null}
         <div className="tool-image-meta">
           <div className="tool-image-path">{card.path}</div>
@@ -88,7 +96,7 @@ export function ImageToolCard({
         </div>
         {card.extraText !== undefined ? <div className="tool-image-extra">{card.extraText}</div> : null}
       </div>
-    </div>
+    </section>
   );
 }
 

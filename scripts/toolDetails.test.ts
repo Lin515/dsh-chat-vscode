@@ -677,12 +677,38 @@ function renderWithLocale(view: DetailsView, locale: "zh" | "en", stateLocale: s
   const agents = details("list_agents", "lead [running] — root agent\nreviewer/checker [inactive] — Check tests");
   assert.ok(agents);
   const zhHtml = renderView(agents, "zh");
-  assert.ok(zhHtml.includes('class="td-root"') && zhHtml.includes("调用结果"));
+  assert.ok(
+    zhHtml.includes('class="tool-section td-root"') && zhHtml.includes('class="tool-section-body td-body"') &&
+      zhHtml.includes("调用结果"),
+    "详情是一个 tool-section：抬头固定、td-body 独立滚动",
+  );
   assert.ok(zhHtml.includes("root agent") && zhHtml.includes("lead") && zhHtml.includes("运行中") && zhHtml.includes("未运行"));
   assert.ok(zhHtml.includes('class="td-badge" data-tone="info"'));
   const enHtml = renderView(agents, "en");
   assert.ok(enHtml.includes("Recorded result") && enHtml.includes("Running") && enHtml.includes("Inactive"));
   assert.ok(!enHtml.includes("undefined") && !enHtml.includes("detailAgentsCount"));
+
+  const singleCode = details("job_output", "hello\n[status: completed]", { job_id: "j1" });
+  assert.ok(singleCode);
+  const singleCodeHtml = renderView(singleCode, "zh");
+  assert.ok(
+    singleCodeHtml.includes('class="tool-section td-root"') &&
+      singleCodeHtml.includes('class="tool-section-body td-body is-single-code"'),
+    "job_output 单项长代码详情标出 is-single-code：外层正文不滚，只滚代码正文",
+  );
+  assert.match(
+    singleCodeHtml,
+    /class="tool-section-body td-body is-single-code"[\s\S]*?<div class="td-code">[\s\S]*?<div class="code-block">[\s\S]*?class="code-block-head"[\s\S]*?class="icon-btn"[\s\S]*?title="复制"[\s\S]*?class="code-block-body"[\s\S]*?hello/,
+    "job_output 的代码语言栏与复制留在滚动正文之外，代码正文保留",
+  );
+  assert.ok(!singleCodeHtml.includes("is-collapsed"), "详情里的短代码默认展开显示");
+  const multiCode: DetailsView = {
+    items: [
+      { title: "first", fields: [], code: { text: "one" } },
+      { title: "second", fields: [], code: { text: "two" } },
+    ],
+  };
+  assert.ok(!renderView(multiCode, "zh").includes("is-single-code"), "多项代码详情不套单项长代码布局");
 
   const empty = details("job_list", "(no background jobs)");
   assert.ok(empty);
@@ -827,8 +853,9 @@ function renderWithLocale(view: DetailsView, locale: "zh" | "en", stateLocale: s
   assert.ok(css.includes(".td-root"));
   assert.ok(css.includes(".td-list"));
   assert.ok(css.includes(".td-badge[data-tone='success']"));
-  assert.ok(css.includes("max-height: calc(320 * var(--dp))"));
-  assert.ok(!css.includes(".row-body.tool-special"), "公共去框由行壳负责，详情样式不重复写");
+  assert.ok(css.includes(".td-body"));
+  assert.ok(!css.includes("max-height: calc(320 * var(--dp))"), "详情不再自己限高，滚动交给 .td-body");
+  assert.ok(!css.includes(".row-body.tool-special"), "外框由行壳负责，详情样式不重复写");
 }
 
 console.log("toolDetails: 33 个 Details 节点 + interrupt_agent 兼容附加的模型、双语与渲染断言通过 ✓");

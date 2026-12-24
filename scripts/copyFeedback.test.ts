@@ -86,8 +86,9 @@ console.log("copyFeedback: copy 帧只有一个发射点 ✓");
 //
 // 复制按钮的位置（用户 2026-11-02 清点，第二批补齐后统一成图标按钮）：
 // - 工具卡 4 处（读 / 搜索 / 终端横幅 + 网页搜索卡内容右上角）；
-// - 工具行 IN / OUT 标签行各 1 处（有意超集：官方通用 IN/OUT 不出复制）；
-// - 专用工具展开体共用动作区 2 处（输入 / 输出各 1，由 `ExtraTools.tsx` 供行壳复用）；
+// - 工具展开体统一分区 `ToolLayout.tsx` 的 IoSection 1 处：通用行与专用工具的
+//   输入 / 输出段共用它，按可见段决定是否挂复制；
+// - 工具文件视图 1 处（图片卡里额外的文本说明）；
 // - 问卷题头行右端 1 处（待答 / 记录 / 计划审阅共用同一个落点，见 `questionRender`）；
 // - 思考 / 注入 / 技能 / 命令 / 提示 / 未知块 6 处，待答审批 / 计划 / 问卷 3 处；
 // - diff 头部 1 处（write / edit 的 hunk 头，复制整张卡的全部 hunk）；
@@ -95,21 +96,24 @@ console.log("copyFeedback: copy 帧只有一个发射点 ✓");
 // - 后台任务详情的命令头 1 处；
 // - 历史会话行的「复制会话 ID」1 处；
 // - 轨迹检查器每段原文 1 处（`TrajectoryPre` 收口，实例数随原文段数变）；
-// - 代码块头部 1 处；
+// - 代码块头部 2 处（工具分区内的代码块与独立代码块各 1）；
 // - 消息 2 处（用户气泡整条 / 助手轮尾的最后一段正文，中间正文不挂按钮）。
 {
   const count = (file: string, pattern: RegExp) => (read(componentsDir, file).match(pattern) ?? []).length;
   const inventory: [string, RegExp, number][] = [
     ["ToolCards.tsx", /<CopyButton\b/g, 4],
-    ["Rows.tsx", /<CopyButton\b/g, 12],
-    ["ExtraTools.tsx", /<CopyButton\b/g, 2],
+    ["Rows.tsx", /<CopyButton\b/g, 11],
+    ["ToolLayout.tsx", /<CopyButton\b/g, 1],
+    ["ToolFileViews.tsx", /<CopyButton\b/g, 1],
+    ["ExtraTools.tsx", /<CopyButton\b/g, 0],
     ["Diff.tsx", /<CopyButton\b/g, 1],
     ["WriteBody.tsx", /<CopyButton\b/g, 1],
     ["Panels.tsx", /<CopyButton\b/g, 1],
     ["History.tsx", /<CopyButton\b/g, 1],
     ["TrajectoryPre.tsx", /<CopyButton\b/g, 1],
-    ["CodeBlock.tsx", /<CopyButton\b/g, 1],
+    ["CodeBlock.tsx", /<CopyButton\b/g, 2],
     ["Message.tsx", /<CopyButton\b/g, 2],
+    ["ApprovalQuestionCard.tsx", /<CopyButton\b/g, 1],
   ];
   for (const [file, pattern, expected] of inventory) {
     assert.strictEqual(count(file, pattern), expected, `${file} 的复制按钮数量变了，需要同步确认反馈`);

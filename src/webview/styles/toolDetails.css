@@ -1,23 +1,22 @@
 /* 工具详情（对齐官方 ui-tool 的 ToolDetails.module.css，类名前缀 td-）。
-   外层阅读框的公共去框由行壳样式负责，这里不重复声明。 */
+   它是 `.row-body.tool-detail` 里的一个 `.tool-section`：抬头固定、`.td-body`
+   独立滚动；外框与分隔线由行壳的统一布局负责，这里不再画第二圈框。 */
 
 .td-root {
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  border: 0.5px solid var(--border);
-  border-radius: calc(16 * var(--dp));
-  background: var(--code-bg);
   color: var(--description);
   font: var(--font-size) / calc(20 * var(--dp)) var(--font-family);
   white-space: normal;
-  overflow: hidden;
+  overflow-wrap: normal;
 }
 
 .td-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: calc(320 * var(--dp));
-  overflow-y: auto;
+}
+
+.td-body {
+  padding: 0;
 }
 
 .td-item,
@@ -38,6 +37,7 @@
   padding: calc(10 * var(--dp)) calc(14 * var(--dp)) calc(6 * var(--dp));
   color: var(--muted);
   font-size: var(--font-size-xs);
+  font-family: var(--font-family);
 }
 
 .td-heading {
@@ -193,7 +193,7 @@
   overflow-wrap: anywhere;
 }
 
-.td-root[data-compact] > .td-list > .td-item {
+.td-root[data-compact] .td-list > .td-item {
   padding: calc(6 * var(--dp)) calc(10 * var(--dp));
 }
 
@@ -286,24 +286,100 @@
 }
 
 /* 详情中的代码块保留同一份选择、着色、折展与复制逻辑，仅调整内边距。 */
-.td-code > .code-block,
-.extra-code-scroll > .code-block {
+.td-code > .code-block {
   margin: 0;
   border-radius: calc(12 * var(--dp));
   background: var(--code-bg);
 }
 
-.td-code .code-block-head,
-.extra-code-scroll .code-block-head {
+.td-code .code-block-head {
   padding: calc(12 * var(--dp)) calc(20 * var(--dp));
 }
 
-.td-code .code-block-actions,
-.extra-code-scroll .code-block-actions {
+.td-code .code-block-actions {
   opacity: 1;
 }
 
-.td-code .code-block pre,
-.extra-code-scroll .code-block pre {
+.td-code .code-block pre {
   padding: calc(3 * var(--dp)) calc(22 * var(--dp)) calc(20 * var(--dp));
+}
+
+/* 单项长代码（job_output / terminal_open / terminal_read 等）：`.td-body` 不再
+   整块滚动，标题、徽标、说明与代码语言栏/复制/折展按钮固定，只让代码正文自己滚。
+   `.td-code` 让出原来的 240dp 滚动盒，外层 `.td-body` 也不滚，因此只有一条滚动条。 */
+.td-body.is-single-code {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.td-body.is-single-code > .td-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.td-body.is-single-code > .td-list > .td-item {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.td-body.is-single-code .td-item > .td-code {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+/* 单项代码不再套详情内的第二圈卡片：去掉 outline、圆角与额外水平缩进，
+   用贯穿详情宽度的横线分隔，语言栏、复制与代码正文统一左对齐元数据。 */
+.td-body.is-single-code .td-item > .td-code:not(:only-child) {
+  max-width: none;
+  margin-inline: calc(-14 * var(--dp));
+  border-top: 1px solid var(--border);
+}
+
+.td-body.is-single-code .td-code > .code-block {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+}
+
+.td-body.is-single-code .td-code .code-block-head {
+  padding: calc(10 * var(--dp)) calc(14 * var(--dp)) calc(6 * var(--dp));
+}
+
+.td-body.is-single-code .td-code .code-block pre {
+  padding: 0 calc(14 * var(--dp)) calc(12 * var(--dp));
+}
+
+.td-body.is-single-code .td-code .code-block.is-collapsed .code-block-body::after {
+  background: linear-gradient(transparent, var(--code-bg));
+}
+
+.td-body.is-single-code .td-code .code-block-head,
+.td-body.is-single-code .td-code .code-block-expand {
+  flex: none;
+}
+
+.td-body.is-single-code .td-code .code-block-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.td-body.is-single-code .td-code .code-block.is-collapsed .code-block-body {
+  flex: 0 1 auto;
+  overflow: hidden;
 }

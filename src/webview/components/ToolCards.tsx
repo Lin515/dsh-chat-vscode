@@ -27,6 +27,7 @@ import { CopyButton } from "./CopyButton";
 import { resolveLanguage, splitSpansByLine } from "../markdown/highlight";
 import { renderHighlighted } from "./HighlightedText";
 import { useCodeHighlight } from "./useCodeHighlight";
+import { ToolSection } from "./ToolLayout";
 
 /** 卡片正文在会话流里最多显示多少行（官方 `CHAT_READ_MAX_LINES` / `CHAT_SEARCH_MAX_LINES`）。 */
 const CHAT_CARD_MAX_LINES = 8;
@@ -78,7 +79,13 @@ function CardExpander({
 }
 
 /** 读取卡（官方 `ReadBlock`）：行号槽 + 内容，只读一段时横幅给「显示 X / Y 行」。 */
-function ReadCard({ card }: { card: Extract<ToolCardView, { kind: "read" }> }) {
+function ReadCard({
+  card,
+  openedWhileActive,
+}: {
+  card: Extract<ToolCardView, { kind: "read" }>;
+  openedWhileActive?: boolean;
+}) {
   const texts = useTexts();
   const [expanded, setExpanded] = useState(false);
   // 一次 tokenize **完整返回窗口**再切行：capRows 只决定显示哪几行，不能拿显示
@@ -124,39 +131,51 @@ function ReadCard({ card }: { card: Extract<ToolCardView, { kind: "read" }> }) {
     );
   };
   return (
-    <div className="tool-card is-read">
-      <div className="tool-card-banner">
-        <span className="tool-card-heading">
-          {card.lang ? <span className="tool-card-lang">{card.lang}</span> : null}
-          <span className="tool-card-label" title={card.label}>
-            {card.label}
+    <ToolSection
+      className="tool-card is-read"
+      headClassName="tool-card-banner"
+      head={
+        <>
+          <span className="tool-card-heading">
+            {card.lang ? <span className="tool-card-lang">{card.lang}</span> : null}
+            <span className="tool-card-label" title={card.label}>
+              {card.label}
+            </span>
           </span>
-        </span>
-        <span className="tool-card-actions">
-          {partial ? <span className="tool-card-count">{texts.readWindow(card.lines.length, card.totalLines)}</span> : null}
-          {card.lines.length > 0 ? <CopyButton text={copyText} /> : null}
-        </span>
-      </div>
-      <div ref={bodyRef} className="tool-card-body mono md-code-surface">
-        {head.map(line)}
-        {hidden > 0 ? (
-          <CardExpander
-            expanded={expanded}
-            expandLabel={texts.readExpandRest(hidden)}
-            collapseLabel={texts.toolCollapse}
-            expandAria={texts.readExpandAria(hidden)}
-            collapseAria={texts.readCollapseAria}
-            onToggle={() => setExpanded((value) => !value)}
-          />
-        ) : null}
-        {tail.map(line)}
-      </div>
-    </div>
+          <div className="tool-section-actions tool-card-actions">
+            {partial ? <span className="tool-card-count">{texts.readWindow(card.lines.length, card.totalLines)}</span> : null}
+            {card.lines.length > 0 ? <CopyButton text={copyText} /> : null}
+          </div>
+        </>
+      }
+      bodyClassName="tool-card-body mono md-code-surface"
+      bodyRef={bodyRef}
+      openedWhileActive={openedWhileActive}
+    >
+      {head.map(line)}
+      {hidden > 0 ? (
+        <CardExpander
+          expanded={expanded}
+          expandLabel={texts.readExpandRest(hidden)}
+          collapseLabel={texts.toolCollapse}
+          expandAria={texts.readExpandAria(hidden)}
+          collapseAria={texts.readCollapseAria}
+          onToggle={() => setExpanded((value) => !value)}
+        />
+      ) : null}
+      {tail.map(line)}
+    </ToolSection>
   );
 }
 
 /** 搜索卡（官方 `SearchBlock`）：命中按文件分组（可折叠），或纯路径列表。 */
-function SearchCard({ card }: { card: Extract<ToolCardView, { kind: "search" }> }) {
+function SearchCard({
+  card,
+  openedWhileActive,
+}: {
+  card: Extract<ToolCardView, { kind: "search" }>;
+  openedWhileActive?: boolean;
+}) {
   const texts = useTexts();
   const [expanded, setExpanded] = useState(false);
   const [collapsedFiles, setCollapsedFiles] = useState<ReadonlySet<string>>(new Set());
@@ -239,17 +258,24 @@ function SearchCard({ card }: { card: Extract<ToolCardView, { kind: "search" }> 
   };
 
   return (
-    <div className="tool-card is-search">
-      <div className="tool-card-banner">
-        <span className="tool-card-label">{summary}</span>
-        <span className="tool-card-actions">
-          {rows.length > 0 ? <CopyButton text={copyText} /> : null}
-        </span>
-      </div>
+    <ToolSection
+      className="tool-card is-search"
+      headClassName="tool-card-banner"
+      head={
+        <>
+          <span className="tool-card-label">{summary}</span>
+          <div className="tool-section-actions tool-card-actions">
+            {rows.length > 0 ? <CopyButton text={copyText} /> : null}
+          </div>
+        </>
+      }
+      bodyClassName="tool-card-body mono"
+      openedWhileActive={openedWhileActive}
+    >
       {rows.length === 0 ? (
         <div className="tool-card-empty">{texts.searchNoResults}</div>
       ) : (
-        <div className="tool-card-body mono">
+        <>
           {head.map(render)}
           {hidden > 0 ? (
             <CardExpander
@@ -262,13 +288,13 @@ function SearchCard({ card }: { card: Extract<ToolCardView, { kind: "search" }> 
             />
           ) : null}
           {tail.map(render)}
-        </div>
+        </>
       )}
       {/* 结果被截断时，正文里那条「完整结果在哪」的说明原样给出（官方 recovery） */}
       {card.recovery !== undefined && card.recovery !== "" ? (
         <div className="tool-card-recovery mono">{card.recovery}</div>
       ) : null}
-    </div>
+    </ToolSection>
   );
 }
 
@@ -281,7 +307,13 @@ function cwdLabel(cwd: string): string {
 }
 
 /** 终端卡（官方 `TerminalBlock`）：状态 + 提示符行 + 退出码胶囊 + 输出。 */
-function TerminalCard({ card }: { card: Extract<ToolCardView, { kind: "terminal" }> }) {
+function TerminalCard({
+  card,
+  openedWhileActive,
+}: {
+  card: Extract<ToolCardView, { kind: "terminal" }>;
+  openedWhileActive?: boolean;
+}) {
   const texts = useTexts();
   const failed = terminalFailed(card);
   const stateLabel = card.running ? texts.terminalRunning : failed ? texts.terminalFailed : texts.terminalDone;
@@ -296,36 +328,43 @@ function TerminalCard({ card }: { card: Extract<ToolCardView, { kind: "terminal"
   // 会话行里的终端卡**不截断**（官方 `maxLines: Infinity`）：命令行输出本来就是要看全的
   const empty = outputLines.length === 0 || outputLines.every((line) => line.trim() === "");
   return (
-    <div className={`tool-card is-terminal${card.running ? " is-running" : ""}${failed && !card.running ? " is-failed" : ""}`}>
-      <div className="tool-card-banner">
-        <span className="tool-card-prompt">
-          <span className="tool-card-state">{stateLabel}</span>
-          {commandLines.map((line, index) => (
-            <span className="tool-card-promptline" key={index}>
-              <span className="tool-card-cwd">{index > 0 || card.cwd === undefined ? "$" : cwdLabel(card.cwd)}</span>
-              <span className="tool-card-command">{line}</span>
+    <ToolSection
+      className={`tool-card is-terminal${card.running ? " is-running" : ""}${failed && !card.running ? " is-failed" : ""}`}
+      headClassName="tool-card-banner"
+      head={
+        <>
+          <span className="tool-card-prompt">
+            <span className="tool-card-state">{stateLabel}</span>
+            <span className="tool-card-commandlines">
+              {commandLines.map((line, index) => (
+                <span className="tool-card-promptline" key={index}>
+                  <span className="tool-card-cwd">{index > 0 || card.cwd === undefined ? "$" : cwdLabel(card.cwd)}</span>
+                  <span className="tool-card-command">{line}</span>
+                </span>
+              ))}
             </span>
-          ))}
-        </span>
-        <span className="tool-card-actions">
-          {status !== undefined ? <span className="tool-card-pill">{status}</span> : null}
-          {!card.running && !empty ? <CopyButton text={card.output} /> : null}
-        </span>
-      </div>
+          </span>
+          <div className="tool-section-actions tool-card-actions">
+            {status !== undefined ? <span className="tool-card-pill">{status}</span> : null}
+            {!card.running && !empty ? <CopyButton text={card.output} /> : null}
+          </div>
+        </>
+      }
+      bodyClassName="tool-card-body mono"
+      openedWhileActive={openedWhileActive}
+    >
       {!card.running ? (
         empty ? (
           <div className="tool-card-empty">{texts.terminalNoOutput}</div>
         ) : (
-          <div className="tool-card-body mono">
-            {outputLines.map((line, index) => (
-              <div className="tool-card-textline" key={index}>
-                {line}
-              </div>
-            ))}
-          </div>
+          outputLines.map((line, index) => (
+            <div className="tool-card-textline" key={index}>
+              {line}
+            </div>
+          ))
         )
       ) : null}
-    </div>
+    </ToolSection>
   );
 }
 
@@ -340,11 +379,21 @@ function sourceLabel(url: string, title?: string): string {
 }
 
 /** 网页卡（官方 `WebBlock`）：搜索给答案 + 来源列表，获取给链接 + HTTP 状态。 */
-function WebCard({ card }: { card: Extract<ToolCardView, { kind: "web_search" | "web_fetch" }> }) {
+function WebCard({
+  card,
+  openedWhileActive,
+}: {
+  card: Extract<ToolCardView, { kind: "web_search" | "web_fetch" }>;
+  openedWhileActive?: boolean;
+}) {
   const texts = useTexts();
   if (card.kind === "web_fetch") {
     return (
-      <div className="tool-card is-web is-web-fetch">
+      <ToolSection
+        className="tool-card is-web is-web-fetch"
+        bodyClassName="tool-card-body"
+        openedWhileActive={openedWhileActive}
+      >
         <a className="tool-card-link tool-card-fetch-link" href={card.url} target="_blank" rel="noopener noreferrer" title={card.url}>
           <IconGlobeOutline size={14} className="tool-card-link-icon" />
           <span className="tool-card-linktext">{card.url}</span>
@@ -355,7 +404,7 @@ function WebCard({ card }: { card: Extract<ToolCardView, { kind: "web_search" | 
           </span>
           {card.truncated ? <span className="tool-card-status">{texts.webContentTruncated}</span> : null}
         </div>
-      </div>
+      </ToolSection>
     );
   }
   const empty = (card.answer === undefined || card.answer === "") && card.sources.length === 0;
@@ -365,15 +414,17 @@ function WebCard({ card }: { card: Extract<ToolCardView, { kind: "web_search" | 
     ...card.sources.map((source, index) => `${index + 1}. ${sourceLabel(source.url, source.title)} ${source.url}`),
   ].join("\n\n");
   return (
-    <div className="tool-card is-web is-web-search">
-      {/* 网页搜索卡没有横幅（官方 `WebBlock` 就没有）。复制按钮是补全的（用户
-          2026-09-17 口径「缺少复制按钮的补全一个，放在内容窗口的右上角」）：
-          借横幅这一行把按钮顶到内容右上角，与读/搜索/终端卡的按钮同一套样式。 */}
-      <div className="tool-card-banner">
-        <span className="tool-card-actions">
+    <ToolSection
+      className="tool-card is-web is-web-search"
+      headClassName="tool-card-banner"
+      head={
+        <div className="tool-section-actions tool-card-actions">
           {!empty ? <CopyButton text={webCopyText} /> : null}
-        </span>
-      </div>
+        </div>
+      }
+      bodyClassName="tool-card-body"
+      openedWhileActive={openedWhileActive}
+    >
       {card.answer !== undefined && card.answer !== "" ? (
         <div className="tool-card-answer">
           <Markdown text={card.answer} />
@@ -406,22 +457,28 @@ function WebCard({ card }: { card: Extract<ToolCardView, { kind: "web_search" | 
         </ol>
       )}
       {card.truncated ? <div className="tool-card-empty">{texts.webSourcesTruncated}</div> : null}
-    </div>
+    </ToolSection>
   );
 }
 
 /** 卡片正文：按种类分派（`code` 由调用方直接渲染代码块，见 Rows.tsx）。 */
-export function ToolCardBody({ card }: { card: ToolCardView }) {
+export function ToolCardBody({
+  card,
+  openedWhileActive = false,
+}: {
+  card: ToolCardView;
+  openedWhileActive?: boolean;
+}) {
   switch (card.kind) {
     case "read":
-      return <ReadCard card={card} />;
+      return <ReadCard card={card} openedWhileActive={openedWhileActive} />;
     case "search":
-      return <SearchCard card={card} />;
+      return <SearchCard card={card} openedWhileActive={openedWhileActive} />;
     case "terminal":
-      return <TerminalCard card={card} />;
+      return <TerminalCard card={card} openedWhileActive={openedWhileActive} />;
     case "web_search":
     case "web_fetch":
-      return <WebCard card={card} />;
+      return <WebCard card={card} openedWhileActive={openedWhileActive} />;
     default:
       return null;
   }

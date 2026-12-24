@@ -102,6 +102,27 @@ function readImageResult(content: unknown[]): ToolCallView {
   return tool;
 }
 
+/** 运行中的 write：参数还没闭合，只剩原文预览（没有 diff 可画）。 */
+const writeRunning: ToolCallView = {
+  id: "call-write-running",
+  name: "write",
+  title: "",
+  detail: "a.ts",
+  status: "running",
+  input: String.raw`{"file_path":"a.ts","content":"first line\nsecond line`,
+};
+
+/** 结算后没有 diff 的 write：预览与成功回执两段都在同一个统一外框里。 */
+const writePreviewDone: ToolCallView = {
+  id: "call-write-preview-done",
+  name: "write",
+  title: "",
+  detail: "a.ts",
+  status: "ok",
+  input: JSON.stringify({ file_path: "a.ts", content: "first line\nsecond line\n" }),
+  output: "Wrote a.ts",
+};
+
 // 取自离线验证时的 job_list、terminal_list 和 send_message 回执，替换不稳定的标识符。
 const cases = {
   jobs: replay("job_list", {}, "task-a [pwsh] completed — npm run typecheck; if ($LASTEXITCODE) {exit $LASTEXITCODE}; npm test"),
@@ -145,6 +166,40 @@ const cases = {
     { type: "image", attachment: IMAGE_ATTACHMENT },
   ]),
   readImageFallback: replay("read_image", { file_path: "/repo/shot.png" }, "plain note"),
+  // write 的三种展开形态：运行中只有预览；结算无 diff 时预览 + 回执；有 diff 时只有 diff。
+  writeRunning,
+  writePreviewDone,
+  writeDiff: replay("write", { file_path: "a.ts", content: "first line\nsecond line\n" }, "Wrote a.ts"),
+  // 读取 / 搜索 / 终端 / 网页卡与源码：各自是同一外框内的一个 section。
+  readCard: replay("read", { file_path: "a.ts" }, "1\tconst a = 1;\n2\treturn a;", false, {
+    path: "a.ts",
+    offset: 1,
+    lines: [{ number: 1, text: "const a = 1;" }, { number: 2, text: "return a;" }],
+    totalLines: 2,
+    lang: "typescript",
+  }),
+  searchCard: replay("grep", { pattern: "a" }, "src/a.ts:1: const a = 1;", false, {
+    shape: "matches",
+    total: 1,
+    truncated: false,
+    files: [{ path: "src/a.ts", matches: [{ lineNumber: 1, line: "const a = 1;" }] }],
+  }),
+  terminalCard: replay("pwsh", { command: "npm test", description: "Run tests" }, "ok"),
+  webSearch: replay("web_search", { queries: ["q"] }, "…", false, {
+    truncated: false,
+    answer: "答案是 X",
+    sources: [{ url: "https://example.com/a", title: "Example" }],
+  }),
+  webFetch: replay("web_fetch", { url: "https://example.com/a" }, "正文", false, {
+    url: "https://example.com/a",
+    statusCode: 200,
+    truncated: false,
+  }),
+  runCode: replay("run_code", { description: "calc", code: "return 1 + 1;" }, "2"),
+  editError: replayWithContent("edit", { file_path: "a.ts", old_string: "old", new_string: "new" }, [
+    { type: "text", text: "boom" },
+  ], { isError: true }),
+  skill: replay("skill", { name: "build" }, "<skill_instructions>\n# Build\nbody\n</skill_instructions>"),
   patch: replay("apply_patch", { input: [
     "*** Begin Patch", "*** Add File: src/a.ts", "+new", "*** Update File: src/b.ts",
     "*** Move to: src/c.ts", "@@", "-before", "+after", "*** Delete File: src/d.ts", "*** End Patch",

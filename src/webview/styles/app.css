@@ -1012,11 +1012,6 @@ button.header-title.is-switcher > svg.is-open {
   white-space: normal;
 }
 
-/* 专用展开体沿用同一动作条；两枚输入 / 输出复制只留发丝间隔，不另包一层盒子。 */
-.tool-special-copy-actions {
-  gap: calc(2 * var(--dp));
-}
-
 .card-copy-actions {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1061,63 +1056,108 @@ button.header-title.is-switcher > svg.is-open {
   font-variant-numeric: tabular-nums;
 }
 
-/* 工具行展开体的 IN/OUT 两段（官方 ioCard / ioSection / ioLabel / ioDivider）。
-   官方布局是「左侧标签槽 + 右侧正文」的网格，段间一条贯穿全宽的细线；每段各自
-   限高滚动，标签贴顶。外层仍复用 `.row-body` 的唯一阅读框，只把内边距交给每段，
-   让分隔线像官方一样贯穿卡片全宽。复制按钮是本扩展有意多给的入口，留在每段
-   右上角（网格第三列），不占正文首行。 */
-.row-body.io-card {
+/* 工具行展开体：唯一外框 + 分区（`.row-body.tool-detail`）。
+   每个分区 `.tool-section` 的抬头 `.tool-section-head` 在滚动区之外，正文
+   `.tool-section-body` 自己限高滚动；相邻分区用一条贯穿全宽的横线分隔。
+   通用 IN/OUT、write 预览、diff、工具卡、源码、详情与注入正文共用这套结构。 */
+.row-body.tool-detail {
+  --tool-section-max-height: calc(280 * var(--dp));
   display: flex;
   flex-direction: column;
   gap: 0;
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
   padding: 0;
-  border: 0.5px solid var(--border);
   border-radius: calc(16 * var(--dp));
   background: var(--code-bg);
-  overflow: auto;
-}
-
-/* 技能正文没有 IN/OUT 网格，自己留出与分段正文相同的内边距。 */
-.io-card > .io-text {
-  padding: calc(12 * var(--dp)) calc(16 * var(--dp));
-}
-
-.io-section {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) auto;
-  column-gap: calc(14 * var(--dp));
-  align-items: start;
-  min-width: 0;
-  padding: calc(12 * var(--dp)) calc(16 * var(--dp));
-  max-height: calc(150 * var(--dp));
-  overflow-y: auto;
-}
-
-/* IN/OUT 两段各自滚动，外层只做 16dp 圆角框。原生滚动条若贴到外框边缘，上下端会
-   被圆角弧线裁掉；外层留 6dp 内边距、滚动区随之内收，段内边距同步各减 6dp，
-   正文仍保持原来的 16dp 水平、12dp 垂直留白。 */
-.row-body.io-card:has(> .io-section) {
-  padding: calc(6 * var(--dp));
+  max-height: none;
   overflow: hidden;
+  white-space: normal;
+  overflow-wrap: normal;
 }
 
-.row-body.io-card:has(> .io-section) > .io-section {
-  padding: calc(6 * var(--dp)) calc(10 * var(--dp));
+.row-body.tool-detail > * + * {
+  border-top: 1px solid var(--border);
 }
 
-/* 标签与复制按钮同属一个逻辑抬头行：`display: contents` 让它们直接参与外层网格，
-   标签落在左侧标签槽（贴顶）、按钮落在最右列，正文从右侧正文列开始。 */
-.io-head {
-  display: contents;
+.tool-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tool-section-head {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--dp));
+  flex: none;
+  min-width: 0;
+  padding: calc(10 * var(--dp)) calc(16 * var(--dp)) calc(6 * var(--dp));
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--font-size);
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.tool-section-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--font-size);
+  line-height: 1.5;
+}
+
+.tool-section-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  flex: none;
+  margin-left: auto;
+}
+
+.tool-section-actions .icon-btn {
+  width: calc(20 * var(--dp));
+  height: calc(20 * var(--dp));
+}
+
+.tool-section-body {
+  min-width: 0;
+  padding: calc(2 * var(--dp)) calc(16 * var(--dp)) calc(12 * var(--dp));
+  max-height: var(--tool-section-max-height);
+  overflow-y: auto;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size);
+  line-height: 1.5;
+}
+
+.tool-section-body:empty {
+  display: none;
+}
+
+/* 含图分区不限高、不裁图；图文混合时只让正文自己限高滚动，避免长文本因带图
+   把整个分区无限撑开。图片接在正文下方，完整显示。 */
+.tool-section-body.is-media {
+  max-height: none;
+  overflow: visible;
+}
+
+.tool-section-body.is-media > .io-text {
+  max-height: var(--tool-section-max-height);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* 通用 IN/OUT 段：标题在上、复制靠右，正文在下面独立滚动（不再左右分栏）。 */
+.io-section {
+  min-width: 0;
 }
 
 .io-label {
-  grid-column: 1;
-  grid-row: 1;
-  position: sticky;
-  top: 0;
-  align-self: start;
   color: var(--muted);
   font-family: var(--mono);
   font-size: var(--font-size);
@@ -1125,16 +1165,8 @@ button.header-title.is-switcher > svg.is-open {
   white-space: nowrap;
 }
 
-.io-head .icon-btn {
-  grid-column: 3;
-  grid-row: 1;
-  align-self: start;
-  margin-left: 0;
-}
-
 .io-text {
-  grid-column: 2;
-  grid-row: 1;
+  display: block;
   min-width: 0;
   color: var(--description);
   font-size: var(--font-size);
@@ -1148,10 +1180,19 @@ button.header-title.is-switcher > svg.is-open {
   color: var(--error);
 }
 
-.io-divider {
+.tool-detail-exit,
+.tool-detail-footer {
   flex: none;
-  height: calc(0.5 * var(--dp));
-  background: var(--border);
+  min-width: 0;
+  padding: calc(8 * var(--dp)) calc(16 * var(--dp));
+}
+
+.tool-detail-exit {
+  color: var(--warning);
+}
+
+.tool-detail-exit.is-error {
+  color: var(--error);
 }
 
 /* ==================== 工具卡（官方 ReadBlock / SearchBlock / TerminalBlock / WebBlock）
@@ -1366,8 +1407,8 @@ button.header-title.is-switcher > svg.is-open {
   white-space: nowrap;
 }
 
-/* 终端卡的输出**不要**自己再限高滚动：外层 `.row-body` 已经是那个滚动容器
-   （`max-height: 320px; overflow: auto`），里面再来一层就是**两条垂直滚动条**
+/* 终端卡的输出**不要**自己再限高滚动：`.tool-card-body` 本身就是
+   `.tool-section-body`，已经是那个限高滚动容器；里面再来一层就是**两条垂直滚动条**
    ——用户 2026-09-16 报的「命令行节点怎么会出现两层垂直滚动条」。官方在会话行里
    也把 TerminalBlock 的 maxLines 设成 Infinity，只留外面那一层。 */
 
@@ -2537,11 +2578,9 @@ body.vscode-high-contrast-light .md-code-surface {
    结构字段与原文……）各自套一次这份声明：缩进到节点名之下 + 圆角 + 1px 边框 +
    一层极淡的提亮底 + 统一内边距。多段保留各自的 ref / 滚动盒，不合并——合并会
    破坏贴底、划选与每段自己的限高。
-   **同一套框也给了** `.row-exit`（退出状态）与 `.question.is-record`（问卷记录）：
-   三个选择器共用一份声明，避免各自漂移。`.row-body.is-action` 是动作行而不是内容，
-   仍无框（见下）。 */
+   同一套框也给了 `.question.is-record`（问卷记录）；工具行展开体再由
+   `.row-body.tool-detail` 收成单外框分区布局（见上方）。 */
 .row-body,
-.row-exit,
 .question.is-record {
   margin: calc(2 * var(--dp)) 0 calc(6 * var(--dp)) calc(18 * var(--dp));
   padding: calc(8 * var(--dp)) calc(10 * var(--dp));
@@ -2576,56 +2615,60 @@ body.vscode-high-contrast-light .md-code-surface {
   padding: 0 0 calc(4 * var(--dp));
 }
 
-.row-body > .code-block pre {
+.row-body:not(.tool-detail) > .code-block pre {
   padding: 0;
 }
 
 /* 收起态的渐隐要淡到节点框的底色，而不是代码卡自己的编辑器底色——后者在这里
    已被外层阅读框取代。`--node-body-solid` 是 4% 提亮叠在页面底色后的等价实色，
    用半透明的 `--node-body-bg` 作渐变终点会透出下面的代码，遮不住文字。 */
-.row-body > .code-block.is-collapsed .code-block-body::after {
+.row-body:not(.tool-detail) > .code-block.is-collapsed .code-block-body::after {
   background: linear-gradient(transparent, var(--node-body-solid));
 }
 
-/* 含图的展开体：同一个节点框，但不限高。图是拿来看的，给个 320px 的内滚只会让人
-   多拖一次滚动条（`.row-body` 的限高是给文本类展开体的）。现在主要是 IN/OUT 卡
-   带图时挂这一档（图接在「输出」正文下方，与正文共用同一个框）；卡片 / diff 这类
-   非 IN/OUT 形态回带的图仍用独立的图库块兜底。 */
-.row-body.is-media {
-  max-height: none;
+/* 工具展开体里的源码段：CodeBlock 本身是 `.tool-section`，抬头固定、正文独立滚动；
+   外框与分隔线由 `.row-body.tool-detail` / `.tool-section` 提供，不再叠卡片框。 */
+.row-body.tool-detail > .code-block {
+  margin: 0;
+  border-radius: 0;
+  background: none;
+  outline: none;
   overflow: visible;
+}
+
+.row-body.tool-detail > .code-block .code-block-head {
+  min-height: 0;
+  padding: calc(10 * var(--dp)) calc(16 * var(--dp)) calc(6 * var(--dp));
+}
+
+.row-body.tool-detail > .code-block .code-block-body {
+  padding: calc(2 * var(--dp)) calc(16 * var(--dp)) calc(12 * var(--dp));
+  max-height: var(--tool-section-max-height);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.row-body.tool-detail > .code-block.is-collapsed .code-block-body {
+  max-height: calc(160 * var(--dp));
+  overflow: hidden;
+}
+
+.row-body.tool-detail > .code-block pre {
+  padding: 0;
+}
+
+.row-body.tool-detail > .code-block .code-block-actions {
+  opacity: 1;
+}
+
+.row-body.tool-detail > .code-block.is-collapsed .code-block-body::after {
+  background: linear-gradient(transparent, var(--code-bg));
 }
 
 .row-body.mono {
   font-family: var(--mono);
   font-size: var(--font-size);
   line-height: 1.5;
-}
-
-/* 展开体里的**动作行**（目前只有「在轨迹里查看这次调用」那一颗，官方 `row.inspect`）：
-   保留节点框的缩进、去掉框本身——一颗按钮套一层带边框的卡片会读成「卡里还有一张卡」，
-   而这个动作与上面的内容不是同一层信息。 */
-.row-body.is-action {
-  padding: 0;
-  border: none;
-  background: none;
-  max-height: none;
-  overflow: visible;
-}
-
-/* 专用卡片容器：卡片自带官方外框（圆角、底色、边框与上边距），这里彻底让出
-   外框的 padding / border / background / 限高，避免「框里再套一圈框」。 */
-.row-body.tool-special {
-  display: flow-root;
-  margin: 0;
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: none;
-  max-height: none;
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: normal;
 }
 
 .row-inspect {
@@ -2641,18 +2684,20 @@ body.vscode-high-contrast-light .md-code-surface {
 
 /* 运行中的节点展开区：还没有结果，显示「还在跑」的状态、完整命令与计时。
    刻意不做进度条：协议没有工具进度事件（`tool/result` 只在结束时落地），
-   编一个百分比出来是骗人的。 */
-.row-running {
-  display: flex;
-  flex-direction: column;
-  gap: calc(4 * var(--dp));
-}
-
+   编一个百分比出来是骗人的。抬头由 ToolSection 的 head 直接给出，沿用
+   `.tool-section-head` 的固定位置与 `--info` 蓝色；窄栏里图标与文字可换行。 */
 .row-running-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: calc(5 * var(--dp));
+  min-width: 0;
   color: var(--info);
+}
+
+.row-running-head > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .row-running-command {
@@ -2662,6 +2707,8 @@ body.vscode-high-contrast-light .md-code-surface {
 }
 
 .row-running-hint {
+  display: block;
+  margin-bottom: calc(6 * var(--dp));
   font-family: var(--font-family);
   font-size: var(--font-size-2xs);
   color: var(--muted);
@@ -2805,8 +2852,7 @@ body.vscode-high-contrast-light .md-code-surface {
 
 /* IN/OUT 卡里的结果图接在「输出」正文下方：与正文留一点间距，但不再自带外框 /
    左缩进（用户 2026-11-02 口径：图片属于输出内容，不单独开一个块）。 */
-.row-body .io-section .row-body-images {
-  grid-column: 1 / -1;
+.row-body .io-body .row-body-images {
   margin: calc(4 * var(--dp)) 0 0;
 }
 
@@ -2877,7 +2923,7 @@ body.vscode-high-contrast-light .md-code-surface {
 /* 助手消息里的图库同理：`images` 段（模型回带的图块）与轮尾交付的图片文件都是
    **正文的一部分**，与 markdown 里的图同一条左边界。带着工具展开体那 18px 缩进、
    却没有框，看起来正像一个没了框的节点展开体（用户 2026-10-02 报的同一类观感）。
-   唯一带缩进的是工具行的结果图：它在节点框里（`.row-body.is-media`）。 */
+   唯一带缩进的是工具行的结果图：它在节点展开体的 `.tool-section-body.is-media` 里。 */
 .msg-assistant .row-body-images {
   margin: calc(4 * var(--dp)) 0;
 }
@@ -3721,20 +3767,6 @@ body.vscode-high-contrast-light .md-code-surface {
   color: var(--fg);
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-/* 终端退出状态：非零退出码 / 信号终止。放在展开区，不与正文混在一起
-   （结果正文里那行标记已被剥掉，改由这里承载）。
-   它同样是节点展开体的一员：外框、缩进与内边距全部走 `.row-body` 那一组共用
-   声明，这里只用文字颜色表达警告 / 错误，不再改边宽或内边距。 */
-.row-exit {
-  color: var(--warning);
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.row-exit.is-error {
-  color: var(--error);
 }
 
 /* 轮尾文件行：标签 + 可点开的文件芯片。与官方 ProducedFiles 同构——

@@ -8,7 +8,7 @@
  *   成功截图改用现有 `ImageGallery`；`cua_run_code` 画 TypeScript 代码块、OUT 与结果
  *   图库；Timeline 画官方的任务进展卡（任务行只读、无打开任务树按钮）。
  *
- * 外层 `.row-body.tool-special` 的公共去框由 shell 的全局样式负责；本组件的样式都在
+ * 外层唯一 `.row-body.tool-detail` 与段间分隔由行壳的统一布局负责；本组件的样式都在
  * `styles/extraTools.css`，由入口导入。断言见 `scripts/extraTools.test.ts`。
  */
 import type { ReactNode } from "react";
@@ -25,10 +25,10 @@ import type {
 import { keyChord, keyPlatformOf, modifiedLabel, type CuaKeyPlatform } from "../../shared/cuaKeys";
 import { textsLocale, useTexts, type Texts } from "../texts";
 import { dpLength } from "../uiScale";
-import { IconCheck, IconChevronRight, IconClock, IconCodeOutline } from "../icons";
+import { IconCheck, IconChevronRight, IconClock } from "../icons";
 import { CodeBlock } from "./CodeBlock";
-import { CopyButton } from "./CopyButton";
 import { ImageGallery } from "./Images";
+import { IoSection, ToolSection } from "./ToolLayout";
 
 // ---------- 行头 ----------
 
@@ -260,64 +260,59 @@ export function extraHeading(
 // ---------- 展开体 ----------
 
 /**
- * 专用展开体保留通用 IN/OUT 的输入 / 输出一键复制：只放共用图标按钮，不重复正文。
- * 放在 `ExtraTools.tsx` 里供行壳和各专用形态共用，正文组件本身不持有复制载荷。
+ * 展开区的输入 / 输出段：与通用工具共用 `.tool-section.io-section` 结构，每段
+ * 的复制按钮只出现在该段抬头；隐藏的输入 / 输出不渲染按钮。
  */
-export function ToolSpecialCopyActions({ input, output }: { input?: string; output?: string }) {
-  const texts = useTexts();
-  const hasInput = input !== undefined && input !== "";
-  const hasOutput = output !== undefined && output !== "";
-  if (!hasInput && !hasOutput) return null;
-  return (
-    <div className="node-copy-actions tool-special-copy-actions">
-      {hasInput ? <CopyButton text={input} title={texts.toolCopyInput} /> : null}
-      {hasOutput ? <CopyButton text={output} title={texts.toolCopyOutput} /> : null}
-    </div>
-  );
-}
-
-/** 展开区的 IN/OUT 卡（官方 `ActionRow.module.css` 的 ioCard 布局）。 */
 function ExtraIoCard({
   input,
   output,
   failed,
   texts,
   media,
+  active,
+  openedWhileActive,
 }: {
   input?: string;
   output?: string;
   failed: boolean;
   texts: Texts;
   media?: ReactNode;
+  active?: boolean;
+  openedWhileActive?: boolean;
 }) {
   const hasInput = input !== undefined && input !== "";
   const hasOutput = output !== undefined && output !== "";
   if (!hasInput && !hasOutput && !media) return null;
   return (
-    <div className="extra-io-card">
+    <>
       {hasInput ? (
-        <div className="extra-io-section">
-          <span className="extra-io-label">{texts.toolInput}</span>
-          <div className="extra-io-content">
-            <span className="extra-io-text">{input}</span>
-          </div>
-        </div>
+        <IoSection
+          label={texts.toolInput}
+          copyText={input}
+          copyTitle={texts.toolCopyInput}
+          active={active}
+          openedWhileActive={openedWhileActive}
+        >
+          <span className="io-text">{input}</span>
+        </IoSection>
       ) : null}
-      {hasInput && (hasOutput || media) ? <span className="extra-io-divider" aria-hidden /> : null}
       {hasOutput || media ? (
-        <div className="extra-io-section">
-          <span className="extra-io-label">{texts.toolOutput}</span>
-          <div className="extra-io-content">
-            {hasOutput ? (
-              <span className="extra-io-text" data-error={failed || undefined}>
-                {output}
-              </span>
-            ) : null}
-            {media}
-          </div>
-        </div>
+        <IoSection
+          label={texts.toolOutput}
+          copyText={hasOutput ? output : undefined}
+          copyTitle={texts.toolCopyOutput}
+          active={active}
+          openedWhileActive={openedWhileActive}
+        >
+          {hasOutput ? (
+            <span className={`io-text${failed ? " is-error" : ""}`} data-error={failed || undefined}>
+              {output}
+            </span>
+          ) : null}
+          {media}
+        </IoSection>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -385,95 +380,85 @@ function TimelineCard({ receipt, texts }: { receipt: TimelineTaskReceipt; texts:
   return (
     <div className="extra-timeline">
       <section
-        className="extra-timeline-card"
+        className="tool-section extra-timeline-card"
         aria-label={receipt.title}
         data-increased={receipt.after > receipt.before}
       >
-        <header className="extra-timeline-heading">
-          <strong title={receipt.title}>
-            <TimelineGlyph />
-            <span>{receipt.title}</span>
-          </strong>
-          <div className="extra-timeline-progress" aria-label={`${texts.toolTimelineProgress}: ${overall}`}>
-            {beforeText === afterText ? null : (
-              <>
-                <strong>
-                  {beforeText}
-                  <span>%</span>
-                </strong>
-                <IconChevronRight size={12} />
-              </>
-            )}
-            <strong>
-              {afterText}
-              <span>%</span>
+        <div className="tool-section-head extra-timeline-head">
+          <header className="extra-timeline-heading">
+            <strong title={receipt.title}>
+              <TimelineGlyph />
+              <span>{receipt.title}</span>
             </strong>
+            <div className="extra-timeline-progress" aria-label={`${texts.toolTimelineProgress}: ${overall}`}>
+              {beforeText === afterText ? null : (
+                <>
+                  <strong>
+                    {beforeText}
+                    <span>%</span>
+                  </strong>
+                  <IconChevronRight size={12} />
+                </>
+              )}
+              <strong>
+                {afterText}
+                <span>%</span>
+              </strong>
+            </div>
+          </header>
+          <div className="extra-timeline-meta">
+            <span>{receipt.branch ?? ""}</span>
+            <span title={at.toLocaleString(locale)}>
+              <time dateTime={at.toISOString()}>{timeText}</time>
+              {gap !== null && gap >= 0 ? <> · {gapLabel}</> : null}
+            </span>
           </div>
-        </header>
-        <div className="extra-timeline-meta">
-          <span>{receipt.branch ?? ""}</span>
-          <span title={at.toLocaleString(locale)}>
-            <time dateTime={at.toISOString()}>{timeText}</time>
-            {gap !== null && gap >= 0 ? <> · {gapLabel}</> : null}
-          </span>
         </div>
-        <ul className="extra-timeline-tasks">
-          {receipt.tasks.map((task) => {
-            const statusLabel = timelineStatusLabel(task.status, texts);
-            const taskChange = changeText(task.before, task.after);
-            const taskBefore = percentText(task.before);
-            const taskAfter = percentText(task.after);
-            const badge = task.status === "blocked" || task.status === "paused" || task.status === "retired";
-            return (
-              <li key={task.id}>
-                <div
-                  className="extra-timeline-task"
-                  data-status={task.status}
-                  title={`${task.title}\n${statusLabel}${task.note ? ` · ${task.note}` : ""}`}
-                  aria-label={`${task.title} · ${statusLabel} · ${taskChange}`}
-                >
-                  <span className="extra-timeline-status" aria-hidden="true">
-                    <TimelineStatusGlyph status={task.status} />
-                  </span>
-                  <span className="extra-timeline-copy">
-                    <span>{task.title}</span>
-                    <span>{task.note}</span>
-                  </span>
-                  {badge ? <span className="extra-timeline-state">{statusLabel}</span> : null}
-                  <span className="extra-timeline-task-progress">
-                    {taskBefore === taskAfter ? null : (
-                      <>
-                        <span>{taskBefore}</span>
-                        <IconChevronRight size={10} />
-                      </>
-                    )}
-                    <span>{taskAfter}</span>
-                  </span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {receipt.total > receipt.tasks.length ? (
-          <div className="extra-timeline-more">
-            {texts.toolTimelineMore(receipt.total - receipt.tasks.length)}
-          </div>
-        ) : null}
+        <div className="tool-section-body extra-timeline-body">
+          <ul className="extra-timeline-tasks">
+            {receipt.tasks.map((task) => {
+              const statusLabel = timelineStatusLabel(task.status, texts);
+              const taskChange = changeText(task.before, task.after);
+              const taskBefore = percentText(task.before);
+              const taskAfter = percentText(task.after);
+              const badge = task.status === "blocked" || task.status === "paused" || task.status === "retired";
+              return (
+                <li key={task.id}>
+                  <div
+                    className="extra-timeline-task"
+                    data-status={task.status}
+                    title={`${task.title}\n${statusLabel}${task.note ? ` · ${task.note}` : ""}`}
+                    aria-label={`${task.title} · ${statusLabel} · ${taskChange}`}
+                  >
+                    <span className="extra-timeline-status" aria-hidden="true">
+                      <TimelineStatusGlyph status={task.status} />
+                    </span>
+                    <span className="extra-timeline-copy">
+                      <span>{task.title}</span>
+                      <span>{task.note}</span>
+                    </span>
+                    {badge ? <span className="extra-timeline-state">{statusLabel}</span> : null}
+                    <span className="extra-timeline-task-progress">
+                      {taskBefore === taskAfter ? null : (
+                        <>
+                          <span>{taskBefore}</span>
+                          <IconChevronRight size={10} />
+                        </>
+                      )}
+                      <span>{taskAfter}</span>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {receipt.total > receipt.tasks.length ? (
+            <div className="extra-timeline-more">
+              {texts.toolTimelineMore(receipt.total - receipt.tasks.length)}
+            </div>
+          ) : null}
+        </div>
       </section>
-    </div>
-  );
-}
-
-/** 两种程序行共用源码层级；输出仍各自管理滚动、复制和图片。 */
-export function ProgramBody({ children }: { children: ReactNode }) {
-  const texts = useTexts();
-  return (
-    <div className="extra-code-nested">
-      <div className="extra-code-heading">
-        <IconCodeOutline size={14} />
-        <span>{texts.toolSourceCode}</span>
-      </div>
-      {children}
     </div>
   );
 }
@@ -484,13 +469,28 @@ export function ProgramBody({ children }: { children: ReactNode }) {
  * @param props.tool - 工具调用视图（结果图的 data URL 只从这里取，视图里没有字节）。
  * @returns 展开体内容。
  */
-export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolCallView }) {
+export function ExtraToolBody({
+  view,
+  tool,
+  openedWhileActive = false,
+}: {
+  view: ExtraToolView;
+  tool: ToolCallView;
+  openedWhileActive?: boolean;
+}) {
   const texts = useTexts();
+  const active = view.kind !== "timeline_tasks" && view.state === "running";
   switch (view.kind) {
     case "office": {
       if (view.output === undefined) return null;
       return (
-        <ExtraIoCard output={view.output} failed={view.state === "error"} texts={texts} />
+        <ExtraIoCard
+          output={view.output}
+          failed={view.state === "error"}
+          texts={texts}
+          active={active}
+          openedWhileActive={openedWhileActive}
+        />
       );
     }
     case "cua": {
@@ -502,9 +502,9 @@ export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolC
         images.length === (tool.images?.length ?? 0);
       if (screenshot) {
         return (
-          <div className="extra-cua-gallery">
+          <ToolSection bodyClassName="extra-cua-gallery">
             <ImageGallery alt={texts.toolImageAlt} sources={images.map((src) => ({ src }))} />
-          </div>
+          </ToolSection>
         );
       }
       const output = cuaResultText(view.result, texts);
@@ -514,6 +514,8 @@ export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolC
           output={output}
           failed={view.state === "error"}
           texts={texts}
+          active={active}
+          openedWhileActive={openedWhileActive}
         />
       );
     }
@@ -524,25 +526,29 @@ export function ExtraToolBody({ view, tool }: { view: ExtraToolView; tool: ToolC
         images.length > 0 ? (
           <ImageGallery alt={texts.toolImageAlt} sources={images.map((src) => ({ src }))} />
         ) : undefined;
-      // 官方程序调用展开后先列出缩进在引导线内的「源代码」行：源码块与输出卡都归它。
+      // 源码段与输出段同属外层唯一阅读框，由横线分隔；源码抬头固定，正文独立滚动。
       return (
-        <ProgramBody>
+        <>
           {view.body !== undefined ? (
-            <div className="extra-code-scroll">
-              <CodeBlock
-                lang="typescript"
-                code={view.body}
-                phase={view.state === "running" ? "streaming" : "settled"}
-              />
-            </div>
+            <CodeBlock
+              toolSection
+              title={texts.toolSourceCode}
+              lang="typescript"
+              code={view.body}
+              phase={view.state === "running" ? "streaming" : "settled"}
+              active={active}
+              openedWhileActive={openedWhileActive}
+            />
           ) : null}
           <ExtraIoCard
             output={output === "" ? undefined : output}
             failed={view.state === "error"}
             texts={texts}
             media={media}
+            active={active}
+            openedWhileActive={openedWhileActive}
           />
-        </ProgramBody>
+        </>
       );
     }
     case "timeline_tasks":

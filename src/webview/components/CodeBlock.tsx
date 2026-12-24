@@ -24,6 +24,7 @@ import { useTexts } from "../texts";
 import { CopyButton } from "./CopyButton";
 import { renderHighlighted } from "./HighlightedText";
 import { useCodeHighlight } from "./useCodeHighlight";
+import { ToolSection } from "./ToolLayout";
 
 /**
  * 阶段 3 起，`phase` 决定是否做完成态高亮；缺省 settled（静态调用方与 `run_code`
@@ -35,12 +36,23 @@ export function CodeBlock({
   code,
   fallbackLabel = "text",
   phase = "settled",
+  toolSection = false,
+  title,
+  active = false,
+  openedWhileActive = false,
 }: {
   lang?: string;
   code: string;
   /** 未识别语言时的显示标题，不作为着色语言。 */
   fallbackLabel?: string;
   phase?: MarkdownPhase;
+  /** 作为工具展开体的一个分区：抬头固定、正文独立滚动，不再画自己的卡片框。 */
+  toolSection?: boolean;
+  /** 工具分区的标题（如「源代码」）；仅 toolSection 模式使用。 */
+  title?: string;
+  /** 工具分区是否仍在增长（运行中贴底）。 */
+  active?: boolean;
+  openedWhileActive?: boolean;
 }) {
   const texts = useTexts();
   const lines = code.split("\n");
@@ -60,6 +72,52 @@ export function CodeBlock({
     elementRef: codeElRef,
   });
 
+  const codeBody = (
+    <pre>
+      <code ref={codeElRef}>
+        {activeSpans === null ? code : renderHighlighted(code, activeSpans)}
+      </code>
+    </pre>
+  );
+  const expand =
+    long ? (
+      <button
+        type="button"
+        className="code-block-expand"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? texts.codeBlockExpandAria : texts.codeBlockCollapseAria}
+        onClick={() => setChosenCollapsed(!collapsed)}
+      >
+        {/* 图标恒为朝下的 chevron：收起态朝下（还能展开），展开后由样式转 180° 朝上
+            （表示收起），与本应用其它正文折展箭头同口径 */}
+        <IconChevronDown size={16} />
+      </button>
+    ) : undefined;
+  if (toolSection) {
+    return (
+      <ToolSection
+        className={`code-block${collapsed ? " is-collapsed" : ""}`}
+        headClassName="code-block-head"
+        head={
+          <>
+            {title !== undefined ? <span className="tool-section-title code-block-title">{title}</span> : null}
+            <span className="code-block-lang">{lang || fallbackLabel}</span>
+            <div className="tool-section-actions code-block-actions">
+              <CopyButton text={code} title={texts.copy} />
+            </div>
+          </>
+        }
+        bodyClassName="code-block-body"
+        footer={expand}
+        // 收起态是 overflow:hidden 的渐隐预览：不能把 scrollTop 挪到末尾，否则
+        // 顶部内容和渐隐层会错位；展开后才恢复运行中的贴底跟随。
+        active={active && !collapsed}
+        openedWhileActive={openedWhileActive && !collapsed}
+      >
+        {codeBody}
+      </ToolSection>
+    );
+  }
   return (
     <div className={`code-block${collapsed ? " is-collapsed" : ""}`}>
       <div className="code-block-head">
@@ -68,26 +126,8 @@ export function CodeBlock({
           <CopyButton text={code} title={texts.copy} />
         </span>
       </div>
-      <div className="code-block-body">
-        <pre>
-          <code ref={codeElRef}>
-            {activeSpans === null ? code : renderHighlighted(code, activeSpans)}
-          </code>
-        </pre>
-      </div>
-      {long ? (
-        <button
-          type="button"
-          className="code-block-expand"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? texts.codeBlockExpandAria : texts.codeBlockCollapseAria}
-          onClick={() => setChosenCollapsed(!collapsed)}
-        >
-          {/* 图标恒为朝下的 chevron：收起态朝下（还能展开），展开后由样式转 180° 朝上
-              （表示收起），与本应用其它正文折展箭头同口径 */}
-          <IconChevronDown size={16} />
-        </button>
-      ) : null}
+      <div className="code-block-body">{codeBody}</div>
+      {expand}
     </div>
   );
 }

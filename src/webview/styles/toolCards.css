@@ -1,51 +1,46 @@
 /*
  * 结构化工具卡（读取 / 搜索 / 终端 / 网页）的官方视觉对齐。
  *
- * 官方 `ReadBlock` / `SearchBlock` / `TerminalBlock` / `WebBlock` 自带圆角代码卡，
- * 扩展里外框与滚动由 `.row-body` 承担。这里只用 `:has(> .tool-card)` 限定带结构化
- * 工具卡的外层阅读框：取消它的内边距并把圆角、标题栏分区、行高、留白交还给卡片。
- * 全部尺寸走 `--dp`，颜色只取主题变量或其 `color-mix` 派生；文件图卡
- * `.tool-card.is-image` 由图片卡样式管理，不在这些规则的作用域内。
+ * 官方 `ReadBlock` / `SearchBlock` / `TerminalBlock` / `WebBlock` 自带圆角代码卡；
+ * 本扩展把外框统一交给 `.row-body.tool-detail`，卡片本身是其中一个
+ * `.tool-section`：`.tool-card-banner` 是固定抬头（`.tool-section-head`），
+ * `.tool-card-body` 是独立滚动区（`.tool-section-body`）。这里只负责各卡的
+ * 抬头、正文与留白，不再画第二圈边框 / 底色。全部尺寸走 `--dp`，颜色只取主题
+ * 变量或其 `color-mix` 派生；文件图卡 `.tool-card.is-image` 由 tool-files.css 管理。
  */
 
-/* ---- 外层唯一阅读框：官方卡片 4dp 缩进、8dp 圆角、无内边距 ---- */
+/* ---- 工具卡作为唯一外框里的一个分区 ---- */
 
-.row-body:has(> .tool-card:not(.is-image)) {
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--fg) 10%, var(--border));
-  border-radius: var(--radius);
-  background: var(--node-body-bg);
+.row-body.tool-detail > .tool-card:not(.is-image) {
+  gap: 0;
   color: var(--fg);
   white-space: normal;
   overflow-wrap: normal;
 }
 
-.row-body:has(> .tool-card:not(.is-image)) > .tool-card {
-  gap: 0;
-  color: inherit;
-}
-
 /* ---- 读取卡（官方 CodeCard + ReadBlock） ---- */
 
-.row-body:has(> .tool-card.is-read) .tool-card-banner {
+.row-body.tool-detail > .tool-card.is-read .tool-card-banner {
   align-items: center;
-  gap: calc(12 * var(--dp));
+  /* 窄栏里文件名、语言与计数/复制挤不下时整枚动作条换到下一行，文件名仍可省略，
+     不会与计数或按钮叠在一起。 */
+  flex-wrap: wrap;
+  gap: calc(4 * var(--dp)) calc(12 * var(--dp));
   padding: calc(10 * var(--dp)) calc(18 * var(--dp)) calc(8 * var(--dp)) calc(22 * var(--dp));
   color: var(--muted);
   font-size: var(--font-size-2xs);
   line-height: calc(18 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-heading {
+.row-body.tool-detail > .tool-card.is-read .tool-card-heading {
   display: flex;
   align-items: baseline;
-  flex: 1 1 auto;
+  flex: 1 1 calc(120 * var(--dp));
   gap: calc(12 * var(--dp));
   min-width: 0;
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-heading .tool-card-lang {
+.row-body.tool-detail > .tool-card.is-read .tool-card-heading .tool-card-lang {
   flex: none;
   color: var(--muted);
   font-family: var(--mono);
@@ -53,44 +48,45 @@
   line-height: calc(18 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-label {
+.row-body.tool-detail > .tool-card.is-read .tool-card-label {
   color: var(--description);
   line-height: calc(18 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-actions {
+.row-body.tool-detail > .tool-card.is-read .tool-card-actions {
   gap: calc(4 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-count {
+.row-body.tool-detail > .tool-card.is-read .tool-card-count {
   margin-right: calc(8 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-body {
+.row-body.tool-detail > .tool-card.is-read .tool-card-body {
   padding: calc(6 * var(--dp)) calc(22 * var(--dp)) calc(20 * var(--dp));
   color: var(--fg);
   font-family: var(--mono);
   font-size: var(--font-size);
   line-height: calc(22 * var(--dp));
+  overflow-wrap: normal;
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-line {
+.row-body.tool-detail > .tool-card.is-read .tool-card-line {
   gap: 0;
   min-height: calc(22 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-gutter {
+.row-body.tool-detail > .tool-card.is-read .tool-card-gutter {
   width: auto;
   min-width: 3ch;
   margin-right: calc(12 * var(--dp));
   color: var(--muted);
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-text {
+.row-body.tool-detail > .tool-card.is-read .tool-card-text {
   color: var(--fg);
 }
 
-.row-body:has(> .tool-card.is-read) .tool-card-expand {
+.row-body.tool-detail > .tool-card.is-read .tool-card-expand {
   width: 100%;
   gap: calc(4 * var(--dp));
   padding: 0 0 0 calc(3ch + 12 * var(--dp));
@@ -102,7 +98,7 @@
 
 /* ---- 搜索卡（官方 SearchBlock）：独立标题条 + 22dp 行高的结果区 ---- */
 
-.row-body:has(> .tool-card.is-search) .tool-card-banner {
+.row-body.tool-detail > .tool-card.is-search .tool-card-banner {
   gap: calc(12 * var(--dp));
   padding: calc(9 * var(--dp)) calc(14 * var(--dp));
   background: color-mix(in srgb, var(--fg) 4%, transparent);
@@ -111,32 +107,32 @@
   line-height: calc(20 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-label {
+.row-body.tool-detail > .tool-card.is-search .tool-card-label {
   color: var(--description);
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-actions {
+.row-body.tool-detail > .tool-card.is-search .tool-card-actions {
   gap: calc(4 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-body {
+.row-body.tool-detail > .tool-card.is-search .tool-card-body {
   padding: calc(8 * var(--dp)) calc(14 * var(--dp)) calc(12 * var(--dp)) 0;
   color: var(--fg);
   font-family: var(--mono);
   font-size: var(--font-size);
   line-height: calc(22 * var(--dp));
   overflow-x: auto;
-  overflow-y: hidden;
+  overflow-wrap: normal;
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-line {
+.row-body.tool-detail > .tool-card.is-search .tool-card-line {
   display: block;
   min-height: calc(22 * var(--dp));
   padding-left: calc(14 * var(--dp));
   white-space: pre;
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-gutter {
+.row-body.tool-detail > .tool-card.is-search .tool-card-gutter {
   display: inline;
   width: auto;
   min-width: 0;
@@ -145,13 +141,13 @@
   text-align: left;
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-text {
+.row-body.tool-detail > .tool-card.is-search .tool-card-text {
   flex: none;
   white-space: pre;
   overflow-wrap: normal;
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-file {
+.row-body.tool-detail > .tool-card.is-search .tool-card-file {
   width: 100%;
   min-height: calc(22 * var(--dp));
   gap: calc(8 * var(--dp));
@@ -159,16 +155,16 @@
   color: var(--fg);
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-filepath {
+.row-body.tool-detail > .tool-card.is-search .tool-card-filepath {
   color: var(--fg);
   white-space: pre;
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-filecount {
+.row-body.tool-detail > .tool-card.is-search .tool-card-filecount {
   color: var(--muted);
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-expand {
+.row-body.tool-detail > .tool-card.is-search .tool-card-expand {
   width: 100%;
   gap: calc(4 * var(--dp));
   padding: 0 calc(14 * var(--dp));
@@ -178,14 +174,14 @@
   line-height: calc(22 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-empty {
+.row-body.tool-detail > .tool-card.is-search .tool-card-empty {
   padding: calc(12 * var(--dp)) calc(14 * var(--dp));
   color: var(--muted);
   font-size: var(--font-size);
   line-height: calc(22 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-search) .tool-card-recovery {
+.row-body.tool-detail > .tool-card.is-search .tool-card-recovery {
   margin: 0 calc(14 * var(--dp));
   padding-top: calc(8 * var(--dp));
   color: var(--muted);
@@ -195,12 +191,12 @@
 
 /* ---- 终端卡（官方 TerminalBlock + bash-sample）：30dp 状态槽、标题栏、分隔线、输出区 ---- */
 
-.row-body:has(> .tool-card.is-terminal) .tool-card.is-terminal {
+.row-body.tool-detail > .tool-card.is-terminal {
   position: relative;
   padding-left: calc(30 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card.is-terminal .tool-card-banner {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-banner {
   position: relative;
   align-items: flex-start;
   gap: calc(12 * var(--dp));
@@ -210,11 +206,11 @@
   line-height: calc(18 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card.is-terminal:has(> .tool-card-body) .tool-card-banner {
+.row-body.tool-detail > .tool-card.is-terminal:has(> .tool-card-body:not(:empty)) .tool-card-banner {
   border-bottom: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-prompt {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-prompt {
   flex: 1 1 auto;
   gap: 0;
   min-width: 0;
@@ -224,7 +220,7 @@
 }
 
 /* 状态文字视觉上收成一枚运行态圆点，读屏仍读得到「已完成 / 运行中 / 失败」。 */
-.row-body:has(> .tool-card.is-terminal) .tool-card-state {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-state {
   position: absolute;
   top: calc(18 * var(--dp));
   left: calc(8 * var(--dp));
@@ -240,34 +236,46 @@
   user-select: none;
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card.is-running .tool-card-state {
+.row-body.tool-detail > .tool-card.is-terminal.is-running .tool-card-state {
   background: var(--info);
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card.is-failed .tool-card-state {
+.row-body.tool-detail > .tool-card.is-terminal.is-failed .tool-card-state {
   background: var(--error);
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-promptline {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-promptline {
   align-items: baseline;
   gap: calc(8 * var(--dp));
   line-height: calc(18 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-cwd {
+/* 长多行命令自己限高滚动，状态圆点、退出码与复制留在横幅里不跟着滚。 */
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-commandlines {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1 * var(--dp));
+  min-width: 0;
+  min-height: 0;
+  max-height: calc(90 * var(--dp));
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-cwd {
   color: var(--muted);
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-command {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-command {
   color: var(--fg);
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-actions {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-actions {
   gap: calc(8 * var(--dp));
   margin-top: calc(-1 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-pill {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-pill {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 0 calc(4 * var(--dp));
@@ -277,7 +285,7 @@
   white-space: nowrap;
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-body {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-body {
   padding: calc(12 * var(--dp)) calc(14 * var(--dp)) calc(12 * var(--dp)) 0;
   color: var(--fg);
   font-family: var(--mono);
@@ -285,12 +293,12 @@
   line-height: calc(18 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-textline {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-textline {
   min-height: calc(18 * var(--dp));
   color: var(--fg);
 }
 
-.row-body:has(> .tool-card.is-terminal) .tool-card-empty {
+.row-body.tool-detail > .tool-card.is-terminal .tool-card-empty {
   padding: calc(12 * var(--dp)) calc(14 * var(--dp)) calc(12 * var(--dp)) 0;
   color: var(--muted);
   font-family: var(--mono);
@@ -300,57 +308,62 @@
 
 /* ---- 网页卡（官方 WebBlock）：搜索 = 答案 + 来源；获取 = 链接行 + 状态行 ---- */
 
-.row-body:has(> .tool-card.is-web) .tool-card.is-web {
-  position: relative;
+.row-body.tool-detail > .tool-card.is-web {
   gap: 0;
-  padding: calc(12 * var(--dp)) calc(14 * var(--dp));
+  padding: 0;
   color: var(--fg);
 }
 
-/* 复制入口保留在内容右上角，但不再用一行空白横幅把正文顶下去。 */
-.row-body:has(> .tool-card.is-web-search) .tool-card-banner {
-  position: absolute;
-  top: calc(6 * var(--dp));
-  right: calc(8 * var(--dp));
+/* 搜索卡的复制入口留在抬头右侧，不再用绝对定位压在正文上。 */
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-banner {
+  justify-content: flex-end;
   gap: 0;
-  padding: 0;
+  min-height: 0;
+  padding: calc(8 * var(--dp)) calc(10 * var(--dp)) 0;
   line-height: calc(20 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-actions {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-actions {
   gap: 0;
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-answer {
+.row-body.tool-detail > .tool-card.is-web .tool-card-body {
+  padding: calc(2 * var(--dp)) calc(14 * var(--dp)) calc(12 * var(--dp));
+}
+
+.row-body.tool-detail > .tool-card.is-web-fetch .tool-card-body {
+  padding-top: calc(12 * var(--dp));
+}
+
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-answer {
   margin-bottom: calc(8 * var(--dp));
-  padding-right: calc(24 * var(--dp));
   color: var(--fg);
   font-size: var(--font-size-body);
   line-height: 1.5;
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-answer > .md > :first-child {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-answer > .md > :first-child {
   margin-top: 0;
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-answer > .md > :last-child {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-answer > .md > :last-child {
   margin-bottom: 0;
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-sources {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-sources {
   gap: calc(10 * var(--dp));
   padding-left: 2.5em;
-  padding-right: calc(22 * var(--dp));
+  padding-right: 0;
   color: var(--fg);
   font-size: var(--font-size-body);
   line-height: calc(20 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-source {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-source {
   min-width: 0;
 }
 
-.row-body:has(> .tool-card.is-web) .tool-card-link {
+.row-body.tool-detail > .tool-card.is-web .tool-card-link {
   display: inline-flex;
   align-items: flex-start;
   gap: calc(5 * var(--dp));
@@ -367,47 +380,47 @@
   word-break: break-word;
 }
 
-.row-body:has(> .tool-card.is-web) .tool-card-link-icon {
+.row-body.tool-detail > .tool-card.is-web .tool-card-link-icon {
   flex: none;
   margin-top: calc(2 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web) .tool-card-linktext {
+.row-body.tool-detail > .tool-card.is-web .tool-card-linktext {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.row-body:has(> .tool-card.is-web) .tool-card-link:hover,
-.row-body:has(> .tool-card.is-web) .tool-card-link:focus-visible {
+.row-body.tool-detail > .tool-card.is-web .tool-card-link:hover,
+.row-body.tool-detail > .tool-card.is-web .tool-card-link:focus-visible {
   text-decoration: underline dotted;
   text-underline-offset: calc(3 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-snippet {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-snippet {
   margin-top: calc(2 * var(--dp));
   color: var(--description);
   font-size: var(--font-size);
   line-height: calc(19 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-published {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-published {
   margin-top: calc(2 * var(--dp));
   color: var(--muted);
   font-size: var(--font-size);
   line-height: calc(19 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-empty {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-empty {
   color: var(--muted);
   font-size: var(--font-size);
   line-height: 1.5;
 }
 
-.row-body:has(> .tool-card.is-web-search) .tool-card-sources + .tool-card-empty {
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-sources + .tool-card-empty {
   margin-top: calc(8 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web-fetch) .tool-card-fetch-link {
+.row-body.tool-detail > .tool-card.is-web-fetch .tool-card-fetch-link {
   display: flex;
   align-items: flex-start;
   gap: calc(5 * var(--dp));
@@ -420,11 +433,11 @@
   white-space: normal;
 }
 
-.row-body:has(> .tool-card.is-web-fetch) .tool-card-fetch-link .tool-card-link-icon {
+.row-body.tool-detail > .tool-card.is-web-fetch .tool-card-fetch-link .tool-card-link-icon {
   margin-top: calc(2.5 * var(--dp));
 }
 
-.row-body:has(> .tool-card.is-web-fetch) .tool-card-fetchmeta {
+.row-body.tool-detail > .tool-card.is-web-fetch .tool-card-fetchmeta {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -435,7 +448,7 @@
   line-height: 1.5;
 }
 
-.row-body:has(> .tool-card.is-web-fetch) .tool-card-status {
+.row-body.tool-detail > .tool-card.is-web-fetch .tool-card-status {
   color: var(--description);
   white-space: nowrap;
 }

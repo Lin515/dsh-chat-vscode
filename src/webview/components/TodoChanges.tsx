@@ -12,9 +12,8 @@ import { useTexts, type Texts } from "../texts";
  * `todo_write` 的完整详情卡：官方 `ToolDetails` + `todoDiffModel` 的只读差异视图。
  *
  * 渲染约定：
- * - 外层 `.row-body.tool-special.todo-changes-body` 只负责挂到工具行展开体里，不带
- *   内边距 / 边框；真正的卡片面（`.todo-detail`）由本组件画，对齐官方
- *   `ToolDetails.module.css` 的 `.root`。
+ * - 本组件是 `.row-body.tool-detail` 里的一个 `.tool-section`：caption 是固定抬头，
+ *   正文在 `.todo-detail-body` 里独立滚动；外框与段间分隔由行壳统一布局负责。
  * - 标题、状态、变化标签全部按当前界面语言渲染；模型只带语言中立的枚举。
  * - 未变化项用原生 `<details>` 折叠，默认收起，键盘与鼠标开合都不需要额外状态。
  * - 状态图标的无障碍名取官方 `item.change?.label ?? status.label`：新增/移除/状态
@@ -120,30 +119,32 @@ export function TodoChanges({ changes }: { changes: TodoChangesModel }) {
   const texts = useTexts();
   const caption = captionLabel(changes.caption, texts);
   return (
-    <div className="todo-detail" data-caption="true">
-      <div className="todo-detail-caption">{caption}</div>
-      {changes.items.length === 0 ? (
-        <p className="todo-detail-empty">{emptyLabel(changes.empty, texts)}</p>
-      ) : (
-        <ul className="todo-detail-list">
-          {changes.items.map((item, index) => (
-            <DetailItem key={`${item.change ?? "same"}:${item.title}:${index}`} item={item} texts={texts} />
-          ))}
-        </ul>
-      )}
-      {changes.unchanged.length > 0 ? (
-        <details className="todo-detail-unchanged">
-          <summary>
-            <IconChevronRight size={12} />
-            <span>{texts.toolTodoDiffUnchanged(changes.unchanged.length)}</span>
-          </summary>
+    <section className="tool-section todo-detail" data-caption="true">
+      <div className="tool-section-head todo-detail-caption">{caption}</div>
+      <div className="tool-section-body todo-detail-body">
+        {changes.items.length === 0 ? (
+          <p className="todo-detail-empty">{emptyLabel(changes.empty, texts)}</p>
+        ) : (
           <ul className="todo-detail-list">
-            {changes.unchanged.map((item, index) => (
-              <DetailItem key={`same:${item.title}:${index}`} item={item} texts={texts} />
+            {changes.items.map((item, index) => (
+              <DetailItem key={`${item.change ?? "same"}:${item.title}:${index}`} item={item} texts={texts} />
             ))}
           </ul>
-        </details>
-      ) : null}
-    </div>
+        )}
+        {changes.unchanged.length > 0 ? (
+          <details className="todo-detail-unchanged">
+            <summary>
+              <IconChevronRight size={12} />
+              <span>{texts.toolTodoDiffUnchanged(changes.unchanged.length)}</span>
+            </summary>
+            <ul className="todo-detail-list">
+              {changes.unchanged.map((item, index) => (
+                <DetailItem key={`same:${item.title}:${index}`} item={item} texts={texts} />
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </div>
+    </section>
   );
 }

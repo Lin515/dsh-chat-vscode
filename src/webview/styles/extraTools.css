@@ -1,82 +1,10 @@
 /*
  * 专用工具行的展开体样式：Office / CUA 动作 / cua_run_code 源码 / Timeline 任务卡。
  *
- * 外层 `.row-body.tool-special` 的公共去框（无内边距、无边框）由入口的全局样式负责，
- * 这里只写内部排版。颜色、字号与间距走扩展 tokens（tokens.css），布局对齐官方
+ * 展开体统一由 `.row-body.tool-detail` 外框与 `.tool-section` 分区承载；
+ * 这里只写各专用段的内部排版。颜色、字号与间距走扩展 tokens（tokens.css），布局对齐官方
  * `ActionRow.module.css`、`ToolRow.module.css` 与 `timeline.css` 的层级。
  */
-
-/* ==================== IN / OUT 卡（官方 ioCard / ioSection / ioLabel / ioDivider） ==================== */
-
-.extra-io-card {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: calc(14 * var(--dp));
-  /* 官方 `ioCard`：左侧让出 4px 缩进，上下各 4px 与行内其它块同节奏；圆角取大一级的卡片半径。 */
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  border: 0.5px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--code-bg);
-  font-family: var(--mono);
-  font-size: var(--font-size);
-  line-height: 1.5;
-}
-
-/* 每一段各自滚动：长输入不会把短输出埋到下面。 */
-.extra-io-section {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  align-items: baseline;
-  padding: calc(12 * var(--dp)) calc(16 * var(--dp));
-  min-width: 0;
-  max-height: calc(150 * var(--dp));
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.extra-io-label {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  color: var(--muted);
-  font-size: var(--font-size-2xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.extra-io-divider {
-  grid-column: 1 / -1;
-  border-top: 0.5px solid var(--border);
-}
-
-.extra-io-content {
-  display: flex;
-  flex-direction: column;
-  gap: calc(6 * var(--dp));
-  min-width: 0;
-}
-
-.extra-io-text {
-  min-width: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-  color: var(--description);
-  font-family: var(--mono);
-  font-size: var(--font-size);
-  line-height: 1.5;
-}
-
-.extra-io-text[data-error] {
-  color: var(--error);
-}
-
-/* 输出里的图（cua_run_code 保留原扩展的截图预览）：同一条阅读框内接在文本下方。 */
-.extra-io-content .row-body-images {
-  margin: calc(4 * var(--dp)) 0 0;
-}
 
 /* ==================== CUA 截图图库 ==================== */
 
@@ -85,48 +13,7 @@
 }
 
 .extra-cua-gallery {
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-}
-
-/* ==================== run_code / cua_run_code 源码 ==================== */
-
-/* 官方 `ToolCallTree.module.css` 的 `nested`：展开体缩进到行头图标之下，并以细引导线标出从属关系。 */
-.extra-code-nested {
-  margin: calc(4 * var(--dp)) 0 calc(2 * var(--dp)) calc(22 * var(--dp));
-  padding-left: calc(8 * var(--dp));
-  border-left: 0.5px solid var(--border);
-  min-width: 0;
-}
-
-/* 官方 `SourceCodeRow` 的行头：只作说明，不是按钮；字号与行高跟工具行标题一致。 */
-.extra-code-heading {
-  display: flex;
-  align-items: center;
-  gap: calc(6 * var(--dp));
-  min-height: calc(24 * var(--dp));
-  color: var(--fg);
-  font-size: var(--font-size);
-  line-height: 1.5;
-}
-
-.extra-code-heading > svg {
-  flex: none;
-  color: var(--description);
-}
-
-.extra-code-heading > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 官方 `bodyScroll`：源码最多 260px 高，超出时在卡片内滚动；代码块自己带底色与
-   轮廓，不再叠外层阅读框。官方 `codeBody` 与 IN/OUT 卡共用 4px 左缩进与上下间距。 */
-.extra-code-scroll {
-  margin: calc(4 * var(--dp)) 0 calc(4 * var(--dp)) calc(4 * var(--dp));
-  max-height: calc(260 * var(--dp));
-  overflow-y: auto;
+  padding: calc(12 * var(--dp)) calc(14 * var(--dp));
 }
 
 /* ==================== Timeline 任务卡（官方 timeline.css 的 .timeline-task-card 系列） ==================== */
@@ -138,15 +25,21 @@
 }
 
 .extra-timeline-card {
-  margin: calc(6 * var(--dp)) 0 calc(12 * var(--dp)) calc(22 * var(--dp));
-  padding-top: calc(12 * var(--dp));
-  border: 0.5px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--node-body-bg);
   color: var(--fg);
   font-size: var(--font-size);
   line-height: 1.5;
-  overflow: hidden;
+}
+
+.extra-timeline-head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: calc(12 * var(--dp)) 0 0;
+}
+
+.extra-timeline-body {
+  padding: 0;
 }
 
 .extra-timeline-heading {
@@ -424,11 +317,5 @@
   .extra-timeline-task-progress > span:first-child:not(:last-child),
   .extra-timeline-task-progress > svg {
     display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .extra-io-section {
-    scroll-behavior: auto;
   }
 }
