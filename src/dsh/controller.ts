@@ -6783,8 +6783,8 @@ export class ChatController implements vscode.Disposable {
       }
       this.bindViewToSession(viewId, sessionId, scope, automaticBlank);
       // 待建会话的权限选择到此落实（会话启动后以界面显示的设定运行）。与部署默认
-      // 相同就不发：那个值服务端建会话时本来就会装上，再发一次只会在新会话里留下
-      // 一条没人点的 `/permission` 命令节点
+      // 相同就不发：那个值服务端建会话时本来就会装上，再发一次只会多执行一条没人
+      // 点的 `/permission` 命令（聊天流里不显示节点，失败仍会进会话错误通知）
       if (wantedPermission && wantedPermission !== this.defaultPermission) {
         await this.runCommandOnSession(sessionId, `/permission ${wantedPermission}`);
       }
@@ -11054,24 +11054,10 @@ export class ChatController implements vscode.Disposable {
       }
 
       case "runCommand": {
-        // 界面上的按钮化命令（权限预设、进入/退出计划模式）。成功与失败都靠
-        // command/run ↔ command/done 折出的节点呈现，这里只补「命令不存在」这种
-        // 压根没进处理器、因而没有节点可显示的情形。
-        // 归属在**发起这一刻**捕获：命令是异步执行的，完成时窗口可能已经切走，
-        // 那时再读绑定就会把别的会话的失败画到新会话上（用户 2026-10-18 口径）。
-        const sessionId = this.viewSessions.get(viewId);
-        const outcome = await this.runCommand(viewId, message.line);
-        // 只有「压根没进处理器」才入队（红色）：执行过但结果是 error 的那种，适配器已经
-        // 折成红色命令节点、原文就在正文里，再通知一次就是重复
-        if (outcome?.unhandled === true) {
-          this.notify({
-            sessionId,
-            level: "error",
-            kind: "commandFailed",
-            key: message.line,
-            text: outcome.text ?? `@commandFailed:${message.line}`,
-          });
-        }
+        // 界面上的按钮化命令（权限预设、进入/退出计划模式）。失败通知统一在
+        // executeCommandOn 里按发起会话入队：permission 的失败没有聊天节点承接，
+        // 未进处理器的命令则无论哪种都没有节点；调用方不再各自补队，避免重复。
+        await this.runCommand(viewId, message.line);
         break;
       }
 
@@ -12254,18 +12240,8 @@ export class ChatController implements vscode.Disposable {
       this.retireEcho(requestId, "slash");
       this.attachments.releaseLease(requestId);
       const outcome = await this.runCommand(viewId, slash.line, frozenTarget);
-      // 同 `runCommand` 那条：只有未进处理器的命令才入队（红色）；
-      // 执行过但 error 的结果由正文里的红色命令节点承接
-      if (outcome?.unhandled === true) {
-        // 归属是这个域（`scope` 在发送那一刻定下），不用「完成时视图绑定了谁」
-        this.notify({
-          sessionId: scope.sessionId,
-          level: "error",
-          kind: "commandFailed",
-          key: slash.line,
-          text: outcome.text ?? `@commandFailed:${slash.line}`,
-        });
-      }
+      // 失败通知统一由 executeCommandOn 按发起会话发出（未进处理器与 permission
+      // 的已处理错误都没有聊天节点；其他命令的失败由红色节点承接，不重复通知）。
       return outcome?.ok === true;
     }
 
@@ -12666,7 +12642,7 @@ export class ChatController implements vscode.Disposable {
     line: string,
     /** 发送那条链透传下来的冻结目录（`null` = 发送那一刻没有目录），见 `ensureSession`。 */
     frozenTarget?: SessionTarget | null,
-  ): Promise<{ ok: boolean; text?: string; unhandled?: boolean } | undefined> {
+  ): Promise<{ ok: boolean; text?: string } | undefined> {
     if (!this.client) return undefined;
     // 命令按会话执行：还没有会话时先落到本工作区那条空壳上（点按钮时用户并没有先发过
     // 消息；没有工作目录时会先问一次，取消则整条命令不执行）
@@ -12695,7 +12671,7 @@ export class ChatController implements vscode.Disposable {
   private async runCommandOnSession(
     sessionId: string,
     line: string,
-  ): Promise<{ ok: boolean; text?: string; unhandled?: boolean } | undefined> {
+  ): Promise<{ ok: boolean; text?: string } | undefined> {
     if (!this.client) return undefined;
     return await this.executeCommandOn(sessionId, line);
   }
@@ -12709,7 +12685,7 @@ export class ChatController implements vscode.Disposable {
   private async executeCommandOn(
     agentId: string,
     line: string,
-  ): Promise<{ ok: boolean; text?: string; unhandled?: boolean } | undefined> {
+  ): Promise<{ ok: boolean; text?: string } | undefined> {
     if (!this.client) return undefined;
     const attempt = () =>
       this.client!.request<{ result?: { kind?: string; text?: string } } | undefined>("commands/execute", {
@@ -12719,15 +12695,34 @@ export class ChatController implements vscode.Disposable {
       });
 
     const interpret = (value: { result?: { kind?: string; text?: string } } | undefined) => {
-      // `value === undefined`：**压根没进处理器**，界面上没有命令节点可看 → 调用方要入队
-      // `unhandled` 与「执行过但结果是 error」分开：后者已由适配器折成红色命令节点、
-      // 原文就在正文里（用户 2026-10-18 口径：不重复通知）
-      if (value === undefined) return { ok: false, text: `@unknownCommand:${line}`, unhandled: true };
+      // `value === undefined`：**压根没进处理器**，界面上没有命令节点可看 → 调用方要知道
+      // 它没成功，且下面会在会话里补一条错误通知。
+      if (value === undefined) return { ok: false, text: `@unknownCommand:${line}` };
       return { ok: value.result?.kind !== "error", text: value.result?.text };
     };
 
     try {
-      return interpret(await attempt());
+      const value = await attempt();
+      const outcome = interpret(value);
+      // 所有命令入口（权限按钮、手打 `/permission`、空态落实权限与未处理命令）都汇到
+      // 这里，归属用调用方钉死的 `agentId`：通知在 await 之后发出，不能回头读窗口当前
+      // 绑定了谁，否则用户切走后会把失败画到别的会话上。
+      const commandName = /^\/([^\s/]+)([\s\S]*)$/.exec(line.trim())?.[1];
+      // permission 的**成功与失败**都不建聊天节点（适配器只在聊天流隐藏，原始事件仍进
+      // 轨迹），失败必须在这里补会话错误通知并保留服务端原文；其他命令的失败已由适配器
+      // 折成红色命令节点、原文就在正文里，不能再通知一次（用户 2026-10-18 口径）。
+      const permissionFailure = value?.result?.kind === "error" && commandName === "permission";
+      if (value === undefined || permissionFailure) {
+        const text = outcome.text?.trim() ? outcome.text : `@commandFailed:${line}`;
+        this.notify({
+          sessionId: agentId,
+          level: "error",
+          kind: "commandFailed",
+          key: line,
+          text,
+        });
+      }
+      return outcome;
     } catch (error) {
       this.reportError(vscode.l10n.t("Failed to run {0}", line), error);
       return undefined;

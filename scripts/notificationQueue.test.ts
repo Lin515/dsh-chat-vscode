@@ -288,6 +288,8 @@ interface Internals {
   onControlFrame(frame: Record<string, unknown>): void;
   openNotifications(): void;
   deleteSession(sessionId: string): Promise<void>;
+  /** 「新建空态」落壳用的待建目录（窗口没有打开文件夹时也能建会话）。 */
+  newSessionCwd?: string;
   /** 会话日志目录查找：离线台把它钉成「不存在」，**绝不扫真实 `~/.dsh/sessions`**。 */
   findSessionDir(sessionId: string): string | undefined;
 }
@@ -324,9 +326,11 @@ interface Harness {
   workspaceState: ReturnType<typeof fakeMemento>;
   /** 假客户端对 `commands/execute` 的应答（命令分流回归自己设）。 */
   commandReply: unknown;
+  /** 假客户端收到的命令执行请求（断言归属会话与命令行）。 */
+  commandCalls: { agentId: string; line: string }[];
 }
 
-function harness(): Harness {
+function harness(options: { fresh?: boolean; commands?: string[] } = {}): Harness {
   const globalState = fakeMemento();
   const workspaceState = fakeMemento();
   const controller = new ChatController(
@@ -344,12 +348,51 @@ function harness(): Harness {
   ).subscribe((target, frame) => frames.push({ target, frame }));
 
   const c = controller as unknown as Internals;
-  const h: Harness = { c, frames, globalState, workspaceState, commandReply: undefined };
+  const h: Harness = {
+    c,
+    frames,
+    globalState,
+    workspaceState,
+    commandReply: undefined,
+    commandCalls: [],
+  };
+  // `fresh` 用「新建空态」那一段：还没有任何会话行，窗口也未绑定。
+  const rows = options.fresh
+    ? []
+    : [
+        { sessionId: S1, cwd: process.cwd(), blank: false, updatedAt: 1, running: false },
+        { sessionId: S2, cwd: process.cwd(), blank: false, updatedAt: 1, running: false },
+      ];
+  let minted = 0;
   const client = {
-    request: async (method: string) => {
-      if (method === "commands/list") return [];
-      if (method === "commands/execute") return h.commandReply;
+    request: async (method: string, params?: Record<string, unknown>) => {
+      if (method === "commands/list") {
+        return (options.commands ?? []).map((name) => ({
+          name,
+          description: name,
+          ...(name === "permission" ? { input: { hint: "preset" } } : {}),
+        }));
+      }
+      if (method === "commands/execute") {
+        h.commandCalls.push({ agentId: String(params?.agentId ?? ""), line: String(params?.line ?? "") });
+        return h.commandReply;
+      }
       return undefined;
+    },
+    async createSession(target: { cwd?: string }) {
+      minted += 1;
+      const sessionId = `session-fresh-${minted}`;
+      rows.push({
+        sessionId,
+        cwd: target?.cwd ?? process.cwd(),
+        blank: true,
+        updatedAt: Date.now() + minted,
+        running: false,
+      });
+      return { sessionId };
+    },
+    async listSessions() {
+      return { items: rows.map((row) => ({ ...row })) };
     },
     sessionProjections: async () => ({ values: {} }),
     getJson: async () => undefined,
@@ -362,10 +405,13 @@ function harness(): Harness {
   c.connection = "connected";
   // 删除路径只验证「水位被清理」：目录查找钉成不存在，测试不碰真实会话日志
   c.findSessionDir = () => undefined;
-  c.sessions = [
-    { id: S1, title: "A", updatedAt: 1, running: false, cwd: process.cwd() },
-    { id: S2, title: "B", updatedAt: 1, running: false, cwd: process.cwd() },
-  ];
+  c.newSessionCwd = process.cwd();
+  c.sessions = options.fresh
+    ? []
+    : [
+        { id: S1, title: "A", updatedAt: 1, running: false, cwd: process.cwd() },
+        { id: S2, title: "B", updatedAt: 1, running: false, cwd: process.cwd() },
+      ];
   return h;
 }
 
@@ -582,16 +628,17 @@ async function open(h: Harness, viewId: string, sessionId: string): Promise<void
   console.log("  ✓ 命令路由：无窗口唤起主侧栏、只由 primary 消费、有窗口定向发帧");
 }
 
-// ---------- 9. 命令分流：只有「没进处理器」才入队；执行过的 error 由正文节点承接 ----------
+// ---------- 9. 命令分流：permission 失败与未进处理器入队；其他已处理 error 由正文节点承接 ----------
 {
   const h = harness();
   await open(h, "v1", S1);
   h.frames.length = 0;
 
-  // 执行过、结果是 error：适配器**已经**折成红色命令节点（正文里有原文）→ 不许再入队
+  // 其他命令执行过、结果是 error：适配器**已经**折成红色命令节点（正文里有原文）→
+  // 不许再入队；permission 的失败没有节点，另由后面的用例覆盖。
   h.commandReply = { result: { kind: "error", text: "command blew up" } };
   await h.c.handle({ type: "runCommand", line: "/broken" }, "v1");
-  assert.strictEqual(h.c.notifications.pendingCount(), 0, "执行过的 error 命令不重复入通知队列");
+  assert.strictEqual(h.c.notifications.pendingCount(), 0, "其他命令执行过的 error 不重复入通知队列");
 
   // 压根没进处理器（`value === undefined`）：正文里没有节点可看 → 红色入队
   h.commandReply = undefined;
@@ -606,7 +653,153 @@ async function open(h: Harness, viewId: string, sessionId: string): Promise<void
   h.commandReply = { result: { kind: "ok" } };
   await h.c.handle({ type: "runCommand", line: "/fine" }, "v1");
   assert.strictEqual(h.c.notifications.pendingCount(), 1, "成功命令不入队");
-  console.log("  ✓ 命令分流：unhandled 红入队、执行过的 error 与成功都不入队");
+  console.log("  ✓ 命令分流：unhandled 红入队、其他已处理 error 与成功都不入队");
+}
+
+// ---------- 9b. 权限按钮：执行过的 error 保留原文并按发起会话通知一次 ----------
+{
+  const h = harness();
+  await open(h, "v1", S1);
+  h.frames.length = 0;
+
+  const failure = "permission preset rejected: raw detail";
+  h.commandReply = { result: { kind: "error", text: failure } };
+  await h.c.handle({ type: "runCommand", line: "/permission plan" }, "v1");
+  assert.strictEqual(h.c.notifications.pendingCount(), 1, "permission 按钮失败补一条会话错误通知");
+  const notice = h.c.notifications.visible(S1)[0];
+  assert.ok(notice, "通知落在发起会话上");
+  assert.strictEqual(notice.sessionId, S1, "通知归属发起会话");
+  assert.strictEqual(notice.text, failure, "保留服务端错误原文，不折成通用文案");
+  assert.strictEqual(notice.level, "error", "权限切换失败是会话错误");
+  assert.strictEqual(notice.count, 1, "一次失败只算一次（公共路径与调用方不重复入队）");
+  assert.strictEqual(mirrorOf(h, "v1")[0].count, 1, "窗口镜像也只有一条");
+
+  // 成功不入队，也不累加此前那条失败通知
+  h.commandReply = { result: { kind: "success", text: "preset plan" } };
+  await h.c.handle({ type: "runCommand", line: "/permission plan" }, "v1");
+  assert.strictEqual(h.c.notifications.pendingCount(), 1, "权限成功不产生错误通知");
+  assert.strictEqual(h.c.notifications.visible(S1)[0].count, 1, "成功不累加失败次数");
+
+  // 其他命令的已处理失败仍由正文里的红色节点承接，不重复通知
+  h.commandReply = { result: { kind: "error", text: "plan failed in visible node" } };
+  await h.c.handle({ type: "runCommand", line: "/plan" }, "v1");
+  assert.strictEqual(h.c.notifications.pendingCount(), 1, "其他命令的 error 不重复入队");
+
+  // permission 压根没进处理器：没有节点，也没有切换结果 → 未处理文案入队一次
+  h.commandReply = undefined;
+  await h.c.handle({ type: "runCommand", line: "/permission workspace-write" }, "v1");
+  assert.strictEqual(h.c.notifications.pendingCount(), 2, "未进处理器的 permission 命令也入队");
+  const unknown = h.c.notifications.visible(S1).find(
+    (item) => item.text === "@unknownCommand:/permission workspace-write",
+  );
+  assert.ok(unknown, "未处理命令沿用既有 unknownCommand 标记");
+  assert.strictEqual(unknown.sessionId, S1, "未处理命令同样归属发起会话");
+  assert.strictEqual(unknown.count, 1, "未处理命令只通知一次");
+
+  // 服务端失败回执没有可用文案（全空白 / 空串）时也不能入一条空通知
+  h.commandReply = { result: { kind: "error", text: "   " } };
+  await h.c.handle({ type: "runCommand", line: "/permission danger-full-access" }, "v1");
+  h.commandReply = { result: { kind: "error", text: "" } };
+  await h.c.handle({ type: "runCommand", line: "/permission read-only" }, "v1");
+  assert.strictEqual(h.c.notifications.pendingCount(), 4, "空白文案仍各入一条可见的错误通知");
+  assert.ok(
+    h.c.notifications.visible(S1).some(
+      (item) => item.text === "@commandFailed:/permission danger-full-access",
+    ),
+    "全空白服务端文案回退到 commandFailed 标记",
+  );
+  assert.ok(
+    h.c.notifications.visible(S1).some((item) => item.text === "@commandFailed:/permission read-only"),
+    "空串服务端文案回退到 commandFailed 标记",
+  );
+  console.log("  ✓ 权限按钮：失败保留原文且只通知一次，成功与非 permission 已处理错误不通知");
+}
+
+// ---------- 9c. 手打 /permission：同样走公共路径，不因斜杠提交再通知一遍 ----------
+{
+  const h = harness({ commands: ["permission", "plan"] });
+  await open(h, "v1", S1);
+  await h.c.handle({ type: "listCommands" }, "v1");
+  h.frames.length = 0;
+
+  const failure = "permission switch failed: raw server detail";
+  h.commandReply = { result: { kind: "error", text: failure } };
+  await h.c.handle(
+    { type: "send", text: "/permission danger-full-access", attachments: [], gesture: "enter" },
+    "v1",
+  );
+  assert.strictEqual(h.c.notifications.pendingCount(), 1, "手打 /permission 失败补一条会话错误通知");
+  const notice = h.c.notifications.visible(S1)[0];
+  assert.ok(notice);
+  assert.strictEqual(notice.sessionId, S1, "手打失败归属发起会话");
+  assert.strictEqual(notice.text, failure, "手打失败也保留服务端原文");
+  assert.strictEqual(notice.count, 1, "斜杠提交与命令执行不各发一次");
+  assert.deepStrictEqual(
+    h.commandCalls.at(-1),
+    { agentId: S1, line: "/permission danger-full-access" },
+    "原文命令行交给权限命令通道",
+  );
+
+  h.commandReply = { result: { kind: "success", text: "preset workspace-write" } };
+  await h.c.handle(
+    { type: "send", text: "/permission workspace-write", attachments: [], gesture: "enter" },
+    "v1",
+  );
+  assert.strictEqual(h.c.notifications.pendingCount(), 1, "手打 /permission 成功不产生错误通知");
+  assert.strictEqual(h.c.notifications.visible(S1)[0].count, 1, "手打成功不累加失败次数");
+  console.log("  ✓ 手打 /permission：失败保留原文且只通知一次，成功不通知");
+}
+
+// ---------- 9d. 新建空态落实权限：失败归新会话，未处理也有通知；成功静默 ----------
+{
+  const h = harness({ fresh: true });
+  h.c.bindView("v1");
+  const wanted = "danger-full-access";
+  await h.c.handle({ type: "setPermission", permission: wanted }, "v1");
+  assert.strictEqual(h.c.viewSessions.get("v1"), undefined, "前置：空态还没有壳，权限先记作待建值");
+
+  const failure = "permission rejected for new blank: raw detail";
+  h.commandReply = { result: { kind: "error", text: failure } };
+  h.frames.length = 0;
+  await h.c.handle({ type: "newSession" }, "v1");
+  const created = h.c.viewSessions.get("v1");
+  assert.ok(created, "新建空态已落到一条会话");
+  assert.deepStrictEqual(
+    h.commandCalls,
+    [{ agentId: created, line: `/permission ${wanted}` }],
+    "空态待建权限钉在刚落的会话上执行",
+  );
+  assert.strictEqual(h.c.notifications.pendingCount(), 1, "空态落实权限失败补一条会话错误通知");
+  const notice = h.c.notifications.visible(created)[0];
+  assert.ok(notice, "通知落在新会话上");
+  assert.strictEqual(notice.sessionId, created, "失败归属新落的会话，不落到别的会话");
+  assert.strictEqual(notice.text, failure, "空态落实失败保留服务端原文");
+  assert.strictEqual(notice.count, 1, "空态落实失败只通知一次");
+  assert.deepStrictEqual(h.c.notifications.visible(S1), [], "通知不污染别的会话");
+}
+{
+  const h = harness({ fresh: true });
+  h.c.bindView("v1");
+  await h.c.handle({ type: "setPermission", permission: "plan" }, "v1");
+  h.commandReply = { result: { kind: "success", text: "preset plan" } };
+  await h.c.handle({ type: "newSession" }, "v1");
+  assert.ok(h.c.viewSessions.get("v1"), "前置：新建空态已落壳");
+  assert.strictEqual(h.c.notifications.pendingCount(), 0, "空态落实权限成功不产生错误通知");
+}
+{
+  const h = harness({ fresh: true });
+  h.c.bindView("v1");
+  await h.c.handle({ type: "setPermission", permission: "plan" }, "v1");
+  h.commandReply = undefined;
+  await h.c.handle({ type: "newSession" }, "v1");
+  const created = h.c.viewSessions.get("v1");
+  assert.ok(created, "前置：新建空态已落壳");
+  assert.strictEqual(h.c.notifications.pendingCount(), 1, "空态落实的未处理命令也补通知");
+  const notice = h.c.notifications.visible(created)[0];
+  assert.strictEqual(notice?.text, "@unknownCommand:/permission plan", "未处理命令沿用既有标记");
+  assert.strictEqual(notice?.sessionId, created, "未处理命令归属新落的会话");
+  assert.strictEqual(notice?.count, 1, "未处理命令只通知一次");
+  console.log("  ✓ 新建空态落实权限：失败与未处理归属新会话且只通知一次，成功静默");
 }
 
 // ---------- 10. 无持久化 + 真删除清理该会话的通知与 seq 水位 ----------
