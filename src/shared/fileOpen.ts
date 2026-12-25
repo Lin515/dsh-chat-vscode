@@ -1,12 +1,14 @@
 /**
- * 正文文件链接可提供「选择打开方式」的本地文件类型。
+ * 正文文件链接可提供「选择打开方式」的本地文件类型与用户偏好。
  *
  * 纯字符串判据，界面与宿主共用同一份（不碰文件系统）：
  * - 界面据此决定正文入口的 Ctrl/Cmd 档（清单内直接用系统默认程序打开原件）与悬停说明；
  * - 宿主按最终解析并 stat 的路径再验一次，决定是否弹出打开方式选择。
  *
- * 只认原 16 种 Office / WPS 文档，另加 HTML 家族、PDF 与 EPUB。`?` 与 `#` 均视为
- * 文件名字符，不做查询串或片段剥离：以字面文件名的末尾扩展名为准。
+ * 默认清单是原 16 种 Office / WPS 文档，另加 HTML 家族、PDF 与 EPUB。用户可以在特殊配置
+ * 中增删类型（`FileOpenPreference.extensions` 是启用后的完整清单），并记住每个类型的方式
+ * （`choices`）。`?` 与 `#` 均视为文件名字符，不做查询串或片段剥离：以字面文件名的末尾
+ * 扩展名为准。
  */
 export const FILE_OPEN_EXTENSIONS: readonly string[] = Object.freeze([
   ".doc",
@@ -41,6 +43,84 @@ export type OpenWith = "choose" | "default";
 /** 只记住程序，不记住本次是否请求可编辑原件。 */
 export type FileOpenChoice = "vscode" | "externalDefault" | "externalOther";
 
+/** 三种合法打开方式（顺序即平台能力判定的基础顺序）。 */
+export const FILE_OPEN_CHOICES: readonly FileOpenChoice[] = Object.freeze([
+  "vscode",
+  "externalDefault",
+  "externalOther",
+]);
+
+/** 未知值收窄为合法的打开方式。 */
+export function isFileOpenChoice(value: unknown): value is FileOpenChoice {
+  return value === "vscode" || value === "externalDefault" || value === "externalOther";
+}
+
+/**
+ * 当前启用并记住的文件打开偏好（宿主下发给界面的权威形态）。
+ *
+ * - `extensions`：当前启用的完整清单，规范扩展名（带前导点、小写）；默认 22 项在前，
+ *   自定义新增项按添加顺序追加；
+ * - `choices`：只含已记住方式的类型，缺省即「每次询问」。可以包含当前平台 / 远端
+ *   不支持的方式（例如非 Windows 上的 `externalOther`）：界面保留显示，宿主实际按
+ *   未记忆处理，不删除偏好；
+ * - `available`：当前平台 / 远端实际可用的方式，宿主按实际环境现算。
+ */
+export interface FileOpenPreference {
+  readonly extensions: readonly string[];
+  readonly choices: Readonly<Record<string, FileOpenChoice>>;
+  readonly available: readonly FileOpenChoice[];
+}
+
+/**
+ * 初始占位偏好：默认 22 种类型、没有已记住方式、只声明所有平台都可用的 `vscode`。
+ *
+ * 宿主在 `ready` 与打开特殊配置面板时都会下发带真实 `available` 的
+ * `fileOpen/preference` 帧；这里只是界面收到首帧前的安全初值，不代表当前平台能力。
+ */
+export const DEFAULT_FILE_OPEN_PREFERENCE: FileOpenPreference = Object.freeze({
+  extensions: FILE_OPEN_EXTENSIONS,
+  choices: Object.freeze({}),
+  available: Object.freeze(["vscode"] as FileOpenChoice[]),
+});
+
+/**
+ * 特殊配置里对文件打开偏好的一次动作。
+ *
+ * - `add` / `remove`：把扩展名加入 / 移出启用清单（`remove` 同时清掉该类型的记忆）；
+ * - `set`：设置该类型的记忆方式；`"ask"` 即删掉记忆、恢复每次询问；
+ * - `reset`：恢复默认 22 项并清空全部记忆。
+ *
+ * 扩展名由宿主用 {@link normalizeFileExtension} 重新规范化；对未启用类型 `set`、对已启用
+ * 类型 `add` 等无变化动作不会落盘。
+ */
+export type FileOpenPreferenceAction =
+  | { type: "add" | "remove"; extension: string }
+  | { type: "set"; extension: string; choice: FileOpenChoice | "ask" }
+  | { type: "reset" };
+
+/**
+ * 把用户输入 / 设置键规范成单个文件扩展名（带前导点、小写）。
+ *
+ * 允许省略前导点、首尾空白与大小写差异（`" PDF "` → `".pdf"`、`"7z"` → `".7z"`）。
+ * 只接受单后缀：点之后只能由 Unicode 字母、数字与 `_`、`+`、`-` 组成，且首字符必须是
+ * 字母或数字。路径分隔符、冒号、额外的点（含 `..` / `tar.gz`）、空白、通配符、`?`、`#`
+ * 与控制符等一律拒绝。非字符串、空串与非法值返回 undefined。
+ */
+export function normalizeFileExtension(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  const body = trimmed.startsWith(".") ? trimmed.slice(1) : trimmed;
+  if (body.length === 0) return undefined;
+  if (!/^[\p{L}\p{N}][\p{L}\p{N}_+-]*$/u.test(body)) return undefined;
+  return `.${body.toLowerCase()}`;
+}
+
+/** 这个规范扩展名是否属于默认的 22 种类型。 */
+export function isDefaultFileOpenExtension(extension: string): boolean {
+  return FILE_OPEN_EXTENSION_SET.has(extension);
+}
+
 /** 路径、绑定和可用动作由宿主持有，界面仅展示本次选择所需的内容。 */
 export interface FileOpenPrompt {
   readonly requestId: number;
@@ -51,7 +131,7 @@ export interface FileOpenPrompt {
 }
 
 /**
- * 这个路径的**字面文件名**对应的清单内扩展名（小写、带前导点）；不在清单内返回
+ * 这个路径的**字面文件名**对应的启用清单内扩展名（小写、带前导点）；不在清单内返回
  * undefined。
  *
  * 只看最后一段文件名最后一个点之后的部分，大小写不敏感。以下都不算清单内文件：
@@ -60,10 +140,17 @@ export interface FileOpenPrompt {
  * - 文件名含冒号（Win32 的备用数据流 `report.pdf:hidden`，或盘符相对写法）；
  * - 扩展名后还有 `?` / `#` 及其后内容。
  *
+ * `extensions` 缺省为默认 22 项；特殊配置启用自定义类型后，界面与宿主都传入当前
+ * `FileOpenPreference.extensions`。列表项会先经 {@link normalizeFileExtension} 规范化，
+ * 非法项忽略；显式传空数组时任何路径都不命中。
+ *
  * 相对 / 绝对路径、正反斜杠分隔符均可；不会解析 URL。界面、宿主与「记住打开方式」
- * 设置键共用这一份规范扩展名。
+ * 共用这一份规范扩展名。
  */
-export function fileOpenExtension(path: string): string | undefined {
+export function fileOpenExtension(
+  path: string,
+  extensions: readonly string[] = FILE_OPEN_EXTENSIONS,
+): string | undefined {
   const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   const name = path.slice(separator + 1);
   if (name.length === 0 || name.includes(":")) return undefined;
@@ -71,10 +158,17 @@ export function fileOpenExtension(path: string): string | undefined {
   if (dot <= 0) return undefined;
   if (!/[^\s.]/u.test(name.slice(0, dot))) return undefined;
   const extension = name.slice(dot).toLowerCase();
-  return FILE_OPEN_EXTENSION_SET.has(extension) ? extension : undefined;
+  if (extensions === FILE_OPEN_EXTENSIONS) return FILE_OPEN_EXTENSION_SET.has(extension) ? extension : undefined;
+  for (const item of extensions) {
+    if (normalizeFileExtension(item) === extension) return extension;
+  }
+  return undefined;
 }
 
-/** 这个路径的**字面文件名**是否以清单内的扩展名结尾。 */
-export function offersOpenChoice(path: string): boolean {
-  return fileOpenExtension(path) !== undefined;
+/** 这个路径的**字面文件名**是否以启用清单内的扩展名结尾。 */
+export function offersOpenChoice(
+  path: string,
+  extensions: readonly string[] = FILE_OPEN_EXTENSIONS,
+): boolean {
+  return fileOpenExtension(path, extensions) !== undefined;
 }

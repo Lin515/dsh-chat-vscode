@@ -7,7 +7,13 @@ import type {
   SubagentView,
 } from "./chat";
 import type { ToolbarPreference, ToolbarPreferenceAction } from "./toolbarPreference";
-import type { FileOpenChoice, FileOpenPrompt, OpenWith } from "./fileOpen";
+import type {
+  FileOpenChoice,
+  FileOpenPreference,
+  FileOpenPreferenceAction,
+  FileOpenPrompt,
+  OpenWith,
+} from "./fileOpen";
 
 /**
  * 宿主 ↔ webview 消息协议。
@@ -295,6 +301,13 @@ export type HostToWebview =
   | TrajectoryResultFrame
   /** 与会话无关的底栏显示偏好，由宿主初始化和同步。 */
   | { type: "toolbar/preference"; preference: ToolbarPreference }
+  /**
+   * 文件打开偏好（启用类型、已记住方式与当前平台可用方式）。
+   *
+   * 宿主在 `ready` 与打开特殊配置面板时下发；动作成功后广播所有视图，失败或无效动作
+   * 只向发起视图回发权威值。
+   */
+  | { type: "fileOpen/preference"; preference: FileOpenPreference }
   /** 让界面打开某个右侧抽屉（命令面板入口用，如「DSH: 历史对话」）。 */
   | { type: "ui/openPanel"; panel: string };
 
@@ -321,6 +334,15 @@ export type WebviewToHost =
   | { type: "ready" }
   /** 申请修改底栏显示偏好；宿主按当前偏好应用动作，不接受整份覆盖。 */
   | { type: "toolbar/change"; action: ToolbarPreferenceAction }
+  /**
+   * 申请修改文件打开偏好；宿主逐字段验形状后按当前权威状态应用动作，不接受整份覆盖。
+   * 成功才广播，失败或无效动作只回发权威帧。
+   */
+  | { type: "fileOpen/change"; action: FileOpenPreferenceAction }
+  /** 在 VS Code 设置中打开本扩展的配置页（固定命令，界面不传命令名）。 */
+  | { type: "openExtensionSettings" }
+  /** 打开本扩展的诊断信息（固定命令，界面不传命令名）。 */
+  | { type: "showDiagnostics" }
   /**
    * 确认一条消息通知（用户明确知悉，不表示问题已解决）。
    *
