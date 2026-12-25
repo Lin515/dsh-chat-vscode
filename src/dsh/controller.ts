@@ -14524,10 +14524,12 @@ export class ChatController implements vscode.Disposable {
         : () => this.fileOpenExtensionStillEnabled(targetExtension);
       if (!stillAllowed()) return;
     }
-    // 只在打开成功后保存。等待校验、加载文档或启动程序时，发起视图可能已切换会话。
-    const rememberAfterOpen = (): Promise<void> | undefined => {
-      if (remember && stillCurrent() && targetExtension !== undefined) {
-        return this.saveRememberedFileOpenChoice(targetExtension, choice);
+    // 只在打开成功后保存，且保存的必须是本次实际打开成功的那一档：vscodeReal 校验或
+    // 打开失败后回退只读成功不记 vscodeReal。等待校验、加载文档或启动程序时，发起视图
+    // 可能已切换会话。
+    const rememberAfterOpen = (openedChoice: FileOpenChoice): Promise<void> | undefined => {
+      if (remember && openedChoice === choice && stillCurrent() && targetExtension !== undefined) {
+        return this.saveRememberedFileOpenChoice(targetExtension, openedChoice);
       }
     };
     if (choice === "externalDefault" || choice === "externalOther") {
@@ -14542,14 +14544,14 @@ export class ChatController implements vscode.Disposable {
         stillCurrent,
         stillAllowed,
       );
-      if (ok) return rememberAfterOpen();
+      if (ok) return rememberAfterOpen(choice);
       return;
     }
     // 命中清单后的 VS Code 选择由记忆 / 本次选择决定，忽略本次 real、普通单击配置及 Alt；
     // 其余路径（非选择入口、清单外文件等）仍按 real 尝试本机原件。
     if (choice === "vscodeReal") {
       if (await this.openRealFile(access, sessionId, opened.stat, opened.line, stillCurrent)) {
-        return rememberAfterOpen();
+        return rememberAfterOpen("vscodeReal");
       }
       if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
       this.reportRealFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
@@ -14569,7 +14571,7 @@ export class ChatController implements vscode.Disposable {
           preview: true,
           ...(position ? { selection: new vscode.Range(position, position) } : {}),
         });
-        return rememberAfterOpen();
+        return rememberAfterOpen("vscode");
       } catch (error) {
         // 加载 / 显示失败期间绑定已失效：不退回普通打开，更不能打开旧资源。
         if (!stillCurrent()) return;
@@ -14579,7 +14581,7 @@ export class ChatController implements vscode.Disposable {
     if (!stillCurrent()) return;
     try {
       await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
-      return rememberAfterOpen();
+      return rememberAfterOpen("vscode");
     } catch (error) {
       this.log(`[open] 打开失败 ${path}：${this.describeError(error)}`);
     }

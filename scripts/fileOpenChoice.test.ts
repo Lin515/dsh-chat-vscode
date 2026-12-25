@@ -376,6 +376,8 @@ interface Scenario {
   real?: boolean;
   launchFails?: boolean;
   vscodeOpenFails?: boolean;
+  /** 仅本机原件档（`file:` URI）的 VS Code 打开失败，只读虚拟资源仍可打开。 */
+  realOpenFails?: boolean;
   failSave?: boolean;
   localMissing?: boolean;
   localSize?: number;
@@ -708,10 +710,16 @@ async function scenario(options: Scenario = {}) {
   vscode.workspace.openTextDocument = async (uri: unknown) => {
     maybeExpire("docLoad");
     if (options.docOpenFails) throw new Error("fixture: text document load failed");
+    if (options.realOpenFails && (uri as { scheme?: string } | undefined)?.scheme === "file") {
+      throw new Error("fixture: real text document load failed");
+    }
     return oldOpenTextDocument(uri as never);
   };
   vscode.commands.executeCommand = async (_command: string, uri: unknown) => {
     if (options.vscodeOpenFails) throw new Error("fixture: vscode.open failed");
+    if (options.realOpenFails && (uri as { scheme?: string } | undefined)?.scheme === "file") {
+      throw new Error("fixture: real vscode.open failed");
+    }
     opened.push(uri as { scheme?: string; fsPath?: string; query?: string });
     return undefined as never;
   };
@@ -1888,6 +1896,80 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
     assert.deepStrictEqual(failed.settingsUpdates, [], "VS Code 打开失败或过期时不保存偏好");
     assert.deepStrictEqual(failed.informationMessages, []);
   }
+
+  // 选 vscodeReal 并勾记住，原件不可用后回退只读成功：实际打开的不是所选档位，不写记忆。
+  for (const line of [undefined, 2] as const) {
+    for (const [failureLabel, failure] of [
+      ["缺文件", { localMissing: true }],
+      ["字节校验失败", { localData: new Uint8Array([1, 2, 3, 5]) }],
+      ["原件打开失败", { realOpenFails: true }],
+    ] as const) {
+      const fallback = await scenario({
+        name: "notes.docx",
+        openWith: "choose",
+        choice: "vscodeReal",
+        remember: true,
+        ...(line === undefined ? {} : { frame: { line } }),
+        ...failure,
+      });
+      const label = `${line === undefined ? "无行号" : "有行号"} / ${failureLabel}`;
+      assert.strictEqual(fallback.prompts.length, 1, `${label}: 弹一次选择器`);
+      assert.strictEqual(fallback.opened.length, 1, `${label}: 回退只读打开成功`);
+      assert.strictEqual(fallback.opened[0]!.scheme, "dsh-chat-world", `${label}: 实际打开的是只读副本`);
+      assert.deepStrictEqual(
+        fallback.notifications.map((item) => item.kind),
+        ["realFileUnavailable"],
+        `${label}: 提示本机原件不可用`,
+      );
+      assert.deepStrictEqual(fallback.settingsUpdates, [], `${label}: 实际打开的档位与所选不同，不写记忆`);
+      assert.deepStrictEqual(fallback.informationMessages, [], `${label}: 不提示已记住`);
+      assert.deepStrictEqual(
+        fallback.stateValue,
+        { added: [], removed: [], choices: {}, openRealFileOnClick: false },
+        `${label}: 记忆保持为空`,
+      );
+    }
+  }
+
+  // 远端不可用而保留的既有记忆，不因本次 vscodeReal 失败回退只读而被覆盖。
+  const preservedMemory = await scenario({
+    openWith: "choose",
+    choice: "vscodeReal",
+    remember: true,
+    remoteName: "ssh-remote",
+    localMissing: true,
+    settings: { ".pptx": "externalDefault", ".pdf": "vscode" },
+  });
+  assert.deepStrictEqual(preservedMemory.prompt!.choices, ["vscode", "vscodeReal"], "远端只提供两档 VS Code 方式");
+  assert.strictEqual(preservedMemory.opened.length, 1);
+  assert.strictEqual(preservedMemory.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(preservedMemory.notifications.map((item) => item.kind), ["realFileUnavailable"]);
+  assert.deepStrictEqual(preservedMemory.settingsUpdates, [], "回退只读不写记忆，也不清除既有记忆");
+  assert.deepStrictEqual(preservedMemory.informationMessages, []);
+  assert.deepStrictEqual(preservedMemory.stateValue, {
+    added: [],
+    removed: [],
+    choices: { ".pptx": "externalDefault", ".pdf": "vscode" },
+    openRealFileOnClick: false,
+  }, "远端不可用的既有记忆保持原样");
+
+  // 实际选定 vscodeReal 且带行号打开成功：仍正常保存并提示。
+  const savedRealWithLine = await scenario({
+    name: "notes.docx",
+    openWith: "choose",
+    choice: "vscodeReal",
+    remember: true,
+    frame: { line: 2 },
+  });
+  assert.strictEqual(savedRealWithLine.opened.length, 1);
+  assert.strictEqual(savedRealWithLine.opened[0]!.scheme, "file", "带行号打开本机原件");
+  assert.deepStrictEqual(savedRealWithLine.settingsUpdates, [
+    {
+      key: "fileOpenPreference",
+      value: { added: [], removed: [], choices: { ".docx": "vscodeReal" }, openRealFileOnClick: false },
+    },
+  ], "实际选定档位成功打开时正常保存 vscodeReal");
+  assert.strictEqual(savedRealWithLine.informationMessages.length, 1);
 
   // 保存抛错：本次打开已完成（vscode 档），只记日志不弹成功提示、不写全局值。
   const saveFailedVscode = await scenario({
