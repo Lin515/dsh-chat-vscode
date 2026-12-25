@@ -305,7 +305,8 @@ export interface Texts {
   patchTargetJumpHint: string;
   /**
    * 修饰键的只读副本那一档（节点行 / 文件芯片 / 本轮改动行共用）：
-   * 按住 Ctrl/Cmd 单击打开只读副本。排在 Alt 那一档前一行。
+   * 按住 Ctrl/Cmd 单击打开只读副本。与 Alt 提示同时出现时排在前面；
+   * 普通单击已能完成其中一档的入口只保留另一档提示。
    */
   readonlyCopyHint: (modifier: string) => string;
   /** 文件芯片行「展开全部」按钮的无障碍标题。 */

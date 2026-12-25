@@ -4,21 +4,24 @@
  *
  * 端口按交互形态分为五类：
  * - 正文 Markdown（锚点、行内代码、已发出的 `@文件`）：两轴意图，含打开方式选择与
- *   系统默认程序；普通文件悬停给完整路径与 Alt 提示，清单内特殊类型给完整路径与
- *   Ctrl/Cmd 默认程序提示。
+ *   系统默认程序；普通文件悬停按配置只留 Alt 或 Ctrl/Cmd 只读提示，清单内特殊类型
+ *   给完整路径与 Ctrl/Cmd 默认程序提示。
  * - 辅助 Markdown（工具详情、计划、轨迹）：只跟随本机原件 / 只读档，不发送 `openWith`；
- *   Shift 不改变结果；悬停给完整路径、Ctrl/Cmd 只读，配置关闭时再给 Alt 提示。
+ *   Shift 不改变结果；配置关闭时悬停给完整路径与 Alt 提示，配置开启后改留 Ctrl/Cmd
+ *   只读提示。
  * - 直接打开文件的按钮（工具行摘要、工具文件列表、补丁文件卡、无坐标文件芯片）：
  *   只跟随本机原件 / 只读档，不发送 `openWith`，始终 `diff: false`；Ctrl/Cmd/Shift 是
  *   显式只读。所有直接入口共用同一种悬停组成。
  * - 带本轮改动坐标的入口（带坐标文件芯片、改动卡片）：普通单击看 diff，Alt 本机原件，
- *   其余修饰键只读；不跟随单击配置。
+ *   其余修饰键只读；不跟随单击配置，Ctrl/Cmd 与 Alt 两档提示始终保留。
  * - `apply_patch` 多文件目标（`patchTarget`）：有对应 diff 时普通单击跳转到该文件的
  *   diff 块（不发打开帧），Shift / Ctrl / Cmd 只读，Alt 本机原件；没有对应 diff 的
  *   目标（例如新增文件）保持原来的直接打开行为，仍由配置决定普通单击。
  *
- * `dshChat.openRealFileOnClick` 开启后，受它控制的入口普通单击请求本机原件，悬停
- * 同时省掉「按住 Alt 打开本机原件」的提示；关闭时普通单击只读，悬停保留该提示。
+ * `dshChat.openRealFileOnClick` 决定悬停只列普通单击做不到的那一档：关闭时普通单击
+ * 与 Ctrl/Cmd 同为只读副本，省略 Ctrl/Cmd 只读提示、只留 Alt 提示；开启后普通单击
+ * 打开本机原件，省略 Alt 提示、改留 Ctrl/Cmd 只读提示。普通单击看改动、跳转 diff
+ * 或开合节点的入口不属于这两档，修饰键提示不随配置隐藏。
  * React 调用点经 `fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 取所需端口，不自行
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
  */
@@ -56,7 +59,8 @@ export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as 
  * 文件打开入口的单击策略（`dshChat.openRealFileOnClick`）。
  *
  * 默认单击只读、Alt 本机原件；开启后普通单击直接走本机原件那一档。策略同时决定
- * 悬停是否保留 Alt 提示：普通单击已经打开本机原件时省掉该提示（Alt 动作仍保留）。
+ * 悬停只列普通单击做不到的那一档：默认省略 Ctrl/Cmd 只读提示、保留 Alt 提示；开启后
+ * 省略 Alt 提示、保留 Ctrl/Cmd 只读提示（动作本身都不受悬停影响）。
  * 只决定 VS Code 档打开本机原件还是只读副本，不改变是否进入打开方式选择器、是否用
  * 系统默认程序打开，也不改变普通单击看改动 / 开合节点 / 展开目录的入口。
  */
@@ -202,15 +206,20 @@ export function fileOpenPorts({
   const { realFileOnClick } = policy;
   const altHints = realFileOnClick ? [] : [texts.openRealFileHint(alt)];
   const copyHint = texts.readonlyCopyHint(modifier);
+  // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
+  // 才需要说明 Ctrl/Cmd 仍可打开只读副本。查看改动 / 跳转 diff 的入口另见下方。
+  const directCopyHints = realFileOnClick ? [copyHint] : [];
   const directTitle = (path: string, details: readonly string[] = []) =>
-    [path, ...details, copyHint, ...altHints].join("\n");
+    [path, ...details, ...directCopyHints, ...altHints].join("\n");
 
   return {
     body: {
       action: (event, path) => bodyIntent(event, path, policy),
       title(cwd, path) {
         const display = resolvedFilePath(cwd, path);
-        if (!offersOpenChoice(path, policy.extensions)) return [display, ...altHints].join("\n");
+        if (!offersOpenChoice(path, policy.extensions)) {
+          return [display, ...directCopyHints, ...altHints].join("\n");
+        }
         return [display, texts.openWithDefaultHint(modifier)].join("\n");
       },
     },

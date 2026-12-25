@@ -539,7 +539,7 @@ export function ToolRow({
    * `SKILL.md` 路径；读取节点在本次读取带行号区间时打开到起始行（编辑节点没有
    * 行号数据，只打开文件，见 `modifierTargetOf`）。
    * 没有可打开目标就不构造端口对象——行头既没有修饰键动作，也没有悬停说明
-   * （见 `RowModifierAction`）。
+   * （见 `RowModifierAction`）。普通单击只开合节点，两档提示不随单击配置隐藏。
    */
   const openTarget = modifierTargetOf(tool, skillPath);
   const modifier: RowModifierAction | undefined = openTarget

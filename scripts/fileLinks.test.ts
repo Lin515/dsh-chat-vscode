@@ -480,6 +480,11 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
     realBody.title(undefined, "notes.md"),
     ["notes.md", texts.openWithDefaultHint(modifier)].join("\n"),
   );
+  assert.strictEqual(
+    realBody.title(undefined, "report.pdf"),
+    ["report.pdf", texts.readonlyCopyHint(modifier)].join("\n"),
+    "配置开启后清单外普通文件悬停改留 Ctrl/Cmd 只读提示",
+  );
 
   const defaultBody = ports(fileOpenPolicy(false)).body;
   assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openWith: "default" });

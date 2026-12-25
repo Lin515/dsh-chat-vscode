@@ -296,11 +296,11 @@ console.log("linkHovers: 辅助 Markdown、直接按钮、改动入口与补丁�
   assert.deepStrictEqual(ports.changes.action(plain), { diff: true });
   assert.strictEqual(
     ports.auxiliary.title("D:/dev/app", "src/a.ts"),
-    `D:/dev/app/src/a.ts\n${zh.readonlyCopyHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+    `D:/dev/app/src/a.ts\n${zh.openRealFileHint("Option")}`,
   );
   assert.strictEqual(
     ports.direct.title("src/a.ts", ["文件描述"]),
-    `src/a.ts\n文件描述\n${zh.readonlyCopyHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+    `src/a.ts\n文件描述\n${zh.openRealFileHint("Option")}`,
   );
   assert.strictEqual(
     ports.changes.title("src/a.ts"),
@@ -312,7 +312,7 @@ console.log("linkHovers: 辅助 Markdown、直接按钮、改动入口与补丁�
   );
   assert.strictEqual(
     ports.patchTarget.title("src/a.ts", false),
-    `src/a.ts\n${zh.readonlyCopyHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+    `src/a.ts\n${zh.openRealFileHint("Option")}`,
   );
   assert.strictEqual(
     ports.body.title("D:/dev/app", "src/a.ts"),
@@ -344,7 +344,8 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
   );
   assert.ok(en.openWithDefaultHint("Cmd").includes("Cmd") && en.openWithDefaultHint("Cmd").includes("local original"));
 
-  // 清单外：配置关闭给 Alt，配置打开只给路径。
+  // 清单外：配置关闭普通单击与 Ctrl 同为只读，只给 Alt；配置打开后普通单击为本机原件，
+  // 改留 Ctrl 只读提示并省掉 Alt。
   const source = "D:/dev/app/src/a.ts";
   assert.strictEqual(
     bodyOffZh.title("D:/dev/app", "src/a.ts"),
@@ -352,15 +353,16 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
   );
   assert.strictEqual(
     bodyOnZh.title("D:/dev/app", "src/a.ts"),
-    source,
+    `${source}\n${zh.readonlyCopyHint("Ctrl")}`,
   );
 
-  // 辅助 Markdown：清单内文件也不说明选择器或外部程序；两档都给 Ctrl/Cmd 只读提示，
-  // 配置关闭时 Alt 在最后，配置打开后省掉 Alt。
+  // 辅助 Markdown：清单内文件也不说明选择器或外部程序；配置关闭时普通单击已是只读，
+  // 只留 Alt 提示；配置打开后普通单击为本机原件，改留 Ctrl/Cmd 只读提示。
   for (const target of [path, "src/a.ts", "docs/weekly-report.pdf"]) {
     const resolved = resolvedFilePath("D:/dev/app", target);
-    const expected = `${resolved}\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`;
+    const expected = `${resolved}\n${zh.openRealFileHint("Alt")}`;
     assert.strictEqual(auxiliaryOff.title("D:/dev/app", target), expected);
+    assert.ok(!expected.includes(zh.readonlyCopyHint("Ctrl")), "配置关闭时不重复提示 Ctrl 只读");
     assert.ok(!expected.includes(zh.openWithDefaultHint("Ctrl")), "辅助入口不出现正文默认程序提示");
     const on = auxiliaryOn.title("D:/dev/app", target);
     assert.strictEqual(on, `${resolved}\n${zh.readonlyCopyHint("Ctrl")}`, "配置打开后只保留完整路径与只读提示");
@@ -369,15 +371,15 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
   }
   assert.strictEqual(
     auxiliaryEn.title("D:/dev/app", path),
-    `${resolved}\n${en.readonlyCopyHint("Cmd")}\n${en.openRealFileHint("Option")}`,
+    `${resolved}\n${en.openRealFileHint("Option")}`,
     "辅助入口使用注入的平台标签",
   );
 
-  // 直接打开按钮：所有入口共用同一种悬停组成——路径 / 详情 → Ctrl/Cmd 只读副本 →
-  // 配置关闭时的 Alt 本机原件。配置打开后省掉 Alt，不再按入口位置切换 Alt 文案。
+  // 直接打开按钮：所有入口共用同一种悬停组成——配置关闭时路径 / 详情后只留 Alt；
+  // 配置打开后只留 Ctrl/Cmd 只读提示，不再按入口位置切换文案。
   assert.strictEqual(
     buttonOff.title("src/a.ts"),
-    `src/a.ts\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+    `src/a.ts\n${zh.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
     buttonOn.title("src/a.ts"),
@@ -385,7 +387,7 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
   );
   assert.strictEqual(
     buttonOff.title("src/a.ts", ["文件描述"]),
-    `src/a.ts\n文件描述\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+    `src/a.ts\n文件描述\n${zh.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
     buttonOn.title("src/a.ts", ["文件描述"]),
@@ -393,7 +395,7 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
   );
   assert.strictEqual(
     macDirect.title("src/a.ts"),
-    `src/a.ts\n${en.readonlyCopyHint("Cmd")}\n${en.openRealFileHint("Option")}`,
+    `src/a.ts\n${en.openRealFileHint("Option")}`,
     "直接入口使用注入的平台标签",
   );
 

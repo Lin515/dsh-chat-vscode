@@ -176,11 +176,11 @@ console.log("fileLinkPaths: 百分号编码与行号定位不影响归一口径 
   });
   assert.strictEqual(
     auxiliary.title("D:/dev/proj", "/D:/dev/proj/src/a.ts"),
-    `D:/dev/proj/src/a.ts\n${texts.readonlyCopyHint("Ctrl")}\n${texts.openRealFileHint("Alt")}`,
+    `D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
     auxiliary.title("/home/u/proj", "/D:/dev/proj/src/a.ts"),
-    `/D:/dev/proj/src/a.ts\n${texts.readonlyCopyHint("Ctrl")}\n${texts.openRealFileHint("Alt")}`,
+    `/D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
   );
 }
 console.log("fileLinkPaths: 悬停按执行世界给完整路径（Windows / POSIX 成对） ✓");

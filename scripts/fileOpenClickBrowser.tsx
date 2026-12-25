@@ -222,8 +222,9 @@ export async function run(): Promise<{ checks: number }> {
     const modifier = modifierLabel();
     const directTitle = (path: string, policy: FileOpenPolicy) => [
       path,
-      texts.readonlyCopyHint(modifier),
-      ...(policy.realFileOnClick ? [] : [texts.openRealFileHint(alt)]),
+      ...(policy.realFileOnClick
+        ? [texts.readonlyCopyHint(modifier)]
+        : [texts.openRealFileHint(alt)]),
     ].join("\n");
     // 辅助 Markdown 不进入选择器或外部程序；Shift 不改变结果，Alt 优先于 Ctrl/Cmd。
     for (const [policyLabel, policy] of [["配置关闭", fileOpenPolicy(false)], ["配置打开", fileOpenPolicy(true)]] as const) {

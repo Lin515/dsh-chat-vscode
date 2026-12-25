@@ -69,6 +69,7 @@ function useClipped(ref: RefObject<HTMLElement>, content: string | undefined): b
  * Row 既不拦截修饰键也不提示——调用方不必再单独维护「有没有动作」的第二份判据。
  * 悬停说明给**两行**（Ctrl/Cmd 只读副本在前、Alt 本机原件在后），由调用方按
  * `readonlyCopyHint` / `toolOpenFileHint` 拼好再传进来：同一份说明也挂在 detail 上。
+ * 行头普通单击只开合节点、不打开文件，所以两档提示都保留，不随单击配置隐藏。
  */
 export interface RowModifierAction {
   /** Ctrl/Cmd：原动作（只读打开，不要 diff）。 */
@@ -130,7 +131,8 @@ export function Row({
   /**
    * `apply_patch` 等多目标折叠行头的逐文件目标（官方 `fileTargets`）：
    * 可打开的目标常驻点状下划线；Ctrl/Cmd 打开只读副本，Alt 打开本机原件，
-   * 普通点击仍开合行。移动只把目标做成可打开，删除保持纯文本。
+   * 普通点击仍开合行。普通单击与 Ctrl/Cmd 不同，两档提示都保留；移动只把目标
+   * 做成可打开，删除保持纯文本。
    *
    * 行头本身是 `<button>`，这里用带 `data-row-file-target` 的 `<span>` 加点击委托，
    * 不嵌套交互元素；展开区里的 `PatchTargets` 仍是独立可聚焦按钮。

@@ -188,13 +188,13 @@ const sessionToken = (label: string, id: string): string =>
   console.log("mentionLinksUi: 清单内文件引用显示完整提示并按两轴发帧（@file:line 保留行号） ✓");
 }
 
-// ---------- 2c. 单击档打开：清单外省掉 Alt 提示；清单内仍保留完整路径与 Ctrl/Cmd 提示 ----------
+// ---------- 2c. 单击档打开：清单外按配置只留一档提示；清单内仍保留完整路径与 Ctrl/Cmd 提示 ----------
 {
   const clickReal = fileOpenPolicy(true);
   const plainFile = render("先看 @src/a.ts 再改别的", "zh", undefined, [], undefined, clickReal);
   assert.ok(
-    plainFile.includes(`title="src/a.ts"`),
-    `单击已直接打开本机原件时，不该再挂「按住 Alt 打开本机原件」那一行：${plainFile}`,
+    plainFile.includes(`title="src/a.ts\n${zh.readonlyCopyHint(modifier)}"`),
+    `单击已直接打开本机原件时，应提示 Ctrl/Cmd 仍可打开只读副本：${plainFile}`,
   );
   assert.ok(
     !plainFile.includes(zh.openRealFileHint(alt)),
@@ -211,7 +211,7 @@ const sessionToken = (label: string, id: string): string =>
     !htmlFile.includes(zh.openRealFileHint(alt)),
     `特殊类型悬停不显示 Alt 本机原件提示：${htmlFile}`,
   );
-  console.log("mentionLinksUi: 单击档只影响普通文件的 Alt 提示，特殊类型悬停不变 ✓");
+  console.log("mentionLinksUi: 单击档决定普通文件只留 Alt 或 Ctrl/Cmd 只读提示，特殊类型悬停不变 ✓");
 }
 
 // ---------- 2d. 同一配置下：正文按完整档位，工具结果只跟随本机原件 / 只读档 ----------
@@ -252,8 +252,12 @@ const sessionToken = (label: string, id: string): string =>
   );
   const toolOff = renderWith(fileOpenPolicy(false), toolCard);
   assert.ok(
-    toolOff.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}\n${zh.openRealFileHint(alt)}"`),
-    "配置关闭时工具结果保留 Ctrl/Cmd 只读提示，Alt 提示在最后",
+    toolOff.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
+    "配置关闭时工具结果普通单击与 Ctrl/Cmd 同为只读，只保留 Alt 提示",
+  );
+  assert.ok(
+    !toolOff.includes(zh.readonlyCopyHint(modifier)),
+    "配置关闭时工具结果不重复提示 Ctrl/Cmd 只读",
   );
   // 没有正文端口 / 显式正文策略标记的 Markdown 始终走辅助端口：即使树上有策略
   // Provider，也不能升级成正文（不发 openWith，不出现选择器或外部程序提示）。
@@ -289,7 +293,7 @@ const sessionToken = (label: string, id: string): string =>
     ),
   ));
   assert.ok(
-    noProvider.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}\n${zh.openRealFileHint(alt)}"`),
+    noProvider.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
     `无 Provider 时辅助 Markdown 使用缺省只读策略：${noProvider}`,
   );
   assert.ok(
