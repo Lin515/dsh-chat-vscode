@@ -393,11 +393,11 @@ function readDiffLayout(): DiffLayout {
 }
 
 /**
- * 文件链接单击是否直接打开可编辑的真实文件（`dshChat.openRealFileOnClick`）。
+ * 文件链接单击是否直接打开可编辑的本机原件（`dshChat.openRealFileOnClick`）。
  *
  * 只认布尔 `true`：缺省、手写 settings.json 里的坏值一律当关闭，界面发帧时
- * `real` 为 false。这一轴只影响 VS Code 档的真实 / 只读，外部程序档始终走同一份
- * 本机真实文件校验；准入与回退全在宿主 `openFile` 里，这里不另做本机校验。
+ * `real` 为 false。这一轴只影响 VS Code 档的本机原件 / 只读，外部程序档始终走同一份
+ * 本机原件校验；准入与回退全在宿主 `openFile` 里，这里不另做本机校验。
  */
 function readOpenRealFileOnClick(): boolean {
   return vscode.workspace.getConfiguration("dshChat").get<boolean>("openRealFileOnClick") === true;
@@ -864,7 +864,7 @@ function isTlsConnectionDetail(detail: string | undefined): boolean {
 const AGENT_DIFF_READ_LIMIT = 8 * 1024 * 1024;
 
 /**
- * 打开真实文件时，最多读多少字节做**逐字节身份校验**。
+ * 打开本机原件时，最多读多少字节做**逐字节身份校验**。
  *
  * 本机副本与执行世界可能是同一台机器上的两份同形路径（远端 / 容器 / WSL）；只有
  * 存在性和大小还不够。源码类文件远小于这条线；超过它就无法证明内容一致，回退只读，
@@ -3127,7 +3127,7 @@ export class ChatController implements vscode.Disposable {
     return {
       locale: () => readLanguage(),
       diffLayout: () => readDiffLayout(),
-      /** 文件链接单击直接打开真实文件（缺省 false：单击只读副本，Alt 仍开真实文件）。 */
+      /** 文件链接单击直接打开本机原件（缺省 false：单击只读副本，Alt 仍开本机原件）。 */
       openRealFileOnClick: () => readOpenRealFileOnClick(),
       /** 界面字号（px）；undefined = auto，跟随 VS Code 注入的字号。 */
       fontSizePx: () => readFontSize(),
@@ -14351,8 +14351,8 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 打开一个文件：VS Code 只读档走**只读虚拟资源**，`real` 时尝试本机真实文件；
-   * 系统程序档（`openWith`）无论 `real` 如何都只尝试本机真实文件。
+   * 打开一个文件：VS Code 只读档走**只读虚拟资源**，`real` 时尝试本机原件；
+   * 系统程序档（`openWith`）无论 `real` 如何都只尝试本机原件。
    *
    * 路径属于 DSH 执行世界：先问 `workspaceFiles.stat` 取得 Host 认可的绝对路径。
    * 默认再生成绑定「连接 + 会话 + 路径」的 `dsh-chat-world:` URI，绝不 `Uri.file`；
@@ -14369,8 +14369,8 @@ export class ChatController implements vscode.Disposable {
    * `openWith` 只在正文链接（`link === true`）、非 `diff`、无 `changes` 坐标、且值
    * 严格是 `choose` / `default` 时生效：`choose` 在 Host 最终确认的路径命中
    * `shared/fileOpen` 清单时先弹聊天 webview 单步选择模态框（与 `real` 无关），VS Code 那一项按 `real`
-   * 区分只读副本 / 真实文件，系统两项明确是本机原件；`default` 跳过选择器直接走系统
-   * 默认程序。系统程序档共用本机真实文件校验，失败只提示
+   * 区分只读副本 / 本机原件，系统两项明确是本机原件；`default` 跳过选择器直接走系统
+   * 默认程序。系统程序档共用本机原件校验，失败只提示
    * `externalFileUnavailable` 并结束，绝不改开 VS Code 只读副本。`default` 明确要求
    * 外部但最终 stat 目标不在清单时同样安全停止并提示；非清单普通请求与无有效意图的
    * 帧（旧界面、文件芯片、工具行、diff / changes 等）沿用原流程，不执行外部动作。
@@ -14444,7 +14444,7 @@ export class ChatController implements vscode.Disposable {
       }
     }
     // 先试历史快照：坐标为 session + seq + index，是 Host 清单里的唯一身份。
-    // 当前文件读不到只影响「补上下文」，不影响快照本身。显式真实文件优先。
+    // 当前文件读不到只影响「补上下文」，不影响快照本身。显式请求本机原件优先。
     if (!real && diff === true && changes) {
       if (await this.openAgentChanges(sessionId, turnRoot, changes, stillCurrent)) return;
       if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
@@ -14617,16 +14617,16 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 真实副本不可用时的统一回退提示：记日志并给发起会话一条通知，调用方随后落到
-   * 只读虚拟资源。只用于 VS Code 真实文件档（Alt、配置直开或选择器里的 VS Code
-   * 真实项）；外部程序档失败走 {@link reportExternalFileUnavailable}，不回退。
+   * 本机原件不可用时的统一回退提示：记日志并给发起会话一条通知，调用方随后落到
+   * 只读虚拟资源。只用于 VS Code 本机原件档（Alt、配置直开或选择器里的 VS Code
+   * 本机原件项）；外部程序档失败走 {@link reportExternalFileUnavailable}，不回退。
    */
   private reportRealFileUnavailable(
     viewId: string | undefined,
     sessionId: string | undefined,
     path: string,
   ): void {
-    this.log(`[open] 真实文件不可用，回退只读虚拟资源：${path}`);
+    this.log(`[open] 本机原件不可用，回退只读虚拟资源：${path}`);
     if (!viewId) return;
     this.notify({
       sessionId,
@@ -14637,7 +14637,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 外部程序档无法打开本机真实文件时的统一提示：记日志并通知发起会话，调用方直接
+   * 外部程序档无法打开本机原件时的统一提示：记日志并通知发起会话，调用方直接
    * 结束，绝不改开 VS Code 只读资源。
    */
   private reportExternalFileUnavailable(
@@ -14645,7 +14645,7 @@ export class ChatController implements vscode.Disposable {
     sessionId: string | undefined,
     path: string,
   ): void {
-    this.log(`[open] 本机真实文件不可用，未交给系统程序：${path}`);
+    this.log(`[open] 本机原件不可用，未交给系统程序：${path}`);
     if (!viewId) return;
     this.notify({
       sessionId,
@@ -14658,7 +14658,7 @@ export class ChatController implements vscode.Disposable {
   /**
    * 校验「执行世界报告的文件」与扩展宿主本机同路径文件确实是同一份内容。
    *
-   * 「在编辑器打开真实文件」与「交给系统默认程序 / 打开方式对话框」都先走这一关：
+   * 「在编辑器打开本机原件」与「交给系统默认程序 / 打开方式对话框」都先走这一关：
    * 只有本机同路径存在、是普通文件、大小一致，且在大小上限内逐字节一致才返回 true。
    * Host 字节先读，再读本机（等 RPC 期间本机若变了，随后的本机读取会拒绝）；Host
    * 返回的 stat 路径、版本、大小也必须与先前的同一份一致。等待中连接 / 访问器 /
@@ -14729,20 +14729,20 @@ export class ChatController implements vscode.Disposable {
         return false;
       }
     } catch (error) {
-      this.log(`[open] 真实文件的本机校验失败 ${stat.absolutePath}：${this.describeError(error)}`);
+      this.log(`[open] 本机原件校验失败 ${stat.absolutePath}：${this.describeError(error)}`);
       return false;
     }
     return true;
   }
 
   /**
-   * 尝试把执行世界文件当**本机真实文件**打开（Alt 那一档）。
+   * 尝试把执行世界文件当**本机原件**打开（Alt 那一档）。
    *
    * 先经 {@link verifyLocalFileCopy} 过三道门：路径形态属于扩展宿主平台、本机是同一份
    * 普通文件且大小一致、在大小上限内逐字节一致。任何一道失败都返回 `false`，由调用方
    * 回退现有的只读虚拟资源并提示——绝不因为本机有同路径文件就直接打开。
-   * 成功时用 `file:` 打开可编辑的真实文件；校验后、真正打开前再次复核 `stillCurrent`，
-   * 避免选中 VS Code 真实项后切换会话 / 连接仍打开旧目标。
+   * 成功时用 `file:` 打开可编辑的本机原件；校验后、真正打开前再次复核 `stillCurrent`，
+   * 避免选中 VS Code 本机原件项后切换会话 / 连接仍打开旧目标。
    */
   private async openRealFile(
     access: HostFileAccess,
@@ -14764,20 +14764,20 @@ export class ChatController implements vscode.Disposable {
             preview: true,
             ...(position ? { selection: new vscode.Range(position, position) } : {}),
           });
-          this.log(`[open] 已在编辑器中打开真实文件：${stat.absolutePath}:${line}`);
+          this.log(`[open] 已在编辑器中打开本机原件：${stat.absolutePath}:${line}`);
           return true;
         } catch (error) {
           this.log(
-            `[open] 真实文件带行号打开失败（${stat.absolutePath}）：${this.describeError(error)}；退回普通打开`,
+            `[open] 本机原件带行号打开失败（${stat.absolutePath}）：${this.describeError(error)}；退回普通打开`,
           );
         }
       }
       if (!stillCurrent()) return false;
       await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
-      this.log(`[open] 已在编辑器中打开真实文件：${stat.absolutePath}`);
+      this.log(`[open] 已在编辑器中打开本机原件：${stat.absolutePath}`);
       return true;
     } catch (error) {
-      this.log(`[open] 真实文件打开失败 ${stat.absolutePath}：${this.describeError(error)}`);
+      this.log(`[open] 本机原件打开失败 ${stat.absolutePath}：${this.describeError(error)}`);
       return false;
     }
   }
@@ -14922,7 +14922,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 外部程序档的统一入口：只尝试通过同一份本机逐字节校验的真实文件。
+   * 外部程序档的统一入口：只尝试通过同一份本机逐字节校验的本机原件。
    *
    * 外部专属门禁先拦：远端窗口（`vscode.env.remoteName`，与 DSH 连接类型无关）不启动
    * 桌面程序；UNC 网络路径与 Windows 盘符后冒号在访问本机文件系统之前拒绝。任何

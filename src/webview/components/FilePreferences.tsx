@@ -5,7 +5,6 @@ import {
   type FileOpenPreference,
   type FileOpenPreferenceAction,
 } from "../../shared/fileOpen";
-import { modifierLabel } from "../modifierLabel";
 import { IconTrash } from "../icons";
 import { useTexts } from "../texts";
 
@@ -25,7 +24,6 @@ type AddError = { kind: "invalid" } | { kind: "duplicate"; extension: string };
  */
 export function FilePreferences({ preference, onChange }: FilePreferencesProps) {
   const texts = useTexts();
-  const modifier = modifierLabel();
   const addTitleId = useId();
   const listTitleId = useId();
   const errorId = useId();
@@ -179,7 +177,6 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
           </ul>
         )}
       </section>
-      <p className="file-preferences-note">{texts.filePreferencesExternalHint(modifier)}</p>
     </>
   );
 }

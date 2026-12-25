@@ -282,7 +282,7 @@ export interface Texts {
   toolWritePreview: string;
   toolWritePreviewHint: string;
   toolWritePreviewPartialHint: string;
-  /** 节点悬停的「按住 Alt 单击打开可编辑的真实文件」提示（只挂在真能打开文件的节点上）。 */
+  /** 节点悬停的「按住 Alt 单击打开可编辑的本机原件」提示（只挂在真能打开文件的节点上）。 */
   toolOpenFileHint: (alt: string) => string;
   toolOpenSkillHint: (alt: string) => string;
   /** 可点路径的无障碍/悬停说明（官方把摘要做成 fileLink，点了预览该文件）。 */
@@ -299,7 +299,7 @@ export interface Texts {
   contextRelayFrom: (session: string) => string;
   contextRecallCounts: (retained: number, omitted: number) => string;
   contextRecallTruncated: string;
-  /** 改动入口的悬停说明：默认看改动、按住 Alt 打开可编辑的真实文件。 */
+  /** 改动入口的悬停说明：默认看改动、按住 Alt 打开可编辑的本机原件。 */
   openChangesHint: (alt: string) => string;
   /**
    * 修饰键的只读副本那一档（节点行 / 文件芯片 / 本轮改动行共用）：
@@ -642,23 +642,14 @@ export interface Texts {
   mentionRevealFolder: string;
   mentionOpenSession: string;
   /**
-   * 文件链接的真实文件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
+   * 文件链接的本机原件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
    * 参数是平台 Alt 标签：macOS `Option`，其余 `Alt`。
    */
   openRealFileHint: (alt: string) => string;
-  /**
-   * 清单内文件的正文链接（正文锚点 / 行内代码 / 已发出的 `@`）悬停：
-   * 普通单击与 Alt 请求打开方式选择（已记住该扩展名时由宿主直接使用记住的方式）。
-   */
-  openWithChoiceHint: string;
-  /** 清单内正文文件：按住 Ctrl/Cmd 单击，用系统默认程序打开真实文件。 */
+  /** 清单内正文文件：按住 Ctrl/Cmd 单击，用系统默认程序打开本机原件。 */
   openWithDefaultHint: (modifier: string) => string;
-  /** 清单内正文文件且设置关闭：Alt 让 VS Code 档请求打开真实文件。 */
-  openWithAltRealHint: (alt: string) => string;
-  /** 清单内正文文件且设置开启：VS Code 档请求打开真实文件。 */
-  openWithSettingRealHint: string;
   /**
-   * **草稿区**的引用提示（输入框的 title）：Alt 打开真实文件，Ctrl/Cmd 打开引用。
+   * **草稿区**的引用提示（输入框的 title）：Alt 打开本机原件，Ctrl/Cmd 打开引用。
    * 两个参数分别是平台 Alt 标签与 Ctrl/Cmd 标签。
    */
   mentionClickHint: (alt: string, modifier: string) => string;
@@ -973,8 +964,6 @@ export interface Texts {
   /** 特殊配置的「文件类型打开方式」页签。 */
   filePreferencesTitle: string;
   filePreferencesIntro: string;
-  /** 自定义类型使用已记住的系统默认程序或修饰键直开时，打开前需要确认。 */
-  filePreferencesExternalHint: (modifier: string) => string;
   filePreferencesListTitle: string;
   filePreferencesNone: string;
   filePreferencesAsk: string;

@@ -682,28 +682,28 @@ export const MESSAGES = {
   hostOpenUnavailable: { zh: "Host 无法在桌面端打开此文件", en: "The Host could not open this file on the desktop" },
   fileAccessUnavailable: { zh: "无法访问此文件，请检查权限及连接状态", en: "Cannot access this file. Check permissions and the connection." },
   /**
-   * 按修饰键打开真实文件失败：路径形态不是本机绝对路径、本机副本缺失、大小或字节
+   * 按修饰键打开本机原件失败：路径形态不是本机绝对路径、本机文件缺失、大小或字节
    * 不一致、超过逐字节校验上限、编辑器打开失败。随后已按只读预览打开，措辞要说明
    * 不是“文件不存在”（Path 的 not-found 另走 `fileNotFound`）。
    */
   realFileUnavailable: {
-    zh: "无法在本机打开可编辑的真实文件（本机文件缺失、内容不一致或无法校验），已按只读方式打开",
-    en: "The editable real file is not available on this machine (missing, different content, or could not be verified); opened read-only instead",
+    zh: "无法打开可编辑的本机原件（本机文件缺失、内容不一致或无法校验），已按只读方式打开",
+    en: "The editable local original is not available (missing, different content, or could not be verified); opened read-only instead",
   },
   /**
    * 外部程序档（选择器里的系统默认 / 其他程序，以及清单内 Ctrl/Cmd）失败：目标没有
    * 通过本机校验。只提示，不回退只读，不创建临时副本。启动失败另走 `openExternalFailed`。
    */
   externalFileUnavailable: {
-    zh: "外部程序只能打开已验证的本机文件。未打开此文件。",
-    en: "External apps can only open verified local files. This file was not opened.",
+    zh: "外部程序只能打开已验证的本机原件。未打开此文件。",
+    en: "External apps can only open verified local originals. This file was not opened.",
   },
   producedMore: { zh: (count: number) => `+ ${count} 个文件`, en: (count: number) => `+ ${count} file${count === 1 ? "" : "s"}` },
   openFileAria: { zh: (name: string) => `打开文件 ${name}`, en: (name: string) => `Open file ${name}` },
   openChangesAria: { zh: (name: string) => `查看 ${name} 的改动`, en: (name: string) => `View changes in ${name}` },
   openChangesHint: {
-    zh: (alt: string) => `按住 ${alt} 打开可编辑的真实文件`,
-    en: (alt: string) => `Hold ${alt} to open the editable real file`,
+    zh: (alt: string) => `按住 ${alt} 打开可编辑的本机原件`,
+    en: (alt: string) => `Hold ${alt} to open the editable local original`,
   },
   /**
    * 显式打开只读副本的提示。与 Alt 提示同时出现时，只读提示在前。
@@ -1340,49 +1340,27 @@ export const MESSAGES = {
   mentionRevealFolder: { zh: "在资源管理器中展开这个目录", en: "Reveal this folder in the Explorer" },
   mentionOpenSession: { zh: "在新标签页中打开这个会话", en: "Open this session in a new tab" },
   /**
-   * 文件链接的真实文件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
+   * 文件链接的本机原件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
    * 参数是平台 Alt 标签（macOS `Option`，其余 `Alt`）。
    */
   openRealFileHint: {
-    zh: (alt: string) => `按住 ${alt} 单击打开可编辑的真实文件`,
-    en: (alt: string) => `Hold ${alt} and click to open the editable real file`,
+    zh: (alt: string) => `按住 ${alt} 单击打开可编辑的本机原件`,
+    en: (alt: string) => `Hold ${alt} and click to open the editable local original`,
   },
-  /**
-   * 清单内文件的正文链接悬停：普通单击与 Alt 请求选择打开方式（已记住的扩展名直接打开）。
-   */
-  openWithChoiceHint: {
-    zh: "单击按已记住的方式打开，未设置时询问",
-    en: "Click to use your saved choice or choose how to open this file",
-  },
-  /** 清单内文件的正文链接：Ctrl/Cmd 直接用系统默认程序打开真实文件。 */
+  /** 清单内文件的正文链接：Ctrl/Cmd 直接用系统默认程序打开本机原件。 */
   openWithDefaultHint: {
-    zh: (modifier: string) => `按住 ${modifier} 单击，用系统默认程序打开真实文件`,
-    en: (modifier: string) => `Hold ${modifier} and click to open the real file with the default app`,
+    zh: (modifier: string) => `按住 ${modifier} 单击，用系统默认程序打开本机原件`,
+    en: (modifier: string) => `Hold ${modifier} and click to open the local original with the default app`,
   },
   /**
-   * 清单内文件且设置关闭：Alt 只影响 VS Code 打开方式，不改变已记住的程序。
-   * 参数是平台 Alt 标签。
-   */
-  openWithAltRealHint: {
-    zh: (alt: string) =>
-      `VS Code 默认只读；按住 ${alt} 单击可打开真实文件`,
-    en: (alt: string) =>
-      `VS Code: read-only by default. ${alt}-click for the real file.`,
-  },
-  /** 清单内文件且设置开启：VS Code 档请求打开真实文件。 */
-  openWithSettingRealHint: {
-    zh: "使用 VS Code 时将请求打开真实文件",
-    en: "VS Code will try to open the real file",
-  },
-  /**
-   * **草稿区**的引用提示（输入框的 title）：Alt 打开真实文件，Ctrl/Cmd 打开引用
+   * **草稿区**的引用提示（输入框的 title）：Alt 打开本机原件，Ctrl/Cmd 打开引用
    * （原有动作）。两个标签都按平台传入。
    */
   mentionClickHint: {
     zh: (alt: string, modifier: string) =>
-      `按住 ${alt} 单击打开可编辑的真实文件；按住 ${modifier} 单击打开引用`,
+      `按住 ${alt} 单击打开可编辑的本机原件；按住 ${modifier} 单击打开引用`,
     en: (alt: string, modifier: string) =>
-      `Hold ${alt} and click to open the editable real file; hold ${modifier} and click to open this reference`,
+      `Hold ${alt} and click to open the editable local original; hold ${modifier} and click to open this reference`,
   },
   running: { zh: "深度求索中", en: "Deep diving" },
   /**
@@ -1719,12 +1697,6 @@ export const MESSAGES = {
     zh: "选择正文链接的打开方式。移除类型后，该类型将直接在 VS Code 中打开。",
     en: "Choose how file links in messages open. Removed types open in VS Code.",
   },
-  filePreferencesExternalHint: {
-    zh: (modifier: string) =>
-      `自定义类型使用已记住的系统默认程序或按住 ${modifier} 单击时，打开前需要确认。`,
-    en: (modifier: string) =>
-      `Custom file types ask for confirmation before opening when using a saved default-app choice or ${modifier}-clicking.`,
-  },
   filePreferencesListTitle: { zh: "已配置的文件类型", en: "Configured file types" },
   filePreferencesNone: { zh: "尚未添加文件类型。", en: "No file types added yet." },
   filePreferencesAsk: { zh: "每次询问", en: "Ask every time" },
@@ -1761,8 +1733,8 @@ export const MESSAGES = {
   fileOpenChoiceExternalOther: { zh: "其他程序…", en: "Another app…" },
   fileOpenTitle: { zh: "选择打开方式", en: "Choose how to open" },
   fileOpenVsCodeReal: {
-    zh: "在 VS Code 中打开真实文件",
-    en: "VS Code · Editable file",
+    zh: "在 VS Code 中打开本机原件",
+    en: "VS Code · Local original",
   },
   fileOpenVsCodeReadonly: {
     zh: "在 VS Code 中打开只读副本",
@@ -1928,11 +1900,11 @@ export const MESSAGES = {
    *
    * 读 / 写 / 编辑节点指向这次调用操作的文件；技能节点指向服务端 `skills/list`
    * 给出的 `SKILL.md`。普通单击仍是开合节点；Ctrl/Cmd 打开只读副本、Alt 打开
-   * 可编辑的真实文件，两条提示各占一行、只读那一档在前（见 `readonlyCopyHint`）。
+   * 可编辑的本机原件，两条提示各占一行、只读那一档在前（见 `readonlyCopyHint`）。
    */
   toolOpenFileHint: {
-    zh: (alt: string) => `按住 ${alt} 单击打开可编辑的真实文件`,
-    en: (alt: string) => `Hold ${alt} and click to open the editable real file`,
+    zh: (alt: string) => `按住 ${alt} 单击打开可编辑的本机原件`,
+    en: (alt: string) => `Hold ${alt} and click to open the editable local original`,
   },
   toolOpenSkillHint: {
     zh: (alt: string) => `按住 ${alt} 单击打开可编辑的 SKILL.md`,

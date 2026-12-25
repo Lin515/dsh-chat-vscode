@@ -7,7 +7,7 @@ import { join } from "node:path";
  * 「附件内容身份 → 本地可打开的那个文件」的索引。
  *
  * 为什么需要临时副本：拖放 / 截图粘贴进来的附件**磁盘上没有对应文件**（webview 只给
- * 字节，见 `shared/ipc.ts` 的 `attachBytes`），而 VS Code 内置的图片预览只认**真实文件
+ * 字节，见 `shared/ipc.ts` 的 `attachBytes`），而 VS Code 内置的图片预览只认**磁盘文件
  * URI**——内存里的虚拟文档（`TextDocumentContentProvider`）按文本渲染，一张 PNG 只会是
  * 一片乱码。于是「本地没有原文件」的那一类统一在临时目录里落一份内容寻址的副本，
  * 再用正常的 `file:` URI 打开：图片按图片预览、文本按文本编辑。

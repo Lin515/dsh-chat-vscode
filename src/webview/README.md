@@ -41,7 +41,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [composerSessionDraft.ts](<composerSessionDraft.ts>) — 可见会话标题与确定性 token 的区间绑定、编辑失效与重匹配；引用与斜杠命令的镜像分段和 Ctrl/Cmd 点击目标，绑定会话区间优先。
 - [composerMention.ts](<composerMention.ts>) — 草稿引用与斜杠命令的镜像分段、Ctrl/Cmd 命中与同排版几何，引用区间不被命令覆盖。
 - [mentionLinks.ts](<mentionLinks.ts>) — 已发正文的文件 / 目录 / 会话目标，sessionRefs 恢复会话身份。
-- [mentionOpen.ts](<mentionOpen.ts>) — 已发链接与草稿点击的目标分派（文件 / 目录 / 会话 / 命令）；已发文件目标交给共用打开端口，草稿保持 Alt 真实文件、Ctrl/Cmd 只读引用，不进入选择器或外部程序。
+- [mentionOpen.ts](<mentionOpen.ts>) — 已发链接与草稿点击的目标分派（文件 / 目录 / 会话 / 命令）；已发文件目标交给共用打开端口，草稿保持 Alt 本机原件、Ctrl/Cmd 只读引用，不进入选择器或外部程序。
 - [commandLinks.tsx](<commandLinks.tsx>) — 斜杠目录识别、扫描与补全共用的词法边界、官方内置命令双语描述与筛选菜单端口；技能只打开服务端提供的指令文件，无路径时仅高亮。
 - [mentionNav.ts](<mentionNav.ts>) — 候选「上一层」的查询串：工作区内逐层回退、绝对形态（盘符 / UNC / POSIX 根）回退与盘根回工作区的回路，以及含 `..` 段相对查询按会话 cwd 深度的段算术（退到根就停）。
 - [pathDisplay.ts](<pathDisplay.ts>) — 路径的展示口径：单行标题的拆分省略，以及把候选 / 「上一层」行的展示路径解析成完整绝对路径（悬停标题，绝对与相对两侧都按根锚定语义消掉 `..`）。

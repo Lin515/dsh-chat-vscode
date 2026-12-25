@@ -5,7 +5,7 @@
  * 2. 读 / 写 / 编辑节点与技能节点在真有可打开目标时，行头带两行悬停提示：
  *    按住 Ctrl/Cmd 单击打开只读副本（原有动作）、按住 Alt 单击打开可编辑的真实
  *    文件 / SKILL.md；没有目标（例如服务端没给技能路径）时不提示一个不存在的操作。
- *    只读那一档排在真实文件之前（见 `readonlyCopyHint` 与 `toolOpenFileHint`）。
+ *    只读那一档排在本机原件之前（见 `readonlyCopyHint` 与 `toolOpenFileHint`）。
  *
  * 用 `react-dom/server` 的 `renderToStaticMarkup`：断言落在产出的 HTML 上，而不是
  * 源码正则上。Ctrl/Cmd 单击本身是事件处理器，静态标记看不到；这里钉住的是
@@ -119,28 +119,28 @@ const skillTool = (overrides: Partial<ToolCallView> = {}): ToolCallView => ({
   assert.ok(html.includes("加载技能"), "技能节点用自有标题");
   assert.ok(
     html.includes(`按住 ${alt} 单击打开可编辑的 SKILL.md`),
-    "服务端给了 SKILL.md 路径时，行头要有真实文件修饰键提示",
+    "服务端给了 SKILL.md 路径时，行头要有本机原件修饰键提示",
   );
   assert.ok(
     html.includes(`按住 ${modifier} 单击打开只读副本`),
-    "只读副本那一档也要提示，并排在真实文件那一行之前",
+    "只读副本那一档也要提示，并排在本机原件那一行之前",
   );
   // 行头的 title 是这段说明的唯一出口：两行的**先后**也在这里真渲染一次，
   // 光有子串断言时把顺序写反照样绿。
   const headTitle = /<button[^>]*class="row-head[^"]*"[^>]*title="([^"]*)"/.exec(html)?.[1] ?? "";
   assert.ok(
     headTitle.indexOf("只读副本") >= 0 && headTitle.indexOf("只读副本") < headTitle.indexOf("可编辑的 SKILL.md"),
-    `行头悬停必须是「只读副本」在前、「真实 SKILL.md」在后：${headTitle}`,
+  `行头悬停必须是「只读副本」在前、「本机原件 SKILL.md」在后：${headTitle}`,
   );
 }
-console.log("toolRowRender: 技能节点只显示 SKILL 正文，并提示修饰键打开真实 SKILL.md ✓");
+  console.log("toolRowRender: 技能节点只显示 SKILL 正文，并提示修饰键打开本机原件 SKILL.md ✓");
 
 // ---------- 1b. 服务端没给路径：不挂动作，也不提示 ----------
 
 {
   const html = render(skillTool());
   assert.ok(html.includes("先读文档，再构建。"), "正文照旧显示");
-  assert.ok(!html.includes("打开可编辑的真实文件"), "没有 SKILL.md 路径时不得提示一个不存在的动作");
+  assert.ok(!html.includes("打开可编辑的本机原件"), "没有 SKILL.md 路径时不得提示一个不存在的动作");
 }
 console.log("toolRowRender: 缺少 SKILL.md 路径时不提示、不构造本机路径 ✓");
 
@@ -166,12 +166,12 @@ for (const name of ["read", "write", "edit"]) {
     filePath: "src/a.ts",
   });
   assert.ok(
-    withPath.includes(`按住 ${alt} 单击打开可编辑的真实文件`),
-    `${name}: 有文件路径时行头要有真实文件修饰键提示`,
+    withPath.includes(`按住 ${alt} 单击打开可编辑的本机原件`),
+    `${name}: 有文件路径时行头要有本机原件修饰键提示`,
   );
   assert.ok(
     withPath.includes(`按住 ${modifier} 单击打开只读副本`),
-    `${name}: 只读副本那一档也要提示，并排在真实文件那一行之前`,
+    `${name}: 只读副本那一档也要提示，并排在本机原件那一行之前`,
   );
 
   const withoutPath = render({

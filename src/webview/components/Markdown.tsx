@@ -36,7 +36,7 @@ export const Markdown = memo(function Markdown({
   /**
    * 文件链接入口的形态：只有助手正文显式传 `"body"`，使用正文端口（含打开方式
    * 选择器与系统默认程序）。工具详情、计划和轨迹不传，默认 `"auxiliary"`：使用
-   * 辅助端口，只跟随真实 / 只读档，不发送 `openWith`，也不触发外部程序——即使树上
+   * 辅助端口，只跟随本机原件 / 只读档，不发送 `openWith`，也不触发外部程序——即使树上
    * 有策略 Provider 也不会升级成正文。
    */
   fileOpenMode?: "body" | "auxiliary";

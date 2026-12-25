@@ -6,8 +6,8 @@
  * Ctrl/Cmd+单击（`components/Composer.tsx`）共用这一份分派，三档目标各一条帧：
  *
  * - 文件 → 按 `FileOpenIntent` 的两条轴发 `openFile`：`real` 请求 VS Code 打开
- *   可编辑的真实文件，`openWith` 请求正文清单内文件的打开方式选择或系统默认程序
- *   （见 `fileOpenPort.ts`）。草稿引用只发只读或真实文件，不带 `openWith`，不进入
+ *   可编辑的本机原件，`openWith` 请求正文清单内文件的打开方式选择或系统默认程序
+ *   （见 `fileOpenPort.ts`）。草稿引用只发只读或本机原件，不带 `openWith`，不进入
  *   打开方式选择器，也不触发外部程序；
  * - 目录 → `revealPath`（宿主在资源管理器里展开它）；
  * - 会话 → `openInEditor` + `sessionId`（宿主**新开一个标签页**打开那条会话；不是

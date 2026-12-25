@@ -226,7 +226,6 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
 
   // 废弃的原生两步 QuickPick 文案不再留在 l10n bundle。
   for (const removed of [
-    "Open the real file in VS Code",
     "Open a read-only copy in VS Code",
     "Open the local original file with the system default app",
     "Open the local original file with another program…",
@@ -798,7 +797,7 @@ async function scenario(options: Scenario = {}) {
 
   const realResult = await scenario({ name: "report.pdf", openWith: "choose", real: true, choice: "vscode" });
   assert.strictEqual(realResult.prompts.length, 1, "real 也只弹一次单步模态");
-  assert.strictEqual(realResult.prompt!.real, true, "prompt.real 标明真实文件意图");
+  assert.strictEqual(realResult.prompt!.real, true, "prompt.real 标明本机原件意图");
   assert.strictEqual(realResult.opened.length, 1);
   assert.strictEqual(realResult.opened[0]!.scheme, "file");
   assert.strictEqual(realResult.localStats, 1);
@@ -846,7 +845,7 @@ async function scenario(options: Scenario = {}) {
   assert.deepStrictEqual(replay.external, []);
 }
 
-// 6d. 选择器里的 VS Code 真实项：本机校验失败仍回退只读副本并提示 realFileUnavailable。
+// 6d. 选择器里的 VS Code 本机原件项：本机校验失败仍回退只读副本并提示 realFileUnavailable。
 for (const bad of [
   { localMissing: true },
   { localData: new Uint8Array([1, 2, 3, 5]) },
@@ -854,7 +853,7 @@ for (const bad of [
 ] as Scenario[]) {
   const result = await scenario({ openWith: "choose", real: true, choice: "vscode", ...bad });
   assert.strictEqual(result.prompts.length, 1);
-  assert.strictEqual(result.opened.length, 1, "VS Code 真实项失败回退只读");
+  assert.strictEqual(result.opened.length, 1, "VS Code 本机原件项失败回退只读");
   assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
   assert.deepStrictEqual(result.external, []);
   assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["realFileUnavailable"]);
@@ -1257,7 +1256,7 @@ for (const mismatch of [
 
   const remoteReal = await scenario({ name: "report.pdf", real: true, remoteName: "ssh-remote" });
   assert.strictEqual(remoteReal.opened.length, 1);
-  assert.strictEqual(remoteReal.opened[0]!.scheme, "file", "远端窗口 VS Code 真实档规则不变");
+  assert.strictEqual(remoteReal.opened[0]!.scheme, "file", "远端窗口 VS Code 本机原件档规则不变");
   assert.strictEqual(remoteReal.localStats, 1);
   assert.strictEqual(remoteReal.localReads, 1);
   assert.strictEqual(remoteReal.hostReads, 1);
@@ -1322,13 +1321,13 @@ for (const mismatch of [
       assert.strictEqual(
         realStale.localReads,
         when === "localRead" ? 1 : 0,
-        `${target}/${when}: VS Code 真实档 Host 先读；过期后不再读本机`,
+    `${target}/${when}: VS Code 本机原件档 Host 先读；过期后不再读本机`,
       );
-      assert.deepStrictEqual(realStale.opened, [], `${target}/${when}: VS Code 真实档过期不打开旧资源`);
-      assert.deepStrictEqual(realStale.notifications, [], `${target}/${when}: VS Code 真实档过期不提示`);
+  assert.deepStrictEqual(realStale.opened, [], `${target}/${when}: VS Code 本机原件档过期不打开旧资源`);
+  assert.deepStrictEqual(realStale.notifications, [], `${target}/${when}: VS Code 本机原件档过期不提示`);
     }
 
-    // 模态框选了 VS Code 真实项：选择期间 / Host 等待 / 本机读取期间过期都不能打开旧目标。
+  // 模态框选了 VS Code 本机原件项：选择期间 / Host 等待 / 本机读取期间过期都不能打开旧目标。
     for (const stale of [
       { when: "choice" as const, target },
       { when: "hostRead" as const, target },
@@ -1655,7 +1654,7 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   assert.deepStrictEqual(againVscode.settingsUpdates, []);
   assert.deepStrictEqual(againVscode.informationMessages, []);
 
-  // VS Code 真实项 + remember:true：成功打开真实文件后保存，当次 real 为 true 开 file。
+// VS Code 本机原件项 + remember:true：成功打开本机原件后保存，当次 real 为 true 开 file。
   const firstReal = await scenario({ openWith: "choose", real: true, choice: "vscode", remember: true });
   assert.strictEqual(firstReal.opened[0]!.scheme, "file");
   assert.strictEqual(firstReal.settingsUpdates.length, 1);
@@ -1815,11 +1814,11 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
     choices: { ".exe": "externalDefault" },
   });
 
-  // 已记住 externalDefault 的自定义后缀：每次直开都先原生确认，确认框显示真实文件名。
+// 已记住 externalDefault 的自定义后缀：每次直开都先原生确认，确认框显示实际文件名。
   const rememberedDenied = await scenario({ ...custom, openWith: "choose", settings: { ".exe": "externalDefault" } });
   assert.strictEqual(rememberedDenied.prompts.length, 0, "已记住不弹选择器");
   assert.strictEqual(rememberedDenied.warnings.length, 1, "记住的自定义后缀先弹原生确认");
-  assert.ok(rememberedDenied.warnings[0]!.message.includes("tool.exe"), "确认框显示真实文件名");
+  assert.ok(rememberedDenied.warnings[0]!.message.includes("tool.exe"), "确认框显示实际文件名");
   assert.strictEqual(rememberedDenied.warnings[0]!.options?.modal, true);
   assert.deepStrictEqual(rememberedDenied.external, [], "取消确认不启动外部程序");
   assert.strictEqual(rememberedDenied.localStats, 0, "确认前不访问本机文件");

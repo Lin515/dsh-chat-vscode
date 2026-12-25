@@ -18,7 +18,6 @@ import {
 } from "../src/shared/toolbarPreference";
 import { ToolbarPreferences } from "../src/webview/components/ToolbarPreferences";
 import { dispatchEscape } from "../src/webview/escapeOwner";
-import { modifierLabel } from "../src/webview/modifierLabel";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
 export async function run(): Promise<{ checks: number }> {
@@ -197,11 +196,6 @@ export async function run(): Promise<{ checks: number }> {
     check(
       fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.md,.pptx",
       "按宿主顺序渲染已启用类型",
-    );
-    check(
-      visiblePanel().querySelector(".file-preferences-note")?.textContent ===
-        zh.filePreferencesExternalHint(modifierLabel()),
-      "系统程序提示说明立即生效与后续确认",
     );
     check(rowStatus(".pdf") === "saved" && warningOf(".pdf") === null, "已记住状态由选择器回显，不再重复状态文字");
     check(rowStatus(".md") === "ask" && warningOf(".md") === null, "未记住状态为每次询问且无额外提示");
@@ -406,11 +400,6 @@ export async function run(): Promise<{ checks: number }> {
         fileRow(".pdf").querySelector("button[aria-label]")!.getAttribute("aria-label") ===
           en.filePreferencesRemove(".pdf"),
       "英文无障碍名",
-    );
-    check(
-      visiblePanel().querySelector(".file-preferences-note")?.textContent ===
-        en.filePreferencesExternalHint(modifierLabel()),
-      "英文系统程序提示",
     );
     check(rowStatus(".pptx") === "unavailable", "英文下不支持记忆状态");
 

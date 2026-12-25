@@ -44,7 +44,7 @@
 - [remoteFileAddress.ts](<remoteFileAddress.ts>) — 资源 URI 的「连接 + 会话 + 路径」编码与 basename（纯字符串）。
 - [remoteFileSync.ts](<remoteFileSync.ts>) — 资源观察核心（不依赖 vscode）：版本→稳定递增 mtime、同 URI 引用计数、删除后保留观察并可恢复、单飞轮询与有界表。
 - [remoteFileSystem.ts](<remoteFileSystem.ts>) — VS Code 只读虚拟文件系统 provider：按原连接 id 解析、普通文件走二进制 RPC、change feed + 有界 restat。
-- [localPath.ts](<localPath.ts>) — 真实文件档的纯判据：平台路径形态与字节一致性比较；连接类型不参与准入，本机同路径内容一致才按原件打开。
+- [localPath.ts](<localPath.ts>) — 本机原件档的纯判据：平台路径形态与字节一致性比较；连接类型不参与准入，本机同路径内容一致才按本机原件打开。
 - [externalOpen.ts](<externalOpen.ts>) — 各平台可用的打开方式、偏好对象读写纯函数与外部程序命令构造。仅接受通过校验的本机原件（拒绝 UNC）；Windows 默认程序用固定 PowerShell 文本及子进程环境传递路径，「用其他程序打开」把路径作为独立参数交给 `rundll32.exe shell32.dll,OpenAs_RunDLL`（ShellExecute 的 `OpenAs` 动词只对未关联扩展名存在），macOS `open`、Linux `xdg-open` 用独立参数。
 - [fileOpenPreferences.ts](<fileOpenPreferences.ts>) — 迁移旧用户级偏好，保存文件类型增删记录与打开方式，按当前环境提供可用选项并串行合并各视图的写入。
 - [localImages.ts](<localImages.ts>) — 正文图片经执行世界读取成 data URL；全部引用都处理（只限并发），不设创建目录/扩展名/本地字节授权门，UNC 与控制字符在客户端拒绝。

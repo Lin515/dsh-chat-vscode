@@ -1809,7 +1809,7 @@ export interface ChatState {
   /** 编辑类节点的 diff 排版（对应 dshChat.diffLayout）。 */
   diffLayout?: DiffLayout;
   /**
-   * 在 VS Code 中直接打开文件时请求可编辑的真实文件，而不是只读副本
+   * 在 VS Code 中直接打开文件时请求可编辑的本机原件，而不是只读副本
    * （对应 `dshChat.openRealFileOnClick`）。
    *
    * 只控制普通单击直接打开文件时的 VS Code 档，不改变打开方式选择、外部程序

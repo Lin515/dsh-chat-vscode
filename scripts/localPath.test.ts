@@ -1,5 +1,5 @@
 /**
- * 真实文件打开的本机一致性校验（纯判据 + 真 ChatController 离线行为）。
+ * 本机原件打开的本机一致性校验（纯判据 + 真 ChatController 离线行为）。
  *
  * 连接类型不参与准入：内部后台、桌面端与外部连接都只在路径形态、本机存在性、
  * 大小与逐字节内容一致时用 `file:` 打开；任何一项不满足都回退只读并提示。
@@ -74,7 +74,7 @@ interface OpenPort {
 const FILE = join(tmpdir(), "dsh-chat-native-open", "sample.txt");
 const DATA = new Uint8Array([1, 2, 3]);
 const VERIFY_LIMIT = 8 * 1024 * 1024;
-// 只替换 IO：控制器的 statOpenTarget、真实文件校验与只读回退均运行生产实现。
+// 只替换 IO：控制器的 statOpenTarget、本机原件校验与只读回退均运行生产实现。
 async function openScenario(options: Scenario) {
   const opened: { scheme: string; path?: string; query?: string }[] = [];
   const notifications: { text?: string }[] = [];

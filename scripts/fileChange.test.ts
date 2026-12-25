@@ -106,7 +106,7 @@ console.log("fileChange: 本机附件 stat 的 not-found 判据 ✓");
   assert.ok(!/hasWorkingChange/u.test(controller), "不再按本机 git 清单分类");
   assert.ok(
     /private async openRealFile\([\s\S]*?vscode\.Uri\.file\(stat\.absolutePath\)/u.test(controller),
-    "模型路径只有真实文件那一档才 Uri.file，且必须在本机校验链里",
+    "模型路径只有本机原件那一档才 Uri.file，且必须在本机校验链里",
   );
   assert.ok(
     /vscode\.Uri\.file\(resolved\)/u.test(controller),

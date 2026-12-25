@@ -8605,8 +8605,7 @@ textarea.composer-input {
   color: var(--error);
 }
 
-.toolbar-preferences-body .file-preferences-empty,
-.toolbar-preferences-body .file-preferences-note {
+.toolbar-preferences-body .file-preferences-empty {
   margin-top: calc(6 * var(--dp));
 }
 

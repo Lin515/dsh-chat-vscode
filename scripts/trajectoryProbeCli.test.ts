@@ -336,7 +336,7 @@ try {
     assert.throws(
       () => runCli(CONTROL_CLI, ["--source", TRAJECTORY_MODULE]),
       /闸门/,
-      "闸门：拿仓库里的真实文件当 --source 必须被拒绝（不 spawn）",
+  "闸门：拿仓库里的实际文件当 --source 必须被拒绝（不 spawn）",
     );
     assert.throws(
       () => runCli(CONTROL_CLI, ["--source", join(homedir(), ".dsh", "sessions")]),

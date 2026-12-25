@@ -100,7 +100,7 @@ export async function run(): Promise<{ checks: number }> {
     readonly ctrl: boolean;
     readonly alt: boolean;
   };
-  /** 正文矩阵：Shift 不改变结果；Ctrl/Cmd 在清单内走 default，清单外只读/Alt 真实。 */
+/** 正文矩阵：Shift 不改变结果；Ctrl/Cmd 在清单内走 default，清单外只读 / Alt 本机原件。 */
   const combos: readonly Combo[] = [
     { name: "普通单击", modifiers: {}, ctrl: false, alt: false },
     { name: "Shift+单击", modifiers: { shiftKey: true }, ctrl: false, alt: false },
@@ -115,7 +115,7 @@ export async function run(): Promise<{ checks: number }> {
   /**
    * 正文入口预期：清单内无 Ctrl/Cmd 一律 choose（real=设置||Alt），Ctrl/Cmd 一律
    * default（含与 Alt 同按，不带 real）；清单外无 Ctrl/Cmd 仍发 choose（由宿主按
-   * 最终 stat 裁决），Ctrl/Cmd 只读，Ctrl/Cmd+Alt 按 Alt 真实文件。
+   * 最终 stat 裁决），Ctrl/Cmd 只读，Ctrl/Cmd+Alt 按 Alt 本机原件。
    */
   const expectedBody = (list: boolean, policy: boolean, combo: Combo): OpenExtra => {
     if (combo.ctrl) {
@@ -177,10 +177,16 @@ export async function run(): Promise<{ checks: number }> {
       render(withPolicy(fileOpenPolicy(false, extensions), <Message message={body} />));
       const manual = find(`a[href="${pdf}"]`);
       const source = findText("code > button.file-mention", "a.ts");
-      check(!manual.title.includes(texts.openWithChoiceHint), "移除 PDF 后悬停不再提示选择打开方式");
+      check(
+        !manual.title.includes(texts.openWithDefaultHint(modifierLabel())),
+        "移除 PDF 后悬停不再提示 Ctrl/Cmd 默认程序",
+      );
       click(manual, { ctrlKey: true }, open(pdf, undefined), "移除 PDF 后 Ctrl 只读");
       const enabled = extensions.includes(".ts");
-      check(source.title.includes(texts.openWithChoiceHint) === enabled, "自定义类型悬停随清单更新");
+      check(
+        source.title.includes(texts.openWithDefaultHint(modifierLabel())) === enabled,
+        "自定义类型悬停的 Ctrl/Cmd 默认程序提示随清单更新",
+      );
       click(source, { metaKey: true }, open(code, undefined, enabled ? { openWith: "default" } : {}), "自定义类型 Cmd 随清单更新");
     }
 
@@ -239,8 +245,8 @@ export async function run(): Promise<{ checks: number }> {
         click(target.element, { shiftKey: true }, open(target.path, undefined, real), `${policyLabel} ${target.label} Shift+单击`);
         click(target.element, { ctrlKey: true }, open(target.path, undefined), `${policyLabel} ${target.label} Ctrl+单击只读`);
         click(target.element, { metaKey: true }, open(target.path, undefined), `${policyLabel} ${target.label} Cmd+单击只读`);
-        click(target.element, { altKey: true }, open(target.path, undefined, { real: true }), `${policyLabel} ${target.label} Alt+单击真实文件`);
-        click(target.element, { ctrlKey: true, altKey: true }, open(target.path, undefined, { real: true }), `${policyLabel} ${target.label} Ctrl+Alt+单击真实文件`);
+        click(target.element, { altKey: true }, open(target.path, undefined, { real: true }), `${policyLabel} ${target.label} Alt+单击本机原件`);
+        click(target.element, { ctrlKey: true, altKey: true }, open(target.path, undefined, { real: true }), `${policyLabel} ${target.label} Ctrl+Alt+单击本机原件`);
       }
     }
 
@@ -248,9 +254,9 @@ export async function run(): Promise<{ checks: number }> {
       fileOpenPolicy(true),
       <ToolCardBody card={{ kind: "web_search", answer: `[工具结果](${office})`, sources: [], truncated: false }} />,
     ));
-    click(find(`a[href="${office}"]`), {}, open(office, undefined, { real: true }), "工具结果 Office 链接普通单击真实文件");
+    click(find(`a[href="${office}"]`), {}, open(office, undefined, { real: true }), "工具结果 Office 链接普通单击本机原件");
     click(find(`a[href="${office}"]`), { ctrlKey: true }, open(office, undefined), "工具结果 Office 链接 Ctrl+单击只读");
-    click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true }), "工具结果 Office 链接 Alt+单击真实文件");
+    click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true }), "工具结果 Office 链接 Alt+单击本机原件");
 
     const openNode = { open: true, openedWhileActive: false, setOpen: () => {} };
     const renderTool = (policy: FileOpenPolicy, tool: ToolCallView): void => {
@@ -262,11 +268,11 @@ export async function run(): Promise<{ checks: number }> {
       const copy = { type: "openFile", path, diff: false };
       const real = { ...copy, real: true };
       click(element, {}, policy.realFileOnClick ? real : copy, `${label} 普通单击`);
-      click(element, { altKey: true }, real, `${label} Alt 真实`);
+    click(element, { altKey: true }, real, `${label} Alt 本机原件`);
       click(element, { ctrlKey: true }, copy, `${label} Ctrl 只读`);
       click(element, { metaKey: true }, copy, `${label} Cmd 只读`);
       click(element, { shiftKey: true }, copy, `${label} Shift 只读`);
-      click(element, { ctrlKey: true, altKey: true }, real, `${label} Ctrl+Alt 真实`);
+    click(element, { ctrlKey: true, altKey: true }, real, `${label} Ctrl+Alt 本机原件`);
       check(title === directTitle(path, policy), `${label} 悬停与单击档同步：${title}`);
     };
 
@@ -362,7 +368,7 @@ export async function run(): Promise<{ checks: number }> {
     );
 
     // 轮尾文件芯片：没有本轮坐标时普通单击直接打开文件，跟随配置；有坐标时普通单击
-    // 仍看本轮快照对比（配置不改变），Alt 真实、Ctrl/Cmd/Shift 只读。
+    // 仍看本轮快照对比（配置不改变），Alt 本机原件、Ctrl/Cmd/Shift 只读。
     const changes = {
       seq: 5,
       turn: 2,
@@ -388,7 +394,7 @@ export async function run(): Promise<{ checks: number }> {
         listedChip,
         { altKey: true },
         { type: "openFile", path: "src/a.ts", diff: false, real: true, changes: coords },
-        `${policyLabel} 文件芯片有坐标 Alt+单击真实文件`,
+        `${policyLabel} 文件芯片有坐标 Alt+单击本机原件`,
       );
       click(
         listedChip,
@@ -417,13 +423,13 @@ export async function run(): Promise<{ checks: number }> {
     const updated = findText("button.file-chip", "manual.pdf");
     check(updated.getAttribute("aria-label") === `Open file ${pdf}`, "英语未命中清单的芯片应宣告打开文件");
     check(updated.title === `${pdf}\n${en.readonlyCopyHint(modifier)}`, "热更新后使用新语言、保留只读提示并去掉 Alt");
-    click(updated, {}, { type: "openFile", path: pdf, diff: false, real: true }, "热更新后无坐标入口请求真实文件");
+    click(updated, {}, { type: "openFile", path: pdf, diff: false, real: true }, "热更新后无坐标入口请求本机原件");
     render(withPolicy(enabled, <FileChips label="Files" paths={[{ path: code }]} />), en);
     check(find("button.file-chip").getAttribute("aria-label") === `Open file ${code}`, "失去坐标后不再宣告查看改动");
     show(<FileChips label="文件" paths={[{ path: code }]} changes={changes} kinds={{ [code]: "deleted" }} />);
     check(find("button.file-chip").getAttribute("aria-label") === texts.deletedFileAria(code), "删除提示优先于改动坐标");
 
-    // 轮尾改动文件卡片：普通单击固定看本轮快照对比，Alt 真实，配置不改变其单击语义。
+    // 轮尾改动文件卡片：普通单击固定看本轮快照对比，Alt 本机原件，配置不改变其单击语义。
     const summary = {
       turn: 2,
       files: [{ path: "src/a.ts", display: "src/a.ts", added: 1, deleted: 0 }],
@@ -448,7 +454,7 @@ export async function run(): Promise<{ checks: number }> {
         row,
         { altKey: true },
         { type: "openFile", path: "src/a.ts", diff: false, real: true, changes: coords },
-        `${policyLabel} 改动卡片 Alt+单击真实文件`,
+        `${policyLabel} 改动卡片 Alt+单击本机原件`,
       );
       click(
         row,

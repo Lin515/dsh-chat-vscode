@@ -343,11 +343,11 @@ function hashDeclaredSource(repoRoot: string, declared: string): { file: string;
     if (relative === "" || relative.startsWith("..") || isAbsolute(relative)) return undefined;
     if (!existsSync(resolved)) return undefined;
     if (!statSync(resolved).isFile()) return undefined;
-    // **链接真实路径**保护：符号链接指到仓库外时要按「不在仓库内」拒绝，哈希也吃真实文件
+// **链接实际路径**保护：符号链接指到仓库外时要按「不在仓库内」拒绝，哈希也吃实际文件
     const realFile = realpathSync(resolved);
     const realRelative = relativePath(realpathSync(repoRoot), realFile);
     if (realRelative === "" || realRelative.startsWith("..") || isAbsolute(realRelative)) return undefined;
-    // `file` 保留声明里的仓库相对写法（人读的那一份），哈希取真实文件字节
+// `file` 保留声明里的仓库相对写法（人读的那一份），哈希取实际文件字节
     return { file: relative.replace(/\\/g, "/"), sha256: sha256File(realFile) };
   } catch {
     return undefined;

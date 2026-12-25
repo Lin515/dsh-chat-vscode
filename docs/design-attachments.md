@@ -46,7 +46,7 @@
 3. `attachmentId`：durable 内容身份。先查打开索引（内存：`AttachmentOpenIndex`，路径通道记原路径、字节通道在上传成功时落临时副本）与 `globalState` 里的持久记录（`attachmentOpenStore.ts`，一条身份一把键，跨宿主重启还在）；命中且文件还在就直接开。否则图片再退到 `session/attachment` 换字节（回放的图片只剩这个句柄时走这条，拿到的是服务端**归一化**过的副本，不是原始字节）。
 4. 都拿不到 → `@attachmentUnavailable`（不静默）。
 
-临时副本落在系统临时目录的 `dsh-chat-attachments` 下，按内容摘要分目录（`<摘要前 12 位>/<叶子名>`），同一份内容只写一次。**不是**内存虚拟文档：VS Code 内置的图片预览只认真实文件 URI，自定义 scheme 的 `TextDocumentContentProvider` 按文本渲染，一张 PNG 只会是乱码。
+临时副本落在系统临时目录的 `dsh-chat-attachments` 下，按内容摘要分目录（`<摘要前 12 位>/<叶子名>`），同一份内容只写一次。**不是**内存虚拟文档：VS Code 内置的图片预览只认磁盘文件 URI，自定义 scheme 的 `TextDocumentContentProvider` 按文本渲染，一张 PNG 只会是乱码。
 
 每条本地来路经 `controller.tryOpenAttachmentPath`：消息或账本中的路径无法解析、确认不存在、或编辑器拒绝打开时，继续尝试账本字节、上传索引与服务端图片副本，全部失败才提示一次。`stat` 不确定时仍尝试编辑器，不能当成确认缺失。原件可打开时始终优先，不用上传快照替换用户修改后的内容。附件链不走 `openFile` 的 git 删除文件对比或中途文件缺失提示；普通文件点击仍保留那条退路。
 

@@ -527,7 +527,7 @@ export function ToolRow({
 
   /**
    * 行头两个修饰键动作：Ctrl/Cmd 打开只读副本（原有动作），Alt 打开可编辑的
-   * 真实文件。文件类节点用参数里的路径，技能节点用服务端 `skills/list` 给的
+   * 本机原件。文件类节点用参数里的路径，技能节点用服务端 `skills/list` 给的
    * `SKILL.md` 路径；读取节点在本次读取带行号区间时打开到起始行（编辑节点没有
    * 行号数据，只打开文件，见 `modifierTargetOf`）。
    * 没有可打开目标就不构造端口对象——行头既没有修饰键动作，也没有悬停说明
@@ -552,7 +552,7 @@ export function ToolRow({
             ...(openTarget.line === undefined ? {} : { line: openTarget.line }),
           }),
         hint: [
-          // 只读副本（原有动作）在前，Alt 真实文件在后：同一枚元素上两条修饰键
+          // 只读副本（原有动作）在前，Alt 本机原件在后：同一枚元素上两条修饰键
           // 各占一行，普通单击仍是开合节点。
           texts.readonlyCopyHint(modifierKeyLabel),
           isSkill ? texts.toolOpenSkillHint(altKeyLabel) : texts.toolOpenFileHint(altKeyLabel),
@@ -2449,7 +2449,7 @@ export function CommandRow({ command, node }: { command: CommandRunView; node: N
  *
  * 芯片带清单坐标时**普通点击是看改动**（`diff`：宿主打开本轮快照对比；没有可用
  * 对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git），按住 Alt 才
- * 打开可编辑的真实文件；没有坐标时普通单击直接打开文件，真实或只读跟随
+ * 打开可编辑的本机原件；没有坐标时普通单击直接打开文件，本机原件或只读跟随
  * `dshChat.openRealFileOnClick`。Ctrl/Cmd/Shift 始终保留原来的只读直接打开。
  * 产物和交付使用同一套点击语义，由是否命中本轮改动清单决定。
  */

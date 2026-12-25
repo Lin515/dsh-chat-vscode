@@ -4,17 +4,18 @@
  *
  * 端口按交互形态分为四类：
  * - 正文 Markdown（锚点、行内代码、已发出的 `@文件`）：两轴意图，含打开方式选择与
- *   系统默认程序；悬停按最终目标类型说明这些档位。
- * - 辅助 Markdown（工具详情、计划、轨迹）：只跟随真实 / 只读档，不发送 `openWith`；
+ *   系统默认程序；普通文件悬停给完整路径与 Alt 提示，清单内特殊类型给完整路径与
+ *   Ctrl/Cmd 默认程序提示。
+ * - 辅助 Markdown（工具详情、计划、轨迹）：只跟随本机原件 / 只读档，不发送 `openWith`；
  *   Shift 不改变结果；悬停给完整路径、Ctrl/Cmd 只读，配置关闭时再给 Alt 提示。
  * - 直接打开文件的按钮（工具行摘要、工具文件列表、补丁文件卡、无坐标文件芯片）：
- *   只跟随真实 / 只读档，不发送 `openWith`，始终 `diff: false`；Ctrl/Cmd/Shift 是
+ *   只跟随本机原件 / 只读档，不发送 `openWith`，始终 `diff: false`；Ctrl/Cmd/Shift 是
  *   显式只读。所有直接入口共用同一种悬停组成。
- * - 带本轮改动坐标的入口（带坐标文件芯片、改动卡片）：普通单击看 diff，Alt 真实，
+ * - 带本轮改动坐标的入口（带坐标文件芯片、改动卡片）：普通单击看 diff，Alt 本机原件，
  *   其余修饰键只读；不跟随单击配置。
  *
- * `dshChat.openRealFileOnClick` 开启后，受它控制的入口普通单击请求真实文件，悬停
- * 同时省掉「按住 Alt 打开真实文件」的提示；关闭时普通单击只读，悬停保留该提示。
+ * `dshChat.openRealFileOnClick` 开启后，受它控制的入口普通单击请求本机原件，悬停
+ * 同时省掉「按住 Alt 打开本机原件」的提示；关闭时普通单击只读，悬停保留该提示。
  * React 调用点经 `fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 取所需端口，不自行
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
  */
@@ -34,7 +35,7 @@ export interface FileOpenModifiers {
 /**
  * 文件链接这一下点击的意图：两条独立轴，不把组合展开成枚举。
  *
- * - `real`：在 VS Code 中打开可编辑的真实文件（缺省 = 只读虚拟资源）；
+ * - `real`：在 VS Code 中打开可编辑的本机原件（缺省 = 只读虚拟资源）；
  * - `openWith`：向宿主请求打开方式选择（`"choose"`），或直接用系统默认程序打开
  *   （`"default"`）。直接打开入口与改动入口不发送这一轴。
  */
@@ -45,19 +46,19 @@ export interface FileOpenIntent {
 
 /** 只读虚拟资源（正文以外的入口与草稿）。 */
 export const READ_FILE_INTENT: FileOpenIntent = Object.freeze({});
-/** 请求 VS Code 打开可编辑的真实文件。 */
+/** 请求 VS Code 打开可编辑的本机原件。 */
 export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as const);
 
 /**
  * 文件打开入口的单击策略（`dshChat.openRealFileOnClick`）。
  *
- * 默认单击只读、Alt 真实文件；开启后普通单击直接走真实文件那一档。策略同时决定
- * 悬停是否保留 Alt 提示：普通单击已经是真实文件时省掉该提示（Alt 动作仍保留）。
- * 只决定 VS Code 档打开真实文件还是只读副本，不改变是否进入打开方式选择器、是否用
+ * 默认单击只读、Alt 本机原件；开启后普通单击直接走本机原件那一档。策略同时决定
+ * 悬停是否保留 Alt 提示：普通单击已经打开本机原件时省掉该提示（Alt 动作仍保留）。
+ * 只决定 VS Code 档打开本机原件还是只读副本，不改变是否进入打开方式选择器、是否用
  * 系统默认程序打开，也不改变普通单击看改动 / 开合节点 / 展开目录的入口。
  */
 export interface FileOpenPolicy {
-  /** 单击（无修饰键）直接打开可编辑的真实文件。 */
+  /** 单击（无修饰键）直接打开可编辑的本机原件。 */
   readonly realFileOnClick: boolean;
   /**
    * 可提供打开方式选择的启用扩展名（特殊配置里的 `FileOpenPreference.extensions`）。
@@ -87,19 +88,13 @@ export function fileOpenPolicy(
 
 /** 入口端口需要的悬停文案；完整词典结构兼容此形状。 */
 export interface FileOpenTexts {
-  /** 非清单文件：Alt 打开可编辑的真实文件。 */
+  /** 非清单文件：Alt 打开可编辑的本机原件。 */
   readonly openRealFileHint: (alt: string) => string;
-  /** 清单内文件正文入口：普通单击与 Alt 单击请求打开方式选择（已记住时直接打开）。 */
-  readonly openWithChoiceHint: string;
-  /** 清单内文件正文入口：Ctrl/Cmd 直接用系统默认程序打开真实文件。 */
+  /** 清单内文件正文入口：Ctrl/Cmd 直接用系统默认程序打开本机原件。 */
   readonly openWithDefaultHint: (modifier: string) => string;
-  /** 清单内文件正文入口且设置关闭：Alt 让 VS Code 档打开真实文件。 */
-  readonly openWithAltRealHint: (alt: string) => string;
-  /** 清单内文件正文入口且设置打开：VS Code 档打开真实文件。 */
-  readonly openWithSettingRealHint: string;
   /** 按住 Ctrl/Cmd 单击打开只读副本。 */
   readonly readonlyCopyHint: (modifier: string) => string;
-  /** 改动入口：按住 Alt 打开可编辑的真实文件。 */
+  /** 改动入口：按住 Alt 打开可编辑的本机原件。 */
   readonly openChangesHint: (alt: string) => string;
 }
 
@@ -115,12 +110,12 @@ interface FileOpenOptions {
 export interface MarkdownFileOpenPort {
   /** 点击这一下如何打开；`openWith` 由目标路径是否属于选择器清单决定。 */
   action(event: FileOpenModifiers, path: string): FileOpenIntent;
-  /** 完整路径 + 打开方式选择、Ctrl/Cmd 默认程序与 VS Code 档的提示。 */
+  /** 普通文件给完整路径与 Alt 提示；特殊类型给完整路径与 Ctrl/Cmd 默认程序提示。 */
   title(cwd: string | undefined, path: string): string;
 }
 
 /**
- * 辅助 Markdown 文件链接端口：只跟随真实 / 只读档。
+ * 辅助 Markdown 文件链接端口：只跟随本机原件 / 只读档。
  *
  * 与正文端口同形，渲染层可以只持有一个 `action(event, path)` / `title(cwd, path)`
  * 端口；辅助入口忽略 `path`，也不按目标是否在打开方式清单里分支。事件与路径可省
@@ -191,10 +186,7 @@ export function fileOpenPorts({
       title(cwd, path) {
         const display = resolvedFilePath(cwd, path);
         if (!offersOpenChoice(path, policy.extensions)) return [display, ...altHints].join("\n");
-        return [
-          display, texts.openWithChoiceHint, texts.openWithDefaultHint(modifier),
-          realFileOnClick ? texts.openWithSettingRealHint : texts.openWithAltRealHint(alt),
-        ].join("\n");
+        return [display, texts.openWithDefaultHint(modifier)].join("\n");
       },
     },
     auxiliary: {

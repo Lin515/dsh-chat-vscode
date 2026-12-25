@@ -934,7 +934,7 @@ console.log("attachments: 目录探测 / id / 错误上报 ✓");
     { name: "big2.png", unavailable: { reason: "image-bytes", bytes: 29, limit: 40 } },
   ]);
 
-  // ⑥ 路径通道同一条去向（真实文件：会 readFileSync 再交给头部解析）
+// ⑥ 路径通道同一条去向（磁盘文件：会 readFileSync 再交给头部解析）
   const dir = mkdtempSync(join(tmpdir(), "dsh-intake-admission-"));
   try {
     const shotPath = join(dir, "shot.png");

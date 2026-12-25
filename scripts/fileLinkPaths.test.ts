@@ -12,7 +12,7 @@
  *    归一判据的先后关系；
  * 3. **悬停**（`linkHovers` 的 `resolvedFilePath`）——展示用户真正会点开的目标；
  * 4. **宿主接线**（结构断言）——打开正文引用与展开目录都在解析前套同一条规则，
- *    且仍走执行世界读取与真实文件校验。宿主那几段跑在真实 VS Code 里，本仓库的
+ *    且仍走执行世界读取与本机原件校验。宿主那几段跑在真实 VS Code 里，本仓库的
  *    Node 环境没有它，所以与 `fileLinks.test.ts` 同口径，钉「判据还在、没被改道」。
  *
  * 这里刻意不用文件系统夹具：目标拼写属于**执行世界**，本机 `path.isAbsolute` 不代表
@@ -253,7 +253,7 @@ console.log("fileLinkPaths: 渲染 href 保真、悬停按执行世界归一 ✓
     method("async revealPath").includes("resolveExecutionWorldPath(cwd, normalizeLinkTargetPath(cwd, path))"),
     "目录引用展开走同一条规则（悬停与动作不能指向两个目录）",
   );
-  // 归一只是拼写容忍，不是另开一条读取通道：仍先过 `workspaceFiles.stat`，真实文件
+  // 归一只是拼写容忍，不是另开一条读取通道：仍先过 `workspaceFiles.stat`，本机原件
   // 档仍要本机一致性校验（见 fileLinks.test.ts 的同组断言）。
   assert.ok(
     /message\.link === true \? this\.sessionFilePath\(scope, message\.path\) : message\.path/.test(controller),

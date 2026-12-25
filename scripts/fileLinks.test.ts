@@ -214,7 +214,7 @@ console.log("fileLinks: 词表去重且不带 undefined ✓");
   assert.match(
     mentioned,
     /<code><button type="button" class="file-mention" title="[^"]*App\.tsx[^"]*">App\.tsx<\/button><\/code>/,
-    "命中的行内代码渲染成真的 <button>，title 带完整路径与真实文件提示",
+    "命中的行内代码渲染成真的 <button>，title 带完整路径与本机原件提示",
   );
   assert.ok(
     !render("```\nApp.tsx\n```", port).includes("file-mention"),
@@ -343,13 +343,13 @@ console.log("fileLinks: 词表 = 本轮 produced ∪ deliverables ✓");
   );
   assert.ok(
     /case "openFile": \{[\s\S]*?message\.real === true/.test(controller),
-    "openFile 帧要把 real 标记传给宿主（缺省只读，显式才尝试真实文件）",
+    "openFile 帧要把 real 标记传给宿主（缺省只读，显式才尝试本机原件）",
   );
   assert.ok(
     /private async openRealFile\(/.test(controller) &&
       /isLocalAbsolutePath\(stat\.absolutePath, platform\)/.test(controller) &&
       /sameBytes\(remote\.data, localBytes\)/.test(controller),
-    "真实文件打开要有本机路径形态、本机存在性与字节身份校验",
+    "本机原件打开要有本机路径形态、本机存在性与字节身份校验",
   );
 
   const ipc = read("src", "shared", "ipc.ts");
@@ -448,13 +448,13 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   assert.deepStrictEqual(customBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), REAL_FILE_INTENT);
   assert.strictEqual(
     customBody.title(undefined, "notes.md"),
-    ["notes.md", texts.openWithChoiceHint, texts.openWithDefaultHint(modifier), texts.openWithAltRealHint(alt)].join("\n"),
-    "自定义启用类型悬停显示打开方式与 Ctrl/Cmd 默认程序提示",
+    ["notes.md", texts.openWithDefaultHint(modifier)].join("\n"),
+    "自定义启用类型悬停显示完整路径与 Ctrl/Cmd 默认程序提示",
   );
   assert.strictEqual(
     customBody.title(undefined, "report.pdf"),
     ["report.pdf", texts.openRealFileHint(alt)].join("\n"),
-    "被移除的默认类型悬停退回普通真实文件提示",
+    "被移除的默认类型悬停退回普通本机原件提示",
   );
 
   const emptyBody = ports(fileOpenPolicy(false, [])).body;
@@ -465,7 +465,10 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
     { openWith: "choose" },
     "普通单击仍发 choose，由宿主按权威清单校验",
   );
-  assert.ok(!emptyBody.title(undefined, "report.pdf").includes(texts.openWithChoiceHint));
+  assert.ok(
+    !emptyBody.title(undefined, "report.pdf").includes(texts.openWithDefaultHint(modifier)),
+    "清单外文件不提示 Ctrl/Cmd 默认程序",
+  );
   assert.strictEqual(
     emptyBody.title(undefined, "report.pdf"),
     ["report.pdf", texts.openRealFileHint(alt)].join("\n"),
@@ -475,12 +478,12 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   assert.deepStrictEqual(realBody.action({ altKey: false }, "notes.md"), { openWith: "choose", real: true });
   assert.strictEqual(
     realBody.title(undefined, "notes.md"),
-    ["notes.md", texts.openWithChoiceHint, texts.openWithDefaultHint(modifier), texts.openWithSettingRealHint].join("\n"),
+    ["notes.md", texts.openWithDefaultHint(modifier)].join("\n"),
   );
 
   const defaultBody = ports(fileOpenPolicy(false)).body;
   assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openWith: "default" });
-  assert.ok(defaultBody.title(undefined, "report.pdf").includes(texts.openWithChoiceHint));
+  assert.ok(defaultBody.title(undefined, "report.pdf").includes(texts.openWithDefaultHint(modifier)));
 }
 console.log("fileLinks: 特殊配置的启用类型驱动正文 Ctrl/Cmd 与悬停（普通 choose 仍交宿主） ✓");
 

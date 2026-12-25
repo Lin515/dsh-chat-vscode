@@ -29,13 +29,13 @@ const SRC = join(process.cwd(), "src");
 for (const alt of ["Alt", "Option"]) {
   const zh = dictionaryFor("zh");
   const en = dictionaryFor("en");
-  assert.strictEqual(zh.openChangesHint(alt), `按住 ${alt} 打开可编辑的真实文件`);
-  assert.strictEqual(en.openChangesHint(alt), `Hold ${alt} to open the editable real file`);
+  assert.strictEqual(zh.openChangesHint(alt), `按住 ${alt} 打开可编辑的本机原件`);
+  assert.strictEqual(en.openChangesHint(alt), `Hold ${alt} to open the editable local original`);
   assert.strictEqual(zh.openChangesAria("a.ts"), "查看 a.ts 的改动");
   assert.strictEqual(en.openChangesAria("a.ts"), "View changes in a.ts");
 }
 
-// 两条修饰键动作各占一行：Ctrl/Cmd 只读副本在前，Alt 真实文件在后。
+// 两条修饰键动作各占一行：Ctrl/Cmd 只读副本在前，Alt 本机原件在后。
 for (const modifier of ["Ctrl", "Cmd"]) {
   const zh = dictionaryFor("zh");
   const en = dictionaryFor("en");

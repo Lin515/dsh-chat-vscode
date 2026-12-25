@@ -15,7 +15,7 @@
  *    话渲染，且同一条正文在没有清单时按形状是文件引用；
  * 7. `dshChat.openRealFileOnClick` 不影响清单内正文文件的悬停（仍说明选择器与 Ctrl/Cmd
  *    默认程序）；清单外文件按该策略省掉 Alt 提示；正文按该策略说明 VS Code 档，工具卡
- *    只跟随真实 / 只读档，不出现选择器或外部程序提示。
+ *    只跟随本机原件 / 只读档，不出现选择器或外部程序提示。
  *
  * 另有一条样式断言：`.mention-link` 必须是**行内**元素、没有上下内边距——气泡的折叠
  * 判定量的是 `scrollHeight`，按钮把行盒撑高的话「5 行」的阈值就与实际行数对不上。
@@ -123,7 +123,7 @@ const sessionToken = (label: string, id: string): string =>
   );
   assert.ok(
     html.includes(`title="src/a.ts\n${zh.openRealFileHint(alt)}"`),
-    "悬停说明先给完整路径、再给 Alt 真实文件提示；单击打开是链接外观本身的事，不复述",
+    "悬停说明先给完整路径、再给 Alt 本机原件提示；单击打开是链接外观本身的事，不复述",
   );
   assert.ok(
     html.includes("先看 ") && html.includes(" 再改别的"),
@@ -146,14 +146,14 @@ const sessionToken = (label: string, id: string): string =>
   console.log("mentionLinksUi: 目录引用用「展开目录」那一档提示 ✓");
 }
 
-// ---------- 2b. 清单内文件引用：选择器 / Ctrl+Cmd 默认程序 / VS Code 档提示与发帧 ----------
+// ---------- 2b. 清单内文件引用：完整路径与 Ctrl/Cmd 默认程序提示，以及两轴发帧 ----------
 {
   const html = render("看 @out/index.html 的渲染结果", "zh", undefined, [], "D:/dev/app");
   assert.ok(
     html.includes(
-      `title="D:/dev/app/out/index.html\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithAltRealHint(alt)}"`,
+      `title="D:/dev/app/out/index.html\n${zh.openWithDefaultHint(modifier)}"`,
     ),
-    `清单内文件引用要先给完整路径，再说明选择器、Ctrl/Cmd 默认程序与 Alt 影响的 VS Code 档：${html}`,
+    `清单内文件引用悬停显示完整路径与 Ctrl/Cmd 默认程序提示：${html}`,
   );
   posted.length = 0;
   openMentionTarget({ kind: "file", path: "out/index.html", line: 7 }, undefined, { openWith: "default" });
@@ -188,13 +188,13 @@ const sessionToken = (label: string, id: string): string =>
   console.log("mentionLinksUi: 清单内文件引用显示完整提示并按两轴发帧（@file:line 保留行号） ✓");
 }
 
-// ---------- 2c. 单击档打开：清单外省掉 Alt 提示；清单内按设置说明 VS Code 档 ----------
+// ---------- 2c. 单击档打开：清单外省掉 Alt 提示；清单内仍保留完整路径与 Ctrl/Cmd 提示 ----------
 {
   const clickReal = fileOpenPolicy(true);
   const plainFile = render("先看 @src/a.ts 再改别的", "zh", undefined, [], undefined, clickReal);
   assert.ok(
     plainFile.includes(`title="src/a.ts"`),
-    `单击已直接打开真实文件时，不该再挂「按住 Alt 打开真实文件」那一行：${plainFile}`,
+    `单击已直接打开本机原件时，不该再挂「按住 Alt 打开本机原件」那一行：${plainFile}`,
   );
   assert.ok(
     !plainFile.includes(zh.openRealFileHint(alt)),
@@ -203,18 +203,18 @@ const sessionToken = (label: string, id: string): string =>
   const htmlFile = render("看 @out/index.html 的渲染结果", "zh", undefined, [], "D:/dev/app", clickReal);
   assert.ok(
     htmlFile.includes(
-      `title="D:/dev/app/out/index.html\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithSettingRealHint}"`,
+      `title="D:/dev/app/out/index.html\n${zh.openWithDefaultHint(modifier)}"`,
     ),
-    `清单内文件按设置说明 VS Code 将打开真实文件，选择器与 Ctrl/Cmd 默认程序不受设置影响：${htmlFile}`,
+    `清单内文件悬停仍显示完整路径与 Ctrl/Cmd 默认程序提示：${htmlFile}`,
   );
   assert.ok(
-    !htmlFile.includes(zh.openWithAltRealHint(alt)),
-    `设置已让 VS Code 打开真实文件时省掉 Alt 提示：${htmlFile}`,
+    !htmlFile.includes(zh.openRealFileHint(alt)),
+    `特殊类型悬停不显示 Alt 本机原件提示：${htmlFile}`,
   );
-  console.log("mentionLinksUi: 单击档只影响 VS Code 档的悬停说明 ✓");
+  console.log("mentionLinksUi: 单击档只影响普通文件的 Alt 提示，特殊类型悬停不变 ✓");
 }
 
-// ---------- 2d. 同一配置下：正文按完整档位，工具结果只跟随真实 / 只读档 ----------
+// ---------- 2d. 同一配置下：正文按完整档位，工具结果只跟随本机原件 / 只读档 ----------
 {
   const bodyPath = "./reply/index.html";
   const toolPath = "./tool/index.html";
@@ -236,9 +236,9 @@ const sessionToken = (label: string, id: string): string =>
   const html = renderWith(fileOpenPolicy(true), createElement(Message, { message }));
   assert.ok(
     html.includes(
-      `title="${bodyPath}\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithSettingRealHint}"`,
+      `title="${bodyPath}\n${zh.openWithDefaultHint(modifier)}"`,
     ),
-    "正文清单内文件按设置说明 VS Code 档，选择器与 Ctrl/Cmd 默认程序照旧",
+    "正文清单内文件悬停显示完整路径与 Ctrl/Cmd 默认程序提示",
   );
   const toolOn = renderWith(fileOpenPolicy(true), toolCard);
   assert.ok(
@@ -247,8 +247,8 @@ const sessionToken = (label: string, id: string): string =>
   );
   assert.ok(!toolOn.includes(zh.openRealFileHint(alt)), "工具结果配置打开后不提示 Alt");
   assert.ok(
-    !toolOn.includes(zh.openWithChoiceHint) && !toolOn.includes(zh.openWithDefaultHint(modifier)),
-    "工具结果不出现选择器或外部程序提示",
+    !toolOn.includes(zh.openWithDefaultHint(modifier)),
+    "工具结果不出现正文的 Ctrl/Cmd 默认程序提示",
   );
   const toolOff = renderWith(fileOpenPolicy(false), toolCard);
   assert.ok(
@@ -266,9 +266,7 @@ const sessionToken = (label: string, id: string): string =>
     `Provider 下的无标记 Markdown 仍按辅助端口渲染：${auxiliaryMarkdown}`,
   );
   assert.ok(
-    !auxiliaryMarkdown.includes(zh.openWithChoiceHint) &&
-      !auxiliaryMarkdown.includes(zh.openWithDefaultHint(modifier)) &&
-      !auxiliaryMarkdown.includes(zh.openWithSettingRealHint),
+    !auxiliaryMarkdown.includes(zh.openWithDefaultHint(modifier)),
     "辅助 Markdown 不得因树上有 Provider 而升级成正文",
   );
   // 显式传入正文入口标识的独立渲染仍走正文端口（策略取上下文）。
@@ -278,7 +276,7 @@ const sessionToken = (label: string, id: string): string =>
   );
   assert.ok(
     explicitBody.includes(
-      `title="${bodyPath}\n${zh.openWithChoiceHint}\n${zh.openWithDefaultHint(modifier)}\n${zh.openWithSettingRealHint}"`,
+      `title="${bodyPath}\n${zh.openWithDefaultHint(modifier)}"`,
     ),
     `显式 fileOpenMode="body" 的 Markdown 按正文端口渲染：${explicitBody}`,
   );
@@ -295,10 +293,10 @@ const sessionToken = (label: string, id: string): string =>
     `无 Provider 时辅助 Markdown 使用缺省只读策略：${noProvider}`,
   );
   assert.ok(
-    !noProvider.includes(zh.openWithChoiceHint) && !noProvider.includes(zh.openWithDefaultHint(modifier)),
-    "无 Provider 的辅助 Markdown 不出现正文的选择器 / 外部程序提示",
+    !noProvider.includes(zh.openWithDefaultHint(modifier)),
+    "无 Provider 的辅助 Markdown 不出现正文的默认程序提示",
   );
-  console.log("mentionLinksUi: 正文按完整档位，工具结果只跟随真实 / 只读档 ✓");
+console.log("mentionLinksUi: 正文按完整档位，工具结果只跟随本机原件 / 只读档 ✓");
 }
 
 // ---------- 3. 纯文本消息：一个链接按钮都不该出现 ----------

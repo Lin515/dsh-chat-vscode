@@ -382,7 +382,7 @@ export const Message = memo(function Message({
   /**
    * 当前会话的技能名 → 服务端 `skills/list` 给出的 `SKILL.md` 路径。
    *
-   * 只用来给 `skill` 工具行挂「Ctrl/Cmd 单击打开真实 SKILL.md」：路径缺失（服务端没给、
+   * 只用来给 `skill` 工具行挂「Ctrl/Cmd 单击打开本机原件 SKILL.md」：路径缺失（服务端没给、
    * 目录还没到）时该行不给动作与提示，**不按技能名拼本机路径**。
    */
   skillPaths?: ReadonlyMap<string, string>;

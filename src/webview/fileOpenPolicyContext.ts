@@ -6,7 +6,7 @@
  * 构造一份供正文、辅助 Markdown、直接打开入口与改动入口共用的端口对象。
  *
  * 缺省值刻意是「单击只读副本」：没有 Provider 的离线渲染（测试、预览夹具）与
- * 配置关闭时行为一致，不会因为漏挂 Provider 就悄悄改成真实文件。
+ * 配置关闭时行为一致，不会因为漏挂 Provider 就悄悄改成本机原件。
  */
 import { createContext, useContext, useMemo } from "react";
 import {

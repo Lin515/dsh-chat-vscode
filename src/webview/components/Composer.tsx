@@ -1241,7 +1241,7 @@ export function Composer({
                     ? texts.placeholderFollowUp
                     : texts.placeholderFirst
               }
-              // 草稿里的引用：Alt 打开真实文件，Ctrl/Cmd 打开只读引用（原有动作）；
+              // 草稿里的引用：Alt 打开本机原件，Ctrl/Cmd 打开只读引用（原有动作）；
               // 不进入正文的打开方式选择，也不触发外部程序。
               // 文本域是**纯文本**，做不出真正的行内链接，只能按光标位置判（见 `../mentionOpen`）。
               title={texts.mentionClickHint(altLabel(), modifierLabel())}
@@ -1250,7 +1250,7 @@ export function Composer({
               // 再判一次 Ctrl+单击，而不是把它顶掉（否则候选菜单不再跟着光标走）。
               onClick={(event) => {
                 completion.textareaProps.onClick?.(event);
-                // Alt 打开真实文件；Ctrl/Cmd 打开引用（原有动作）。其余单击只管定位光标。
+                // Alt 打开本机原件；Ctrl/Cmd 打开引用（原有动作）。其余单击只管定位光标。
                 const real = event.altKey;
                 if (!real && !event.ctrlKey && !event.metaKey) return;
                 const caret = event.currentTarget.selectionStart ?? 0;

@@ -63,17 +63,17 @@ function useClipped(ref: RefObject<HTMLElement>, content: string | undefined): b
 }
 
 /**
- * 行头的修饰键动作：Alt 打开可编辑的真实文件，Ctrl/Cmd 打开只读副本（原动作）。
+ * 行头的修饰键动作：Alt 打开可编辑的本机原件，Ctrl/Cmd 打开只读副本（原动作）。
  *
  * 动作与悬停说明住在**同一个端口对象**里：对象在，两个动作与提示就都在；对象缺席，
  * Row 既不拦截修饰键也不提示——调用方不必再单独维护「有没有动作」的第二份判据。
- * 悬停说明给**两行**（Ctrl/Cmd 只读副本在前、Alt 真实文件在后），由调用方按
+ * 悬停说明给**两行**（Ctrl/Cmd 只读副本在前、Alt 本机原件在后），由调用方按
  * `readonlyCopyHint` / `toolOpenFileHint` 拼好再传进来：同一份说明也挂在 detail 上。
  */
 export interface RowModifierAction {
   /** Ctrl/Cmd：原动作（只读打开，不要 diff）。 */
   activate: () => void;
-  /** Alt：打开可编辑的真实文件。 */
+  /** Alt：打开可编辑的本机原件。 */
   activateReal: () => void;
   /** 两个修饰键动作的悬停说明（多行），与动作同生共死。 */
   hint: string;
@@ -129,7 +129,7 @@ export function Row({
   detailSuffix?: string;
   /**
    * `apply_patch` 等多目标折叠行头的逐文件目标（官方 `fileTargets`）：
-   * 可打开的目标常驻点状下划线；Ctrl/Cmd 打开只读副本，Alt 打开真实文件，
+   * 可打开的目标常驻点状下划线；Ctrl/Cmd 打开只读副本，Alt 打开本机原件，
    * 普通点击仍开合行。移动只把目标做成可打开，删除保持纯文本。
    *
    * 行头本身是 `<button>`，这里用带 `data-row-file-target` 的 `<span>` 加点击委托，
@@ -145,14 +145,14 @@ export function Row({
   /**
    * detail 是**可点的文件路径**时的动作与悬停标题（官方把摘要做成 `fileLink` 按钮）。
    *
-   * 普通单击按调用方传入的单击配置决定真实文件或只读预览；带 Alt 的事件由调用方
-   * 判成真实文件。这里做成行内 `<span role="link">` 而不是嵌套 `<button>`：行头
+   * 普通单击按调用方传入的单击配置决定本机原件或只读预览；带 Alt 的事件由调用方
+   * 判成本机原件。这里做成行内 `<span role="link">` 而不是嵌套 `<button>`：行头
    * 本身已经是一个切换展开的按钮，HTML 不允许按钮嵌套按钮。用 role/tabIndex +
    * Enter/Space 保住键盘可达，点击时 `stopPropagation` 免得顺手把行展开了。
    */
   detailAction?: RowDetailAction;
   /**
-   * 行头的修饰键动作：Alt 打开可编辑真实文件，Ctrl/Cmd 保留原来的只读直接打开。
+   * 行头的修饰键动作：Alt 打开可编辑本机原件，Ctrl/Cmd 保留原来的只读直接打开。
    *
    * 缺席 = 这一行没有可打开目标：不挂 `is-file-openable`、不设 `title`，单击照旧
    * 只开合节点。动作与悬停说明捆在同一个对象里（见 `RowModifierAction`），
@@ -202,7 +202,7 @@ export function Row({
             });
             return;
           }
-          // Alt = 打开可编辑的真实文件；Ctrl/Cmd = 原来的直接打开只读文件；
+          // Alt = 打开可编辑的本机原件；Ctrl/Cmd = 原来的直接打开只读文件；
           // 其余单击照旧开合。
           if (openable && event.altKey) {
             event.preventDefault();

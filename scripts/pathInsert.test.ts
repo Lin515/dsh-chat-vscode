@@ -105,7 +105,7 @@ try {
 
   // ---------- 2.5 图片判据（路径通道）：按头部尺寸判「进不了内容块」 ----------
   //
-  // 这里必须是**真实文件**：路径通道会 `readFileSync` 再把字节交给头部解析，与字节通道
+// 这里必须是**磁盘文件**：路径通道会 `readFileSync` 再把字节交给头部解析，与字节通道
   // 共用同一份判据（`attachments.ts` 的 `admissionVerdict`）。
   {
     const hugePath = join(dir, "huge.png");

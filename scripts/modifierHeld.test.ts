@@ -81,7 +81,7 @@ const held = (): boolean => classes.has("is-modifier-held");
   assert.strictEqual(held(), true, "Cmd（Meta）同样算修饰键");
 
   windowTarget.fire("keydown", { key: "Alt", altKey: true, ctrlKey: false, metaKey: false });
-  assert.strictEqual(held(), true, "Alt 也要挂类（真实文件档）");
+  assert.strictEqual(held(), true, "Alt 也要挂类（本机原件档）");
 
   uninstall();
   assert.strictEqual(held(), false, "卸载时要收掉根类");
