@@ -125,20 +125,8 @@ try {
   expect(".toolbar-preferences-body .file-preferences-opening-description", [
     "overflow-wrap: anywhere", "font-size: var(--font-size-xs)",
   ]);
-  expect(".toolbar-preferences-body .file-preferences-intro", ["margin-top"]);
   expect(".file-preferences-add", ["flex-wrap: wrap"]);
   expect(".file-preferences-input", ["min-width: 0", "max-width: 100%"]);
-  expect(".file-preferences-filter", ["min-width: 0", "max-width: 100%"]);
-  if (!css.includes(".file-preferences-input,\n.file-preferences-filter {")) {
-    throw new Error("筛选框应与添加输入框共用基础样式");
-  }
-  expect(".file-preferences-list-header", [
-    "display: flex", "align-items: center", "flex-wrap: nowrap", "min-width: 0", "max-width: 100%",
-  ]);
-  expect(".file-preferences-list-header h3", [
-    "flex: 1 1 0", "min-width: 0", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap",
-  ]);
-  expect(".file-preferences-list-header .file-preferences-filter", ["flex: 1 1 0"]);
   expect(".file-preference-row", ["display: grid", "minmax(0, 1fr)", "align-items: center"]);
   expect(".file-preference-extension", ["min-width: 0", "white-space: nowrap", "text-overflow: ellipsis"]);
   expect(".file-preference-actions", ["display: flex", "min-width: 0", "max-width: 100%"]);

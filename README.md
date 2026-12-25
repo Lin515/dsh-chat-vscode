@@ -127,14 +127,14 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ### 特殊配置
 
-在命令面板运行「DSH: 特殊配置」，或从「更多操作」菜单选择「特殊配置」，打开含两个页签的面板：
+在命令面板运行「DSH: 特殊配置」，或从「更多操作」菜单选择「特殊配置」，打开含两个页签的面板；面板会记住上次打开的页签：
 
 - **工具栏保留优先级**：调整窄窗口优先保留哪些项目，不改变它们的左右位置。默认布局不变；如想让会话累计 **Token 用量** 紧挨上下文圆环，启用它并隐藏「上下文数值」。悬停于上下文圆环可查看精确的占用量与容量。
-- **文件打开方式**：最上方的「单击时打开本机原件」开关默认关闭；开启后，在 VS Code 中单击文件链接等能直接打开文件的入口，默认打开本机原件，本机原件不存在时自动退化为打开只读副本。该开关对清单内的特殊文件类型没有作用。输入 `.csv` 或 `csv` 即可添加类型。任何类型都可移除，包括默认项。移除会清除该类型的记忆，重新添加后默认为「每次询问」。也可为每种类型指定只读副本、本机原件（均在 VS Code 中打开）、系统默认程序或其他程序（仅限本地 Windows）。「已配置的文件类型」标题右侧的筛选框可输入子串即时筛选，不区分大小写，清空后显示全部类型。
+- **文件打开方式**：最上方的「单击时打开本机原件」开关默认关闭；开启后，在 VS Code 中单击文件链接等能直接打开文件的入口，默认打开本机原件，本机原件不存在时自动退化为打开只读副本。该开关对清单内的特殊文件类型没有作用；下方可为每种类型单独配置打开方式。在「添加或筛选文件类型」中输入扩展名（如 `.csv` 或 `csv`）即可即时筛选，不区分大小写。按回车或单击「添加」可添加新类型，已配置的类型不能重复添加。任何类型都可移除，包括默认项。移除会清除该类型的记忆，重新添加后默认为「每次询问」。也可为每种类型指定只读副本、本机原件（均在 VS Code 中打开）、系统默认程序或其他程序（仅限本地 Windows）。
 
 两个页签可分别「恢复默认」。文件打开方式页签会把最上方的开关恢复为关闭，清除全部记忆并恢复默认的 22 种后缀：`.doc`、`.docx`、`.docm`、`.xls`、`.xlsx`、`.xlsm`、`.ppt`、`.pptx`、`.pptm`、`.odt`、`.ods`、`.odp`、`.rtf`、`.wps`、`.et`、`.dps`、`.html`、`.htm`、`.xhtml`、`.shtml`、`.pdf`、`.epub`。
 
-**同步与迁移**：启用 VS Code 设置同步后，两项偏好随账户同步，包括「文件打开方式」页签最上方的「单击时打开本机原件」开关。尚未保存文件偏好时，扩展会从旧版用户设置 `dshChat.fileOpenChoices` 一次性导入默认类型的有效选择；旧版用户设置 `dshChat.openRealFileOnClick` 的显式用户级值也会迁移一次。两项迁移都不读取工作区设置。当前环境不支持的选择会保留并标注，打开时暂按「每次询问」处理。
+**同步与迁移**：启用 VS Code 设置同步后，两项偏好随账户同步，包括「文件打开方式」页签最上方的「单击时打开本机原件」开关。尚未保存文件偏好时，扩展会从旧版用户设置 `dshChat.fileOpenChoices` 一次性导入默认类型的有效选择；旧版用户设置 `dshChat.openRealFileOnClick` 的显式用户级值也会迁移一次。两项迁移都不读取工作区设置。当前环境不支持的选择会保留并标注，打开时暂按「每次询问」处理。「特殊配置」记住的上次页签只保存在本机界面存储，不参与设置同步。
 
 **自定义类型的安全确认**：按住 `Ctrl/Cmd` 单击正文链接，或使用已记住的系统默认程序时，需要先确认。在选择器中明确选择程序时不再重复确认。
 
@@ -323,14 +323,14 @@ Open the notification drawer with **Show history**, **DSH: View Notifications**,
 
 ### Special Settings
 
-Run **DSH: Special Settings** from the Command Palette or choose **Special Settings** from the **More Actions** menu to open a panel with two tabs:
+Run **DSH: Special Settings** from the Command Palette or choose **Special Settings** from the **More Actions** menu to open a panel with two tabs; the panel remembers the last tab you used:
 
 - **Toolbar priority**: choose what stays visible first in narrow views without changing where items appear. The default layout is unchanged. To put the session's cumulative **Token usage** beside the context ring, enable it and hide **Context numbers**. Hover over the ring for exact context usage and capacity.
-- **File opening**: the **Open local originals on click** switch at the top is off by default. When enabled, a plain click on a file link or another entry that opens a file directly in VS Code opens the local original by default, falling back to a read-only copy when the local original does not exist. The switch has no effect on special file types in the list. Enter `.csv` or `csv` to add a type. You can remove any type, including defaults. Removing a type clears its saved choice, so adding it back restores **Ask every time**. You can also choose read-only copy or local original (both in VS Code), the system default app, or another app (local Windows only) for each type. The filter box to the right of **Configured file types** narrows the list as you type, matching extension substrings case-insensitively; clearing it shows all types.
+- **File opening**: the **Open local originals on click** switch at the top is off by default. When enabled, a plain click on a file link or another entry that opens a file directly in VS Code opens the local original by default, falling back to a read-only copy when the local original does not exist. The switch has no effect on special file types in the list; you can configure how each type opens below. Type an extension such as `.csv` or `csv` in **Add or filter file types** to filter the list live, case-insensitively. Press Enter or click **Add** to add a new type; types already configured cannot be added again. You can remove any type, including defaults. Removing a type clears its saved choice, so adding it back restores **Ask every time**. You can also choose read-only copy or local original (both in VS Code), the system default app, or another app (local Windows only) for each type.
 
 **Reset to defaults** affects only the current tab. On the File opening tab it turns the top switch back off, clears all saved choices and restores the 22 default extensions: `.doc`, `.docx`, `.docm`, `.xls`, `.xlsx`, `.xlsm`, `.ppt`, `.pptx`, `.pptm`, `.odt`, `.ods`, `.odp`, `.rtf`, `.wps`, `.et`, `.dps`, `.html`, `.htm`, `.xhtml`, `.shtml`, `.pdf`, `.epub`.
 
-**Sync and migration**: enable VS Code Settings Sync to sync both preferences with your account, including the **Open local originals on click** switch at the top of File opening. If no file preferences are saved yet, the extension imports valid choices for default types once from the old `dshChat.fileOpenChoices` user setting; the explicit user-level value of the old `dshChat.openRealFileOnClick` setting is also migrated once. Both migrations ignore workspace settings. Unavailable choices stay saved and are marked in the panel. Until they become available, VS Code asks each time.
+**Sync and migration**: enable VS Code Settings Sync to sync both preferences with your account, including the **Open local originals on click** switch at the top of File opening. If no file preferences are saved yet, the extension imports valid choices for default types once from the old `dshChat.fileOpenChoices` user setting; the explicit user-level value of the old `dshChat.openRealFileOnClick` setting is also migrated once. Both migrations ignore workspace settings. Unavailable choices stay saved and are marked in the panel. Until they become available, VS Code asks each time. The last tab remembered by Special Settings is stored only in local UI storage and is not synced.
 
 **Safety check for custom types**: opening a message link with `Ctrl/Cmd`-click or a saved default-app choice requires confirmation. Choosing an app explicitly in the picker does not require a second confirmation.
 

@@ -971,14 +971,14 @@ export interface Texts {
   /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
   filePreferencesOpenRealLabel: string;
   filePreferencesOpenRealDescription: string;
-  filePreferencesIntro: string;
   filePreferencesListTitle: string;
-  filePreferencesFilter: string;
+  /** 添加与筛选共用的输入框没有命中任何已配置类型时的提示。 */
   filePreferencesFilterNoMatch: string;
   filePreferencesNone: string;
   filePreferencesAsk: string;
   filePreferencesStatusUnavailable: string;
   filePreferencesUnavailableOption: (label: string) => string;
+  /** 「添加或筛选文件类型」输入框的标题与无障碍名（添加与筛选共用同一输入框）。 */
   filePreferencesAddLabel: string;
   filePreferencesAddPlaceholder: string;
   filePreferencesAdd: string;

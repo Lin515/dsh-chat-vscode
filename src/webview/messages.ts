@@ -1704,15 +1704,10 @@ export const MESSAGES = {
   /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
   filePreferencesOpenRealLabel: { zh: "单击时打开本机原件", en: "Open local originals on click" },
   filePreferencesOpenRealDescription: {
-    zh: "开启后，在 VSCode 中单击文件链接等能直接打开文件的入口，将默认打开为本机原件，若本机原件不存在则自动退化为打开只读副本。该配置项对以下特殊文件类型没有作用。",
-    en: "When enabled, single-clicking a file link or any other entry that opens a file directly in VS Code opens the local original by default. If the local original does not exist, it automatically falls back to opening the read-only copy. This setting has no effect on the special file types below.",
-  },
-  filePreferencesIntro: {
-    zh: "选择正文链接的打开方式。移除类型后，该类型将直接在 VS Code 中打开。",
-    en: "Choose how file links in messages open. Removed types open in VS Code.",
+    zh: "开启后，在 VSCode 中单击文件链接等能直接打开文件的入口，将默认打开为本机原件，若本机原件不存在则自动退化为打开只读副本。下方可单独为每种类型文件单独配置打开方式。",
+    en: "When enabled, single-clicking a file link or any other entry that opens a file directly in VS Code opens the local original by default. If the local original does not exist, it automatically falls back to opening the read-only copy. You can choose how each file type opens below.",
   },
   filePreferencesListTitle: { zh: "已配置的文件类型", en: "Configured file types" },
-  filePreferencesFilter: { zh: "筛选文件类型", en: "Filter file types" },
   filePreferencesFilterNoMatch: { zh: "没有匹配的文件类型。", en: "No matching file types." },
   filePreferencesNone: { zh: "尚未添加文件类型。", en: "No file types added yet." },
   filePreferencesAsk: { zh: "每次询问", en: "Ask every time" },
@@ -1724,7 +1719,7 @@ export const MESSAGES = {
     zh: (label: string) => `${label}（当前不可用）`,
     en: (label: string) => `${label} (unavailable here)`,
   },
-  filePreferencesAddLabel: { zh: "添加文件类型", en: "Add a file type" },
+  filePreferencesAddLabel: { zh: "添加或筛选文件类型", en: "Add or filter file types" },
   filePreferencesAddPlaceholder: { zh: "如 .csv 或 csv", en: "e.g. .csv or csv" },
   filePreferencesAdd: { zh: "添加", en: "Add" },
   filePreferencesInvalid: {

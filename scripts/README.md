@@ -150,8 +150,8 @@
 - [modelSearch.test.ts](<modelSearch.test.ts>) — 模型弹层搜索的过滤规则：名 / id / 提供商四层命中面、不区分大小写、多词同时命中、保持目录次序、丢弃分不出内容的组与中文命中。
 - [toolbarFit.test.ts](<toolbarFit.test.ts>) — 工具栏默认与自定义档位分配、极窄保底与布局盒判据；使用可注入观察者验证节点替换、幂等挂载、StrictMode 重挂与清理，并覆盖旧生命周期的负对照。
 - [toolbarPreferencesHost.test.ts](<toolbarPreferencesHost.test.ts>) — 特殊配置命令的视图路由、偏好归一化与持久化、多视图同步和保存失败恢复；文件打开偏好含单击开关的修改 / 重置与旧 `openRealFileOnClick` 用户级迁移。
-- [specialPreferences.test.tsx](<specialPreferences.test.tsx>) — 特殊配置面板的页签切换、文件打开方式顶部开关与文件类型编辑、恢复默认交互。
-- [specialPreferencesBrowser.tsx](<specialPreferencesBrowser.tsx>) — 在离线浏览器中挂载特殊配置面板，模拟用户交互及宿主回帧。
+- [specialPreferences.test.tsx](<specialPreferences.test.tsx>) — 特殊配置面板的页签切换与页签记忆、文件打开方式顶部开关与文件类型编辑（添加 / 筛选共用输入框、完全匹配禁用添加）、恢复默认交互。
+- [specialPreferencesBrowser.tsx](<specialPreferencesBrowser.tsx>) — 在离线浏览器中挂载特殊配置面板，模拟用户交互及宿主回帧（含添加 / 筛选共用输入框、无匹配添加与回帧焦点交接）。
 - [moreActions.test.ts](<moreActions.test.ts>) — 顶栏更多操作菜单的入口、路由与键盘交互回归。
 - [moreActionsBrowser.tsx](<moreActionsBrowser.tsx>) — 在离线浏览器中挂载更多操作菜单并记录动作。
 - [connectView.test.ts](<connectView.test.ts>) — 连接条三类状态、文案与按钮矩阵。

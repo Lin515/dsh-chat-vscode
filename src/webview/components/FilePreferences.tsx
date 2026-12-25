@@ -13,8 +13,6 @@ interface FilePreferencesProps {
   onChange: (action: FileOpenPreferenceAction) => void;
 }
 
-type AddError = { kind: "invalid" } | { kind: "duplicate"; extension: string };
-
 /**
  * 特殊配置的「文件打开方式」页签。
  *
@@ -22,24 +20,31 @@ type AddError = { kind: "invalid" } | { kind: "duplicate"; extension: string };
  * 逐项选择打开方式。只镜像宿主下发的权威偏好：启用的扩展名、已记住的方式、当前环境可用
  * 的方式与开关状态。所有改开关 / 增删 / 改方式 / 重置都只经 `onChange` 发出动作，不在
  * 本地先改；未记住即「每次询问」，已记住但当前不可用的方式保留显示并由宿主按询问处理。
+ *
+ * 添加与筛选共用同一个输入框：输入按扩展名子串实时筛选（可带前导点、不区分大小写），
+ * 规范化后与已有类型完全匹配时禁用添加且回车不重发；部分匹配或无匹配仍可添加不同的
+ * 合法类型。提交后清空输入，宿主回帧把新行滚入可见区并交接焦点；回帧前用户已继续输入
+ * 则取消这次过时的焦点交接，不改动新内容。
  */
 export function FilePreferences({ preference, onChange }: FilePreferencesProps) {
   const texts = useTexts();
   const addTitleId = useId();
   const listTitleId = useId();
-  const errorId = useId();
+  const hintId = useId();
   const openingDescriptionId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const pendingAdd = useRef<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [error, setError] = useState<AddError | null>(null);
-  const [query, setQuery] = useState("");
-  const filterTerm = query.trim().toLowerCase().replace(/^\.+/, "");
+  const [invalid, setInvalid] = useState(false);
+  const filterTerm = draft.trim().toLowerCase().replace(/^\.+/, "");
   const visibleExtensions =
     filterTerm === ""
       ? preference.extensions
       : preference.extensions.filter((extension) => extension.includes(filterTerm));
+  const normalizedDraft = normalizeFileExtension(draft);
+  const duplicate =
+    normalizedDraft !== undefined && preference.extensions.includes(normalizedDraft);
 
   const choiceLabels: Record<FileOpenChoice, string> = {
     vscode: texts.fileOpenChoiceVsCode,
@@ -47,48 +52,39 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
     externalDefault: texts.fileOpenChoiceExternalDefault,
     externalOther: texts.fileOpenChoiceExternalOther,
   };
-  const errorText =
-    error === null
-      ? undefined
-      : error.kind === "invalid"
-        ? texts.filePreferencesInvalid
-        : texts.filePreferencesDuplicate(error.extension);
+  const hasHint = invalid || (duplicate && normalizedDraft !== undefined);
 
   // 宿主回帧把新类型加入清单后，把它滚进可见区（列表很长时用户仍看得到刚加的行）。
+  // 用户在回帧前已继续输入时，pendingAdd 已在 onChange 里清掉：不抢焦点、不改新筛选词。
   useLayoutEffect(() => {
     const extension = pendingAdd.current;
     if (extension === null || !preference.extensions.includes(extension)) return;
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-file-extension="${extension}"]`);
-    // 当前筛选隐藏了刚加的行：清空筛选，下一次渲染再交接焦点。
-    if (!row) {
-      if (query !== "") setQuery("");
-      return;
-    }
     pendingAdd.current = null;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-file-extension="${extension}"]`);
+    if (!row) return;
     // 焦点还在添加表单时跟到新行，避免键盘操作留在已滚出视口的输入框。
     if (inputRef.current?.form?.contains(document.activeElement)) {
       row.querySelector("select")?.focus({ preventScroll: true });
     }
     row.scrollIntoView?.({ block: "nearest" });
-  }, [preference, query]);
+  }, [preference]);
 
   function submitAdd(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    const extension = normalizeFileExtension(draft);
-    if (extension === undefined) {
-      setError({ kind: "invalid" });
+    if (normalizedDraft === undefined) {
+      setInvalid(true);
       inputRef.current?.focus();
       return;
     }
-    if (preference.extensions.includes(extension)) {
-      setError({ kind: "duplicate", extension });
+    if (duplicate) {
+      // 完全匹配时按钮已禁用；这里同时兜住回车 / 程序化提交，绝不重发 add。
       inputRef.current?.focus();
       return;
     }
-    pendingAdd.current = extension;
-    setError(null);
+    pendingAdd.current = normalizedDraft;
+    setInvalid(false);
     setDraft("");
-    onChange({ type: "add", extension });
+    onChange({ type: "add", extension: normalizedDraft });
   }
 
   function changeChoice(extension: string, value: string): void {
@@ -121,7 +117,6 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
           {texts.filePreferencesOpenRealDescription}
         </p>
       </section>
-      <p className="file-preferences-intro">{texts.filePreferencesIntro}</p>
       <section aria-labelledby={addTitleId}>
         <h3 id={addTitleId}>{texts.filePreferencesAddLabel}</h3>
         <form className="file-preferences-add" onSubmit={submitAdd} noValidate>
@@ -132,45 +127,38 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
             value={draft}
             placeholder={texts.filePreferencesAddPlaceholder}
             aria-label={texts.filePreferencesAddLabel}
-            aria-invalid={error === null ? undefined : true}
-            aria-describedby={error === null ? undefined : errorId}
+            aria-invalid={invalid ? true : undefined}
+            aria-describedby={hasHint ? hintId : undefined}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => {
               setDraft(event.target.value);
-              if (error !== null) setError(null);
+              if (invalid) setInvalid(false);
+              // 用户已继续输入（筛选或改写），取消过时的焦点交接。
+              pendingAdd.current = null;
             }}
           />
-          <button type="submit" className="toolbar-preferences-button">
+          <button type="submit" className="toolbar-preferences-button" disabled={duplicate}>
             {texts.filePreferencesAdd}
           </button>
         </form>
-        {errorText !== undefined && (
-          <p id={errorId} className="file-preferences-error" role="alert">
-            {errorText}
+        {invalid && (
+          <p id={hintId} className="file-preferences-error" role="alert">
+            {texts.filePreferencesInvalid}
+          </p>
+        )}
+        {!invalid && duplicate && normalizedDraft !== undefined && (
+          <p id={hintId} className="file-preferences-empty" role="status">
+            {texts.filePreferencesDuplicate(normalizedDraft)}
           </p>
         )}
       </section>
       <section aria-labelledby={listTitleId}>
-        <div className="file-preferences-list-header">
-          <h3 id={listTitleId}>{texts.filePreferencesListTitle}</h3>
-          <input
-            type="text"
-            className="file-preferences-filter"
-            value={query}
-            placeholder={texts.filePreferencesFilter}
-            aria-label={texts.filePreferencesFilter}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => { setQuery(event.target.value); }}
-          />
-        </div>
+        <h3 id={listTitleId}>{texts.filePreferencesListTitle}</h3>
         {preference.extensions.length === 0 ? (
           <p className="file-preferences-empty">{texts.filePreferencesNone}</p>
         ) : visibleExtensions.length === 0 ? (
-          <p className="file-preferences-empty file-preferences-filter-empty">
-            {texts.filePreferencesFilterNoMatch}
-          </p>
+          <p className="file-preferences-empty">{texts.filePreferencesFilterNoMatch}</p>
         ) : (
           <ul ref={listRef} className="file-preferences-list">
             {visibleExtensions.map((extension) => {
