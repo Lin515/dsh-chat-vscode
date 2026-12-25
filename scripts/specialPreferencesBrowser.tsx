@@ -220,8 +220,9 @@ export async function run(): Promise<{ checks: number }> {
     check(selectOf(".pdf").getAttribute("aria-label") === zh.filePreferencesChoiceFor(".pdf"), "选择器无障碍名");
     const removePdf = fileRow(".pdf").querySelector<HTMLButtonElement>("button[aria-label]")!;
     check(
-      removePdf.getAttribute("aria-label") === zh.filePreferencesRemove(".pdf") && removePdf.textContent === zh.remove,
-      "移除按钮文案",
+      removePdf.getAttribute("aria-label") === zh.filePreferencesRemove(".pdf") &&
+        removePdf.title === zh.filePreferencesRemove(".pdf") && removePdf.querySelector("svg") !== null,
+      "移除图标提供完整的提示和无障碍名",
     );
     check(
       rowStatus(".pptx") === "unavailable" &&
@@ -315,6 +316,7 @@ export async function run(): Promise<{ checks: number }> {
     render();
     check(rowStatus(".csv") === "ask", "新添加类型默认为每次询问");
     check(scrolled.includes(".csv"), "宿主回帧后把新增行滚入可见区");
+    check(document.activeElement === selectOf(".csv"), "键盘添加后可直接选择新类型的打开方式");
 
     flushSync(() => { setInput(one<HTMLInputElement>("input.file-preferences-input"), "FOO"); });
     click(one<HTMLButtonElement>("form.file-preferences-add button[type=submit]"));

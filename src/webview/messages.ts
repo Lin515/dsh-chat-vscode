@@ -1685,7 +1685,7 @@ export const MESSAGES = {
   toolbarTokensLabel: { zh: "Token 用量", en: "Token usage" },
   /** 特殊配置对话框（工具栏保留优先级 + 文件类型打开方式两个页签）的共用标题。 */
   specialPreferencesTitle: { zh: "特殊配置", en: "Special Settings" },
-  toolbarPreferencesTitle: { zh: "工具栏保留优先级", en: "Toolbar retention priority" },
+  toolbarPreferencesTitle: { zh: "工具栏保留优先级", en: "Toolbar priority" },
   toolbarPreferencesIntro: {
     zh: "空间紧张时，只决定工具栏优先保留哪些选项，不改变它们在工具栏中的位置。",
     en: "When space is tight, this only decides which toolbar options are kept first. It does not change their positions on the toolbar.",
@@ -1714,10 +1714,10 @@ export const MESSAGES = {
     en: (name: string) => `Lower priority for ${name}`,
   },
   /** 特殊配置的「文件类型打开方式」页签。 */
-  filePreferencesTitle: { zh: "文件类型打开方式", en: "File type opening methods" },
+  filePreferencesTitle: { zh: "文件类型打开方式", en: "File types" },
   filePreferencesIntro: {
-    zh: "设置这些文件类型的打开方式。未记住的类型会在打开时询问；移除类型后不再提供打开方式选择。",
-    en: "Set how these file types open. You'll be asked when a type has no saved choice. Removed types no longer offer an open-with choice.",
+    zh: "选择正文链接的打开方式。移除类型后，该类型将直接在 VS Code 中打开。",
+    en: "Choose how file links in messages open. Removed types open in VS Code.",
   },
   filePreferencesExternalHint: {
     zh: (modifier: string) =>
@@ -1756,9 +1756,9 @@ export const MESSAGES = {
     en: (extension: string) => `Choose how to open ${extension}`,
   },
   filePreferencesReset: { zh: "恢复默认", en: "Reset to defaults" },
-  fileOpenChoiceVsCode: { zh: "在 VS Code 中打开", en: "Open in VS Code" },
-  fileOpenChoiceExternalDefault: { zh: "用系统默认程序打开", en: "Open with default app" },
-  fileOpenChoiceExternalOther: { zh: "用其他程序打开…", en: "Open with another app…" },
+  fileOpenChoiceVsCode: { zh: "VS Code", en: "VS Code" },
+  fileOpenChoiceExternalDefault: { zh: "系统默认程序", en: "Default app" },
+  fileOpenChoiceExternalOther: { zh: "其他程序…", en: "Another app…" },
   fileOpenTitle: { zh: "选择打开方式", en: "Choose how to open" },
   fileOpenVsCodeReal: {
     zh: "在 VS Code 中打开真实文件",

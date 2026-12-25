@@ -6,6 +6,7 @@ import {
   type FileOpenPreferenceAction,
 } from "../../shared/fileOpen";
 import { modifierLabel } from "../modifierLabel";
+import { IconTrash } from "../icons";
 import { useTexts } from "../texts";
 
 interface FilePreferencesProps {
@@ -27,7 +28,6 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
   const modifier = modifierLabel();
   const addTitleId = useId();
   const listTitleId = useId();
-  const inputId = useId();
   const errorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -52,9 +52,12 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
     const extension = pendingAdd.current;
     if (extension === null || !preference.extensions.includes(extension)) return;
     pendingAdd.current = null;
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-file-extension="${extension}"]`)
-      ?.scrollIntoView?.({ block: "nearest" });
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-file-extension="${extension}"]`);
+    // 焦点还在添加表单时跟到新行，避免键盘操作留在已滚出视口的输入框。
+    if (inputRef.current?.form?.contains(document.activeElement)) {
+      row?.querySelector("select")?.focus({ preventScroll: true });
+    }
+    row?.scrollIntoView?.({ block: "nearest" });
   }, [preference]);
 
   function submitAdd(event: FormEvent<HTMLFormElement>): void {
@@ -95,7 +98,6 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
         <form className="file-preferences-add" onSubmit={submitAdd} noValidate>
           <input
             ref={inputRef}
-            id={inputId}
             type="text"
             className="file-preferences-input"
             value={draft}
@@ -133,14 +135,14 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
               const value = remembered ?? "ask";
               return (
                 <li key={extension} data-file-extension={extension} data-file-status={status}>
-                  <div className="toolbar-preferences-row file-preference-row">
+                  <div className="file-preference-row">
                     <span className="file-preference-extension" title={extension}>{extension}</span>
-                    <div className="toolbar-preferences-actions file-preference-actions">
+                    <div className="file-preference-actions">
                       <select
                         className="file-preference-select"
                         value={value}
                         aria-label={texts.filePreferencesChoiceFor(extension)}
-                        title={texts.filePreferencesChoiceFor(extension)}
+                        title={remembered === undefined ? texts.filePreferencesAsk : choiceLabels[remembered]}
                         onChange={(event) => changeChoice(extension, event.target.value)}
                       >
                         <option value="ask">{texts.filePreferencesAsk}</option>
@@ -155,7 +157,7 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
                       </select>
                       <button
                         type="button"
-                        className="toolbar-preferences-button"
+                        className="toolbar-preferences-button is-icon"
                         aria-label={texts.filePreferencesRemove(extension)}
                         title={texts.filePreferencesRemove(extension)}
                         onClick={(event) => {
@@ -164,7 +166,7 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
                           if (event.detail === 0) inputRef.current?.focus();
                         }}
                       >
-                        {texts.remove}
+                        <IconTrash size={15} />
                       </button>
                     </div>
                   </div>

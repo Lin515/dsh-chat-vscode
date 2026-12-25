@@ -8528,7 +8528,7 @@ textarea.composer-input {
 }
 
 .special-preferences-tab {
-  flex: 1 1 calc(130 * var(--dp));
+  flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
   padding: calc(5 * var(--dp)) calc(8 * var(--dp));
@@ -8621,9 +8621,11 @@ textarea.composer-input {
 }
 
 .file-preference-row {
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 24%) minmax(0, 1fr);
   align-items: center;
   gap: calc(6 * var(--dp));
+  padding-block: calc(4 * var(--dp));
 }
 
 .file-preference-extension {
@@ -8643,7 +8645,9 @@ textarea.composer-input {
 }
 
 .file-preference-actions {
-  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--dp));
   min-width: 0;
   max-width: 100%;
 }

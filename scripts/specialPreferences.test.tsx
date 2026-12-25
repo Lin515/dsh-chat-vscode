@@ -110,9 +110,9 @@ try {
   expect(".toolbar-preferences-body", ["flex: 1 1 auto", "min-height: 0", "overflow: auto"]);
   expect(".file-preferences-add", ["flex-wrap: wrap"]);
   expect(".file-preferences-input", ["min-width: 0", "max-width: 100%"]);
-  expect(".file-preference-row", ["align-items: center"]);
+  expect(".file-preference-row", ["display: grid", "minmax(0, 1fr)", "align-items: center"]);
   expect(".file-preference-extension", ["min-width: 0", "white-space: nowrap", "text-overflow: ellipsis"]);
-  expect(".file-preference-actions", ["min-width: 0", "max-width: 100%"]);
+  expect(".file-preference-actions", ["display: flex", "min-width: 0", "max-width: 100%"]);
   expect(".file-preference-select", ["min-width: 0", "max-width: 100%", "text-overflow: ellipsis"]);
   expect(".toolbar-preferences-body .file-preference-warning", ["color: var(--warning)", "overflow-wrap: anywhere"]);
   console.log("specialPreferences: 双页签 / 文件类型行的窄栏与省略样式 ✓");
