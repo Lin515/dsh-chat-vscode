@@ -112,7 +112,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
-- 侧栏顶栏保留「在编辑器中打开」入口（编辑区标签内不显示）；聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
+- 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
 - 历史列表只显示当前工作区的会话，支持新建、归档、删除。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
@@ -307,7 +307,7 @@ Toolbar retention priority and file type opening methods are not settings; manag
 ### Panels and sessions
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
-- The sidebar header keeps **Open in editor** (not shown in editor tabs). The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
+- The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
 - History is scoped to the current workspace and supports new, archive and delete.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.

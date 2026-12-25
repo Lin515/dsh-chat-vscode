@@ -194,7 +194,7 @@ const attachRestored = (panel: unknown): string =>
   console.log("editorColumn: 没有分组时新开一个 ✓");
 }
 
-// ---------- 4. 接线：来源窗口真的传到落点判定；编辑区标签组里不显示那颗按钮 ----------
+// ---------- 4. 接线：来源窗口真的传到落点判定；编辑区标签组里不显示该菜单项 ----------
 //
 // 这三处是「点下去的落点」的上下游，都在需要 `vscode` 的宿主 / 需要 React 的界面里，
 // 离线起不了实例，只能按源码钉（与本仓库既有的宿主接线断言同一手法）。
@@ -219,10 +219,10 @@ const attachRestored = (panel: unknown): string =>
   );
   const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
   assert.ok(
-    /\{state\.inEditorTab \? null : \(/.test(app),
-    "编辑区标签组里的会话不显示「在编辑器中打开」（自己就在标签组里）",
+    /<MoreActions\b[\s\S]{0,400}?inEditorTab=\{state\.inEditorTab === true\}/.test(app),
+    "编辑区标签组状态要传给「更多操作」菜单，由它隐藏「在编辑器中打开」（自己就在标签组里）",
   );
-  console.log("editorColumn: 来源窗口与按钮显示条件都接上了 ✓");
+  console.log("editorColumn: 来源窗口与菜单项显示条件都接上了 ✓");
 }
 
 // ---------- 5. 编辑器标题栏鲸鱼：单击本分组，Alt+单击右侧并排 ----------

@@ -5,8 +5,8 @@
  * 1. 在独立 jsdom realm 里渲染**生产组件**并驱动真实的点击 / 键盘 / 指针 / ESC 归属链
  *    （见 `scripts/moreActionsBrowser.tsx`）——验证条目动作、焦点管理、外点关闭、
  *    ESC 只关菜单、`desktopConnected` 二选一与中英文案；
- * 2. 读源码 / 样式表钉住静态接线：顶栏只剩编辑器入口、更多按钮不挂 `data-mini="hide"`、
- *    菜单定位 / 层级 / 英文省略号规则，以及新样式在 app.css 之后引入。
+ * 2. 读源码 / 样式表钉住静态接线：编辑器入口已收进菜单且按会话位置显隐、更多按钮不挂
+ *    `data-mini="hide"`、菜单定位 / 层级 / 英文省略号规则，以及新样式在 app.css 之后引入。
  *
  * 不连接 DSH、不发真实消息。
  */
@@ -28,21 +28,23 @@ const css = read("src", "webview", "styles", "moreActions.css");
 const appCss = read("src", "webview", "styles", "app.css");
 const main = read("src", "webview", "main.tsx");
 
-// ---------- 1. 顶栏接线：编辑器入口原状保留，打开类按钮进菜单 ----------
+// ---------- 1. 顶栏接线：编辑器入口与打开类按钮都在更多操作菜单 ----------
 {
-  const editor = /title=\{texts\.openInEditor\}[\s\S]{0,160}?<IconOpenInEditor\b/.exec(app);
-  assert.ok(editor, "「在编辑器中打开」按钮必须原状留在顶栏（IconOpenInEditor）");
   assert.ok(
-    /state\.inEditorTab \? null :[\s\S]{0,500}?texts\.openInEditor/.test(app),
-    "「在编辑器中打开」仍然只在非编辑区标签时显示",
+    !/texts\.openInEditor/.test(app) && !/<IconOpenInEditor\b/.test(app),
+    "「在编辑器中打开」不再作为顶栏常驻按钮",
   );
   assert.ok(
     !/type: "openInBrowser"|type: "openDesktop"/.test(app),
     "顶栏 App.tsx 不再直接渲染浏览器 / 桌面端二选一按钮",
   );
   assert.ok(
-    /<MoreActions\s+desktopConnected=\{state\.desktopConnected === true\}\s+panel=\{state\.panel\}\s+dispatch=\{dispatch\}\s*\/>/.test(app),
-    "顶栏右侧渲染 MoreActions，并把桌面端连接态、当前面板与视图 dispatch 传进去",
+    /<MoreActions\s+desktopConnected=\{state\.desktopConnected === true\}\s+inEditorTab=\{state\.inEditorTab === true\}\s+panel=\{state\.panel\}\s+dispatch=\{dispatch\}\s*\/>/.test(app),
+    "顶栏右侧渲染 MoreActions，并把桌面端连接态、编辑区标签状态、当前面板与视图 dispatch 传进去",
+  );
+  assert.ok(
+    /id: "open-in-editor"[\s\S]{0,160}?texts\.openInEditor/.test(more),
+    "「在编辑器中打开」在 MoreActions 菜单里",
   );
   assert.ok(
     /className="icon-btn more-actions-trigger"/.test(more) && /<IconMore size=\{15\} \/>/.test(more),
@@ -52,7 +54,7 @@ const main = read("src", "webview", "main.tsx");
     !/more-actions-trigger[\s\S]{0,300}?data-mini/.test(more) && !/data-mini/.test(more),
     "更多操作按钮不挂 data-mini=hide（窄栏 / 迷你模式也保留）",
   );
-  for (const icon of ["IconMore", "IconBell", "IconLogs", "IconInfo"]) {
+  for (const icon of ["IconMore", "IconBell", "IconLogs", "IconInfo", "IconOpenInEditor"]) {
     assert.ok(new RegExp(`export const ${icon}\\b`).test(icons), `icons.tsx 应有 ${icon}`);
   }
 }
@@ -61,6 +63,7 @@ const main = read("src", "webview", "main.tsx");
 {
   for (const [action, frame] of [
     ["openExtensionSettings", /postUserAction\(\{ type: "openExtensionSettings" \}\)/],
+    ["openInEditor", /postUserAction\(\{ type: "openInEditor" \}\)/],
     ["openDesktop", /postUserAction\(\{ type: "openDesktop" \}\)/],
     ["openInBrowser", /postUserAction\(\{ type: "openInBrowser" \}\)/],
     ["showLogs", /post\(\{ type: "showLogs" \}\)/],

@@ -18,6 +18,7 @@ import {
   IconInfo,
   IconLogs,
   IconMore,
+  IconOpenInEditor,
   IconPlug,
   IconWrench,
 } from "../icons";
@@ -33,8 +34,9 @@ import { useTexts } from "../texts";
  *
  * 其余条目复用已有入口：扩展设置（`openExtensionSettings`）、特殊配置
  * （`ui/openPanel` 的 `toolbar-preferences`）、消息通知（`notifications` 抽屉）、
- * 查看日志 / 诊断信息（`showLogs` / `showDiagnostics`）。「在编辑器中打开」仍是
- * 侧栏专用的顶栏常驻按钮（见 `App.tsx` 的 `Header`）。
+ * 查看日志 / 诊断信息（`showLogs` / `showDiagnostics`）、在编辑器中打开
+ * （`openInEditor`）。最后一项按当前窗口是否在编辑区标签组里显隐：侧栏与辅助栏
+ * 会话显示，编辑区会话隐藏；它排在浏览器 / 桌面端入口上方。
  *
  * 菜单皮肤复用 `.ctx-menu` / `.ctx-menu-item`，只覆盖定位与层级
  * （`styles/moreActions.css`）。关闭路径与右键菜单一致：选了一条、点了别处、按 ESC。
@@ -44,6 +46,8 @@ import { useTexts } from "../texts";
 
 export interface MoreActionsProps {
   desktopConnected: boolean;
+  /** 当前窗口是编辑区标签组里的会话时，不提供「在编辑器中打开」。 */
+  inEditorTab: boolean;
   /** 当前抽屉 / 页面；别的入口打开面板时把菜单收掉（默认 `none`）。 */
   panel?: string;
   dispatch: (action: { type: "ui/openPanel"; panel: string }) => void;
@@ -56,7 +60,7 @@ interface MoreActionItem {
   run: () => void;
 }
 
-export function MoreActions({ desktopConnected, panel = "none", dispatch }: MoreActionsProps) {
+export function MoreActions({ desktopConnected, inEditorTab, panel = "none", dispatch }: MoreActionsProps) {
   const texts = useTexts();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -144,6 +148,16 @@ export function MoreActions({ desktopConnected, panel = "none", dispatch }: More
       },
     ],
     [
+      ...(inEditorTab
+        ? []
+        : [
+            {
+              id: "open-in-editor",
+              label: texts.openInEditor,
+              icon: <IconOpenInEditor size={14} />,
+              run: () => postUserAction({ type: "openInEditor" }),
+            },
+          ]),
       desktopConnected
         ? {
             id: "open-desktop",

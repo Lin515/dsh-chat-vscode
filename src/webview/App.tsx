@@ -49,7 +49,6 @@ import {
   IconHistory,
   IconJobs,
   IconKey,
-  IconOpenInEditor,
   IconPlus,
   IconRefresh,
   IconTrajectory,
@@ -73,9 +72,9 @@ import type { SubagentTreeView, SubagentView } from "../shared/chat";
 
 /**
  * 顶部只有一排图标按钮——Continue 的聊天页没有传统工具栏，
- * 这里保留最少的入口：新建、历史、后台任务、在编辑器中打开、更多操作。
- * 「在浏览器 / 桌面端打开」收在最右侧的更多操作菜单里（见 `MoreActions`），
- * 顶栏不再单列一颗二选一按钮。
+ * 这里保留最少的入口：新建、历史、后台任务、更多操作。
+ * 「在编辑器中打开」与「在浏览器 / 桌面端打开」收在最右侧的更多操作菜单里（见
+ * `MoreActions`）；前者只在侧栏与辅助栏会话中显示，编辑区标签组里的会话不显示。
  *
  * 子代理**没有**单独的按钮：切换入口在标题上（用户 2026-10-20 口径）——有子代理时
  * 标题可点，展开「顶层会话 + 多层子代理树」，标题后的计数提示保留；没有子代理时
@@ -154,24 +153,13 @@ function Header({
       >
         {state.panel === "trajectory" ? <IconChat size={15} /> : <IconTrajectory size={15} />}
       </button>
-      {/* 「在编辑器中打开」：**编辑区标签组里的会话不显示这颗按钮**（用户 2026-10-10
-          口径）——它自己就在标签组里，再开一次只会得到两个开着同一条会话的标签。
-          侧栏 / 辅助栏里的窗口才需要它。 */}
-      {state.inEditorTab ? null : (
-        <button
-          data-mini="hide"
-          className="icon-btn"
-          title={texts.openInEditor}
-          onClick={() => postUserAction({ type: "openInEditor" })}
-        >
-          <IconOpenInEditor size={15} />
-        </button>
-      )}
       {/* 最右侧常驻「更多操作」：扩展设置 / 特殊配置 / 消息通知 / 查看日志 /
-          诊断信息，以及按 `state.desktopConnected` 二选一的「在浏览器打开 / 打开
-          桌面端」。它不挂 `data-mini="hide"`，窄栏里也留着（见 `MoreActions`）。 */}
+          诊断信息 / 在编辑器中打开（仅侧栏与辅助栏）/ 按 `state.desktopConnected`
+          二选一的「在浏览器打开 / 打开桌面端」。它不挂 `data-mini="hide"`，窄栏里
+          也留着（见 `MoreActions`）。 */}
       <MoreActions
         desktopConnected={state.desktopConnected === true}
+        inEditorTab={state.inEditorTab === true}
         panel={state.panel}
         dispatch={dispatch}
       />

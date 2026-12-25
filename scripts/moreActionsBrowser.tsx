@@ -7,7 +7,10 @@
  * - 触发按钮常驻、没有 `data-mini="hide"`，带 `aria-haspopup="menu"` / `aria-expanded` /
  *   `aria-controls`，文案取词典的 `moreActions`；
  * - 菜单条目与分组顺序固定：扩展设置 / 特殊配置 / 消息通知 / 查看日志 / 诊断信息 /
- *   在浏览器打开（或打开桌面端）；每个条目发的是既有动作帧或既有 `ui/openPanel`；
+ *   在编辑器中打开 / 在浏览器打开（或打开桌面端）；每个条目发的是既有动作帧或既有
+ *   `ui/openPanel`；
+ * - 「在编辑器中打开」只在侧栏与辅助栏会话显示，编辑区标签组会话隐藏，且始终排在
+ *   浏览器 / 桌面端入口上方；
  * - 打开时焦点进第一条，方向键 / Home / End 在条目间循环移动；
  * - ESC 走归属链：只关菜单、焦点归还触发按钮，「停止生成」的兜底一次都不触发；
  *   菜单关着时同一个兜底照常触发（证明是菜单层消费了那一次按键）；
@@ -52,12 +55,18 @@ export async function run(): Promise<{ checks: number }> {
   const root = createRoot(host);
   let texts: Texts = dictionaryFor("zh");
   let desktopConnected = false;
+  let inEditorTab = false;
   let panel = "none";
   const render = (): void => {
     flushSync(() =>
       root.render(
         <TextsContext.Provider value={texts}>
-          <MoreActions desktopConnected={desktopConnected} panel={panel} dispatch={dispatch} />
+          <MoreActions
+            desktopConnected={desktopConnected}
+            inEditorTab={inEditorTab}
+            panel={panel}
+            dispatch={dispatch}
+          />
         </TextsContext.Provider>,
       ),
     );
@@ -133,7 +142,7 @@ export async function run(): Promise<{ checks: number }> {
     const order = items().map((node) => node.getAttribute("data-action"));
     check(
       order.join(",") ===
-        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-in-browser",
+        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
       `条目顺序固定：实际 ${order.join(",")}`,
     );
     check(document.activeElement === items()[0], "打开后焦点落在第一条菜单项");
@@ -147,6 +156,7 @@ export async function run(): Promise<{ checks: number }> {
       texts.notifications,
       texts.showLogs,
       texts.moreShowDiagnostics,
+      texts.openInEditor,
       texts.openInBrowser,
     ];
     check(
@@ -219,11 +229,33 @@ export async function run(): Promise<{ checks: number }> {
     );
 
     posted.length = 0;
+    await act("open-in-editor");
+    check(
+      JSON.stringify(posted) === JSON.stringify([{ type: "openInEditor" }]),
+      `「在编辑器中打开」发 openInEditor：实际 ${JSON.stringify(posted)}`,
+    );
+
+    posted.length = 0;
     await act("open-in-browser");
     check(
       JSON.stringify(posted) === JSON.stringify([{ type: "openInBrowser" }]),
       `非桌面端连接时发 openInBrowser：实际 ${JSON.stringify(posted)}`,
     );
+
+    // ---------- ③b. 编辑区标签组：隐藏编辑器入口，浏览器入口仍在 ----------
+    inEditorTab = true;
+    render();
+    await open();
+    check(item("open-in-editor") === null, "编辑区标签组会话不显示「在编辑器中打开」");
+    check(
+      items().map((node) => node.getAttribute("data-action")).join(",") ===
+        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-in-browser",
+      "编辑区标签组会话隐藏编辑器入口后，其余条目顺序不变",
+    );
+    await close();
+    inEditorTab = false;
+    render();
+    await settle();
 
     // ---------- ④ desktopConnected：只有「打开桌面端」这一项 ----------
     desktopConnected = true;
@@ -231,18 +263,30 @@ export async function run(): Promise<{ checks: number }> {
     await open();
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-desktop",
-      "连桌面端内置服务时最后一项换成 open-desktop（不再有 open-in-browser）",
+        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-in-editor,open-desktop",
+      "连桌面端内置服务时最后一项换成 open-desktop（不再有 open-in-browser），编辑器入口仍在上方",
     );
     check(item("open-in-browser") === null, "桌面端形态下不渲染浏览器那一项");
-    check(items()[5]?.textContent === texts.openDesktop, "桌面端项的文字取 openDesktop");
+    check(items()[6]?.textContent === texts.openDesktop, "桌面端项的文字取 openDesktop");
     posted.length = 0;
-    click(items()[5]!);
+    click(items()[6]!);
     await settle();
     check(
       JSON.stringify(posted) === JSON.stringify([{ type: "openDesktop" }]),
       `桌面端形态发 openDesktop：实际 ${JSON.stringify(posted)}`,
     );
+
+    inEditorTab = true;
+    render();
+    await open();
+    check(item("open-in-editor") === null, "编辑区标签组连桌面端时也不显示「在编辑器中打开」");
+    check(
+      items().map((node) => node.getAttribute("data-action")).join(",") ===
+        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-desktop",
+      "编辑区标签组隐藏编辑器入口后仍保留桌面端入口",
+    );
+    await close();
+    inEditorTab = false;
     desktopConnected = false;
     render();
     await settle();
@@ -260,14 +304,14 @@ export async function run(): Promise<{ checks: number }> {
     check(document.activeElement === items()[0], "ArrowUp 回第一条");
     press(items()[0]!, "ArrowUp");
     await settle();
-    check(document.activeElement === items()[5], "第一条按 ArrowUp 回绕到最后一条");
-    press(items()[5]!, "ArrowDown");
+    check(document.activeElement === items()[6], "第一条按 ArrowUp 回绕到最后一条");
+    press(items()[6]!, "ArrowDown");
     await settle();
     check(document.activeElement === items()[0], "最后一条按 ArrowDown 回绕到第一条");
     press(items()[0]!, "End");
     await settle();
-    check(document.activeElement === items()[5], "End 到最后一条");
-    press(items()[5]!, "Home");
+    check(document.activeElement === items()[6], "End 到最后一条");
+    press(items()[6]!, "Home");
     await settle();
     check(document.activeElement === items()[0], "Home 到第一条");
     press(items()[0]!, "Tab");
@@ -276,7 +320,7 @@ export async function run(): Promise<{ checks: number }> {
     check(document.activeElement === trigger(), "Tab 关闭后焦点归还触发按钮");
     press(trigger(), "ArrowUp");
     await settle();
-    check(menu() !== null && document.activeElement === items()[5], "ArrowUp 打开并聚焦最后一条");
+    check(menu() !== null && document.activeElement === items()[6], "ArrowUp 打开并聚焦最后一条");
     await close();
     check(menu() === null, "前置：菜单已关闭");
 
@@ -333,6 +377,7 @@ export async function run(): Promise<{ checks: number }> {
       texts.notifications,
       texts.showLogs,
       texts.moreShowDiagnostics,
+      texts.openInEditor,
       texts.openInBrowser,
     ];
     check(
@@ -341,7 +386,7 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-in-browser",
+        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
       "英文界面条目顺序不变",
     );
     await close();

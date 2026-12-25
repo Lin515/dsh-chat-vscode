@@ -45,10 +45,10 @@ export interface Texts {
   newChat: string;
   history: string;
   openInEditor: string;
-  /** 顶部那颗「在浏览器中打开」按钮的 title。 */
+  /** 「更多操作」菜单中「在浏览器中打开」的文案。 */
   openInBrowser: string;
   /**
-   * 同一颗按钮的另一种形态：当前连的是**桌面端内置服务**时的 title
+   * 同一入口的另一种形态：当前连的是**桌面端内置服务**时的文案
    * （打开桌面端应用窗口，而不是浏览器）。 */
   openDesktop: string;
   /** 还没连上服务器时点它的提示（`@key` 标记，宿主发）。 */

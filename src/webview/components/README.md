@@ -5,7 +5,7 @@
 - `Composer.tsx` — 底部输入框：目标条、附件、发送 / 排队（队列行真的被截断时悬停看全文），弹层规则在 `../composerCompletion.tsx`，草稿里引用的蓝字镜像与 Ctrl 悬停手指光标在 `../composerMention.ts`（本组件只渲染镜像层并同步它的几何）；发送按钮的文字 / 停止态与点击手势走 `../composerSend.ts`，本组件只把按住态与事件交给它。编辑器选区芯片悬停显示完整发送引用和原文预览；发送与收起回传投递标识，不改草稿。局部编辑（改目标正文）里的 ESC 用 `../escapeOwner.ts` 的 `consumeEscape` 消费。
 - [ToolbarPreferences.tsx](<ToolbarPreferences.tsx>) — 「特殊配置」双页签对话框：工具栏页签按保留优先级上移 / 下移、隐藏 / 启用并重置，文件类型页签见 [FilePreferences.tsx](<FilePreferences.tsx>)。两个页签各自重置，列表只镜像宿主偏好；项目换位或换列表后尽量将焦点留在同一项目，ESC 只关对话框、不停止生成。
 - [FilePreferences.tsx](<FilePreferences.tsx>) — 「文件类型打开方式」页签：按宿主下发的启用类型逐项选择打开方式（每次询问 / VS Code / 系统程序），未记住与已记住由选择器回显，仅当前不可用的记忆额外提示将临时询问；支持增删类型、恢复默认、无效 / 重复输入提示、新增行滚入可见区与键盘焦点交回。所有改动只发动作，不在本地先改列表或记忆。
-- [MoreActions.tsx](<MoreActions.tsx>) — 顶栏更多操作菜单：扩展设置、特殊配置、消息通知、日志、诊断信息及浏览器或桌面端入口。
+- [MoreActions.tsx](<MoreActions.tsx>) — 顶栏更多操作菜单：扩展设置、特殊配置、消息通知、日志、诊断信息、在编辑器中打开（仅侧栏与辅助栏会话显示）及浏览器或桌面端入口。
 - [FileOpenDialog.tsx](<FileOpenDialog.tsx>) — 单步选择打开方式。独立订阅 `ui/fileOpenPrompt`，按请求号隔离勾选状态；选择程序时通过 `fileOpenDecision` 一并提交是否记住，Esc 或关闭只取消本次请求。
 - `Message.tsx` — 单条消息：按 `MessageView` 种类装配正文、图片、工具行、折叠过程、轮尾文件；整轮与过程组的手动开合选择优先，否则保留用户主动展开的节点。助手正文段本身不带复制入口，轮尾只保留时间 / 分支 / 复制 / 用时，复制载荷取本轮最后一段正文（`../turnProcess.ts` 的 `lastTextSegment`），与折叠时按步骤判定最终回答的 `finalAnswerSegmentIds` 分开。用户消息整条复制保留；正文在最前，其后是气泡内的附件区（文件芯片 `UserMedia`，再下面是图片缩略图），折叠只夹正文节点 `.bubble-text`（`UserBubble`）。已发出的 `@` 引用走共用文件打开端口，规则见[文件路径设计](<../../../docs/design-paths.md#文件打开入口的点击与悬停>)。
 - `Markdown.tsx` — 正文 Markdown 入口的薄包装：把文本、phase 与文件词表交给 `../markdown/` 的解析与 React 文档树；正文链接走 `body` 端口，辅助 Markdown 走 `auxiliary` 端口，点击与悬停由端口统一产出。

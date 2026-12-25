@@ -2955,23 +2955,26 @@ console.log(
 // 第三种形态是：**当前连的是桌面端内置服务**时改开桌面端应用窗口
 // （`state.desktopConnected` 二分，见 `docs/design-desktop.md`「浏览器访问」）。
 // 三颗「打开」类的图标两两不同（编辑区 = 方框箭头 / 浏览器 = 地球 / 桌面端 = 显示器）。
-// 浏览器 / 桌面端二选一已从顶栏收进右侧「更多操作」菜单（`MoreActions.tsx`），
-// 「在编辑器中打开」仍留在顶栏；图标区分仍然适用，所以断言跟着按钮搬过去。
+// 浏览器 / 桌面端二选一与「在编辑器中打开」都已收进右侧「更多操作」菜单
+// （`MoreActions.tsx`）；图标区分仍然适用，所以断言跟着入口搬过去。
 {
   const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
   const more = readFileSync(
     join(process.cwd(), "src", "webview", "components", "MoreActions.tsx"),
     "utf8",
   );
-  const editorIcon = /type: "openInEditor"[\s\S]{0,160}?<(\w+)/.exec(app)?.[1];
   const menuIcon = (action: string): string | undefined =>
     new RegExp(`icon: <(\\w+)[^>]*\\/>,[\\s\\S]{0,120}?type: "${action}"`).exec(more)?.[1];
+  const editorIcon = menuIcon("openInEditor");
   const browserIcon = menuIcon("openInBrowser");
   const desktopIcon = menuIcon("openDesktop");
   assert.ok(editorIcon && browserIcon && desktopIcon, "三颗「打开」入口都应当存在");
   assert.ok(
-    /<MoreActions\b/.test(app) && !/type: "openInBrowser"/.test(app) && !/type: "openDesktop"/.test(app),
-    "浏览器 / 桌面端二选一必须在 MoreActions 菜单里，不再单列在顶栏",
+    /<MoreActions\b/.test(app) &&
+      !/type: "openInBrowser"/.test(app) &&
+      !/type: "openDesktop"/.test(app) &&
+      !/type: "openInEditor"/.test(app),
+    "在编辑器 / 浏览器 / 桌面端打开入口都必须在 MoreActions 菜单里，不再单列在顶栏",
   );
   assert.notStrictEqual(
     browserIcon,

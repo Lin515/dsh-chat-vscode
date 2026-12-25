@@ -382,7 +382,7 @@ export const IconWrite = (p: IconProps) => (
 );
 
 /**
- * 地球：顶部「在浏览器中打开」用的图标（VS Code 自己的 Simple Browser 也是地球）。
+ * 地球：「更多操作」菜单中「在浏览器中打开」用的图标（VS Code 自己的 Simple Browser 也是地球）。
  *
  * 这里**必须**与「在编辑器中打开」的 `IconOpenInEditor` 区分开。两者原先都是
  * 「方框 + 右上角箭头」——本图标旁边的 `IconExternal` 就是那个形状（文件链接行在用），
