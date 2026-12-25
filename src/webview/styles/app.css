@@ -8796,7 +8796,20 @@ textarea.composer-input {
 .file-open-remember-input {
   flex: 0 0 auto;
   margin: 0;
-  accent-color: var(--vscode-focusBorder, var(--primary));
+  accent-color: var(--primary);
+}
+
+/* VS Code 会给 webview 注入 `input:focus { outline: 1px solid -webkit-focus-ring-color;
+   outline-offset: -1px }`：颜色不跟主题，而且贴着盒子的内缘画，看着像控件自己的描边。
+   先把它压掉，再按全站口径只给键盘焦点补主题色外置轮廓。 */
+.file-open-remember-input:focus {
+  outline: none;
+}
+
+.file-open-remember-input:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: calc(2 * var(--dp));
+  border-radius: calc(2 * var(--dp));
 }
 
 .file-open-remember span {

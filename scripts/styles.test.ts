@@ -1975,6 +1975,28 @@ console.log("styles: 轨迹整页占用会话窗口（输入区移出布局但�
   for (const selector of [".file-open-file-name", ".file-open-option-label"]) {
     assert.match(rule(selector), /text-overflow:\s*ellipsis/, `${selector} 长文本应可省略`);
   }
+  const rememberInput = rule(".file-open-remember-input");
+  assert.match(rememberInput, /accent-color:\s*var\(--primary\)/, "记住勾选的选中填充用主色，不借用焦点色");
+  assert.match(
+    rule(".file-open-remember-input:focus"),
+    /outline:\s*none/,
+    "压掉 VS Code 默认的 input:focus 内嵌焦点环（鼠标点选时也不该出现）",
+  );
+  const rememberFocusVisible = rule(".file-open-remember-input:focus-visible");
+  assert.match(
+    rememberFocusVisible,
+    /outline:\s*1px solid var\(--border-focus\)/,
+    "键盘焦点环使用主题的 focusBorder，与全站其他控件同色",
+  );
+  assert.match(
+    rememberFocusVisible,
+    /outline-offset:\s*calc\(2 \* var\(--dp\)\)/,
+    "焦点环画在复选框外侧，不能贴着内缘看起来像控件描边",
+  );
+  assert.ok(
+    css.indexOf(".file-open-remember-input:focus {") < css.indexOf(".file-open-remember-input:focus-visible {"),
+    "同特异性下 focus-visible 必须写在 focus 复位之后才能生效",
+  );
 }
 console.log("styles: 失联横幅与新增窄栏元素的可收窄 / 截断语义 ✓");
 
