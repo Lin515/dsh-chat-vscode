@@ -2,7 +2,7 @@
  * 文件打开入口的统一控制模块：每个入口拿到一个端口对象，点击动作与悬停标题由同一份
  * 单击策略、同一组判据一起产出。
  *
- * 端口按交互形态分为四类：
+ * 端口按交互形态分为五类：
  * - 正文 Markdown（锚点、行内代码、已发出的 `@文件`）：两轴意图，含打开方式选择与
  *   系统默认程序；普通文件悬停给完整路径与 Alt 提示，清单内特殊类型给完整路径与
  *   Ctrl/Cmd 默认程序提示。
@@ -13,6 +13,9 @@
  *   显式只读。所有直接入口共用同一种悬停组成。
  * - 带本轮改动坐标的入口（带坐标文件芯片、改动卡片）：普通单击看 diff，Alt 本机原件，
  *   其余修饰键只读；不跟随单击配置。
+ * - `apply_patch` 多文件目标（`patchTarget`）：有对应 diff 时普通单击跳转到该文件的
+ *   diff 块（不发打开帧），Shift / Ctrl / Cmd 只读，Alt 本机原件；没有对应 diff 的
+ *   目标（例如新增文件）保持原来的直接打开行为，仍由配置决定普通单击。
  *
  * `dshChat.openRealFileOnClick` 开启后，受它控制的入口普通单击请求本机原件，悬停
  * 同时省掉「按住 Alt 打开本机原件」的提示；关闭时普通单击只读，悬停保留该提示。
@@ -96,6 +99,8 @@ export interface FileOpenTexts {
   readonly readonlyCopyHint: (modifier: string) => string;
   /** 改动入口：按住 Alt 打开可编辑的本机原件。 */
   readonly openChangesHint: (alt: string) => string;
+  /** 多文件补丁目标：普通单击跳转到下方对应改动。 */
+  readonly patchTargetJumpHint: string;
 }
 
 interface FileOpenOptions {
@@ -132,6 +137,25 @@ export interface DirectFileOpenPort<Diff extends boolean = boolean> {
   title(displayPath: string, details?: readonly string[]): string;
 }
 
+/** 多文件补丁目标普通单击的去向：跳到对应 diff，或按原有方式直接打开。 */
+export type PatchTargetAction =
+  | { readonly kind: "jump" }
+  | { readonly kind: "open"; readonly diff: false; readonly real?: true };
+
+/** 多文件补丁目标端口：有对应 diff 时跳转，否则回退到直接打开。 */
+export interface PatchTargetFileOpenPort {
+  /**
+   * @param event 点击事件携带的修饰键。
+   * @param jumpable 这个目标在下方是否有对应 diff 可跳。
+   */
+  action(event: FileOpenModifiers | undefined, jumpable: boolean): PatchTargetAction;
+  /**
+   * @param displayPath 已解析好的展示路径。
+   * @param jumpable 这个目标在下方是否有对应 diff 可跳。
+   */
+  title(displayPath: string, jumpable: boolean): string;
+}
+
 const PLAIN_CLICK: FileOpenModifiers = Object.freeze({
   altKey: false,
   ctrlKey: false,
@@ -163,10 +187,11 @@ export interface FileOpenPorts {
   readonly auxiliary: AuxiliaryMarkdownFileOpenPort;
   readonly direct: DirectFileOpenPort<false>;
   readonly changes: DirectFileOpenPort;
+  readonly patchTarget: PatchTargetFileOpenPort;
 }
 
 /**
- * 由同一份策略、词典与平台标签构造四个端口。
+ * 由同一份策略、词典与平台标签构造五个端口。
  *
  * React 调用点经 `useFileOpenPorts()` 取用，不各自构造；这里保持纯函数，便于测试
  * 注入平台标签并核对各入口共用同一份规则。
@@ -210,6 +235,29 @@ export function fileOpenPorts({
       },
       title: (path, details = []) =>
         [path, ...details, copyHint, texts.openChangesHint(alt)].join("\n"),
+    },
+    patchTarget: {
+      action(event = PLAIN_CLICK, jumpable) {
+        // Alt 优先于 Ctrl/Cmd 与 Shift，与其它直接入口一致。
+        if (event.altKey) return { kind: "open", diff: false, real: true };
+        if (event.ctrlKey === true || event.metaKey === true || event.shiftKey === true) {
+          return { kind: "open", diff: false };
+        }
+        if (jumpable) return { kind: "jump" };
+        // 没有对应 diff（例如新增文件）：保持原直接打开行为，配置仍决定普通单击。
+        return realFileOnClick
+          ? { kind: "open", diff: false, real: true }
+          : { kind: "open", diff: false };
+      },
+      title(displayPath, jumpable) {
+        if (!jumpable) return directTitle(displayPath);
+        return [
+          displayPath,
+          texts.patchTargetJumpHint,
+          copyHint,
+          texts.openChangesHint(alt),
+        ].join("\n");
+      },
     },
   };
 }

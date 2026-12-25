@@ -6,7 +6,9 @@
  *   同时给出原始尺寸）+ 信封之外的额外文本（官方 `imageCardModel`）；
  * - `PatchTargets`：`apply_patch` 展开体里的逐文件目标。多文件 / 移动的摘要在
  *   折叠行上保持纯文本（扩展的行头本身是一个按钮，不能再嵌套按钮），展开后逐个
- *   列出可打开的目标；删除与移动的源路径只显示文字；
+ *   列出可打开的目标；删除与移动的源路径只显示文字。普通单击把下方 diff 正文滚到
+ *   该文件的第一条 hunk，Ctrl/Cmd / Shift 打开只读副本，Alt 打开本机原件；没有对应
+ *   diff 的目标（例如新增文件）保持原直接打开行为；
  * - `PresentBody`：`present` 展开后的原始结果正文（官方 `PresentRow` 的 `<pre>`）。
  *
  * 样式在独立的 `styles/tool-files.css`（由入口统一导入）。
@@ -17,6 +19,7 @@ import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { IconExternal } from "../icons";
+import type { PatchDiffJumpPort } from "../patchDiffJump";
 import { useTexts } from "../texts";
 import { ImageGallery } from "./Images";
 import { CopyButton } from "./CopyButton";
@@ -101,37 +104,64 @@ export function ImageToolCard({
 }
 
 /** `apply_patch` 展开体里的文件目标列表。 */
-export function PatchTargets({ targets }: { targets: readonly ToolFileTargetView[] }) {
-  const { direct: fileOpen } = useFileOpenPorts();
+export function PatchTargets({
+  targets,
+  jump,
+}: {
+  targets: readonly ToolFileTargetView[];
+  /** 同一个工具行里的 diff 导航端口；缺席时按无对应 diff 的直接打开处理。 */
+  jump?: PatchDiffJumpPort;
+}) {
+  const { patchTarget: fileOpen } = useFileOpenPorts();
   return (
     <div className="tool-patch-targets">
-      {targets.map((target) => (
-        <span className="tool-patch-target" key={target.id}>
-          {target.from === undefined ? null : (
-            <>
-              <span className="tool-patch-from">{target.from}</span>
-              {PATCH_TARGET_MOVE}
-            </>
-          )}
-          {target.filePath === undefined ? (
-            <span className="tool-patch-static">{target.label}</span>
-          ) : (
+      {targets.map((target) => {
+        if (target.filePath === undefined) {
+          return (
+            <span className="tool-patch-target" key={target.id}>
+              {target.from === undefined ? null : (
+                <>
+                  <span className="tool-patch-from">{target.from}</span>
+                  {PATCH_TARGET_MOVE}
+                </>
+              )}
+              <span className="tool-patch-static">{target.label}</span>
+            </span>
+          );
+        }
+        const jumpable = jump?.canJump(target) === true;
+        return (
+          <span className="tool-patch-target" key={target.id}>
+            {target.from === undefined ? null : (
+              <>
+                <span className="tool-patch-from">{target.from}</span>
+                {PATCH_TARGET_MOVE}
+              </>
+            )}
             <button
               type="button"
               className="lump-btn tool-patch-link"
-              title={fileOpen.title(target.filePath)}
-              onClick={(event) => post({
-                type: "openFile",
-                path: target.filePath as string,
-                ...fileOpen.action(event),
-              })}
+              title={fileOpen.title(target.filePath, jumpable)}
+              onClick={(event) => {
+                const action = fileOpen.action(event, jumpable);
+                if (action.kind === "jump") {
+                  jump?.jump(target);
+                  return;
+                }
+                post({
+                  type: "openFile",
+                  path: target.filePath as string,
+                  diff: false,
+                  ...(action.real ? { real: true } : {}),
+                });
+              }}
             >
               <IconExternal size={12} />
               {target.label}
             </button>
-          )}
-        </span>
-      ))}
+          </span>
+        );
+      })}
     </div>
   );
 }

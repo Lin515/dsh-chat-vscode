@@ -36,7 +36,7 @@ try {
     globalThis.acquireVsCodeApi = () => ({ postMessage(frame) { __fileOpenFrames.push(frame); } });
   `);
   const result: unknown = await dom.window.eval(`${bundled.outputFiles[0]!.text}\nFileOpenClickTests.run()`);
-  console.log("fileOpenClick: 四类入口的发帧与提示、单步选择与取消通过", result);
+  console.log("fileOpenClick: 各入口的发帧与提示、补丁目标跳转、单步选择与取消通过", result);
 } finally {
   dom.window.close();
 }

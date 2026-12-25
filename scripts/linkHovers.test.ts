@@ -259,10 +259,29 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
       }
     }
   }
-}
-console.log("linkHovers: 辅助 Markdown、直接按钮与改动入口的动作矩阵 ✓");
 
-// ---------- 2c. 一棵树共享的四个端口：同一份策略 / 词典 / 平台标签 ----------
+  // 多文件补丁目标：有对应 diff 时普通单击只跳转，不发打开帧；Alt 恒为本机原件，
+  // Ctrl/Cmd/Shift 恒只读，配置不改变。没有对应 diff（新增文件等）时回退直接打开，
+  // 普通单击才受配置影响。
+  for (const { patchTarget } of [zhOff, zhOn]) {
+    for (const key of [plain, undefined]) {
+      assert.deepStrictEqual(patchTarget.action(key, true), { kind: "jump" });
+    }
+    for (const key of [shift, ctrl, meta, ctrlShift, metaShift]) {
+      assert.deepStrictEqual(patchTarget.action(key, true), { kind: "open", diff: false });
+      assert.deepStrictEqual(patchTarget.action(key, false), { kind: "open", diff: false });
+    }
+    for (const key of [alt, ctrlAlt, metaAlt, altShift]) {
+      assert.deepStrictEqual(patchTarget.action(key, true), { kind: "open", diff: false, real: true });
+      assert.deepStrictEqual(patchTarget.action(key, false), { kind: "open", diff: false, real: true });
+    }
+  }
+  assert.deepStrictEqual(zhOff.patchTarget.action(plain, false), { kind: "open", diff: false });
+  assert.deepStrictEqual(zhOn.patchTarget.action(plain, false), { kind: "open", diff: false, real: true });
+}
+console.log("linkHovers: 辅助 Markdown、直接按钮、改动入口与补丁目标的动作矩阵 ✓");
+
+// ---------- 2c. 一棵树共享的五个端口：同一份策略 / 词典 / 平台标签 ----------
 {
   const ports = fileOpenPorts({
     policy: fileOpenPolicy(false),
@@ -270,7 +289,7 @@ console.log("linkHovers: 辅助 Markdown、直接按钮与改动入口的动作�
     alt: "Option",
     modifier: "Cmd",
   });
-  assert.strictEqual(new Set([ports.body, ports.auxiliary, ports.direct, ports.changes]).size, 4);
+  assert.strictEqual(new Set([ports.body, ports.auxiliary, ports.direct, ports.changes, ports.patchTarget]).size, 5);
   const plain = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
   assert.deepStrictEqual(ports.direct.action(plain), { diff: false });
   assert.deepStrictEqual(ports.direct.action({ ...plain, altKey: true }), { diff: false, real: true });
@@ -288,11 +307,19 @@ console.log("linkHovers: 辅助 Markdown、直接按钮与改动入口的动作�
     `src/a.ts\n${zh.readonlyCopyHint("Cmd")}\n${zh.openChangesHint("Option")}`,
   );
   assert.strictEqual(
+    ports.patchTarget.title("src/a.ts", true),
+    `src/a.ts\n${zh.patchTargetJumpHint}\n${zh.readonlyCopyHint("Cmd")}\n${zh.openChangesHint("Option")}`,
+  );
+  assert.strictEqual(
+    ports.patchTarget.title("src/a.ts", false),
+    `src/a.ts\n${zh.readonlyCopyHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+  );
+  assert.strictEqual(
     ports.body.title("D:/dev/app", "src/a.ts"),
     `D:/dev/app/src/a.ts\n${zh.openRealFileHint("Option")}`,
   );
 }
-console.log("linkHovers: 四个端口由同一份策略 / 词典 / 平台标签构造，辅助与直接入口共用标题组成 ✓");
+console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签构造，辅助与直接入口共用标题组成 ✓");
 
 // ---------- 3. 悬停标题：完整路径 + 按入口与设置同步的提示 ----------
 {

@@ -22,7 +22,7 @@ import { useTexts } from "./texts";
 export const FileOpenPolicyContext = createContext<FileOpenPolicy>(DEFAULT_FILE_OPEN_POLICY);
 
 /**
- * 当前树生效的四个文件打开端口：正文、辅助 Markdown、直接打开与改动入口。
+ * 当前树生效的五个文件打开端口：正文、辅助 Markdown、直接打开、改动入口与多文件补丁目标。
  *
  * 策略、词典与平台标签只在这里读取；策略对象与词典在树上稳定时，重渲染返回同一个
  * 端口对象（不另建 Provider，也不做跨树缓存）。

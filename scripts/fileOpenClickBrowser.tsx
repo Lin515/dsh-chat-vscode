@@ -259,8 +259,8 @@ export async function run(): Promise<{ checks: number }> {
     click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true }), "工具结果 Office 链接 Alt+单击本机原件");
 
     const openNode = { open: true, openedWhileActive: false, setOpen: () => {} };
-    const renderTool = (policy: FileOpenPolicy, tool: ToolCallView): void => {
-      show(withPolicy(policy, <ToolRow tool={tool} node={openNode} />));
+    const renderTool = (policy: FileOpenPolicy, tool: ToolCallView, cwd?: string): void => {
+      show(withPolicy(policy, <ToolRow tool={tool} node={openNode} cwd={cwd} />));
     };
 
     // 所有直接入口必须明确不请求对比，包括配置关闭、没有改动清单的情况。
@@ -302,6 +302,76 @@ export async function run(): Promise<{ checks: number }> {
           `src/new.ts\n${texts.readonlyCopyHint(modifier)}\n${texts.toolOpenFileHint(alt)}`,
         `${policyLabel} 行头文件目标仍提示 Alt（普通单击不开文件）：${summaryTarget.title}`,
       );
+    }
+
+    // 有对应 diff 的多文件补丁目标：普通单击只把 diff 正文滚到该文件第一条 hunk，
+    // 不发打开帧；Ctrl/Cmd/Shift 只读、Alt 本机原件，配置不改变任一档。目标路径是
+    // 相对拼写，hunk.path 是执行世界的绝对路径，按 ToolRow 收到的执行目录匹配。
+    const patchDiffTool: ToolCallView = {
+      ...patchTool,
+      id: "call-patch-diff",
+      fileTargets: [
+        { id: 1, label: "src/new.ts", filePath: "src/new.ts" },
+        { id: 2, label: "src/old.ts", filePath: "src/old.ts" },
+        { id: 3, from: "src/from.ts", label: "src/to.ts", filePath: "src/to.ts" },
+      ],
+      diff: [
+        { path: "D:/repo/src/old.ts", lines: [{ kind: "add", text: "old" }], added: 1, removed: 0 },
+        { path: "D:/repo/src/new.ts", lines: [{ kind: "add", text: "new" }], added: 1, removed: 0 },
+        { path: "D:/repo/src/from.ts", lines: [{ kind: "del", text: "from" }], added: 0, removed: 1 },
+        { path: "D:/repo/src/to.ts", lines: [{ kind: "add", text: "to" }], added: 1, removed: 0 },
+        { path: "D:/repo/src/new.ts", lines: [{ kind: "add", text: "new again" }], added: 1, removed: 0 },
+      ],
+    };
+    for (const [policyLabel, policy] of [["配置关闭", fileOpenPolicy(false)], ["配置打开", fileOpenPolicy(true)]] as const) {
+      renderTool(policy, patchDiffTool, "D:\\repo");
+      const body = find(".diff-body");
+      const hunks = [...host.querySelectorAll<HTMLElement>(".diff-hunk")];
+      check(
+        hunks.length === 5 && hunks.every((hunk, index) => hunk.dataset.diffIndex === String(index)),
+        `${policyLabel} 每个 hunk 带稳定下标`,
+      );
+      const rect = (top: number): DOMRect => ({
+        x: 0, y: top, top, left: 0, right: 0, bottom: top + 10, width: 0, height: 10,
+        toJSON: () => ({}),
+      });
+      const contentTops = [110, 410, 510, 610, 710];
+      body.getBoundingClientRect = () => rect(100);
+      hunks.forEach((hunk, index) => {
+        hunk.getBoundingClientRect = () => rect(contentTops[index]! - body.scrollTop);
+      });
+      const target = findText("button.tool-patch-link", "src/new.ts");
+      const oldTarget = findText("button.tool-patch-link", "src/old.ts");
+      const moveTarget = findText("button.tool-patch-link", "src/to.ts");
+      const jumpTitle = (path: string) =>
+        [path, texts.patchTargetJumpHint, texts.readonlyCopyHint(modifier), texts.openChangesHint(alt)].join("\n");
+      check(target.title === jumpTitle("src/new.ts"), `${policyLabel} 可跳目标悬停说明跳转、只读与本机原件`);
+      check(moveTarget.title === jumpTitle("src/to.ts"), `${policyLabel} 移动目标悬停同样不随配置变化`);
+      for (const [element, expectedTop, why] of [
+        [target, 310, "普通单击跳到该文件第一条 hunk（不是第二条）"],
+        [oldTarget, 10, "跳到旧文件所在 hunk"],
+        [moveTarget, 510, "移动目标优先跳到目标路径的改动"],
+      ] as const) {
+        frames.length = 0;
+        flushSync(() => {
+          element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        });
+        check(frames.length === 0, `${policyLabel} ${why}：普通单击不发打开帧`);
+        check(body.scrollTop === expectedTop, `${policyLabel} ${why}：期望 scrollTop ${expectedTop}，实际 ${body.scrollTop}`);
+      }
+      const readonly = { type: "openFile", path: "src/new.ts", diff: false };
+      const real = { ...readonly, real: true };
+      for (const [modifiers, expected, label] of [
+        [{ ctrlKey: true }, readonly, "Ctrl"],
+        [{ metaKey: true }, readonly, "Cmd"],
+        [{ shiftKey: true }, readonly, "Shift"],
+        [{ ctrlKey: true, shiftKey: true }, readonly, "Ctrl+Shift"],
+        [{ altKey: true }, real, "Alt"],
+        [{ ctrlKey: true, altKey: true }, real, "Ctrl+Alt"],
+        [{ altKey: true, shiftKey: true }, real, "Alt+Shift"],
+      ] as const) {
+        click(target, modifiers, expected, `${policyLabel} 可跳目标 ${label}+单击`);
+      }
     }
 
     // 工具行摘要文件链接：普通单击直接打开文件（含键盘 Enter），跟随单击配置。

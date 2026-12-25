@@ -301,6 +301,8 @@ export interface Texts {
   contextRecallTruncated: string;
   /** 改动入口的悬停说明：默认看改动、按住 Alt 打开可编辑的本机原件。 */
   openChangesHint: (alt: string) => string;
+  /** 多文件补丁目标：普通单击跳转到下方对应的改动。 */
+  patchTargetJumpHint: string;
   /**
    * 修饰键的只读副本那一档（节点行 / 文件芯片 / 本轮改动行共用）：
    * 按住 Ctrl/Cmd 单击打开只读副本。排在 Alt 那一档前一行。

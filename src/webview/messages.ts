@@ -705,6 +705,11 @@ export const MESSAGES = {
     zh: (alt: string) => `按住 ${alt} 打开可编辑的本机原件`,
     en: (alt: string) => `Hold ${alt} to open the editable local original`,
   },
+  /** 多文件补丁目标：普通单击把下方 diff 正文跳到该文件的第一条改动。 */
+  patchTargetJumpHint: {
+    zh: "单击跳转到下方对应的改动",
+    en: "Click to jump to the matching changes below",
+  },
   /**
    * 显式打开只读副本的提示。与 Alt 提示同时出现时，只读提示在前。
    */

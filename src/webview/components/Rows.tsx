@@ -67,6 +67,7 @@ import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
+import { usePatchDiffPort } from "../patchDiffJump";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { basenameChangePath, changeIndexForPath, resolveChangePath } from "../../shared/changesSummary";
 import { basenameWorkspacePath } from "../../shared/workspacePath";
@@ -207,6 +208,7 @@ export function modifierTargetOf(
 export function ToolRow({
   tool,
   diffLayout,
+  cwd,
   node,
   forceOpen = false,
   skillPath,
@@ -214,6 +216,11 @@ export function ToolRow({
 }: {
   tool: ToolCallView;
   diffLayout?: DiffLayout;
+  /**
+   * 当前执行目录：把 `apply_patch` 目标里的相对拼写对到 diff 的绝对 hunk 路径。
+   * 缺省时只按原样路径与唯一后缀匹配。
+   */
+  cwd?: string;
   /**
    * 强制展开且不能收起（官方「完全展开」档的程序调用行：`run_code`、`cua_run_code`）。
    * 只影响显示，不改写节点自己的开合状态；离开该档后恢复用户原来的选择。
@@ -265,6 +272,7 @@ export function ToolRow({
   // 编辑类工具：结构化 diff（结果里的 hunk，或结果未回时参数推导的预览）
   const diff = specialized ? undefined : tool.diff?.filter((hunk) => hunk.lines.length > 0);
   const hasDiff = Boolean(diff?.length);
+  const patchDiff = usePatchDiffPort(diff, cwd);
   const writeReader = useRef<WritePreviewReader | null>(null);
   writeReader.current ??= new WritePreviewReader();
   const writePreview = writeReader.current.update(tool.id, tool.name, tool.input);
@@ -646,7 +654,7 @@ export function ToolRow({
               本扩展在展开体里保留同一份可键盘访问的列表。 */}
           {openableTargets ? (
             <ToolSection className="patch-targets-section" bodyClassName="tool-patch-targets-body">
-              <PatchTargets targets={openableTargets} />
+              <PatchTargets targets={openableTargets} jump={patchDiff} />
             </ToolSection>
           ) : null}
           {hasDiff && diff && !showWriteBody ? (
@@ -657,6 +665,7 @@ export function ToolRow({
               unified={classifyTool(tool.name) === "write"}
               phase={running ? "streaming" : "settled"}
               fallbackLang={languageForPath(tool.filePath)}
+              sectionRef={patchDiff.sectionRef}
               active={running}
               openedWhileActive={node.openedWhileActive}
             />

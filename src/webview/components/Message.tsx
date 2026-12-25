@@ -658,6 +658,7 @@ export const Message = memo(function Message({
             node={node}
             tool={segment.tool}
             diffLayout={diffLayout}
+            cwd={workingDirectory ?? cwd}
             forceOpen={policy.programCallsOpen && isProgramCall(segment.tool.name)}
             {...(skillPath === undefined ? {} : { skillPath })}
             {...(onInspectCall === undefined ? {} : { onInspectCall })}

@@ -152,7 +152,20 @@ function SplitLines({ lines, spanFor }: { lines: DiffLineView[]; spanFor: SpanFo
 }
 
 /** 一个 hunk：单栏或双栏；两侧各自 tokenize 整段连续片段。 */
-function Hunk({ hunk, split, phase, lang }: { hunk: DiffHunkView; split: boolean; phase: MarkdownPhase; lang?: string }) {
+function Hunk({
+  hunk,
+  split,
+  phase,
+  lang,
+  index,
+}: {
+  hunk: DiffHunkView;
+  split: boolean;
+  phase: MarkdownPhase;
+  lang?: string;
+  /** 在传入 `DiffView` 的 hunk 列表里的下标；补丁目标跳转按它定位。 */
+  index: number;
+}) {
   const texts = useTexts();
   const rootRef = useRef<HTMLDivElement>(null);
   const active = phase === "settled";
@@ -175,7 +188,7 @@ function Hunk({ hunk, split, phase, lang }: { hunk: DiffHunkView; split: boolean
   if (hunk.lines.length === 0) return null;
 
   return (
-    <div ref={rootRef} className="diff-hunk">
+    <div ref={rootRef} className="diff-hunk" data-diff-index={index}>
       <HunkHead hunk={hunk} />
       {split ? <SplitLines lines={hunk.lines} spanFor={spanFor} /> : <UnifiedLines lines={hunk.lines} spanFor={spanFor} />}
       {hunk.truncated ? <div className="diff-more">{texts.diffTruncated}</div> : null}
@@ -190,6 +203,7 @@ export function DiffView({
   phase = "streaming",
   fallbackLang,
   bodyRef,
+  sectionRef,
   active = false,
   openedWhileActive = false,
 }: {
@@ -203,11 +217,14 @@ export function DiffView({
   fallbackLang?: string;
   /** 正文滚动区 ref：调用方（write 预览）用它冻结选区。 */
   bodyRef?: RefObject<HTMLDivElement>;
+  /** 整个分区的根元素 ref：补丁文件目标用它定位 hunk（与内部宽度观察共用）。 */
+  sectionRef?: RefObject<HTMLDivElement>;
   /** 是否仍在增长（运行中贴底）。 */
   active?: boolean;
   openedWhileActive?: boolean;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ownRef = useRef<HTMLDivElement>(null);
+  const ref = sectionRef ?? ownRef;
   const wide = useWideEnough(ref);
   const split = splitDiffEnabled({ hunks, layout, wide, unified });
   const texts = useTexts();
@@ -246,6 +263,7 @@ export function DiffView({
           split={split}
           phase={phase}
           lang={languages[index]}
+          index={index}
         />
       ))}
     </ToolSection>
