@@ -10,6 +10,7 @@ import { EmptyMeta } from "./components/EmptyMeta";
 import { HistoryPanel } from "./components/History";
 import { ImagePreviewLayer } from "./components/Images";
 import { ContextMenuLayer } from "./components/ContextMenu";
+import { MoreActions } from "./components/MoreActions";
 import { CopyFlashLayer } from "./components/CopyButton";
 import { FindBar } from "./components/FindBar";
 import { Message } from "./components/Message";
@@ -44,9 +45,7 @@ import {
   IconChat,
   IconChevronDown,
   IconChevronRight,
-  IconDesktop,
   IconFolder,
-  IconGlobe,
   IconHistory,
   IconJobs,
   IconKey,
@@ -74,8 +73,9 @@ import type { SubagentTreeView, SubagentView } from "../shared/chat";
 
 /**
  * 顶部只有一排图标按钮——Continue 的聊天页没有传统工具栏，
- * 这里保留最少的入口：新建、历史、后台任务、在编辑器中打开、
- * 打开（官方 Web UI / 桌面端应用窗口，见 `state.desktopConnected`）。
+ * 这里保留最少的入口：新建、历史、后台任务、在编辑器中打开、更多操作。
+ * 「在浏览器 / 桌面端打开」收在最右侧的更多操作菜单里（见 `MoreActions`），
+ * 顶栏不再单列一颗二选一按钮。
  *
  * 子代理**没有**单独的按钮：切换入口在标题上（用户 2026-10-20 口径）——有子代理时
  * 标题可点，展开「顶层会话 + 多层子代理树」，标题后的计数提示保留；没有子代理时
@@ -167,28 +167,10 @@ function Header({
           <IconOpenInEditor size={15} />
         </button>
       )}
-      {/* 「打开」：**一颗按钮两种形态**（用户 2026-10-18 口径）。当前连的是桌面端内置
-          服务时打开桌面端应用窗口——那套服务对浏览器是关着的（只认自己按进程生成的
-          启动令牌），在浏览器里打开只会得到一页 401；其余情况打开官方 Web UI。 */}
-      {state.desktopConnected ? (
-        <button
-          data-mini="hide"
-          className="icon-btn"
-          title={texts.openDesktop}
-          onClick={() => postUserAction({ type: "openDesktop" })}
-        >
-          <IconDesktop size={15} />
-        </button>
-      ) : (
-        <button
-          data-mini="hide"
-          className="icon-btn"
-          title={texts.openInBrowser}
-          onClick={() => postUserAction({ type: "openInBrowser" })}
-        >
-          <IconGlobe size={15} />
-        </button>
-      )}
+      {/* 最右侧常驻「更多操作」：扩展设置 / 特殊配置 / 消息通知 / 查看日志 /
+          诊断信息，以及按 `state.desktopConnected` 二选一的「在浏览器打开 / 打开
+          桌面端」。它不挂 `data-mini="hide"`，窄栏里也留着（见 `MoreActions`）。 */}
+      <MoreActions desktopConnected={state.desktopConnected === true} dispatch={dispatch} />
     </div>
   );
 }

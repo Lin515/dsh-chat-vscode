@@ -2943,7 +2943,7 @@ console.log(
   "styles: 轮次起点三种视觉（标签绝对定位 / 2px 分隔线 / 420 紧凑态含纯图标）+ 事件列按语言分档（122/96）+ 折叠保留行 ✓",
 );
 
-// ---------- 36. 顶部两颗「打开」按钮必须是两个不同的图标 ----------
+// ---------- 36. 「打开」类入口必须是彼此不同的图标 ----------
 //
 // 用户 2026-09-15 报：「在浏览器中打开」的图标和在编辑区中打开的一模一样。
 // 根因是两者都画成「方框 + 右上角箭头」——`IconExternal`（文件链接行在用）与
@@ -2952,16 +2952,27 @@ console.log(
 // 也是地球）。这条断言按**图标组件名**钉住两者不同——形状相似是肉眼很难复查的
 // 一类回归，而"顺手换成同一个"又极其自然（我就是这么写错的）。
 //
-// 第三种形态是：那颗按钮在**当前连的是桌面端内置服务**时改开桌面端应用窗口
+// 第三种形态是：**当前连的是桌面端内置服务**时改开桌面端应用窗口
 // （`state.desktopConnected` 二分，见 `docs/design-desktop.md`「浏览器访问」）。
-// 三颗「打开」类的图标两两不同（编辑区 = 方框箭头 / 浏览器 = 地球 / 桌面端 = 显示器），
-// 同一颗按钮在两种形态间切换时，用户看的正是图标有没有变。
+// 三颗「打开」类的图标两两不同（编辑区 = 方框箭头 / 浏览器 = 地球 / 桌面端 = 显示器）。
+// 浏览器 / 桌面端二选一已从顶栏收进右侧「更多操作」菜单（`MoreActions.tsx`），
+// 「在编辑器中打开」仍留在顶栏；图标区分仍然适用，所以断言跟着按钮搬过去。
 {
   const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
+  const more = readFileSync(
+    join(process.cwd(), "src", "webview", "components", "MoreActions.tsx"),
+    "utf8",
+  );
   const editorIcon = /type: "openInEditor"[\s\S]{0,160}?<(\w+)/.exec(app)?.[1];
-  const browserIcon = /type: "openInBrowser"[\s\S]{0,160}?<(\w+)/.exec(app)?.[1];
-  const desktopIcon = /type: "openDesktop"[\s\S]{0,160}?<(\w+)/.exec(app)?.[1];
-  assert.ok(editorIcon && browserIcon && desktopIcon, "顶部三颗「打开」按钮都应当存在");
+  const menuIcon = (action: string): string | undefined =>
+    new RegExp(`icon: <(\\w+)[^>]*\\/>,[\\s\\S]{0,120}?type: "${action}"`).exec(more)?.[1];
+  const browserIcon = menuIcon("openInBrowser");
+  const desktopIcon = menuIcon("openDesktop");
+  assert.ok(editorIcon && browserIcon && desktopIcon, "三颗「打开」入口都应当存在");
+  assert.ok(
+    /<MoreActions\b/.test(app) && !/type: "openInBrowser"/.test(app) && !/type: "openDesktop"/.test(app),
+    "浏览器 / 桌面端二选一必须在 MoreActions 菜单里，不再单列在顶栏",
+  );
   assert.notStrictEqual(
     browserIcon,
     editorIcon,
@@ -2979,11 +2990,11 @@ console.log(
   assert.notStrictEqual(desktopIcon, browserIcon, "桌面端形态不能沿用地球");
   assert.notStrictEqual(desktopIcon, editorIcon, "桌面端形态不能与「在编辑器中打开」撞图标");
   assert.ok(
-    /state\.desktopConnected\s*\?/.test(app),
-    "那颗按钮必须按 state.desktopConnected 二分（否则连桌面端时仍会去开浏览器）",
+    /desktopConnected\s*\?/.test(more) && /state\.desktopConnected === true/.test(app),
+    "菜单必须按 state.desktopConnected 二分（否则连桌面端时仍会去开浏览器）",
   );
 }
-console.log("styles: 三颗「打开」按钮图标两两不同（编辑区=方框箭头 / 浏览器=地球 / 桌面端=显示器）✓");
+console.log("styles: 三颗「打开」入口图标两两不同（编辑区=方框箭头 / 浏览器=地球 / 桌面端=显示器）✓");
 
 // ---------- 37. 贴底：意愿只由手势决定，几何只负责续跟 ----------
 //

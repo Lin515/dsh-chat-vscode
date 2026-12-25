@@ -38,6 +38,39 @@ export const IconPlus = (p: IconProps) => (
   </Icon>
 );
 
+/** 横向三点：顶栏右侧「更多操作」菜单的常驻入口（窄栏也保留）。 */
+export const IconMore = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+/** 铃铛：更多操作菜单里的「消息通知」（打开已有通知抽屉）。 */
+export const IconBell = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M14.857 17.082a23.85 23.85 0 0 0 5.454-1.31A8.97 8.97 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.97 8.97 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.26 24.26 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
+  </Icon>
+);
+
+/** 带横线的文档：更多操作菜单里的「查看日志」。 */
+export const IconLogs = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="5" y="3" width="14" height="18" rx="2" />
+    <path d="M8.5 8h7M8.5 12h7M8.5 16h4" />
+  </Icon>
+);
+
+/** 信息圆：更多操作菜单里的「诊断信息」。 */
+export const IconInfo = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5" />
+    <circle cx="12" cy="7.5" r="1.05" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
 /** 目标条的目标字形（靶心）。 */
 export const IconTarget = (p: IconProps) => (
   <Icon {...p}>
