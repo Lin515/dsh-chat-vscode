@@ -786,17 +786,17 @@ export function App() {
     return paths;
   }, [state.commands]);
   /**
-   * 文件打开入口的单击档（`dshChat.openRealFileOnClick`）。
+   * 文件打开入口的单击档（特殊配置「文件打开方式」的 `openRealFileOnClick`）。
    *
-   * 正文锚点、行内代码、已发出的 `@文件`、辅助 Markdown 文件链接、工具行摘要、
- * 工具文件列表、补丁文件卡与无本轮坐标的文件芯片的普通单击按它决定本机原件或
-   * 只读副本。正文清单内的 Ctrl/Cmd 请求系统默认程序，其余按只读处理。带本轮坐标的文件芯片与改动
-   * 卡片普通单击看改动，草稿引用只读。策略交给 `fileOpenPort.ts` 的入口端口后，
-   * 点击动作与悬停标题由同一个端口一起产出。
+   * 正文里命中特殊文件类型的链接由打开方式选择器处理，不受该开关影响。其余入口
+   * （行内代码、已发出的 `@文件`、辅助 Markdown 文件链接、工具行摘要、工具文件列表、
+   * 补丁文件卡与无本轮坐标的文件芯片）的普通单击按它决定本机原件或只读副本；带本轮
+   * 坐标的文件芯片与改动卡片普通单击看改动，草稿引用只读。策略交给 `fileOpenPort.ts`
+   * 的入口端口后，点击动作与悬停标题由同一个端口一起产出。
    */
   const fileOpen = useMemo(
-    () => fileOpenPolicy(state.openRealFileOnClick, state.fileOpenPreference.extensions),
-    [state.openRealFileOnClick, state.fileOpenPreference.extensions],
+    () => fileOpenPolicy(state.fileOpenPreference.openRealFileOnClick, state.fileOpenPreference.extensions),
+    [state.fileOpenPreference.openRealFileOnClick, state.fileOpenPreference.extensions],
   );
   // 会话页是否在场：轨迹视图下它整块卸载，两个滚动 hook 都要能重挂
   const chatActive = state.panel !== "trajectory";

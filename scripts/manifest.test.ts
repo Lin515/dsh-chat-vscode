@@ -94,7 +94,7 @@ console.log("manifest: newSessionInGroup / newSessionBeside = 同一只鲸鱼图
 // ---------- 1c. 特殊配置入口：旧命令 ID 保留、显示名更新，文件打开偏好退出公开设置 ----------
 //
 // 旧命令 ID 要继续可用（快捷键 / API 不失效），但用户看到的名称改为「特殊配置」；
-// 文件类型打开方式不再作为公开配置项暴露，统一在特殊配置里管理。
+// 文件类型打开方式与单击打开本机原件都不再作为公开配置项暴露，统一在特殊配置里管理。
 {
   const nlsEn = JSON.parse(readFileSync(join(process.cwd(), "package.nls.json"), "utf8")) as Record<string, string>;
   const nlsZh = JSON.parse(readFileSync(join(process.cwd(), "package.nls.zh-cn.json"), "utf8")) as Record<string, string>;
@@ -128,17 +128,16 @@ console.log("manifest: newSessionInGroup / newSessionBeside = 同一只鲸鱼图
     "删除 dshChat.fileOpenChoices 后，两份 NLS 的旧说明也要删掉",
   );
 
-  const click = properties["dshChat.openRealFileOnClick"];
-  assert.ok(click, "dshChat.openRealFileOnClick 仍是公开配置项");
-  assert.strictEqual(click.markdownDescription, "%config.openRealFileOnClick%");
-  assert.ok(!("description" in click), "openRealFileOnClick 只保留 markdownDescription，避免两份说明漂移");
-  for (const [locale, nls] of [["en", nlsEn], ["zh-cn", nlsZh]] as const) {
-    const text = nls["config.openRealFileOnClick"];
-    assert.ok(text, `${locale} 缺少 openRealFileOnClick 的说明`);
-    assert.ok(!text.includes("command:"), `${locale} 的 openRealFileOnClick 说明只描述设置效果，不含命令链接`);
-  }
+  assert.ok(
+    !("dshChat.openRealFileOnClick" in properties),
+    "dshChat.openRealFileOnClick 已移入特殊配置「文件打开方式」，不再是公开配置项",
+  );
+  assert.ok(
+    !("config.openRealFileOnClick" in nlsEn) && !("config.openRealFileOnClick" in nlsZh),
+    "删除 dshChat.openRealFileOnClick 后，两份 NLS 的旧说明也要删掉",
+  );
 }
-console.log("manifest: 特殊配置命令、文件单击设置说明与公开配置项 ✓");
+console.log("manifest: 特殊配置命令与公开配置项（旧文件打开设置已移除） ✓");
 
 // ---------- 2b. 内部 DSH 命令在命令面板按单个 context key 互斥展示 ----------
 //
@@ -237,7 +236,7 @@ console.log("manifest: Node 版本由 .nvmrc 单一来源固定，CI 与 engines
 
 // ---------- 5. 特殊配置的同步键在激活时统一登记 ----------
 //
-// 工具栏保留优先级与文件类型打开方式都通过 globalState 的同步键随 VS Code Settings Sync
+// 工具栏保留优先级与文件打开方式都通过 globalState 的同步键随 VS Code Settings Sync
 // 走。键清单由 controller 导出，extension 在激活期统一登记一次，避免多处各登记一部分。
 {
   const extension = readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8");

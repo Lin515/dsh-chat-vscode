@@ -128,7 +128,7 @@ export async function run(): Promise<{ checks: number }> {
     let tabButtons = tabs();
     check(tabButtons.length === 2, "恰有两个页签");
     check(tabButtons[0]!.textContent === zh.toolbarPreferencesTitle, "首 tab 是工具栏保留优先级");
-    check(tabButtons[1]!.textContent === zh.filePreferencesTitle, "次 tab 是文件类型打开方式");
+    check(tabButtons[1]!.textContent === zh.filePreferencesTitle, "次 tab 是文件打开方式");
     check(tabButtons[0]!.getAttribute("aria-selected") === "true" && tabButtons[1]!.getAttribute("aria-selected") === "false", "默认选中工具栏页签");
     check(tabButtons[0]!.tabIndex === 0 && tabButtons[1]!.tabIndex === -1, "页签 roving tabindex");
     let panels = all<HTMLElement>('[role="tabpanel"]');
@@ -183,6 +183,66 @@ export async function run(): Promise<{ checks: number }> {
     flushSync(() => { tabs()[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
     check(tabs()[1]!.getAttribute("aria-selected") === "true" && document.activeElement === tabs()[1], "ArrowRight 切到文件类型页签并聚焦");
 
+    // ---------- 文件打开方式：顶部开关只发动作、由宿主回帧回显 ----------
+    const openingToggle = (): HTMLInputElement =>
+      visiblePanel().querySelector<HTMLInputElement>("input[data-file-opening-toggle]")!;
+    check(
+      visiblePanel().querySelector(".toolbar-preferences-body")?.firstElementChild?.classList.contains(
+        "file-preferences-opening",
+      ) === true,
+      "单击打开本机原件开关位于文件页最上方",
+    );
+    check(
+      one(".file-preferences-opening-label").textContent === zh.filePreferencesOpenRealLabel,
+      "顶部开关使用文件打开方式文案",
+    );
+    check(
+      zh.filePreferencesOpenRealLabel === "单击时打开本机原件" &&
+        en.filePreferencesOpenRealLabel === "Open local originals on click",
+      "顶部开关标签中英",
+    );
+    check(
+      visiblePanel().querySelector(".file-preferences-opening-description")?.textContent ===
+        zh.filePreferencesOpenRealDescription,
+      "顶部开关说明",
+    );
+    check(
+      zh.filePreferencesOpenRealDescription ===
+        "开启后，在 VSCode 中单击文件链接等能直接打开文件的入口，将默认打开为本机原件，若本机原件不存在则自动退化为打开只读副本。该配置项对以下特殊文件类型没有作用。",
+      "顶部开关中文说明逐字",
+    );
+    check(
+      en.filePreferencesOpenRealDescription.length > 0 &&
+        en.filePreferencesOpenRealDescription !== zh.filePreferencesOpenRealDescription,
+      "顶部开关英文说明",
+    );
+    check(openingToggle().checked === false, "缺省开关关闭");
+    check(
+      openingToggle().getAttribute("aria-describedby") ===
+        visiblePanel().querySelector(".file-preferences-opening-description")?.id,
+      "开关说明与控件关联",
+    );
+    fileActions = [];
+    click(openingToggle());
+    check(
+      json(fileActions) === json([{ type: "setOpenRealFileOnClick", value: true }]),
+      "打开开关发 setOpenRealFileOnClick true",
+    );
+    check(openingToggle().checked === false, "宿主回帧前不本地改开关");
+    file = { ...file, openRealFileOnClick: true };
+    render();
+    check(openingToggle().checked === true, "宿主回帧后开关回显开启");
+    fileActions = [];
+    click(openingToggle());
+    check(
+      json(fileActions) === json([{ type: "setOpenRealFileOnClick", value: false }]),
+      "关闭开关发 setOpenRealFileOnClick false",
+    );
+    check(openingToggle().checked === true, "关闭也要等宿主回帧");
+    file = { ...file, openRealFileOnClick: false };
+    render();
+    check(openingToggle().checked === false, "宿主回帧后开关回显关闭");
+
     // ---------- 文件类型页：三种状态、可用方式与不支持记忆 ----------
     file = {
       extensions: [".pdf", ".md", ".pptx"],
@@ -192,7 +252,7 @@ export async function run(): Promise<{ checks: number }> {
     };
     render();
     check(
-      visiblePanel().querySelector("p")?.textContent === zh.filePreferencesIntro,
+      visiblePanel().querySelector(".file-preferences-intro")?.textContent === zh.filePreferencesIntro,
       "文件类型页说明",
     );
     check(
@@ -383,7 +443,7 @@ export async function run(): Promise<{ checks: number }> {
     );
 
     // ---------- 文件页重置：只发文件 reset；恢复宿主默认 22 项 ----------
-    file = { ...file, choices: { ".pdf": "externalDefault" } };
+    file = { ...file, choices: { ".pdf": "externalDefault" }, openRealFileOnClick: true };
     render();
     fileActions = [];
     toolbarActions = [];
@@ -397,6 +457,7 @@ export async function run(): Promise<{ checks: number }> {
         row.getAttribute("data-file-status") === "ask" && row.querySelector(".file-preference-warning") === null),
       "恢复默认后全部每次询问",
     );
+    check(openingToggle().checked === false, "恢复默认把顶部开关复位为 false");
 
     // ---------- 英文布局与文案 ----------
     dictionary = en;
@@ -404,7 +465,7 @@ export async function run(): Promise<{ checks: number }> {
       extensions: [".pdf", ".pptx"],
       choices: { ".pdf": "vscode", ".pptx": "externalOther" },
       available: ["vscode", "vscodeReal", "externalDefault"],
-      openRealFileOnClick: false,
+      openRealFileOnClick: true,
     };
     render();
     check(one<HTMLElement>("h2").textContent === "Special Settings", "英文面板标题 Special Settings");
@@ -422,6 +483,13 @@ export async function run(): Promise<{ checks: number }> {
       "英文无障碍名",
     );
     check(rowStatus(".pptx") === "unavailable", "英文下不支持记忆状态");
+    check(
+      one(".file-preferences-opening-label").textContent === en.filePreferencesOpenRealLabel &&
+        visiblePanel().querySelector(".file-preferences-opening-description")?.textContent ===
+          en.filePreferencesOpenRealDescription &&
+        openingToggle().checked === true,
+      "英文顶部开关标签、说明与回显",
+    );
 
     // ---------- 列表筛选：标题同行、占位与无障碍名、即时包含匹配 ----------
     open(toolbar, {

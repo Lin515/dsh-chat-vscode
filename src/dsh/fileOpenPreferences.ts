@@ -2,12 +2,17 @@
  * 文件打开偏好的宿主侧纯判据与存储形状。
  *
  * 新偏好只存在扩展 globalState 的 {@link FILE_OPEN_PREFERENCE_KEY} 里，形状是相对默认
- * 22 种类型的增删差量（`added` / `removed`）加上已记住的打开方式（`choices`）。
- * 旧 `dshChat.fileOpenChoices` 设置只读 `inspect().globalValue` 迁移有效项，不读工作区
- * 合并值；新键一旦存在（包括恢复默认后写回的默认对象）就永不重复迁移。
+ * 22 种类型的增删差量（`added` / `removed`）、已记住的打开方式（`choices`）与普通单击
+ * 是否默认打开本机原件（`openRealFileOnClick`，默认 false）。
  *
- * 这里不读写文件系统、不弹提示：`normalize*` / `apply*` 等纯函数可直接离线断言，
- * `legacyGlobalFileOpenChoices` 是唯一读 VS Code 配置的地方（inspect 缺失也不抛）。
+ * 旧 `dshChat.fileOpenChoices` 设置只读 `inspect().globalValue` 迁移有效项，不读工作区
+ * 合并值；旧 `dshChat.openRealFileOnClick` 同样只读 `inspect().globalValue`。旧存储对象
+ * 缺 `openRealFileOnClick` 字段时也按缺字段迁移一次该旧值；字段一旦写入（含恢复默认后
+ * 写回的显式 false）就永不重复迁移。
+ *
+ * 这里不读写文件系统、不弹提示：`normalize*` / `apply*` 等纯函数可直接离线断言；
+ * `initialFileOpenPreference` 是构造期唯一读 VS Code 配置的地方（经
+ * `legacyGlobalDshChatSetting`，inspect 缺失也不抛）。
  */
 import * as vscode from "vscode";
 import { isRecord } from "../shared/jsonValue";
@@ -20,11 +25,14 @@ import {
   type FileOpenPreference,
 } from "../shared/fileOpen";
 
-/** globalState 里文件打开偏好的键；也是「旧配置已迁移」的标记（键存在即不再迁移）。 */
+/** globalState 里文件打开偏好的键；对象带显式 `openRealFileOnClick` 字段后不再迁移旧值。 */
 export const FILE_OPEN_PREFERENCE_KEY = "fileOpenPreference";
 
-/** 旧版设置键：已从清单删除，只在迁移时读 global 层的 `globalValue`。 */
+/** 旧版文件类型设置键：已从清单删除，只在迁移时读 global 层的 `globalValue`。 */
 export const LEGACY_FILE_OPEN_CHOICES_KEY = "fileOpenChoices";
+
+/** 旧版单击打开本机原件设置键：已从清单删除，只在迁移时读 global 层的 `globalValue`。 */
+export const LEGACY_OPEN_REAL_FILE_ON_CLICK_KEY = "openRealFileOnClick";
 
 /**
  * 相对默认清单的差量与已记住方式（globalState 里的实际形状）。
@@ -32,18 +40,22 @@ export const LEGACY_FILE_OPEN_CHOICES_KEY = "fileOpenChoices";
  * - `added`：非默认的自定义扩展名（规范带点小写，按添加顺序）；
  * - `removed`：默认 22 项里被删除的扩展名（规范带点小写）；
  * - `choices`：只含已启用类型的记忆；值可以包含当前平台不支持的方式（保留不丢）。
+ * - `openRealFileOnClick`：普通单击能直接打开文件的入口是否默认打开本机原件；显式 false
+ *   同时是「旧设置已迁移」的标记。
  */
 export interface StoredFileOpenPreference {
   readonly added: readonly string[];
   readonly removed: readonly string[];
   readonly choices: Readonly<Record<string, FileOpenChoice>>;
+  readonly openRealFileOnClick: boolean;
 }
 
-/** 默认偏好（无增删、无记忆）。 */
+/** 默认偏好（无增删、无记忆、单击打开只读副本）。 */
 export const EMPTY_FILE_OPEN_PREFERENCE: StoredFileOpenPreference = Object.freeze({
   added: Object.freeze([]),
   removed: Object.freeze([]),
   choices: Object.freeze({}),
+  openRealFileOnClick: false,
 });
 
 /**
@@ -87,10 +99,11 @@ export function normalizeStoredFileOpenPreference(value: unknown): StoredFileOpe
       choices[extension] = rawChoice;
     }
   }
-  if (added.length === 0 && removed.length === 0 && Object.keys(choices).length === 0) {
+  const openRealFileOnClick = value.openRealFileOnClick === true;
+  if (added.length === 0 && removed.length === 0 && Object.keys(choices).length === 0 && !openRealFileOnClick) {
     return EMPTY_FILE_OPEN_PREFERENCE;
   }
-  return { added, removed, choices };
+  return { added, removed, choices, openRealFileOnClick };
 }
 
 /** 当前启用的完整扩展名清单：默认 22 项保持原顺序，自定义新增项按添加顺序追加。 */
@@ -110,6 +123,7 @@ export function fileOpenPreferenceFromStored(
     extensions: enabledFileOpenExtensions(stored),
     choices: { ...stored.choices },
     available: [...available],
+    openRealFileOnClick: stored.openRealFileOnClick,
   };
 }
 
@@ -135,6 +149,7 @@ export function sameStoredFileOpenPreference(
   if (left.added.length !== right.added.length || left.removed.length !== right.removed.length) return false;
   if (left.added.some((item, index) => item !== right.added[index])) return false;
   if (left.removed.some((item, index) => item !== right.removed[index])) return false;
+  if (left.openRealFileOnClick !== right.openRealFileOnClick) return false;
   const leftKeys = Object.keys(left.choices);
   const rightKeys = Object.keys(right.choices);
   if (leftKeys.length !== rightKeys.length) return false;
@@ -145,8 +160,9 @@ export function sameStoredFileOpenPreference(
  * 对当前权威存储值应用一次来自界面的动作；无变化时返回原引用（调用方据此不落盘）。
  *
  * 动作逐字段验形状：非法类型、非法扩展名、非法 choice、对未启用类型 `set`、对已启用
- * 类型 `add` / 对未启用类型 `remove` 都返回原值。`remove` 同时清掉该类型的记忆；
- * `set` 的 `"ask"` 只删该记忆；`reset` 恢复默认 22 项并清空全部记忆。
+ * 类型 `add` / 对未启用类型 `remove`、非布尔的 `setOpenRealFileOnClick` 都返回原值。
+ * `remove` 同时清掉该类型的记忆；`set` 的 `"ask"` 只删该记忆；`setOpenRealFileOnClick`
+ * 只改这一布尔；`reset` 恢复默认 22 项、清空全部记忆并把该布尔重置为 false。
  */
 export function applyFileOpenPreferenceAction(
   current: StoredFileOpenPreference,
@@ -156,9 +172,15 @@ export function applyFileOpenPreferenceAction(
   if (action.type === "reset") {
     return current.added.length === 0 &&
       current.removed.length === 0 &&
-      Object.keys(current.choices).length === 0
+      Object.keys(current.choices).length === 0 &&
+      !current.openRealFileOnClick
       ? current
       : EMPTY_FILE_OPEN_PREFERENCE;
+  }
+  if (action.type === "setOpenRealFileOnClick") {
+    if (typeof action.value !== "boolean") return current;
+    if (action.value === current.openRealFileOnClick) return current;
+    return { ...current, openRealFileOnClick: action.value };
   }
   if (action.type !== "add" && action.type !== "remove" && action.type !== "set") return current;
   const extension = normalizeFileExtension(action.extension);
@@ -168,16 +190,16 @@ export function applyFileOpenPreferenceAction(
   if (action.type === "add") {
     if (enabled) return current;
     return isDefault
-      ? { added: current.added, removed: current.removed.filter((item) => item !== extension), choices: current.choices }
-      : { added: [...current.added, extension], removed: current.removed, choices: current.choices };
+      ? { ...current, removed: current.removed.filter((item) => item !== extension) }
+      : { ...current, added: [...current.added, extension] };
   }
   if (action.type === "remove") {
     if (!enabled) return current;
     const choices = { ...current.choices };
     delete choices[extension];
     return isDefault
-      ? { added: current.added, removed: [...current.removed, extension], choices }
-      : { added: current.added.filter((item) => item !== extension), removed: current.removed, choices };
+      ? { ...current, removed: [...current.removed, extension], choices }
+      : { ...current, added: current.added.filter((item) => item !== extension), choices };
   }
   if (!enabled) return current;
   if (action.choice !== "ask" && !isFileOpenChoice(action.choice)) return current;
@@ -185,22 +207,18 @@ export function applyFileOpenPreferenceAction(
     if (!(extension in current.choices)) return current;
     const choices = { ...current.choices };
     delete choices[extension];
-    return { added: current.added, removed: current.removed, choices };
+    return { ...current, choices };
   }
   if (current.choices[extension] === action.choice) return current;
-  return {
-    added: current.added,
-    removed: current.removed,
-    choices: { ...current.choices, [extension]: action.choice },
-  };
+  return { ...current, choices: { ...current.choices, [extension]: action.choice } };
 }
 
 /**
  * 把旧 `dshChat.fileOpenChoices` 的值收窄成可迁移的 choices。
  *
- * 只收：键经 {@link normalizeFileExtension} 规范化后属于默认 22 项、值严格是三种合法
- * 方式之一。未知 / 非法后缀、坏值丢弃；当前平台不支持的方式（如非 Windows 的
- * `externalOther`）照样保留，使用中按未记忆处理。
+ * 只收：键经 {@link normalizeFileExtension} 规范化后属于默认 22 项、值严格是
+ * {@link isFileOpenChoice} 认可的合法方式之一。未知 / 非法后缀、坏值丢弃；当前平台
+ * 不支持的方式（如非 Windows 的 `externalOther`）照样保留，使用中按未记忆处理。
  */
 export function migrateLegacyFileOpenChoices(value: unknown): Readonly<Record<string, FileOpenChoice>> {
   if (!isRecord(value)) return {};
@@ -215,18 +233,52 @@ export function migrateLegacyFileOpenChoices(value: unknown): Readonly<Record<st
 }
 
 /**
- * 旧设置只读 global 层：`inspect(key)?.globalValue`，绝不使用合并后的 `get`。
- *
- * 离线夹具 / 旧宿主可能没有 `inspect`（或 `getConfiguration` 本身），一律按无旧值处理，
- * 不让缺少设置 API 的环境在控制器构造期抛错。
+ * 只读旧 `dshChat.*` 设置的 global 层：`inspect(key)?.globalValue`，绝不使用合并后的
+ * `get`，也不读工作区值。离线夹具 / 旧宿主可能没有 `getConfiguration` 或 `inspect`：
+ * 按无旧值处理，不抛。
  */
-export function legacyGlobalFileOpenChoices(): unknown {
+function legacyGlobalDshChatSetting(key: string): unknown {
   try {
-    return vscode.workspace
-      .getConfiguration("dshChat")
-      .inspect<unknown>(LEGACY_FILE_OPEN_CHOICES_KEY)?.globalValue;
+    return vscode.workspace.getConfiguration("dshChat").inspect<unknown>(key)?.globalValue;
   } catch {
-    // 离线夹具 / 旧宿主可能没有 getConfiguration 或 inspect：按无旧值处理，不抛。
     return undefined;
   }
+}
+
+/** 构造期算出的文件打开偏好与是否需要立即写回一次。 */
+export interface InitialFileOpenPreference {
+  readonly value: StoredFileOpenPreference;
+  readonly migrated: boolean;
+}
+
+/**
+ * 从 globalState 里的值算出构造期的文件打开偏好。
+ *
+ * - 存储里已有新对象：只认它。旧版对象（`{ added, removed, choices }`）缺
+ *   `openRealFileOnClick` 字段时再读一次旧 `dshChat.openRealFileOnClick` 的显式全局布尔
+ *   （true / false 都算显式），并入后写回；字段已存在（哪怕是坏值）不再读旧项，坏值由
+ *   {@link normalizeStoredFileOpenPreference} 归一成 false。
+ * - 存储里没有新键：从旧 `dshChat.fileOpenChoices` 与旧 `dshChat.openRealFileOnClick`
+ *   迁移；两者都没有可迁移内容时不写盘，直接用默认值（false）。
+ *
+ * 只有确实迁移了内容才标记 `migrated`；写回后的显式 false 或恢复默认写回的默认对象都会
+ * 挡住以后的重复迁移。
+ */
+export function initialFileOpenPreference(stored: unknown): InitialFileOpenPreference {
+  if (stored !== undefined) {
+    const value = normalizeStoredFileOpenPreference(stored);
+    if (!isRecord(stored) || "openRealFileOnClick" in stored) return { value, migrated: false };
+    const legacy = legacyGlobalDshChatSetting(LEGACY_OPEN_REAL_FILE_ON_CLICK_KEY);
+    if (typeof legacy !== "boolean") return { value, migrated: false };
+    return { value: { ...value, openRealFileOnClick: legacy }, migrated: true };
+  }
+  const choices = migrateLegacyFileOpenChoices(legacyGlobalDshChatSetting(LEGACY_FILE_OPEN_CHOICES_KEY));
+  const legacy = legacyGlobalDshChatSetting(LEGACY_OPEN_REAL_FILE_ON_CLICK_KEY);
+  if (Object.keys(choices).length === 0 && typeof legacy !== "boolean") {
+    return { value: EMPTY_FILE_OPEN_PREFERENCE, migrated: false };
+  }
+  return {
+    value: normalizeStoredFileOpenPreference({ choices, openRealFileOnClick: legacy === true }),
+    migrated: true,
+  };
 }

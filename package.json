@@ -338,12 +338,6 @@
             "default": 1,
             "minimum": 0,
             "markdownDescription": "%config.questionBatch%"
-          },
-          "dshChat.openRealFileOnClick": {
-            "order": 60,
-            "type": "boolean",
-            "default": false,
-            "markdownDescription": "%config.openRealFileOnClick%"
           }
         }
       },

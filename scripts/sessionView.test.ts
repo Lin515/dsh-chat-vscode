@@ -86,7 +86,6 @@ const EXPECTED_SESSION_KEYS = [
 const EXPECTED_APPEARANCE_KEYS = [
   "locale",
   "diffLayout",
-  "openRealFileOnClick",
   "fontSizePx",
   "questionBatch",
   "transcriptView",
@@ -252,7 +251,6 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
   const source: AppearanceViewSource = {
     locale: () => "zh-cn",
     diffLayout: () => "auto",
-    openRealFileOnClick: () => true,
     fontSizePx: () => undefined,
     questionBatch: () => 0,
     transcriptView: () => "compact",
@@ -276,7 +274,6 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
   assert.strictEqual(view.collapseTiming, "next-input", "收起时机按字符串过线");
   assert.strictEqual(view.foldedReplies, "final", "收起后显示的回复按字符串过线");
   assert.strictEqual(view.permissionAutoReview, true, "布尔按取值过（Auto review 档可用）");
-  assert.strictEqual(view.openRealFileOnClick, true, "文件链接单击档按布尔过线");
 }
 console.log("sessionView: 外观态键集固定 ✓");
 

@@ -83,11 +83,14 @@ export function isFileOpenChoice(value: unknown): value is FileOpenChoice {
  *   未记忆处理，不删除偏好；
  * - `available`：当前平台 / 远端实际可用的方式，宿主按实际环境现算；`vscode` 与
  *   `vscodeReal` 始终在列，外部方式再按平台与远端能力附加；
+ * - `openRealFileOnClick`：普通单击能直接打开文件的入口是否默认打开本机原件（缺省 false，
+ *   即只读副本）；只影响 VS Code 档，对清单内的特殊文件类型没有作用。
  */
 export interface FileOpenPreference {
   readonly extensions: readonly string[];
   readonly choices: Readonly<Record<string, FileOpenChoice>>;
   readonly available: readonly FileOpenChoice[];
+  readonly openRealFileOnClick: boolean;
 }
 
 /**
@@ -100,6 +103,7 @@ export const DEFAULT_FILE_OPEN_PREFERENCE: FileOpenPreference = Object.freeze({
   extensions: FILE_OPEN_EXTENSIONS,
   choices: Object.freeze({}),
   available: Object.freeze(["vscode", "vscodeReal"] as FileOpenChoice[]),
+  openRealFileOnClick: false,
 });
 
 /**
@@ -107,6 +111,7 @@ export const DEFAULT_FILE_OPEN_PREFERENCE: FileOpenPreference = Object.freeze({
  *
  * - `add` / `remove`：把扩展名加入 / 移出启用清单（`remove` 同时清掉该类型的记忆）；
  * - `set`：设置该类型的记忆方式；`"ask"` 即删掉记忆、恢复每次询问；
+ * - `setOpenRealFileOnClick`：设置普通单击直接打开文件的入口是否默认打开本机原件；
  * - `reset`：恢复默认 22 项并清空全部记忆。
  *
  * 扩展名由宿主经 {@link normalizeFileExtension} 统一规范化；对未启用类型 `set`、对已启用
@@ -115,6 +120,7 @@ export const DEFAULT_FILE_OPEN_PREFERENCE: FileOpenPreference = Object.freeze({
 export type FileOpenPreferenceAction =
   | { type: "add" | "remove"; extension: string }
   | { type: "set"; extension: string; choice: FileOpenChoice | "ask" }
+  | { type: "setOpenRealFileOnClick"; value: boolean }
   | { type: "reset" };
 
 /**

@@ -1669,7 +1669,7 @@ export const MESSAGES = {
   },
   ctxUnavailable: { zh: "上下文占用暂不可用", en: "Context usage unavailable" },
   toolbarTokensLabel: { zh: "Token 用量", en: "Token usage" },
-  /** 特殊配置对话框（工具栏保留优先级 + 文件类型打开方式两个页签）的共用标题。 */
+  /** 特殊配置对话框（工具栏保留优先级 + 文件打开方式两个页签）的共用标题。 */
   specialPreferencesTitle: { zh: "特殊配置", en: "Special Settings" },
   toolbarPreferencesTitle: { zh: "工具栏保留优先级", en: "Toolbar priority" },
   toolbarPreferencesIntro: {
@@ -1699,8 +1699,14 @@ export const MESSAGES = {
     zh: (name: string) => `降低${name}的优先级`,
     en: (name: string) => `Lower priority for ${name}`,
   },
-  /** 特殊配置的「文件类型打开方式」页签。 */
-  filePreferencesTitle: { zh: "文件类型打开方式", en: "File types" },
+  /** 特殊配置的「文件打开方式」页签。 */
+  filePreferencesTitle: { zh: "文件打开方式", en: "File opening" },
+  /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
+  filePreferencesOpenRealLabel: { zh: "单击时打开本机原件", en: "Open local originals on click" },
+  filePreferencesOpenRealDescription: {
+    zh: "开启后，在 VSCode 中单击文件链接等能直接打开文件的入口，将默认打开为本机原件，若本机原件不存在则自动退化为打开只读副本。该配置项对以下特殊文件类型没有作用。",
+    en: "When enabled, single-clicking a file link or any other entry that opens a file directly in VS Code opens the local original by default. If the local original does not exist, it automatically falls back to opening the read-only copy. This setting has no effect on the special file types below.",
+  },
   filePreferencesIntro: {
     zh: "选择正文链接的打开方式。移除类型后，该类型将直接在 VS Code 中打开。",
     en: "Choose how file links in messages open. Removed types open in VS Code.",

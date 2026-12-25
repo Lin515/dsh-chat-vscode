@@ -81,12 +81,17 @@ const filePreference = (
   extensions: readonly string[] = FILE_OPEN_EXTENSIONS,
   choices: Record<string, FileOpenChoice> = {},
   available: readonly FileOpenChoice[] = availableChoices(),
-): FileOpenPreference => ({ extensions: [...extensions], choices, available });
+  openRealFileOnClick = false,
+): FileOpenPreference => ({ extensions: [...extensions], choices, available, openRealFileOnClick });
 const filePref = (
   extensions: readonly string[] = FILE_OPEN_EXTENSIONS,
   choices: Record<string, FileOpenChoice> = {},
   available: readonly FileOpenChoice[] = availableChoices(),
-) => ({ type: "fileOpen/preference", preference: filePreference(extensions, choices, available) } as const);
+  openRealFileOnClick = false,
+) => ({
+  type: "fileOpen/preference",
+  preference: filePreference(extensions, choices, available, openRealFileOnClick),
+} as const);
 
 const flush = async (): Promise<void> => {
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -229,7 +234,7 @@ const flush = async (): Promise<void> => {
   }
 }
 
-// 文件打开偏好：globalState 相对默认清单的增删差量 + 记忆；动作串行、成功广播、无效动作只回发。
+// 文件打开偏好：globalState 相对默认清单的增删差量 + 记忆 + 单击开关；动作串行、成功广播、无效动作只回发。
 {
   resetTestConfig();
   const state = fakeMemento();
@@ -240,34 +245,69 @@ const flush = async (): Promise<void> => {
     assert.deepEqual(SPECIAL_PREFERENCE_KEYS, ["toolbarPreference", "fileOpenPreference"], "同步键：工具栏原键 + 文件偏好新键");
 
     await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: " EXE " } }, "a");
-    let stored = { added: [".exe"], removed: [], choices: {} };
+    let stored = { added: [".exe"], removed: [], choices: {}, openRealFileOnClick: false };
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
     assert.deepEqual(relevantFrames(frames), [
       { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"]) },
     ]);
 
     await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".exe", choice: "externalOther" } }, "b");
-    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther" } };
+    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther" }, openRealFileOnClick: false };
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
 
     await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".pdf", choice: "vscode" } }, "a");
-    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther", ".pdf": "vscode" } };
+    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther", ".pdf": "vscode" }, openRealFileOnClick: false };
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
 
     // 删除默认项：写入 removed 差量，同时清掉该类型的记忆；重新添加恢复。
     await controller.handle({ type: "fileOpen/change", action: { type: "remove", extension: ".pdf" } }, "b");
-    stored = { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalOther" } };
+    stored = { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalOther" }, openRealFileOnClick: false };
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
     assert.ok(!(filePreferenceFromLatest(frames).extensions as readonly string[]).includes(".pdf"), "删除的默认项不再启用");
     await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: "pdf" } }, "a");
-    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther" } };
+    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther" }, openRealFileOnClick: false };
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
 
     // 每次询问只删记忆；删除自定义项同时清掉记忆。
     await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".exe", choice: "ask" } }, "b");
-    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [".exe"], removed: [], choices: {} });
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".exe"], removed: [], choices: {}, openRealFileOnClick: false,
+    });
     await controller.handle({ type: "fileOpen/change", action: { type: "remove", extension: ".exe" } }, "a");
-    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [], removed: [], choices: {} });
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [], removed: [], choices: {}, openRealFileOnClick: false,
+    });
+
+    // 普通单击是否默认打开本机原件：与类型偏好同一份存储、同一写队列，只改布尔。
+    await controller.handle({ type: "fileOpen/change", action: { type: "setOpenRealFileOnClick", value: true } }, "a");
+    stored = { added: [], removed: [], choices: {}, openRealFileOnClick: true };
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
+    assert.deepEqual(
+      filePreferenceFromLatest(frames),
+      filePreference(FILE_OPEN_EXTENSIONS, {}, availableChoices(), true),
+      "开启后广播的权威偏好带布尔 true",
+    );
+    await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".exe" } }, "b");
+    stored = { added: [".exe"], removed: [], choices: {}, openRealFileOnClick: true };
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored, "增删类型保留单击开关");
+    await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".exe", choice: "vscode" } }, "a");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".exe"], removed: [], choices: { ".exe": "vscode" }, openRealFileOnClick: true,
+    }, "记住类型的方式保留单击开关");
+
+    // 同值 / 非布尔开关：不落盘，只向发起视图回发权威值。
+    const writesBeforeNoop = state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length;
+    const framesBeforeNoop = frames.length;
+    await controller.handle({ type: "fileOpen/change", action: { type: "setOpenRealFileOnClick", value: true } }, "a");
+    await controller.handle(
+      { type: "fileOpen/change", action: { type: "setOpenRealFileOnClick", value: "false" } } as unknown as WebviewToHost,
+      "b",
+    );
+    assert.equal(state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length, writesBeforeNoop, "同值 / 非布尔开关不落盘");
+    assert.deepEqual(relevantFrames(frames.slice(framesBeforeNoop)), [
+      { target: "a", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" }, availableChoices(), true) },
+      { target: "b", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" }, availableChoices(), true) },
+    ]);
 
     // 无效动作 / 未启用类型 set：不落盘，只向发起视图回发权威值。
     const writesBeforeInvalid = state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length;
@@ -282,15 +322,28 @@ const flush = async (): Promise<void> => {
     );
     assert.equal(state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length, writesBeforeInvalid, "无效动作不落盘");
     assert.deepEqual(relevantFrames(frames.slice(afterInvalid)), [
-      { target: "a", frame: filePref() },
-      { target: "b", frame: filePref() },
+      { target: "a", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" }, availableChoices(), true) },
+      { target: "b", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" }, availableChoices(), true) },
     ]);
 
-    // 恢复默认：清空记忆并写回默认对象（阻断旧配置重迁移）。
+    // 恢复默认：清空记忆、开关复位为 false，并写回默认对象（阻断旧配置重迁移）。
     await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".ps1" } }, "a");
     await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".pdf", choice: "externalDefault" } }, "a");
+    const framesBeforeReset = frames.length;
     await controller.handle({ type: "fileOpen/change", action: { type: "reset" } }, "b");
-    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [], removed: [], choices: {} });
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [], removed: [], choices: {}, openRealFileOnClick: false,
+    });
+    assert.deepEqual(relevantFrames(frames.slice(framesBeforeReset)), [
+      { target: "all", frame: filePref() },
+    ], "恢复默认把开关复位为 false 并广播");
+    const writesBeforeDefaultReset = state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length;
+    await controller.handle({ type: "fileOpen/change", action: { type: "reset" } }, "b");
+    assert.equal(
+      state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length,
+      writesBeforeDefaultReset + 1,
+      "已是默认值时 reset 仍写回默认对象",
+    );
   } finally {
     dispose();
   }
@@ -305,7 +358,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
 // 远端 / 不支持的记忆仍保留在 choices 与 globalState，只是 available 不含它。
 {
   resetTestConfig();
-  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: { ".pdf": "externalOther" } } });
+  const state = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: { ".pdf": "externalOther" }, openRealFileOnClick: false },
+  });
   const oldRemote = vscode.env.remoteName;
   Object.assign(vscode.env, { remoteName: "ssh-remote" });
   const { controller, frames, dispose } = makeHarness(state);
@@ -313,13 +368,14 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     controller.bindView("v");
     await controller.handle({ type: "ready" }, "v");
     const pref = filePreferenceFromLatest(frames);
-    assert.deepEqual(pref.available, ["vscode"]);
+    assert.deepEqual(pref.available, ["vscode", "vscodeReal"]);
     assert.deepEqual(pref.choices, { ".pdf": "externalOther" }, "不可用的记忆仍下发且不丢");
     await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".pdf", choice: "vscode" } }, "v");
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
       added: [],
       removed: [],
       choices: { ".pdf": "vscode" },
+      openRealFileOnClick: false,
     });
   } finally {
     Object.assign(vscode.env, { remoteName: oldRemote });
@@ -330,7 +386,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
 // 多窗口：ready / 重新打开面板 / refreshSpecialPreferences / 写入前会重读 globalState 的最新值。
 {
   resetTestConfig();
-  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {} } });
+  const state = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {}, openRealFileOnClick: false },
+  });
   const { controller, frames, dispose } = makeHarness(state);
   try {
     controller.bindView("v");
@@ -346,7 +404,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       enabled: [...DEFAULT_TOOLBAR_PREFERENCE.enabled, "tokens:full"], hidden: [],
     };
     await state.update(key, syncedToolbar);
-    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".exe"], removed: [], choices: { ".exe": "vscode" } });
+    await state.update(FILE_OPEN_PREFERENCE_KEY, {
+      added: [".exe"], removed: [], choices: { ".exe": "vscode" }, openRealFileOnClick: false,
+    });
     const beforeRefresh = frames.length;
     await controller.handle({ type: "refreshSpecialPreferences" }, "v");
     const refreshed = relevantFrames(frames.slice(beforeRefresh));
@@ -364,7 +424,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     ], "偏好未变时只回复请求视图");
 
     // 重新打开特殊配置面板也会读到最新值。
-    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [], removed: [".pdf"], choices: { ".pdf": "vscode" } });
+    await state.update(FILE_OPEN_PREFERENCE_KEY, {
+      added: [], removed: [".pdf"], choices: { ".pdf": "vscode" }, openRealFileOnClick: false,
+    });
     const beforePanel = frames.length;
     controller.openToolbarPreferences();
     const opened = relevantFrames(frames.slice(beforePanel));
@@ -374,12 +436,25 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       { target: "v", frame: panel },
     ], "移除 .pdf 并清除记忆后同步所有视图，面板仍只在活动视图打开");
 
-    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".csv"], removed: [], choices: {} });
+    await state.update(FILE_OPEN_PREFERENCE_KEY, {
+      added: [".csv"], removed: [], choices: {}, openRealFileOnClick: false,
+    });
     const beforeAdd = frames.length;
     await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".csv" } }, "v");
     assert.deepEqual(relevantFrames(frames.slice(beforeAdd)), [
       { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".csv"]) },
     ], "写入前发现另一窗口已添加同一类型时只广播一次");
+
+    // 另一窗口改开单击开关：刷新时整份偏好（含布尔）同步给所有视图。
+    await state.update(FILE_OPEN_PREFERENCE_KEY, {
+      added: [".csv"], removed: [], choices: {}, openRealFileOnClick: true,
+    });
+    const beforeToggleSync = frames.length;
+    await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+    assert.deepEqual(relevantFrames(frames.slice(beforeToggleSync)), [
+      { target: "v", frame: preference(syncedToolbar) },
+      { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".csv"], {}, availableChoices(), true) },
+    ], "另一窗口改开的单击开关随偏好帧同步");
 
     // 写入前重读：先并入其它窗口的更新，再应用本次动作，不覆盖别人。
     await state.update(key, DEFAULT_TOOLBAR_PREFERENCE);
@@ -400,12 +475,15 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       { target: "v", frame: preference(committed) },
       { target: "v", frame: preference(committed) },
     ], "写入中刷新与失败后回滚都不能显示未提交的工具栏值");
-    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".ps1"], removed: [], choices: {} });
+    await state.update(FILE_OPEN_PREFERENCE_KEY, {
+      added: [".ps1"], removed: [], choices: {}, openRealFileOnClick: false,
+    });
     await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".ps1", choice: "externalDefault" } }, "v");
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
       added: [".ps1"],
       removed: [],
       choices: { ".ps1": "externalDefault" },
+      openRealFileOnClick: false,
     });
   } finally {
     dispose();
@@ -416,7 +494,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
 {
   resetTestConfig();
   nativeErrors.length = 0;
-  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {} } });
+  const state = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {}, openRealFileOnClick: false },
+  });
   state.setOptimistic(true);
   const { controller, frames, dispose } = makeHarness(state);
   controller.bindView("a");
@@ -424,7 +504,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
   try {
     state.beforeNextUpdate(async () => { throw new Error("测试文件偏好写入失败"); });
     await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".exe" } }, "a");
-    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [".exe"], removed: [], choices: {} }, "夹具确认 get 已提前出现未提交值");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".exe"], removed: [], choices: {}, openRealFileOnClick: false,
+    }, "夹具确认 get 已提前出现未提交值");
     assert.deepEqual(relevantFrames(frames), [{ target: "a", frame: filePref() }], "失败只向发起视图回发旧值（回滚）");
     assert.ok(nativeErrors.some((message) => message.includes("Failed to save file opening preferences.")));
 
@@ -437,10 +519,31 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     // 下一笔动作从旧权威值出发，成功后覆盖存储并恢复信任。
     const beforeNext = frames.length;
     await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".ps1" } }, "b");
-    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [".ps1"], removed: [], choices: {} });
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".ps1"], removed: [], choices: {}, openRealFileOnClick: false,
+    });
     assert.deepEqual(relevantFrames(frames.slice(beforeNext)), [
       { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".ps1"]) },
     ]);
+
+    // 开关写入失败同样回滚：回发旧布尔，不读回提前可见的未提交值。
+    const beforeToggleFailure = frames.length;
+    state.beforeNextUpdate(async () => { throw new Error("测试开关写入失败"); });
+    await controller.handle({ type: "fileOpen/change", action: { type: "setOpenRealFileOnClick", value: true } }, "a");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".ps1"], removed: [], choices: {}, openRealFileOnClick: true,
+    }, "夹具确认开关的未提交值已提前可见");
+    assert.deepEqual(relevantFrames(frames.slice(beforeToggleFailure)), [
+      { target: "a", frame: filePref([...FILE_OPEN_EXTENSIONS, ".ps1"]) },
+    ], "开关写入失败只向发起视图回发旧布尔");
+    const beforeToggleRecovery = frames.length;
+    await controller.handle({ type: "fileOpen/change", action: { type: "setOpenRealFileOnClick", value: true } }, "b");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".ps1"], removed: [], choices: {}, openRealFileOnClick: true,
+    });
+    assert.deepEqual(relevantFrames(frames.slice(beforeToggleRecovery)), [
+      { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".ps1"], {}, availableChoices(), true) },
+    ], "开关下一笔成功写入从旧权威值恢复");
   } finally {
     dispose();
   }
@@ -465,6 +568,7 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       added: [],
       removed: [],
       choices: { ".pptx": "externalDefault", ".pdf": "vscode" },
+      openRealFileOnClick: false,
     }, "只迁移默认 22 项里的合法值，不读工作区值");
     assert.deepEqual(state.writes.map((w) => w.key), [FILE_OPEN_PREFERENCE_KEY]);
     assert.ok(!JSON.stringify(state.get(FILE_OPEN_PREFERENCE_KEY)).includes(".xls"), "工作区旧设置不迁移");
@@ -475,7 +579,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
 
     // 恢复默认写回空对象；重启后旧配置仍在，但不得再次迁移。
     await harness.controller.handle({ type: "fileOpen/change", action: { type: "reset" } }, "v");
-    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [], removed: [], choices: {} });
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [], removed: [], choices: {}, openRealFileOnClick: false,
+    });
     const writesAfterReset = state.writes.length;
     const restarted = makeHarness(state);
     try {
@@ -493,7 +599,9 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
 
   // 已有新数据：完全不读旧配置覆盖。
   const existing = fakeMemento({
-    [FILE_OPEN_PREFERENCE_KEY]: { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" } },
+    [FILE_OPEN_PREFERENCE_KEY]: {
+      added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" }, openRealFileOnClick: false,
+    },
   });
   const existingHarness = makeHarness(existing);
   try {
@@ -502,6 +610,7 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       added: [".exe"],
       removed: [".pdf"],
       choices: { ".exe": "externalDefault" },
+      openRealFileOnClick: false,
     });
     assert.equal(existing.writes.length, 0, "已有新偏好不写、不覆盖");
   } finally {
@@ -519,6 +628,7 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       added: [],
       removed: [],
       choices: { ".pdf": "externalOther" },
+      openRealFileOnClick: false,
     });
   } finally {
     unsupportedHarness.dispose();
@@ -545,10 +655,199 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
   }
 }
 
+// 旧 dshChat.openRealFileOnClick 迁移：只认显式全局布尔，已有类型偏好但缺布尔字段也迁一次。
+{
+  // 只有旧全局 true（工作区 false 不覆盖）：写回完整对象并广播 true。
+  resetTestConfig();
+  setTestConfigValue("openRealFileOnClick", true);
+  setTestWorkspaceConfigValue("openRealFileOnClick", false);
+  const state = fakeMemento();
+  const harness = makeHarness(state);
+  try {
+    await flush();
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [], removed: [], choices: {}, openRealFileOnClick: true,
+    }, "旧全局 true 迁移为显式布尔，不读工作区 false");
+    assert.deepEqual(state.writes.map((w) => w.key), [FILE_OPEN_PREFERENCE_KEY]);
+    harness.controller.bindView("v");
+    await harness.controller.handle({ type: "ready" }, "v");
+    assert.strictEqual(filePreferenceFromLatest(harness.frames).openRealFileOnClick, true, "迁移后偏好帧带 true");
+    // 旧设置随后改成 false，重启不得重导入（新字段已存在）。
+    setTestConfigValue("openRealFileOnClick", false);
+    const writesAfterMigration = state.writes.length;
+    const restarted = makeHarness(state);
+    try {
+      await flush();
+      assert.equal(state.writes.length, writesAfterMigration, "迁移写回后不重复迁移");
+      restarted.controller.bindView("r");
+      await restarted.controller.handle({ type: "ready" }, "r");
+      assert.strictEqual(filePreferenceFromLatest(restarted.frames).openRealFileOnClick, true, "重启后保留迁移值");
+    } finally {
+      restarted.dispose();
+    }
+  } finally {
+    harness.dispose();
+  }
+
+  // 旧显式 false 也写回一次，作为已迁移标记。
+  resetTestConfig();
+  setTestConfigValue("openRealFileOnClick", false);
+  const falseState = fakeMemento();
+  const falseHarness = makeHarness(falseState);
+  try {
+    await flush();
+    assert.deepEqual(falseState.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [], removed: [], choices: {}, openRealFileOnClick: false,
+    }, "旧全局显式 false 也写回显式 false");
+    assert.equal(falseState.writes.length, 1);
+  } finally {
+    falseHarness.dispose();
+  }
+
+  // 工作区 true、global 无值：不迁移、不写盘。
+  resetTestConfig();
+  setTestWorkspaceConfigValue("openRealFileOnClick", true);
+  const workspaceOnlyState = fakeMemento();
+  const workspaceOnlyHarness = makeHarness(workspaceOnlyState);
+  try {
+    await flush();
+    assert.equal(workspaceOnlyState.writes.length, 0, "工作区旧设置不迁移");
+    assert.equal(workspaceOnlyState.get(FILE_OPEN_PREFERENCE_KEY), undefined);
+    workspaceOnlyHarness.controller.bindView("w");
+    await workspaceOnlyHarness.controller.handle({ type: "ready" }, "w");
+    assert.strictEqual(
+      filePreferenceFromLatest(workspaceOnlyHarness.frames).openRealFileOnClick,
+      false,
+      "只读工作区值时为默认 false",
+    );
+  } finally {
+    workspaceOnlyHarness.dispose();
+  }
+
+  // 已有类型偏好的旧存储（缺布尔字段）：并入旧全局 true 后写回，保留已有类型偏好。
+  resetTestConfig();
+  setTestConfigValue("openRealFileOnClick", true);
+  const oldShapeState = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" } },
+  });
+  const oldShapeHarness = makeHarness(oldShapeState);
+  try {
+    await flush();
+    assert.deepEqual(oldShapeState.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" }, openRealFileOnClick: true,
+    }, "旧类型偏好保留并补入迁移的布尔");
+    assert.equal(oldShapeState.writes.length, 1);
+    oldShapeHarness.controller.bindView("v");
+    await oldShapeHarness.controller.handle({ type: "ready" }, "v");
+    assert.deepEqual(
+      filePreferenceFromLatest(oldShapeHarness.frames),
+      filePreference(
+        [...FILE_OPEN_EXTENSIONS.filter((ext) => ext !== ".pdf"), ".exe"],
+        { ".exe": "externalDefault" },
+        availableChoices(),
+        true,
+      ),
+    );
+  } finally {
+    oldShapeHarness.dispose();
+  }
+
+  // 旧存储缺布尔字段、旧全局无值：不写盘，按默认 false。
+  resetTestConfig();
+  const oldShapeNoLegacyState = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: { ".pdf": "vscode" } },
+  });
+  const oldShapeNoLegacyHarness = makeHarness(oldShapeNoLegacyState);
+  try {
+    await flush();
+    assert.equal(oldShapeNoLegacyState.writes.length, 0, "没有可迁移的旧值时旧存储不写盘");
+    oldShapeNoLegacyHarness.controller.bindView("v");
+    await oldShapeNoLegacyHarness.controller.handle({ type: "ready" }, "v");
+    const pref = filePreferenceFromLatest(oldShapeNoLegacyHarness.frames);
+    assert.strictEqual(pref.openRealFileOnClick, false);
+    assert.deepEqual(pref.choices, { ".pdf": "vscode" });
+  } finally {
+    oldShapeNoLegacyHarness.dispose();
+  }
+
+  // 新字段已存在但坏值：不再读旧全局 true，归一为 false。
+  resetTestConfig();
+  setTestConfigValue("openRealFileOnClick", true);
+  const badValueState = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {}, openRealFileOnClick: "yes" },
+  });
+  const badValueHarness = makeHarness(badValueState);
+  try {
+    await flush();
+    assert.equal(badValueState.writes.length, 0, "字段已存在（坏值）不读旧项、不写盘");
+    badValueHarness.controller.bindView("v");
+    await badValueHarness.controller.handle({ type: "ready" }, "v");
+    assert.strictEqual(
+      filePreferenceFromLatest(badValueHarness.frames).openRealFileOnClick,
+      false,
+      "坏值按 false 防止意外启用",
+    );
+  } finally {
+    badValueHarness.dispose();
+  }
+
+  // 新字段显式 false + 旧全局 true：新字段权威，不重导入。
+  resetTestConfig();
+  setTestConfigValue("openRealFileOnClick", true);
+  const explicitFalseState = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {}, openRealFileOnClick: false },
+  });
+  const explicitFalseHarness = makeHarness(explicitFalseState);
+  try {
+    await flush();
+    assert.equal(explicitFalseState.writes.length, 0, "新字段已存在不读旧项");
+    explicitFalseHarness.controller.bindView("v");
+    await explicitFalseHarness.controller.handle({ type: "ready" }, "v");
+    assert.strictEqual(
+      filePreferenceFromLatest(explicitFalseHarness.frames).openRealFileOnClick,
+      false,
+      "显式 false 挡住旧全局 true",
+    );
+  } finally {
+    explicitFalseHarness.dispose();
+  }
+
+  // 恢复默认把迁移来的 true 复位为 false，写回后旧全局值不再重导入。
+  resetTestConfig();
+  setTestConfigValue("openRealFileOnClick", true);
+  const resetState = fakeMemento();
+  const resetHarness = makeHarness(resetState);
+  try {
+    await flush();
+    resetHarness.controller.bindView("v");
+    await resetHarness.controller.handle({ type: "ready" }, "v");
+    await resetHarness.controller.handle({ type: "fileOpen/change", action: { type: "reset" } }, "v");
+    assert.deepEqual(resetState.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [], removed: [], choices: {}, openRealFileOnClick: false,
+    }, "恢复默认重置为 false");
+    const writesAfterReset = resetState.writes.length;
+    const restarted = makeHarness(resetState);
+    try {
+      await flush();
+      assert.equal(resetState.writes.length, writesAfterReset, "恢复默认后不重导入旧全局 true");
+      restarted.controller.bindView("r");
+      await restarted.controller.handle({ type: "ready" }, "r");
+      assert.strictEqual(filePreferenceFromLatest(restarted.frames).openRealFileOnClick, false);
+    } finally {
+      restarted.dispose();
+    }
+  } finally {
+    resetHarness.dispose();
+  }
+  resetTestConfig();
+}
+
 // 特殊配置命令路由与刷新帧：固定命令，不接受界面传命令名。
 {
   resetTestConfig();
-  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {} } });
+  const state = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {}, openRealFileOnClick: false },
+  });
   const { controller, frames, dispose } = makeHarness(state);
   controller.bindView("v");
   await controller.handle({ type: "ready" }, "v");
@@ -596,7 +895,7 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     assert.deepEqual(state.get(key), toolbarCommitted, "文件偏好迁移阻塞时工具栏写入仍独立完成");
     assert.deepEqual(
       state.writes.filter((write) => write.key === FILE_OPEN_PREFERENCE_KEY).map((write) => write.value),
-      [{ added: [], removed: [], choices: { ".pdf": "vscode" } }],
+      [{ added: [], removed: [], choices: { ".pdf": "vscode" }, openRealFileOnClick: false }],
       "后续文件偏好动作排在迁移写入之后，不越过它",
     );
     assert.deepEqual(
@@ -611,12 +910,13 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       added: [".exe"],
       removed: [],
       choices: { ".pdf": "vscode" },
+      openRealFileOnClick: false,
     }, "释放迁移后，排队的添加动作在迁移值之上合并");
     assert.deepEqual(
       state.writes.filter((write) => write.key === FILE_OPEN_PREFERENCE_KEY).map((write) => write.value),
       [
-        { added: [], removed: [], choices: { ".pdf": "vscode" } },
-        { added: [".exe"], removed: [], choices: { ".pdf": "vscode" } },
+        { added: [], removed: [], choices: { ".pdf": "vscode" }, openRealFileOnClick: false },
+        { added: [".exe"], removed: [], choices: { ".pdf": "vscode" }, openRealFileOnClick: false },
       ],
     );
     assert.deepEqual(

@@ -2459,7 +2459,8 @@ export function CommandRow({ command, node }: { command: CommandRunView; node: N
  * 芯片带清单坐标时**普通点击是看改动**（`diff`：宿主打开本轮快照对比；没有可用
  * 对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git），按住 Alt 才
  * 打开可编辑的本机原件；没有坐标时普通单击直接打开文件，本机原件或只读跟随
- * `dshChat.openRealFileOnClick`。Ctrl/Cmd/Shift 始终保留原来的只读直接打开。
+ * 特殊配置「文件打开方式」的 `FileOpenPreference.openRealFileOnClick`。
+ * Ctrl/Cmd/Shift 始终保留原来的只读直接打开。
  * 产物和交付使用同一套点击语义，由是否命中本轮改动清单决定。
  */
 export function FileChips({

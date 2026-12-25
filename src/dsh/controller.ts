@@ -80,15 +80,12 @@ import {
   type ExternalOpenMode,
 } from "./externalOpen";
 import {
-  EMPTY_FILE_OPEN_PREFERENCE,
   FILE_OPEN_PREFERENCE_KEY,
   applyFileOpenPreferenceAction,
   effectiveFileOpenChoice,
   enabledFileOpenExtensions,
   fileOpenPreferenceFromStored,
-  legacyGlobalFileOpenChoices,
-  migrateLegacyFileOpenChoices,
-  normalizeStoredFileOpenPreference,
+  initialFileOpenPreference,
   type StoredFileOpenPreference,
 } from "./fileOpenPreferences";
 import {
@@ -398,17 +395,6 @@ const SCHEDULE_HISTORY_PAGE = 20;
 function readDiffLayout(): DiffLayout {
   const value = vscode.workspace.getConfiguration("dshChat").get<string>("diffLayout");
   return value === "unified" || value === "split" ? value : "auto";
-}
-
-/**
- * 文件链接单击是否直接打开可编辑的本机原件（`dshChat.openRealFileOnClick`）。
- *
- * 只认布尔 `true`：缺省、手写 settings.json 里的坏值一律当关闭，界面发帧时
- * `real` 为 false。这一轴只影响 VS Code 档的本机原件 / 只读，外部程序档始终走同一份
- * 本机原件校验；准入与回退全在宿主 `openFile` 里，这里不另做本机校验。
- */
-function readOpenRealFileOnClick(): boolean {
-  return vscode.workspace.getConfiguration("dshChat").get<boolean>("openRealFileOnClick") === true;
 }
 
 /** 严格校验 webview 的 `openWith` 枚举；其它值一律视为未请求外部动作。 */
@@ -1936,26 +1922,13 @@ export class ChatController implements vscode.Disposable {
       this.state,
       normalizeToolbarPreference(this.state.get(TOOLBAR_PREFERENCE_KEY)),
     );
-    // 文件打开偏好：已有新 globalState 键就只认它（新键存在本身即迁移标记，恢复默认后
-    // 写回的默认对象也会挡住旧配置重导入）；没有才读旧设置的 globalValue 迁移一次。
-    const storedFileOpenPreference = this.state.get(FILE_OPEN_PREFERENCE_KEY);
-    let fileOpenInitial: StoredFileOpenPreference;
-    let migrateFileOpen = false;
-    if (storedFileOpenPreference !== undefined) {
-      fileOpenInitial = normalizeStoredFileOpenPreference(storedFileOpenPreference);
-    } else {
-      const migrated = migrateLegacyFileOpenChoices(legacyGlobalFileOpenChoices());
-      if (Object.keys(migrated).length > 0) {
-        fileOpenInitial = normalizeStoredFileOpenPreference({ choices: migrated });
-        migrateFileOpen = true;
-      } else {
-        fileOpenInitial = EMPTY_FILE_OPEN_PREFERENCE;
-      }
-    }
+    // 文件打开偏好：旧设置的读取、一次性迁移与归一都收在 initialFileOpenPreference；
+    // 存储带显式布尔字段后（含恢复默认写回的默认对象）不再读旧项。
+    const fileOpenInitial = initialFileOpenPreference(this.state.get(FILE_OPEN_PREFERENCE_KEY));
     this.fileOpenPreferenceStore = createFileOpenPreferenceStore(
       this.state,
-      fileOpenInitial,
-      migrateFileOpen
+      fileOpenInitial.value,
+      fileOpenInitial.migrated
         ? (error) => log(`[fileOpen] 迁移旧文件打开方式失败：${this.describeError(error)}`)
         : undefined,
     );
@@ -3123,8 +3096,6 @@ export class ChatController implements vscode.Disposable {
     return {
       locale: () => readLanguage(),
       diffLayout: () => readDiffLayout(),
-      /** 文件链接单击直接打开本机原件（缺省 false：单击只读副本，Alt 仍开本机原件）。 */
-      openRealFileOnClick: () => readOpenRealFileOnClick(),
       /** 界面字号（px）；undefined = auto，跟随 VS Code 注入的字号。 */
       fontSizePx: () => readFontSize(),
       /** 问卷一次展开几道题（多于它就依次问答；0 = 始终全部展开）。 */
@@ -4507,10 +4478,10 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 配置里改了语言、文件链接的单击档、字号或问卷一次展开的题数：推给界面。
+   * 配置里改了语言、字号或问卷一次展开的题数：推给界面。
    *
    * 它们都**不需要**重载 webview：语言是纯词典切换（界面用 `locale` 选字典），
-   * 单击档是一个布尔，其余是数字。重载会丢掉滚动位置与展开状态，代价不成比例。
+   * 其余是数字。重载会丢掉滚动位置与展开状态，代价不成比例。
    * 工作步骤展示来自 Host 设置，由 `applyTranscriptView` 推帧。
    */
   refreshAppearance(): void {
@@ -4518,7 +4489,6 @@ export class ChatController implements vscode.Disposable {
       type: "patch",
       patch: {
         locale: readLanguage(),
-        openRealFileOnClick: readOpenRealFileOnClick(),
         /** 0（auto）时为 undefined，过线成 null，界面清掉 `--font-size` 回到 VS Code 字号 */
         fontSizePx: readFontSize(),
         questionBatch: readQuestionBatch(),

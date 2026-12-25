@@ -951,7 +951,7 @@ export interface Texts {
   moreActions: string;
   extensionSettings: string;
   moreShowDiagnostics: string;
-  /** 特殊配置对话框的共用标题（工具栏保留优先级 + 文件类型打开方式两个页签）。 */
+  /** 特殊配置对话框的共用标题（工具栏保留优先级 + 文件打开方式两个页签）。 */
   specialPreferencesTitle: string;
   toolbarPreferencesTitle: string;
   toolbarPreferencesIntro: string;
@@ -966,8 +966,11 @@ export interface Texts {
   toolbarPreferencesEnableItem: (name: string) => string;
   toolbarPreferencesMoveUp: (name: string) => string;
   toolbarPreferencesMoveDown: (name: string) => string;
-  /** 特殊配置的「文件类型打开方式」页签。 */
+  /** 特殊配置的「文件打开方式」页签。 */
   filePreferencesTitle: string;
+  /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
+  filePreferencesOpenRealLabel: string;
+  filePreferencesOpenRealDescription: string;
   filePreferencesIntro: string;
   filePreferencesListTitle: string;
   filePreferencesFilter: string;

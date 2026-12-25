@@ -8563,7 +8563,48 @@ textarea.composer-input {
   display: none;
 }
 
-/* 文件类型打开方式：添加表单、状态与逐项的方式选择。 */
+/* 文件打开方式：顶部开关与说明。 */
+.file-preferences-opening {
+  min-width: 0;
+  padding-bottom: calc(8 * var(--dp));
+  border-bottom: 1px solid var(--border);
+}
+
+.toolbar-preferences-body .file-preferences-opening {
+  margin-top: 0;
+}
+
+.file-preferences-opening-label {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: calc(6 * var(--dp));
+  min-width: 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.file-preferences-opening-label input {
+  flex: none;
+  margin: calc(2 * var(--dp)) 0 0;
+}
+
+.file-preferences-opening-label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toolbar-preferences-body .file-preferences-opening-description {
+  margin-top: calc(4 * var(--dp));
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.toolbar-preferences-body .file-preferences-intro {
+  margin-top: calc(8 * var(--dp));
+}
+
+/* 文件打开方式：添加表单、状态与逐项的方式选择。 */
 .file-preferences-add {
   display: flex;
   align-items: center;

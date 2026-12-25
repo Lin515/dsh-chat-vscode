@@ -1809,14 +1809,6 @@ export interface ChatState {
   /** 编辑类节点的 diff 排版（对应 dshChat.diffLayout）。 */
   diffLayout?: DiffLayout;
   /**
-   * 在 VS Code 中直接打开文件时请求可编辑的本机原件，而不是只读副本
-   * （对应 `dshChat.openRealFileOnClick`）。
-   *
-   * 只控制普通单击直接打开文件时的 VS Code 档，不改变打开方式选择、外部程序
-   * 或本轮改动对比。入口与修饰键规则见 `fileOpenPort.ts`。
-   */
-  openRealFileOnClick?: boolean;
-  /**
    * 文件芯片的改动种类表（键 = 芯片上的原样路径，值 = 宿主按执行世界判定的种类）。
    *
    * 宿主在会话加载与每轮写类调用后**整表**重算下发（patch 顶层合并，整表替换）；

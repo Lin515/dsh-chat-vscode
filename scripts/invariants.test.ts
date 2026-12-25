@@ -393,7 +393,6 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
           "dshChat.language",
           "dshChat.fontSize",
           "dshChat.questionBatch",
-          "dshChat.openRealFileOnClick",
         ],
       },
       {
@@ -412,6 +411,11 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     properties["dshChat.fileOpenChoices"],
     undefined,
     "文件打开偏好改存 globalState；旧 dshChat.fileOpenChoices 配置键不得留在清单",
+  );
+  assert.strictEqual(
+    properties["dshChat.openRealFileOnClick"],
+    undefined,
+    "单击打开本机原件已移入特殊配置「文件打开方式」；旧 dshChat.openRealFileOnClick 配置键不得留在清单",
   );
   console.log("invariants: 会执行命令 / 决定凭据去向 / 决定 TLS 信任的配置项锁在 machine 作用域，系统证书库开关默认开启 ✓");
 
@@ -900,7 +904,9 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   stored = applyFileOpenPreferenceAction(stored, { type: "add", extension: ".exe" });
   stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "externalDefault" });
   stored = applyFileOpenPreferenceAction(stored, { type: "remove", extension: ".pdf" });
-  assert.deepStrictEqual(stored, { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" } });
+  assert.deepStrictEqual(stored, {
+    added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" }, openRealFileOnClick: false,
+  });
   assert.deepStrictEqual(
     applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "ask" }).choices,
     {},
@@ -920,7 +926,32 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     added: [],
     removed: [],
     choices: {},
+    openRealFileOnClick: false,
   });
+  const realClick = applyFileOpenPreferenceAction(stored, { type: "setOpenRealFileOnClick", value: true });
+  assert.deepStrictEqual(realClick, {
+    added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" }, openRealFileOnClick: true,
+  });
+  assert.strictEqual(
+    applyFileOpenPreferenceAction(realClick, { type: "setOpenRealFileOnClick", value: "true" }),
+    realClick,
+    "非布尔开关值无效",
+  );
+  assert.strictEqual(
+    applyFileOpenPreferenceAction(realClick, { type: "setOpenRealFileOnClick", value: true }),
+    realClick,
+    "同值开关无效",
+  );
+  assert.strictEqual(
+    applyFileOpenPreferenceAction(realClick, { type: "add", extension: ".exe" }).openRealFileOnClick,
+    true,
+    "类型动作保留开关",
+  );
+  assert.strictEqual(
+    applyFileOpenPreferenceAction(realClick, { type: "reset" }).openRealFileOnClick,
+    false,
+    "恢复默认把开关复位为 false",
+  );
 
   // 旧配置只迁移默认 22 项里的合法值；不可用的 choice 仍保留，读取时按询问处理。
   assert.deepStrictEqual(
@@ -947,11 +978,13 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     Object.keys(section.properties ?? {}),
   );
   assert.ok(!configured.includes("dshChat.fileOpenChoices"), "旧 dshChat.fileOpenChoices 已从清单删除");
+  assert.ok(!configured.includes("dshChat.openRealFileOnClick"), "旧 dshChat.openRealFileOnClick 已从清单删除");
   const controllerSource = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
   assert.ok(
-    !/dshChat\.fileOpenChoices|readFileOpenPreference|saveFileOpenPreference/.test(controllerSource),
+    !/dshChat\.fileOpenChoices|dshChat\.openRealFileOnClick|readOpenRealFileOnClick|readFileOpenPreference|saveFileOpenPreference/.test(controllerSource),
     "控制器不再直接读写旧配置",
   );
+  assert.ok(/initialFileOpenPreference/.test(controllerSource), "控制器构造期走 fileOpenPreferences 的初始化迁移函数");
   assert.ok(/FILE_OPEN_PREFERENCE_KEY/.test(controllerSource), "控制器使用 globalState 新偏好键");
   console.log("invariants: 文件打开偏好存 globalState 差量、旧配置只迁移有效项、不可用记忆保留 ✓");
 }

@@ -16,17 +16,19 @@ interface FilePreferencesProps {
 type AddError = { kind: "invalid" } | { kind: "duplicate"; extension: string };
 
 /**
- * 特殊配置的「文件类型打开方式」页签。
+ * 特殊配置的「文件打开方式」页签。
  *
- * 只镜像宿主下发的权威偏好：启用的扩展名、已记住的方式与当前环境可用的方式。
- * 所有增删 / 改方式 / 重置都只经 `onChange` 发出动作，不在本地先改列表或记忆；
- * 未记住即「每次询问」，已记住但当前不可用的方式保留显示并由宿主按询问处理。
+ * 顶部是普通单击直接打开文件的入口是否默认打开本机原件的开关，下面按宿主下发的启用类型
+ * 逐项选择打开方式。只镜像宿主下发的权威偏好：启用的扩展名、已记住的方式、当前环境可用
+ * 的方式与开关状态。所有改开关 / 增删 / 改方式 / 重置都只经 `onChange` 发出动作，不在
+ * 本地先改；未记住即「每次询问」，已记住但当前不可用的方式保留显示并由宿主按询问处理。
  */
 export function FilePreferences({ preference, onChange }: FilePreferencesProps) {
   const texts = useTexts();
   const addTitleId = useId();
   const listTitleId = useId();
   const errorId = useId();
+  const openingDescriptionId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const pendingAdd = useRef<string | null>(null);
@@ -102,7 +104,24 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
 
   return (
     <>
-      <p>{texts.filePreferencesIntro}</p>
+      <section className="file-preferences-opening">
+        <label className="file-preferences-opening-label">
+          <input
+            type="checkbox"
+            data-file-opening-toggle=""
+            checked={preference.openRealFileOnClick}
+            aria-describedby={openingDescriptionId}
+            onChange={(event) => {
+              onChange({ type: "setOpenRealFileOnClick", value: event.target.checked });
+            }}
+          />
+          <span>{texts.filePreferencesOpenRealLabel}</span>
+        </label>
+        <p id={openingDescriptionId} className="file-preferences-opening-description">
+          {texts.filePreferencesOpenRealDescription}
+        </p>
+      </section>
+      <p className="file-preferences-intro">{texts.filePreferencesIntro}</p>
       <section aria-labelledby={addTitleId}>
         <h3 id={addTitleId}>{texts.filePreferencesAddLabel}</h3>
         <form className="file-preferences-add" onSubmit={submitAdd} noValidate>

@@ -460,6 +460,22 @@
                 previewNotifications = (snapshot.notifications || []).slice();
                 previewNotificationSession = snapshot.session ? snapshot.session.id : null;
                 window.__push({ type: "state", state: snapshot });
+                // 文件打开入口的单击档（特殊配置「文件打开方式」的 `openRealFileOnClick`）：
+                // `?realClick=1` 看「普通单击已走本机原件」的悬停形态。偏好由宿主单独下发，
+                // 不从会话快照读取；形状照宿主下发的偏好（默认 22 项、无记忆、VS Code 两种方式）。
+                window.__push({
+                  type: "fileOpen/preference",
+                  preference: {
+                    extensions: [
+                      ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm",
+                      ".odt", ".ods", ".odp", ".rtf", ".wps", ".et", ".dps", ".html", ".htm",
+                      ".xhtml", ".shtml", ".pdf", ".epub"
+                    ],
+                    choices: {},
+                    available: ["vscode", "vscodeReal"],
+                    openRealFileOnClick: new URLSearchParams(location.search).get("realClick") === "1"
+                  }
+                });
                 // 多根工作区 / 历史范围：帧来自真实 ChatController（见下方 loader），
                 // 只有 `?roots=1` 才加载；默认预览与 `?empty=1` / `?lock=1` 都不受影响。
                 if (new URLSearchParams(location.search).get("roots") === "1" && typeof window.__multiRootHistoryLoad === "function") {
@@ -1188,9 +1204,6 @@
           // 收起后显示的回复（官方 `ui-chat.foldedReplies`）：`?replies=final` 看仅最终回答；
           // 缺省为全部回复。
           foldedReplies: query.get("replies") === "final" ? "final" : "all",
-          // 文件链接单击档（`dshChat.openRealFileOnClick`）：`?realClick=1` 看
-          // 「普通单击已走本机原件」的悬停形态（Alt 提示省掉，HTML 浏览器提示保留）。
-          openRealFileOnClick: flag("realClick"),
           // 界面字号（整数 px，`dshChat.fontSize`）：undefined = auto（配置为 0 或坏值）。
           // `?font=16` 直接看某一个字号下的整套尺度——走的是真实通路：宿主下发的就是
           // 这个字段，界面自己据此写 `--font-size` 并推算倍率（见 src/webview/uiScale.ts）。

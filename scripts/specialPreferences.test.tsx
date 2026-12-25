@@ -1,9 +1,10 @@
 /**
- * 特殊配置（工具栏保留优先级 + 文件类型打开方式）的界面回归。
+ * 特殊配置（工具栏保留优先级 + 文件打开方式）的界面回归。
  *
  * jsdom 先建立，再把生产组件打成独立 IIFE 放进该 realm 里加载；不连接 DSH、不写设置。
- * 覆盖：双页签切换与键盘、各自重置、文件类型的三种状态、可用 / 不支持方式、增删 / 加回、
- * 无效与重复输入、宿主回帧权威、新增行滚入可见区、英文文案与窄栏样式。
+ * 覆盖：双页签切换与键盘、各自重置、顶部单击打开本机原件开关、文件类型的三种状态、
+ * 可用 / 不支持方式、增删 / 加回、无效与重复输入、宿主回帧权威、新增行滚入可见区、
+ * 英文文案与窄栏样式。
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
  */
 import { createRequire } from "node:module";
@@ -61,6 +62,7 @@ try {
     extensions: [".md"],
     choices: { ".md": "vscode" as const },
     available: ["vscode" as const],
+    openRealFileOnClick: true,
   };
   if (initialState.fileOpenPreference !== DEFAULT_FILE_OPEN_PREFERENCE) {
     throw new Error("初始 fileOpenPreference 应为 DEFAULT_FILE_OPEN_PREFERENCE");
@@ -68,9 +70,10 @@ try {
   if (
     initialState.fileOpenPreference.extensions !== FILE_OPEN_EXTENSIONS ||
     initialState.fileOpenPreference.extensions.length !== 22 ||
-    initialState.fileOpenPreference.available.join(",") !== "vscode"
+    initialState.fileOpenPreference.available.join(",") !== "vscode,vscodeReal" ||
+    initialState.fileOpenPreference.openRealFileOnClick !== false
   ) {
-    throw new Error("初始文件打开偏好应为默认 22 项 + vscode 占位");
+    throw new Error("初始文件打开偏好应为默认 22 项 + vscode / vscodeReal 占位 + 单击开关关闭");
   }
   const applied = reducer(initialState, { type: "fileOpen/preference", preference });
   if (applied.fileOpenPreference !== preference) throw new Error("reducer 应原样镜像宿主下发的 fileOpen/preference");
@@ -110,6 +113,17 @@ try {
   expect(".special-preferences-panel", ["min-height: 0", "flex: 1 1 auto"]);
   expect(".special-preferences-panel[hidden]", ["display: none"]);
   expect(".toolbar-preferences-body", ["flex: 1 1 auto", "min-height: 0", "overflow: auto"]);
+  expect(".file-preferences-opening", ["min-width: 0", "padding-bottom", "border-bottom"]);
+  expect(".toolbar-preferences-body .file-preferences-opening", ["margin-top: 0"]);
+  expect(".file-preferences-opening-label", [
+    "display: flex", "align-items: flex-start", "min-width: 0", "flex-wrap: nowrap",
+  ]);
+  expect(".file-preferences-opening-label input", ["flex: none"]);
+  expect(".file-preferences-opening-label span", ["min-width: 0", "overflow-wrap: anywhere"]);
+  expect(".toolbar-preferences-body .file-preferences-opening-description", [
+    "overflow-wrap: anywhere", "font-size: var(--font-size-xs)",
+  ]);
+  expect(".toolbar-preferences-body .file-preferences-intro", ["margin-top"]);
   expect(".file-preferences-add", ["flex-wrap: wrap"]);
   expect(".file-preferences-input", ["min-width: 0", "max-width: 100%"]);
   expect(".file-preferences-filter", ["min-width: 0", "max-width: 100%"]);
@@ -128,5 +142,5 @@ try {
   expect(".file-preference-actions", ["display: flex", "min-width: 0", "max-width: 100%"]);
   expect(".file-preference-select", ["min-width: 0", "max-width: 100%", "text-overflow: ellipsis"]);
   expect(".toolbar-preferences-body .file-preference-warning", ["color: var(--warning)", "overflow-wrap: anywhere"]);
-  console.log("specialPreferences: 双页签 / 文件类型行的窄栏与省略样式 ✓");
+  console.log("specialPreferences: 双页签 / 顶部开关 / 文件类型行的窄栏与省略样式 ✓");
 }

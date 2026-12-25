@@ -54,7 +54,7 @@ function outputChannel(): vscode.OutputChannel {
 const log = createHostLog(() => outputChannel());
 
 export function activate(context: vscode.ExtensionContext): void {
-  // 特殊配置（工具栏保留优先级、文件类型打开方式）统一保存在 globalState 中，
+  // 特殊配置（工具栏保留优先级、文件打开方式）统一保存在 globalState 中，
   // 键清单只由 controller 导出，这里一次性登记给 VS Code Settings Sync。
   context.globalState.setKeysForSync(SPECIAL_PREFERENCE_KEYS);
 
@@ -526,7 +526,7 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       if (document === selectionSourceEditor?.document) clearEditorSelection("源文档已关闭");
     }),
 
-    // 界面相关配置（diff 排版 / 文件链接单击档 / 语言 / 字号 / 问卷题数）
+    // 界面相关配置（diff 排版 / 语言 / 字号 / 问卷题数）
     // 改了即时生效，不必重载窗口。它们都是纯显示层：重载会丢掉滚动位置与展开状态，
     // 代价不成比例。工作步骤展示来自 Host 设置，不走 VS Code 配置（见 controller 的
     // applyTranscriptView）。
@@ -534,7 +534,6 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       if (event.affectsConfiguration("dshChat.diffLayout")) controller.refreshDiffLayout();
       if (
         event.affectsConfiguration("dshChat.language") ||
-        event.affectsConfiguration("dshChat.openRealFileOnClick") ||
         event.affectsConfiguration("dshChat.fontSize") ||
         event.affectsConfiguration("dshChat.questionBatch")
       ) {
