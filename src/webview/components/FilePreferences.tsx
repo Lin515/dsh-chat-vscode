@@ -21,7 +21,8 @@ interface FilePreferencesProps {
  * 的方式与开关状态。所有改开关 / 增删 / 改方式 / 重置都只经 `onChange` 发出动作，不在
  * 本地先改；未记住即「每次询问」，已记住但当前不可用的方式保留显示并由宿主按询问处理。
  *
- * 添加与筛选共用同一个输入框：输入按扩展名子串实时筛选（可带前导点、不区分大小写），
+ * 列表按扩展名字母升序展示（复制后排序，不改宿主数组与添加顺序），筛选结果同样按此
+ * 顺序。添加与筛选共用同一个输入框：输入按扩展名子串实时筛选（可带前导点、不区分大小写），
  * 规范化后与已有类型完全匹配时禁用添加且回车不重发；部分匹配或无匹配仍可添加不同的
  * 合法类型。提交后清空输入，宿主回帧把新行滚入可见区并交接焦点；回帧前用户已继续输入
  * 则取消这次过时的焦点交接，不改动新内容。
@@ -38,10 +39,11 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
   const filterTerm = draft.trim().toLowerCase().replace(/^\.+/, "");
+  const sortedExtensions = [...preference.extensions].sort();
   const visibleExtensions =
     filterTerm === ""
-      ? preference.extensions
-      : preference.extensions.filter((extension) => extension.includes(filterTerm));
+      ? sortedExtensions
+      : sortedExtensions.filter((extension) => extension.includes(filterTerm));
   const normalizedDraft = normalizeFileExtension(draft);
   const duplicate =
     normalizedDraft !== undefined && preference.extensions.includes(normalizedDraft);

@@ -250,6 +250,7 @@ export async function run(): Promise<{ checks: number }> {
       available: ["vscode", "vscodeReal", "externalDefault"],
       openRealFileOnClick: false,
     };
+    const hostFileOrder = json(file.extensions);
     render();
     check(
       visiblePanel().querySelector(".file-preferences-intro") === null &&
@@ -261,9 +262,10 @@ export async function run(): Promise<{ checks: number }> {
       "旧说明与独立筛选文案已从词典移除",
     );
     check(
-      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.md,.pptx",
-      "按宿主顺序渲染已启用类型",
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".md,.pdf,.pptx",
+      "完整列表按扩展名字母升序渲染，而非宿主添加顺序",
     );
+    check(json(file.extensions) === hostFileOrder, "排序不原地修改宿主下发的扩展名数组");
     check(rowStatus(".pdf") === "saved" && warningOf(".pdf") === null, "已记住状态由选择器回显，不再重复状态文字");
     check(rowStatus(".md") === "ask" && warningOf(".md") === null, "未记住状态为每次询问且无额外提示");
     check(selectOf(".md").value === "ask", "未记住的选择器值是每次询问");
@@ -428,13 +430,18 @@ export async function run(): Promise<{ checks: number }> {
     check(json(fileActions) === json([{ type: "add", extension: ".csv" }]), "无点 / 大写 / 带空白输入规范化后提交 add");
     check(input.value === "" && host.querySelector(".file-preferences-error") === null, "提交后清空输入与错误");
     check(
-      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.md,.pptx",
-      "提交后先恢复显示全部已配置类型",
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".md,.pdf,.pptx",
+      "提交后先恢复显示全部已配置类型，仍按字母升序",
     );
     fileActions = [];
     scrolled.length = 0;
     file = { ...file, extensions: [...file.extensions, ".csv"] };
     render();
+    check(
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".csv,.md,.pdf,.pptx",
+      "新增 .csv 插入到字母升序首位，而不是追加到末尾",
+    );
+    check(json(file.extensions) === json([".pdf", ".md", ".pptx", ".csv"]), "新增回帧的宿主数组仍保持添加顺序");
     check(rowStatus(".csv") === "ask", "新添加类型默认为每次询问");
     check(scrolled.includes(".csv"), "宿主回帧后把新增行滚入可见区");
     check(document.activeElement === selectOf(".csv"), "键盘添加后可直接选择新类型的打开方式");
@@ -445,6 +452,10 @@ export async function run(): Promise<{ checks: number }> {
     check(json(lastFile()) === json({ type: "add", extension: ".foo" }), "添加按钮提交 add");
     file = { ...file, extensions: [...file.extensions, ".foo"] };
     render();
+    check(
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".csv,.foo,.md,.pdf,.pptx",
+      "新增 .foo 按字母升序插入到 .csv 与 .md 之间",
+    );
     check(scrolled.includes(".foo"), "再次添加也把新行滚入可见区");
 
     // ---------- 移除：宿主回帧后消失；键盘移除把焦点交回添加框 ----------
@@ -583,14 +594,21 @@ export async function run(): Promise<{ checks: number }> {
     submitAdd();
     check(fileActions.length === 0, "完全匹配时回车不重发 add");
     flushSync(() => { setInput(unified, ".P"); });
-    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.pptx", "带点包含匹配且保持宿主顺序");
+    check(
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.pptx",
+      "带点包含匹配且筛选结果按字母升序",
+    );
+    check(json(file.extensions) === json([".pdf", ".md", ".pptx"]), "筛选同样不原地修改宿主数组");
     check(
       !addButton().disabled &&
         visiblePanel().querySelector(".file-preferences-empty[role=status]") === null,
       "部分匹配不禁用添加，也不提示重复",
     );
     flushSync(() => { setInput(unified, "d"); });
-    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.md", "包含匹配筛出多个类型");
+    check(
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".md,.pdf",
+      "包含匹配筛出多个类型并按字母升序（.md 在 .pdf 前）",
+    );
     flushSync(() => { setInput(unified, "zzz"); });
     check(fileRows().length === 0, "无匹配时不渲染任何行");
     check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === zh.filePreferencesFilterNoMatch, "无匹配给中文简短提示");
@@ -628,7 +646,10 @@ export async function run(): Promise<{ checks: number }> {
     check(document.activeElement === field(), "宿主回帧不抢走新输入的焦点");
     check(fileRows().length === 0 && !scrolled.includes(".csv"), "输入变化取消过时的焦点交接与滚动");
     flushSync(() => { setInput(field(), ""); });
-    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.md,.pptx,.csv", "清空后展示新添加的 .csv 与全部类型");
+    check(
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".csv,.md,.pdf,.pptx",
+      "清空后展示新添加的 .csv 与全部类型，.csv 排在字母升序首位",
+    );
     check(rowStatus(".csv") === "ask", "新添加类型默认为每次询问");
 
     // 部分匹配时仍可添加不同的合法类型：筛选出 .pdf / .pptx 的同时添加 .p。
@@ -643,7 +664,11 @@ export async function run(): Promise<{ checks: number }> {
     check(json(fileActions) === json([{ type: "add", extension: ".p" }]), "部分匹配时可添加不同的合法类型 .p");
     file = { ...file, extensions: [...file.extensions, ".p"] };
     render();
-    check(field().value === "" && fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.md,.pptx,.csv,.p", "添加后清空筛选并展示含 .p 的全部类型");
+    check(
+      field().value === "" &&
+        fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".csv,.md,.p,.pdf,.pptx",
+      "添加后清空筛选并展示全部类型，.p 按字母升序插入 .md 与 .pdf 之间",
+    );
     check(scrolled.includes(".p") && document.activeElement === selectOf(".p"), "部分匹配添加后同样定位新行");
 
     // 筛选下键盘删除：发 remove，焦点交回添加框，输入保留；删后无匹配给筛选提示。
@@ -665,7 +690,10 @@ export async function run(): Promise<{ checks: number }> {
     check(field().value === "pdf" && fileRows().length === 0, "删除回帧后输入保留且不再显示已删行");
     check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === zh.filePreferencesFilterNoMatch, "删除后无匹配仍给筛选提示");
     flushSync(() => { setInput(field(), ""); });
-    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".md,.pptx,.csv,.p", "清空输入显示删除后的全部类型");
+    check(
+      fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".csv,.md,.p,.pptx",
+      "清空输入显示删除后的全部类型并保持字母升序",
+    );
 
     // 未添加任何类型时仍保留共用输入框，但空态优先于无匹配提示。
     open(toolbar, { extensions: [], choices: {}, available: ["vscode", "vscodeReal"], openRealFileOnClick: false }, zh);
