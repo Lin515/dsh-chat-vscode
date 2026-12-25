@@ -14836,9 +14836,11 @@ export class ChatController implements vscode.Disposable {
    * 单步完成：界面一次发回 `choice`（`null` = 取消）与 `remember`。只接受同一窗口、
    * 当前 `requestId`、绑定未变且属于 `prompt.choices` 的决定；取消、失效、替换、
    * `ready` 重载、窗口解绑与控制器销毁都会结算并清理挂起项，结果不可重放。
+   * 模态框展示宿主最终 stat 确认的完整绝对路径（`prompt.absolutePath`），不截成
+   * basename；决定只按 `requestId` / `choice` / `remember` 结算，不接受界面回传路径。
    */
   private chooseFileOpenMode(
-    path: string,
+    absolutePath: string,
     extension: string,
     choices: readonly FileOpenChoice[],
     viewId: string | undefined,
@@ -14849,7 +14851,7 @@ export class ChatController implements vscode.Disposable {
     this.cancelFileOpenPrompt(viewId, false);
     const prompt: FileOpenPrompt = {
       requestId: ++this.fileOpenRequestSeq,
-      fileName: basenameWorkspacePath(path) || path,
+      absolutePath,
       extension,
       choices: [...choices],
     };

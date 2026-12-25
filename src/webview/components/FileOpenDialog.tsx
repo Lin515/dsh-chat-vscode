@@ -11,6 +11,7 @@ import { useTexts } from "../texts";
  * 独立订阅 `ui/fileOpenPrompt`（不进会话 reducer）：收到非 null 请求即弹出模态，
  * 收到 null 幂等收起。点列表项立即提交并本地收起；Esc / 关闭 / 原生 cancel 只回
  * `choice: null, remember: false`；切换复选框只改本地状态，不发送任何帧。
+ * 标题下原样展示宿主确认的完整绝对路径，窄栏内自动折行，不做单行省略。
  */
 export function FileOpenPromptLayer() {
   const [prompt, setPrompt] = useState<FileOpenPrompt | null>(null);
@@ -52,7 +53,7 @@ interface FileOpenPromptDialogProps {
 function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
   const texts = useTexts();
   const titleId = useId();
-  const fileNameId = useId();
+  const pathId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const firstOptionRef = useRef<HTMLButtonElement>(null);
   const [remember, setRemember] = useState(false);
@@ -64,7 +65,8 @@ function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
     const dialog = dialogRef.current;
     if (!dialog) return;
     dialog.showModal();
-    firstOptionRef.current?.focus();
+    // 只给首项键盘焦点，不滚动主体，避免超长路径把开头的路径前缀卷出视野。
+    firstOptionRef.current?.focus({ preventScroll: true });
     return () => dialog.close();
   }, []);
 
@@ -86,7 +88,7 @@ function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
       ref={dialogRef}
       className="file-open-dialog"
       aria-labelledby={titleId}
-      aria-describedby={fileNameId}
+      aria-describedby={pathId}
       onCancel={(event) => { event.preventDefault(); cancel(); }}
     >
       <header className="file-open-header">
@@ -102,7 +104,7 @@ function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
         </button>
       </header>
       <div className="file-open-body">
-        <p id={fileNameId} className="file-open-file-name" title={prompt.fileName}>{prompt.fileName}</p>
+        <p id={pathId} className="file-open-file-path" title={prompt.absolutePath}>{prompt.absolutePath}</p>
         <div className="file-open-options">
           {prompt.choices.map((choice, index) => (
             <button

@@ -1971,10 +1971,18 @@ console.log("styles: 轨迹整页占用会话窗口（输入区移出布局但�
   const openDialog = rule(".file-open-dialog");
   assert.match(openDialog, /width:\s*min\(/, "文件选择框不能比窄栏宽");
   assert.match(openDialog, /max-height:\s*calc\(/, "矮窗口内文件选择框不能超出视口");
-  assert.match(rule(".file-open-body"), /overflow:\s*auto/, "文件选择框内容过高时可滚动");
-  for (const selector of [".file-open-file-name", ".file-open-option-label"]) {
-    assert.match(rule(selector), /text-overflow:\s*ellipsis/, `${selector} 长文本应可省略`);
-  }
+  const openBody = rule(".file-open-body");
+  assert.match(openBody, /min-height:\s*0/, "滚动主体必须允许在 flex 列里收缩");
+  assert.match(openBody, /overflow:\s*auto/, "文件选择框内容过高时可滚动");
+  const openPath = rule(".file-open-file-path");
+  assert.match(openPath, /white-space:\s*pre-wrap/, "完整路径保留空格并允许在窄栏折行");
+  assert.match(openPath, /overflow-wrap:\s*anywhere/, "无分隔符长文件名也必须就地折行");
+  assert.doesNotMatch(
+    openPath,
+    /text-overflow:\s*ellipsis|white-space:\s*nowrap|overflow:\s*hidden/,
+    "完整路径不得单行省略或裁切",
+  );
+  assert.match(rule(".file-open-option-label"), /text-overflow:\s*ellipsis/, "打开方式名称长文本应可省略");
   const rememberInput = rule(".file-open-remember-input");
   assert.match(rememberInput, /accent-color:\s*var\(--primary\)/, "记住勾选的选中填充用主色，不借用焦点色");
   assert.match(

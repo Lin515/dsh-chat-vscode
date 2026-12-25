@@ -824,11 +824,12 @@ async function scenario(options: Scenario = {}) {
     assert.strictEqual(readonlyResult.prompts.length, 1, "清单内 choose：只弹一次单步模态");
     assert.deepStrictEqual(readonlyResult.prompt, {
       requestId: readonlyResult.prompt!.requestId,
-      fileName: "report.pdf",
+      absolutePath: readonlyResult.absolutePath,
       extension: ".pdf",
       choices,
     });
     assert.ok(!("real" in readonlyResult.prompt!), "prompt 不再携带 real");
+    assert.ok(!("fileName" in readonlyResult.prompt!), "prompt 用完整 absolutePath，不再携带 basename 字段");
     assert.ok(readonlyResult.promptTargets.every((target) => target === VIEW), "模态只定向发给发起 view");
     assert.strictEqual(readonlyResult.opened.length, 1);
     assert.strictEqual(readonlyResult.opened[0]!.scheme, "dsh-chat-world", `vscode 固定只读（real=${real}）`);
@@ -848,6 +849,39 @@ async function scenario(options: Scenario = {}) {
     assert.strictEqual((realResult.readOptions[0] as { maxBytes?: number }).maxBytes, VERIFY_LIMIT);
     assert.deepStrictEqual(realResult.external, []);
     assert.deepStrictEqual(realResult.notifications, []);
+  }
+}
+
+// 6a-1. 模态框展示宿主最终确认的完整绝对路径：不取 basename，长路径 / 空格 / 无分隔符长文件名都不截断。
+{
+  const mappedPath = join(tmpdir(), "dsh-chat-open-choice", "真实 目录", "report.pdf");
+  const mapped = await scenario({
+    name: "report.pdf",
+    openWith: "choose",
+    choice: "vscode",
+    absolutePath: mappedPath,
+  });
+  assert.strictEqual(mapped.prompts.length, 1);
+  assert.strictEqual(
+    mapped.prompt!.absolutePath,
+    mappedPath,
+    "提示取 Host stat 确认的完整绝对路径，不取请求拼写或 basename",
+  );
+  assert.ok(!("fileName" in mapped.prompt!), "提示只有完整 absolutePath，不再有 basename 字段");
+
+  const longName = `${"很长的无分隔符文件名".repeat(10)}-${"a".repeat(100)}.pdf`;
+  for (const name of [
+    join("第一层 目录 with spaces", "第二层 another directory", "季度  报告 2026.pdf"),
+    longName,
+  ]) {
+    const result = await scenario({ name, openWith: "choose", choice: "vscode" });
+    assert.strictEqual(result.prompts.length, 1, `完整路径场景应弹模态：${name}`);
+    assert.strictEqual(
+      result.prompt!.absolutePath,
+      result.absolutePath,
+      `完整绝对路径原样下发（含空格 / 无分隔符长文件名）：${name}`,
+    );
+    assert.ok(!result.prompt!.absolutePath.includes("…"), "提示路径不使用省略号占位");
   }
 }
 
@@ -1611,8 +1645,16 @@ console.log("fileOpenChoice: 带行号只读加载 / 显示失败兜底的绑定
       );
       const second = await withTimeout(ctx.nextPrompt(1), "第二个替换提示");
       assert.ok(second.requestId !== firstId, "替换请求必须分配新 requestId");
-      assert.strictEqual(ctx.prompts[0]!.fileName, "report.pdf");
-      assert.strictEqual(second.fileName, "deck.pptx", "替换提示的 fileName 是第二个目标");
+      assert.strictEqual(
+        ctx.prompts[0]!.absolutePath,
+        join(tmpdir(), "dsh-chat-open-choice", "report.pdf"),
+        "首个提示的 absolutePath 是完整绝对路径",
+      );
+      assert.strictEqual(
+        second.absolutePath,
+        join(tmpdir(), "dsh-chat-open-choice", "deck.pptx"),
+        "替换提示的 absolutePath 是第二个目标的完整路径",
+      );
       assert.strictEqual(second.extension, ".pptx", "替换提示的 extension 是第二个目标扩展名");
       // 旧 id 现在已失效：发旧 id 的 decision 必须被忽略。
       await ctx.sendDecision({ requestId: firstId, choice: "externalDefault", remember: true });
@@ -2041,7 +2083,7 @@ console.log("fileOpenChoice: 自定义后缀系统默认确认（记忆 / Ctrl /
   const name = "Quarterly Report.PptX";
   const chosen = await scenario({ name, openWith: "choose", choice: "vscode", remember: true });
   assert.strictEqual(chosen.prompts.length, 1);
-  assert.strictEqual(chosen.prompt!.fileName, name, "提示保留实际文件名");
+  assert.strictEqual(chosen.prompt!.absolutePath, chosen.absolutePath, "提示保留实际文件名大小写与完整路径");
   assert.strictEqual(chosen.prompt!.extension, ".pptx", "提示扩展名规范为小写");
   assert.deepStrictEqual(chosen.settingsUpdates, [
     {

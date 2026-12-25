@@ -633,8 +633,9 @@ export async function run(): Promise<{ checks: number }> {
 
     // 通过生产消息桥驱动对话框，而不是直接调用组件回调。
     show(<FileOpenPromptLayer />);
+    const promptPath = `/home/user/文档 目录/季度 报告/${"很长的无分隔符文件名".repeat(8)}-manual.PDF`;
     const prompt: FileOpenPrompt = {
-      requestId: 1, fileName: "manual.PDF", extension: ".pdf",
+      requestId: 1, absolutePath: promptPath, extension: ".pdf",
       choices: ["vscode", "vscodeReal", "externalDefault", "externalOther"],
     };
     const receive = (value: FileOpenPrompt | null) => {
@@ -646,7 +647,10 @@ export async function run(): Promise<{ checks: number }> {
       ({ type: "fileOpenDecision", requestId, choice, remember });
     push(prompt);
     check(!checkbox().checked && host.querySelectorAll("input").length === 1, "只有默认关闭的记忆勾选框，无搜索框");
-    check(find("dialog").textContent?.includes(prompt.fileName), "显示原始文件名");
+    const pathElement = find(".file-open-file-path");
+    check(pathElement.textContent === prompt.absolutePath, "显示宿主确认的完整绝对路径，不截成 basename");
+    check(pathElement.title === prompt.absolutePath, "悬停说明同样保留完整路径");
+    check(find("dialog").getAttribute("aria-describedby") === pathElement.id, "完整路径作为模态框的辅助说明");
     check(checkbox().labels?.[0]?.textContent?.includes(prompt.extension), "勾选框说明含规范化扩展名");
     check(
       [...host.querySelectorAll("[data-choice]")].map((option) => option.getAttribute("data-choice")).join(",") ===
@@ -677,12 +681,16 @@ export async function run(): Promise<{ checks: number }> {
     push({ ...prompt, requestId: 4 });
     flushSync(() => checkbox().click());
     const oldOption = find('[data-choice="externalDefault"]');
+    const replacementPath = "/home/user/文档 目录/季度 报告/deck.pptx";
     flushSync(() => {
-      receive({ ...prompt, requestId: 5, fileName: "deck.pptx", extension: ".pptx" });
+      receive({ ...prompt, requestId: 5, absolutePath: replacementPath, extension: ".pptx" });
       check(oldOption.isConnected, "模拟新请求到达、旧按钮仍在界面的时间窗口");
       oldOption.click();
     });
-    check(find("dialog").textContent?.includes("deck.pptx") && !frames.length, "旧按钮不得为新文件提交选择");
+    check(
+      find(".file-open-file-path").textContent === replacementPath && !frames.length,
+      "替换后显示新目标的完整路径，旧按钮不得为新文件提交选择",
+    );
     check(!checkbox().checked && !frames.length, "宿主替换请求不继承上次勾选");
     click(find(".file-open-close"), {}, decision(5, null), "关闭只取消当前请求");
     push({ ...prompt, requestId: 6 });

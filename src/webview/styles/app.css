@@ -8751,14 +8751,15 @@ textarea.composer-input {
   overscroll-behavior: contain;
 }
 
-.file-open-file-name {
+/* 完整路径不省略：空格保留，无分隔符长文件名也在栏宽内就地折行；超高时由
+   .file-open-body 的纵向滚动承载。 */
+.file-open-file-path {
   margin: 0 0 calc(8 * var(--dp));
   color: var(--description);
   font-size: var(--font-size-xs);
   line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .file-open-options {

@@ -164,10 +164,15 @@ function fileOpenExtensionSet(extensions: readonly string[]): ReadonlySet<string
   return set;
 }
 
-/** 路径、绑定和可用动作由宿主持有，界面仅展示本次选择所需的内容。 */
+/**
+ * 一次选择所需的目标说明与可用动作。
+ *
+ * `absolutePath` 是宿主最终 stat 确认的完整绝对路径，界面原样完整展示（不截成 basename、
+ * 不省略）；选择结果只回传 `requestId` / `choice` / `remember`，界面不回传路径。
+ */
 export interface FileOpenPrompt {
   readonly requestId: number;
-  readonly fileName: string;
+  readonly absolutePath: string;
   readonly extension: string;
   readonly choices: readonly FileOpenChoice[];
 }
