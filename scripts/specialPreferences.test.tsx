@@ -121,10 +121,20 @@ try {
   expect(".file-preferences-opening-label input", [
     "flex: 0 0 auto", "margin: 0", "accent-color: var(--primary)",
   ]);
-  expect(".file-preferences-opening-label span", ["min-width: 0", "overflow-wrap: anywhere"]);
-  expect(".toolbar-preferences-body .file-preferences-opening-description", [
-    "overflow-wrap: anywhere", "font-size: var(--font-size-xs)",
+  expect(".file-preferences-opening-label span", [
+    "min-width: 0", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap",
   ]);
+  if (rule(".file-preferences-opening-label span").includes("overflow-wrap")) {
+    throw new Error("开关标签应单行省略，不能再折行");
+  }
+  expect(".toolbar-preferences-body .file-preferences-opening-description", [
+    "overflow-wrap: anywhere", "font-size: var(--font-size-xs)", "white-space: normal",
+  ]);
+  for (const forbidden of ["text-overflow: ellipsis", "white-space: nowrap", "overflow: hidden"]) {
+    if (rule(".toolbar-preferences-body .file-preferences-opening-description").includes(forbidden)) {
+      throw new Error(`开关说明段必须可折行，不能有 ${forbidden}`);
+    }
+  }
   expect(".file-preferences-add", ["flex-wrap: wrap"]);
   expect(".file-preferences-input", ["min-width: 0", "max-width: 100%"]);
   expect(".file-preference-row", ["display: grid", "minmax(0, 1fr)", "align-items: center"]);

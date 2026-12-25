@@ -8584,14 +8584,19 @@ textarea.composer-input {
   cursor: pointer;
 }
 
+/* 开关标签按按钮 / 胶囊的同一口径单行省略（英文窄栏不撑破，悬停 title 给全文），
+   下方说明段保持可折行。 */
 .file-preferences-opening-label span {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .toolbar-preferences-body .file-preferences-opening-description {
   margin-top: calc(4 * var(--dp));
   font-size: var(--font-size-xs);
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 

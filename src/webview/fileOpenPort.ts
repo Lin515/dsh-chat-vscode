@@ -187,7 +187,7 @@ function bodyIntent(
   return policy.realFileOnClick ? { openWith: "choose", real: true } : { openWith: "choose" };
 }
 
-/** 同一份策略下的四个入口；只有带坐标的入口可以请求对比。 */
+/** 同一份策略下的五个端口：正文、辅助 Markdown、直接打开、改动入口与多文件补丁目标；只有带坐标的入口可以请求对比。 */
 export interface FileOpenPorts {
   readonly body: MarkdownFileOpenPort;
   readonly auxiliary: AuxiliaryMarkdownFileOpenPort;

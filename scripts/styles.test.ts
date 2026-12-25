@@ -1983,6 +1983,28 @@ console.log("styles: 轨迹整页占用会话窗口（输入区移出布局但�
     "完整路径不得单行省略或裁切",
   );
   assert.match(rule(".file-open-option-label"), /text-overflow:\s*ellipsis/, "打开方式名称长文本应可省略");
+  const openingLabel = rule(".file-preferences-opening-label span");
+  for (const declaration of ["min-width: 0", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap"]) {
+    assert.ok(openingLabel.includes(declaration), `顶部开关标签英文窄栏单行省略：${declaration}`);
+  }
+  const openingDescription = rule(".toolbar-preferences-body .file-preferences-opening-description");
+  assert.match(openingDescription, /white-space:\s*normal/, "顶部开关说明段可折行");
+  assert.match(openingDescription, /overflow-wrap:\s*anywhere/, "顶部开关说明段长词就地折行");
+  assert.doesNotMatch(
+    openingDescription,
+    /text-overflow:\s*ellipsis|white-space:\s*nowrap|overflow:\s*hidden/,
+    "顶部开关说明段不得单行省略或裁切",
+  );
+  const preferencesSource = readFileSync(
+    join(process.cwd(), "src", "webview", "components", "FilePreferences.tsx"),
+    "utf8",
+  );
+  assert.ok(
+    preferencesSource.includes(
+      '<span title={texts.filePreferencesOpenRealLabel}>{texts.filePreferencesOpenRealLabel}</span>',
+    ),
+    "顶部开关标签悬停与读屏都拿到完整文字，省略的只是视觉行",
+  );
   const lfCss = css.replace(/\r\n/g, "\n");
   for (const suffix of ["", ":focus", ":focus-visible"]) {
     assert.ok(

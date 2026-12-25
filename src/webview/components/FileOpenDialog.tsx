@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FileOpenChoice, FileOpenPrompt } from "../../shared/fileOpen";
 import { post, subscribe } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
-import { IconClose, IconCode, IconDesktop, IconExternal } from "../icons";
+import { IconClose } from "../icons";
 import { useTexts } from "../texts";
+import { fileOpenOptionDescriptions } from "./fileOpenOptionDescriptions";
 
 /**
  * 聊天 webview 内的单步「选择打开方式」对话框。
@@ -70,18 +71,7 @@ function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
     return () => dialog.close();
   }, []);
 
-  const options: Record<FileOpenChoice, { label: string; icon: ReactNode }> = {
-    vscode: {
-      label: texts.fileOpenVsCodeReadonly,
-      icon: <IconCode size={16} />,
-    },
-    vscodeReal: {
-      label: texts.fileOpenVsCodeReal,
-      icon: <IconCode size={16} />,
-    },
-    externalDefault: { label: texts.fileOpenExternalDefault, icon: <IconExternal size={15} /> },
-    externalOther: { label: texts.fileOpenExternalOther, icon: <IconDesktop size={16} /> },
-  };
+  const options = fileOpenOptionDescriptions(texts);
 
   return (
     <dialog
@@ -113,11 +103,11 @@ function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
               type="button"
               className="file-open-option"
               data-choice={choice}
-              title={options[choice].label}
+              title={options[choice].long}
               onClick={() => onDecide(choice, remember)}
             >
               <span className="file-open-option-icon">{options[choice].icon}</span>
-              <span className="file-open-option-label">{options[choice].label}</span>
+              <span className="file-open-option-label">{options[choice].long}</span>
             </button>
           ))}
         </div>

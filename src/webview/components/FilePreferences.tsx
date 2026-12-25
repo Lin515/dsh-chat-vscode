@@ -1,12 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   normalizeFileExtension,
-  type FileOpenChoice,
   type FileOpenPreference,
   type FileOpenPreferenceAction,
 } from "../../shared/fileOpen";
 import { IconTrash } from "../icons";
 import { useTexts } from "../texts";
+import { fileOpenOptionDescriptions } from "./fileOpenOptionDescriptions";
 
 interface FilePreferencesProps {
   preference: FileOpenPreference;
@@ -16,10 +16,11 @@ interface FilePreferencesProps {
 /**
  * 特殊配置的「文件打开方式」页签。
  *
- * 顶部是普通单击直接打开文件的入口是否默认打开本机原件的开关，下面按宿主下发的启用类型
- * 逐项选择打开方式。只镜像宿主下发的权威偏好：启用的扩展名、已记住的方式、当前环境可用
- * 的方式与开关状态。所有改开关 / 增删 / 改方式 / 重置都只经 `onChange` 发出动作，不在
- * 本地先改；未记住即「每次询问」，已记住但当前不可用的方式保留显示并由宿主按询问处理。
+ * 顶部是普通单击直接打开文件的入口是否默认打开本机原件的开关（标签单行省略、悬停给全文，
+ * 说明段可折行），下面按宿主下发的启用类型逐项选择打开方式。只镜像宿主下发的权威偏好：
+ * 启用的扩展名、已记住的方式、当前环境可用的方式与开关状态。所有改开关 / 增删 / 改方式 /
+ * 重置都只经 `onChange` 发出动作，不在本地先改；未记住即「每次询问」，已记住但当前不可用
+ * 的方式保留显示并由宿主按询问处理。
  *
  * 列表按扩展名字母升序展示（复制后排序，不改宿主数组与添加顺序），筛选结果同样按此
  * 顺序。添加与筛选共用同一个输入框：输入按扩展名子串实时筛选（可带前导点、不区分大小写），
@@ -48,12 +49,7 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
   const duplicate =
     normalizedDraft !== undefined && preference.extensions.includes(normalizedDraft);
 
-  const choiceLabels: Record<FileOpenChoice, string> = {
-    vscode: texts.fileOpenChoiceVsCode,
-    vscodeReal: texts.fileOpenChoiceVsCodeReal,
-    externalDefault: texts.fileOpenChoiceExternalDefault,
-    externalOther: texts.fileOpenChoiceExternalOther,
-  };
+  const descriptions = fileOpenOptionDescriptions(texts);
   const hasHint = invalid || (duplicate && normalizedDraft !== undefined);
 
   // 宿主回帧把新类型加入清单后，把它滚进可见区（列表很长时用户仍看得到刚加的行）。
@@ -113,7 +109,7 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
               onChange({ type: "setOpenRealFileOnClick", value: event.target.checked });
             }}
           />
-          <span>{texts.filePreferencesOpenRealLabel}</span>
+          <span title={texts.filePreferencesOpenRealLabel}>{texts.filePreferencesOpenRealLabel}</span>
         </label>
         <p id={openingDescriptionId} className="file-preferences-opening-description">
           {texts.filePreferencesOpenRealDescription}
@@ -177,16 +173,16 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
                         className="file-preference-select"
                         value={value}
                         aria-label={texts.filePreferencesChoiceFor(extension)}
-                        title={remembered === undefined ? texts.filePreferencesAsk : choiceLabels[remembered]}
+                        title={remembered === undefined ? texts.filePreferencesAsk : descriptions[remembered].short}
                         onChange={(event) => changeChoice(extension, event.target.value)}
                       >
                         <option value="ask">{texts.filePreferencesAsk}</option>
                         {preference.available.map((choice) => (
-                          <option key={choice} value={choice}>{choiceLabels[choice]}</option>
+                          <option key={choice} value={choice}>{descriptions[choice].short}</option>
                         ))}
                         {remembered !== undefined && !supported ? (
                           <option value={remembered} disabled>
-                            {texts.filePreferencesUnavailableOption(choiceLabels[remembered])}
+                            {texts.filePreferencesUnavailableOption(descriptions[remembered].short)}
                           </option>
                         ) : null}
                       </select>

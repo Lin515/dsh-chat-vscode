@@ -4,18 +4,24 @@
  * 只断言界面行为与回调动作；偏好由「宿主回帧」显式更新 props 来模拟，组件自身不得
  * 先改列表或记忆。
  */
+import { isValidElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   DEFAULT_FILE_OPEN_PREFERENCE,
+  FILE_OPEN_CHOICES,
+  type FileOpenChoice,
   type FileOpenPreference,
   type FileOpenPreferenceAction,
+  type FileOpenPrompt,
 } from "../src/shared/fileOpen";
 import {
   applyToolbarPreferenceAction,
   type ToolbarPreference,
   type ToolbarPreferenceAction,
 } from "../src/shared/toolbarPreference";
+import { FileOpenPromptLayer } from "../src/webview/components/FileOpenDialog";
+import { fileOpenOptionDescriptions } from "../src/webview/components/fileOpenOptionDescriptions";
 import { ToolbarPreferences } from "../src/webview/components/ToolbarPreferences";
 import { dispatchEscape } from "../src/webview/escapeOwner";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
@@ -197,6 +203,11 @@ export async function run(): Promise<{ checks: number }> {
       "顶部开关使用文件打开方式文案",
     );
     check(
+      one(".file-preferences-opening-label span").getAttribute("title") === zh.filePreferencesOpenRealLabel &&
+        one(".file-preferences-opening-label span").textContent === zh.filePreferencesOpenRealLabel,
+      "顶部开关标签单行省略时仍以全文作为悬停提示与无障碍文本",
+    );
+    check(
       zh.filePreferencesOpenRealLabel === "单击时打开本机原件" &&
         en.filePreferencesOpenRealLabel === "Open local originals on click",
       "顶部开关标签中英",
@@ -208,13 +219,21 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(
       zh.filePreferencesOpenRealDescription ===
-        "开启后，在 VSCode 中单击文件链接等能直接打开文件的入口，将默认打开为本机原件，若本机原件不存在则自动退化为打开只读副本。下方可单独为每种类型文件单独配置打开方式。",
+        "开启后，普通单击文件链接等入口默认在 VS Code 中打开本机原件；原件不存在或校验未通过时提示并回退到只读副本。正文清单内的类型不受此开关影响，可在下方单独配置。",
       "顶部开关中文说明逐字（新句）",
     );
     check(
       en.filePreferencesOpenRealDescription ===
-        "When enabled, single-clicking a file link or any other entry that opens a file directly in VS Code opens the local original by default. If the local original does not exist, it automatically falls back to opening the read-only copy. You can choose how each file type opens below.",
+        "When enabled, a plain click on a file link opens the local original in VS Code. If the original is missing or fails verification, a notice appears and the read-only copy opens instead. File types in the body list are unaffected by this toggle; configure them separately below.",
       "顶部开关英文说明逐字（新句）",
+    );
+    check(
+      zh.filePreferencesOpenRealDescription.includes("VS Code") &&
+        !zh.filePreferencesOpenRealDescription.includes("VSCode") &&
+        zh.filePreferencesOpenRealDescription.split("单独").length === 2 &&
+        en.filePreferencesOpenRealDescription.includes("VS Code") &&
+        !en.filePreferencesOpenRealDescription.includes("VSCode"),
+      "顶部开关说明规范 VS Code 拼写且不重复「单独」",
     );
     check(openingToggle().checked === false, "缺省开关关闭");
     check(
@@ -313,6 +332,17 @@ export async function run(): Promise<{ checks: number }> {
       unavailable.disabled &&
         unavailable.textContent === zh.filePreferencesUnavailableOption(zh.fileOpenChoiceExternalOther),
       "不支持的选项禁用并标注当前不可用",
+    );
+    const shortOf = (choice: FileOpenChoice): string => fileOpenOptionDescriptions(zh)[choice].short;
+    check(
+      [...selectOf(".pdf").options].filter((option) => option.value !== "ask").every((option) =>
+        option.textContent === shortOf(option.value as FileOpenChoice)) &&
+        [...selectOf(".pptx").options].filter((option) => option.value !== "ask").every((option) => {
+          const short = shortOf(option.value as FileOpenChoice);
+          return option.textContent === short ||
+            option.textContent === zh.filePreferencesUnavailableOption(short);
+        }),
+      "特殊配置下拉只读取共享描述表的短文案",
     );
 
     // ---------- 改方式：只发动作，宿主回帧前不回显 ----------
@@ -545,10 +575,11 @@ export async function run(): Promise<{ checks: number }> {
     check(rowStatus(".pptx") === "unavailable", "英文下不支持记忆状态");
     check(
       one(".file-preferences-opening-label").textContent === en.filePreferencesOpenRealLabel &&
+        one(".file-preferences-opening-label span").getAttribute("title") === en.filePreferencesOpenRealLabel &&
         visiblePanel().querySelector(".file-preferences-opening-description")?.textContent ===
           en.filePreferencesOpenRealDescription &&
         openingToggle().checked === true,
-      "英文顶部开关标签、说明与回显",
+      "英文顶部开关标签、全文提示、说明与回显",
     );
 
     // ---------- 添加 / 筛选共用输入框：唯一输入框、标题与即时包含匹配 ----------
@@ -779,6 +810,70 @@ export async function run(): Promise<{ checks: number }> {
       check(selectedTab() === "file", "存储写入失败时本次仍可切换页签");
     } finally {
       Object.defineProperty(window, "localStorage", realStorage);
+    }
+
+    // ---------- 打开方式描述表：特殊配置与选择对话框共用短 / 长文案与图标 ----------
+    const descriptions = fileOpenOptionDescriptions(zh);
+    const expectedShort: Record<FileOpenChoice, string> = {
+      vscode: zh.fileOpenChoiceVsCode,
+      vscodeReal: zh.fileOpenChoiceVsCodeReal,
+      externalDefault: zh.fileOpenChoiceExternalDefault,
+      externalOther: zh.fileOpenChoiceExternalOther,
+    };
+    const expectedLong: Record<FileOpenChoice, string> = {
+      vscode: zh.fileOpenVsCodeReadonly,
+      vscodeReal: zh.fileOpenVsCodeReal,
+      externalDefault: zh.fileOpenExternalDefault,
+      externalOther: zh.fileOpenExternalOther,
+    };
+    check(
+      FILE_OPEN_CHOICES.every((choice) =>
+        descriptions[choice].short === expectedShort[choice] &&
+        descriptions[choice].long === expectedLong[choice] &&
+        isValidElement(descriptions[choice].icon),
+      ),
+      "共享描述表覆盖四种打开方式的短 / 长文案与图标",
+    );
+    const dialogHost = document.createElement("div");
+    document.body.append(dialogHost);
+    const dialogRoot = createRoot(dialogHost);
+    try {
+      flushSync(() => dialogRoot.render(
+        <TextsContext.Provider value={zh}>
+          <FileOpenPromptLayer />
+        </TextsContext.Provider>,
+      ));
+      const prompt: FileOpenPrompt = {
+        requestId: 91,
+        absolutePath: "/home/user/报告 目录/季度 报告.pdf",
+        extension: ".pdf",
+        choices: ["externalDefault", "vscode", "externalOther", "vscodeReal"],
+      };
+      flushSync(() => {
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "ui/fileOpenPrompt", prompt } }));
+      });
+      const dialogOptions = [...dialogHost.querySelectorAll<HTMLButtonElement>("[data-choice]")];
+      check(
+        dialogOptions.map((option) => option.getAttribute("data-choice")).join(",") === prompt.choices.join(","),
+        "选择对话框保留宿主下发的打开方式顺序",
+      );
+      check(
+        dialogOptions.every((option) => {
+          const choice = option.getAttribute("data-choice") as FileOpenChoice;
+          return option.title === expectedLong[choice] &&
+            option.querySelector(".file-open-option-label")?.textContent === expectedLong[choice] &&
+            option.querySelector(".file-open-option-icon svg") !== null;
+        }),
+        "选择对话框使用共享描述表的长文案与图标",
+      );
+      check(
+        dialogHost.querySelector('[data-choice="vscode"] .file-open-option-icon')?.innerHTML ===
+          dialogHost.querySelector('[data-choice="vscodeReal"] .file-open-option-icon')?.innerHTML,
+        "只读副本与本机原件在对话框中共用同一图标",
+      );
+    } finally {
+      flushSync(() => dialogRoot.render(null));
+      dialogHost.remove();
     }
   } finally {
     flushSync(() => root.render(null));

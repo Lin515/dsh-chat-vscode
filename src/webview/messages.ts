@@ -1704,8 +1704,8 @@ export const MESSAGES = {
   /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
   filePreferencesOpenRealLabel: { zh: "单击时打开本机原件", en: "Open local originals on click" },
   filePreferencesOpenRealDescription: {
-    zh: "开启后，在 VSCode 中单击文件链接等能直接打开文件的入口，将默认打开为本机原件，若本机原件不存在则自动退化为打开只读副本。下方可单独为每种类型文件单独配置打开方式。",
-    en: "When enabled, single-clicking a file link or any other entry that opens a file directly in VS Code opens the local original by default. If the local original does not exist, it automatically falls back to opening the read-only copy. You can choose how each file type opens below.",
+    zh: "开启后，普通单击文件链接等入口默认在 VS Code 中打开本机原件；原件不存在或校验未通过时提示并回退到只读副本。正文清单内的类型不受此开关影响，可在下方单独配置。",
+    en: "When enabled, a plain click on a file link opens the local original in VS Code. If the original is missing or fails verification, a notice appears and the read-only copy opens instead. File types in the body list are unaffected by this toggle; configure them separately below.",
   },
   filePreferencesListTitle: { zh: "已配置的文件类型", en: "Configured file types" },
   filePreferencesFilterNoMatch: { zh: "没有匹配的文件类型。", en: "No matching file types." },
