@@ -8563,7 +8563,7 @@ textarea.composer-input {
   display: none;
 }
 
-/* 文件打开方式：顶部开关与说明。 */
+/* 文件打开方式：顶部开关与说明。复选框的选中填充与焦点轮廓见文末共用规则。 */
 .file-preferences-opening {
   min-width: 0;
   padding-bottom: calc(8 * var(--dp));
@@ -8576,17 +8576,12 @@ textarea.composer-input {
 
 .file-preferences-opening-label {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: nowrap;
   gap: calc(6 * var(--dp));
   min-width: 0;
   font-weight: 600;
   cursor: pointer;
-}
-
-.file-preferences-opening-label input {
-  flex: none;
-  margin: calc(2 * var(--dp)) 0 0;
 }
 
 .file-preferences-opening-label span {
@@ -8861,19 +8856,22 @@ textarea.composer-input {
   cursor: pointer;
 }
 
+/* 两处打开方式复选框（选择窗口的「记住选择」与特殊配置顶部的「单击时打开本机原件」）共用
+   这套外观。VS Code 注入的 `input:focus` 是不跟主题的橙色内嵌焦点环，先压掉，鼠标点选
+   不留焦点框，只在键盘聚焦时补主题色外置轮廓。选择器写在同一组里，两处不会各自漂移。 */
+.file-preferences-opening-label input,
 .file-open-remember-input {
   flex: 0 0 auto;
   margin: 0;
   accent-color: var(--primary);
 }
 
-/* VS Code 会给 webview 注入 `input:focus { outline: 1px solid -webkit-focus-ring-color;
-   outline-offset: -1px }`：颜色不跟主题，而且贴着盒子的内缘画，看着像控件自己的描边。
-   先把它压掉，再按全站口径只给键盘焦点补主题色外置轮廓。 */
+.file-preferences-opening-label input:focus,
 .file-open-remember-input:focus {
   outline: none;
 }
 
+.file-preferences-opening-label input:focus-visible,
 .file-open-remember-input:focus-visible {
   outline: 1px solid var(--border-focus);
   outline-offset: calc(2 * var(--dp));

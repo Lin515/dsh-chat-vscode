@@ -1983,6 +1983,15 @@ console.log("styles: 轨迹整页占用会话窗口（输入区移出布局但�
     "完整路径不得单行省略或裁切",
   );
   assert.match(rule(".file-open-option-label"), /text-overflow:\s*ellipsis/, "打开方式名称长文本应可省略");
+  const lfCss = css.replace(/\r\n/g, "\n");
+  for (const suffix of ["", ":focus", ":focus-visible"]) {
+    assert.ok(
+      lfCss.includes(
+        `.file-preferences-opening-label input${suffix},\n.file-open-remember-input${suffix} {`,
+      ),
+      `顶部开关与「记住选择」共用 ${suffix || "基础"} 样式规则，避免选中填充与焦点外观漂移`,
+    );
+  }
   const rememberInput = rule(".file-open-remember-input");
   assert.match(rememberInput, /accent-color:\s*var\(--primary\)/, "记住勾选的选中填充用主色，不借用焦点色");
   assert.match(

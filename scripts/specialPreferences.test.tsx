@@ -116,9 +116,11 @@ try {
   expect(".file-preferences-opening", ["min-width: 0", "padding-bottom", "border-bottom"]);
   expect(".toolbar-preferences-body .file-preferences-opening", ["margin-top: 0"]);
   expect(".file-preferences-opening-label", [
-    "display: flex", "align-items: flex-start", "min-width: 0", "flex-wrap: nowrap",
+    "display: flex", "align-items: center", "min-width: 0", "flex-wrap: nowrap",
   ]);
-  expect(".file-preferences-opening-label input", ["flex: none"]);
+  expect(".file-preferences-opening-label input", [
+    "flex: 0 0 auto", "margin: 0", "accent-color: var(--primary)",
+  ]);
   expect(".file-preferences-opening-label span", ["min-width: 0", "overflow-wrap: anywhere"]);
   expect(".toolbar-preferences-body .file-preferences-opening-description", [
     "overflow-wrap: anywhere", "font-size: var(--font-size-xs)",
