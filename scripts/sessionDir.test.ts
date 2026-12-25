@@ -66,7 +66,7 @@ const dirAt = app.indexOf("<HeaderDir state={state} />");
 const titleAt = app.indexOf("<SessionTitle state={state} agentsBusy={agentsBusy} />");
 const spacerAt = app.indexOf('<span className="header-spacer" />');
 assert.ok(titleAt > 0 && dirAt > titleAt && spacerAt > dirAt, "目录标签在会话标题及计数后、工具栏前");
-const headerDir = app.slice(app.indexOf("function HeaderDir("), app.indexOf("function BrandMark("));
+const headerDir = app.slice(app.indexOf("function HeaderDir("), app.indexOf("export function SubagentCatalogRow("));
 assert.match(headerDir, /<span className="header-dir" title=\{title\}>/);
 assert.match(headerDir, /<IconFolder size=\{12\} \/>/);
 assert.match(headerDir, /className="header-dir-name">\{badge\.name\}/);

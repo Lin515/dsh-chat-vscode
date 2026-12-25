@@ -356,14 +356,16 @@ export interface Texts {
    *
    * `subagents` 仍是菜单的无障碍名；`subagentCount` 是标题后的计数文字（含个数）；
    * `subagentTopLevel` / `subagentSessions` 是清单两组的分组标题；`switchSession`
-   * 是标题按钮的悬停提示；`subagentReadonly*` 是一次性子代理的只读说明（替代整个
-   * 输入区）。
+   * 是标题按钮的悬停提示；`sessionKind*` 是标题最左侧会话类型标识的悬停与无障碍
+   * 名称；`subagentReadonly*` 是一次性子代理的只读说明（替代整个输入区）。
    */
   subagents: string;
   subagentCount: (count: number) => string;
   subagentTopLevel: string;
   subagentSessions: string;
   switchSession: (title: string) => string;
+  sessionKindMain: string;
+  sessionKindSubagent: string;
   subagentReadonlyTitle: string;
   subagentReadonlyBody: string;
   subagentOneShot: string;

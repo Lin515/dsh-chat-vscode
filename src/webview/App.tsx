@@ -66,6 +66,7 @@ import { subagentRowFace } from "./subagentRow";
 import { subagentDetailNow, subagentTimingFace } from "./subagentTiming";
 import { subagentCurrentNode, subagentDescendants } from "./subagentTree";
 import { sessionDirBadge } from "./sessionDir";
+import { SessionMark, sessionMarkKind } from "./sessionMark";
 import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
 import { CommandLinksContext, type CommandMenuRequest } from "./commandLinks";
 import type { SubagentTreeView, SubagentView } from "../shared/chat";
@@ -106,11 +107,19 @@ function Header({
   // 那一档亮而不呼吸。
   const agentsBusy = subagentsBusy(state.subagentEntries, state.jobs);
   const jobsSignal = jobsEntrySignal(state.jobs, state.schedules);
+  const markKind = sessionMarkKind(state);
+  const markLabel = markKind === "subagent" ? texts.sessionKindSubagent : texts.sessionKindMain;
 
   return (
     <div className="header">
-      <span className="header-brand" title="DeepSeek Harness">
-        <BrandMark />
+      <span
+        className="header-brand"
+        data-session-kind={markKind}
+        role="img"
+        aria-label={markLabel}
+        title={`DeepSeek Harness · ${markLabel}`}
+      >
+        <SessionMark kind={markKind} />
       </span>
       {/* 标题本身就是切换入口（用户 2026-10-20 口径）：有子代理时变成可点击，
           点击展开「顶层会话 + 多层子代理树」；标题后的计数仍在。 */}
@@ -181,25 +190,6 @@ function HeaderDir({ state }: { state: AppState }) {
       <IconFolder size={12} />
       <span className="header-dir-name">{badge.name}</span>
     </span>
-  );
-}
-
-function BrandMark() {
-  return (
-    <svg
-      style={{ width: dpLength(14), height: dpLength(14) }}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.4A.6.6 0 0 1 5 18.9V16h-.5A.5.5 0 0 1 4 15.5v-10Z"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      <path d="M12 6.2l1.05 2.35L15.4 9.6l-2.35 1.05L12 13l-1.05-2.35L8.6 9.6l2.35-1.05L12 6.2Z" fill="currentColor" />
-    </svg>
   );
 }
 

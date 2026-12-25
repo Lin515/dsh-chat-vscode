@@ -833,6 +833,9 @@ export const MESSAGES = {
     zh: (title: string) => `切换会话：${title}`,
     en: (title: string) => `Switch session: ${title}`,
   },
+  // 标题最左侧的会话类型标识：主会话是单个气泡，子代理是两个相叠气泡
+  sessionKindMain: { zh: "主会话", en: "Main session" },
+  sessionKindSubagent: { zh: "子代理会话", en: "Subagent session" },
   // 一次性子代理的只读说明（官方 readonly.oneShot.* 同口径，替代整个输入区）
   subagentReadonlyTitle: { zh: "一次性子代理记录", en: "One-shot subagent record" },
   subagentReadonlyBody: {

@@ -188,6 +188,7 @@
 - [blankSessionNoop.test.ts](<blankSessionNoop.test.ts>) — 历史空壳跟随流持有写锁时不额外创建会话；已停在空壳上点「+」完全 no-op，不清草稿、不修改选择、不发 RPC；无壳 / 内容会话则复用或新建，支持窗口共享。
 - [blankPresetAdopt.test.ts](<blankPresetAdopt.test.ts>) — 空壳认领、窗口共享与失效预设恢复；写锁竞争导致认领返回其他 ID 时，窗口绑定与消息目标不变；历史会话的实际预设查询、切换、锁定与迟到回执隔离。
 - [subagentPanel.test.ts](<subagentPanel.test.ts>) — 子代理切换入口在标题上：标题点击展开「顶层会话 + 多层子代理树」，计数提示保留，当前行不可再点。
+- [sessionMark.test.ts](<sessionMark.test.ts>) — 标题栏会话类型标识：只认窗口绑定的子代理上下文，真渲染单气泡与双气泡两套轮廓，并核对标题栏接线、统一中性色、中英文名称与预览夹具。
 - [subagentSwitch.test.ts](<subagentSwitch.test.ts>) — 子代理页切换的行为级回归：兄弟 / 多层树任意一层都能切，目标父会话与真实模式来自血缘索引，父目录随行且回收后回填到屏；树行显示名（list-only 标题 / 真 label 优先 / 后续标题变化）、索引节点完成未读与读后消除的最后一帧 wire patch，以及旧连接迟到的父目录 / 目录 RPC 不回填索引。
 - [subagentTree.test.ts](<subagentTree.test.ts>) — 子代理树的组装与界面计数：先序 / 层级、父链断开与环截断、当前会话多层后代计数、`subagentTree` 走会话状态片段。
 - [subagentRowState.test.ts](<subagentRowState.test.ts>) — 子代理目录行的显示状态（生成中 / 已完成 / 可继续 / 一次性 + 状态点色调）：驻留状态的到达顺序、进出子代理页、已读位与界面口径。

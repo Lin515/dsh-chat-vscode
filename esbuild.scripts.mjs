@@ -368,6 +368,7 @@ const entries = {
   "build/projection-seq-probe.mjs": "scripts/projectionSeqProbe.ts",
   "build/activity.test.mjs": "scripts/activity.test.ts",
   "build/subagent-panel.test.mjs": "scripts/subagentPanel.test.ts",
+  "build/session-mark.test.mjs": "scripts/sessionMark.test.ts",
   "build/session-dir.test.mjs": "scripts/sessionDir.test.ts",
   "build/session-status.test.mjs": "scripts/sessionStatus.test.ts",
   // 会话活动时间（api-session/activity）的解码：子代理目录排序的实时来路，必须登记
