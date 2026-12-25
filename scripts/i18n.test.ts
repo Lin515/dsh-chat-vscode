@@ -566,6 +566,19 @@ console.log("i18n: package.nls 与 package.json 对齐（无缺失 / 无孤儿 /
 }
 console.log("i18n: 已删除的配置项在各处都不再出现 ✓");
 
+// ---------- 8b. 旧文件打开方式设置不再是公开配置项（README 配置表同步移除） ----------
+//
+// 它已移入「特殊配置」的「文件类型打开方式」页签，由 globalState 保存。README 的配置表
+// 若还把它列成公开配置项，用户会继续去设置里找它。迁移说明里仍可出现旧设置名。
+{
+  const readme = readFileSync(join(process.cwd(), "README.md"), "utf8");
+  assert.ok(
+    !/\|\s*`dshChat\.fileOpenChoices`\s*\|/.test(readme),
+    "README 的配置表里不应再把 dshChat.fileOpenChoices 列为公开配置项（它已移入特殊配置）",
+  );
+}
+console.log("i18n: README 配置表不再把 dshChat.fileOpenChoices 当作公开配置项 ✓");
+
 // ---------- 9. webview 的起步语言不得缺省成英文 ----------
 //
 // 界面词典按 `state.locale` 选（normalizeLocale：undefined → en），起步值若缺省，

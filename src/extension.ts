@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { ChatViewProvider } from "./chatView";
-import { ChatController } from "./dsh/controller";
+import { ChatController, SPECIAL_PREFERENCE_KEYS } from "./dsh/controller";
 import { AGENT_DIFF_SCHEME, AgentDiffDocuments } from "./dsh/agentDiffDocuments";
 import { REMOTE_FILE_SCHEME, RemoteFileSystemProvider } from "./dsh/remoteFileSystem";
 import { resolveForVsCode } from "./dsh/hostText";
@@ -54,6 +54,10 @@ function outputChannel(): vscode.OutputChannel {
 const log = createHostLog(() => outputChannel());
 
 export function activate(context: vscode.ExtensionContext): void {
+  // 特殊配置（工具栏保留优先级、文件类型打开方式）统一保存在 globalState 中，
+  // 键清单只由 controller 导出，这里一次性登记给 VS Code Settings Sync。
+  context.globalState.setKeysForSync(SPECIAL_PREFERENCE_KEYS);
+
   const config = () => vscode.workspace.getConfiguration("dshChat");
 
   // 有效配置算出"分组"：有效配置相同的窗口共用一套 supervisor（见 `leaseGroupKey`）。

@@ -95,7 +95,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | `dshChat.fontSize` | `0` | 整数 px；`0` 跟随 VS Code，非零值最小 8 px，基准为 13px。字体会直接使用设定值，整个界面会根据设定值与基准值的比例进行缩放 |
 | `dshChat.questionBatch` | `1` | 问卷一次展开的题数；超出时逐题作答，已答记录默认收起、点开后也逐题复看，`0` 始终显示全部 |
 | `dshChat.openRealFileOnClick` | `false` | 开启后，在 VS Code 中单击文件链接、文件卡等直接打开文件的入口时打开可编辑的真实文件，而非只读预览；关闭时打开只读预览。无法验证本机文件时回退到只读预览并提示。此设置不改变查看改动的点击、是否弹出打开方式选择器或外部程序 |
-| `dshChat.fileOpenChoices` | `{}` | 在本机按扩展名记住正文链接的打开方式。例如 `{".pdf":"vscode"}`。删除对应项即可恢复询问；工作区不能覆盖此设置 |
+
+工具栏保留优先级与文件类型打开方式不通过设置项配置，统一在「DSH: 特殊配置」中管理，详见[特殊配置](#特殊配置)。
 
 ### 证书与信任
 
@@ -111,31 +112,40 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
+- 侧栏顶栏保留「在编辑器中打开」入口（编辑区标签内不显示）；聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
 - 历史列表只显示当前工作区的会话，支持新建、归档、删除。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
 - 后台任务抽屉分两个分区：**自动化任务**（显示频率、下次运行与当前状态，可展开看执行记录）与**后台任务**（bash / pwsh 等，可展开看实时输出）。自动化任务支持手动创建（名称、指令、运行时间、投递目标）、修改名称 / 指令 / 目标 / 运行时间、暂停与恢复、立即运行（需确认：会向目标会话投递一次，可能消耗模型 token，且不改变原计划时刻）与删除，并可切换「本会话 / 全部任务」两种视图查看所有会话的任务。抽屉里有后台任务在跑、或还有待执行的自动化任务时，顶栏那颗入口按钮会亮起（有任务真的在跑时还会呼吸；只是排着时不闪）。
 - 轨迹提供账本、时间线与详情检查器。
-- 如需进行服务端设置，可通过「在浏览器中打开」进入官方 Web UI；当前连的是桌面端内置服务时那颗按钮改为「打开 DSH 桌面端」（那套服务不向浏览器开放）。
+- 如需进行服务端设置，可通过「更多操作」菜单中的「在浏览器中打开 DSH Web」进入官方 Web UI；当前连的是桌面端内置服务时，菜单项为「打开 DSH 桌面端」（那套服务不向浏览器开放）。
 
 ### 消息通知
 
 需要关注、又未在会话中明确呈现的信息会进入通知队列：红色表示影响会话执行的错误，黄色表示非阻断问题，绿色表示重要变化。顶部优先显示最新未确认项，必须点击「确认」才会移入历史，不会自动消失；确认只表示知悉。
 
-通过「展开历史」或命令「DSH: 查看消息通知」打开通知抽屉。每个视图只显示当前会话与共享通知，确认会同步到同窗口的其他视图。未确认的同类通知合并计数，确认后再次发生会重新提醒。已确认历史最多保留 500 条，未确认通知不自动淘汰；通知仅保存在扩展宿主内存中，重开面板或切换会话不会清除，重载窗口或退出 VS Code 后清空。
+通过「展开历史」、命令「DSH: 查看消息通知」或「更多操作」菜单中的「消息通知」打开通知抽屉。每个视图只显示当前会话与共享通知，确认会同步到同窗口的其他视图。未确认的同类通知合并计数，确认后再次发生会重新提醒。已确认历史最多保留 500 条，未确认通知不自动淘汰；通知仅保存在扩展宿主内存中，重开面板或切换会话不会清除，重载窗口或退出 VS Code 后清空。
+
+### 特殊配置
+
+在命令面板运行「DSH: 特殊配置」，点击设置项 `dshChat.openRealFileOnClick` 说明中的「打开特殊配置」，或从「更多操作」菜单选择「特殊配置」，打开含两个页签的面板：
+
+- **工具栏保留优先级**：调整窄窗口优先保留哪些项目，不改变它们的左右位置。默认布局不变；如想让会话累计 **Token 用量** 紧挨上下文圆环，启用它并隐藏「上下文数值」。悬停于上下文圆环可查看精确的占用量与容量。
+- **文件类型打开方式**：默认启用 22 种文件后缀（`.doc`、`.docx`、`.docm`、`.xls`、`.xlsx`、`.xlsm`、`.ppt`、`.pptx`、`.pptm`、`.odt`、`.ods`、`.odp`、`.rtf`、`.wps`、`.et`、`.dps`、`.html`、`.htm`、`.xhtml`、`.shtml`、`.pdf`、`.epub`），可以添加其他文件类型，也可以移除包括默认项在内的任意项；移除后可从输入框重新添加。每个类型可设为「每次询问」，或记住一种打开方式：在 VS Code 中打开、用系统默认程序打开，或在本地 Windows 上用其他程序打开…。「恢复默认」会恢复默认的 22 种后缀，并把所有类型清为「每次询问」；工具栏页签的「恢复默认」只重置工具栏。
+- 特殊配置保存在 VS Code 全局状态中，启用 VS Code Settings Sync 时随账户同步。升级后，若尚无新的文件偏好记录，旧版全局用户设置 `dshChat.fileOpenChoices` 中属于默认 22 种类型且取值合法的项会一次性导入；已有新偏好不会被覆盖。无效或未知后缀的旧项丢弃。取值合法但当前环境不可用的项（如非 Windows 上的「用其他程序打开」、远程窗口中的外部程序）仍会导入保留，新设置的不可用方式也同样保留；使用时暂按「每次询问」处理，不会删除。
+- 新增文件类型与默认 22 种类型同等支持打开方式选择，以及正文链接的 `Ctrl/Cmd` 直接请求系统默认程序。为安全起见，新增类型经系统默认程序打开时，若来自已记住的偏好或 `Ctrl/Cmd`，会先弹出确认；在打开方式选择器中当次明确选择「用系统默认程序打开」可直接打开，用其他程序或 VS Code 打开无需该确认。
 
 ### 输入、引用与附件
 
-- 在 VS Code 命令面板运行「DSH: 工具栏保留优先级」，可调整窄窗口优先保留哪些项目，不改变它们的左右位置。默认布局不变；如想让会话累计 **Token 用量** 紧挨上下文圆环，启用它并隐藏「上下文数值」。悬停于上下文圆环可查看精确的占用量与容量。
 - `/` 打开命令与技能菜单；`@` 引用文件、目录或历史会话，写入 `@path`、`@dir/` 或 `@[标题](dsh-session:…)`，由模型自行读取，不占附件通道。
 - 目录行主体进入目录，右侧「整个目录」按钮引用目录；键盘用 Enter 引用、Tab 进入。已发送的引用直接点击；草稿引用按住 `Alt` 打开可编辑的真实文件，按住 `Ctrl/Cmd` 打开引用。会话引用在新标签页打开，沿用编辑器分组规则。
 - 先将焦点放在 VS Code 的文本编辑器里（不是聊天输入框），再按 `Alt+Shift+2`（macOS 上为 `Option+Shift+2`）。「添加文件或选区到对话」会在活动对话的草稿光标处插入 `@path#L12-L40`；未选中文字时插入整文件引用。引用按活动对话的执行目录折算，文件不在该目录下时使用绝对路径。
 - 编辑器里选中内容后，输入框上方会出现**选区芯片**，显示将随消息发送的引用（如 `@path#Lx-Ly`）；悬停可看完整引用和原文预览。发送普通消息时只附带引用，收起芯片而不改动草稿；`/` 命令不附带引用。本机文件只有路径按字面位于活动会话的执行目录下时才自动附带；不由此判断远端能否读取同一文件。三档可选（`dshChat.autoSelection`）：`off` 关闭 / `selection` 仅引用选区（默认，只有光标不显示）/ `file` 无选区时引用整个文件。
 - 对话打开的普通**只读副本**也支持芯片和手动添加，引用原始文件而不是编辑器中的副本。仅在产生它的连接仍有效、活动对话绑定同一会话时才可引用：优先使用相对执行目录的路径，不在目录内或目录未知时用可安全表示的绝对路径。差异对比及其快照不参与。
 - 只把焦点移回**同一**对话不会清除选区芯片。切换对话窗口（点另一侧栏或编辑器对话的空白处也算）、会话、执行目录或连接时，不会把旧引用带过去；从已有对话通过鲸鱼按钮（含 `Alt` 并排）打开新对话也一样。需要时请在编辑器里重新选择。只有本机文件的选区可在首次打开对话时按执行目录匹配保留。后台加载或恢复的页面不会抢占活动对话。
-- 正文文件链接（Markdown 链接、行内代码与已发出的 `@文件`）悬停显示完整路径，网页链接显示完整地址。单击 Office / WPS 文档、HTML、PDF 或 EPUB 链接，可选择 VS Code、系统默认程序，或在 Windows 上选择其他程序。**先勾选记住该类型的打开方式，再选择程序**，下次单击相同扩展名的链接就会直接使用该方式。不勾选仅对本次生效，取消或按 Esc 不打开也不保存。
-- 记住的是打开方式，不是只读或编辑状态。记住 Windows 的“其他程序”后，每次仍会打开系统的程序选择窗口。在 VS Code 中打开时，按住 `Alt`/`Option` 或开启 `dshChat.openRealFileOnClick` 会请求真实文件，否则打开只读预览。上述文档的 `Ctrl/Cmd` 单击（含 `Ctrl/Cmd+Alt`）始终请求系统默认程序，不改变已记住的选择。其他文件按同一配置打开，`Alt` 打开真实文件，`Ctrl/Cmd` 打开只读预览（`Ctrl/Cmd+Alt` 按真实文件）。`Shift` 不改变正文链接的行为。
-- 工具详情、计划和轨迹中的文件链接，以及工具行摘要链接、工具文件列表、补丁文件卡和未列入本轮改动的文件芯片，普通单击均按上述配置打开文件。单击改动卡片或已列入本轮改动的文件芯片，则显示本轮对比。这些入口都不弹出选择器或调用外部程序；`Alt` 优先打开真实文件，`Ctrl/Cmd` 打开只读副本。`Shift` 不改变 Markdown 链接的行为，在文件按钮上则打开只读副本。
+- 正文文件链接（Markdown 链接、行内代码与已发出的 `@文件`）悬停显示完整路径，网页链接显示完整地址。单击「文件类型打开方式」清单内的文件（默认 22 种，可增删），会按该类型记住的方式打开；未设置或设为「每次询问」时，可选择 VS Code、系统默认程序，或在本地 Windows 上选择其他程序。**先勾选记住该类型的打开方式，再选择程序**，下次单击相同扩展名的链接就会直接使用该方式，并写入特殊配置；不勾选仅对本次生效。取消或按 Esc 不打开也不保存。
+- 记住的是打开方式，不是只读或编辑状态。记住 Windows 的“其他程序”后，每次仍会打开系统的程序选择窗口。在 VS Code 中打开时，按住 `Alt`/`Option` 或开启 `dshChat.openRealFileOnClick` 会请求真实文件，否则打开只读预览。清单内文件（含新增类型）的 `Ctrl/Cmd` 单击（含 `Ctrl/Cmd+Alt`）始终请求系统默认程序，不改变已记住的选择；新增类型的确认规则见[特殊配置](#特殊配置)。其他文件按同一配置打开，`Alt` 打开真实文件，`Ctrl/Cmd` 打开只读预览（`Ctrl/Cmd+Alt` 按真实文件）。`Shift` 不改变正文链接的行为。
+- 工具详情、计划和轨迹中的文件链接，以及工具行摘要链接、工具文件列表、补丁文件卡和未列入本轮改动的文件芯片，普通单击均按 `dshChat.openRealFileOnClick` 打开文件。单击改动卡片或已列入本轮改动的文件芯片，则显示本轮对比。这些入口都不弹出选择器或调用外部程序；`Alt` 优先打开真实文件，`Ctrl/Cmd` 打开只读副本。`Shift` 不改变 Markdown 链接的行为，在文件按钮上则打开只读副本。
 - 悬停时，辅助 Markdown 链接和文件按钮始终提示 `Ctrl/Cmd` 只读操作。普通单击已能打开真实文件时，省略 `Alt` 提示；查看改动、开合行头和草稿引用仍保留该提示。已删除文件的芯片只提示删除状态。
 - 文件名本身含冒号（如 `report:2024.pdf`）时，所有平台均按「其他文件」处理，不提供打开方式选择或系统程序直开。Windows 盘符后的冒号不属于文件名。
 - 在 VS Code 中请求真实文件时，本机同路径文件需内容一致且不超过 8 MiB；系统默认程序与其他程序也只接受这样的本机文件，且不支持 UNC。VS Code 远程窗口（Remote-SSH / WSL / 容器）不能使用外部打开。校验失败时，VS Code 回退只读预览并提示；外部打开只提示，不启动程序，也不创建临时副本。
@@ -277,7 +287,8 @@ In a Remote-SSH window the extension runs in the remote extension host. Configur
 | `dshChat.fontSize` | `0` | Integer px; `0` follows VS Code, nonzero values are at least 8 px, baseline 13px. The font uses the value directly and the whole UI scales by its ratio to the baseline |
 | `dshChat.questionBatch` | `1` | Number of questions shown together; larger sets use one question per page, including completed records when opened (collapsed by default); `0` always shows all |
 | `dshChat.openRealFileOnClick` | `false` | When enabled, single-clicking a file link, file card, or other control that opens a file in VS Code opens the editable real file instead of the read-only preview; when disabled, it opens the read-only preview. Falls back to the read-only preview with a notice when the local file cannot be verified. This setting does not change clicks that show changes, whether the open-with chooser appears, or external programs |
-| `dshChat.fileOpenChoices` | `{}` | Remembers how to open message-body links by file extension on this machine, e.g. `{".pdf":"vscode"}`. Remove an entry to ask again. Workspace settings cannot override it |
+
+Toolbar retention priority and file type opening methods are not settings; manage them in **DSH: Special Settings** (see [Special Settings](#special-settings)).
 
 ### Certificates & Trust
 
@@ -292,31 +303,40 @@ In a Remote-SSH window the extension runs in the remote extension host. Configur
 ### Panels and sessions
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
+- The sidebar header keeps **Open in editor** (not shown in editor tabs). The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
 - History is scoped to the current workspace and supports new, archive and delete.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.
 - The jobs drawer has two sections: **Scheduled tasks** (frequency, next run and current state, with expandable execution records) and **Background jobs** (bash / pwsh and similar jobs, with expandable live output). Scheduled tasks can be created manually (name, instruction, run time, delivery target), renamed, re-instructed, retargeted or rescheduled, paused and resumed, run once now (with a confirmation: it delivers to the target conversation immediately, may consume model tokens, and does not change the scheduled occurrence) and deleted; a "This session / All tasks" switch shows tasks across sessions. The header button lights up while a background job is running or a scheduled task is pending; it pulses only while something is actually running, not just scheduled.
 - Trajectory provides a ledger, timeline and inspector.
-- To change server-side settings, use **Open in browser** to reach the official Web UI; while attached to the DSH desktop app's built-in service that button becomes **Open DSH Desktop App** instead, because that service is not exposed to browsers.
+- To change server-side settings, use **Open DSH Web in browser** in the **More Actions** menu to reach the official Web UI; while attached to the DSH desktop app's built-in service, that menu item is **Open the DSH desktop app** instead, because that service is not exposed to browsers.
 
 ### Notifications
 
 Important information not already shown clearly in the conversation enters the notification queue: red for errors blocking session execution, yellow for non-blocking issues, and green for important changes. The newest unacknowledged item stays at the top until you explicitly acknowledge it; acknowledgment means awareness, not resolution.
 
-Open the notification drawer with **Show history** or **DSH: View Notifications**. Each view shows its current session and shared notifications, with acknowledgments synchronized across views in the same window. Repeated unacknowledged items are grouped and counted; recurrence after acknowledgment creates a new item. Up to 500 acknowledged items are retained; unacknowledged items are never evicted automatically. Notifications stay only in extension-host memory: reopening panels or switching sessions keeps them, while reloading the window or exiting VS Code clears them.
+Open the notification drawer with **Show history**, **DSH: View Notifications**, or **Notifications** in the **More Actions** menu. Each view shows its current session and shared notifications, with acknowledgments synchronized across views in the same window. Repeated unacknowledged items are grouped and counted; recurrence after acknowledgment creates a new item. Up to 500 acknowledged items are retained; unacknowledged items are never evicted automatically. Notifications stay only in extension-host memory: reopening panels or switching sessions keeps them, while reloading the window or exiting VS Code clears them.
+
+### Special Settings
+
+Run **DSH: Special Settings** from the Command Palette, click **Open Special Settings** in the description of `dshChat.openRealFileOnClick`, or choose **Special Settings** from the **More Actions** menu to open a panel with two tabs:
+
+- **Toolbar retention priority**: choose what stays visible first in narrow views without changing where items appear. The default layout is unchanged. To put the session's cumulative **Token usage** beside the context ring, enable it and hide **Context numbers**. Hover over the ring for exact context usage and capacity.
+- **File type opening methods**: 22 extensions are enabled by default (`.doc`, `.docx`, `.docm`, `.xls`, `.xlsx`, `.xlsm`, `.ppt`, `.pptx`, `.pptm`, `.odt`, `.ods`, `.odp`, `.rtf`, `.wps`, `.et`, `.dps`, `.html`, `.htm`, `.xhtml`, `.shtml`, `.pdf`, `.epub`). You can add other file types and remove any entry, including defaults; a removed type can be added back from the input. Each type can be set to **Ask every time** or remember one opening method: **Open in VS Code**, **Open with default app**, or (on local Windows) **Open with another app…**. **Reset to defaults** on this tab restores the 22 default extensions and sets every type back to **Ask every time**; **Reset to defaults** on the toolbar tab resets only the toolbar.
+- Special Settings are stored in VS Code global state and follow your account when VS Code Settings Sync is enabled. After upgrading, if no new file preference record exists yet, valid global entries from the old user setting `dshChat.fileOpenChoices` that use one of the 22 default extensions are imported once; existing new preferences are not overwritten. Old entries with invalid values or unknown suffixes are discarded. Valid entries that are unavailable in the current environment (such as **Open with another app…** on non-Windows platforms or external apps in remote windows) are still imported and kept, and unavailable methods in new settings are kept as well; both are temporarily treated as **Ask every time** when used, without being deleted.
+- Added file types get the same opening-method chooser and the same `Ctrl/Cmd` direct-to-default-app behavior on message-body links as the 22 defaults. For safety, when an added type opens with the system default app from a remembered preference or from `Ctrl/Cmd`, a confirmation appears first; choosing **Open with default app** explicitly in the chooser for that click opens directly. Opening with another app or in VS Code does not need that confirmation.
 
 ### Input, references and attachments
 
-- Run **DSH: Toolbar retention priority** from the VS Code Command Palette to choose what stays visible first in narrow views without changing where items appear. The default layout is unchanged. To put the session's cumulative **Token usage** beside the context ring, enable it and hide **Context numbers**. Hover over the ring for exact context usage and capacity.
 - `/` opens commands and skills; `@` references files, folders or past sessions using `@path`, `@dir/` or `@[title](dsh-session:…)`. The model reads references itself; they are not attachments.
 - A folder row navigates into it; its “Entire folder” button references it. Enter references, Tab navigates. Click references in sent messages directly; hold `Alt` to open the editable real file from a draft reference, or hold `Ctrl/Cmd` to open the reference. Session links open a new tab using the same editor-group rules.
 - Focus the VS Code text editor (not the chat input), then press `Alt+Shift+2` (`Option+Shift+2` on macOS). **Add File or Selection to Chat** inserts `@path#L12-L40` at the active chat’s draft caret, or a whole-file reference if no text is selected. References are resolved against the active chat’s working directory; files outside it use an absolute path.
 - Selecting text in the editor shows a **selection chip** above the input with the reference that will be sent (for example, `@path#Lx-Ly`). Hover for the full reference and a preview of the selected text. Sending a regular message attaches only the reference and clears the chip without editing the draft; slash commands never receive it. A local file is attached this way only when its path falls under the active session’s working directory. This path comparison does not verify that a remote session can read the same file. Three modes (`dshChat.autoSelection`): `off` / `selection` (default, only when text is selected) / `file` (references the whole file when there is no selection).
 - Regular **read-only copies** opened from chat also support chips and manual insertion. Both reference the original file, and only work when the connection that opened it is still valid and the active chat is bound to that same session. References prefer a path relative to the session’s working directory, with a safe absolute path for files outside it or when the directory is unknown. Diff editors and snapshots are excluded.
 - Returning focus to the **same** chat keeps the chip. Switching to another sidebar or editor chat (even by clicking blank space), switching sessions, changing the working directory, or changing connections clears it. The same applies when the whale button opens a new chat, including `Alt`-click to open beside the code. Select text again to attach it. Only a local file selection can carry into the first chat when its working directory matches. Background loading and tab restoration do not take over the active chat.
-- File links in message body text (Markdown links, inline code, and sent `@file` references) show the full path on hover; web links show the full URL. Click an Office or WPS document, HTML, PDF or EPUB link to choose VS Code, the system default app, or another app on Windows. **Check the box before choosing an app** to reuse that choice for the same file extension. Leave it unchecked to open just once. Cancel or press Esc to open nothing and save nothing.
-- Only the opening method is remembered. Saving “Another app” on Windows still opens the system app picker each time. When opening in VS Code, hold `Alt`/`Option` or enable `dshChat.openRealFileOnClick` to request the real file instead of a read-only preview. For the formats above, `Ctrl/Cmd`-click (including `Ctrl/Cmd+Alt`) requests the system default app without changing the saved choice. Other files follow the same VS Code setting; `Alt` requests the real file and `Ctrl/Cmd` opens a read-only preview (`Ctrl/Cmd+Alt` requests the real file). `Shift` has no effect on message-body links.
-- A plain click follows the same setting for file links in tool details, plans and the trajectory, as well as tool-row summary links, tool file lists, patch file cards and chips for files not listed in this turn’s changes. Clicking a change card or a chip for a listed file shows this turn’s diff instead. None of these opens the chooser or an external app. `Alt` takes priority and opens the real file; `Ctrl/Cmd` opens a read-only copy. `Shift` has no effect on Markdown links but opens a read-only copy on file buttons.
+- File links in message body text (Markdown links, inline code, and sent `@file` references) show the full path on hover; web links show the full URL. Click a file whose type is in **File type opening methods** (22 defaults, which you can add to or remove from) to open it with the method remembered for that type. When no method is set or the type is set to **Ask every time**, choose VS Code, the system default app, or another app on Windows. **Check the box before choosing an app** to remember the opening method for that extension; this writes to Special Settings and later clicks open the same way directly. Leave it unchecked to open just once. Cancel or press Esc to open nothing and save nothing.
+- Only the opening method is remembered. Saving “Another app” on Windows still opens the system app picker each time. When opening in VS Code, hold `Alt`/`Option` or enable `dshChat.openRealFileOnClick` to request the real file instead of a read-only preview. For types in the list (including added types), `Ctrl/Cmd`-click (including `Ctrl/Cmd+Alt`) requests the system default app without changing the saved choice; see [Special Settings](#special-settings) for the confirmation rule for added types. Other files follow the same VS Code setting; `Alt` requests the real file and `Ctrl/Cmd` opens a read-only preview (`Ctrl/Cmd+Alt` requests the real file). `Shift` has no effect on message-body links.
+- A plain click follows `dshChat.openRealFileOnClick` for file links in tool details, plans and the trajectory, as well as tool-row summary links, tool file lists, patch file cards and chips for files not listed in this turn’s changes. Clicking a change card or a chip for a listed file shows this turn’s diff instead. None of these opens the chooser or an external app. `Alt` takes priority and opens the real file; `Ctrl/Cmd` opens a read-only copy. `Shift` has no effect on Markdown links but opens a read-only copy on file buttons.
 - Hover over an auxiliary Markdown link or file button to see the `Ctrl/Cmd` read-only shortcut. The `Alt` hint disappears when a plain click already opens the real file. It remains on change entries, expandable row headers and draft references. Deleted file chips show only the deletion notice.
 - A colon in the filename itself (e.g. `report:2024.pdf`) puts the link in the “other files” category on all platforms. Neither the chooser nor the system app shortcut is available. The colon after a Windows drive letter is not part of the filename.
 - Real files requested in VS Code open only when the local file at the same path has identical content and is at most 8 MiB. External apps have the same requirements and do not support UNC paths or VS Code remote windows (Remote-SSH / WSL / containers). If verification fails, VS Code shows a notice and falls back to a read-only preview. External opening shows a notice without launching an app or creating a temporary copy.

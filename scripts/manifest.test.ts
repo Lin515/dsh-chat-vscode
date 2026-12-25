@@ -23,8 +23,9 @@ const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "u
   files?: string[];
   engines?: { node?: string };
   contributes?: {
-    commands?: { command: string; icon?: unknown }[];
+    commands?: { command: string; title?: string; icon?: unknown }[];
     menus?: Record<string, { command: string; when?: string }[]>;
+    configuration?: { properties?: Record<string, Record<string, unknown>> }[];
   };
 };
 
@@ -89,6 +90,81 @@ for (const [name, fill] of [
 }
 
 console.log("manifest: newSessionInGroup / newSessionBeside = 同一只鲸鱼图标（两份单色 SVG，与品牌鲸同形）✓");
+
+// ---------- 1c. 特殊配置入口：旧命令 ID 保留、显示名更新，文件打开偏好退出公开设置 ----------
+//
+// 旧命令 ID 要继续可用（快捷键 / API 不失效），但用户看到的名称改为「特殊配置」；
+// 文件类型打开方式不再作为公开配置项暴露，统一在特殊配置里管理。设置页的入口链接
+// 只有用 markdownDescription 才能渲染成可点击的 command 链接。
+{
+  const nlsEn = JSON.parse(readFileSync(join(process.cwd(), "package.nls.json"), "utf8")) as Record<string, string>;
+  const nlsZh = JSON.parse(readFileSync(join(process.cwd(), "package.nls.zh-cn.json"), "utf8")) as Record<string, string>;
+
+  const prefsCommand = manifest.contributes?.commands?.find(
+    (entry) => entry.command === "dshChat.toolbarPreferences",
+  );
+  assert.ok(prefsCommand, "旧命令 ID dshChat.toolbarPreferences 必须保留");
+  assert.strictEqual(
+    prefsCommand.title,
+    "%cmd.toolbarPreferences.title%",
+    "特殊配置命令标题仍由 NLS 提供",
+  );
+  assert.strictEqual(
+    nlsEn["cmd.toolbarPreferences.title"],
+    "DSH: Special Settings",
+    "英文显示名应为 DSH: Special Settings",
+  );
+  assert.strictEqual(nlsZh["cmd.toolbarPreferences.title"], "DSH: 特殊配置", "中文显示名应为 DSH: 特殊配置");
+
+  const properties = Object.assign(
+    {},
+    ...(manifest.contributes?.configuration ?? []).map((section) => section.properties ?? {}),
+  ) as Record<string, Record<string, unknown>>;
+  assert.ok(
+    !("dshChat.fileOpenChoices" in properties),
+    "dshChat.fileOpenChoices 已不是公开配置项，打开方式只在特殊配置里管理",
+  );
+  assert.ok(
+    !("config.fileOpenChoices" in nlsEn) && !("config.fileOpenChoices" in nlsZh),
+    "删除 dshChat.fileOpenChoices 后，两份 NLS 的旧说明也要删掉",
+  );
+
+  const click = properties["dshChat.openRealFileOnClick"];
+  assert.ok(click, "dshChat.openRealFileOnClick 仍是公开配置项");
+  assert.strictEqual(
+    typeof click.markdownDescription,
+    "string",
+    "openRealFileOnClick 必须使用 markdownDescription，才能在设置页渲染打开特殊配置的链接",
+  );
+  assert.ok(!("description" in click), "openRealFileOnClick 只保留 markdownDescription，避免两份说明漂移");
+  const descriptionKey = String(click.markdownDescription).replace(/^%|%$/g, "");
+  for (const [locale, nls, priorityText, methodsText, linkText] of [
+    [
+      "en",
+      nlsEn,
+      "toolbar retention priority",
+      "file type opening methods",
+      "[Open Special Settings](command:dshChat.toolbarPreferences)",
+    ],
+    [
+      "zh-cn",
+      nlsZh,
+      "工具栏保留优先级",
+      "文件类型打开方式",
+      "[打开特殊配置](command:dshChat.toolbarPreferences)",
+    ],
+  ] as const) {
+    const text = nls[descriptionKey];
+    assert.ok(text, `${locale} 缺少 openRealFileOnClick 的说明`);
+    assert.ok(
+      text.includes(linkText),
+      `${locale} 的 openRealFileOnClick 说明必须包含 ${linkText} 链接`,
+    );
+    assert.ok(text.includes(priorityText), `${locale} 说明应写明可管理工具栏保留优先级`);
+    assert.ok(text.includes(methodsText), `${locale} 说明应写明可管理文件类型打开方式`);
+  }
+}
+console.log("manifest: 特殊配置保留旧命令 ID、更新显示名，openRealFileOnClick 指向特殊配置，fileOpenChoices 退出公开设置 ✓");
 
 // ---------- 2b. 内部 DSH 命令在命令面板按单个 context key 互斥展示 ----------
 //
@@ -184,3 +260,22 @@ console.log("manifest: 发布包走 files 白名单，且清单引用的位置�
   );
 }
 console.log("manifest: Node 版本由 .nvmrc 单一来源固定，CI 与 engines 跟它一致 ✓");
+
+// ---------- 5. 特殊配置的同步键在激活时统一登记 ----------
+//
+// 工具栏保留优先级与文件类型打开方式都通过 globalState 的同步键随 VS Code Settings Sync
+// 走。键清单由 controller 导出，extension 在激活期统一登记一次，避免多处各登记一部分。
+{
+  const extension = readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8");
+  assert.match(
+    extension,
+    /context\.globalState\.setKeysForSync\(\s*SPECIAL_PREFERENCE_KEYS\s*\)/,
+    "激活时必须用 SPECIAL_PREFERENCE_KEYS 调用 setKeysForSync",
+  );
+  assert.strictEqual(
+    extension.split("context.globalState.setKeysForSync(").length - 1,
+    1,
+    "同步键清单只统一登记一次（不要在多个地方各登记一部分）",
+  );
+}
+console.log("manifest: 激活时用 SPECIAL_PREFERENCE_KEYS 统一登记 VS Code Settings Sync ✓");
