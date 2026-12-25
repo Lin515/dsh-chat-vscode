@@ -82,6 +82,10 @@
     "scripts/fileLinkPaths.test.ts",
     "scripts/fileOpenClick.test.ts",
     "scripts/fileOpenClickBrowser.tsx",
+    "scripts/specialPreferences.test.tsx",
+    "scripts/specialPreferencesBrowser.tsx",
+    "scripts/moreActions.test.ts",
+    "scripts/moreActionsBrowser.tsx",
     "scripts/subagentHover.test.ts",
     "scripts/subagentHoverBrowser.tsx",
     // ESC 归属链回归（手写事件链驱动 webview 的真处理器，依赖闭包会走到 TSX 组件）

@@ -71,6 +71,7 @@ const sourceWitnesses = {
 };
 
 const entries = {
+  "build/more-actions.test.mjs": "scripts/moreActions.test.ts",
   "build/subagent-contract.test.mjs": "scripts/subagentContract.test.ts",
   "build/smoke.mjs": "scripts/smoke.ts",
   "build/model-switch.mjs": "scripts/modelSwitch.ts",
