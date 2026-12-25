@@ -16,6 +16,7 @@ import type {
 } from "../shared/chat";
 import type { HostToWebview, SelectionContextView } from "../shared/ipc";
 import { DEFAULT_TOOLBAR_PREFERENCE, type ToolbarPreference } from "../shared/toolbarPreference";
+import { DEFAULT_FILE_OPEN_PREFERENCE, type FileOpenPreference } from "../shared/fileOpen";
 import { mergeWirePatch } from "../shared/wire";
 import { changesSummaryKey } from "../shared/changesSummary";
 import {
@@ -58,6 +59,8 @@ export interface AppState extends ChatState {
   toolbarPreferencesOpen: boolean;
   /** 宿主同步的工具栏偏好，与会话快照无关。 */
   toolbarPreference: ToolbarPreference;
+  /** 宿主同步的文件打开偏好（启用的文件类型、已记住的方式与当前可用方式）。 */
+  fileOpenPreference: FileOpenPreference;
   commands: CommandView[];
   fileRefs: {
     /** 查询归属；切会话时不接收另一条会话的迟到结果。 */
@@ -226,6 +229,7 @@ export const initialState: AppState = {
   panel: "none",
   toolbarPreferencesOpen: false,
   toolbarPreference: DEFAULT_TOOLBAR_PREFERENCE,
+  fileOpenPreference: DEFAULT_FILE_OPEN_PREFERENCE,
   commands: [],
   fileRefs: { query: "", items: [], sessions: [], resolved: false, cwd: "" },
 };
@@ -628,6 +632,9 @@ export function reducer(state: AppState, action: Action): AppState {
 
     case "toolbar/preference":
       return { ...state, toolbarPreference: action.preference };
+
+    case "fileOpen/preference":
+      return { ...state, fileOpenPreference: action.preference };
 
     case "ui/openPanel":
       if (action.panel === "toolbar-preferences") {

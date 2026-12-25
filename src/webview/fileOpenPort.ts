@@ -59,14 +59,30 @@ export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as 
 export interface FileOpenPolicy {
   /** 单击（无修饰键）直接打开可编辑的真实文件。 */
   readonly realFileOnClick: boolean;
+  /**
+   * 可提供打开方式选择的启用扩展名（特殊配置里的 `FileOpenPreference.extensions`）。
+   * 缺省 = 内置默认清单；空数组 = 用户已删空，正文入口的 Ctrl/Cmd 与悬停都不再按清单处理。
+   */
+  readonly extensions?: readonly string[];
 }
 
 /** 缺省策略：单击只读副本。 */
 export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = Object.freeze({ realFileOnClick: false });
 
-/** 宿主下发的布尔（缺省 / 坏值一律当关闭）。 */
-export function fileOpenPolicy(realFileOnClick: boolean | undefined): FileOpenPolicy {
-  return realFileOnClick === true ? { realFileOnClick: true } : DEFAULT_FILE_OPEN_POLICY;
+/**
+ * 宿主下发的单击布尔（缺省 / 坏值一律当关闭）与启用扩展名。
+ *
+ * `extensions` 缺省时沿用默认 22 种类型；显式传入（含空数组）时，正文入口的
+ * Ctrl/Cmd 与悬停按这份清单判定。普通单击仍发 `choose`，由宿主按最终 stat 的路径
+ * 与权威偏好裁决，界面不在这里拦截。
+ */
+export function fileOpenPolicy(
+  realFileOnClick: boolean | undefined,
+  extensions?: readonly string[],
+): FileOpenPolicy {
+  const real = realFileOnClick === true;
+  if (!real && extensions === undefined) return DEFAULT_FILE_OPEN_POLICY;
+  return { realFileOnClick: real, ...(extensions === undefined ? {} : { extensions }) };
 }
 
 /** 入口端口需要的悬停文案；完整词典结构兼容此形状。 */
@@ -139,7 +155,7 @@ function bodyIntent(
 ): FileOpenIntent {
   const modifier = event.ctrlKey === true || event.metaKey === true;
   if (modifier) {
-    if (offersOpenChoice(path)) return { openWith: "default" };
+    if (offersOpenChoice(path, policy.extensions)) return { openWith: "default" };
     return event.altKey ? REAL_FILE_INTENT : READ_FILE_INTENT;
   }
   if (policy.realFileOnClick || event.altKey) return { openWith: "choose", real: true };
@@ -174,7 +190,7 @@ export function fileOpenPorts({
       action: (event, path) => bodyIntent(event, path, policy),
       title(cwd, path) {
         const display = resolvedFilePath(cwd, path);
-        if (!offersOpenChoice(path)) return [display, ...altHints].join("\n");
+        if (!offersOpenChoice(path, policy.extensions)) return [display, ...altHints].join("\n");
         return [
           display, texts.openWithChoiceHint, texts.openWithDefaultHint(modifier),
           realFileOnClick ? texts.openWithSettingRealHint : texts.openWithAltRealHint(alt),

@@ -27,7 +27,14 @@ import {
   parseFileLink,
   resolveFileMention,
 } from "../src/webview/fileLinks";
-import { fileOpenFrame, READ_FILE_INTENT, REAL_FILE_INTENT } from "../src/webview/fileOpenPort";
+import {
+  fileOpenFrame,
+  fileOpenPolicy,
+  fileOpenPorts,
+  READ_FILE_INTENT,
+  REAL_FILE_INTENT,
+} from "../src/webview/fileOpenPort";
+import { altLabel, modifierLabel } from "../src/webview/modifierLabel";
 
 /** 裸路径词表的精确 / 唯一 basename 匹配（无产物别名）。 */
 const matchFileMention = (paths: readonly string[], token: string) =>
@@ -422,6 +429,60 @@ console.log("fileLinks: 路径:行号重试 + 链接/芯片措辞分开 ✓");
   }
 }
 console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解析 ✓");
+
+// ---------- 8d. 特殊配置的启用类型驱动正文 Ctrl/Cmd 与悬停（普通 choose 仍交宿主） ----------
+{
+  const texts = dictionaryFor("zh");
+  const alt = altLabel();
+  const modifier = modifierLabel();
+  const ports = (policy: ReturnType<typeof fileOpenPolicy>) =>
+    fileOpenPorts({ policy, texts, alt, modifier });
+  const custom = fileOpenPolicy(false, [".md"]);
+  assert.deepStrictEqual(custom, { realFileOnClick: false, extensions: [".md"] });
+  assert.strictEqual("extensions" in fileOpenPolicy(false), false, "缺省沿用默认清单");
+  const customBody = ports(custom).body;
+  assert.deepStrictEqual(customBody.action({ altKey: false }, "notes.md"), { openWith: "choose" });
+  assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "notes.md"), { openWith: "default" });
+  assert.deepStrictEqual(customBody.action({ altKey: false, metaKey: true }, "notes.md"), { openWith: "default" });
+  assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), READ_FILE_INTENT);
+  assert.deepStrictEqual(customBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), REAL_FILE_INTENT);
+  assert.strictEqual(
+    customBody.title(undefined, "notes.md"),
+    ["notes.md", texts.openWithChoiceHint, texts.openWithDefaultHint(modifier), texts.openWithAltRealHint(alt)].join("\n"),
+    "自定义启用类型悬停显示打开方式与 Ctrl/Cmd 默认程序提示",
+  );
+  assert.strictEqual(
+    customBody.title(undefined, "report.pdf"),
+    ["report.pdf", texts.openRealFileHint(alt)].join("\n"),
+    "被移除的默认类型悬停退回普通真实文件提示",
+  );
+
+  const emptyBody = ports(fileOpenPolicy(false, [])).body;
+  assert.deepStrictEqual(emptyBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), READ_FILE_INTENT);
+  assert.deepStrictEqual(emptyBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), REAL_FILE_INTENT);
+  assert.deepStrictEqual(
+    emptyBody.action({ altKey: false }, "report.pdf"),
+    { openWith: "choose" },
+    "普通单击仍发 choose，由宿主按权威清单校验",
+  );
+  assert.ok(!emptyBody.title(undefined, "report.pdf").includes(texts.openWithChoiceHint));
+  assert.strictEqual(
+    emptyBody.title(undefined, "report.pdf"),
+    ["report.pdf", texts.openRealFileHint(alt)].join("\n"),
+  );
+
+  const realBody = ports(fileOpenPolicy(true, [".md"])).body;
+  assert.deepStrictEqual(realBody.action({ altKey: false }, "notes.md"), { openWith: "choose", real: true });
+  assert.strictEqual(
+    realBody.title(undefined, "notes.md"),
+    ["notes.md", texts.openWithChoiceHint, texts.openWithDefaultHint(modifier), texts.openWithSettingRealHint].join("\n"),
+  );
+
+  const defaultBody = ports(fileOpenPolicy(false)).body;
+  assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openWith: "default" });
+  assert.ok(defaultBody.title(undefined, "report.pdf").includes(texts.openWithChoiceHint));
+}
+console.log("fileLinks: 特殊配置的启用类型驱动正文 Ctrl/Cmd 与悬停（普通 choose 仍交宿主） ✓");
 
 // ---------- 9. 样式：可点的行内代码要有可点的样子，且仍是一枚代码芯片 ----------
 

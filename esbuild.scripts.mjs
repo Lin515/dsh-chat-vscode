@@ -204,6 +204,8 @@ const entries = {
   "build/styles.test.mjs": "scripts/styles.test.ts",
   "build/toolbar-fit.test.mjs": "scripts/toolbarFit.test.ts",
   "build/toolbar-preferences-host.test.mjs": "scripts/toolbarPreferencesHost.test.ts",
+  // 特殊配置双页签 / 文件类型编辑（真实 React DOM，离线 jsdom）：必须登记
+  "build/special-preferences.test.mjs": "scripts/specialPreferences.test.tsx",
   "build/permission-icons.test.mjs": "scripts/permissionIcons.test.ts",
   "build/cache-hit.test.mjs": "scripts/cacheHit.test.ts",
   "build/read-range.test.mjs": "scripts/readRange.test.ts",

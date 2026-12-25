@@ -951,6 +951,12 @@ export interface Texts {
   contextUsed: (percent: number, used: string, total: string) => string;
   ctxUnavailable: string;
   toolbarTokensLabel: string;
+  /** 聊天页「更多操作」菜单与特殊配置入口。 */
+  moreActions: string;
+  extensionSettings: string;
+  moreShowDiagnostics: string;
+  /** 特殊配置对话框的共用标题（工具栏保留优先级 + 文件类型打开方式两个页签）。 */
+  specialPreferencesTitle: string;
   toolbarPreferencesTitle: string;
   toolbarPreferencesIntro: string;
   toolbarPreferencesEnabled: string;
@@ -964,6 +970,27 @@ export interface Texts {
   toolbarPreferencesEnableItem: (name: string) => string;
   toolbarPreferencesMoveUp: (name: string) => string;
   toolbarPreferencesMoveDown: (name: string) => string;
+  /** 特殊配置的「文件类型打开方式」页签。 */
+  filePreferencesTitle: string;
+  filePreferencesIntro: string;
+  /** 自定义类型使用已记住的系统默认程序或修饰键直开时，打开前需要确认。 */
+  filePreferencesExternalHint: (modifier: string) => string;
+  filePreferencesListTitle: string;
+  filePreferencesNone: string;
+  filePreferencesAsk: string;
+  filePreferencesStatusUnavailable: string;
+  filePreferencesUnavailableOption: (label: string) => string;
+  filePreferencesAddLabel: string;
+  filePreferencesAddPlaceholder: string;
+  filePreferencesAdd: string;
+  filePreferencesInvalid: string;
+  filePreferencesDuplicate: (extension: string) => string;
+  filePreferencesRemove: (extension: string) => string;
+  filePreferencesChoiceFor: (extension: string) => string;
+  filePreferencesReset: string;
+  fileOpenChoiceVsCode: string;
+  fileOpenChoiceExternalDefault: string;
+  fileOpenChoiceExternalOther: string;
   /** 「选择打开方式」对话框标题与各选项文案。 */
   fileOpenTitle: string;
   fileOpenVsCodeReal: string;

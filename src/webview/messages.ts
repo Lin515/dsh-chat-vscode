@@ -1505,6 +1505,10 @@ export const MESSAGES = {
   connectingDesktop: { zh: "正在连接 DSH 桌面端…", en: "Connecting to the DSH desktop app…" },
   stopReconnect: { zh: "停止连接", en: "Stop connecting" },
   showLogs: { zh: "查看日志", en: "Show logs" },
+  /** 聊天页「更多操作」菜单与特殊配置入口。 */
+  moreActions: { zh: "更多操作", en: "More Actions" },
+  extensionSettings: { zh: "扩展设置", en: "Extension Settings" },
+  moreShowDiagnostics: { zh: "诊断信息", en: "Diagnostics" },
   statusInternalRunning: { zh: "内部 DSH：运行中", en: "Internal DSH: running" },
   statusInternalNotRunning: { zh: "内部 DSH：未运行", en: "Internal DSH: not running" },
   // 内部那一轴不存在（`dshChat.command` 留空）：与外部那半句的「未配置」同口径。
@@ -1679,6 +1683,8 @@ export const MESSAGES = {
   },
   ctxUnavailable: { zh: "上下文占用暂不可用", en: "Context usage unavailable" },
   toolbarTokensLabel: { zh: "Token 用量", en: "Token usage" },
+  /** 特殊配置对话框（工具栏保留优先级 + 文件类型打开方式两个页签）的共用标题。 */
+  specialPreferencesTitle: { zh: "特殊配置", en: "Special Settings" },
   toolbarPreferencesTitle: { zh: "工具栏保留优先级", en: "Toolbar retention priority" },
   toolbarPreferencesIntro: {
     zh: "空间紧张时，只决定工具栏优先保留哪些选项，不改变它们在工具栏中的位置。",
@@ -1707,6 +1713,52 @@ export const MESSAGES = {
     zh: (name: string) => `降低${name}的优先级`,
     en: (name: string) => `Lower priority for ${name}`,
   },
+  /** 特殊配置的「文件类型打开方式」页签。 */
+  filePreferencesTitle: { zh: "文件类型打开方式", en: "File type opening methods" },
+  filePreferencesIntro: {
+    zh: "设置这些文件类型的打开方式。未记住的类型会在打开时询问；移除类型后不再提供打开方式选择。",
+    en: "Set how these file types open. You'll be asked when a type has no saved choice. Removed types no longer offer an open-with choice.",
+  },
+  filePreferencesExternalHint: {
+    zh: (modifier: string) =>
+      `自定义类型使用已记住的系统默认程序或按住 ${modifier} 单击时，打开前需要确认。`,
+    en: (modifier: string) =>
+      `Custom file types ask for confirmation before opening when using a saved default-app choice or ${modifier}-clicking.`,
+  },
+  filePreferencesListTitle: { zh: "已配置的文件类型", en: "Configured file types" },
+  filePreferencesNone: { zh: "尚未添加文件类型。", en: "No file types added yet." },
+  filePreferencesAsk: { zh: "每次询问", en: "Ask every time" },
+  filePreferencesStatusUnavailable: {
+    zh: "已记住的方式当前不可用，将临时询问",
+    en: "Saved choice is unavailable here; you'll be asked each time",
+  },
+  filePreferencesUnavailableOption: {
+    zh: (label: string) => `${label}（当前不可用）`,
+    en: (label: string) => `${label} (unavailable here)`,
+  },
+  filePreferencesAddLabel: { zh: "添加文件类型", en: "Add a file type" },
+  filePreferencesAddPlaceholder: { zh: "如 .csv 或 csv", en: "e.g. .csv or csv" },
+  filePreferencesAdd: { zh: "添加", en: "Add" },
+  filePreferencesInvalid: {
+    zh: "请输入单个文件扩展名，例如 .csv 或 csv。",
+    en: "Enter a single file extension, such as .csv or csv.",
+  },
+  filePreferencesDuplicate: {
+    zh: (extension: string) => `文件类型 ${extension} 已在列表中。`,
+    en: (extension: string) => `${extension} is already in the list.`,
+  },
+  filePreferencesRemove: {
+    zh: (extension: string) => `移除 ${extension}`,
+    en: (extension: string) => `Remove ${extension}`,
+  },
+  filePreferencesChoiceFor: {
+    zh: (extension: string) => `选择 ${extension} 的打开方式`,
+    en: (extension: string) => `Choose how to open ${extension}`,
+  },
+  filePreferencesReset: { zh: "恢复默认", en: "Reset to defaults" },
+  fileOpenChoiceVsCode: { zh: "在 VS Code 中打开", en: "Open in VS Code" },
+  fileOpenChoiceExternalDefault: { zh: "用系统默认程序打开", en: "Open with default app" },
+  fileOpenChoiceExternalOther: { zh: "用其他程序打开…", en: "Open with another app…" },
   fileOpenTitle: { zh: "选择打开方式", en: "Choose how to open" },
   fileOpenVsCodeReal: {
     zh: "在 VS Code 中打开真实文件",

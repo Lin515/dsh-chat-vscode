@@ -6578,7 +6578,6 @@ textarea.composer-input {
   background: var(--input-bg);
   color: var(--input-fg);
   font-size: var(--font-size-xs);
-  font-family: inherit;
 }
 
 .schedule-cron-input {
@@ -8412,16 +8411,19 @@ textarea.composer-input {
 }
 
 .toolbar-preferences-header {
+  flex: none;
   justify-content: space-between;
   border-bottom: 1px solid var(--border);
 }
 
 .toolbar-preferences-footer {
+  flex: none;
   justify-content: flex-end;
   border-top: 1px solid var(--border);
 }
 
 .toolbar-preferences-body {
+  flex: 1 1 auto;
   min-height: 0;
   padding: calc(12 * var(--dp)) calc(14 * var(--dp));
   overflow: auto;
@@ -8513,6 +8515,154 @@ textarea.composer-input {
 
 .toolbar-preferences-up {
   transform: rotate(180deg);
+}
+
+/* 特殊配置的两个页签：各自独立的滚动区与重置按钮。 */
+.special-preferences-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: calc(4 * var(--dp));
+  padding: calc(6 * var(--dp)) calc(14 * var(--dp)) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.special-preferences-tab {
+  flex: 1 1 calc(130 * var(--dp));
+  min-width: 0;
+  max-width: 100%;
+  padding: calc(5 * var(--dp)) calc(8 * var(--dp));
+  overflow: hidden;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--description);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.special-preferences-tab:hover {
+  background: var(--secondary);
+  color: var(--secondary-fg);
+}
+
+.special-preferences-tab[aria-selected="true"] {
+  border-bottom-color: var(--link);
+  color: var(--fg);
+}
+
+.special-preferences-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.special-preferences-panel[hidden] {
+  display: none;
+}
+
+/* 文件类型打开方式：添加表单、状态与逐项的方式选择。 */
+.file-preferences-add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(4 * var(--dp));
+}
+
+.file-preferences-input {
+  box-sizing: border-box;
+  flex: 1 1 calc(120 * var(--dp));
+  min-width: 0;
+  max-width: 100%;
+  min-height: calc(26 * var(--dp));
+  padding: calc(3 * var(--dp)) calc(8 * var(--dp));
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-size: var(--font-size-sm);
+}
+
+.file-preferences-input::placeholder {
+  color: var(--description);
+  opacity: 1;
+}
+
+.file-preferences-input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.file-preferences-input:focus-visible,
+.file-preference-select:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: calc(1 * var(--dp));
+}
+
+.toolbar-preferences-body .file-preferences-error {
+  margin-top: calc(4 * var(--dp));
+  color: var(--error);
+}
+
+.toolbar-preferences-body .file-preferences-empty,
+.toolbar-preferences-body .file-preferences-note {
+  margin-top: calc(6 * var(--dp));
+}
+
+.file-preferences-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file-preferences-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.file-preference-row {
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+}
+
+.file-preference-extension {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.toolbar-preferences-body .file-preference-warning {
+  margin: 0 0 calc(4 * var(--dp));
+  color: var(--warning);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.file-preference-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.file-preference-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: calc(26 * var(--dp));
+  padding: calc(3 * var(--dp)) calc(6 * var(--dp));
+  overflow: hidden;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ============================ 选择打开方式 ============================ */
