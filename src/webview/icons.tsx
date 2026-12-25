@@ -470,6 +470,19 @@ export const IconExternal = (p: IconProps) => (
   </Icon>
 );
 
+/**
+ * 向下箭头落到横线：多文件补丁目标跳到下方对应 diff 的导航图标。
+ *
+ * 与打开文件的 `IconExternal` 区分：两种普通单击的去向不同，图标不能共用。
+ */
+export const IconJumpToDiff = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3.5v12" />
+    <path d="M7.5 11L12 15.5 16.5 11" />
+    <path d="M5 19.5h14" />
+  </Icon>
+);
+
 export const IconRefresh = (p: IconProps) => (
   <Icon {...p}>
     <path d="M20 12a8 8 0 1 1-2.3-5.6" />

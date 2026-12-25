@@ -8,7 +8,8 @@
  *   折叠行上保持纯文本（扩展的行头本身是一个按钮，不能再嵌套按钮），展开后逐个
  *   列出可打开的目标；删除与移动的源路径只显示文字。普通单击把下方 diff 正文滚到
  *   该文件的第一条 hunk，Ctrl/Cmd / Shift 打开只读副本，Alt 打开本机原件；没有对应
- *   diff 的目标（例如新增文件）保持原直接打开行为；
+ *   diff 的目标（例如新增文件）保持原直接打开行为。图标按普通单击去向区分：可跳转
+ *   的目标用向下跳转图标，直接打开的目标保持外链图标；
  * - `PresentBody`：`present` 展开后的原始结果正文（官方 `PresentRow` 的 `<pre>`）。
  *
  * 样式在独立的 `styles/tool-files.css`（由入口统一导入）。
@@ -18,7 +19,7 @@ import type { ToolCardView, ToolFileTargetView } from "../../shared/chat";
 import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
-import { IconExternal } from "../icons";
+import { IconExternal, IconJumpToDiff } from "../icons";
 import type { PatchDiffJumpPort } from "../patchDiffJump";
 import { useTexts } from "../texts";
 import { ImageGallery } from "./Images";
@@ -156,7 +157,9 @@ export function PatchTargets({
                 });
               }}
             >
-              <IconExternal size={12} />
+              {jumpable
+                ? <IconJumpToDiff size={12} data-icon="jump-to-diff" />
+                : <IconExternal size={12} data-icon="open-file" />}
               {target.label}
             </button>
           </span>

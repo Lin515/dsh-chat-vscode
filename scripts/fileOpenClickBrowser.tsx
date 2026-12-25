@@ -296,6 +296,11 @@ export async function run(): Promise<{ checks: number }> {
       renderTool(policy, patchTool);
       const target = findText("button.tool-patch-link", "src/new.ts");
       checkDirect(target, "src/new.ts", policy, `${policyLabel} 补丁文件卡`);
+      check(
+        target.querySelector('svg[data-icon="open-file"]') !== null &&
+          target.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        `${policyLabel} 直接打开的补丁目标保持外链图标`,
+      );
       // 行头摘要里的同名目标不支持普通单击直接打开（单击仍是开合节点），Alt 提示保留。
       const summaryTarget = find("span.row-file-target");
       check(
@@ -315,6 +320,7 @@ export async function run(): Promise<{ checks: number }> {
         { id: 1, label: "src/new.ts", filePath: "src/new.ts" },
         { id: 2, label: "src/old.ts", filePath: "src/old.ts" },
         { id: 3, from: "src/from.ts", label: "src/to.ts", filePath: "src/to.ts" },
+        { id: 4, label: "src/untracked.ts", filePath: "src/untracked.ts" },
       ],
       diff: [
         { path: "D:/repo/src/old.ts", lines: [{ kind: "add", text: "old" }], added: 1, removed: 0 },
@@ -344,10 +350,38 @@ export async function run(): Promise<{ checks: number }> {
       const target = findText("button.tool-patch-link", "src/new.ts");
       const oldTarget = findText("button.tool-patch-link", "src/old.ts");
       const moveTarget = findText("button.tool-patch-link", "src/to.ts");
+      const untracked = findText("button.tool-patch-link", "src/untracked.ts");
       const jumpTitle = (path: string) =>
         [path, texts.patchTargetJumpHint, texts.readonlyCopyHint(modifier), texts.openChangesHint(alt)].join("\n");
       check(target.title === jumpTitle("src/new.ts"), `${policyLabel} 可跳目标悬停说明跳转、只读与本机原件`);
       check(moveTarget.title === jumpTitle("src/to.ts"), `${policyLabel} 移动目标悬停同样不随配置变化`);
+      for (const element of [target, oldTarget, moveTarget]) {
+        check(
+          element.querySelector('svg[data-icon="jump-to-diff"]') !== null &&
+            element.querySelector('svg[data-icon="open-file"]') === null,
+          `${policyLabel} 可跳目标使用跳转图标：${element.textContent}`,
+        );
+      }
+      check(
+        untracked.querySelector('svg[data-icon="open-file"]') !== null &&
+          untracked.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        `${policyLabel} 无对应 diff 的目标保持外链图标`,
+      );
+      check(
+        untracked.title === directTitle("src/untracked.ts", policy),
+        `${policyLabel} 无对应 diff 的补丁目标悬停跟随直接入口`,
+      );
+      click(
+        untracked,
+        {},
+        {
+          type: "openFile",
+          path: "src/untracked.ts",
+          diff: false,
+          ...(policy.realFileOnClick ? { real: true } : {}),
+        },
+        `${policyLabel} 无对应 diff 的补丁目标普通单击打开文件`,
+      );
       for (const [element, expectedTop, why] of [
         [target, 310, "普通单击跳到该文件第一条 hunk（不是第二条）"],
         [oldTarget, 10, "跳到旧文件所在 hunk"],

@@ -109,7 +109,7 @@ VS Code 可以继续作为展示容器：远端内容用带连接与会话身份
 | `patchTarget`：有对应改动 | 跳转到该文件第一条 diff 块，不发打开帧 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
 | `patchTarget`：无对应改动 | `diff: false`；配置关只读 / 开本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
 
-`body` 覆盖正文 Markdown 文件链接、行内代码文件链接与已发出的 `@文件` 引用；`auxiliary` 覆盖工具详情、计划、轨迹等辅助 Markdown；`direct` 覆盖工具行摘要、工具文件列表与无本轮坐标的文件芯片；`changes` 覆盖带本轮坐标的文件芯片与改动卡片；`patchTarget` 覆盖 `apply_patch` 展开体里的逐文件目标（有对应 diff 时普通单击在节点内跳到该文件的第一条 diff 块；新增文件等没有对应 diff 的目标回退 `direct`）。文件芯片的无障碍名称以删除状态优先，否则按是否命中改动清单分别说明「查看改动」或「打开文件」。
+`body` 覆盖正文 Markdown 文件链接、行内代码文件链接与已发出的 `@文件` 引用；`auxiliary` 覆盖工具详情、计划、轨迹等辅助 Markdown；`direct` 覆盖工具行摘要、工具文件列表与无本轮坐标的文件芯片；`changes` 覆盖带本轮坐标的文件芯片与改动卡片；`patchTarget` 覆盖 `apply_patch` 展开体里的逐文件目标（有对应 diff 时普通单击在节点内跳到该文件的第一条 diff 块；新增文件等没有对应 diff 的目标回退 `direct`）。文件芯片的无障碍名称以删除状态优先，否则按是否命中改动清单分别说明「查看改动」或「打开文件」。补丁目标的图标按普通单击去向区分：有对应 diff、单击跳转的目标用向下跳转图标，没有对应 diff、单击打开文件的目标保持外链图标。
 
 | 入口 | 悬停内容 | 配置关闭时追加 | 配置开启时追加 |
 |---|---|---|---|
