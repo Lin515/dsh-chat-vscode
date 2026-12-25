@@ -12,6 +12,14 @@ import { presentationPolicyFor } from "../src/shared/transcriptView";
 import { fileLinkPort } from "../src/webview/fileLinks";
 import { pickLocalizedText } from "../src/shared/localizedText";
 import type { AppState } from "../src/webview/state";
+import { fileOpenChoices } from "../src/dsh/externalOpen";
+import { EMPTY_FILE_OPEN_PREFERENCE, fileOpenPreferenceFromStored } from "../src/dsh/fileOpenPreferences";
+import { FILE_OPEN_EXTENSIONS } from "../src/shared/fileOpen";
+import {
+  buildPreviewFileOpenPreferenceFixture,
+  renderPreviewFileOpenPreferenceFixture,
+  type PreviewFileOpenPreferenceFixture,
+} from "./previewFileOpenFrames";
 
 const html = readFileSync("test/preview.html", "utf8");
 
@@ -1144,6 +1152,130 @@ for (const [label, check] of must) {
   assert.equal(firstPlan.finalAnswerIds.size, 0, "a:1 最后一步带工具调用 → 没有最终回答");
   assert.ok(firstPlan.foldedIds.has("t1") && firstPlan.foldedIds.has("t1b") && firstPlan.foldedIds.has("t2"), "a:1 的回复随过程折叠");
   console.log("  ✓ 工作步骤设置预览：timing=next-input / replies=final 的夹具形态与折叠集合 ✓");
+}
+
+// 8) 文件打开偏好预览：帧由真实宿主逻辑生成并录制，预览只切 ?realClick=1 与平台选择。
+//
+// 预览页曾手写默认 22 个扩展名与「VS Code 两种方式」的 available，和真实宿主输出
+// 不是同一来源：宿主给非远端窗口加系统默认程序、Windows 另加「用其他程序打开」，
+// 远端才只有两种 VS Code 方式。这里对拍录制夹具与宿主函数当场算出的结果，并执行
+// 页面 loader 验证它只模拟 ?realClick=1 这一位、不重新拼整份偏好。
+{
+  const fixturePath = "test/preview/file-open-preference-frames.json";
+  const raw = readFileSync(fixturePath, "utf8");
+  const fixture = JSON.parse(raw) as PreviewFileOpenPreferenceFixture;
+  assert.equal(
+    raw.replace(/\r\n/g, "\n"),
+    renderPreviewFileOpenPreferenceFixture(buildPreviewFileOpenPreferenceFixture()),
+    "录制夹具必须与真实宿主逻辑重新生成的结果逐字一致（改宿主判据后重跑生成器）",
+  );
+  assert.equal(fixture.generatedBy, "scripts/previewFileOpenFramesCli.ts");
+  assert.equal(fixture.view, "file-open-preference-frames");
+
+  assert.deepEqual(
+    fixture.frames.win32.preference.available,
+    ["vscode", "vscodeReal", "externalDefault", "externalOther"],
+    "Windows 非远端：两种 VS Code 方式 + 系统默认程序 + 用其他程序打开",
+  );
+  for (const platform of ["darwin", "linux"] as const) {
+    assert.deepEqual(
+      fixture.frames[platform].preference.available,
+      ["vscode", "vscodeReal", "externalDefault"],
+      `${platform} 非远端：系统默认程序可用，没有 Windows 专属的「用其他程序打开」`,
+    );
+  }
+  assert.deepEqual(fixture.frames.remote.preference.available, ["vscode", "vscodeReal"], "远端窗口不提供外部方式");
+  for (const [key, platform, remote] of [
+    ["win32", "win32", false],
+    ["darwin", "darwin", false],
+    ["linux", "linux", false],
+    ["remote", "win32", true],
+  ] as const) {
+    assert.deepEqual(
+      fixture.frames[key],
+      {
+        type: "fileOpen/preference",
+        preference: fileOpenPreferenceFromStored(EMPTY_FILE_OPEN_PREFERENCE, fileOpenChoices(platform, remote)),
+      },
+      `${key} 帧必须与真实宿主函数当场算出的结果一致`,
+    );
+  }
+  assert.deepEqual(fixture.frames.win32.preference.extensions, FILE_OPEN_EXTENSIONS, "默认扩展名清单来自共享判据");
+  for (const key of ["win32", "darwin", "linux", "remote"] as const) {
+    assert.deepEqual(fixture.frames[key].preference.choices, {}, "默认无记忆方式");
+    assert.equal(fixture.frames[key].preference.openRealFileOnClick, false, "录制帧是默认单击档（?realClick=1 才改）");
+  }
+
+  assert.doesNotMatch(html, /type:\s*"fileOpen\/preference"/u, "预览页不手写偏好帧");
+  assert.doesNotMatch(html, /available:\s*\[[^\]]*"vscodeReal"/u, "预览页不手写可用方式");
+  assert.match(html, /window\.__fileOpenPreferenceLoad\(\)/u, "预览页的 ready 回帧调用偏好 loader");
+
+  const start = html.indexOf("// ==== file-open-preference-loader:start ====");
+  const end = html.indexOf("// ==== file-open-preference-loader:end ====");
+  assert.ok(start >= 0 && end > start, "文件打开偏好 loader 必须有可抽取的边界");
+  const loader = html.slice(start, end);
+
+  async function load(
+    search: string,
+    fixtureValue: unknown = fixture,
+    response: { ok: boolean; status: number } = { ok: true, status: 200 },
+  ): Promise<any[]> {
+    const pushed: any[] = [];
+    const host: Record<string, any> = { __push: (frame: any) => pushed.push(JSON.parse(JSON.stringify(frame))) };
+    const fetchFixture = async (path: string) => {
+      assert.equal(path, "preview/file-open-preference-frames.json", "loader 读取录制夹具的路径");
+      return { ...response, json: async () => fixtureValue };
+    };
+    new Function("window", "location", "fetch", loader)(host, { search }, fetchFixture);
+    await host.__fileOpenPreferenceLoad();
+    return pushed;
+  }
+
+  const savedLog = console.log;
+  const savedError = console.error;
+  console.log = () => {};
+  console.error = () => {};
+  try {
+    const plain = await load("");
+    assert.deepEqual(plain, [fixture.frames.win32], "默认预览：推一份 win32 非远端录制帧");
+
+    const realClick = await load("?realClick=1");
+    assert.equal(realClick.length, 1);
+    assert.deepEqual(
+      realClick[0],
+      { ...fixture.frames.win32, preference: { ...fixture.frames.win32.preference, openRealFileOnClick: true } },
+      "?realClick=1 只打开普通单击直接开本机原件的模拟",
+    );
+    assert.deepEqual(realClick[0].preference.extensions, fixture.frames.win32.preference.extensions);
+    assert.deepEqual(realClick[0].preference.available, fixture.frames.win32.preference.available);
+
+    for (const platform of ["darwin", "linux", "remote"] as const) {
+      assert.deepEqual(
+        await load(`?platform=${platform}`),
+        [fixture.frames[platform]],
+        `?platform=${platform} 取录制帧`,
+      );
+    }
+    assert.deepEqual(await load("?platform=constructor"), [fixture.frames.win32], "原型键不算录制平台");
+    assert.deepEqual(await load("?platform=unknown"), [fixture.frames.win32], "未知平台回默认 win32");
+    assert.deepEqual(
+      await load("?platform=remote&realClick=1"),
+      [
+        {
+          ...fixture.frames.remote,
+          preference: { ...fixture.frames.remote.preference, openRealFileOnClick: true },
+        },
+      ],
+      "平台与 realClick 可组合",
+    );
+
+    assert.deepEqual(await load("", fixture, { ok: false, status: 404 }), [], "取不到录制帧不推帧、不合成回退");
+    assert.deepEqual(await load("", { frames: {} }), [], "录制帧缺 win32 也不合成");
+  } finally {
+    console.log = savedLog;
+    console.error = savedError;
+  }
+  console.log("  ✓ 文件打开偏好预览：录制帧由真实宿主逻辑生成，realClick 只改单击档，平台可选，缺帧不回退");
 }
 
 console.log(failed === 0 ? "\npreview: 夹具结构完整" : `\npreview: ${failed} 项不合规`);

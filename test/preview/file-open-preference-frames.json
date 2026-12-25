@@ -1,0 +1,150 @@
+{
+  "generatedBy": "scripts/previewFileOpenFramesCli.ts",
+  "view": "file-open-preference-frames",
+  "frames": {
+    "win32": {
+      "type": "fileOpen/preference",
+      "preference": {
+        "extensions": [
+          ".doc",
+          ".docx",
+          ".docm",
+          ".xls",
+          ".xlsx",
+          ".xlsm",
+          ".ppt",
+          ".pptx",
+          ".pptm",
+          ".odt",
+          ".ods",
+          ".odp",
+          ".rtf",
+          ".wps",
+          ".et",
+          ".dps",
+          ".html",
+          ".htm",
+          ".xhtml",
+          ".shtml",
+          ".pdf",
+          ".epub"
+        ],
+        "choices": {},
+        "available": [
+          "vscode",
+          "vscodeReal",
+          "externalDefault",
+          "externalOther"
+        ],
+        "openRealFileOnClick": false
+      }
+    },
+    "darwin": {
+      "type": "fileOpen/preference",
+      "preference": {
+        "extensions": [
+          ".doc",
+          ".docx",
+          ".docm",
+          ".xls",
+          ".xlsx",
+          ".xlsm",
+          ".ppt",
+          ".pptx",
+          ".pptm",
+          ".odt",
+          ".ods",
+          ".odp",
+          ".rtf",
+          ".wps",
+          ".et",
+          ".dps",
+          ".html",
+          ".htm",
+          ".xhtml",
+          ".shtml",
+          ".pdf",
+          ".epub"
+        ],
+        "choices": {},
+        "available": [
+          "vscode",
+          "vscodeReal",
+          "externalDefault"
+        ],
+        "openRealFileOnClick": false
+      }
+    },
+    "linux": {
+      "type": "fileOpen/preference",
+      "preference": {
+        "extensions": [
+          ".doc",
+          ".docx",
+          ".docm",
+          ".xls",
+          ".xlsx",
+          ".xlsm",
+          ".ppt",
+          ".pptx",
+          ".pptm",
+          ".odt",
+          ".ods",
+          ".odp",
+          ".rtf",
+          ".wps",
+          ".et",
+          ".dps",
+          ".html",
+          ".htm",
+          ".xhtml",
+          ".shtml",
+          ".pdf",
+          ".epub"
+        ],
+        "choices": {},
+        "available": [
+          "vscode",
+          "vscodeReal",
+          "externalDefault"
+        ],
+        "openRealFileOnClick": false
+      }
+    },
+    "remote": {
+      "type": "fileOpen/preference",
+      "preference": {
+        "extensions": [
+          ".doc",
+          ".docx",
+          ".docm",
+          ".xls",
+          ".xlsx",
+          ".xlsm",
+          ".ppt",
+          ".pptx",
+          ".pptm",
+          ".odt",
+          ".ods",
+          ".odp",
+          ".rtf",
+          ".wps",
+          ".et",
+          ".dps",
+          ".html",
+          ".htm",
+          ".xhtml",
+          ".shtml",
+          ".pdf",
+          ".epub"
+        ],
+        "choices": {},
+        "available": [
+          "vscode",
+          "vscodeReal"
+        ],
+        "openRealFileOnClick": false
+      }
+    }
+  }
+}

@@ -188,6 +188,8 @@ const entries = {
   "build/command-node.test.mjs": "scripts/commandNode.test.ts",
   "build/references.test.mjs": "scripts/references.test.ts",
   "build/tool-meta.test.mjs": "scripts/toolMeta.test.ts",
+  // 预览夹具：文件打开偏好帧由真实宿主判据显式生成（改宿主判据后重跑再提交夹具）
+  "build/preview-file-open-frames.mjs": "scripts/previewFileOpenFramesCli.ts",
   "build/preview-fixture.test.mjs": "scripts/previewFixture.test.ts",
   "build/i18n.test.mjs": "scripts/i18n.test.ts",
   "build/occupancy.test.mjs": "scripts/occupancy.test.ts",

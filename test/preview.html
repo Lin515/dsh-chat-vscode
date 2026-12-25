@@ -461,21 +461,10 @@
                 previewNotificationSession = snapshot.session ? snapshot.session.id : null;
                 window.__push({ type: "state", state: snapshot });
                 // 文件打开入口的单击档（特殊配置「文件打开方式」的 `openRealFileOnClick`）：
-                // `?realClick=1` 看「普通单击已走本机原件」的悬停形态。偏好由宿主单独下发，
-                // 不从会话快照读取；形状照宿主下发的偏好（默认 22 项、无记忆、VS Code 两种方式）。
-                window.__push({
-                  type: "fileOpen/preference",
-                  preference: {
-                    extensions: [
-                      ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm",
-                      ".odt", ".ods", ".odp", ".rtf", ".wps", ".et", ".dps", ".html", ".htm",
-                      ".xhtml", ".shtml", ".pdf", ".epub"
-                    ],
-                    choices: {},
-                    available: ["vscode", "vscodeReal"],
-                    openRealFileOnClick: new URLSearchParams(location.search).get("realClick") === "1"
-                  }
-                });
+                // 偏好由宿主单独下发，不从会话快照读取。帧取真实宿主逻辑生成的录制夹具
+                // （`test/preview/file-open-preference-frames.json`，见下方 loader）；
+                // `?realClick=1` 只模拟「普通单击已走本机原件」这一位，其余字段用录制值。
+                if (typeof window.__fileOpenPreferenceLoad === "function") window.__fileOpenPreferenceLoad();
                 // 多根工作区 / 历史范围：帧来自真实 ChatController（见下方 loader），
                 // 只有 `?roots=1` 才加载；默认预览与 `?empty=1` / `?lock=1` 都不受影响。
                 if (new URLSearchParams(location.search).get("roots") === "1" && typeof window.__multiRootHistoryLoad === "function") {
@@ -800,6 +789,52 @@
         window.__push({ type: "state", state: state });
       };
     </script>
+    <script>
+      /**
+       * 文件打开偏好的离线预览（所有预览入口共用）。
+       *
+       * 帧原样取 `test/preview/file-open-preference-frames.json`：由
+       * `scripts/previewFileOpenFrames.ts` 调宿主 `fileOpenChoices` /
+       * `fileOpenPreferenceFromStored` 生成，不手写扩展名清单或可用方式。
+       * 默认用 win32 非远端帧（非远端含系统默认程序，Windows 另含「用其他程序打开」）；
+       * `?platform=darwin|linux|remote` 可选录制过的其它平台形态，未知值回 win32。
+       * `?realClick=1` 只把 `openRealFileOnClick` 置真，其余字段逐字用录制值。
+       * 取不到录制帧就不推帧，并在控制台说明原因（不做合成回退）。
+       */
+      // ==== file-open-preference-loader:start ====
+      (function () {
+        function clone(value) {
+          return JSON.parse(JSON.stringify(value));
+        }
+        window.__fileOpenPreferenceLoad = function () {
+          var search = new URLSearchParams(location.search);
+          return fetch("preview/file-open-preference-frames.json", { cache: "no-store" })
+            .then(function (response) {
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              return response.json();
+            })
+            .then(function (payload) {
+              var frames = payload && payload.frames;
+              var platform = search.get("platform");
+              // 只认录制帧自己的键：constructor / __proto__ 这类原型名不算平台。
+              if (!frames || !platform || !Object.prototype.hasOwnProperty.call(frames, platform)) {
+                platform = "win32";
+              }
+              var recorded = frames && Object.prototype.hasOwnProperty.call(frames, platform) ? frames[platform] : null;
+              if (!recorded) throw new Error("录制帧里没有文件打开偏好：" + platform);
+              var frame = clone(recorded);
+              frame.preference.openRealFileOnClick = search.get("realClick") === "1";
+              window.__push(frame);
+              console.log("[preview] 文件打开偏好帧 = 真实宿主逻辑生成，platform=" + platform);
+            })
+            .catch(function (error) {
+              console.error("[preview] 文件打开偏好真实帧不可用（不做合成回退）", error);
+            });
+        };
+      })();
+      // ==== file-open-preference-loader:end ====
+    </script>
+
     <script>
       /**
        * 多根工作区 / 历史范围的离线预览（`?roots=1`）。
