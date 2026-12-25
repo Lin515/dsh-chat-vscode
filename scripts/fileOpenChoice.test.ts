@@ -5,7 +5,8 @@
  * 的绝对路径再判一次。真控制器经 `handle` 走消息分派：发起 `openFile` 后宿主只向发起
  * 窗口发 `ui/fileOpenPrompt`，测试从收到的真实 `FileOpenPrompt` 取 `requestId` 再经
  * `handle` 回 `fileOpenDecision`（并发在 `openFile` 挂起期间结算，不走内部旁路）。
- * 覆盖：VS Code 只读 / 真实与系统默认程序 / 其他程序的组合，单步取消，错视图 / 错 id /
+ * 覆盖：VS Code 只读副本 / 本机原件与系统默认程序 / 其他程序的组合，选择独立于 real，
+ * 单步取消，错视图 / 错 id /
  * 非法字段 / 清单外选项拒绝与重放防护，提示替换，ready 重载 / 窗口销毁 / 换连接 / 销毁
  * 清理，Host stat 路径伪装，UNC 与盘符冒号，Remote-SSH 窗口，工作区配置覆盖隔离，
  * 本机逐字节校验失败、Host 身份不一致、启动失败与过期，以及仅成功后保存的全局记忆。
@@ -37,8 +38,10 @@ import { createFileOpenPreferenceStore } from "../src/dsh/preferenceStore";
 import { HostFileError } from "../src/dsh/remoteFiles";
 import {
   DEFAULT_FILE_OPEN_PREFERENCE,
+  FILE_OPEN_CHOICES,
   FILE_OPEN_EXTENSIONS,
   fileOpenExtension,
+  isFileOpenChoice,
   normalizeFileExtension,
   offersOpenChoice,
   type FileOpenChoice,
@@ -97,13 +100,17 @@ console.log("fileOpenChoice: 共享扩展名清单（22 种）与字面末扩展
 }
 console.log("fileOpenChoice: 外部路径形状门禁（UNC / 盘符后冒号） ✓");
 
-// ---------- 3. 各平台选项：externalOther 只在 Windows 提供；远端只有 vscode ----------
+// ---------- 3. 各平台选项：两种 VS Code 方式永久提供；externalOther 只在 Windows；远端无外部 ----------
 {
-  assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "externalDefault", "externalOther"]);
-  assert.deepStrictEqual(fileOpenChoices("darwin"), ["vscode", "externalDefault"]);
-  assert.deepStrictEqual(fileOpenChoices("linux"), ["vscode", "externalDefault"]);
-  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode"]);
-  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode"]);
+  assert.deepStrictEqual(FILE_OPEN_CHOICES, ["vscode", "vscodeReal", "externalDefault", "externalOther"]);
+  for (const value of FILE_OPEN_CHOICES) assert.strictEqual(isFileOpenChoice(value), true);
+  assert.strictEqual(isFileOpenChoice("bogus"), false);
+  assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "vscodeReal", "externalDefault", "externalOther"]);
+  assert.deepStrictEqual(fileOpenChoices("darwin"), ["vscode", "vscodeReal", "externalDefault"]);
+  assert.deepStrictEqual(fileOpenChoices("linux"), ["vscode", "vscodeReal", "externalDefault"]);
+  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode", "vscodeReal"]);
+  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode", "vscodeReal"]);
+  assert.deepStrictEqual(fileOpenChoices("linux", true), ["vscode", "vscodeReal"]);
 }
 console.log("fileOpenChoice: 平台与远端可用选项 ✓");
 
@@ -148,12 +155,13 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
   assert.strictEqual(normalizeFileExtension(".İ"), undefined);
   assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.extensions, FILE_OPEN_EXTENSIONS);
   assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.choices, {});
-  assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.available, ["vscode"]);
+  assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.available, ["vscode", "vscodeReal"]);
+  assert.strictEqual(DEFAULT_FILE_OPEN_PREFERENCE.openRealFileOnClick, false);
 
   const empty = normalizeStoredFileOpenPreference(undefined);
-  assert.deepStrictEqual(empty, { added: [], removed: [], choices: {} });
+  assert.deepStrictEqual(empty, { added: [], removed: [], choices: {}, openRealFileOnClick: false });
   let stored = applyFileOpenPreferenceAction(empty, { type: "add", extension: " EXE " });
-  assert.deepStrictEqual(stored, { added: [".exe"], removed: [], choices: {} });
+  assert.deepStrictEqual(stored, { added: [".exe"], removed: [], choices: {}, openRealFileOnClick: false });
   assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "add", extension: ".exe" }), stored, "重复添加无变化");
   stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "externalDefault" });
   assert.deepStrictEqual(stored.choices, { ".exe": "externalDefault" });
@@ -161,6 +169,10 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
     applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "externalDefault" }),
     stored,
   );
+  stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "ask" });
+  assert.deepStrictEqual(stored.choices, {});
+  stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "vscodeReal" });
+  assert.deepStrictEqual(stored.choices, { ".exe": "vscodeReal" });
   stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "ask" });
   assert.deepStrictEqual(stored.choices, {});
   assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "bogus" }), stored);
@@ -204,7 +216,7 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
   const unsupported = normalizeStoredFileOpenPreference({ choices: { ".pdf": "externalOther" } });
   const winPref = fileOpenPreferenceFromStored(unsupported, fileOpenChoices("win32", false));
   assert.strictEqual(effectiveFileOpenChoice(winPref, ".pdf"), "externalOther");
-  const remotePref = fileOpenPreferenceFromStored(unsupported, ["vscode"]);
+  const remotePref = fileOpenPreferenceFromStored(unsupported, fileOpenChoices("darwin", true));
   assert.strictEqual(effectiveFileOpenChoice(remotePref, ".pdf"), undefined, "当前不可用的记忆按询问处理");
   assert.deepStrictEqual(remotePref.choices, { ".pdf": "externalOther" }, "不可用的记忆仍保留");
   assert.strictEqual(effectiveFileOpenChoice(fileOpenPreferenceFromStored(unsupported, fileOpenChoices("darwin")), ".pdf"), undefined);
@@ -230,7 +242,12 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
   const dottedStored = normalizeStoredFileOpenPreference({
     added: ["İ", ".EXE"], removed: [".PDF"], choices: { "İ": "vscode", ".EXE": "externalDefault" },
   });
-  assert.deepStrictEqual(dottedStored, { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" } });
+  assert.deepStrictEqual(dottedStored, {
+    added: [".exe"],
+    removed: [".pdf"],
+    choices: { ".exe": "externalDefault" },
+    openRealFileOnClick: false,
+  });
   assert.deepStrictEqual(normalizeStoredFileOpenPreference(dottedStored), dottedStored, "存储值规范化幂等");
 
   assert.ok(
@@ -799,36 +816,39 @@ async function scenario(options: Scenario = {}) {
   };
 }
 
-// 6a. 普通只读单击（无 Ctrl）：openWith:'choose' 发一次 ui/fileOpenPrompt 单步模态；VS Code 按 real 区分。
+// 6a. choose 发一次 ui/fileOpenPrompt；两种 VS Code 方式由选择决定，与本次 real 无关，prompt 不带 real。
 {
   const choices = fileOpenChoices(process.platform);
-  const readonlyResult = await scenario({ name: "report.pdf", openWith: "choose", choice: "vscode" });
-  assert.strictEqual(readonlyResult.prompts.length, 1, "清单内 choose：只弹一次单步模态");
-  assert.deepStrictEqual(readonlyResult.prompt, {
-    requestId: readonlyResult.prompt!.requestId,
-    fileName: "report.pdf",
-    extension: ".pdf",
-    real: false,
-    choices,
-  });
-  assert.ok(readonlyResult.promptTargets.every((target) => target === VIEW), "模态只定向发给发起 view");
-  assert.strictEqual(readonlyResult.opened.length, 1);
-  assert.strictEqual(readonlyResult.opened[0]!.scheme, "dsh-chat-world");
-  assert.deepStrictEqual(readonlyResult.external, []);
-  assert.strictEqual(readonlyResult.localStats + readonlyResult.localReads + readonlyResult.hostReads, 0);
-  assert.deepStrictEqual(readonlyResult.notifications, []);
+  for (const real of [false, true]) {
+    const readonlyResult = await scenario({ name: "report.pdf", openWith: "choose", real, choice: "vscode" });
+    assert.strictEqual(readonlyResult.prompts.length, 1, "清单内 choose：只弹一次单步模态");
+    assert.deepStrictEqual(readonlyResult.prompt, {
+      requestId: readonlyResult.prompt!.requestId,
+      fileName: "report.pdf",
+      extension: ".pdf",
+      choices,
+    });
+    assert.ok(!("real" in readonlyResult.prompt!), "prompt 不再携带 real");
+    assert.ok(readonlyResult.promptTargets.every((target) => target === VIEW), "模态只定向发给发起 view");
+    assert.strictEqual(readonlyResult.opened.length, 1);
+    assert.strictEqual(readonlyResult.opened[0]!.scheme, "dsh-chat-world", `vscode 固定只读（real=${real}）`);
+    assert.deepStrictEqual(readonlyResult.external, []);
+    assert.strictEqual(readonlyResult.localStats + readonlyResult.localReads + readonlyResult.hostReads, 0);
+    assert.deepStrictEqual(readonlyResult.notifications, []);
+  }
 
-  const realResult = await scenario({ name: "report.pdf", openWith: "choose", real: true, choice: "vscode" });
-  assert.strictEqual(realResult.prompts.length, 1, "real 也只弹一次单步模态");
-  assert.strictEqual(realResult.prompt!.real, true, "prompt.real 标明本机原件意图");
-  assert.strictEqual(realResult.opened.length, 1);
-  assert.strictEqual(realResult.opened[0]!.scheme, "file");
-  assert.strictEqual(realResult.localStats, 1);
-  assert.strictEqual(realResult.localReads, 1);
-  assert.strictEqual(realResult.hostReads, 1);
-  assert.strictEqual((realResult.readOptions[0] as { maxBytes?: number }).maxBytes, VERIFY_LIMIT);
-  assert.deepStrictEqual(realResult.external, []);
-  assert.deepStrictEqual(realResult.notifications, []);
+  for (const real of [false, true]) {
+    const realResult = await scenario({ name: "report.pdf", openWith: "choose", real, choice: "vscodeReal" });
+    assert.strictEqual(realResult.prompts.length, 1, "vscodeReal 也只弹一次单步模态");
+    assert.strictEqual(realResult.opened.length, 1);
+    assert.strictEqual(realResult.opened[0]!.scheme, "file", `vscodeReal 直接打开本机原件（real=${real}）`);
+    assert.strictEqual(realResult.localStats, 1);
+    assert.strictEqual(realResult.localReads, 1);
+    assert.strictEqual(realResult.hostReads, 1);
+    assert.strictEqual((realResult.readOptions[0] as { maxBytes?: number }).maxBytes, VERIFY_LIMIT);
+    assert.deepStrictEqual(realResult.external, []);
+    assert.deepStrictEqual(realResult.notifications, []);
+  }
 }
 
 // 6b. 所有清单内类型（含 HTML 家族与 PDF / EPUB）都走同一套单步模态，没有 HTML 特化。
@@ -872,14 +892,23 @@ async function scenario(options: Scenario = {}) {
 for (const bad of [
   { localMissing: true },
   { localData: new Uint8Array([1, 2, 3, 5]) },
+  { hostData: new Uint8Array([1, 2, 3, 5]) },
   { missingSize: true },
 ] as Scenario[]) {
-  const result = await scenario({ openWith: "choose", real: true, choice: "vscode", ...bad });
-  assert.strictEqual(result.prompts.length, 1);
-  assert.strictEqual(result.opened.length, 1, "VS Code 本机原件项失败回退只读");
-  assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
-  assert.deepStrictEqual(result.external, []);
-  assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["realFileUnavailable"]);
+  for (const real of [false, true]) {
+    const result = await scenario({ openWith: "choose", real, choice: "vscodeReal", ...bad });
+    assert.strictEqual(result.prompts.length, 1);
+    assert.strictEqual(result.opened.length, 1, "VS Code 本机原件项失败回退只读");
+    assert.strictEqual(result.opened[0]!.scheme, "dsh-chat-world");
+    assert.deepStrictEqual(result.external, []);
+    assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["realFileUnavailable"]);
+  }
+}
+{
+  const readonly = await scenario({ openWith: "choose", real: true, choice: "vscode", localMissing: true });
+  assert.strictEqual(readonly.opened[0]!.scheme, "dsh-chat-world", "固定只读不尝试本机原件");
+  assert.strictEqual(readonly.localStats + readonly.localReads + readonly.hostReads, 0);
+  assert.deepStrictEqual(readonly.notifications, []);
 }
 
 // 6e. 系统两项无论 real 都只开通过校验的本机原件；启动参数用原始路径。
@@ -962,6 +991,11 @@ for (const real of [false, true]) {
   assert.strictEqual(chooseOutside.localStats + chooseOutside.localReads + chooseOutside.hostReads, 0);
   assert.deepStrictEqual(chooseOutside.notifications, []);
 
+  const chooseOutsideReal = await scenario({ name: "notes.txt", openWith: "choose", real: true });
+  assert.strictEqual(chooseOutsideReal.prompts.length, 0, "清单外 choose 不弹模态框");
+  assert.strictEqual(chooseOutsideReal.opened[0]!.scheme, "file", "清单外 choose 的非选择路径 real 继续生效");
+  assert.deepStrictEqual(chooseOutsideReal.external, []);
+
   const defaultOutside = await scenario({ name: "notes.txt", openWith: "default" });
   assert.strictEqual(defaultOutside.prompts.length, 0);
   assert.deepStrictEqual(defaultOutside.opened, [], "明确 default 但不在清单：不能转开 VS Code");
@@ -980,6 +1014,22 @@ for (const real of [false, true]) {
     assert.strictEqual(result.opened.length, 1);
     assert.strictEqual(result.opened[0]!.scheme, scheme);
     assert.deepStrictEqual(result.external, []);
+    assert.deepStrictEqual(result.notifications, []);
+  }
+
+  // 非选择路径（模拟 Alt 只发 real:true，无 openWith）忽略按类型记忆，直接走 VS Code 的 real 档；
+  // 不弹选择器、不触发外部，也不改写记忆。
+  for (const [settings, real, scheme] of [
+    [{ ".pptx": "externalDefault" }, true, "file"],
+    [{ ".pptx": "vscode" }, true, "file"],
+    [{ ".pptx": "vscodeReal" }, false, "dsh-chat-world"],
+  ] as const) {
+    const result = await scenario({ settings, real });
+    assert.strictEqual(result.prompts.length, 0, "无 openWith 不弹模态框");
+    assert.strictEqual(result.opened.length, 1);
+    assert.strictEqual(result.opened[0]!.scheme, scheme, "非选择路径只按 real 决定只读或本机原件");
+    assert.deepStrictEqual(result.external, [], "已记住的外部方式不得由 Alt 触发");
+    assert.deepStrictEqual(result.settingsUpdates, [], "非选择路径不改写记忆");
     assert.deepStrictEqual(result.notifications, []);
   }
 }
@@ -1209,7 +1259,7 @@ for (const mismatch of [
   assert.deepStrictEqual(chosen.informationMessages, []);
 }
 
-// 6o. 远端窗口（Remote-SSH 等）：模态只给 vscode，外部不显示也不复用；Ctrl/Cmd default 仍拒绝。
+// 6o. 远端窗口（Remote-SSH 等）：永久提供两种 VS Code 方式，外部不显示也不复用；Ctrl/Cmd default 仍拒绝。
 {
   const remoteDefault = await scenario({ name: "report.pdf", openWith: "default", remoteName: "ssh-remote" });
   assert.strictEqual(remoteDefault.prompts.length, 0);
@@ -1218,10 +1268,14 @@ for (const mismatch of [
   assert.strictEqual(remoteDefault.localStats + remoteDefault.localReads + remoteDefault.hostReads, 0);
   assert.deepStrictEqual(remoteDefault.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
 
-  // 远端仍弹只有 vscode 的单步模态，尊重取消；伪造外部选项不在 choices 内被拒。
+  // 远端仍弹含两种 VS Code 方式的单步模态，尊重取消；伪造外部选项不在 choices 内被拒。
   const remoteCancel = await scenario({ openWith: "choose", remoteName: "ssh-remote", choice: "cancel" });
-  assert.strictEqual(remoteCancel.prompts.length, 1, "远端只有一项仍弹，尊重取消");
-  assert.deepStrictEqual(remoteCancel.prompt!.choices, ["vscode"], "远端 prompt.choices 只有 vscode");
+  assert.strictEqual(remoteCancel.prompts.length, 1, "远端仍弹模态，尊重取消");
+  assert.deepStrictEqual(
+    remoteCancel.prompt!.choices,
+    ["vscode", "vscodeReal"],
+    "远端 prompt.choices 永久含只读副本与本机原件",
+  );
   assert.deepStrictEqual(remoteCancel.opened, []);
   assert.deepStrictEqual(remoteCancel.notifications, []);
 
@@ -1251,10 +1305,26 @@ for (const mismatch of [
     remoteName: "ssh-remote",
   });
   assert.strictEqual(remoteChooseVscode.prompts.length, 1);
-  assert.deepStrictEqual(remoteChooseVscode.prompt!.choices, ["vscode"]);
+  assert.deepStrictEqual(remoteChooseVscode.prompt!.choices, ["vscode", "vscodeReal"]);
   assert.strictEqual(remoteChooseVscode.opened.length, 1);
   assert.strictEqual(remoteChooseVscode.opened[0]!.scheme, "dsh-chat-world", "远端窗口 VS Code 只读仍可用");
   assert.deepStrictEqual(remoteChooseVscode.notifications, []);
+
+  const remoteChooseVscodeReal = await scenario({
+    name: "report.pdf",
+    openWith: "choose",
+    choice: "vscodeReal",
+    remoteName: "ssh-remote",
+  });
+  assert.strictEqual(remoteChooseVscodeReal.prompts.length, 1);
+  assert.deepStrictEqual(remoteChooseVscodeReal.prompt!.choices, ["vscode", "vscodeReal"]);
+  assert.strictEqual(remoteChooseVscodeReal.opened.length, 1);
+  assert.strictEqual(remoteChooseVscodeReal.opened[0]!.scheme, "file", "远端窗口也可选本机原件");
+  assert.strictEqual(remoteChooseVscodeReal.localStats, 1);
+  assert.strictEqual(remoteChooseVscodeReal.localReads, 1);
+  assert.strictEqual(remoteChooseVscodeReal.hostReads, 1);
+  assert.deepStrictEqual(remoteChooseVscodeReal.external, []);
+  assert.deepStrictEqual(remoteChooseVscodeReal.notifications, []);
 
   // 远端窗口不能复用全局已记住的外部项（记忆里的 externalDefault 不在当前 choices 内）。
   const remoteRememberedExternal = await scenario({
@@ -1264,18 +1334,30 @@ for (const mismatch of [
     remoteName: "ssh-remote",
   });
   assert.strictEqual(remoteRememberedExternal.prompts.length, 1, "远端不复用外部记忆，改弹 vscode 模态");
-  assert.deepStrictEqual(remoteRememberedExternal.prompt!.choices, ["vscode"]);
+  assert.deepStrictEqual(remoteRememberedExternal.prompt!.choices, ["vscode", "vscodeReal"]);
   assert.deepStrictEqual(remoteRememberedExternal.external, []);
   assert.strictEqual(remoteRememberedExternal.opened[0]!.scheme, "dsh-chat-world");
 
-  // 远端已记住 vscode 时正常复用，不弹窗。
+  // 远端已记住 vscode / vscodeReal 时正常复用，不弹窗；选择不受 real 影响。
   const remoteRememberedVscode = await scenario({
     openWith: "choose",
     settings: { ".pptx": "vscode" },
+    real: true,
     remoteName: "ssh-remote",
   });
   assert.strictEqual(remoteRememberedVscode.prompts.length, 0);
-  assert.strictEqual(remoteRememberedVscode.opened[0]!.scheme, "dsh-chat-world");
+  assert.strictEqual(remoteRememberedVscode.opened[0]!.scheme, "dsh-chat-world", "记住 vscode 固定只读");
+
+  const remoteRememberedVscodeReal = await scenario({
+    openWith: "choose",
+    settings: { ".pptx": "vscodeReal" },
+    real: false,
+    remoteName: "ssh-remote",
+  });
+  assert.strictEqual(remoteRememberedVscodeReal.prompts.length, 0);
+  assert.strictEqual(remoteRememberedVscodeReal.opened[0]!.scheme, "file", "记住 vscodeReal 直接打开本机原件");
+  assert.strictEqual(remoteRememberedVscodeReal.localStats, 1);
+  assert.deepStrictEqual(remoteRememberedVscodeReal.notifications, []);
 
   const remoteReal = await scenario({ name: "report.pdf", real: true, remoteName: "ssh-remote" });
   assert.strictEqual(remoteReal.opened.length, 1);
@@ -1290,7 +1372,7 @@ for (const mismatch of [
 {
   const staleTargets: StaleTarget[] = ["client", "hostFiles", "view"];
   for (const target of staleTargets) {
-    for (const choice of ["vscode", "externalDefault"] as const) {
+    for (const choice of ["vscode", "vscodeReal", "externalDefault"] as const) {
       const result = await scenario({
         openWith: "choose",
         choice,
@@ -1358,8 +1440,8 @@ for (const mismatch of [
     ]) {
       const realChoiceStale = await scenario({
         openWith: "choose",
-        real: true,
-        choice: "vscode",
+        real: false,
+        choice: "vscodeReal",
         stale,
       });
       assert.strictEqual(realChoiceStale.prompts.length, 1, `${target}/${stale.when}: 模态已弹出一次`);
@@ -1382,7 +1464,7 @@ for (const mismatch of [
 // 6q. 绑定世代：A→B→A 与关窗重建都使等待中的打开失效；发送等无关动作不取消打开。
 {
   for (const target of ["binding", "closeRebuild"] as const) {
-    for (const choice of ["vscode", "externalDefault"] as const) {
+    for (const choice of ["vscode", "vscodeReal", "externalDefault"] as const) {
       const result = await scenario({ openWith: "choose", choice, stale: { when: "choice", target } });
       assert.strictEqual(result.prompts.length, 1, `${target}/${choice}: 模态框已弹出`);
       assert.deepStrictEqual(result.opened, [], `${target}/${choice}: 回切或重建后不打开旧资源`);
@@ -1652,13 +1734,16 @@ function resultNullFrames(frames: { target: "all" | string; frame: HostToWebview
 }
 console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adoptClient 清理 ✓");
 
-// 6v. 单步「记住」：vscode 与外部都在本次成功后写全局；仅本次不写；复用不重复写不弹提示。
+// 6v. 单步「记住」：vscode / vscodeReal 与外部都在本次成功后写全局；仅本次不写；复用不重复写不弹提示。
 {
   // VS Code 只读 + remember:true 也记住；再次打开直接复用不弹窗。
   const firstVscode = await scenario({ openWith: "choose", choice: "vscode", remember: true });
   assert.strictEqual(firstVscode.prompts.length, 1, "无记忆只弹一次单步模态");
   assert.deepStrictEqual(firstVscode.settingsUpdates, [
-    { key: "fileOpenPreference", value: { added: [], removed: [], choices: { ".pptx": "vscode" } } },
+    {
+      key: "fileOpenPreference",
+      value: { added: [], removed: [], choices: { ".pptx": "vscode" }, openRealFileOnClick: false },
+    },
   ]);
   assert.ok(
     firstVscode.informationMessages.some(
@@ -1671,20 +1756,32 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
     "成功提示不再提已删除的旧配置键",
   );
   assert.strictEqual(firstVscode.informationMessages.length, 1);
-  const againVscode = await scenario({ openWith: "choose", settings: { ".pptx": "vscode" } });
+  const againVscode = await scenario({ openWith: "choose", settings: { ".pptx": "vscode" }, real: true });
   assert.strictEqual(againVscode.prompts.length, 0, "已记住 vscode：不再弹模态框");
-  assert.strictEqual(againVscode.opened[0]!.scheme, "dsh-chat-world", "记住 vscode 后按当次 real 打开只读");
+  assert.strictEqual(againVscode.opened[0]!.scheme, "dsh-chat-world", "记住 vscode 固定只读，不受 real 影响");
   assert.deepStrictEqual(againVscode.settingsUpdates, []);
   assert.deepStrictEqual(againVscode.informationMessages, []);
 
-// VS Code 本机原件项 + remember:true：成功打开本机原件后保存，当次 real 为 true 开 file。
-  const firstReal = await scenario({ openWith: "choose", real: true, choice: "vscode", remember: true });
+  // VS Code 本机原件项 + remember:true：成功打开本机原件后保存 vscodeReal，与当次 real 无关。
+  const firstReal = await scenario({ openWith: "choose", real: false, choice: "vscodeReal", remember: true });
   assert.strictEqual(firstReal.opened[0]!.scheme, "file");
-  assert.strictEqual(firstReal.settingsUpdates.length, 1);
-  // 记忆不记 real：下次 real:false 复用 vscode 时开只读预览。
-  const reuseReadonly = await scenario({ openWith: "choose", real: false, settings: { ".pptx": "vscode" } });
+  assert.deepStrictEqual(firstReal.settingsUpdates, [
+    {
+      key: "fileOpenPreference",
+      value: { added: [], removed: [], choices: { ".pptx": "vscodeReal" }, openRealFileOnClick: false },
+    },
+  ], "记住 vscodeReal 不记 real，只保存类型对应的打开方式");
+  // 记忆 vscode 固定只读：下次即使 real:true 也开只读预览。
+  const reuseReadonly = await scenario({ openWith: "choose", real: true, settings: { ".pptx": "vscode" } });
   assert.strictEqual(reuseReadonly.prompts.length, 0);
   assert.strictEqual(reuseReadonly.opened[0]!.scheme, "dsh-chat-world");
+  // 记忆 vscodeReal 直接开本机原件：下次即使 real:false 也走 file。
+  const reuseReal = await scenario({ openWith: "choose", real: false, settings: { ".pptx": "vscodeReal" } });
+  assert.strictEqual(reuseReal.prompts.length, 0);
+  assert.strictEqual(reuseReal.opened[0]!.scheme, "file");
+  assert.strictEqual(reuseReal.localStats, 1);
+  assert.deepStrictEqual(reuseReal.external, []);
+  assert.deepStrictEqual(reuseReal.settingsUpdates, []);
 
   // 外部 + remember:true：成功启动后保存；下次复用不弹。
   const firstExternal = await scenario({
@@ -1699,6 +1796,7 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
     added: [],
     removed: [],
     choices: { ".pptx": "externalDefault" },
+    openRealFileOnClick: false,
   });
   assert.strictEqual(firstExternal.informationMessages.length, 1);
   const second = await scenario({ openWith: "choose", settings: { ".pptx": "externalDefault" } });
@@ -1733,14 +1831,16 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
     added: [],
     removed: [],
     choices: { ".pptx": "externalDefault", ".pdf": "vscode" },
+    openRealFileOnClick: false,
   }, "坏值 / 未知键被丢弃，合法记忆保留");
 
   for (const failure of [
-    { vscodeOpenFails: true },
-    { real: true, stale: { when: "hostRead", target: "binding" } },
-    { frame: { line: 2 }, stale: { when: "docLoad", target: "view" } },
+    { choice: "vscode" as const, vscodeOpenFails: true },
+    { choice: "vscodeReal" as const, vscodeOpenFails: true },
+    { choice: "vscodeReal" as const, stale: { when: "hostRead", target: "binding" as const } },
+    { choice: "vscode" as const, frame: { line: 2 }, stale: { when: "docLoad", target: "view" as const } },
   ] as const) {
-    const failed = await scenario({ openWith: "choose", choice: "vscode", remember: true, ...failure });
+    const failed = await scenario({ openWith: "choose", remember: true, ...failure });
     assert.strictEqual(failed.prompts.length, 1);
     assert.deepStrictEqual(failed.opened, []);
     assert.deepStrictEqual(failed.settingsUpdates, [], "VS Code 打开失败或过期时不保存偏好");
@@ -1771,7 +1871,7 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   assert.strictEqual(saveFailedExternal.external.length, 1, "写设置失败不影响外部打开结果");
   assert.deepStrictEqual(saveFailedExternal.informationMessages, []);
 }
-console.log("fileOpenChoice: 单步记住（vscode / 外部 / 成功后保存 / 复用 / 失败不写） ✓");
+console.log("fileOpenChoice: 单步记住（vscode / vscodeReal / 外部 / 成功后保存 / 复用 / 失败不写） ✓");
 
 // 6w. 启用清单与不可用记忆：删除默认项不提供选择器；远端不可用记忆按询问且不丢失。
 {
@@ -1790,7 +1890,7 @@ console.log("fileOpenChoice: 单步记住（vscode / 外部 / 成功后保存 / 
   assert.strictEqual(customPrompt.prompt!.extension, ".exe");
   assert.strictEqual(customPrompt.opened[0]!.scheme, "dsh-chat-world");
 
-  // 远端不显示外部项：prompt.choices 仅 ['vscode']；已记住的 externalDefault 当未记忆，
+  // 远端不显示外部项：prompt.choices 为 ['vscode', 'vscodeReal']；已记住的 externalDefault 当未记忆，
   // 取消 / 仅本次都不删除该记忆。
   const unsupported = await scenario({
     name: "report.pdf",
@@ -1800,11 +1900,11 @@ console.log("fileOpenChoice: 单步记住（vscode / 外部 / 成功后保存 / 
     choice: "vscode",
   });
   assert.strictEqual(unsupported.prompts.length, 1, "远端不把 externalDefault 当有效记忆");
-  assert.deepStrictEqual(unsupported.prompt!.choices, ["vscode"]);
+  assert.deepStrictEqual(unsupported.prompt!.choices, ["vscode", "vscodeReal"]);
   assert.deepStrictEqual(unsupported.settingsUpdates, [], "仅本次不写");
   assert.deepStrictEqual(
     unsupported.stateValue,
-    { added: [], removed: [], choices: { ".pdf": "externalDefault" } },
+    { added: [], removed: [], choices: { ".pdf": "externalDefault" }, openRealFileOnClick: false },
     "不可用的记忆仍保留",
   );
 
@@ -1816,7 +1916,12 @@ console.log("fileOpenChoice: 单步记住（vscode / 外部 / 成功后保存 / 
   });
   assert.deepStrictEqual(
     preserve.settingsUpdates[0]!.value,
-    { added: [], removed: [], choices: { ".pdf": "externalDefault", ".pptx": "vscode" } },
+    {
+      added: [],
+      removed: [],
+      choices: { ".pdf": "externalDefault", ".pptx": "vscode" },
+      openRealFileOnClick: false,
+    },
     "保存新记忆保留其它已记住类型",
   );
 }
@@ -1835,6 +1940,7 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
     added: [".exe"],
     removed: [],
     choices: { ".exe": "externalDefault" },
+    openRealFileOnClick: false,
   });
 
 // 已记住 externalDefault 的自定义后缀：每次直开都先原生确认，确认框显示实际文件名。
@@ -1938,7 +2044,10 @@ console.log("fileOpenChoice: 自定义后缀系统默认确认（记忆 / Ctrl /
   assert.strictEqual(chosen.prompt!.fileName, name, "提示保留实际文件名");
   assert.strictEqual(chosen.prompt!.extension, ".pptx", "提示扩展名规范为小写");
   assert.deepStrictEqual(chosen.settingsUpdates, [
-    { key: "fileOpenPreference", value: { added: [], removed: [], choices: { ".pptx": "vscode" } } },
+    {
+      key: "fileOpenPreference",
+      value: { added: [], removed: [], choices: { ".pptx": "vscode" }, openRealFileOnClick: false },
+    },
   ], "记忆键是规范扩展名");
   assert.strictEqual(chosen.opened[0]!.scheme, "dsh-chat-world");
 

@@ -35,6 +35,7 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
 
   const choiceLabels: Record<FileOpenChoice, string> = {
     vscode: texts.fileOpenChoiceVsCode,
+    vscodeReal: texts.fileOpenChoiceVsCodeReal,
     externalDefault: texts.fileOpenChoiceExternalDefault,
     externalOther: texts.fileOpenChoiceExternalOther,
   };

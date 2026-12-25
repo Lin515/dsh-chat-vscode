@@ -983,6 +983,7 @@ export interface Texts {
   filePreferencesChoiceFor: (extension: string) => string;
   filePreferencesReset: string;
   fileOpenChoiceVsCode: string;
+  fileOpenChoiceVsCodeReal: string;
   fileOpenChoiceExternalDefault: string;
   fileOpenChoiceExternalOther: string;
   /** 「选择打开方式」对话框标题与各选项文案。 */

@@ -44,7 +44,8 @@ export async function run(): Promise<{ checks: number }> {
   let file: FileOpenPreference = {
     extensions: [".pdf", ".md", ".pptx"],
     choices: { ".pdf": "vscode", ".pptx": "externalOther" },
-    available: ["vscode", "externalDefault"],
+    available: ["vscode", "vscodeReal", "externalDefault"],
+    openRealFileOnClick: false,
   };
   let dictionary = zh;
   let toolbarActions: ToolbarPreferenceAction[] = [];
@@ -186,7 +187,8 @@ export async function run(): Promise<{ checks: number }> {
     file = {
       extensions: [".pdf", ".md", ".pptx"],
       choices: { ".pdf": "vscode", ".pptx": "externalOther" },
-      available: ["vscode", "externalDefault"],
+      available: ["vscode", "vscodeReal", "externalDefault"],
+      openRealFileOnClick: false,
     };
     render();
     check(
@@ -202,14 +204,24 @@ export async function run(): Promise<{ checks: number }> {
     check(selectOf(".md").value === "ask", "未记住的选择器值是每次询问");
     check(selectOf(".pdf").value === "vscode", "已记住方式回显");
     check(
-      [...selectOf(".pdf").options].map((option) => option.value).join(",") === "ask,vscode,externalDefault",
+      [...selectOf(".pdf").options].map((option) => option.value).join(",") ===
+        "ask,vscode,vscodeReal,externalDefault",
       "选择器只列当前可用方式与每次询问",
     );
     check(
       [...selectOf(".pdf").options].find((option) => option.value === "vscode")?.textContent === zh.fileOpenChoiceVsCode &&
+        [...selectOf(".pdf").options].find((option) => option.value === "vscodeReal")?.textContent ===
+          zh.fileOpenChoiceVsCodeReal &&
         [...selectOf(".pdf").options].find((option) => option.value === "externalDefault")?.textContent ===
           zh.fileOpenChoiceExternalDefault,
       "方式选项使用设置页文案",
+    );
+    check(
+      zh.fileOpenChoiceVsCode === "只读副本" &&
+        zh.fileOpenChoiceVsCodeReal === "本机原件" &&
+        en.fileOpenChoiceVsCode === "Read-only copy" &&
+        en.fileOpenChoiceVsCodeReal === "Local original",
+      "两种 VS Code 方式的下拉标签简明且中英齐全",
     );
     check(selectOf(".pdf").getAttribute("aria-label") === zh.filePreferencesChoiceFor(".pdf"), "选择器无障碍名");
     const removePdf = fileRow(".pdf").querySelector<HTMLButtonElement>("button[aria-label]")!;
@@ -226,7 +238,7 @@ export async function run(): Promise<{ checks: number }> {
     check(selectOf(".pptx").value === "externalOther", "不支持的记忆仍在选择器回显");
     check(
       [...selectOf(".pptx").options].map((option) => option.value).join(",") ===
-        "ask,vscode,externalDefault,externalOther",
+        "ask,vscode,vscodeReal,externalDefault,externalOther",
       "不支持的当前记忆作为选项保留",
     );
     const unavailable = [...selectOf(".pptx").options].find((option) => option.value === "externalOther")!;
@@ -244,6 +256,13 @@ export async function run(): Promise<{ checks: number }> {
     file = { ...file, choices: { ...file.choices, ".md": "externalDefault" } };
     render();
     check(selectOf(".md").value === "externalDefault" && rowStatus(".md") === "saved", "宿主回帧后回显新方式");
+
+    fileActions = [];
+    flushSync(() => { setSelect(selectOf(".md"), "vscodeReal"); });
+    check(json(fileActions) === json([{ type: "set", extension: ".md", choice: "vscodeReal" }]), "切换本机原件发 set");
+    file = { ...file, choices: { ...file.choices, ".md": "vscodeReal" } };
+    render();
+    check(selectOf(".md").value === "vscodeReal" && rowStatus(".md") === "saved", "宿主回帧后回显本机原件");
 
     fileActions = [];
     flushSync(() => { setSelect(selectOf(".pdf"), "ask"); });
@@ -384,7 +403,8 @@ export async function run(): Promise<{ checks: number }> {
     file = {
       extensions: [".pdf", ".pptx"],
       choices: { ".pdf": "vscode", ".pptx": "externalOther" },
-      available: ["vscode", "externalDefault"],
+      available: ["vscode", "vscodeReal", "externalDefault"],
+      openRealFileOnClick: false,
     };
     render();
     check(one<HTMLElement>("h2").textContent === "Special Settings", "英文面板标题 Special Settings");

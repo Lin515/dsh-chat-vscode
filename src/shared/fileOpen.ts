@@ -46,19 +46,31 @@ const FILE_OPEN_EXTENSION_SETS = new WeakMap<readonly string[], ReadonlySet<stri
 /** 正文文件链接的打开方式轴：选择程序 / 直接交给系统默认程序。 */
 export type OpenWith = "choose" | "default";
 
-/** 只记住程序，不记住本次是否请求可编辑原件。 */
-export type FileOpenChoice = "vscode" | "externalDefault" | "externalOther";
+/**
+ * 按文件类型记住的打开方式。
+ *
+ * - `vscode`：VS Code 只读副本（沿用旧值，固定只读）；
+ * - `vscodeReal`：VS Code 本机原件；
+ * - `externalDefault` / `externalOther`：系统默认程序 / 其他程序。
+ *
+ * 选择与记忆独立于 `real`、普通单击配置及 Alt，不记录本次点击是否请求可编辑原件。
+ */
+export type FileOpenChoice = "vscode" | "vscodeReal" | "externalDefault" | "externalOther";
 
-/** 三种合法打开方式（顺序即平台能力判定的基础顺序）。 */
+/** 四种合法打开方式（顺序即平台能力判定的基础顺序）。 */
 export const FILE_OPEN_CHOICES: readonly FileOpenChoice[] = Object.freeze([
   "vscode",
+  "vscodeReal",
   "externalDefault",
   "externalOther",
 ]);
 
 /** 未知值收窄为合法的打开方式。 */
 export function isFileOpenChoice(value: unknown): value is FileOpenChoice {
-  return value === "vscode" || value === "externalDefault" || value === "externalOther";
+  return value === "vscode" ||
+    value === "vscodeReal" ||
+    value === "externalDefault" ||
+    value === "externalOther";
 }
 
 /**
@@ -69,7 +81,8 @@ export function isFileOpenChoice(value: unknown): value is FileOpenChoice {
  * - `choices`：只含已记住方式的类型，缺省即「每次询问」。可以包含当前平台 / 远端
  *   不支持的方式（例如非 Windows 上的 `externalOther`）：界面保留显示，宿主实际按
  *   未记忆处理，不删除偏好；
- * - `available`：当前平台 / 远端实际可用的方式，宿主按实际环境现算。
+ * - `available`：当前平台 / 远端实际可用的方式，宿主按实际环境现算；`vscode` 与
+ *   `vscodeReal` 始终在列，外部方式再按平台与远端能力附加；
  */
 export interface FileOpenPreference {
   readonly extensions: readonly string[];
@@ -78,7 +91,7 @@ export interface FileOpenPreference {
 }
 
 /**
- * 初始占位偏好：默认 22 种类型、没有已记住方式、只声明所有平台都可用的 `vscode`。
+ * 初始占位偏好：默认 22 种类型、没有已记住方式、只声明所有平台都可用的两种 VS Code 方式。
  *
  * 宿主在 `ready` 与打开特殊配置面板时都会下发带真实 `available` 的
  * `fileOpen/preference` 帧；这里只是界面收到首帧前的安全初值，不代表当前平台能力。
@@ -86,7 +99,7 @@ export interface FileOpenPreference {
 export const DEFAULT_FILE_OPEN_PREFERENCE: FileOpenPreference = Object.freeze({
   extensions: FILE_OPEN_EXTENSIONS,
   choices: Object.freeze({}),
-  available: Object.freeze(["vscode"] as FileOpenChoice[]),
+  available: Object.freeze(["vscode", "vscodeReal"] as FileOpenChoice[]),
 });
 
 /**
@@ -156,7 +169,6 @@ export interface FileOpenPrompt {
   readonly requestId: number;
   readonly fileName: string;
   readonly extension: string;
-  readonly real: boolean;
   readonly choices: readonly FileOpenChoice[];
 }
 

@@ -14347,15 +14347,15 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 打开一个文件：VS Code 只读档走**只读虚拟资源**，`real` 时尝试本机原件；
+   * 打开一个文件：VS Code 只读档走**只读虚拟资源**，本机原件档尝试本机原件；
    * 系统程序档（`openWith`）无论 `real` 如何都只尝试本机原件。
    *
    * 路径属于 DSH 执行世界：先问 `workspaceFiles.stat` 取得 Host 认可的绝对路径。
    * 默认再生成绑定「连接 + 会话 + 路径」的 `dsh-chat-world:` URI，绝不 `Uri.file`；
-   * `real`（按住 Alt 或开启 `openRealFileOnClick`）时才在路径形态、存在性、大小与
-   * （限额内）字节校验都通过的前提下用 `file:` 打开，失败回退只读并提示。正文引用由
-   * 调用方按执行目录解析；其余相对输入仍由 Host 的创建根或 sandbox 根裁决，客户端
-   * 不拿 VS Code 工作区兜底。
+   * 非选择路径的 `real`（按住 Alt 或开启 `openRealFileOnClick`）时才在路径形态、存在性、
+   * 大小与（限额内）字节校验都通过的前提下用 `file:` 打开，失败回退只读并提示。正文引用
+   * 由调用方按执行目录解析；其余相对输入仍由 Host 的创建根或 sandbox 根裁决，客户端不拿
+   * VS Code 工作区兜底。
    *
    * `diff` 表示想看本轮改动：**先按 Host 清单坐标取快照**，不把「当前文件还能
    * stat 到」当成历史对比的前提——文件在本轮之后被删掉，删除对比仍然打得开。
@@ -14364,12 +14364,14 @@ export class ChatController implements vscode.Disposable {
    *
    * `openWith` 只在正文链接（`link === true`）、非 `diff`、无 `changes` 坐标、且值
    * 严格是 `choose` / `default` 时生效：`choose` 在 Host 最终确认的路径命中
-   * `shared/fileOpen` 清单时先弹聊天 webview 单步选择模态框（与 `real` 无关），VS Code 那一项按 `real`
-   * 区分只读副本 / 本机原件，系统两项明确是本机原件；`default` 跳过选择器直接走系统
-   * 默认程序。系统程序档共用本机原件校验，失败只提示
+   * `shared/fileOpen` 清单时先弹聊天 webview 单步选择模态框（与 `real` 无关）。选择器与
+   * 按类型记忆永久区分 `vscode`（只读副本）与 `vscodeReal`（本机原件），命中清单后的
+   * 选择和记忆完全忽略本次 `real`、普通单击配置及 Alt；系统两项明确是本机原件；`default`
+   * 跳过选择器直接走系统默认程序。系统程序档共用本机原件校验，失败只提示
    * `externalFileUnavailable` 并结束，绝不改开 VS Code 只读副本。`default` 明确要求
    * 外部但最终 stat 目标不在清单时同样安全停止并提示；非清单普通请求与无有效意图的
-   * 帧（旧界面、文件芯片、工具行、diff / changes 等）沿用原流程，不执行外部动作。
+   * 帧（旧界面、文件芯片、工具行、diff / changes 等）沿用原流程，不执行外部动作，
+   * 非选择路径的 `real` 继续生效。
    *
    * **带坐标时 Host 清单是权威**：路径取清单里那一行的原始拼写（不信 webview 传来的
    * 拼写），根取该轮记录的目录（`changesTurnRoot`：清单 `cwd`，旧 Host 缺字段时回退
@@ -14504,7 +14506,7 @@ export class ChatController implements vscode.Disposable {
     if (explicitOpenWith) this.refreshFileOpenPreference();
     const filePreference = explicitOpenWith ? this.currentFileOpenPreference() : undefined;
     const targetExtension = filePreference && fileOpenExtension(opened.stat.absolutePath, filePreference.extensions);
-    let choice: FileOpenChoice = "vscode";
+    let choice: FileOpenChoice = real ? "vscodeReal" : "vscode";
     let remember = false;
     let rememberedChoice = false;
     let pickedThisTime = false;
@@ -14518,7 +14520,6 @@ export class ChatController implements vscode.Disposable {
         const picked = await this.chooseFileOpenMode(
           opened.stat.absolutePath,
           targetExtension,
-          real,
           filePreference.available,
           viewId,
           stillCurrent,
@@ -14559,7 +14560,7 @@ export class ChatController implements vscode.Disposable {
         return this.saveRememberedFileOpenChoice(targetExtension, choice);
       }
     };
-    if (choice !== "vscode") {
+    if (choice === "externalDefault" || choice === "externalOther") {
       const mode: ExternalOpenMode = choice === "externalOther" ? "other" : "default";
       const ok = await this.openExternalFile(
         access,
@@ -14574,7 +14575,9 @@ export class ChatController implements vscode.Disposable {
       if (ok) return rememberAfterOpen();
       return;
     }
-    if (real) {
+    // 命中清单后的 VS Code 选择由记忆 / 本次选择决定，忽略本次 real、普通单击配置及 Alt；
+    // 其余路径（非选择入口、清单外文件等）仍按 real 尝试本机原件。
+    if (choice === "vscodeReal") {
       if (await this.openRealFile(access, sessionId, opened.stat, opened.line, stillCurrent)) {
         return rememberAfterOpen();
       }
@@ -14837,7 +14840,6 @@ export class ChatController implements vscode.Disposable {
   private chooseFileOpenMode(
     path: string,
     extension: string,
-    real: boolean,
     choices: readonly FileOpenChoice[],
     viewId: string | undefined,
     stillCurrent: () => boolean,
@@ -14849,7 +14851,6 @@ export class ChatController implements vscode.Disposable {
       requestId: ++this.fileOpenRequestSeq,
       fileName: basenameWorkspacePath(path) || path,
       extension,
-      real,
       choices: [...choices],
     };
     return new Promise((resolve) => {

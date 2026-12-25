@@ -885,9 +885,9 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
 
 // ---------- 8. 文件打开偏好：globalState 差量、旧配置一次性迁移、不可用记忆保留 ----------
 {
-  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode"]);
-  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode"]);
-  assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "externalDefault", "externalOther"]);
+  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode", "vscodeReal"]);
+  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode", "vscodeReal"]);
+  assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "vscodeReal", "externalDefault", "externalOther"]);
   assert.strictEqual(FILE_OPEN_EXTENSIONS.length, 22, "默认清单仍是 22 项");
   assert.strictEqual(normalizeFileExtension(" .PPTX "), ".pptx");
   for (const bad of ["../x.pdf", "a/b", "a:b", "a b", "a*", "a?", "a#", "a.b", ".", "..pdf", null, 1]) {

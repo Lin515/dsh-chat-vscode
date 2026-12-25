@@ -634,8 +634,8 @@ export async function run(): Promise<{ checks: number }> {
     // 通过生产消息桥驱动对话框，而不是直接调用组件回调。
     show(<FileOpenPromptLayer />);
     const prompt: FileOpenPrompt = {
-      requestId: 1, fileName: "manual.PDF", extension: ".pdf", real: false,
-      choices: ["vscode", "externalDefault", "externalOther"],
+      requestId: 1, fileName: "manual.PDF", extension: ".pdf",
+      choices: ["vscode", "vscodeReal", "externalDefault", "externalOther"],
     };
     const receive = (value: FileOpenPrompt | null) => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: "ui/fileOpenPrompt", prompt: value } }));
@@ -648,13 +648,28 @@ export async function run(): Promise<{ checks: number }> {
     check(!checkbox().checked && host.querySelectorAll("input").length === 1, "只有默认关闭的记忆勾选框，无搜索框");
     check(find("dialog").textContent?.includes(prompt.fileName), "显示原始文件名");
     check(checkbox().labels?.[0]?.textContent?.includes(prompt.extension), "勾选框说明含规范化扩展名");
+    check(
+      [...host.querySelectorAll("[data-choice]")].map((option) => option.getAttribute("data-choice")).join(",") ===
+        prompt.choices.join(","),
+      "选择器永久按宿主顺序列出两种 VS Code 方式与外部选项",
+    );
+    check(
+      find('[data-choice="vscode"]').textContent?.includes(texts.fileOpenVsCodeReadonly) &&
+        find('[data-choice="vscodeReal"]').textContent?.includes(texts.fileOpenVsCodeReal),
+      "弹窗两项 VS Code 方式分别写明只读副本与本机原件",
+    );
     flushSync(() => checkbox().click());
     check(checkbox().checked && !frames.length, "勾选只更新本地状态，不提前保存");
     click(find('[data-choice="externalDefault"]'), {}, decision(1, "externalDefault", true), "选择程序同时提交记忆");
     check(!host.querySelector("dialog"), "提交后无二次确认");
-    push({ ...prompt, requestId: 2, real: true, choices: ["vscode"] });
-    check(!checkbox().checked && host.querySelectorAll("[data-choice]").length === 1, "新请求重置勾选且只呈现可用项");
-    click(find('[data-choice="vscode"]'), {}, decision(2, "vscode"), "默认仅本次");
+    push({ ...prompt, requestId: 2, choices: ["vscode", "vscodeReal"] });
+    check(
+      !checkbox().checked &&
+        [...host.querySelectorAll("[data-choice]")].map((option) => option.getAttribute("data-choice")).join(",") ===
+          "vscode,vscodeReal",
+      "新请求重置勾选且只呈现远端可用的两项 VS Code 方式",
+    );
+    click(find('[data-choice="vscodeReal"]'), {}, decision(2, "vscodeReal"), "选择本机原件且默认仅本次");
     push({ ...prompt, requestId: 3 });
     flushSync(() => checkbox().click());
     flushSync(() => check(dispatchEscape(new KeyboardEvent("keydown", { key: "Escape" })) === "layer", "Esc 被模态层消费"));

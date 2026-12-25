@@ -26,7 +26,7 @@ export const EXTERNAL_OPEN_PATH_ENV = "DSH_CHAT_EXTERNAL_OPEN_PATH";
  *   在访问本机文件系统之前拦截，避免把网络共享上的同名文件当成「本机原件」；
  * - `drive-colon`：Windows 盘符路径中盘符之后还出现冒号（目录或文件名的备用数据流）。
  *
- * VS Code 本机原件档不使用这条门禁：它沿用原来的路径形态与逐字节校验规则。
+ * VS Code 本机原件（`vscodeReal`）档不使用这条门禁：它沿用原来的路径形态与逐字节校验规则。
  */
 export type ExternalPathRejection = "unc" | "drive-colon";
 
@@ -37,19 +37,22 @@ export function externalPathRejection(path: string): ExternalPathRejection | und
 }
 
 /**
- * 当前环境可用的选项顺序；`vscode` 永远在前（VS Code 按本次点击意图打开只读预览或本机原件）。
+ * 当前环境可用的选项顺序。
  *
+ * `vscode`（只读副本）与 `vscodeReal`（本机原件）在所有平台与远端窗口都永久提供，
+ * 与本次点击的 `real`、普通单击配置及 Alt 无关；
  * 「用其他程序打开」依赖 Windows 的 OpenAs 动词，目前只在 win32 提供；
- * 远端窗口（`remote === true`）本机程序无法打开远端原件，只提供 `vscode`。
+ * 远端窗口（`remote === true`）本机程序无法打开远端原件，不提供外部方式。
  */
 export function fileOpenChoices(
   platform: NodeJS.Platform = process.platform,
   remote = false,
 ): FileOpenChoice[] {
-  if (remote) return ["vscode"];
-  return platform === "win32"
-    ? ["vscode", "externalDefault", "externalOther"]
-    : ["vscode", "externalDefault"];
+  const choices: FileOpenChoice[] = ["vscode", "vscodeReal"];
+  if (remote) return choices;
+  choices.push("externalDefault");
+  if (platform === "win32") choices.push("externalOther");
+  return choices;
 }
 
 /**
