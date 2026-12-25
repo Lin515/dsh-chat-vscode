@@ -662,6 +662,12 @@ export async function run(): Promise<{ checks: number }> {
         find('[data-choice="vscodeReal"]').textContent?.includes(texts.fileOpenVsCodeReal),
       "弹窗两项 VS Code 方式分别写明只读副本与本机原件",
     );
+    const readonlyIcon = find('[data-choice="vscode"] svg');
+    const realIcon = find('[data-choice="vscodeReal"] svg');
+    check(
+      readonlyIcon.outerHTML === realIcon.outerHTML,
+      `弹窗只读副本与本机原件使用同一图标：${readonlyIcon.outerHTML} / ${realIcon.outerHTML}`,
+    );
     flushSync(() => checkbox().click());
     check(checkbox().checked && !frames.length, "勾选只更新本地状态，不提前保存");
     click(find('[data-choice="externalDefault"]'), {}, decision(1, "externalDefault", true), "选择程序同时提交记忆");

@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import type { FileOpenChoice, FileOpenPrompt } from "../../shared/fileOpen";
 import { post, subscribe } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
-import { IconClose, IconCode, IconDesktop, IconExternal, IconOpenInEditor } from "../icons";
+import { IconClose, IconCode, IconDesktop, IconExternal } from "../icons";
 import { useTexts } from "../texts";
 
 /**
@@ -77,7 +77,7 @@ function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
     },
     vscodeReal: {
       label: texts.fileOpenVsCodeReal,
-      icon: <IconOpenInEditor size={16} />,
+      icon: <IconCode size={16} />,
     },
     externalDefault: { label: texts.fileOpenExternalDefault, icon: <IconExternal size={15} /> },
     externalOther: { label: texts.fileOpenExternalOther, icon: <IconDesktop size={16} /> },
