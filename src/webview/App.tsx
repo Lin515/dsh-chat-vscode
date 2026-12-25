@@ -826,13 +826,13 @@ export function App() {
    *
    * 正文锚点、行内代码、已发出的 `@文件`、辅助 Markdown 文件链接、工具行摘要、
    * 工具文件列表、补丁文件卡与无本轮坐标的文件芯片的普通单击按它决定真实文件或
-   * 只读副本；Alt 始终真实，Ctrl/Cmd 等显式只读不变。带本轮坐标的文件芯片与改动
+   * 只读副本。正文清单内的 Ctrl/Cmd 请求系统默认程序，其余按只读处理。带本轮坐标的文件芯片与改动
    * 卡片普通单击看改动，草稿引用只读。策略交给 `fileOpenPort.ts` 的入口端口后，
    * 点击动作与悬停标题由同一个端口一起产出。
    */
   const fileOpen = useMemo(
-    () => fileOpenPolicy(state.openRealFileOnClick),
-    [state.openRealFileOnClick],
+    () => fileOpenPolicy(state.openRealFileOnClick, state.fileOpenPreference.extensions),
+    [state.openRealFileOnClick, state.fileOpenPreference.extensions],
   );
   // 会话页是否在场：轨迹视图下它整块卸载，两个滚动 hook 都要能重挂
   const chatActive = state.panel !== "trajectory";
@@ -1383,6 +1383,8 @@ export function App() {
         <ToolbarPreferences
           preference={state.toolbarPreference}
           onChange={(action) => postUserAction({ type: "toolbar/change", action })}
+          filePreference={state.fileOpenPreference}
+          onFileChange={(action) => postUserAction({ type: "fileOpen/change", action })}
           onClose={() => dispatch({ type: "ui/closeToolbarPreferences" })}
         />
       ) : null}

@@ -172,6 +172,18 @@ export async function run(): Promise<{ checks: number }> {
       }
     }
 
+    // 保持同一条正文，模拟特殊配置回帧：移除内置项、启用自定义项，再清空清单。
+    for (const extensions of [[".ts"], []]) {
+      render(withPolicy(fileOpenPolicy(false, extensions), <Message message={body} />));
+      const manual = find(`a[href="${pdf}"]`);
+      const source = findText("code > button.file-mention", "a.ts");
+      check(!manual.title.includes(texts.openWithChoiceHint), "移除 PDF 后悬停不再提示选择打开方式");
+      click(manual, { ctrlKey: true }, open(pdf, undefined), "移除 PDF 后 Ctrl 只读");
+      const enabled = extensions.includes(".ts");
+      check(source.title.includes(texts.openWithChoiceHint) === enabled, "自定义类型悬停随清单更新");
+      click(source, { metaKey: true }, open(code, undefined, enabled ? { openWith: "default" } : {}), "自定义类型 Cmd 随清单更新");
+    }
+
     // 已发出的 @文件：与正文锚点 / 行内代码同矩阵；@path:line 原样带行号。
     const sent: MessageView = {
       id: "u:1",
