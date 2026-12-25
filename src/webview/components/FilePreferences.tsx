@@ -32,6 +32,12 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
   const pendingAdd = useRef<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<AddError | null>(null);
+  const [query, setQuery] = useState("");
+  const filterTerm = query.trim().toLowerCase().replace(/^\.+/, "");
+  const visibleExtensions =
+    filterTerm === ""
+      ? preference.extensions
+      : preference.extensions.filter((extension) => extension.includes(filterTerm));
 
   const choiceLabels: Record<FileOpenChoice, string> = {
     vscode: texts.fileOpenChoiceVsCode,
@@ -50,14 +56,19 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
   useLayoutEffect(() => {
     const extension = pendingAdd.current;
     if (extension === null || !preference.extensions.includes(extension)) return;
-    pendingAdd.current = null;
     const row = listRef.current?.querySelector<HTMLElement>(`[data-file-extension="${extension}"]`);
+    // 当前筛选隐藏了刚加的行：清空筛选，下一次渲染再交接焦点。
+    if (!row) {
+      if (query !== "") setQuery("");
+      return;
+    }
+    pendingAdd.current = null;
     // 焦点还在添加表单时跟到新行，避免键盘操作留在已滚出视口的输入框。
     if (inputRef.current?.form?.contains(document.activeElement)) {
-      row?.querySelector("select")?.focus({ preventScroll: true });
+      row.querySelector("select")?.focus({ preventScroll: true });
     }
-    row?.scrollIntoView?.({ block: "nearest" });
-  }, [preference]);
+    row.scrollIntoView?.({ block: "nearest" });
+  }, [preference, query]);
 
   function submitAdd(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -122,12 +133,28 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
         )}
       </section>
       <section aria-labelledby={listTitleId}>
-        <h3 id={listTitleId}>{texts.filePreferencesListTitle}</h3>
+        <div className="file-preferences-list-header">
+          <h3 id={listTitleId}>{texts.filePreferencesListTitle}</h3>
+          <input
+            type="text"
+            className="file-preferences-filter"
+            value={query}
+            placeholder={texts.filePreferencesFilter}
+            aria-label={texts.filePreferencesFilter}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => { setQuery(event.target.value); }}
+          />
+        </div>
         {preference.extensions.length === 0 ? (
           <p className="file-preferences-empty">{texts.filePreferencesNone}</p>
+        ) : visibleExtensions.length === 0 ? (
+          <p className="file-preferences-empty file-preferences-filter-empty">
+            {texts.filePreferencesFilterNoMatch}
+          </p>
         ) : (
           <ul ref={listRef} className="file-preferences-list">
-            {preference.extensions.map((extension) => {
+            {visibleExtensions.map((extension) => {
               const remembered = preference.choices[extension];
               const supported = remembered !== undefined && preference.available.includes(remembered);
               const status = remembered === undefined ? "ask" : supported ? "saved" : "unavailable";

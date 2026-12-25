@@ -87,10 +87,12 @@ try {
 
 // 样式：新增的页签 / 行控件必须能换行与省略，窄侧栏不撑破。
 {
-  const css = readFileSync(join(process.cwd(), "src", "webview", "styles", "app.css"), "utf8");
+  const css = readFileSync(join(process.cwd(), "src", "webview", "styles", "app.css"), "utf8").replace(/\r\n/g, "\n");
   const rule = (selector: string): string => {
-    const start = css.indexOf(`\n${selector} {`);
-    if (start < 0) throw new Error(`app.css 找不到规则 ${selector}`);
+    const lines = css.split("\n");
+    const index = lines.findIndex((line) => line === selector || line.startsWith(selector + ",") || line.startsWith(selector + " {"));
+    if (index < 0) throw new Error("app.css 找不到规则 " + selector);
+    const start = lines.slice(0, index).join("\n").length + (index === 0 ? 0 : 1);
     const open = css.indexOf("{", start);
     const close = css.indexOf("}", open);
     return css.slice(open + 1, close);
@@ -110,6 +112,17 @@ try {
   expect(".toolbar-preferences-body", ["flex: 1 1 auto", "min-height: 0", "overflow: auto"]);
   expect(".file-preferences-add", ["flex-wrap: wrap"]);
   expect(".file-preferences-input", ["min-width: 0", "max-width: 100%"]);
+  expect(".file-preferences-filter", ["min-width: 0", "max-width: 100%"]);
+  if (!css.includes(".file-preferences-input,\n.file-preferences-filter {")) {
+    throw new Error("筛选框应与添加输入框共用基础样式");
+  }
+  expect(".file-preferences-list-header", [
+    "display: flex", "align-items: center", "flex-wrap: nowrap", "min-width: 0", "max-width: 100%",
+  ]);
+  expect(".file-preferences-list-header h3", [
+    "flex: 1 1 0", "min-width: 0", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap",
+  ]);
+  expect(".file-preferences-list-header .file-preferences-filter", ["flex: 1 1 0"]);
   expect(".file-preference-row", ["display: grid", "minmax(0, 1fr)", "align-items: center"]);
   expect(".file-preference-extension", ["min-width: 0", "white-space: nowrap", "text-overflow: ellipsis"]);
   expect(".file-preference-actions", ["display: flex", "min-width: 0", "max-width: 100%"]);

@@ -8571,7 +8571,8 @@ textarea.composer-input {
   gap: calc(4 * var(--dp));
 }
 
-.file-preferences-input {
+.file-preferences-input,
+.file-preferences-filter {
   box-sizing: border-box;
   flex: 1 1 calc(120 * var(--dp));
   min-width: 0;
@@ -8585,7 +8586,8 @@ textarea.composer-input {
   font-size: var(--font-size-sm);
 }
 
-.file-preferences-input::placeholder {
+.file-preferences-input::placeholder,
+.file-preferences-filter::placeholder {
   color: var(--description);
   opacity: 1;
 }
@@ -8595,6 +8597,7 @@ textarea.composer-input {
 }
 
 .file-preferences-input:focus-visible,
+.file-preferences-filter:focus-visible,
 .file-preference-select:focus-visible {
   outline: 1px solid var(--border-focus);
   outline-offset: calc(1 * var(--dp));
@@ -8607,6 +8610,29 @@ textarea.composer-input {
 
 .toolbar-preferences-body .file-preferences-empty {
   margin-top: calc(6 * var(--dp));
+}
+
+.file-preferences-list-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: calc(8 * var(--dp));
+  min-width: 0;
+  max-width: 100%;
+  margin-bottom: calc(4 * var(--dp));
+}
+
+.file-preferences-list-header h3 {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-preferences-list-header .file-preferences-filter {
+  flex: 1 1 0;
 }
 
 .file-preferences-list {

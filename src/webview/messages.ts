@@ -1706,6 +1706,8 @@ export const MESSAGES = {
     en: "Choose how file links in messages open. Removed types open in VS Code.",
   },
   filePreferencesListTitle: { zh: "已配置的文件类型", en: "Configured file types" },
+  filePreferencesFilter: { zh: "筛选文件类型", en: "Filter file types" },
+  filePreferencesFilterNoMatch: { zh: "没有匹配的文件类型。", en: "No matching file types." },
   filePreferencesNone: { zh: "尚未添加文件类型。", en: "No file types added yet." },
   filePreferencesAsk: { zh: "每次询问", en: "Ask every time" },
   filePreferencesStatusUnavailable: {

@@ -423,6 +423,121 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(rowStatus(".pptx") === "unavailable", "英文下不支持记忆状态");
 
+    // ---------- 列表筛选：标题同行、占位与无障碍名、即时包含匹配 ----------
+    open(toolbar, {
+      extensions: [".pdf", ".md", ".pptx"],
+      choices: { ".pdf": "vscode", ".pptx": "externalOther" },
+      available: ["vscode", "vscodeReal", "externalDefault"],
+      openRealFileOnClick: false,
+    }, zh);
+    click(tabs()[1]!);
+    const filterField = (): HTMLInputElement => one<HTMLInputElement>("input.file-preferences-filter");
+    const filterHeader = one<HTMLElement>(".file-preferences-list-header");
+    const filterTitle = filterHeader.querySelector<HTMLElement>("h3")!;
+    const filterInput = filterField();
+    check(filterTitle.textContent === zh.filePreferencesListTitle, "列表标题位于筛选行");
+    check(filterTitle.parentElement === filterHeader && filterInput.parentElement === filterHeader, "筛选框与列表标题同一行容器");
+    check(filterHeader.children.length === 2 && filterHeader.querySelector("button") === null, "筛选行只有标题与输入框，无额外按钮");
+    check(filterInput.type === "text" && filterInput.getAttribute("placeholder") === "筛选文件类型", "空筛选中文占位精确为筛选文件类型");
+    check(filterInput.getAttribute("aria-label") === zh.filePreferencesFilter && zh.filePreferencesFilter === "筛选文件类型", "中文筛选框复用占位文案作为可访问名称");
+    check(filterInput.value === "" && fileRows().length === 3, "未输入时显示全部已配置类型");
+
+    fileActions = [];
+    flushSync(() => { setInput(filterInput, "PDF"); });
+    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf", "筛选不分大小写且无点可匹配");
+    check(fileActions.length === 0 && filterInput.value === "PDF", "筛选只改视图，不发偏好动作");
+    flushSync(() => { setInput(filterInput, ".P"); });
+    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.pptx", "带点包含匹配且保持宿主顺序");
+    flushSync(() => { setInput(filterInput, "d"); });
+    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.md", "包含匹配筛出多个类型");
+    flushSync(() => { setInput(filterInput, "zzz"); });
+    check(fileRows().length === 0, "无匹配时不渲染任何行");
+    check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === zh.filePreferencesFilterNoMatch, "无匹配给中文简短提示");
+    check(visiblePanel().querySelector(".file-preferences-empty")?.textContent !== zh.filePreferencesNone, "有已配置类型时无匹配不误报尚未添加");
+    flushSync(() => { setInput(filterInput, ""); });
+    check(fileRows().length === 3, "清空筛选恢复全部类型");
+
+    // 筛选与记忆互不干扰：改方式只发 set，宿主回帧保留筛选。
+    flushSync(() => { setInput(filterField(), "pdf"); });
+    fileActions = [];
+    flushSync(() => { setSelect(selectOf(".pdf"), "externalDefault"); });
+    check(json(fileActions) === json([{ type: "set", extension: ".pdf", choice: "externalDefault" }]), "筛选下仍可改打开方式");
+    file = { ...file, choices: { ...file.choices, ".pdf": "externalDefault" } };
+    render();
+    check(filterField().value === "pdf" && fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf", "记忆回帧保留筛选与可见行");
+    check(selectOf(".pdf").value === "externalDefault", "筛选下记忆回显");
+
+    // 筛选无匹配（列表未渲染，listRef 为空）时添加新类型：仍提交 add，回帧后清掉筛选并展示 / 聚焦新增行。
+    flushSync(() => { setInput(filterField(), "zzz"); });
+    check(fileRows().length === 0 && visiblePanel().querySelector("ul.file-preferences-list") === null, "无匹配时列表未渲染");
+    fileActions = [];
+    scrolled.length = 0;
+    const addUnderFilter = one<HTMLInputElement>("input.file-preferences-input");
+    addUnderFilter.focus();
+    flushSync(() => { setInput(addUnderFilter, "CSV"); });
+    flushSync(() => { one<HTMLFormElement>("form.file-preferences-add").requestSubmit(); });
+    check(json(fileActions) === json([{ type: "add", extension: ".csv" }]), "筛选无匹配时仍提交添加");
+    fileActions = [];
+    file = { ...file, extensions: [...file.extensions, ".csv"] };
+    render();
+    check(filterField().value === "" && fileRows().length === 4, "添加成功清掉无匹配筛选并显示新增行");
+    check(rowStatus(".csv") === "ask", "新增行可见且为每次询问");
+    check(scrolled.includes(".csv"), "无匹配筛选下新增行滚入可见区");
+    check(document.activeElement === selectOf(".csv"), "无匹配筛选下添加仍把焦点交给新行");
+
+    // 匹配当前筛选的新类型：保留筛选，同样展示 / 聚焦新增行。
+    flushSync(() => { setInput(filterField(), "p"); });
+    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.pptx", "筛选 p 只留含 p 的类型");
+    fileActions = [];
+    scrolled.length = 0;
+    const addMatchingFilter = one<HTMLInputElement>("input.file-preferences-input");
+    addMatchingFilter.focus();
+    flushSync(() => { setInput(addMatchingFilter, "PNG"); });
+    flushSync(() => { one<HTMLFormElement>("form.file-preferences-add").requestSubmit(); });
+    check(json(fileActions) === json([{ type: "add", extension: ".png" }]), "匹配筛选时仍提交添加");
+    file = { ...file, extensions: [...file.extensions, ".png"] };
+    render();
+    check(filterField().value === "p" && fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".pdf,.pptx,.png", "匹配筛选时保留筛选并显示新增行");
+    check(scrolled.includes(".png") && document.activeElement === selectOf(".png"), "匹配筛选时新增行滚入可见区并获得焦点");
+
+    // 筛选下键盘删除：发 remove，焦点交回添加框，筛选保持；删后无匹配给筛选提示。
+    flushSync(() => { setInput(filterField(), "pdf"); });
+    fileActions = [];
+    const removeFiltered = fileRow(".pdf").querySelector<HTMLButtonElement>("button[aria-label]")!;
+    removeFiltered.focus();
+    click(removeFiltered);
+    check(json(fileActions) === json([{ type: "remove", extension: ".pdf" }]), "筛选下仍可移除类型");
+    check(document.activeElement === one<HTMLInputElement>("input.file-preferences-input"), "筛选下键盘移除后焦点仍交回添加框");
+    const choicesAfterFilteredRemove = { ...file.choices };
+    delete choicesAfterFilteredRemove[".pdf"];
+    file = {
+      ...file,
+      extensions: file.extensions.filter((extension) => extension !== ".pdf"),
+      choices: choicesAfterFilteredRemove,
+    };
+    render();
+    check(filterField().value === "pdf" && fileRows().length === 0, "删除回帧后筛选保留且不再显示已删行");
+    check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === zh.filePreferencesFilterNoMatch, "删除后无匹配仍给筛选提示");
+    flushSync(() => { setInput(filterField(), ""); });
+    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".md,.pptx,.csv,.png", "清空筛选显示删除后的全部类型");
+
+    // 未添加任何类型时仍保留筛选框，但空态优先于无匹配提示。
+    open(toolbar, { extensions: [], choices: {}, available: ["vscode", "vscodeReal"], openRealFileOnClick: false }, zh);
+    click(tabs()[1]!);
+    check(one<HTMLInputElement>("input.file-preferences-filter") !== null, "无已配置类型时筛选框仍在标题右方");
+    check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === zh.filePreferencesNone, "未添加任何类型时显示空态");
+    flushSync(() => { setInput(one<HTMLInputElement>("input.file-preferences-filter"), "pdf"); });
+    check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === zh.filePreferencesNone, "空清单输入筛选仍显示尚未添加");
+
+    // 英文筛选占位、可访问名与无匹配提示。
+    open(toolbar, { extensions: [".pdf", ".pptx"], choices: {}, available: ["vscode", "vscodeReal"], openRealFileOnClick: true }, en);
+    click(tabs()[1]!);
+    const enFilter = one<HTMLInputElement>("input.file-preferences-filter");
+    check(enFilter.getAttribute("placeholder") === "Filter file types" && en.filePreferencesFilter === "Filter file types", "英文筛选占位");
+    check(enFilter.getAttribute("aria-label") === en.filePreferencesFilter && en.filePreferencesFilter === "Filter file types", "英文筛选可访问名");
+    flushSync(() => { setInput(enFilter, "zzz"); });
+    check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === "No matching file types." && en.filePreferencesFilterNoMatch === "No matching file types.", "英文无匹配提示");
+
     // ---------- 关闭：按钮与 ESC 只调用 onClose ----------
     closes = 0;
     click(one<HTMLButtonElement>("dialog.toolbar-preferences > header button"));

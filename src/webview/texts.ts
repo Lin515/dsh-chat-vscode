@@ -970,6 +970,8 @@ export interface Texts {
   filePreferencesTitle: string;
   filePreferencesIntro: string;
   filePreferencesListTitle: string;
+  filePreferencesFilter: string;
+  filePreferencesFilterNoMatch: string;
   filePreferencesNone: string;
   filePreferencesAsk: string;
   filePreferencesStatusUnavailable: string;
