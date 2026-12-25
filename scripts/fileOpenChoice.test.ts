@@ -23,14 +23,22 @@ import {
   externalOpenSpawnOptions,
   externalPathRejection,
   fileOpenChoices,
-  rememberFileOpenChoice,
-  rememberedFileOpenChoice,
   type ExternalOpenMode,
 } from "../src/dsh/externalOpen";
+import {
+  applyFileOpenPreferenceAction,
+  effectiveFileOpenChoice,
+  enabledFileOpenExtensions,
+  fileOpenPreferenceFromStored,
+  migrateLegacyFileOpenChoices,
+  normalizeStoredFileOpenPreference,
+} from "../src/dsh/fileOpenPreferences";
 import { HostFileError } from "../src/dsh/remoteFiles";
 import {
+  DEFAULT_FILE_OPEN_PREFERENCE,
   FILE_OPEN_EXTENSIONS,
   fileOpenExtension,
+  normalizeFileExtension,
   offersOpenChoice,
   type FileOpenChoice,
   type FileOpenPrompt,
@@ -39,13 +47,15 @@ import { ChatController } from "../src/dsh/controller";
 import type { HostToWebview, WebviewToHost } from "../src/shared/ipc";
 import l10nZh from "../l10n/bundle.l10n.zh-cn.json";
 import {
-  configUpdates,
   informationMessages,
+  nativeErrors,
   quickPickCalls,
   resetQuickPick,
   resetTestConfig,
-  setTestConfigValue,
-  setTestWorkspaceConfigValue,
+  resetWarnings,
+  setWarningResponder,
+  warningCalls,
+  type WarningCallRecord,
 } from "./vscodeTestStub";
 
 // ---------- 1. 共享清单：原 16 种 Office / WPS + HTML 家族、PDF、EPUB ----------
@@ -96,33 +106,122 @@ console.log("fileOpenChoice: 外部路径形状门禁（UNC / 盘符后冒号）
 }
 console.log("fileOpenChoice: 平台与远端可用选项 ✓");
 
-// ---------- 3b. 记住的打开方式：规范化扩展名、合法值、保留其它键；保留成功提示译文 ----------
+// ---------- 3b. 扩展名规范化、偏好动作、迁移与成功提示译文 ----------
 {
+  assert.strictEqual(normalizeFileExtension(".PDF"), ".pdf");
+  assert.strictEqual(normalizeFileExtension(" PDF "), ".pdf");
+  assert.strictEqual(normalizeFileExtension("7z"), ".7z");
+  assert.strictEqual(normalizeFileExtension(".中文"), ".中文");
+  assert.strictEqual(normalizeFileExtension(".c++"), ".c++");
+  assert.strictEqual(normalizeFileExtension(".tar-gz"), ".tar-gz");
+  for (const bad of [
+    undefined, null, 1, {}, "", " ", ".", "..pdf", "report.pdf", "a.b", "C:\\x.pdf",
+    "x/pdf", "a:b", "a b", "a*", "a?", "a#", "a\nb", "pdf.", "-.pdf",
+  ] as unknown[]) {
+    assert.strictEqual(normalizeFileExtension(bad), undefined, `非法扩展名应拒绝：${JSON.stringify(bad)}`);
+  }
   assert.strictEqual(fileOpenExtension("C:\\tmp\\报告.PPTX"), ".pptx");
   assert.strictEqual(fileOpenExtension("notes.txt"), undefined);
-  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "externalDefault" }, "C:\\a\\deck.PPTX"), "externalDefault");
-  assert.strictEqual(rememberedFileOpenChoice({ ".pdf": "vscode" }, "C:\\a\\report.pdf"), "vscode");
-  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "externalOther" }, "C:\\a\\deck.pptx"), "externalOther");
-  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": "invalid" }, "C:\\a\\deck.pptx"), undefined);
-  assert.strictEqual(rememberedFileOpenChoice({ ".pptx": 1 }, "C:\\a\\deck.pptx"), undefined);
-  assert.strictEqual(rememberedFileOpenChoice({ ".txt": "vscode" }, "C:\\a\\notes.txt"), undefined);
-  assert.strictEqual(rememberedFileOpenChoice(null, "C:\\a\\deck.pptx"), undefined);
-  assert.strictEqual(rememberedFileOpenChoice(["vscode"], "C:\\a\\deck.pptx"), undefined);
+  assert.strictEqual(fileOpenExtension("run.exe", [".exe"]), ".exe");
+  assert.strictEqual(fileOpenExtension("run.exe", [".exe", ".ps1"]), ".exe");
+  assert.strictEqual(fileOpenExtension("run.exe", []), undefined);
+  assert.strictEqual(offersOpenChoice("run.exe", [".exe"]), true);
+  assert.strictEqual(offersOpenChoice("run.exe", []), false);
+  assert.strictEqual(offersOpenChoice("report.pdf", []), false);
+  assert.strictEqual(offersOpenChoice("report.pdf", [".PDF"]), false, "调用方传入的清单须已规范化");
+  assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.extensions, FILE_OPEN_EXTENSIONS);
+  assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.choices, {});
+  assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.available, ["vscode"]);
 
-  const original = { ".pdf": "vscode", "custom-key": 7 };
-  const next = rememberFileOpenChoice(original, "C:\\a\\deck.PPTX", "externalDefault");
-  assert.deepStrictEqual(next, { ".pdf": "vscode", "custom-key": 7, ".pptx": "externalDefault" });
-  assert.deepStrictEqual(original, { ".pdf": "vscode", "custom-key": 7 }, "不修改原设置对象");
-  assert.deepStrictEqual(
-    rememberFileOpenChoice(undefined, "C:\\a\\deck.pptx", "externalOther"),
-    { ".pptx": "externalOther" },
-  );
-  assert.strictEqual(rememberFileOpenChoice({}, "C:\\a\\notes.txt", "vscode"), undefined);
-  assert.strictEqual(rememberFileOpenChoice({}, "C:\\a\\deck.pptx", "invalid" as FileOpenChoice), undefined);
+  const empty = normalizeStoredFileOpenPreference(undefined);
+  assert.deepStrictEqual(empty, { added: [], removed: [], choices: {} });
+  let stored = applyFileOpenPreferenceAction(empty, { type: "add", extension: " EXE " });
+  assert.deepStrictEqual(stored, { added: [".exe"], removed: [], choices: {} });
+  assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "add", extension: ".exe" }), stored, "重复添加无变化");
+  stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "externalDefault" });
+  assert.deepStrictEqual(stored.choices, { ".exe": "externalDefault" });
   assert.strictEqual(
-    l10nZh["Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}."]?.includes("dshChat.fileOpenChoices"),
-    true,
-    "记住提示有中文译文",
+    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "externalDefault" }),
+    stored,
+  );
+  stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "ask" });
+  assert.deepStrictEqual(stored.choices, {});
+  assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "bogus" }), stored);
+  assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "set", extension: ".txt", choice: "vscode" }), stored, "未启用类型 set 无效");
+  assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "remove", extension: ".txt" }), stored);
+  assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "add", extension: "../x" }), stored);
+  assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "bogus" }), stored);
+  assert.strictEqual(applyFileOpenPreferenceAction(stored, null), stored);
+
+  const removedDefault = applyFileOpenPreferenceAction(empty, { type: "remove", extension: ".PDF" });
+  assert.deepStrictEqual(removedDefault.removed, [".pdf"]);
+  assert.ok(!enabledFileOpenExtensions(removedDefault).includes(".pdf"));
+  assert.strictEqual(applyFileOpenPreferenceAction(removedDefault, { type: "remove", extension: ".pdf" }), removedDefault);
+  assert.deepStrictEqual(applyFileOpenPreferenceAction(removedDefault, { type: "add", extension: "pdf" }), empty);
+
+  let custom = applyFileOpenPreferenceAction(empty, { type: "add", extension: ".exe" });
+  custom = applyFileOpenPreferenceAction(custom, { type: "set", extension: ".exe", choice: "externalOther" });
+  assert.deepStrictEqual(applyFileOpenPreferenceAction(custom, { type: "remove", extension: ".exe" }), empty, "删除同时清掉记忆");
+  let defaultChoice = applyFileOpenPreferenceAction(empty, { type: "set", extension: ".pdf", choice: "vscode" });
+  assert.deepStrictEqual(applyFileOpenPreferenceAction(defaultChoice, { type: "remove", extension: ".pdf" }).choices, {});
+  defaultChoice = applyFileOpenPreferenceAction(defaultChoice, { type: "add", extension: ".exe" });
+  assert.deepStrictEqual(applyFileOpenPreferenceAction(defaultChoice, { type: "reset" }), empty);
+  assert.strictEqual(applyFileOpenPreferenceAction(empty, { type: "reset" }), empty);
+
+  const normalized = normalizeStoredFileOpenPreference({
+    added: [".exe", ".EXE", ".pdf", "../x", 5],
+    removed: [".pdf", ".doc", ".txt", ".PDF"],
+    choices: {
+      ".exe": "externalDefault",
+      ".pdf": "vscode",
+      ".doc": "vscode",
+      ".txt": "vscode",
+      ".exe2": "externalOther",
+      ".exe3": "bogus",
+    },
+  });
+  assert.deepStrictEqual(normalized.added, [".exe"]);
+  assert.deepStrictEqual(normalized.removed, [".pdf", ".doc"]);
+  assert.deepStrictEqual(normalized.choices, { ".exe": "externalDefault" });
+
+  const unsupported = normalizeStoredFileOpenPreference({ choices: { ".pdf": "externalOther" } });
+  const winPref = fileOpenPreferenceFromStored(unsupported, fileOpenChoices("win32", false));
+  assert.strictEqual(effectiveFileOpenChoice(winPref, ".pdf"), "externalOther");
+  const remotePref = fileOpenPreferenceFromStored(unsupported, ["vscode"]);
+  assert.strictEqual(effectiveFileOpenChoice(remotePref, ".pdf"), undefined, "当前不可用的记忆按询问处理");
+  assert.deepStrictEqual(remotePref.choices, { ".pdf": "externalOther" }, "不可用的记忆仍保留");
+  assert.strictEqual(effectiveFileOpenChoice(fileOpenPreferenceFromStored(unsupported, fileOpenChoices("darwin")), ".pdf"), undefined);
+
+  assert.deepStrictEqual(
+    migrateLegacyFileOpenChoices({
+      ".PPTX": "externalDefault",
+      pdf: "vscode",
+      ".exe": "externalDefault",
+      ".docx": "bogus",
+      ".doc": 1,
+      "bad/key": "vscode",
+    }),
+    { ".pptx": "externalDefault", ".pdf": "vscode" },
+    "只迁移默认 22 项里合法的值",
+  );
+  assert.deepStrictEqual(migrateLegacyFileOpenChoices({ ".pdf": "externalOther" }), { ".pdf": "externalOther" }, "不可用值也迁移保留");
+  assert.deepStrictEqual(migrateLegacyFileOpenChoices(null), {});
+  assert.deepStrictEqual(migrateLegacyFileOpenChoices([1]), {});
+
+  assert.ok(
+    l10nZh["Remembered how to open {0}. To change or clear it, open Special Settings."]?.includes("特殊配置"),
+    "记住成功提示指向特殊配置",
+  );
+  assert.ok(l10nZh["Open with system default app"], "自定义后缀确认按钮有中文译文");
+  assert.ok(
+    l10nZh["Open {0} with the system default app? Files of this type may run programs when opened."],
+    "自定义后缀确认正文有中文译文",
+  );
+  assert.ok(l10nZh["Failed to save file opening preferences."], "保存失败提示有中文译文");
+  assert.strictEqual(
+    "Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}." in l10nZh,
+    false,
+    "旧设置键的记住提示已移除",
   );
 
   // 废弃的原生两步 QuickPick 文案不再留在 l10n bundle。
@@ -142,7 +241,7 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
     assert.strictEqual(removed in l10nZh, false, `废弃原生选择器译文应移除：${removed}`);
   }
 }
-console.log("fileOpenChoice: 记住的打开方式（纯函数 / 成功提示保留 / 废弃 l10n 清理） ✓");
+console.log("fileOpenChoice: 扩展名规范化 / 偏好动作 / 迁移 / 成功提示指向特殊配置 ✓");
 
 // ---------- 4. 启动命令：路径不内插 PowerShell；独立参数或子进程环境 ----------
 {
@@ -251,10 +350,16 @@ interface Scenario {
   frame?: Record<string, unknown>;
   /** 假客户端的 getJson（带 changes 坐标的场景用）。 */
   getJson?: (url: string) => unknown;
-  /** 预置全局 `dshChat.fileOpenChoices`（undefined = 尚未记住任何类型）。 */
+  /** 预置已记住的打开方式（新 globalState 偏好的 choices；undefined = 尚未记住任何类型）。 */
   settings?: unknown;
-  /** 预置工作区级 `dshChat.fileOpenChoices` 覆盖（应被忽略）。 */
-  workspaceSettings?: unknown;
+  /** 预置自定义新增的扩展名（相对默认 22 项的 added）。 */
+  addedExtensions?: string[];
+  /** 预置删除的默认扩展名（相对默认 22 项的 removed）。 */
+  removedExtensions?: string[];
+  /** 原生警告确认框的应答（默认取消）；异步实现可在确认期间改偏好。 */
+  onWarning?: (ctx: PromptContext, call: WarningCallRecord) => unknown;
+  /** 本机读取字节时触发（用于模拟逐字节校验期间偏好被移除）。 */
+  onLocalRead?: (ctx: PromptContext) => Promise<void> | void;
   /** 覆盖 DSH 客户端地址，证明外部准入不按连接类型判断。 */
   baseUrl?: string;
   /** 窗口是否为远端（Remote-SSH / WSL / 容器）。 */
@@ -284,6 +389,7 @@ interface PromptContext {
   nextPrompt: (afterCount?: number) => Promise<FileOpenPrompt>;
   hostFrames: { target: "all" | string; frame: HostToWebview }[];
   sendDecision: (fields: Record<string, unknown>, viewId?: string) => Promise<void>;
+  sendChange: (action: unknown) => Promise<void>;
 }
 
 interface ControllerInternals {
@@ -354,6 +460,24 @@ async function scenario(options: Scenario = {}) {
   if (!options.missingSize) hostStat.bytes = options.statBytes ?? DATA.length;
 
   let internals!: ControllerInternals;
+  let ctx!: PromptContext;
+  const stateData = new Map<string, unknown>();
+  const stateWrites: { key: string; value: unknown }[] = [];
+  const storedPreference = normalizeStoredFileOpenPreference({
+    added: options.addedExtensions ?? [],
+    removed: options.removedExtensions ?? [],
+    choices: options.settings ?? {},
+  });
+  stateData.set("fileOpenPreference", storedPreference);
+  const state = {
+    get: (key: string) => stateData.get(key),
+    keys: () => [...stateData.keys()],
+    async update(key: string, value: unknown) {
+      if (options.failSave) throw new Error("fixture: preference update failed");
+      stateWrites.push({ key, value });
+      stateData.set(key, value);
+    },
+  };
   const expire = (): void => {
     switch (options.stale?.target) {
       case "client":
@@ -446,6 +570,11 @@ async function scenario(options: Scenario = {}) {
     viewActionSeq: 1,
     fileOpenRequests: new Map(),
     fileOpenRequestSeq: 100,
+    state,
+    fileOpenStored: storedPreference,
+    fileOpenPreferenceWrites: Promise.resolve(),
+    fileOpenWriteInFlight: false,
+    fileOpenStorageTrusted: true,
     scopes: new Map([[SESSION, { sessionId: SESSION, workingDirectory: baseDir }]]),
     sessionCwds: new Map(),
     changesSummaries: new Map(),
@@ -512,20 +641,16 @@ async function scenario(options: Scenario = {}) {
 
   resetQuickPick();
   resetTestConfig();
+  resetWarnings();
   informationMessages.length = 0;
-  if (options.settings !== undefined) setTestConfigValue("fileOpenChoices", options.settings);
-  if (options.workspaceSettings !== undefined) setTestWorkspaceConfigValue("fileOpenChoices", options.workspaceSettings);
+  nativeErrors.length = 0;
+  if (options.onWarning) setWarningResponder((call) => options.onWarning!(ctx, call));
 
   const oldFs = vscode.workspace.fs;
-  const config = vscode.workspace.getConfiguration("dshChat");
-  const oldUpdate = config.update;
   const oldOpenTextDocument = vscode.workspace.openTextDocument;
   const oldCommand = vscode.commands.executeCommand;
   const oldShowTextDocument = vscode.window.showTextDocument;
   const oldRemoteName = vscode.env.remoteName;
-  if (options.failSave) {
-    config.update = async () => { throw new Error("fixture: config update failed"); };
-  }
   Object.assign(vscode.workspace, {
     fs: {
       async stat() {
@@ -536,6 +661,7 @@ async function scenario(options: Scenario = {}) {
       async readFile() {
         localReads++;
         maybeExpire("localRead");
+        if (options.onLocalRead) await options.onLocalRead(ctx);
         if (options.localReadFails) throw new Error("fixture: local read failed");
         return options.localData ?? DATA;
       },
@@ -562,7 +688,7 @@ async function scenario(options: Scenario = {}) {
   Object.assign(vscode.env, { remoteName: options.remoteName });
 
   let currentPrompt: FileOpenPrompt | undefined;
-  const ctx: PromptContext = {
+  ctx = {
     controller,
     get prompt() {
       return currentPrompt;
@@ -572,6 +698,9 @@ async function scenario(options: Scenario = {}) {
     hostFrames,
     sendDecision: async (fields, viewId = VIEW) => {
       await controller.handle({ type: "fileOpenDecision", ...fields } as unknown as WebviewToHost, viewId);
+    },
+    sendChange: async (action) => {
+      await controller.handle({ type: "fileOpen/change", action } as unknown as WebviewToHost, VIEW);
     },
   };
   try {
@@ -603,7 +732,6 @@ async function scenario(options: Scenario = {}) {
     await withTimeout(openPromise, "openFile 结算");
     if (options.afterOpen) await options.afterOpen(ctx);
   } finally {
-    config.update = oldUpdate;
     Object.assign(vscode.workspace, { fs: oldFs });
     vscode.workspace.openTextDocument = oldOpenTextDocument;
     vscode.commands.executeCommand = oldCommand;
@@ -635,7 +763,12 @@ async function scenario(options: Scenario = {}) {
     hostReads,
     hostStats,
     readOptions,
-    settingsUpdates: configUpdates.map((update) => ({ ...update })),
+    settingsUpdates: stateWrites
+      .filter((update) => update.key === "fileOpenPreference")
+      .map((update) => ({ ...update })),
+    stateValue: stateData.get("fileOpenPreference"),
+    warnings: warningCalls.map((call) => ({ ...call, items: [...call.items] })),
+    nativeErrors: [...nativeErrors],
     informationMessages: [...informationMessages],
     prompts,
     prompt: prompts[0],
@@ -1083,7 +1216,7 @@ for (const mismatch of [
   assert.strictEqual(remoteForged.prompts.length, 1);
   assert.deepStrictEqual(remoteForged.external, [], "远端伪造外部 choice 不启动外部程序");
   assert.deepStrictEqual(
-    remoteForged.settingsUpdates.map((u) => u.value),
+    remoteForged.settingsUpdates.map((u) => (u.value as { choices: unknown }).choices),
     [{ ".pptx": "vscode" }],
     "被拒的外部 choice 绝不写入记忆（后续合法 vscode 才写入 vscode）",
   );
@@ -1504,13 +1637,17 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   const firstVscode = await scenario({ openWith: "choose", choice: "vscode", remember: true });
   assert.strictEqual(firstVscode.prompts.length, 1, "无记忆只弹一次单步模态");
   assert.deepStrictEqual(firstVscode.settingsUpdates, [
-    { key: "fileOpenChoices", value: { ".pptx": "vscode" }, target: vscode.ConfigurationTarget.Global },
+    { key: "fileOpenPreference", value: { added: [], removed: [], choices: { ".pptx": "vscode" } } },
   ]);
   assert.ok(
     firstVscode.informationMessages.some(
-      (message) => message.includes(".pptx") && message.includes("dshChat.fileOpenChoices") && message.includes("remove"),
+      (message) => message.includes(".pptx") && message.includes("Special Settings"),
     ),
-    "保存成功提示应包含扩展名、设置键和清除方法",
+    "保存成功提示应包含扩展名并指向特殊配置",
+  );
+  assert.ok(
+    !firstVscode.informationMessages.some((message) => message.includes("dshChat.fileOpenChoices")),
+    "成功提示不再提已删除的旧配置键",
   );
   assert.strictEqual(firstVscode.informationMessages.length, 1);
   const againVscode = await scenario({ openWith: "choose", settings: { ".pptx": "vscode" } });
@@ -1537,11 +1674,13 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   assert.strictEqual(firstExternal.prompts.length, 1);
   assert.deepStrictEqual(firstExternal.external, [{ path: firstExternal.absolutePath, mode: "default" }]);
   assert.strictEqual(firstExternal.settingsUpdates.length, 1);
-  assert.strictEqual(firstExternal.settingsUpdates[0]!.target, vscode.ConfigurationTarget.Global);
-  assert.deepStrictEqual(firstExternal.settingsUpdates[0]!.value, { ".pptx": "externalDefault" });
+  assert.deepStrictEqual(firstExternal.settingsUpdates[0]!.value, {
+    added: [],
+    removed: [],
+    choices: { ".pptx": "externalDefault" },
+  });
   assert.strictEqual(firstExternal.informationMessages.length, 1);
-  const remembered = firstExternal.settingsUpdates[0]!.value;
-  const second = await scenario({ openWith: "choose", settings: remembered });
+  const second = await scenario({ openWith: "choose", settings: { ".pptx": "externalDefault" } });
   assert.strictEqual(second.prompts.length, 0, "已记住外部项：不再弹模态框");
   assert.deepStrictEqual(second.external, [{ path: second.absolutePath, mode: "default" }]);
   assert.deepStrictEqual(second.opened, []);
@@ -1570,10 +1709,10 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   });
   assert.strictEqual(healed.prompts.length, 1);
   assert.deepStrictEqual(healed.settingsUpdates[0]!.value, {
-    ".pptx": "externalDefault",
-    ".pdf": "vscode",
-    "other-key": true,
-  });
+    added: [],
+    removed: [],
+    choices: { ".pptx": "externalDefault", ".pdf": "vscode" },
+  }, "坏值 / 未知键被丢弃，合法记忆保留");
 
   for (const failure of [
     { vscodeOpenFails: true },
@@ -1597,6 +1736,10 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   assert.strictEqual(saveFailedVscode.opened.length, 1, "写设置失败不阻断本次打开");
   assert.deepStrictEqual(saveFailedVscode.settingsUpdates, []);
   assert.deepStrictEqual(saveFailedVscode.informationMessages, [], "写设置失败不弹已记住提示");
+  assert.ok(
+    saveFailedVscode.nativeErrors.some((message) => message.includes("Failed to save file opening preferences.")),
+    "写设置失败提示用户",
+  );
 
   const saveFailedExternal = await scenario({
     openWith: "choose",
@@ -1609,48 +1752,159 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
 }
 console.log("fileOpenChoice: 单步记住（vscode / 外部 / 成功后保存 / 复用 / 失败不写） ✓");
 
-// 6w. 工作区覆盖隔离：工作区 fileOpenChoices 不生效也不混入全局；远端不显示也不复用外部项。
+// 6w. 启用清单与不可用记忆：删除默认项不提供选择器；远端不可用记忆按询问且不丢失。
 {
-  // 工作区覆盖 externalDefault：全局无值时必须弹模态，且不会自动启动外部。
-  const wsOnly = await scenario({
-    name: "report.pdf",
+  const removed = await scenario({ name: "report.pdf", openWith: "choose", removedExtensions: [".pdf"] });
+  assert.strictEqual(removed.prompts.length, 0, "已删除的默认类型不再弹选择器");
+  assert.strictEqual(removed.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(removed.external, []);
+
+  const customPrompt = await scenario({
+    name: "run.exe",
     openWith: "choose",
+    addedExtensions: [".exe"],
     choice: "vscode",
-    workspaceSettings: { ".pdf": "externalDefault" },
   });
-  assert.strictEqual(wsOnly.prompts.length, 1, "工作区覆盖不得被当成全局记忆复用");
-  assert.strictEqual(wsOnly.opened[0]!.scheme, "dsh-chat-world");
-  assert.deepStrictEqual(wsOnly.external, []);
+  assert.strictEqual(customPrompt.prompts.length, 1, "自定义新增类型获得选择器");
+  assert.strictEqual(customPrompt.prompt!.extension, ".exe");
+  assert.strictEqual(customPrompt.opened[0]!.scheme, "dsh-chat-world");
 
-  // 工作区覆盖 vscode 但全局已记忆 externalDefault：仍按全局记忆走外部，不受工作区覆盖干扰。
-  const globalWins = await scenario({
+  // 远端不显示外部项：prompt.choices 仅 ['vscode']；已记住的 externalDefault 当未记忆，
+  // 取消 / 仅本次都不删除该记忆。
+  const unsupported = await scenario({
     name: "report.pdf",
     openWith: "choose",
+    remoteName: "ssh-remote",
     settings: { ".pdf": "externalDefault" },
-    workspaceSettings: { ".pdf": "vscode" },
+    choice: "vscode",
   });
-  assert.strictEqual(globalWins.prompts.length, 0, "忽略工作区覆盖，复用全局 externalDefault");
-  assert.deepStrictEqual(globalWins.external, [{ path: globalWins.absolutePath, mode: "default" }]);
+  assert.strictEqual(unsupported.prompts.length, 1, "远端不把 externalDefault 当有效记忆");
+  assert.deepStrictEqual(unsupported.prompt!.choices, ["vscode"]);
+  assert.deepStrictEqual(unsupported.settingsUpdates, [], "仅本次不写");
+  assert.deepStrictEqual(
+    unsupported.stateValue,
+    { added: [], removed: [], choices: { ".pdf": "externalDefault" } },
+    "不可用的记忆仍保留",
+  );
 
-  // 工作区覆盖含其它扩展名（如 .xlsx）：保存 .pdf 记忆时绝不把工作区的 .xlsx 写进全局。
-  const noPollution = await scenario({
-    name: "report.pdf",
+  const preserve = await scenario({
     openWith: "choose",
     choice: "vscode",
     remember: true,
-    workspaceSettings: { ".pdf": "externalDefault", ".xlsx": "externalDefault" },
+    settings: { ".pdf": "externalDefault" },
   });
-  assert.strictEqual(noPollution.prompts.length, 1);
-  assert.strictEqual(noPollution.settingsUpdates.length, 1);
-  assert.deepStrictEqual(noPollution.settingsUpdates[0]!.value, { ".pdf": "vscode" }, "不把工作区值写进全局记忆");
-
-  // 远端不显示外部项：prompt.choices 仅 ['vscode']（在 6o 也已覆盖，这里再钉住 Windows 本地外部门禁不变）。
-  const remotePrompt = await scenario({
-    name: "report.pdf",
-    openWith: "choose",
-    choice: "vscode",
-    remoteName: "ssh-remote",
-  });
-  assert.deepStrictEqual(remotePrompt.prompt!.choices, ["vscode"]);
+  assert.deepStrictEqual(
+    preserve.settingsUpdates[0]!.value,
+    { added: [], removed: [], choices: { ".pdf": "externalDefault", ".pptx": "vscode" } },
+    "保存新记忆保留其它已记住类型",
+  );
 }
-console.log("fileOpenChoice: 工作区覆盖隔离与远端可用项 ✓");
+console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用记忆保留 ✓");
+
+// 6x. 自定义后缀的系统默认直开：记忆 / Ctrl 先原生确认；选择器当次明选免重复确认；远端不先确认。
+{
+  const custom = { name: "tool.exe", addedExtensions: [".exe"] };
+  // 选择器明选 externalDefault：本次明确动作，不弹原生确认；remember 成功后下次复用需确认。
+  const picked = await scenario({ ...custom, openWith: "choose", choice: "externalDefault", remember: true });
+  assert.strictEqual(picked.prompts.length, 1);
+  assert.strictEqual(picked.warnings.length, 0, "选择器当次明选系统默认免重复确认");
+  assert.deepStrictEqual(picked.external, [{ path: picked.absolutePath, mode: "default" }]);
+  assert.strictEqual(picked.settingsUpdates.length, 1);
+  assert.deepStrictEqual(picked.settingsUpdates[0]!.value, {
+    added: [".exe"],
+    removed: [],
+    choices: { ".exe": "externalDefault" },
+  });
+
+  // 已记住 externalDefault 的自定义后缀：每次直开都先原生确认，确认框显示真实文件名。
+  const rememberedDenied = await scenario({ ...custom, openWith: "choose", settings: { ".exe": "externalDefault" } });
+  assert.strictEqual(rememberedDenied.prompts.length, 0, "已记住不弹选择器");
+  assert.strictEqual(rememberedDenied.warnings.length, 1, "记住的自定义后缀先弹原生确认");
+  assert.ok(rememberedDenied.warnings[0]!.message.includes("tool.exe"), "确认框显示真实文件名");
+  assert.strictEqual(rememberedDenied.warnings[0]!.options?.modal, true);
+  assert.deepStrictEqual(rememberedDenied.external, [], "取消确认不启动外部程序");
+  assert.strictEqual(rememberedDenied.localStats, 0, "确认前不访问本机文件");
+  assert.deepStrictEqual(rememberedDenied.notifications, []);
+
+  const rememberedApproved = await scenario({
+    ...custom,
+    openWith: "choose",
+    settings: { ".exe": "externalDefault" },
+    onWarning: (_ctx, call) => call.items[0],
+  });
+  assert.strictEqual(rememberedApproved.warnings.length, 1);
+  assert.deepStrictEqual(rememberedApproved.external, [{ path: rememberedApproved.absolutePath, mode: "default" }]);
+  assert.strictEqual(rememberedApproved.localStats, 1);
+  assert.strictEqual(rememberedApproved.localReads, 1);
+  assert.strictEqual(rememberedApproved.hostReads, 1);
+
+  // Ctrl/Cmd default 无需已有记忆，但自定义后缀同样要原生确认。
+  const ctrlDenied = await scenario({ ...custom, openWith: "default" });
+  assert.strictEqual(ctrlDenied.warnings.length, 1);
+  assert.deepStrictEqual(ctrlDenied.external, []);
+  const ctrlApproved = await scenario({
+    ...custom,
+    openWith: "default",
+    onWarning: (_ctx, call) => call.items[0],
+  });
+  assert.deepStrictEqual(ctrlApproved.external, [{ path: ctrlApproved.absolutePath, mode: "default" }]);
+
+  // 默认 22 项不额外确认。
+  const defaultType = await scenario({ name: "report.pdf", openWith: "default" });
+  assert.strictEqual(defaultType.warnings.length, 0);
+
+  // 确认期间移除类型 / 改成询问：确认后不继续校验、不启动。
+  for (const action of [
+    { type: "remove", extension: ".exe" },
+    { type: "set", extension: ".exe", choice: "ask" },
+  ]) {
+    const changed = await scenario({
+      ...custom,
+      openWith: "choose",
+      settings: { ".exe": "externalDefault" },
+      onWarning: async (ctx, call) => {
+        await ctx.sendChange(action);
+        return call.items[0];
+      },
+    });
+    assert.strictEqual(changed.warnings.length, 1);
+    assert.deepStrictEqual(changed.external, [], `确认期间偏好变更后不启动：${JSON.stringify(action)}`);
+    assert.strictEqual(changed.localStats, 0, "确认期间偏好变更后不再逐字节校验");
+    assert.deepStrictEqual(changed.notifications, []);
+  }
+
+  // Ctrl default 确认期间只要求清单仍启用；移除后不启动。
+  const ctrlRemoved = await scenario({
+    ...custom,
+    openWith: "default",
+    onWarning: async (ctx, call) => {
+      await ctx.sendChange({ type: "remove", extension: ".exe" });
+      return call.items[0];
+    },
+  });
+  assert.strictEqual(ctrlRemoved.warnings.length, 1);
+  assert.deepStrictEqual(ctrlRemoved.external, []);
+  assert.strictEqual(ctrlRemoved.localStats, 0);
+
+  // 逐字节校验期间移除类型：不再启动。
+  const removedDuringVerify = await scenario({
+    ...custom,
+    openWith: "choose",
+    settings: { ".exe": "externalDefault" },
+    onWarning: (_ctx, call) => call.items[0],
+    onLocalRead: async (ctx) => {
+      await ctx.sendChange({ type: "remove", extension: ".exe" });
+    },
+  });
+  assert.strictEqual(removedDuringVerify.warnings.length, 1);
+  assert.strictEqual(removedDuringVerify.localReads, 1, "已进入逐字节校验");
+  assert.deepStrictEqual(removedDuringVerify.external, [], "校验期间偏好移除后不启动");
+  assert.deepStrictEqual(removedDuringVerify.notifications, []);
+
+  // 远端 Ctrl/Cmd default 自定义后缀：本机程序不可用，先拒绝，不弹确认。
+  const remoteCustom = await scenario({ ...custom, openWith: "default", remoteName: "ssh-remote" });
+  assert.strictEqual(remoteCustom.warnings.length, 0, "远端不可用不先弹确认");
+  assert.deepStrictEqual(remoteCustom.external, []);
+  assert.deepStrictEqual(remoteCustom.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
+}
+console.log("fileOpenChoice: 自定义后缀系统默认确认（记忆 / Ctrl / 明选 / 确认期间移除 / 远端） ✓");

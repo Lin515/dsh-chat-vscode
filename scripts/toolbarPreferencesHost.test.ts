@@ -1,9 +1,22 @@
-/** 底栏偏好的离线宿主回归：驱动真控制器，不连接 DSH。 */
+/** 底栏 / 文件打开偏好的离线宿主回归：驱动真控制器，不连接 DSH。 */
 import assert from "node:assert/strict";
 import * as vscode from "vscode";
-import { ChatController } from "../src/dsh/controller";
+import { ChatController, SPECIAL_PREFERENCE_KEYS } from "../src/dsh/controller";
+import { fileOpenChoices } from "../src/dsh/externalOpen";
+import { FILE_OPEN_PREFERENCE_KEY } from "../src/dsh/fileOpenPreferences";
+import {
+  FILE_OPEN_EXTENSIONS,
+  type FileOpenChoice,
+  type FileOpenPreference,
+} from "../src/shared/fileOpen";
 import type { HostToWebview, WebviewToHost } from "../src/shared/ipc";
 import { DEFAULT_TOOLBAR_PREFERENCE, type ToolbarPreference } from "../src/shared/toolbarPreference";
+import {
+  nativeErrors,
+  resetTestConfig,
+  setTestConfigValue,
+  setTestWorkspaceConfigValue,
+} from "./vscodeTestStub";
 
 const key = "toolbarPreference";
 const panel = { type: "ui/openPanel", panel: "toolbar-preferences" } as const;
@@ -13,18 +26,21 @@ function fakeMemento(seed: Record<string, unknown> = {}) {
   const data = new Map(Object.entries(seed));
   const writes: Array<{ key: string; value: unknown }> = [];
   let beforeUpdate: (() => Promise<void>) | undefined;
+  let optimistic = false;
   return {
     get: (key: string) => data.get(key),
     keys: () => [...data.keys()],
     writes,
+    /** 模拟真实 Memento：update 在异步成功前就把 get 可见值改掉（失败时可能残留）。 */
+    setOptimistic: (value: boolean) => { optimistic = value; },
     beforeNextUpdate: (callback: () => Promise<void>) => { beforeUpdate = callback; },
     async update(key: string, value: unknown) {
       writes.push({ key, value });
       const callback = beforeUpdate;
       beforeUpdate = undefined;
+      if (optimistic) data.set(key, value);
       if (callback) await callback();
-      if (value === undefined) data.delete(key);
-      else data.set(key, value);
+      data.set(key, value);
     },
   };
 }
@@ -49,16 +65,36 @@ function makeHarness(state = fakeMemento()) {
   const frames: Array<{ target: string; frame: HostToWebview }> = [];
   const subscription = controller.subscribe((target, frame) => frames.push({ target, frame }));
   return {
-    controller, frames, logs, workspaceState,
+    controller, frames, logs, workspaceState, state,
     dispose() { subscription.dispose(); controller.dispose(); },
   };
 }
 
 const relevantFrames = (frames: ReturnType<typeof makeHarness>["frames"]) =>
-  frames.filter(({ frame }) => frame.type === "toolbar/preference" || frame.type === "ui/openPanel");
+  frames.filter(({ frame }) =>
+    frame.type === "toolbar/preference" || frame.type === "fileOpen/preference" || frame.type === "ui/openPanel",
+  );
+
+const availableChoices = (): readonly FileOpenChoice[] =>
+  fileOpenChoices(process.platform, Boolean(vscode.env.remoteName));
+const filePreference = (
+  extensions: readonly string[] = FILE_OPEN_EXTENSIONS,
+  choices: Record<string, FileOpenChoice> = {},
+  available: readonly FileOpenChoice[] = availableChoices(),
+): FileOpenPreference => ({ extensions: [...extensions], choices, available });
+const filePref = (
+  extensions: readonly string[] = FILE_OPEN_EXTENSIONS,
+  choices: Record<string, FileOpenChoice> = {},
+  available: readonly FileOpenChoice[] = availableChoices(),
+) => ({ type: "fileOpen/preference", preference: filePreference(extensions, choices, available) } as const);
+
+const flush = async (): Promise<void> => {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+};
 
 // 未知项和跨分组的重复项不进入首帧；没有窗口时只让主侧栏消费待开意图。
 {
+  resetTestConfig();
   const state = fakeMemento({ [key]: { enabled: ["tps:full", "obsolete"], hidden: ["tps:full", "attach:full"] } });
   const normalized: ToolbarPreference = {
     enabled: ["tps:full", ...DEFAULT_TOOLBAR_PREFERENCE.enabled.filter((id) => id !== "tps:full" && id !== "attach:full")],
@@ -77,23 +113,29 @@ const relevantFrames = (frames: ReturnType<typeof makeHarness>["frames"]) =>
     controller.bindView("editor");
     controller.bindViewKind("editor", "panel");
     await controller.handle({ type: "ready" }, "editor");
-    assert.deepEqual(relevantFrames(frames), [{ target: "editor", frame: preference(normalized) }]);
+    assert.deepEqual(relevantFrames(frames), [
+      { target: "editor", frame: preference(normalized) },
+      { target: "editor", frame: filePref() },
+    ]);
 
     controller.bindView("sidebar");
     controller.bindViewKind("sidebar", "primary");
     await controller.handle({ type: "ready" }, "sidebar");
-    assert.deepEqual(relevantFrames(frames).slice(1), [
+    assert.deepEqual(relevantFrames(frames).slice(2), [
       { target: "sidebar", frame: preference(normalized) },
+      { target: "sidebar", frame: filePref() },
       { target: "sidebar", frame: panel },
     ]);
     const snapshotAt = frames.findIndex(({ target, frame }) => target === "sidebar" && frame.type === "state");
     const preferenceAt = frames.findIndex(({ target, frame }) => target === "sidebar" && frame.type === "toolbar/preference");
-    assert.ok(snapshotAt >= 0 && snapshotAt < preferenceAt, "底栏偏好应在首帧快照之后、打开抽屉之前到达");
+    const filePreferenceAt = frames.findIndex(({ target, frame }) => target === "sidebar" && frame.type === "fileOpen/preference");
+    assert.ok(snapshotAt >= 0 && snapshotAt < preferenceAt && preferenceAt < filePreferenceAt, "偏好应在首帧快照之后、打开抽屉之前到达");
 
     const afterReady = frames.length;
     controller.openToolbarPreferences();
     assert.deepEqual(relevantFrames(frames.slice(afterReady)), [
       { target: "editor", frame: preference(normalized) },
+      { target: "editor", frame: filePref() },
       { target: "editor", frame: panel },
     ], "侧栏 ready 消费原命令，但不抢走当前活动窗口");
 
@@ -103,6 +145,7 @@ const relevantFrames = (frames: ReturnType<typeof makeHarness>["frames"]) =>
     controller.openToolbarPreferences();
     assert.deepEqual(relevantFrames(frames.slice(afterAttach)), [
       { target: "editor", frame: preference(normalized) },
+      { target: "editor", frame: filePref() },
       { target: "editor", frame: panel },
     ], "后台登记也不抢走当前活动窗口");
 
@@ -113,10 +156,12 @@ const relevantFrames = (frames: ReturnType<typeof makeHarness>["frames"]) =>
     await controller.handle({ type: "ready" }, "late");
     assert.deepEqual(relevantFrames(frames.slice(beforeLate)), [
       { target: "late", frame: preference(normalized) },
+      { target: "late", frame: filePref() },
       { target: "late", frame: panel },
     ]);
     assert.deepEqual(calls, ["dshChat.view.focus"], "已有活动视图不应唤起主侧栏");
     assert.deepEqual(state.writes.filter((write) => write.key === key), [], "读取历史偏好不触发写入");
+    assert.deepEqual(state.writes.filter((write) => write.key === FILE_OPEN_PREFERENCE_KEY), [], "无旧配置不迁移、不写文件偏好");
   } finally {
     commands.executeCommand = executeCommand;
     dispose();
@@ -125,6 +170,7 @@ const relevantFrames = (frames: ReturnType<typeof makeHarness>["frames"]) =>
 
 // 写入必须串行；拒绝不能改变权威状态，随后动作从最近一次成功提交继续。
 {
+  resetTestConfig();
   const state = fakeMemento();
   const { controller, frames, logs, workspaceState, dispose } = makeHarness(state);
   controller.bindView("a");
@@ -171,7 +217,10 @@ const relevantFrames = (frames: ReturnType<typeof makeHarness>["frames"]) =>
     try {
       restarted.controller.bindView("reload");
       await restarted.controller.handle({ type: "ready" }, "reload");
-      assert.deepEqual(relevantFrames(restarted.frames), [{ target: "reload", frame: preference(committed) }]);
+      assert.deepEqual(relevantFrames(restarted.frames), [
+        { target: "reload", frame: preference(committed) },
+        { target: "reload", frame: filePref() },
+      ]);
     } finally {
       restarted.dispose();
     }
@@ -180,4 +229,309 @@ const relevantFrames = (frames: ReturnType<typeof makeHarness>["frames"]) =>
   }
 }
 
-console.log("toolbar-preferences-host: 就绪顺序、活动窗口路由、全局持久化与串行回显 ✓");
+// 文件打开偏好：globalState 相对默认清单的增删差量 + 记忆；动作串行、成功广播、无效动作只回发。
+{
+  resetTestConfig();
+  const state = fakeMemento();
+  const { controller, frames, dispose } = makeHarness(state);
+  controller.bindView("a");
+  controller.bindView("b");
+  try {
+    assert.deepEqual(SPECIAL_PREFERENCE_KEYS, ["toolbarPreference", "fileOpenPreference"], "同步键：工具栏原键 + 文件偏好新键");
+
+    await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: " EXE " } }, "a");
+    let stored = { added: [".exe"], removed: [], choices: {} };
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
+    assert.deepEqual(relevantFrames(frames), [
+      { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"]) },
+    ]);
+
+    await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".exe", choice: "externalOther" } }, "b");
+    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther" } };
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
+
+    await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".pdf", choice: "vscode" } }, "a");
+    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther", ".pdf": "vscode" } };
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
+
+    // 删除默认项：写入 removed 差量，同时清掉该类型的记忆；重新添加恢复。
+    await controller.handle({ type: "fileOpen/change", action: { type: "remove", extension: ".pdf" } }, "b");
+    stored = { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalOther" } };
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
+    assert.ok(!(filePreferenceFromLatest(frames).extensions as readonly string[]).includes(".pdf"), "删除的默认项不再启用");
+    await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: "pdf" } }, "a");
+    stored = { added: [".exe"], removed: [], choices: { ".exe": "externalOther" } };
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), stored);
+
+    // 每次询问只删记忆；删除自定义项同时清掉记忆。
+    await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".exe", choice: "ask" } }, "b");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [".exe"], removed: [], choices: {} });
+    await controller.handle({ type: "fileOpen/change", action: { type: "remove", extension: ".exe" } }, "a");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [], removed: [], choices: {} });
+
+    // 无效动作 / 未启用类型 set：不落盘，只向发起视图回发权威值。
+    const writesBeforeInvalid = state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length;
+    const afterInvalid = frames.length;
+    await controller.handle(
+      { type: "fileOpen/change", action: { type: "set", extension: ".pdf", choice: "bogus" } } as unknown as WebviewToHost,
+      "a",
+    );
+    await controller.handle(
+      { type: "fileOpen/change", action: { type: "set", extension: ".txt", choice: "vscode" } } as unknown as WebviewToHost,
+      "b",
+    );
+    assert.equal(state.writes.filter((w) => w.key === FILE_OPEN_PREFERENCE_KEY).length, writesBeforeInvalid, "无效动作不落盘");
+    assert.deepEqual(relevantFrames(frames.slice(afterInvalid)), [
+      { target: "a", frame: filePref() },
+      { target: "b", frame: filePref() },
+    ]);
+
+    // 恢复默认：清空记忆并写回默认对象（阻断旧配置重迁移）。
+    await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".ps1" } }, "a");
+    await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".pdf", choice: "externalDefault" } }, "a");
+    await controller.handle({ type: "fileOpen/change", action: { type: "reset" } }, "b");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [], removed: [], choices: {} });
+  } finally {
+    dispose();
+  }
+}
+
+function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenPreference {
+  const latest = [...frames].reverse().find(({ frame }) => frame.type === "fileOpen/preference");
+  assert.ok(latest && latest.frame.type === "fileOpen/preference", "缺少 fileOpen/preference 帧");
+  return latest.frame.preference;
+}
+
+// 远端 / 不支持的记忆仍保留在 choices 与 globalState，只是 available 不含它。
+{
+  resetTestConfig();
+  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: { ".pdf": "externalOther" } } });
+  const oldRemote = vscode.env.remoteName;
+  Object.assign(vscode.env, { remoteName: "ssh-remote" });
+  const { controller, frames, dispose } = makeHarness(state);
+  try {
+    controller.bindView("v");
+    await controller.handle({ type: "ready" }, "v");
+    const pref = filePreferenceFromLatest(frames);
+    assert.deepEqual(pref.available, ["vscode"]);
+    assert.deepEqual(pref.choices, { ".pdf": "externalOther" }, "不可用的记忆仍下发且不丢");
+    await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".pdf", choice: "vscode" } }, "v");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [],
+      removed: [],
+      choices: { ".pdf": "vscode" },
+    });
+  } finally {
+    Object.assign(vscode.env, { remoteName: oldRemote });
+    dispose();
+  }
+}
+
+// 多窗口：ready / 重新打开面板 / refreshSpecialPreferences / 写入前会重读 globalState 的最新值。
+{
+  resetTestConfig();
+  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {} } });
+  const { controller, frames, dispose } = makeHarness(state);
+  try {
+    controller.bindView("v");
+    await controller.handle({ type: "ready" }, "v");
+    assert.deepEqual(filePreferenceFromLatest(frames).choices, {});
+
+    // 另一个窗口直接更新了存储。
+    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".exe"], removed: [], choices: { ".exe": "vscode" } });
+    const beforeRefresh = frames.length;
+    await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+    const refreshed = relevantFrames(frames.slice(beforeRefresh));
+    assert.deepEqual(refreshed, [
+      { target: "v", frame: preference(DEFAULT_TOOLBAR_PREFERENCE) },
+      { target: "v", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" }) },
+    ], "refreshSpecialPreferences 只回发两帧权威值，不重复回 ui/openPanel");
+    assert.ok(!refreshed.some(({ frame }) => frame.type === "ui/openPanel"));
+
+    // 重新打开特殊配置面板也会读到最新值。
+    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [], removed: [".pdf"], choices: { ".pdf": "vscode" } });
+    const beforePanel = frames.length;
+    controller.openToolbarPreferences();
+    const opened = relevantFrames(frames.slice(beforePanel));
+    assert.deepEqual(opened[1], {
+      target: "v",
+      frame: filePref(FILE_OPEN_EXTENSIONS.filter((ext) => ext !== ".pdf")),
+    }, "面板打开重读存储；removed 的 .pdf 记忆被规范化丢弃");
+    assert.equal(opened[2]?.frame.type, "ui/openPanel");
+
+    // 写入前重读：先并入其它窗口的更新，再应用本次动作，不覆盖别人。
+    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".ps1"], removed: [], choices: {} });
+    await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".ps1", choice: "externalDefault" } }, "v");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".ps1"],
+      removed: [],
+      choices: { ".ps1": "externalDefault" },
+    });
+  } finally {
+    dispose();
+  }
+}
+
+// 写入失败：即使 Memento 的 get 已提前变成未提交值，也回滚到旧权威值且不读回它；下一笔成功写入恢复。
+{
+  resetTestConfig();
+  nativeErrors.length = 0;
+  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {} } });
+  state.setOptimistic(true);
+  const { controller, frames, dispose } = makeHarness(state);
+  controller.bindView("a");
+  controller.bindView("b");
+  try {
+    state.beforeNextUpdate(async () => { throw new Error("测试文件偏好写入失败"); });
+    await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".exe" } }, "a");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [".exe"], removed: [], choices: {} }, "夹具确认 get 已提前出现未提交值");
+    assert.deepEqual(relevantFrames(frames), [{ target: "a", frame: filePref() }], "失败只向发起视图回发旧值（回滚）");
+    assert.ok(nativeErrors.some((message) => message.includes("Failed to save file opening preferences.")));
+
+    // 失败后 ready 不应回读未提交值。
+    controller.bindView("c");
+    const afterFailure = frames.length;
+    await controller.handle({ type: "ready" }, "c");
+    assert.deepEqual(filePreferenceFromLatest(frames.slice(afterFailure)), filePreference(), "失败后 ready 仍下发旧权威值");
+
+    // 下一笔动作从旧权威值出发，成功后覆盖存储并恢复信任。
+    const beforeNext = frames.length;
+    await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".ps1" } }, "b");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [".ps1"], removed: [], choices: {} });
+    assert.deepEqual(relevantFrames(frames.slice(beforeNext)), [
+      { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".ps1"]) },
+    ]);
+  } finally {
+    dispose();
+  }
+}
+
+// 旧 dshChat.fileOpenChoices 迁移：只读 globalValue 一次，已有新键 / 恢复默认后不再覆盖。
+{
+  resetTestConfig();
+  setTestConfigValue("fileOpenChoices", {
+    ".PPTX": "externalDefault",
+    pdf: "vscode",
+    ".exe": "externalDefault",
+    ".docx": "bogus",
+    ".doc": 1,
+  });
+  setTestWorkspaceConfigValue("fileOpenChoices", { ".xls": "vscode" });
+  const state = fakeMemento();
+  const harness = makeHarness(state);
+  try {
+    await flush();
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [],
+      removed: [],
+      choices: { ".pptx": "externalDefault", ".pdf": "vscode" },
+    }, "只迁移默认 22 项里的合法值，不读工作区值");
+    assert.deepEqual(state.writes.map((w) => w.key), [FILE_OPEN_PREFERENCE_KEY]);
+    assert.ok(!JSON.stringify(state.get(FILE_OPEN_PREFERENCE_KEY)).includes(".xls"), "工作区旧设置不迁移");
+
+    harness.controller.bindView("v");
+    await harness.controller.handle({ type: "ready" }, "v");
+    assert.deepEqual(filePreferenceFromLatest(harness.frames).choices, { ".pptx": "externalDefault", ".pdf": "vscode" });
+
+    // 恢复默认写回空对象；重启后旧配置仍在，但不得再次迁移。
+    await harness.controller.handle({ type: "fileOpen/change", action: { type: "reset" } }, "v");
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), { added: [], removed: [], choices: {} });
+    const writesAfterReset = state.writes.length;
+    const restarted = makeHarness(state);
+    try {
+      await flush();
+      assert.equal(state.writes.length, writesAfterReset, "已有新键（含 reset 写回的默认对象）不重复迁移");
+      restarted.controller.bindView("r");
+      await restarted.controller.handle({ type: "ready" }, "r");
+      assert.deepEqual(filePreferenceFromLatest(restarted.frames).choices, {});
+    } finally {
+      restarted.dispose();
+    }
+  } finally {
+    harness.dispose();
+  }
+
+  // 已有新数据：完全不读旧配置覆盖。
+  const existing = fakeMemento({
+    [FILE_OPEN_PREFERENCE_KEY]: { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" } },
+  });
+  const existingHarness = makeHarness(existing);
+  try {
+    await flush();
+    assert.deepEqual(existing.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".exe"],
+      removed: [".pdf"],
+      choices: { ".exe": "externalDefault" },
+    });
+    assert.equal(existing.writes.length, 0, "已有新偏好不写、不覆盖");
+  } finally {
+    existingHarness.dispose();
+  }
+
+  // 不可用值也迁移保留（非 Windows 的 externalOther 仍存着，按平台 available 现算）。
+  resetTestConfig();
+  setTestConfigValue("fileOpenChoices", { ".pdf": "externalOther" });
+  const unsupportedState = fakeMemento();
+  const unsupportedHarness = makeHarness(unsupportedState);
+  try {
+    await flush();
+    assert.deepEqual(unsupportedState.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [],
+      removed: [],
+      choices: { ".pdf": "externalOther" },
+    });
+  } finally {
+    unsupportedHarness.dispose();
+  }
+
+  // inspect 缺失 / getConfiguration 返回不完整对象：按无旧值处理，不抛、不写。
+  resetTestConfig();
+  setTestConfigValue("fileOpenChoices", { ".pdf": "vscode" });
+  const workspace = vscode.workspace as unknown as { getConfiguration: (section: string) => unknown };
+  const originalGetConfiguration = workspace.getConfiguration;
+  workspace.getConfiguration = () => ({});
+  const noInspectState = fakeMemento();
+  try {
+    const noInspect = makeHarness(noInspectState);
+    try {
+      await flush();
+      assert.equal(noInspectState.writes.length, 0, "inspect 缺失时不迁移、不写");
+    } finally {
+      noInspect.dispose();
+    }
+  } finally {
+    workspace.getConfiguration = originalGetConfiguration;
+    resetTestConfig();
+  }
+}
+
+// 特殊配置命令路由与刷新帧：固定命令，不接受界面传命令名。
+{
+  resetTestConfig();
+  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: { added: [], removed: [], choices: {} } });
+  const { controller, frames, dispose } = makeHarness(state);
+  controller.bindView("v");
+  await controller.handle({ type: "ready" }, "v");
+  const commands = vscode.commands as unknown as {
+    executeCommand(command: string, ...args: unknown[]): Promise<unknown>;
+  };
+  const originalExecute = commands.executeCommand;
+  const calls: Array<{ command: string; args: unknown[] }> = [];
+  commands.executeCommand = async (command: string, ...args: unknown[]) => {
+    calls.push({ command, args });
+    return undefined;
+  };
+  try {
+    await controller.handle({ type: "openExtensionSettings" } as unknown as WebviewToHost, "v");
+    await controller.handle({ type: "showDiagnostics" } as unknown as WebviewToHost, "v");
+    assert.deepEqual(calls, [
+      { command: "workbench.action.openSettings", args: ["@ext:Lin515.dsh-chat"] },
+      { command: "dshChat.showDiagnostics", args: [] },
+    ]);
+  } finally {
+    commands.executeCommand = originalExecute;
+    dispose();
+  }
+}
+
+console.log("toolbar-preferences-host: 就绪顺序、活动窗口路由、特殊配置双偏好、迁移与串行回显 ✓");

@@ -88,5 +88,8 @@
   "Could not send the shutdown request to the internal DSH supervisor.": "未能向内部 DSH 守护进程发送停止请求。",
   "Internal DSH is disabled because dshChat.command is empty.": "dshChat.command 为空，内部 DSH 已禁用。",
   "Connect to the internal DSH in this window before stopping or restarting it.": "请先在本窗口中连接内部 DSH，再停止或重启它。",
-  "Remembered how to open {0}. To ask again, clear it in Settings: search for dshChat.fileOpenChoices and remove {0}.": "已记住 {0} 的打开方式。要恢复每次询问，请在设置中搜索 dshChat.fileOpenChoices 并删除 {0} 这一项。"
+  "Remembered how to open {0}. To change or clear it, open Special Settings.": "已记住如何打开 {0}。要更改或清除，请打开「特殊配置」。",
+  "Open with system default app": "用系统默认程序打开",
+  "Open {0} with the system default app? Files of this type may run programs when opened.": "用系统默认程序打开 {0} 吗？此类文件在打开时可能会运行程序。",
+  "Failed to save file opening preferences.": "保存文件打开偏好失败。"
 }

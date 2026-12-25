@@ -6,8 +6,7 @@
  *
  * 本文件不碰 `vscode`、不启动进程：可在离线测试里直接断言。
  */
-import { fileOpenExtension, type FileOpenChoice } from "../shared/fileOpen";
-import { isRecord } from "../shared/jsonValue";
+import type { FileOpenChoice } from "../shared/fileOpen";
 
 /** 系统外部打开方式：默认关联程序 / 系统「打开方式」对话框。 */
 export type ExternalOpenMode = "default" | "other";
@@ -51,44 +50,6 @@ export function fileOpenChoices(
   return platform === "win32"
     ? ["vscode", "externalDefault", "externalOther"]
     : ["vscode", "externalDefault"];
-}
-
-function isRememberedChoice(value: unknown): value is FileOpenChoice {
-  return value === "vscode" || value === "externalDefault" || value === "externalOther";
-}
-
-/**
- * 从设置对象读取「记住的打开方式」：只认 `dshChat.fileOpenChoices` 里当前扩展名对应的合法值。
- *
- * 设置形状异常、值不是三个合法选项之一、或文件不在 `shared/fileOpen` 清单内时返回
- * undefined，调用方回到选择器（坏设置不能让打开链路失效）。
- */
-export function rememberedFileOpenChoice(
-  settings: unknown,
-  path: string,
-): FileOpenChoice | undefined {
-  const extension = fileOpenExtension(path);
-  if (extension === undefined) return undefined;
-  if (!isRecord(settings)) return undefined;
-  const value = settings[extension];
-  return isRememberedChoice(value) ? value : undefined;
-}
-
-/**
- * 生成记住 `choice` 之后的新设置对象（保留其它扩展名与用户手写的其它键）。
- *
- * 只做浅拷贝；不修改入参。文件不在清单内或 choice 非法时返回 undefined（不写设置）。
- */
-export function rememberFileOpenChoice(
-  settings: unknown,
-  path: string,
-  choice: FileOpenChoice,
-): Record<string, unknown> | undefined {
-  const extension = fileOpenExtension(path);
-  if (extension === undefined || !isRememberedChoice(choice)) return undefined;
-  const base = isRecord(settings) ? { ...settings } : {};
-  base[extension] = choice;
-  return base;
 }
 
 /**

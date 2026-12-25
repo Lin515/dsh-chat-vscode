@@ -339,6 +339,11 @@ export type WebviewToHost =
    * 成功才广播，失败或无效动作只回发权威帧。
    */
   | { type: "fileOpen/change"; action: FileOpenPreferenceAction }
+  /**
+   * 界面已在本视图本地打开特殊配置面板，请宿主重读 globalState 并向发起视图补发
+   * `toolbar/preference` 与 `fileOpen/preference` 两帧权威值（不再回 `ui/openPanel`）。
+   */
+  | { type: "refreshSpecialPreferences" }
   /** 在 VS Code 设置中打开本扩展的配置页（固定命令，界面不传命令名）。 */
   | { type: "openExtensionSettings" }
   /** 打开本扩展的诊断信息（固定命令，界面不传命令名）。 */

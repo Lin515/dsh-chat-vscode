@@ -16,18 +16,15 @@
 import assert from "node:assert";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as vscode from "vscode";
 import { fileOpenChoices } from "../src/dsh/externalOpen";
 import {
-  readFileOpenPreference,
-  saveFileOpenPreference,
+  applyFileOpenPreferenceAction,
+  effectiveFileOpenChoice,
+  fileOpenPreferenceFromStored,
+  migrateLegacyFileOpenChoices,
+  normalizeStoredFileOpenPreference,
 } from "../src/dsh/fileOpenPreferences";
-import {
-  configUpdates,
-  resetTestConfig,
-  setTestConfigValue,
-  setTestWorkspaceConfigValue,
-} from "./vscodeTestStub";
+import { FILE_OPEN_EXTENSIONS, fileOpenExtension, normalizeFileExtension } from "../src/shared/fileOpen";
 
 /** 递归收集 src 下的 .ts（不含 .d.ts）与 .tsx。 */
 function sourceFiles(dir: string): string[] {
@@ -279,8 +276,8 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   //     （且它决定扩展去连哪一份本机服务），`dshChat.internalCaFile` / `dshChat.externalCaFile`
   //     分别决定内部 / 外部目标额外信任哪个 CA，`dshChat.trustSystemCertificates` 决定是否
   //     信任宿主系统证书库（工作区里的设置文件就能把连接导向伪造的服务）；
-  //     `dshChat.supervisorIdleSec` 决定内部守护进程无控制连接时多久自动退场；
-  //     `dshChat.fileOpenChoices` 可让正文链接跳过询问，直接请求启动本机程序。
+  //     `dshChat.supervisorIdleSec` 决定内部守护进程无控制连接时多久自动退场。
+  //     （文件打开偏好已改存 globalState，不再由工作区可覆盖的配置项决定。）
   //     它们都必须是 `machine` 作用域：
   //     工作区（尤其是克隆来的别人的仓库）不许覆盖它们。
   type SettingSchema = { scope?: string; type?: string; default?: unknown; order?: number };
@@ -312,7 +309,6 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "dshChat.externalCaFile",
     "dshChat.trustSystemCertificates",
     "dshChat.supervisorIdleSec",
-    "dshChat.fileOpenChoices",
   ]) {
     assert.strictEqual(
       properties[key]?.scope,
@@ -398,7 +394,6 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
           "dshChat.fontSize",
           "dshChat.questionBatch",
           "dshChat.openRealFileOnClick",
-          "dshChat.fileOpenChoices",
         ],
       },
       {
@@ -412,6 +407,11 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     properties["dshChat.caFile"],
     undefined,
     "dshChat.caFile 已被按目标拆分的 internalCaFile / externalCaFile 替换，不得保留旧配置键作兼容",
+  );
+  assert.strictEqual(
+    properties["dshChat.fileOpenChoices"],
+    undefined,
+    "文件打开偏好改存 globalState；旧 dshChat.fileOpenChoices 配置键不得留在清单",
   );
   console.log("invariants: 会执行命令 / 决定凭据去向 / 决定 TLS 信任的配置项锁在 machine 作用域，系统证书库开关默认开启 ✓");
 
@@ -883,68 +883,77 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   );
 }
 
-// ---------- 8. 记住打开方式只读写用户层，忽略工作区覆盖 ----------
+// ---------- 8. 文件打开偏好：globalState 差量、旧配置一次性迁移、不可用记忆保留 ----------
 {
   assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode"]);
   assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode"]);
   assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "externalDefault", "externalOther"]);
-
-  const allChoices = fileOpenChoices("win32");
-  const deck = join("dir", "deck.PPTX");
-  const stubConfig = vscode.workspace.getConfiguration("dshChat");
-  const originalUpdate = stubConfig.update;
-  try {
-    resetTestConfig();
-    assert.strictEqual(readFileOpenPreference(deck, allChoices), undefined);
-
-    // 只有工作区写了值：即使合并后的 get 能读到，readFileOpenPreference 也必须当没记住。
-    const workspace = { ".pptx": "externalDefault", ".docx": "externalOther" };
-    setTestWorkspaceConfigValue("fileOpenChoices", workspace);
-    assert.deepStrictEqual(stubConfig.get("fileOpenChoices"), workspace, "夹具确认工作区覆盖已生效");
-    assert.strictEqual(readFileOpenPreference(deck, allChoices), undefined);
-
-    // 写入只合全局层：不能把 workspace 里对 .docx 的值带进 Global，也不能覆盖其它全局键。
-    setTestConfigValue("fileOpenChoices", { ".pdf": "externalDefault", ".pptx": "vscode" });
-    assert.strictEqual(readFileOpenPreference(deck, allChoices), "vscode");
-    await saveFileOpenPreference(deck, "externalOther");
-    assert.deepStrictEqual(configUpdates.at(-1), {
-      key: "fileOpenChoices",
-      value: { ".pdf": "externalDefault", ".pptx": "externalOther" },
-      target: vscode.ConfigurationTarget.Global,
-    });
-    assert.strictEqual(readFileOpenPreference(deck, allChoices), "externalOther");
-
-    // 当前环境不支持的选项（如非 Windows 的 externalOther）按未记忆处理。
-    assert.strictEqual(readFileOpenPreference(deck, fileOpenChoices("darwin")), undefined);
-    assert.strictEqual(readFileOpenPreference(deck, fileOpenChoices("win32", true)), undefined);
-
-    // 清单外路径不触发写入。
-    await saveFileOpenPreference(join("dir", "notes.txt"), "vscode");
-    assert.strictEqual(configUpdates.length, 1);
-    assert.strictEqual(readFileOpenPreference(join("dir", "notes.txt"), allChoices), undefined);
-
-    // 写失败必须抛错（不吞错、不弹提示）。
-    stubConfig.update = async () => {
-      throw new Error("fixture: global update failed");
-    };
-    await assert.rejects(saveFileOpenPreference(deck, "vscode"), /fixture: global update failed/);
-
-    // 同一宿主的两个视图可同时提交不同后缀，配置写入完成前 inspect 仍返回旧值。
-    stubConfig.update = async (...args) => {
-      await Promise.resolve();
-      return originalUpdate(...args);
-    };
-    await Promise.all([
-      saveFileOpenPreference("a.html", "vscode"),
-      saveFileOpenPreference("b.epub", "externalDefault"),
-    ]);
-    assert.strictEqual(readFileOpenPreference("a.html", allChoices), "vscode");
-    assert.strictEqual(readFileOpenPreference("b.epub", allChoices), "externalDefault");
-  } finally {
-    stubConfig.update = originalUpdate;
-    resetTestConfig();
+  assert.strictEqual(FILE_OPEN_EXTENSIONS.length, 22, "默认清单仍是 22 项");
+  assert.strictEqual(normalizeFileExtension(" .PPTX "), ".pptx");
+  for (const bad of ["../x.pdf", "a/b", "a:b", "a b", "a*", "a?", "a#", "a.b", ".", "..pdf", null, 1]) {
+    assert.strictEqual(normalizeFileExtension(bad), undefined, `非法扩展名：${JSON.stringify(bad)}`);
   }
-  console.log("invariants: 记住打开方式只读写 Global、忽略工作区覆盖且不支持的选项按未记忆 ✓");
+  assert.strictEqual(fileOpenExtension("deck.pptx", []), undefined, "空启用清单不命中任何文件");
+  assert.strictEqual(fileOpenExtension("run.exe", [".exe"]), ".exe", "自定义启用项可命中");
+
+  let stored = normalizeStoredFileOpenPreference(undefined);
+  stored = applyFileOpenPreferenceAction(stored, { type: "add", extension: ".exe" });
+  stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "externalDefault" });
+  stored = applyFileOpenPreferenceAction(stored, { type: "remove", extension: ".pdf" });
+  assert.deepStrictEqual(stored, { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" } });
+  assert.deepStrictEqual(
+    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "ask" }).choices,
+    {},
+    "每次询问只删该记忆",
+  );
+  assert.strictEqual(
+    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".pdf", choice: "vscode" }),
+    stored,
+    "未启用类型 set 无效",
+  );
+  assert.strictEqual(
+    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "bogus" }),
+    stored,
+    "非法 choice 无效",
+  );
+  assert.deepStrictEqual(applyFileOpenPreferenceAction(stored, { type: "reset" }), {
+    added: [],
+    removed: [],
+    choices: {},
+  });
+
+  // 旧配置只迁移默认 22 项里的合法值；不可用的 choice 仍保留，读取时按询问处理。
+  assert.deepStrictEqual(
+    migrateLegacyFileOpenChoices({
+      ".PPTX": "externalDefault",
+      pdf: "vscode",
+      ".exe": "externalDefault",
+      ".doc": "bogus",
+    }),
+    { ".pptx": "externalDefault", ".pdf": "vscode" },
+  );
+  const pref = fileOpenPreferenceFromStored(
+    normalizeStoredFileOpenPreference({ choices: { ".pdf": "externalOther" } }),
+    ["vscode"],
+  );
+  assert.strictEqual(effectiveFileOpenChoice(pref, ".pdf"), undefined, "当前不可用按询问处理");
+  assert.deepStrictEqual(pref.choices, { ".pdf": "externalOther" }, "不可用记忆不丢");
+
+  // 旧设置键已从清单移除；控制器不再直接读写它（只允许 fileOpenPreferences 的迁移读取）。
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
+    contributes?: { configuration?: Array<{ properties?: Record<string, unknown> }> };
+  };
+  const configured = (manifest.contributes?.configuration ?? []).flatMap((section) =>
+    Object.keys(section.properties ?? {}),
+  );
+  assert.ok(!configured.includes("dshChat.fileOpenChoices"), "旧 dshChat.fileOpenChoices 已从清单删除");
+  const controllerSource = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
+  assert.ok(
+    !/dshChat\.fileOpenChoices|readFileOpenPreference|saveFileOpenPreference/.test(controllerSource),
+    "控制器不再直接读写旧配置",
+  );
+  assert.ok(/FILE_OPEN_PREFERENCE_KEY/.test(controllerSource), "控制器使用 globalState 新偏好键");
+  console.log("invariants: 文件打开偏好存 globalState 差量、旧配置只迁移有效项、不可用记忆保留 ✓");
 }
 
 console.log("\ninvariants: all assertions passed");

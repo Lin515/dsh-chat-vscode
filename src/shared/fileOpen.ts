@@ -141,8 +141,9 @@ export interface FileOpenPrompt {
  * - 扩展名后还有 `?` / `#` 及其后内容。
  *
  * `extensions` 缺省为默认 22 项；特殊配置启用自定义类型后，界面与宿主都传入当前
- * `FileOpenPreference.extensions`。列表项会先经 {@link normalizeFileExtension} 规范化，
- * 非法项忽略；显式传空数组时任何路径都不命中。
+ * `FileOpenPreference.extensions`。调用方传入的列表项必须已经由宿主经
+ * {@link normalizeFileExtension} 规范化（带前导点、小写）；显式传空数组时任何路径
+ * 都不命中。这里是正文链接渲染的热路径，不做逐项重规范化。
  *
  * 相对 / 绝对路径、正反斜杠分隔符均可；不会解析 URL。界面、宿主与「记住打开方式」
  * 共用这一份规范扩展名。
@@ -159,10 +160,7 @@ export function fileOpenExtension(
   if (!/[^\s.]/u.test(name.slice(0, dot))) return undefined;
   const extension = name.slice(dot).toLowerCase();
   if (extensions === FILE_OPEN_EXTENSIONS) return FILE_OPEN_EXTENSION_SET.has(extension) ? extension : undefined;
-  for (const item of extensions) {
-    if (normalizeFileExtension(item) === extension) return extension;
-  }
-  return undefined;
+  return extensions.includes(extension) ? extension : undefined;
 }
 
 /** 这个路径的**字面文件名**是否以启用清单内的扩展名结尾。 */
