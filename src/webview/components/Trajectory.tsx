@@ -40,7 +40,7 @@ import { SourceBlocks } from "./SourceBlocks";
 import { TrajectoryPre } from "./TrajectoryPre";
 import { TrajectorySection } from "./TrajectorySection";
 import { useTexts } from "../texts";
-import { trajectoryAssistantRequestNumber, trajectoryAssistantSummary, trajectoryCallCellIndex, trajectoryCellContent, trajectoryCellError, trajectoryCodeProgram, trajectoryGroupTitle, trajectoryRecordGenerationTime, trajectoryRecordThroughput, trajectoryRecordTotalTime, trajectoryRecordTtft, trajectoryRequestCallCounts, trajectoryRequestCells, trajectoryRequestResultCell, trajectoryResultText, trajectoryRowLabel, trajectoryToolUpdateParams, trajectoryTurnSummary, trajectoryUsesSourceBlocks, type TrajectoryRequestCallCounts } from "../trajectoryDisplay";
+import { trajectoryAssistantRequestNumber, trajectoryAssistantSummary, trajectoryCallCellIndex, trajectoryCellContent, trajectoryCellError, trajectoryCodeProgram, trajectoryGroupTitle, trajectoryRecordGenerationTime, trajectoryRecordThroughput, trajectoryRecordTotalTime, trajectoryRecordTtft, trajectoryRequestCallCounts, trajectoryRequestCells, trajectoryRequestResultCell, trajectoryResultText, trajectoryRowLabel, trajectorySectionLabel, trajectoryToolUpdateParams, trajectoryTurnSummary, trajectoryUsesSourceBlocks, type TrajectoryRequestCallCounts } from "../trajectoryDisplay";
 import { useTrajectoryResult, useTrajectoryScopeGeneration } from "../trajectoryResult";
 import { trajectoryRowPositions, trajectoryWindowPlan, VIRTUALIZATION_THRESHOLD, VIRTUAL_ROW_HEIGHT } from "../trajectoryVirtual";
 import { trajectoryCollapsibleCalls, trajectoryCollapsibleTurns, trajectoryLedgerRows } from "../trajectoryLedgerRows";
@@ -227,7 +227,7 @@ function assistantSummary(calls: readonly TrajectoryCell[], texts: TrajectoryTex
  * `selected.group` 那一格。
  */
 function recordLocation(cell: TrajectoryCell, turn: TrajectoryTurn, texts: TrajectoryTexts): string {
-  const section = turn.turn === null ? texts.betweenTurns : texts.turnLabel(turn.turn + 1);
+  const section = trajectorySectionLabel(turn.turn, texts);
   if (cell.kind === "compacted") return section;
   const group = turn.groups.find((entry) => entry.cells.some((candidate) => candidate.index === cell.index));
   if (group === undefined) return section;
@@ -1112,7 +1112,7 @@ function RequestInspector({
    * 这里再拼一次会变成「请求 #2 · 压缩 · 压缩 · 第 2 轮」，所以压缩那一支只给轮次。
    */
   const location =
-    request.turn === null ? texts.betweenTurns : texts.turnLabel(request.turn + 1);
+    trajectorySectionLabel(request.turn, texts);
 
   return (
     <aside className="trajectory-details" aria-label={texts.detailsEvent} style={{ width: `${width}px`, flex: "0 0 auto" }}>
@@ -1690,7 +1690,7 @@ export function TrajectoryView({
           ? tt.requestLabelCompaction(requestNumber)
           : tt.requestLabel(requestNumber);
     /** 轮次标签的文案。紧凑态那枚 `#N` 用的是**轮号原值**（官方 `#{record.turn}`）。 */
-    const turnLabelText = turnId === null ? tt.betweenTurns : tt.turnLabel(turnId + 1);
+    const turnLabelText = trajectorySectionLabel(turnId, tt);
     /**
      * 整行的无障碍名字（官方 `request.rowAria` 一族）：取值在
      * `trajectoryDisplay.ts` 的 `trajectoryRowLabel()`（「一行显示什么」的唯一出处）。
@@ -1858,9 +1858,9 @@ export function TrajectoryView({
         }}
       >
         <td className="trajectory-event">
-          <span className="trajectory-turn-label" aria-label={tt.turnLabel(turnId + 1)}>
+          <span className="trajectory-turn-label" aria-label={trajectorySectionLabel(turnId, tt)}>
             <span className="trajectory-turn-label-full" aria-hidden>
-              {tt.turnLabel(turnId + 1)}
+              {trajectorySectionLabel(turnId, tt)}
             </span>
             <span className="trajectory-turn-label-compact" aria-hidden>
               {`#${turnId}`}

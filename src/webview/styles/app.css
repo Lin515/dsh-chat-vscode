@@ -7221,7 +7221,12 @@ textarea.composer-input {
    单枚的 `max-width: 64` 才是官方的截断口径。
 
    `z-index` 必须压过 `.trajectory-row.is-turn-start .trajectory-event::before` 那条
-   z-index:1 的 2px 分隔线，否则线会从标签中间穿过去。 */
+   z-index:1 的 2px 分隔线，否则线会从标签中间穿过去。
+
+   **字号 8 设计像素**：对齐官方 `turnLabel` 的 `font: 8px/10px`。此前用
+   `--font-size-2xs`（默认 11px）时「第 1 轮」连内边距宽 46.16，而事件格只给标签留
+   36 的左侧留白，右缘会压住种类徽章约 10px；缩到 8 后宽 35.2，不再遮盖。
+   用 `--dp` 随界面倍率缩放（同窄栏种类徽章），否则放大字号后又会重新压上去。 */
 .trajectory-turn-label {
   position: absolute;
   z-index: 1;
@@ -7235,7 +7240,7 @@ textarea.composer-input {
   color: var(--description);
   background: var(--code-bg);
   font-family: var(--mono);
-  font-size: var(--font-size-2xs);
+  font-size: calc(8 * var(--dp));
   white-space: nowrap;
 }
 

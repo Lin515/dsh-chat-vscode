@@ -20,6 +20,7 @@ import {
 import type { TrajectoryInteraction } from "../trajectoryInteraction";
 import { consumeEscape, type EscapeKeyEvent } from "../escapeOwner";
 import type { TrajectoryTimeline as TrajectoryTimelineModel } from "../trajectoryTimeline";
+import { trajectorySectionLabel } from "../trajectoryDisplay";
 import {
   formatDurationMs,
   formatElapsedSeconds,
@@ -245,7 +246,7 @@ export function TrajectoryTimeline({
               key={`turn-${boundary.turn}`}
               className="trajectory-boundary"
               style={{ left: `${left * 100}%` }}
-              title={texts.turnLabel(boundary.turn + 1)}
+              title={trajectorySectionLabel(boundary.turn, texts)}
             />
           );
         })}

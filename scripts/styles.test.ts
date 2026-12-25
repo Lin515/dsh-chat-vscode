@@ -2641,6 +2641,10 @@ console.log("styles: 轨迹顶条光标 = 框选 I 字，手掌光标与 is-zoom
     "标签宽度 `max-content`（官方 `turnLabel`）：定宽会让「第 10 轮」这种更长的文案被截",
   );
   assert.ok(
+    /font-size:\s*calc\(8 \* var\(--dp\)\)/.test(label),
+    "轮次标签字号要缩到 8 设计像素（对齐官方 turnLabel 的 8px）：11px 时「第 1 轮」会压住种类徽章",
+  );
+  assert.ok(
     !/max-width:\s*100%/.test(label),
     "标签不许写 `max-width: 100%`：百分比按事件格的 padding box 算（英文 122 的列减掉左 36 右 4 只剩 82，" +
       "中文那一档更少），而「第 10 轮」就有 51 宽——一 clamp 就换行、把行撑高，正是绝对定位要避免的事",

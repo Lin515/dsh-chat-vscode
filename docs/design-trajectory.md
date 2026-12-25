@@ -72,7 +72,7 @@ attempt / message 都读合格 stream delta，先到者胜，不取任意首帧�
 - trajectoryDisplay.ts 统一判据：正文优先思考；仅工具调用须无正文 / 思考且有调用，空结算为破折号。vendor 预览读取 2048，转纯文本折空白，截 512 + 省略号。
 - 搜索 AND，requestOnly 不入索引，身份 recordId；`result` 与 `resultPreviewMarkdown`、`outputDetail`、`sourceBlocks`、`outputBlocks` 都入索引（正文优先时原文在预览字段，工具结果因此可搜；仅图片 / 文件结果靠 outputBlocks 的附件名与块原文可搜）。先搜索后折叠，清查询恢复折叠集合。未命中时间线压暗为 14%，索引节流 3000ms，引用不变跳过。
 - 折叠轮保 system / requestOnly / 第一内容行，摘要只代表其后内容；摘要无 index、不顶轮标签、不进时间线。步骤摘要只数请求步骤 / 压缩组；调用折叠按 recordId。
-- 轮标签跳过 system / requestOnly / 轮内压缩，绝对定位不占高；首行界线 2px，表首 / 分页后不画。列宽 EN=122、ZH=96，420px 以下 50；编号不显示，标签与种类一起紧凑。摘要支持 Enter / Space。
+- 轮标签跳过 system / requestOnly / 轮内压缩，绝对定位不占高；文案直接用服务端轮号（官方 `sectionLabel`，不 +1），字号 8 设计像素（官方 8px，避免压住种类徽章）。首行界线 2px，表首 / 分页后不画。列宽 EN=122、ZH=96，420px 以下 50；编号不显示，标签与种类一起紧凑。摘要支持 Enter / Space。
 - 虚拟化 records>100 或有更早历史，overscan=12，估高 30；按真实布局位置排序，pinned 与窗口分段 padding。record index 不等于含摘要布局位置，DOM 行数不是总数。
 - trajectoryInteraction 单端口管理 record/request 互斥选择、reveal nonce、pending focus、viewport 与 document 拖动。callId 精确匹配；未中保留、命中 ack、切会话 / 离开清理。refresh 不重播旧票，新票可再定位同目标。
 - overflow-anchor:none 交滚动所有权给应用；验收实际几何，不放宽守卫 / 加轮询掩盖原生锚定。

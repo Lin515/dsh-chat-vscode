@@ -40,6 +40,7 @@ import {
   trajectoryRequestCells,
   trajectoryRequestResultCell,
   trajectoryRowLabel,
+  trajectorySectionLabel,
   trajectoryToolUpdateParams,
   trajectoryTurnStartsLabel,
   trajectoryTurnSummary,
@@ -518,6 +519,26 @@ console.log("trajectoryDisplay: 组标题与折叠摘要（只数步骤组） �
   assert.strictEqual(trajectoryTurnStartsLabel(of("context", 1), 1), true);
 }
 console.log("trajectoryDisplay: 轮次标签的落点（官方 turnStart） ✓");
+
+// ---------- 轮次标签的文案：直接用服务端轮号（官方 sectionLabel） ----------
+{
+  assert.strictEqual(trajectorySectionLabel(1, texts), "第 1 轮", "真实第 1 轮就显示「第 1 轮」，不许再加 1");
+  assert.strictEqual(trajectorySectionLabel(2, texts), "第 2 轮", "真实第 2 轮显示「第 2 轮」");
+  assert.strictEqual(trajectorySectionLabel(1, en), "Turn 1", "英文同样直接用轮号");
+  assert.strictEqual(trajectorySectionLabel(null, texts), texts.betweenTurns, "null 段仍是「轮次之间」");
+  for (const file of ["Trajectory.tsx", "TrajectoryTimeline.tsx"]) {
+    const source = readFileSync(join(process.cwd(), "src", "webview", "components", file), "utf8");
+    assert.ok(
+      source.includes("trajectorySectionLabel("),
+      `${file} 的轮次文案要走 trajectorySectionLabel（唯一出处）`,
+    );
+    assert.ok(
+      !/turnLabel\([^)]*\+/.test(source),
+      `${file} 不许给轮次标签的轮号加 1（官方直接用服务端轮号，否则第 1 轮会显示成第 2 轮）`,
+    );
+  }
+}
+console.log("trajectoryDisplay: 轮次标签文案（服务端轮号不偏移） ✓");
 
 // ---------- 账本行的无障碍名字（官方 request.rowAria 一族） ----------
 /**

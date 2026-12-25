@@ -63,6 +63,18 @@ export function trajectoryTurnStartsLabel(cell: TrajectoryCell, turn: number | n
 }
 
 /**
+ * 轮次标签的文案（官方 `TrajectoryTable` 的 `sectionLabel()`）：
+ * 服务端轮号本来就是从 1 起编的，直接用 `turn`；`null` 是独立压缩段「轮次之间」。
+ *
+ * **不许再加 1**：此前几处调用写成 `turn + 1`，同一行会同时显示「第 2 轮」与紧凑
+ * `#1`，而官方 DSH Web 对真实第 1 轮显示「第 1 轮」。所有轮次文案（账本标签、
+ * 检查器落点、请求标题、时间线边界提示）统一走这一处，避免再各写一份偏移。
+ */
+export function trajectorySectionLabel(turn: number | null, texts: TrajectoryTexts): string {
+  return turn === null ? texts.betweenTurns : texts.turnLabel(turn);
+}
+
+/**
  * 组标题的文案（官方 `group.message` / `group.step` / `group.compaction`）。
  *
  * 宿主给的是**语义**（`TrajectoryGroupTitle`），文案只在这一层取——与行文本同一个理由
