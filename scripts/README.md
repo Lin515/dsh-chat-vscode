@@ -255,6 +255,7 @@
 - [composerDir.test.ts](<composerDir.test.ts>) — 空态的目录菜单、系统选择器与禁用态、同名根的区分，以及已有会话只读。
 - [historyDirectory.test.ts](<historyDirectory.test.ts>) — 宿主的每窗口根、工作区外目录、工作区注册缓存、连续切根和发送等待期间的绑定竞态（含选目录后被换绑）、历史根范围的精确匹配与跨范围删除，以及首帧和恢复快照。
 - [historyDirectoryView.test.ts](<historyDirectoryView.test.ts>) — 历史抽屉的范围选项、当前范围显示，以及新 `history` 帧与旧列表帧的界面兼容。
+- [historyViewPreference.test.ts](<historyViewPreference.test.ts>) — 历史抽屉普通 / 归档视图的偏好默认值、存储降级、重新渲染恢复与切换接线。
 - [directoryPathKey.test.ts](<directoryPathKey.test.ts>) — 目录身份键：保留 POSIX `/` 与盘符根 `C:/`、Windows 形态忽略大小写、POSIX 保留大小写且不把反斜杠当分隔符。
 - [localImageResolve.test.ts](<localImageResolve.test.ts>) — 本地图片 loader 的范围隔离 / 回帧 / 去重 / 迟到帧，以及回帧前浏览器失败不触发最终降级；组件 DOM 时序由受控浏览器回放。
 - [trajectoryPre.test.ts](<trajectoryPre.test.ts>) — 轨迹原文呈现的默认不换行、渲染不写偏好以及复制与换行入口。

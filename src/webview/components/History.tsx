@@ -11,6 +11,12 @@ import {
   parseHistoryScopeValue,
   sameHistoryScope,
 } from "../historyDirectoryView";
+import {
+  nextHistoryView,
+  readHistoryViewPreference,
+  writeHistoryViewPreference,
+  type HistoryView,
+} from "../historyViewPreference";
 import { IconArchive, IconClose, IconMultiSelect, IconPlus, IconSearch, IconTrash, IconUnarchive } from "../icons";
 import {
   allSelected,
@@ -40,9 +46,6 @@ const NO_SELECTION: ReadonlySet<string> = new Set<string>();
  * 右键复制」一起吃掉，而且两处判据会各自漂。
  */
 
-/** 抽屉的两种视图：普通会话列表 / 归档列表。 */
-type HistoryView = "sessions" | "archived";
-
 /** 会话历史抽屉。Continue 在宽侧栏用常驻列表，窄侧栏用独立页；这里用抽屉兼顾两者。 */
 export function HistoryPanel({
   sessions,
@@ -62,7 +65,9 @@ export function HistoryPanel({
   currentId?: string;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<HistoryView>("sessions");
+  // 视图是浏览器级偏好：上次停在归档列表时，打开归档会话后再次打开历史仍回到这里，
+  // 方便在归档会话之间连续切换。只有用户拨动归档按钮才写存储。
+  const [view, setView] = useState<HistoryView>(readHistoryViewPreference);
   const [query, setQuery] = useState("");
   /**
    * 多选形态（用户 2026-10-15 口径：顶部那颗切换按钮点开才有，再点一次退出）。
@@ -247,7 +252,9 @@ export function HistoryPanel({
   };
 
   const switchView = () => {
-    setView(archived ? "sessions" : "archived");
+    const next = nextHistoryView(view);
+    setView(next);
+    writeHistoryViewPreference(next);
     // 两份列表是两套会话，选中项不跟着走（下面的对齐 effect 也会兜住，这里显式清一次，
     // 免得确认态跨视图留下一条字面还对的「再次点击确认删除 N 项」）。多选形态本身留着：
     // 用户切过去多半还要接着挑
@@ -414,6 +421,7 @@ export function HistoryPanel({
           <button
             className={`icon-btn${archived ? " is-active" : ""}`}
             title={texts.archiveList}
+            aria-pressed={archived}
             onClick={switchView}
           >
             <IconArchive size={14} />
