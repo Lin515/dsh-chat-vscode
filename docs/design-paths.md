@@ -95,54 +95,54 @@ VS Code 可以继续作为展示容器：远端内容用带连接与会话身份
 
 ## 文件打开入口的点击与悬停
 
-`webview/fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 是文件打开入口的唯一 React 组合入口，由 `webview/fileOpenPort.ts` 的纯构造器 `fileOpenPorts` 产出 `body`、`auxiliary`、`direct`、`changes` 与 `patchTarget` 五个端口，共用同一份 `dshChat.openRealFileOnClick` 策略、双语词典与平台修饰键标签（Alt/Option、Ctrl/Cmd）。每个端口的 `action` 与 `title` 成对产出；调用点只消费端口，不自行判断配置、拼接点击提示或另写打开规则。`body` 的打开帧仍统一经 `fileOpenFrame`。
+`webview/fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 是文件打开入口的唯一 React 组合入口，由 `webview/fileOpenPort.ts` 的纯构造器 `fileOpenPorts` 产出 `body`、`auxiliary`、`direct`、`changes` 与 `patchTarget` 五个端口，共用同一份「文件打开方式」页签的单击开关（文件打开偏好 `fileOpenPreference` 的 `openRealFileOnClick`）、双语词典与平台修饰键标签（Alt/Option、Ctrl/Cmd）。每个端口的 `action` 与 `title` 成对产出；调用点只消费端口，不自行判断配置、拼接点击提示或另写打开规则。`body` 的打开帧仍统一经 `fileOpenFrame`。
 
-`dshChat.openRealFileOnClick` 只决定受控入口的普通单击在 VS Code 档请求本机原件还是只读虚拟资源：开启后请求本机原件，关闭时只读。它不改变是否弹出打开方式选择器、是否调用外部程序、普通单击看改动或开合节点的语义，也不改变显式修饰键的规则。下表里的「只读」指只读虚拟资源，「本机原件」指 VS Code 档请求可编辑的本机原件；除 `body` 外都不发送 `openWith`，不进入选择器或外部程序。
+「文件打开方式」页签最上方的「单击时打开本机原件」开关默认关闭，只决定受控入口的普通单击在 VS Code 档请求本机原件还是只读虚拟资源：开启后请求本机原件，本机原件不存在或校验失败时自动退化为只读副本并提示；关闭时只读。它不作用于正文清单内的特殊文件类型：这类链接的普通单击固定发 `openWith: "choose"` 且不带 `real`，按该类型记忆的方式或询问处理。开关也不改变是否弹出打开方式选择器、是否调用外部程序、普通单击看改动或开合节点的语义，也不改变显式修饰键的规则。下表里的「只读」指只读虚拟资源，「本机原件」指 VS Code 档请求可编辑的本机原件；除 `body` 外都不发送 `openWith`，不进入选择器或外部程序。
 
 | 入口 | 普通单击 | Shift+单击 | Alt+单击（可带 Shift） | Ctrl/Cmd+单击（可带 Shift） | Ctrl/Cmd+Alt+单击（可带 Shift） |
 |---|---|---|---|---|---|
-| `body`：清单内 | `openWith: "choose"`，复用偏好或询问；VS Code 档配置关只读 / 开本机原件 | 同普通单击 | `openWith: "choose", real: true`，复用偏好或询问 | `openWith: "default"`，系统默认程序 | 同左；系统默认程序，不因 Alt 改走 VS Code |
-| `body`：其他文件 | `openWith: "choose"`，宿主复核后不弹选择器；配置关只读 / 开本机原件 | 同普通单击 | `openWith: "choose", real: true`，本机原件 | 只读 | 本机原件（VS Code 档） |
-| `auxiliary` | 配置关只读 / 开本机原件 | 同普通单击（忽略 Shift） | 本机原件 | 只读 | 本机原件 |
-| `direct` | `diff: false`；配置关只读 / 开本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
+| `body`：清单内（特殊类型） | `openWith: "choose"`，固定不带 `real`，按记忆方式或询问；不受开关影响 | 同普通单击 | 仅 `real: true`，绕过记忆与选择器，VS Code 本机原件 | `openWith: "default"`，系统默认程序 | 同左；系统默认程序，不因 Alt 改走 VS Code |
+| `body`：其他文件 | `openWith: "choose"`，宿主复核后不弹选择器；开关关只读（不带 `real`）/ 开本机原件（带 `real: true`） | 同普通单击 | 仅 `real: true`，VS Code 本机原件 | 只读 | 仅 `real: true`，本机原件（VS Code 档） |
+| `auxiliary` | 开关关只读 / 开本机原件 | 同普通单击（忽略 Shift） | 本机原件 | 只读 | 本机原件 |
+| `direct` | `diff: false`；开关关只读 / 开本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
 | `changes` | `diff: true`，看本轮改动 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
 | `patchTarget`：有对应改动 | 跳转到该文件第一条 diff 块，不发打开帧 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
-| `patchTarget`：无对应改动 | `diff: false`；配置关只读 / 开本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
+| `patchTarget`：无对应改动 | `diff: false`；开关关只读 / 开本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 | `diff: false`，只读 | `diff: false, real: true`，本机原件 |
 
 `body` 覆盖正文 Markdown 文件链接、行内代码文件链接与已发出的 `@文件` 引用；`auxiliary` 覆盖工具详情、计划、轨迹等辅助 Markdown；`direct` 覆盖工具行摘要、工具文件列表与无本轮坐标的文件芯片；`changes` 覆盖带本轮坐标的文件芯片与改动卡片；`patchTarget` 覆盖 `apply_patch` 展开体里的逐文件目标（有对应 diff 时普通单击在节点内跳到该文件的第一条 diff 块；新增文件等没有对应 diff 的目标回退 `direct`）。文件芯片的无障碍名称以删除状态优先，否则按是否命中改动清单分别说明「查看改动」或「打开文件」。补丁目标的图标按普通单击去向区分：有对应 diff、单击跳转的目标用向下跳转图标，没有对应 diff、单击打开文件的目标保持外链图标。
 
-| 入口 | 悬停内容 | 配置关闭时追加 | 配置开启时追加 |
+| 入口 | 悬停内容 | 开关关闭时追加 | 开关开启时追加 |
 |---|---|---|---|
-| `body`：清单内 | 展示路径 → Ctrl/Cmd 默认程序提示 | 同左 | 同左 |
+| `body`：清单内（特殊类型） | 展示路径 → Ctrl/Cmd 默认程序提示 → Alt 本机原件提示 | 同左，不受开关影响 | 同左，不受开关影响 |
 | `body`：其他文件 | 展示路径 | Alt 本机原件提示 | Ctrl/Cmd 只读提示 |
 | `auxiliary` | 展示路径 | Alt 本机原件提示 | Ctrl/Cmd 只读提示 |
 | `direct` | 展示路径 → 可选附加说明（例如文件描述） | Alt 本机原件提示 | Ctrl/Cmd 只读提示 |
-| `changes` | 展示路径 → 可选附加说明 | Ctrl/Cmd 只读提示 → Alt 本机原件提示 | 同左，不受配置影响 |
-| `patchTarget`：有对应改动 | 展示路径 → 单击跳转提示 | Ctrl/Cmd 只读提示 → Alt 本机原件提示 | 同左，不受配置影响 |
+| `changes` | 展示路径 → 可选附加说明 | Ctrl/Cmd 只读提示 → Alt 本机原件提示 | 同左，不受开关影响 |
+| `patchTarget`：有对应改动 | 展示路径 → 单击跳转提示 | Ctrl/Cmd 只读提示 → Alt 本机原件提示 | 同左，不受开关影响 |
 | `patchTarget`：无对应改动 | 同 `direct` | 同 `direct` | 同 `direct` |
 
-悬停只列普通单击做不到的那一档：普通单击与 Ctrl/Cmd 同为只读副本时省略只读提示，只留 Alt 本机原件提示；开启 `dshChat.openRealFileOnClick` 后普通单击打开本机原件，改为保留 Ctrl/Cmd 只读提示、省略 Alt 提示。普通单击看改动、跳转 diff 或开合节点的入口不在此列，两档修饰键提示始终保留。
+对清单外正文、辅助 Markdown 与直接入口，悬停只列普通单击做不到的那一档：开关关闭时普通单击与 Ctrl/Cmd 同为只读副本，省略只读提示，只留 Alt 本机原件提示；开启后普通单击打开本机原件，改为保留 Ctrl/Cmd 只读提示、省略 Alt 提示。普通单击看改动、跳转 diff 或开合节点的入口不在此列，两档修饰键提示始终保留。
 
-清单内正文链接的悬停保留完整路径与 Ctrl/Cmd 默认程序提示，不显示打开方式记忆或 VS Code 档说明；默认程序与修饰键动作不变。
+清单内正文链接的悬停始终保留完整路径、Ctrl/Cmd 默认程序提示与 Alt 本机原件提示，不显示打开方式记忆、VS Code 档说明或开关状态；默认程序与修饰键动作不变。
 
-「特殊配置」中的文件类型清单决定哪些正文链接有特殊打开方式。`shared/fileOpen.ts` 的 `FILE_OPEN_EXTENSIONS` 只定义默认项：16 种 Office / WPS 文档、HTML 家族、PDF 与 EPUB。扩展宿主按默认清单叠加用户的新增与移除记录，连同已记住的方式和本机可用选项通过 `fileOpen/preference` 下发。界面以此生成悬停说明和点击动作；宿主按最终解析出的文件名扩展名（大小写不敏感）再次核对。删除类型会同时清除相应记忆，允许清空全部类型；改为每次询问则仍在清单内。
+「特殊配置」中的文件类型清单决定哪些正文链接有特殊打开方式。`shared/fileOpen.ts` 的 `FILE_OPEN_EXTENSIONS` 只定义默认项：16 种 Office / WPS 文档、HTML 家族、PDF 与 EPUB。扩展宿主按默认清单叠加用户的新增与移除记录，连同已记住的方式和本机可用选项通过 `fileOpen/preference` 下发。界面以此生成悬停说明和点击动作；宿主按最终解析出的文件名扩展名（大小写不敏感）再次核对。删除类型会同时清除相应记忆，允许清空全部类型；改为每次询问则仍在清单内。该清单只决定正文链接的特殊打开方式，清单内链接的普通单击不受最上方开关影响。
 
-`openFile` 帧的 `openWith?: "choose" | "default"` 与独立的 `real?: true` 是两个维度：`body` 无 Ctrl/Cmd（普通或 Alt）时一律发 `openWith: "choose"`，由宿主解析并复核目标扩展名后决定是否弹选择器；清单内 Ctrl/Cmd（含 Ctrl/Cmd+Alt）发 `openWith: "default"`，清单外仅 Ctrl/Cmd 只读、Ctrl/Cmd+Alt 按 Alt 请求本机原件。宿主按动作时的执行目录解析目标，在弹选择器或校验前复核；选择器或校验期间换线、切会话、窗口过期时，过期请求不打开任何目标。
+`openFile` 帧的 `openWith?: "choose" | "default"` 与独立的 `real?: true` 是两个维度：`body` 的普通单击（含 Shift）一律发 `openWith: "choose"`；清单内固定不带 `real`，由宿主按该类型记忆的打开方式或询问处理，清单外由宿主复核后不弹选择器，开关关闭时只读、开启时带 `real: true` 请求本机原件。`body` 的 Alt 单击（无 Ctrl/Cmd，可带 Shift）只发 `real: true`、不带 `openWith`，绕过记忆与选择器直接请求 VS Code 本机原件。清单内 Ctrl/Cmd（含 Ctrl/Cmd+Alt、Ctrl/Cmd+Shift）发 `openWith: "default"`；清单外 Ctrl/Cmd 只读、Ctrl/Cmd+Alt 按 Alt 请求本机原件。宿主按动作时的执行目录解析目标，在弹选择器或校验前复核；选择器或校验期间换线、切会话、窗口过期时，过期请求不打开任何目标。
 
 `offersOpenChoice` 对所有平台使用同一套文件名限制，避免把 Windows 备用数据流或盘符相对路径交给系统程序。最后一段文件名含冒号时，即使是 POSIX 上合法的 `report:2024.pdf`，也按「其他文件」处理。绝对路径的盘符不在最后一段，链接中的行号也不是文件名的一部分。
 
-- **保存与同步**：`globalState` 的 `fileOpenPreference` 保存相对于默认清单的增删记录和已记住的方式，不保存程序路径、命令或本机可用性。与工具栏偏好分键登记到 VS Code 设置同步。仅在新键不存在时迁移旧 `dshChat.fileOpenChoices` 的用户级合法默认类型偏好，绝不读取工作区覆盖。恢复默认也保留新键，避免旧选择再次导入。同一宿主内的编辑与打开后记忆串行提交，成功后同步至各视图。宿主重读存储时若发现其他窗口的变更，也同步至本宿主的所有视图；偏好未变时只回复请求视图。
-- **按扩展名记住程序**：只有清单内的 `choose` 使用已记住的方式。远程窗口只提供 VS Code，「其他程序」只在本地 Windows 可用。缺失、非法或当前不可用时按询问处理，不因平台变化删除偏好。宿主向发起视图发送 `ui/fileOpenPrompt`，视图用 `fileOpenDecision` 回传请求号、选项和记忆意愿，不指定路径。复选框默认不勾选；仅当勾选、打开成功且请求仍有效时才保存。`default` 不改变记忆。
+- **保存与同步**：`globalState` 的 `fileOpenPreference` 保存相对于默认清单的增删记录、已记住的方式与最上方的单击开关 `openRealFileOnClick`（默认关闭），不保存程序路径、命令或本机可用性。与工具栏偏好分键登记到 VS Code 设置同步。webview 以 `{ type: "setOpenRealFileOnClick", value }` 修改开关，与增删、记忆和重置走同一 `fileOpen/change` 串行保存与回显。迁移只读取用户级显式值，不读工作区：旧 `dshChat.openRealFileOnClick` 仅在旧偏好对象不存在 `openRealFileOnClick` 字段时迁移，且只把显式 `true` 视为开启；已有该字段（含非法值）时不再读旧项，非法值按关闭处理。旧 `dshChat.fileOpenChoices` 仍只在新键不存在时迁移用户级合法默认类型偏好，绝不读取工作区覆盖。恢复默认把开关重置为关闭并写回新键，避免旧选择与旧开关值再次导入。同一宿主内的编辑与打开后记忆串行提交，成功后同步至各视图。宿主重读存储时若发现其他窗口的变更，也同步至本宿主的所有视图；偏好未变时只回复请求视图。
+- **按扩展名记住打开方式**：只有清单内的 `choose` 使用已记住的方式。`vscode` 固定打开 VS Code 只读副本；`vscodeReal` 在 VS Code 中打开本机原件，校验失败回退只读并提示；这两档在所有平台与远端窗口都提供。外部选项只在非远端提供：Windows 提供系统默认程序与「其他程序」，其他平台仅系统默认程序。缺失、非法或当前不可用时按询问处理，不因平台变化删除偏好。宿主向发起视图发送 `ui/fileOpenPrompt`，其中带宿主解析确认的绝对路径，仅供展示（长路径自动换行）；视图用 `fileOpenDecision` 回传请求号、选项和记忆意愿，不包含路径。复选框默认不勾选；仅当勾选、打开成功且请求仍有效时才保存。`default` 不改变记忆。`choose` 的选择与记忆不受本次 `real`、开关状态与 Alt 影响；无 `openWith` 或清单外路径的 `real` 继续生效。
 - **自定义类型**：系统默认程序可能直接执行文件。对非内置类型，记忆或 Ctrl/Cmd 直接请求系统默认程序时，须经原生确认再校验并打开；本次已在选择器中明确选择程序时不重复确认。
-- **VS Code 档**按上表决定是否请求本机原件。请求本机原件时，校验成功即打开，失败回退只读虚拟资源并提示；只读请求不受配置影响。
+- **VS Code 档**按上表决定是否请求本机原件。开关开启、`vscodeReal` 记忆或显式 `real: true` 请求本机原件时，校验成功即打开，失败回退只读虚拟资源并提示；只读请求不受开关影响。
 - **外部档**（选择器中的系统默认程序、Windows 其他程序，以及清单内 Ctrl/Cmd 与 Ctrl/Cmd+Alt）只打开通过校验的本机原件；校验或启动失败只提示、不记住本次选择、不回退到只读虚拟资源，也不换程序重试。按 Esc 或关闭选择器不打开也不保存。扩展不为任何打开创建临时文件或只读副本；外部程序只会收到通过校验的本机原件路径，是否另存由其决定。
-- **不套用矩阵的入口**：读 / 写 / 编辑 / 技能节点的行头普通单击开合节点，Ctrl/Cmd 只读、Alt 本机原件；`apply_patch` 的行头文件目标同样保持行头开合，只有存在可打开目标才挂动作和两行提示，已删除目标保持纯文本；展开体的逐文件目标另走 `patchTarget`（见上表），有对应 diff 时普通单击只跳转该文件的 diff 块，没有对应 diff 时回退直接打开。配置不改变这些行头的动作与 Alt 提示。草稿引用普通单击只定位光标，Alt 本机原件、Ctrl/Cmd 打开引用，两档提示始终保留；附件芯片、图片、选区引用与目录 reveal（资源管理器）保持原动作，会话引用新标签页打开，均不进入选择器或外部程序。已删除文件芯片的悬停只说明删除事实，不追加只读 / Alt 提示，原有打开与删除前快照行为不变。行头与草稿的悬停说明不由 `useFileOpenPorts()` 的端口生成，也不随单击配置隐藏 Alt。
+- **不套用矩阵的入口**：读 / 写 / 编辑 / 技能节点的行头普通单击开合节点，Ctrl/Cmd 只读、Alt 本机原件；`apply_patch` 的行头文件目标同样保持行头开合，只有存在可打开目标才挂动作和两行提示，已删除目标保持纯文本；展开体的逐文件目标另走 `patchTarget`（见上表），有对应 diff 时普通单击只跳转该文件的 diff 块，没有对应 diff 时回退直接打开。开关不改变这些行头的动作与 Alt 提示。草稿引用普通单击只定位光标，Alt 本机原件、Ctrl/Cmd 打开引用，两档提示始终保留；附件芯片、图片、选区引用与目录 reveal（资源管理器）保持原动作，会话引用新标签页打开，均不进入选择器或外部程序。已删除文件芯片的悬停只说明删除事实，不追加只读 / Alt 提示，原有打开与删除前快照行为不变。行头与草稿的悬停说明不由 `useFileOpenPorts()` 的端口生成，也不随单击开关隐藏 Alt。
 
 ### 本机原件校验与失败
 
-本机原件（VS Code 档请求，以及一切外部程序打开）必须同时满足：路径形态是扩展宿主平台的本机绝对路径、本机存在普通文件、Host 给出大小且一致、文件不超过逐字节校验上限（8 MiB）且内容逐字节一致。VS Code 本机原件校验沿用这一口径；外部程序打开在此之上显式拒绝 UNC 路径。扩展宿主平台之外的路径形态不能作为本机原件。连接类型（内部后台 / 桌面端 / 外部连接）与地址是否 loopback 不参与准入或拒绝；外部连接也可能是本机执行世界。
+本机原件（开关开启或 `vscodeReal` 的普通单击、显式 `real: true` 的 VS Code 档请求，以及一切外部程序打开）必须同时满足：路径形态是扩展宿主平台的本机绝对路径、本机存在普通文件、Host 给出大小且一致、文件不超过逐字节校验上限（8 MiB）且内容逐字节一致。VS Code 本机原件校验沿用这一口径；外部程序打开在此之上显式拒绝 UNC 路径。扩展宿主平台之外的路径形态不能作为本机原件。连接类型（内部后台 / 桌面端 / 外部连接）与地址是否 loopback 不参与准入或拒绝；外部连接也可能是本机执行世界。
 
-外部程序在扩展宿主所在的本机桌面会话启动；VS Code 远程窗口（Remote-SSH / WSL / 容器）不启动远端程序，外部动作只提示、不打开；这不是按 DSH 连接的内外归属判断。超过 8 MiB 或任何校验失败时，VS Code 档回退只读并提示，外部档只提示、不打开，也不回退只读。内容一致只检查当前内容，不证明另一执行世界的同路径文件就是原件：远端世界里恰好存在同路径、同大小、同内容的文件时，扩展仍会把它当成本机原件；该风险只在用户显式要求本机原件时被接受。不引入手工映射配置，也不靠端口转发类型侦测补证据。系统保存对话框的默认目录是本地下载目的地，不是执行世界读取基准。
+外部程序在扩展宿主所在的本机桌面会话启动；VS Code 远程窗口（Remote-SSH / WSL / 容器）不启动远端程序，外部动作只提示、不打开；这不是按 DSH 连接的内外归属判断。本机原件不存在或超过 8 MiB，以及任何校验失败时，VS Code 档回退只读并提示，外部档只提示、不打开，也不回退只读。内容一致只检查当前内容，不证明另一执行世界的同路径文件就是原件：远端世界里恰好存在同路径、同大小、同内容的文件时，扩展仍会把它当成本机原件；该风险只在用户显式要求本机原件时被接受。不引入手工映射配置，也不靠端口转发类型侦测补证据。系统保存对话框的默认目录是本地下载目的地，不是执行世界读取基准。
 
 ## 改动清单与坐标
 
@@ -171,8 +171,9 @@ Host 在一轮开始时固定改动记录的根，并通过清单的 `cwd` 下�
 | 工具行、产物与终端 | `shared/toolPath`、`dsh/produced`、`shared/toolCard` 与适配器分别执行判据；保留父调用、记录值及操作别名，实时与历史共用归约 |
 | 正文与清单关联 | 正文普通相对引用用当前执行目录（缺失时用创建目录）；清单悬停、打开与补上下文用该轮的固定根。`fileLinks` 累计别名判歧义，`changeIndexForPath` 只关联唯一清单目标，不以路径代替坐标 |
 | 执行世界访问 | `HostFileAccess` 集中处理会话范围、规范化目标、分页文本、普通文件字节及存在性三态；`binaryRpc` 校验并还原二进制 RPC 附件 |
-| VS Code 展示资源 | 只读档走 `dsh-chat-world` 文件系统，保留连接、会话与路径身份；普通字节走 `workspaceFiles/readBytes`，不借媒体路由限额代替文件契约。VS Code 档请求本机原件（配置或 Alt）时走 `dsh/localPath` 的路径形态守门与 `openRealFile` 的本机存在性、普通文件、大小、8 MiB 上限与逐字节一致性校验；失败回退只读并提示，连接类型不参与准入 |
-| 打开方式 | 正文文件链接的清单与判据在 `shared/fileOpen.ts`（`FILE_OPEN_EXTENSIONS` / `offersOpenChoice`），五端口纯构造、点击分派、悬停标题与发帧构造在 `webview/fileOpenPort.ts` 的 `fileOpenPorts` / `fileOpenFrame`，React 组合入口在 `webview/fileOpenPolicyContext.ts` 的 `useFileOpenPorts()`；系统启动命令在 `dsh/externalOpen.ts`。外部档只接受通过校验的本机原件并显式拒绝 UNC，失败只提示、不打开、不回退 |
+| VS Code 展示资源 | 只读档走 `dsh-chat-world` 文件系统，保留连接、会话与路径身份；普通字节走 `workspaceFiles/readBytes`，不借媒体路由限额代替文件契约。VS Code 档请求本机原件（开关开启、`vscodeReal` 记忆、Alt 或 `real: true`）时走 `dsh/localPath` 的路径形态守门与 `openRealFile` 的本机存在性、普通文件、大小、8 MiB 上限与逐字节一致性校验；失败回退只读并提示，连接类型不参与准入 |
+| 打开方式 | 正文文件链接的清单与判据在 `shared/fileOpen.ts`（`FILE_OPEN_EXTENSIONS` / `offersOpenChoice`；`vscode` 固定只读副本，`vscodeReal` 请求本机原件），五端口纯构造、点击分派、悬停标题与发帧构造在 `webview/fileOpenPort.ts` 的 `fileOpenPorts` / `fileOpenFrame`，React 组合入口在 `webview/fileOpenPolicyContext.ts` 的 `useFileOpenPorts()`；系统启动命令在 `dsh/externalOpen.ts`。外部档只接受通过校验的本机原件并显式拒绝 UNC，失败只提示、不打开、不回退 |
+| 文件打开偏好 | `globalState` 的 `fileOpenPreference`（见 `dsh/fileOpenPreferences.ts`）统一保存类型增删、记忆与 `openRealFileOnClick`；旧开关与旧类型选择只读用户级显式值一次性迁移，旧对象缺少开关字段时才迁移，已有坏字段按关闭；`dsh/preferenceStore.ts` 提供共用持久化、权威内存值与串行写入 |
 | 补丁目标导航 | `webview/patchDiffJump.ts` 的 `patchTargetHunkIndex` / `revealDiffHunk` / `usePatchDiffPort` 负责目标到 hunk 的匹配与 diff 正文滚动；单击 / 修饰键与悬停标题仍由 `patchTarget` 端口统一产出 |
 | 资源刷新 | `RemoteFileSync` 按版本驱动刷新，观察按 URI 引用计数并有容量上限；删除后继续观察以支持重建，未知错误不报删除，迟到旧查询不覆盖新事件 |
 | 快照与对比 | 对比按 Host 坐标取 hunk，补全文本只读同一执行世界；改动行的坐标来自清单自身的 `seq` / 原始 `index`，折叠不重编号 |
@@ -190,7 +191,7 @@ Host 在一轮开始时固定改动记录的根，并通过清单的 `cwd` 下�
 - **参数别名**：完整相对参数、唯一 basename、多个别名指向一文件、同名 / 同别名指向多文件、跨轮次隔离；悬停与打开选同一目标。
 - **清单身份**：根内相对与根外绝对共存，header 拼写与规范化根不同，坐标只绑定唯一目标；读取不可用时不能从另一世界补上下文。
 - **执行世界隔离**：本机与远端同形同名但内容不同，Windows / POSIX 混合客户端，断线、权限拒绝、缺 header.cwd 与切连接迟到响应；不得误读本机、误报删除或复用错误缓存。
-- **本机原件与打开方式**：内部后台、桌面端与外部连接按同一套本机校验准入；VS Code 档校验失败回退只读并提示，外部档（含 UNC、远程窗口、超过 8 MiB 或任何校验失败）只提示、不打开、不回退。`useFileOpenPorts()` 的五个端口共用策略、词典与标签，按「文件打开入口的点击与悬停」矩阵断言：正文清单内 Ctrl/Cmd 含 Alt 仍走系统默认程序，清单外 Ctrl/Cmd+Alt 按 Alt 请求本机原件，普通文件悬停随配置只留 Alt 或 Ctrl/Cmd 只读提示；辅助 Markdown 忽略 Shift，悬停随配置只留 Alt 或 Ctrl/Cmd 只读提示；直接按钮一律 `diff:false`、Alt 优先本机原件，悬停同样随配置只留一档提示；带坐标芯片与改动卡片保持普通单击看 diff，两档提示不随配置变化；多文件补丁目标有对应 diff 时普通单击只滚动 diff 正文、不发打开帧，Ctrl/Cmd/Shift 只读、Alt 本机原件，两档提示不随配置变化，没有对应 diff 时回退直接打开并跟随配置的悬停。取消选择器无动作；已删除芯片、行头开合与草稿等例外保持各自原有提示和动作；HTML 无单独浏览器特例。
+- **本机原件与打开方式**：内部后台、桌面端与外部连接按同一套本机校验准入；VS Code 档校验失败回退只读并提示，外部档（含 UNC、远程窗口、超过 8 MiB 或任何校验失败）只提示、不打开、不回退。`useFileOpenPorts()` 的五个端口共用策略、词典与标签，按上方「文件打开入口的点击与悬停」矩阵断言普通单击、各修饰键、开关两态与悬停提示，重点区分特殊类型正文与清单外入口；取消选择器无动作，已删除芯片、行头开合与草稿等例外保持各自原有提示和动作，HTML 无单独浏览器特例。文件打开偏好另断言默认 `openRealFileOnClick: false`、恢复默认复位为关闭、旧开关仅用户全局显式值一次性迁移且不读工作区。
 - **媒体**：根外绝对图片由 provider 裁决、相对图片执行根及创建根回退、UNC / 控制字符拒绝、服务端超限、图片异步恢复；未经验证的本机打开 / reveal / 外部程序动作不可用，显式下载只声明为副本。
 
 走实际文件系统的夹具使用平台原生临时目录；跨平台路径语义使用纯字符串或 provider 替身。新增离线测试登记到脚本构建入口，常规验证与真实探针批准仍遵守[AGENTS](<../AGENTS.md>)。

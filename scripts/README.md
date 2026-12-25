@@ -129,10 +129,10 @@
 - [footnotes.test.ts](<footnotes.test.ts>) — GFM / mdast 脚注：首次与重复引用、缺定义、重复定义 last-wins、代码与转义、嵌套、仅有定义。
 - [fileLinks.test.ts](<fileLinks.test.ts>) — 正文文件链接三段链路（判定 / DOM 落地 / 样式）。
 - [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
-- [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口与正文发帧：点击动作、悬停标题、策略、词典、平台标签，覆盖正文清单、辅助 Markdown、直接按钮、改动入口及配置关闭 / 开启下的悬停提示。
+- [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口与正文发帧：点击动作、悬停标题、策略、词典、平台标签，覆盖正文清单（普通单击固定 choose、Alt 只发 real:true、恒显示两档提示）、辅助 Markdown、直接按钮、改动入口及开关关闭 / 开启下的悬停提示。
 - [patchDiffJump.test.ts](<patchDiffJump.test.ts>) — 多文件补丁目标到 diff hunk 的定位：绝对 / 相对、Windows / POSIX 路径、同一文件多 hunk、移动目标、无对应改动与唯一后缀认领。
 - [localPath.test.ts](<localPath.test.ts>) — 本机原件一致性准入：平台路径 / 字节纯判据，以及真控制器的外部连接按内容打开、不一致零误读、超限与缺大小回退、原连接只读回退。
-- [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文文件打开的控制器测试：选择与取消、扩展名清单与记忆、旧设置迁移、绑定过期、VS Code 档本机原件 / 只读与回退、外部原件校验与跨平台启动命令。
+- [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文文件打开的控制器测试：选择与取消、扩展名清单与记忆（只读副本 / 本机原件两档）、旧设置迁移、绑定过期、VS Code 档本机原件 / 只读与回退、外部原件校验与跨平台启动命令。
 - [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — 文件打开端口和单步选择框的 jsdom 点击回归：各入口发帧、悬停、多文件补丁目标的节点内跳转与修饰键、勾选、取消及新请求重置。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。
 - [readingPlacement.test.ts](<readingPlacement.test.ts>) — 阅读定位端口行为断言：release 在写 `scrollTop` 之前、无效目标 no-op、取历史前后各放一次、300 帧跟踪与手势让位、查找两帧等待期的手势 / 切会话 / 换元素竞争（可注入 DOM 与帧源，真调用）。
@@ -149,8 +149,8 @@
 - [pickerFocus.test.ts](<pickerFocus.test.ts>) — 模型弹层「打开即定位到选中项」：起点判定、方向键移动（只走模型列表这一段）、高亮样式可见，以及「滚动只归模型列表、思考档位区常驻在滚动容器之外、模型不支持可选档位时整块（含分隔线）不渲染」的结构与样式契约；另钉住搜索栏常驻在列表之外、打开即聚焦搜索框、关闭交还触发按钮，以及方向键对搜索框的例外。
 - [modelSearch.test.ts](<modelSearch.test.ts>) — 模型弹层搜索的过滤规则：名 / id / 提供商四层命中面、不区分大小写、多词同时命中、保持目录次序、丢弃分不出内容的组与中文命中。
 - [toolbarFit.test.ts](<toolbarFit.test.ts>) — 工具栏默认与自定义档位分配、极窄保底与布局盒判据；使用可注入观察者验证节点替换、幂等挂载、StrictMode 重挂与清理，并覆盖旧生命周期的负对照。
-- [toolbarPreferencesHost.test.ts](<toolbarPreferencesHost.test.ts>) — 特殊配置命令的视图路由、偏好归一化与持久化、多视图同步和保存失败恢复。
-- [specialPreferences.test.tsx](<specialPreferences.test.tsx>) — 特殊配置面板的页签切换、文件类型编辑与恢复默认交互。
+- [toolbarPreferencesHost.test.ts](<toolbarPreferencesHost.test.ts>) — 特殊配置命令的视图路由、偏好归一化与持久化、多视图同步和保存失败恢复；文件打开偏好含单击开关的修改 / 重置与旧 `openRealFileOnClick` 用户级迁移。
+- [specialPreferences.test.tsx](<specialPreferences.test.tsx>) — 特殊配置面板的页签切换、文件打开方式顶部开关与文件类型编辑、恢复默认交互。
 - [specialPreferencesBrowser.tsx](<specialPreferencesBrowser.tsx>) — 在离线浏览器中挂载特殊配置面板，模拟用户交互及宿主回帧。
 - [moreActions.test.ts](<moreActions.test.ts>) — 顶栏更多操作菜单的入口、路由与键盘交互回归。
 - [moreActionsBrowser.tsx](<moreActionsBrowser.tsx>) — 在离线浏览器中挂载更多操作菜单并记录动作。
