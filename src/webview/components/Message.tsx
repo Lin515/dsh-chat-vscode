@@ -158,7 +158,8 @@ function renderMentionText(
           title={mentionTitle(texts, target, fileOpen, cwd)}
           onClick={(event) => {
             // 已发出的 @文件 与正文锚点 / 行内代码共用同一个文件打开端口：
-            // 清单内普通 / Alt 弹选择器，Ctrl/Cmd 走系统默认程序；其余按设置与 Alt。
+            // 清单内普通单击进入打开方式选择、Alt 只请求本机原件、Ctrl/Cmd 走系统默认程序；
+            // 清单外普通单击跟随普通单击偏好，Ctrl/Cmd 只读，Alt 只请求本机原件。
             const action = target.kind === "file"
               ? fileOpen.action(event, target.path)
               : READ_FILE_INTENT;

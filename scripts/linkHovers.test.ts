@@ -2,9 +2,9 @@
  * 正文文件链接的共用清单、点击意图 / 发帧与悬停标题。
  *
  * 覆盖 shared/fileOpen.ts 的清单与字面扩展名判据、fileOpenPort.ts 各入口端口的
- * 点击动作与悬停标题矩阵（配置关闭 / 打开、清单内 / 外、Ctrl/Cmd/Alt/Shift 组合）、
- * fileOpenFrame 的帧形状、平台修饰键标签，以及宿主标记 `@externalFileUnavailable`
- * 在两种语言下都能解析。
+ * 点击动作与悬停标题矩阵（普通单击偏好关闭 / 打开、清单内 / 外、Ctrl/Cmd/Alt/Shift
+ * 组合）、fileOpenFrame 的帧形状、平台修饰键标签，以及宿主标记
+ * `@externalFileUnavailable` 在两种语言下都能解析。
  *
  * 只测纯函数与真实文案词典；不启动 DSH、不调用系统程序。DOM 点击矩阵见
  * scripts/fileOpenClick.test.ts。
@@ -123,21 +123,25 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
   const bodyOff = zhOff.body;
   const bodyOn = zhOn.body;
 
-  // 配置关闭、清单内：普通 / Alt 都 choose，Ctrl/Cmd（含与 Alt 组合）只发 default（不带 real）。
+  // 清单内：普通 / Shift 固定只发 choose（不带 real，不跟随普通单击偏好）；Alt 只发
+  // real（不带 openWith）；Ctrl/Cmd（含与 Alt 组合）优先只发 default。
   for (const path of list) {
-    for (const key of [plain, shift]) {
-      assert.deepStrictEqual(bodyOff.action(key, path), { openWith: "choose" });
-    }
-    for (const key of [ctrl, meta, ctrlShift, metaShift, ctrlAlt, metaAlt]) {
-      assert.deepStrictEqual(bodyOff.action(key, path), { openWith: "default" });
-    }
-    for (const key of [alt, altShift]) {
-      assert.deepStrictEqual(bodyOff.action(key, path), { openWith: "choose", real: true });
+    for (const body of [bodyOff, bodyOn]) {
+      for (const key of [plain, shift]) {
+        assert.deepStrictEqual(body.action(key, path), { openWith: "choose" });
+      }
+      for (const key of [ctrl, meta, ctrlShift, metaShift, ctrlAlt, metaAlt]) {
+        assert.deepStrictEqual(body.action(key, path), { openWith: "default" });
+      }
+      for (const key of [alt, altShift]) {
+        assert.deepStrictEqual(body.action(key, path), REAL_FILE_INTENT);
+        assert.ok(!("openWith" in body.action(key, path)), "Alt 直接走本机原件，不再带 openWith");
+      }
     }
   }
 
-  // 配置关闭、清单外：普通无 Ctrl 也发 choose（Host 按最终 stat 裁决）；Ctrl/Cmd 只读；
-  // Alt 发 choose+real；Ctrl/Cmd+Alt 仍按 Alt 的本机原件档，不带 openWith。
+  // 清单外、偏好关闭：普通 / Shift 发 choose（Host 按最终 stat 裁决）；Ctrl/Cmd 只读；
+  // Alt 只发 real（不带 openWith）；Ctrl/Cmd+Alt 同样只请求本机原件。
   for (const path of other) {
     for (const key of [plain, shift]) {
       assert.deepStrictEqual(bodyOff.action(key, path), { openWith: "choose" });
@@ -146,30 +150,24 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
       assert.deepStrictEqual(bodyOff.action(key, path), READ_FILE_INTENT);
     }
     for (const key of [alt, altShift]) {
-      assert.deepStrictEqual(bodyOff.action(key, path), { openWith: "choose", real: true });
+      assert.deepStrictEqual(bodyOff.action(key, path), REAL_FILE_INTENT);
     }
     for (const key of [ctrlAlt, metaAlt]) {
       assert.deepStrictEqual(bodyOff.action(key, path), REAL_FILE_INTENT);
     }
   }
 
-  // 配置打开、清单内：普通 / Alt 的 real = 配置开启 || Alt；Ctrl/Cmd 仍是 default。
-  for (const path of list) {
-    for (const key of [plain, shift, alt, altShift]) {
-      assert.deepStrictEqual(bodyOn.action(key, path), { openWith: "choose", real: true });
-    }
-    for (const key of [ctrl, meta, ctrlShift, metaShift, ctrlAlt, metaAlt]) {
-      assert.deepStrictEqual(bodyOn.action(key, path), { openWith: "default" });
-    }
-  }
-
-  // 配置打开、清单外：普通 / Alt 本机原件（仍无 openWith）；Ctrl/Cmd 只读；Ctrl/Cmd+Alt 本机原件。
+  // 清单外、偏好打开：普通 / Shift 请求本机原件并保留 choose（清单外仍交宿主裁决）；
+  // Ctrl/Cmd 只读；Alt 只发 real（不再带 openWith）；Ctrl/Cmd+Alt 同样只请求本机原件。
   for (const path of other) {
-    for (const key of [plain, shift, alt, altShift]) {
+    for (const key of [plain, shift]) {
       assert.deepStrictEqual(bodyOn.action(key, path), { openWith: "choose", real: true });
     }
     for (const key of [ctrl, meta, ctrlShift, metaShift]) {
       assert.deepStrictEqual(bodyOn.action(key, path), READ_FILE_INTENT);
+    }
+    for (const key of [alt, altShift]) {
+      assert.deepStrictEqual(bodyOn.action(key, path), REAL_FILE_INTENT);
     }
     for (const key of [ctrlAlt, metaAlt]) {
       assert.deepStrictEqual(bodyOn.action(key, path), REAL_FILE_INTENT);
@@ -212,7 +210,7 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
     line: undefined,
     link: true,
   });
-  console.log("linkHovers: 清单内 choose/default 与 real 两轴矩阵、清单外原行为、发帧字段 ✓");
+  console.log("linkHovers: 清单内普通 choose / Alt 本机原件 / Ctrl 默认程序、清单外原行为、发帧字段 ✓");
 
   // 辅助 Markdown：配置关闭时普通 / Ctrl/Cmd/Shift 只读，Alt 本机原件；配置打开后普通
   // 与 Shift 本机原件，Ctrl/Cmd 仍只读，Alt 仍为本机原件。键盘激活按普通单击处理。路径参数
@@ -327,24 +325,31 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
   const resolved = "D:/dev/app/out/index.html";
   const { body: bodyOffZh, auxiliary: auxiliaryOff, direct: buttonOff, changes } = zhOff;
   const { body: bodyOnZh, auxiliary: auxiliaryOn, direct: buttonOn } = zhOn;
+  // 清单内正文链接：无论普通单击偏好开关，悬停都同时给 Ctrl/Cmd 默认程序与 Alt 本机
+  // 原件两行提示（完整路径在最前）。
   assert.strictEqual(
     bodyOffZh.title("D:/dev/app", path),
-    `${resolved}\n${zh.openWithDefaultHint("Ctrl")}`,
+    `${resolved}\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+  );
+  assert.strictEqual(
+    bodyOnZh.title("D:/dev/app", path),
+    `${resolved}\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+    "偏好打开后清单内正文悬停仍保留两行提示",
   );
   const bodyOnCmd = fileOpenPorts({ policy: on, texts: zh, ...cmdLabels }).body;
   assert.strictEqual(
     bodyOnCmd.title("D:/dev/app", path),
-    `${resolved}\n${zh.openWithDefaultHint("Cmd")}`,
+    `${resolved}\n${zh.openWithDefaultHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
   );
   // 英文词典同构，使用平台标签。
   const { body: bodyOffEn, auxiliary: auxiliaryEn, direct: macDirect } = enMac;
   assert.strictEqual(
     bodyOffEn.title("D:/dev/app", path),
-    `${resolved}\n${en.openWithDefaultHint("Cmd")}`,
+    `${resolved}\n${en.openWithDefaultHint("Cmd")}\n${en.openRealFileHint("Option")}`,
   );
   assert.ok(en.openWithDefaultHint("Cmd").includes("Cmd") && en.openWithDefaultHint("Cmd").includes("local original"));
 
-  // 清单外：配置关闭普通单击与 Ctrl 同为只读，只给 Alt；配置打开后普通单击为本机原件，
+  // 清单外：偏好关闭普通单击与 Ctrl 同为只读，只给 Alt；偏好打开后普通单击为本机原件，
   // 改留 Ctrl 只读提示并省掉 Alt。
   const source = "D:/dev/app/src/a.ts";
   assert.strictEqual(
@@ -356,8 +361,8 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
     `${source}\n${zh.readonlyCopyHint("Ctrl")}`,
   );
 
-  // 辅助 Markdown：清单内文件也不说明选择器或外部程序；配置关闭时普通单击已是只读，
-  // 只留 Alt 提示；配置打开后普通单击为本机原件，改留 Ctrl/Cmd 只读提示。
+  // 辅助 Markdown：清单内文件也不说明选择器或外部程序；偏好关闭时普通单击已是只读，
+  // 只留 Alt 提示；偏好打开后普通单击为本机原件，改留 Ctrl/Cmd 只读提示。
   for (const target of [path, "src/a.ts", "docs/weekly-report.pdf"]) {
     const resolved = resolvedFilePath("D:/dev/app", target);
     const expected = `${resolved}\n${zh.openRealFileHint("Alt")}`;
@@ -375,8 +380,8 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
     "辅助入口使用注入的平台标签",
   );
 
-  // 直接打开按钮：所有入口共用同一种悬停组成——配置关闭时路径 / 详情后只留 Alt；
-  // 配置打开后只留 Ctrl/Cmd 只读提示，不再按入口位置切换文案。
+  // 直接打开按钮：所有入口共用同一种悬停组成——偏好关闭时路径 / 详情后只留 Alt；
+  // 偏好打开后只留 Ctrl/Cmd 只读提示，不再按入口位置切换文案。
   assert.strictEqual(
     buttonOff.title("src/a.ts"),
     `src/a.ts\n${zh.openRealFileHint("Alt")}`,
@@ -399,7 +404,7 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
     "直接入口使用注入的平台标签",
   );
 
-  // 改动入口不跟随单击配置：悬停固定给只读与 Alt 提示，附加说明位于路径之后。
+  // 改动入口不跟随普通单击偏好：悬停固定给只读与 Alt 提示，附加说明位于路径之后。
   assert.strictEqual(
     changes.title("src/a.ts", ["文件描述"]),
     `src/a.ts\n文件描述\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openChangesHint("Alt")}`,
@@ -408,11 +413,11 @@ console.log("linkHovers: 五个端口由同一份策略 / 词典 / 平台标签�
   // 绝对路径归一（盘符保留、分隔符统一）；没有 cwd 不猜绝对位置。
   assert.strictEqual(
     bodyOffZh.title("D:/dev/app", "D:\\dev\\demo\\report.pdf"),
-    `D:/dev/demo/report.pdf\n${zh.openWithDefaultHint("Ctrl")}`,
+    `D:/dev/demo/report.pdf\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
     bodyOffZh.title(undefined, "out/index.html"),
-    `out/index.html\n${zh.openWithDefaultHint("Ctrl")}`,
+    `out/index.html\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(externalLinkHoverTitle("https://example.com/a"), "https://example.com/a");
 }

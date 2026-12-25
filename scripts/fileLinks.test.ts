@@ -430,7 +430,7 @@ console.log("fileLinks: 路径:行号重试 + 链接/芯片措辞分开 ✓");
 }
 console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解析 ✓");
 
-// ---------- 8d. 特殊配置的启用类型驱动正文 Ctrl/Cmd 与悬停（普通 choose 仍交宿主） ----------
+// ---------- 8d. 特殊配置的启用类型驱动正文单击与悬停（清单内普通 choose 不带 real） ----------
 {
   const texts = dictionaryFor("zh");
   const alt = altLabel();
@@ -444,12 +444,18 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   assert.deepStrictEqual(customBody.action({ altKey: false }, "notes.md"), { openWith: "choose" });
   assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "notes.md"), { openWith: "default" });
   assert.deepStrictEqual(customBody.action({ altKey: false, metaKey: true }, "notes.md"), { openWith: "default" });
+  assert.deepStrictEqual(
+    customBody.action({ altKey: true }, "notes.md"),
+    REAL_FILE_INTENT,
+    "自定义启用类型 Alt 只请求 VS Code 本机原件，不带 openWith",
+  );
+  assert.deepStrictEqual(customBody.action({ altKey: true }, "report.pdf"), REAL_FILE_INTENT);
   assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), READ_FILE_INTENT);
   assert.deepStrictEqual(customBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), REAL_FILE_INTENT);
   assert.strictEqual(
     customBody.title(undefined, "notes.md"),
-    ["notes.md", texts.openWithDefaultHint(modifier)].join("\n"),
-    "自定义启用类型悬停显示完整路径与 Ctrl/Cmd 默认程序提示",
+    ["notes.md", texts.openWithDefaultHint(modifier), texts.openRealFileHint(alt)].join("\n"),
+    "自定义启用类型悬停显示完整路径与 Ctrl/Cmd 默认程序、Alt 本机原件两行提示",
   );
   assert.strictEqual(
     customBody.title(undefined, "report.pdf"),
@@ -475,10 +481,25 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   );
 
   const realBody = ports(fileOpenPolicy(true, [".md"])).body;
-  assert.deepStrictEqual(realBody.action({ altKey: false }, "notes.md"), { openWith: "choose", real: true });
+  assert.deepStrictEqual(
+    realBody.action({ altKey: false }, "notes.md"),
+    { openWith: "choose" },
+    "普通单击偏好打开后清单内链接仍只发 choose，不带 real",
+  );
+  assert.deepStrictEqual(
+    realBody.action({ altKey: true }, "notes.md"),
+    REAL_FILE_INTENT,
+    "清单内 Alt 不因偏好打开而附带 openWith",
+  );
+  assert.deepStrictEqual(
+    realBody.action({ altKey: false }, "report.pdf"),
+    { openWith: "choose", real: true },
+    "普通单击偏好打开只影响清单外正文文件的普通单击",
+  );
   assert.strictEqual(
     realBody.title(undefined, "notes.md"),
-    ["notes.md", texts.openWithDefaultHint(modifier)].join("\n"),
+    ["notes.md", texts.openWithDefaultHint(modifier), texts.openRealFileHint(alt)].join("\n"),
+    "清单内悬停两行提示不随普通单击偏好隐藏",
   );
   assert.strictEqual(
     realBody.title(undefined, "report.pdf"),
@@ -490,7 +511,7 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openWith: "default" });
   assert.ok(defaultBody.title(undefined, "report.pdf").includes(texts.openWithDefaultHint(modifier)));
 }
-console.log("fileLinks: 特殊配置的启用类型驱动正文 Ctrl/Cmd 与悬停（普通 choose 仍交宿主） ✓");
+console.log("fileLinks: 特殊配置的启用类型驱动正文单击与悬停（清单内普通 choose 不带 real） ✓");
 
 // ---------- 9. 样式：可点的行内代码要有可点的样子，且仍是一枚代码芯片 ----------
 

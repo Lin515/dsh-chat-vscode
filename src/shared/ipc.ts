@@ -604,16 +604,18 @@ export type WebviewToHost =
    * 也不创建临时副本。
    *
    * `openWith` 只由正文 Markdown 锚点、行内代码与已发出的 `@文件` 发送：
-   * - `"choose"`：正文无 Ctrl/Cmd 时一律发送（含清单外），宿主按最终解析并 stat 的
-   *   路径裁决：清单内复用可用偏好或提供选择，清单外按原有
-   *   动作。可与 `real` 同现：VS Code 档据此选择本机原件或只读副本，外部程序档只开
-   *   通过校验的原件。
+   * - `"choose"`：正文无 Ctrl/Cmd 且未按 Alt 时发送（含清单外）。清单内固定只发这一轴
+   *   （不带 `real`），宿主按最终解析并 stat 的路径复用可用偏好或提供选择；清单外按
+   *   普通单击偏好决定是否与 `real` 同现：VS Code 档据此选择本机原件或只读副本，外部
+   *   程序档只开通过校验的原件。
    * - `"default"`：仅清单内且按住 Ctrl/Cmd（含与 Alt 组合）时发送，直接用系统默认
    *   程序打开通过本机校验的原件；此时宿主忽略 `real`。
+   * 正文按住 Alt 只发送 `real`、不带 `openWith`，直接请求 VS Code 本机原件，绕开记忆、
+   * 询问与外部选择（清单外同时按 Ctrl/Cmd 时同样只请求本机原件）。
    * 草稿、工具结果 / 计划 / 轨迹等辅助 Markdown、文件芯片、改动卡片、工具行与 diff
-   * 不发送 `openWith`；辅助 Markdown 与直接打开文件的按钮只按
-   * `dshChat.openRealFileOnClick` / Alt 决定是否带 `real`。正文清单外文件的 Ctrl/Cmd
-   * 仍只读、Alt 仍请求本机原件，与原有行为一致。
+   * 不发送 `openWith`；辅助 Markdown 与直接打开文件的按钮只按特殊配置「文件打开方式」
+   * 的 `FileOpenPreference.openRealFileOnClick` / Alt 决定是否带 `real`。正文清单外
+   * 文件的 Ctrl/Cmd 仍只读、Alt 仍只请求本机原件。
    */
   | {
       type: "openFile";

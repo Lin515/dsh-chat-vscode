@@ -4,24 +4,18 @@
  *
  * 端口按交互形态分为五类：
  * - 正文 Markdown（锚点、行内代码、已发出的 `@文件`）：两轴意图，含打开方式选择与
- *   系统默认程序；普通文件悬停按配置只留 Alt 或 Ctrl/Cmd 只读提示，清单内特殊类型
- *   给完整路径与 Ctrl/Cmd 默认程序提示。
+ *   系统默认程序；清单内与清单外、Alt 与 Ctrl/Cmd 的分派见 `FileOpenPolicy`。
  * - 辅助 Markdown（工具详情、计划、轨迹）：只跟随本机原件 / 只读档，不发送 `openWith`；
- *   Shift 不改变结果；配置关闭时悬停给完整路径与 Alt 提示，配置开启后改留 Ctrl/Cmd
- *   只读提示。
+ *   Shift 不改变结果；悬停只留普通单击做不到的那一档。
  * - 直接打开文件的按钮（工具行摘要、工具文件列表、补丁文件卡、无坐标文件芯片）：
  *   只跟随本机原件 / 只读档，不发送 `openWith`，始终 `diff: false`；Ctrl/Cmd/Shift 是
  *   显式只读。所有直接入口共用同一种悬停组成。
  * - 带本轮改动坐标的入口（带坐标文件芯片、改动卡片）：普通单击看 diff，Alt 本机原件，
- *   其余修饰键只读；不跟随单击配置，Ctrl/Cmd 与 Alt 两档提示始终保留。
+ *   其余修饰键只读；不跟随普通单击偏好，Ctrl/Cmd 与 Alt 两档提示始终保留。
  * - `apply_patch` 多文件目标（`patchTarget`）：有对应 diff 时普通单击跳转到该文件的
  *   diff 块（不发打开帧），Shift / Ctrl / Cmd 只读，Alt 本机原件；没有对应 diff 的
- *   目标（例如新增文件）保持原来的直接打开行为，仍由配置决定普通单击。
+ *   目标（例如新增文件）保持原来的直接打开行为，仍由普通单击偏好决定。
  *
- * `dshChat.openRealFileOnClick` 决定悬停只列普通单击做不到的那一档：关闭时普通单击
- * 与 Ctrl/Cmd 同为只读副本，省略 Ctrl/Cmd 只读提示、只留 Alt 提示；开启后普通单击
- * 打开本机原件，省略 Alt 提示、改留 Ctrl/Cmd 只读提示。普通单击看改动、跳转 diff
- * 或开合节点的入口不属于这两档，修饰键提示不随配置隐藏。
  * React 调用点经 `fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 取所需端口，不自行
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
  */
@@ -56,16 +50,20 @@ export const READ_FILE_INTENT: FileOpenIntent = Object.freeze({});
 export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as const);
 
 /**
- * 文件打开入口的单击策略（`dshChat.openRealFileOnClick`）。
+ * 文件打开入口的普通单击偏好（特殊配置「文件打开方式」的
+ * `FileOpenPreference.openRealFileOnClick`）。
  *
- * 默认单击只读、Alt 本机原件；开启后普通单击直接走本机原件那一档。策略同时决定
- * 悬停只列普通单击做不到的那一档：默认省略 Ctrl/Cmd 只读提示、保留 Alt 提示；开启后
- * 省略 Alt 提示、保留 Ctrl/Cmd 只读提示（动作本身都不受悬停影响）。
- * 只决定 VS Code 档打开本机原件还是只读副本，不改变是否进入打开方式选择器、是否用
- * 系统默认程序打开，也不改变普通单击看改动 / 开合节点 / 展开目录的入口。
+ * 只作用于正文清单外文件、辅助 Markdown 与直接打开入口：关闭时普通单击只读，悬停
+ * 省略 Ctrl/Cmd 只读提示、只留 Alt；开启后普通单击直接走本机原件，悬停省略 Alt、
+ * 改留 Ctrl/Cmd 只读。正文清单内链接不受影响：普通 / Shift 单击固定发
+ * `openWith: "choose"`（不带 `real`），Alt 只发 `real: true` 直接走 VS Code 本机
+ * 原件（绕开记忆、询问与外部选择），Ctrl/Cmd（含与 Alt 组合）发
+ * `openWith: "default"`，悬停固定给默认程序与 Alt 本机原件两行提示。清单外 Alt 同样
+ * 只发 `real: true`，Ctrl/Cmd 只读，Ctrl/Cmd+Alt 本机原件。看改动、跳转 diff 与
+ * 开合节点的入口不随它隐藏修饰键提示。
  */
 export interface FileOpenPolicy {
-  /** 单击（无修饰键）直接打开可编辑的本机原件。 */
+  /** 正文清单外文件、辅助 Markdown 与直接入口：单击（无修饰键）直接打开可编辑的本机原件。 */
   readonly realFileOnClick: boolean;
   /**
    * 可提供打开方式选择的启用扩展名（特殊配置里的 `FileOpenPreference.extensions`）。
@@ -78,11 +76,11 @@ export interface FileOpenPolicy {
 export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = Object.freeze({ realFileOnClick: false });
 
 /**
- * 宿主下发的单击布尔（缺省 / 坏值一律当关闭）与启用扩展名。
+ * 宿主下发的普通单击偏好（缺省 / 坏值一律当关闭）与启用扩展名。
  *
  * `extensions` 缺省时沿用默认 22 种类型；显式传入（含空数组）时，正文入口的
- * Ctrl/Cmd 与悬停按这份清单判定。普通单击仍发 `choose`，由宿主按最终 stat 的路径
- * 与权威偏好裁决，界面不在这里拦截。
+ * 单击动作与悬停按这份清单判定。清单内普通单击固定发 `choose`，由宿主按最终 stat 的
+ * 路径与权威偏好裁决，界面不在这里拦截。
  */
 export function fileOpenPolicy(
   realFileOnClick: boolean | undefined,
@@ -95,9 +93,9 @@ export function fileOpenPolicy(
 
 /** 入口端口需要的悬停文案；完整词典结构兼容此形状。 */
 export interface FileOpenTexts {
-  /** 非清单文件：Alt 打开可编辑的本机原件。 */
+  /** 按住 Alt 打开可编辑的本机原件（清单内正文链接与普通文件悬停共用）。 */
   readonly openRealFileHint: (alt: string) => string;
-  /** 清单内文件正文入口：Ctrl/Cmd 直接用系统默认程序打开本机原件。 */
+  /** 清单内正文入口：按住 Ctrl/Cmd 用系统默认程序打开本机原件。 */
   readonly openWithDefaultHint: (modifier: string) => string;
   /** 按住 Ctrl/Cmd 单击打开只读副本。 */
   readonly readonlyCopyHint: (modifier: string) => string;
@@ -119,7 +117,7 @@ interface FileOpenOptions {
 export interface MarkdownFileOpenPort {
   /** 点击这一下如何打开；`openWith` 由目标路径是否属于选择器清单决定。 */
   action(event: FileOpenModifiers, path: string): FileOpenIntent;
-  /** 普通文件给完整路径与 Alt 提示；特殊类型给完整路径与 Ctrl/Cmd 默认程序提示。 */
+  /** 悬停标题：完整路径加该入口的快捷键提示。 */
   title(cwd: string | undefined, path: string): string;
 }
 
@@ -177,12 +175,16 @@ function bodyIntent(
   policy: FileOpenPolicy,
 ): FileOpenIntent {
   const modifier = event.ctrlKey === true || event.metaKey === true;
+  const special = offersOpenChoice(path, policy.extensions);
   if (modifier) {
-    if (offersOpenChoice(path, policy.extensions)) return { openWith: "default" };
+    if (special) return { openWith: "default" };
     return event.altKey ? REAL_FILE_INTENT : READ_FILE_INTENT;
   }
-  if (policy.realFileOnClick || event.altKey) return { openWith: "choose", real: true };
-  return { openWith: "choose" };
+  // Alt 一律只请求 VS Code 本机原件，不再让宿主按 openWith 走记忆、询问或外部选择。
+  if (event.altKey) return REAL_FILE_INTENT;
+  // 清单内普通单击固定进入打开方式选择（不带 real），不跟随普通单击偏好。
+  if (special) return { openWith: "choose" };
+  return policy.realFileOnClick ? { openWith: "choose", real: true } : { openWith: "choose" };
 }
 
 /** 同一份策略下的四个入口；只有带坐标的入口可以请求对比。 */
@@ -220,7 +222,12 @@ export function fileOpenPorts({
         if (!offersOpenChoice(path, policy.extensions)) {
           return [display, ...directCopyHints, ...altHints].join("\n");
         }
-        return [display, texts.openWithDefaultHint(modifier)].join("\n");
+        // 清单内正文链接的悬停固定列出默认程序与本机原件两档，不随普通单击偏好隐藏。
+        return [
+          display,
+          texts.openWithDefaultHint(modifier),
+          texts.openRealFileHint(alt),
+        ].join("\n");
       },
     },
     auxiliary: {

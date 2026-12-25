@@ -100,7 +100,7 @@ export async function run(): Promise<{ checks: number }> {
     readonly ctrl: boolean;
     readonly alt: boolean;
   };
-/** 正文矩阵：Shift 不改变结果；Ctrl/Cmd 在清单内走 default，清单外只读 / Alt 本机原件。 */
+/** 正文矩阵：Shift 不改变结果；Alt 一律只请求本机原件；Ctrl/Cmd 在清单内走 default，清单外只读。 */
   const combos: readonly Combo[] = [
     { name: "普通单击", modifiers: {}, ctrl: false, alt: false },
     { name: "Shift+单击", modifiers: { shiftKey: true }, ctrl: false, alt: false },
@@ -113,18 +113,20 @@ export async function run(): Promise<{ checks: number }> {
     { name: "Cmd+Alt+单击", modifiers: { metaKey: true, altKey: true }, ctrl: true, alt: true },
   ];
   /**
-   * 正文入口预期：清单内无 Ctrl/Cmd 一律 choose（real=设置||Alt），Ctrl/Cmd 一律
-   * default（含与 Alt 同按，不带 real）；清单外无 Ctrl/Cmd 仍发 choose（由宿主按
-   * 最终 stat 裁决），Ctrl/Cmd 只读，Ctrl/Cmd+Alt 按 Alt 本机原件。
+   * 正文入口预期：清单内无 Ctrl/Cmd 且未按 Alt 时固定只发 choose（不带 real，不跟随
+   * 普通单击偏好），Ctrl/Cmd 一律 default（含与 Alt 同按，不带 real）；清单外无
+   * Ctrl/Cmd 仍发 choose（由宿主按最终 stat 裁决，偏好打开时附带 real），Ctrl/Cmd
+   * 只读。Alt 无论清单内外都只发 real（不带 openWith）；Ctrl/Cmd+Alt 的清单外文件
+   * 同样只请求本机原件。
    */
   const expectedBody = (list: boolean, policy: boolean, combo: Combo): OpenExtra => {
     if (combo.ctrl) {
       if (list) return { openWith: "default" };
       return combo.alt ? { real: true } : {};
     }
-    return policy || combo.alt
-      ? { openWith: "choose", real: true }
-      : { openWith: "choose" };
+    if (combo.alt) return { real: true };
+    if (list) return { openWith: "choose" };
+    return policy ? { openWith: "choose", real: true } : { openWith: "choose" };
   };
 
   try {
@@ -161,6 +163,18 @@ export async function run(): Promise<{ checks: number }> {
         { label: "源码行内代码", element: findText("code > button.file-mention", "a.ts"), path: code, line: undefined, list: false },
       ];
       for (const target of targets) {
+        const expectedTitle = target.list
+          ? [target.path, texts.openWithDefaultHint(modifierLabel()), texts.openRealFileHint(altLabel())].join("\n")
+          : [
+              target.path,
+              ...(policy.realFileOnClick
+                ? [texts.readonlyCopyHint(modifierLabel())]
+                : [texts.openRealFileHint(altLabel())]),
+            ].join("\n");
+        check(
+          target.element.title === expectedTitle,
+          `${policyLabel} ${target.label} 悬停：期望 ${JSON.stringify(expectedTitle)}，实际 ${JSON.stringify(target.element.title)}`,
+        );
         for (const combo of combos) {
           click(
             target.element,
@@ -172,22 +186,53 @@ export async function run(): Promise<{ checks: number }> {
       }
     }
 
-    // 保持同一条正文，模拟特殊配置回帧：移除内置项、启用自定义项，再清空清单。
-    for (const extensions of [[".ts"], []]) {
-      render(withPolicy(fileOpenPolicy(false, extensions), <Message message={body} />));
-      const manual = find(`a[href="${pdf}"]`);
-      const source = findText("code > button.file-mention", "a.ts");
-      check(
-        !manual.title.includes(texts.openWithDefaultHint(modifierLabel())),
-        "移除 PDF 后悬停不再提示 Ctrl/Cmd 默认程序",
-      );
-      click(manual, { ctrlKey: true }, open(pdf, undefined), "移除 PDF 后 Ctrl 只读");
-      const enabled = extensions.includes(".ts");
-      check(
-        source.title.includes(texts.openWithDefaultHint(modifierLabel())) === enabled,
-        "自定义类型悬停的 Ctrl/Cmd 默认程序提示随清单更新",
-      );
-      click(source, { metaKey: true }, open(code, undefined, enabled ? { openWith: "default" } : {}), "自定义类型 Cmd 随清单更新");
+    // 保持同一条正文，模拟特殊配置回帧：移除内置项、启用自定义项，再清空清单；普通
+    // 单击偏好打开时清单内自定义类型仍只发 choose（不带 real），Alt 仍只请求本机原件。
+    for (const policy of [false, true]) {
+      for (const extensions of [[".ts"], []]) {
+        const enabled = extensions.includes(".ts");
+        const policyLabel = policy ? "偏好打开" : "偏好关闭";
+        render(withPolicy(fileOpenPolicy(policy, extensions), <Message message={body} />));
+        const manual = find(`a[href="${pdf}"]`);
+        const source = findText("code > button.file-mention", "a.ts");
+        check(
+          !manual.title.includes(texts.openWithDefaultHint(modifierLabel())),
+          `${policyLabel} 移除 PDF 后悬停不再提示 Ctrl/Cmd 默认程序`,
+        );
+        check(
+          manual.title ===
+            [pdf, ...(policy ? [texts.readonlyCopyHint(modifierLabel())] : [texts.openRealFileHint(altLabel())])].join("\n"),
+          `${policyLabel} 移除 PDF 后悬停按普通单击偏好只留一档：${manual.title}`,
+        );
+        click(manual, { ctrlKey: true }, open(pdf, undefined), `${policyLabel} 移除 PDF 后 Ctrl 只读`);
+        click(
+          manual,
+          {},
+          open(pdf, undefined, policy ? { openWith: "choose", real: true } : { openWith: "choose" }),
+          `${policyLabel} 移除 PDF 后普通单击按偏好发 choose`,
+        );
+        check(
+          source.title.includes(texts.openWithDefaultHint(modifierLabel())) === enabled,
+          `${policyLabel} 自定义类型悬停的 Ctrl/Cmd 默认程序提示随清单更新`,
+        );
+        if (enabled) {
+          check(
+            source.title ===
+              [code, texts.openWithDefaultHint(modifierLabel()), texts.openRealFileHint(altLabel())].join("\n"),
+            `${policyLabel} 自定义类型悬停始终给出两行快捷键提示：${source.title}`,
+          );
+          click(source, {}, open(code, undefined, { openWith: "choose" }), `${policyLabel} 自定义类型普通单击只发 choose`);
+          click(source, { shiftKey: true }, open(code, undefined, { openWith: "choose" }), `${policyLabel} 自定义类型 Shift+单击只发 choose`);
+        } else {
+          check(
+            source.title ===
+              [code, ...(policy ? [texts.readonlyCopyHint(modifierLabel())] : [texts.openRealFileHint(altLabel())])].join("\n"),
+            `${policyLabel} 清空清单后悬停按普通单击偏好只留一档：${source.title}`,
+          );
+        }
+        click(source, { metaKey: true }, open(code, undefined, enabled ? { openWith: "default" } : {}), `${policyLabel} 自定义类型 Cmd 随清单更新`);
+        click(source, { altKey: true }, open(code, undefined, { real: true }), `${policyLabel} 自定义类型 Alt 只请求本机原件`);
+      }
     }
 
     // 已发出的 @文件：与正文锚点 / 行内代码同矩阵；@path:line 原样带行号。
@@ -207,6 +252,18 @@ export async function run(): Promise<{ checks: number }> {
         { label: "已发送 @Office:12", element: findText("button.mention-link", `@${office}:12`), path: office, line: 12, list: true },
       ];
       for (const target of targets) {
+        const expectedTitle = target.list
+          ? [target.path, texts.openWithDefaultHint(modifierLabel()), texts.openRealFileHint(altLabel())].join("\n")
+          : [
+              target.path,
+              ...(policy.realFileOnClick
+                ? [texts.readonlyCopyHint(modifierLabel())]
+                : [texts.openRealFileHint(altLabel())]),
+            ].join("\n");
+        check(
+          target.element.title === expectedTitle,
+          `${policyLabel} ${target.label} 悬停：期望 ${JSON.stringify(expectedTitle)}，实际 ${JSON.stringify(target.element.title)}`,
+        );
         for (const combo of combos) {
           click(
             target.element,
