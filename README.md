@@ -131,9 +131,13 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 在命令面板运行「DSH: 特殊配置」，点击设置项 `dshChat.openRealFileOnClick` 说明中的「打开特殊配置」，或从「更多操作」菜单选择「特殊配置」，打开含两个页签的面板：
 
 - **工具栏保留优先级**：调整窄窗口优先保留哪些项目，不改变它们的左右位置。默认布局不变；如想让会话累计 **Token 用量** 紧挨上下文圆环，启用它并隐藏「上下文数值」。悬停于上下文圆环可查看精确的占用量与容量。
-- **文件类型打开方式**：默认启用 22 种文件后缀（`.doc`、`.docx`、`.docm`、`.xls`、`.xlsx`、`.xlsm`、`.ppt`、`.pptx`、`.pptm`、`.odt`、`.ods`、`.odp`、`.rtf`、`.wps`、`.et`、`.dps`、`.html`、`.htm`、`.xhtml`、`.shtml`、`.pdf`、`.epub`），可以添加其他文件类型（例如输入 `.csv` 或 `csv`），也可以移除包括默认项在内的任意项；移除后可从输入框重新添加。每个类型可设为「每次询问」，或记住一种打开方式：在 VS Code 中打开、用系统默认程序打开，或在本地 Windows 上用其他程序打开…。「恢复默认」会恢复默认的 22 种后缀，并把所有类型清为「每次询问」；工具栏页签的「恢复默认」只重置工具栏。
-- 特殊配置保存在 VS Code 全局状态中，启用 VS Code Settings Sync 时随账户同步。升级后，若尚无新的文件偏好记录，旧版全局用户设置 `dshChat.fileOpenChoices` 中属于默认 22 种类型且取值合法的项会一次性导入；已有新偏好不会被覆盖。无效或未知后缀的旧项丢弃。取值合法但当前环境不可用的项（如非 Windows 上的「用其他程序打开」、远程窗口中的外部程序）仍会导入保留，新设置的不可用方式也同样保留；使用时暂按「每次询问」处理，不会删除，该类型旁会提示「已记住的方式当前不可用，将临时询问」。
-- 新增文件类型与默认 22 种类型同等支持打开方式选择，以及正文链接的 `Ctrl/Cmd` 直接请求系统默认程序。为安全起见，自定义类型使用已记住的系统默认程序或按住 `Ctrl/Cmd` 单击时，打开前需要确认；在打开方式选择器中当次明确选择「用系统默认程序打开」可直接打开，用其他程序或 VS Code 打开无需该确认。
+- **文件类型打开方式**：输入 `.csv` 或 `csv` 即可添加类型。任何类型都可移除，包括默认项。移除会清除该类型的记忆，重新添加后默认为「每次询问」。也可为每种类型指定 VS Code、系统默认程序或其他程序（仅限本地 Windows）。
+
+两个页签可分别「恢复默认」。文件类型页签会清除全部记忆并恢复默认的 22 种后缀：`.doc`、`.docx`、`.docm`、`.xls`、`.xlsx`、`.xlsm`、`.ppt`、`.pptx`、`.pptm`、`.odt`、`.ods`、`.odp`、`.rtf`、`.wps`、`.et`、`.dps`、`.html`、`.htm`、`.xhtml`、`.shtml`、`.pdf`、`.epub`。
+
+**同步与迁移**：启用 VS Code 设置同步后，两项偏好随账户同步。若尚未保存文件偏好，扩展会从旧版用户设置 `dshChat.fileOpenChoices` 一次性导入默认类型的有效选择，不读取工作区设置。当前环境不支持的选择会保留并标注，打开时暂按「每次询问」处理。
+
+**自定义类型的安全确认**：按住 `Ctrl/Cmd` 单击正文链接，或使用已记住的系统默认程序时，需要先确认。在选择器中明确选择程序时不再重复确认。
 
 ### 输入、引用与附件
 
@@ -322,9 +326,13 @@ Open the notification drawer with **Show history**, **DSH: View Notifications**,
 Run **DSH: Special Settings** from the Command Palette, click **Open Special Settings** in the description of `dshChat.openRealFileOnClick`, or choose **Special Settings** from the **More Actions** menu to open a panel with two tabs:
 
 - **Toolbar retention priority**: choose what stays visible first in narrow views without changing where items appear. The default layout is unchanged. To put the session's cumulative **Token usage** beside the context ring, enable it and hide **Context numbers**. Hover over the ring for exact context usage and capacity.
-- **File type opening methods**: 22 extensions are enabled by default (`.doc`, `.docx`, `.docm`, `.xls`, `.xlsx`, `.xlsm`, `.ppt`, `.pptx`, `.pptm`, `.odt`, `.ods`, `.odp`, `.rtf`, `.wps`, `.et`, `.dps`, `.html`, `.htm`, `.xhtml`, `.shtml`, `.pdf`, `.epub`). You can add other file types (for example, enter `.csv` or `csv`) and remove any entry, including defaults; a removed type can be added back from the input. Each type can be set to **Ask every time** or remember one opening method: **Open in VS Code**, **Open with default app**, or (on local Windows) **Open with another app…**. **Reset to defaults** on this tab restores the 22 default extensions and sets every type back to **Ask every time**; **Reset to defaults** on the toolbar tab resets only the toolbar.
-- Special Settings are stored in VS Code global state and follow your account when VS Code Settings Sync is enabled. After upgrading, if no new file preference record exists yet, valid global entries from the old user setting `dshChat.fileOpenChoices` that use one of the 22 default extensions are imported once; existing new preferences are not overwritten. Old entries with invalid values or unknown suffixes are discarded. Valid entries that are unavailable in the current environment (such as **Open with another app…** on non-Windows platforms or external apps in remote windows) are still imported and kept, and unavailable methods in new settings are kept as well; both are temporarily treated as **Ask every time** when used, without being deleted; the type then shows **Saved choice is unavailable here; you'll be asked each time**.
-- Added file types get the same opening-method chooser and the same `Ctrl/Cmd` direct-to-default-app behavior on message-body links as the 22 defaults. For safety, custom file types ask for confirmation before opening when using a saved default-app choice or `Ctrl/Cmd`-clicking; choosing **Open with default app** explicitly in the chooser for that click opens directly, and opening with another app or in VS Code does not need that confirmation.
+- **File type opening methods**: enter `.csv` or `csv` to add a type. You can remove any type, including defaults. Removing a type clears its saved choice, so adding it back restores **Ask every time**. You can also choose VS Code, the system default app, or another app (local Windows only) for each type.
+
+**Reset to defaults** affects only the current tab. On the file types tab it clears all saved choices and restores the 22 default extensions: `.doc`, `.docx`, `.docm`, `.xls`, `.xlsx`, `.xlsm`, `.ppt`, `.pptx`, `.pptm`, `.odt`, `.ods`, `.odp`, `.rtf`, `.wps`, `.et`, `.dps`, `.html`, `.htm`, `.xhtml`, `.shtml`, `.pdf`, `.epub`.
+
+**Sync and migration**: enable VS Code Settings Sync to sync both preferences with your account. If no file preferences are saved yet, the extension imports valid choices for default types once from the old `dshChat.fileOpenChoices` user setting, ignoring workspace settings. Unavailable choices stay saved and are marked in the panel. Until they become available, VS Code asks each time.
+
+**Safety check for custom types**: opening a message link with `Ctrl/Cmd`-click or a saved default-app choice requires confirmation. Choosing an app explicitly in the picker does not require a second confirmation.
 
 ### Input, references and attachments
 
