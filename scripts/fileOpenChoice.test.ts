@@ -573,7 +573,6 @@ async function scenario(options: Scenario = {}) {
     state,
     fileOpenStored: storedPreference,
     fileOpenPreferenceWrites: Promise.resolve(),
-    fileOpenWriteInFlight: false,
     fileOpenStorageTrusted: true,
     scopes: new Map([[SESSION, { sessionId: SESSION, workingDirectory: baseDir }]]),
     sessionCwds: new Map(),

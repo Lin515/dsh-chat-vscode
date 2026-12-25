@@ -338,12 +338,16 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     assert.deepEqual(filePreferenceFromLatest(frames).choices, {});
 
     // 另一个窗口直接更新了存储。
+    const syncedToolbar: ToolbarPreference = {
+      enabled: [...DEFAULT_TOOLBAR_PREFERENCE.enabled, "tokens:full"], hidden: [],
+    };
+    await state.update(key, syncedToolbar);
     await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".exe"], removed: [], choices: { ".exe": "vscode" } });
     const beforeRefresh = frames.length;
     await controller.handle({ type: "refreshSpecialPreferences" }, "v");
     const refreshed = relevantFrames(frames.slice(beforeRefresh));
     assert.deepEqual(refreshed, [
-      { target: "v", frame: preference(DEFAULT_TOOLBAR_PREFERENCE) },
+      { target: "v", frame: preference(syncedToolbar) },
       { target: "v", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" }) },
     ], "refreshSpecialPreferences 只回发两帧权威值，不重复回 ui/openPanel");
     assert.ok(!refreshed.some(({ frame }) => frame.type === "ui/openPanel"));
@@ -360,6 +364,24 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     assert.equal(opened[2]?.frame.type, "ui/openPanel");
 
     // 写入前重读：先并入其它窗口的更新，再应用本次动作，不覆盖别人。
+    await state.update(key, DEFAULT_TOOLBAR_PREFERENCE);
+    await controller.handle({ type: "toolbar/change", action: { type: "hide", id: "attach:full" } }, "v");
+    const committed = {
+      enabled: DEFAULT_TOOLBAR_PREFERENCE.enabled.filter(id => id !== "attach:full"),
+      hidden: ["tokens:full", "attach:full"],
+    } satisfies ToolbarPreference;
+    assert.deepEqual(state.get(key), committed, "工具栏动作应合并另一窗口的新值");
+    state.setOptimistic(true);
+    state.beforeNextUpdate(async () => {
+      await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+      throw new Error("模拟工具栏写入失败");
+    });
+    const beforeFailure = frames.length;
+    await controller.handle({ type: "toolbar/change", action: { type: "reset" } }, "v");
+    assert.deepEqual(relevantFrames(frames.slice(beforeFailure)).filter(({frame}) => frame.type === "toolbar/preference"), [
+      { target: "v", frame: preference(committed) },
+      { target: "v", frame: preference(committed) },
+    ], "写入中刷新与失败后回滚都不能显示未提交的工具栏值");
     await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".ps1"], removed: [], choices: {} });
     await controller.handle({ type: "fileOpen/change", action: { type: "set", extension: ".ps1", choice: "externalDefault" } }, "v");
     assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {

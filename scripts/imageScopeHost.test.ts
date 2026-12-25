@@ -1,10 +1,12 @@
 /** 图片执行世界的宿主行为回归；只驱动真控制器方法和 fake transport，不启动 DSH。 */
 import assert from "node:assert/strict";
 import { ChatController } from "../src/dsh/controller";
+import { EMPTY_FILE_OPEN_PREFERENCE } from "../src/dsh/fileOpenPreferences";
 import { HostFileAccess } from "../src/dsh/remoteFiles";
 import type { SelectionContext } from "../src/dsh/selectionContext";
 import { createTrajectoryResultWatchManager } from "../src/dsh/trajectoryResultWatch";
 import type { HostToWebview, WebviewToHost } from "../src/shared/ipc";
+import { DEFAULT_TOOLBAR_PREFERENCE } from "../src/shared/toolbarPreference";
 
 type ImageFrame = Extract<HostToWebview, { type: "images/resolved" }>;
 interface Harness {
@@ -15,6 +17,8 @@ interface Harness {
   listeners: Set<(target: string, frame: HostToWebview) => void>;
   viewSessions: Map<string, string>;
   readyViews: Set<string>;
+  toolbarPreference: typeof DEFAULT_TOOLBAR_PREFERENCE;
+  fileOpenStored: typeof EMPTY_FILE_OPEN_PREFERENCE;
   copyFailureWatermarks: Map<string, number>;
   trajectoryResults: ReturnType<typeof createTrajectoryResultWatchManager>;
   pendingNotificationsOpen: boolean;
@@ -134,7 +138,9 @@ assert.equal(response.connectionId, pendingId);
 assert.deepEqual(response.urls, {}, "迟到结果只结算原请求，不能泄漏旧图片字节");
 console.log("image-scope-host: 在途换代后原请求结算但不回旧字节 ✓");
 
-// 该夹具绕过构造器；补齐 ready 新增的真实结果观察器，保留生产生命周期约束。
+// 该夹具绕过构造器；补齐 ready 使用的偏好初值和真实结果观察器。
+c.toolbarPreference = DEFAULT_TOOLBAR_PREFERENCE;
+c.fileOpenStored = EMPTY_FILE_OPEN_PREFERENCE;
 c.trajectoryResults = createTrajectoryResultWatchManager();
 c.readyViews = new Set();
 c.copyFailureWatermarks = new Map();

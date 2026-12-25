@@ -1074,6 +1074,7 @@ export class ChatController implements vscode.Disposable {
   /** 底栏显示偏好以最近一次成功持久化的值为准；各视图的动作共用一条写入队列。 */
   private toolbarPreference: ToolbarPreference;
   private toolbarPreferenceWrites = Promise.resolve();
+  private toolbarStorageTrusted = true;
   /**
    * 文件打开偏好（相对默认清单的增删差量 + 已记住方式），存 globalState。
    *
@@ -1087,7 +1088,6 @@ export class ChatController implements vscode.Disposable {
    * Memento.update 可能在异步成功前就改了 `get` 的可见值：写入处理中不回读存储；
    * 写失败后存储可能残留未提交值，在下一次成功写入前也不回读（只用内存权威值）。
    */
-  private fileOpenWriteInFlight = false;
   private fileOpenStorageTrusted = true;
   /**
    * 每窗口「界面本地复制失败」请求号的已见水位（见 `reportImageCopyFailure`）。
@@ -1942,21 +1942,9 @@ export class ChatController implements vscode.Disposable {
       const migrated = migrateLegacyFileOpenChoices(legacyGlobalFileOpenChoices());
       if (Object.keys(migrated).length > 0) {
         this.fileOpenStored = normalizeStoredFileOpenPreference({ choices: migrated });
-        const initial = this.fileOpenStored;
-        this.fileOpenWriteInFlight = true;
-        this.fileOpenPreferenceWrites = Promise.resolve(
-          this.state.update(FILE_OPEN_PREFERENCE_KEY, initial),
-        ).then(
-          () => {
-            this.fileOpenWriteInFlight = false;
-            this.fileOpenStorageTrusted = true;
-          },
-          (error: unknown) => {
-            this.fileOpenWriteInFlight = false;
-            this.fileOpenStorageTrusted = false;
-            log(`[fileOpen] 迁移旧文件打开方式失败：${error instanceof Error ? error.message : String(error)}`);
-          },
-        );
+        this.fileOpenPreferenceWrites = this.persistFileOpenPreference(this.fileOpenStored).catch((error) => {
+          log(`[fileOpen] 迁移旧文件打开方式失败：${this.describeError(error)}`);
+        });
       } else {
         this.fileOpenStored = EMPTY_FILE_OPEN_PREFERENCE;
       }
@@ -2509,7 +2497,13 @@ export class ChatController implements vscode.Disposable {
     this.openActivePanel(TOOLBAR_PREFERENCES_PANEL);
   }
 
+  private refreshToolbarPreference(): void {
+    if (!this.toolbarStorageTrusted) return;
+    this.toolbarPreference = normalizeToolbarPreference(this.state.get(TOOLBAR_PREFERENCE_KEY));
+  }
+
   private emitToolbarPreference(viewId: string): void {
+    this.refreshToolbarPreference();
     this.emitToView(viewId, { type: "toolbar/preference", preference: this.toolbarPreference });
   }
 
@@ -2520,7 +2514,7 @@ export class ChatController implements vscode.Disposable {
    * （例如迁移写失败 / 刚启动还没落盘）时保留内存值，不回退成默认。
    */
   private refreshFileOpenPreference(): void {
-    if (!this.fileOpenStorageTrusted || this.fileOpenWriteInFlight) return;
+    if (!this.fileOpenStorageTrusted) return;
     const raw = this.state.get(FILE_OPEN_PREFERENCE_KEY);
     if (raw === undefined) return;
     const stored = normalizeStoredFileOpenPreference(raw);
@@ -2541,45 +2535,50 @@ export class ChatController implements vscode.Disposable {
     this.emitToView(viewId, { type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
   }
 
-  private changeFileOpenPreference(viewId: string, action: unknown): Promise<void> {
+  private async persistFileOpenPreference(next: StoredFileOpenPreference): Promise<void> {
+    this.fileOpenStorageTrusted = false;
+    await this.state.update(FILE_OPEN_PREFERENCE_KEY, next);
+    this.fileOpenStored = next;
+    this.fileOpenStorageTrusted = true;
+  }
+
+  /** 面板和打开选择器共用同一写队列；只有面板需要在未写入时回显旧值。 */
+  private changeFileOpenPreference(action: unknown, viewId?: string): Promise<boolean> {
     const write = this.fileOpenPreferenceWrites.then(async () => {
       // 到队首先并入其它窗口的最新存储值，再应用本次动作；避免拿旧快照覆盖别人。
       this.refreshFileOpenPreference();
       const isReset = isRecord(action) && action.type === "reset";
       const next = applyFileOpenPreferenceAction(this.fileOpenStored, action);
       if (next === this.fileOpenStored && !isReset) {
-        this.emitFileOpenPreference(viewId);
-        return;
+        if (viewId) this.emitFileOpenPreference(viewId);
+        return false;
       }
-      this.fileOpenWriteInFlight = true;
       try {
-        await this.state.update(FILE_OPEN_PREFERENCE_KEY, next);
+        await this.persistFileOpenPreference(next);
       } catch (error) {
-        this.fileOpenWriteInFlight = false;
-        this.fileOpenStorageTrusted = false;
         this.log(`[fileOpen] 保存文件打开偏好失败：${this.describeError(error)}`);
         // 写入失败不改内存权威：向发起视图回发旧值，让界面回滚。
-        this.emitFileOpenPreference(viewId);
+        if (viewId) this.emitFileOpenPreference(viewId);
         void vscode.window.showErrorMessage(vscode.l10n.t("Failed to save file opening preferences."));
-        return;
+        return false;
       }
-      this.fileOpenWriteInFlight = false;
-      this.fileOpenStorageTrusted = true;
-      this.fileOpenStored = next;
       this.emitAll({ type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
+      return true;
     });
-    this.fileOpenPreferenceWrites = write.catch(() => {});
+    this.fileOpenPreferenceWrites = write.then(() => undefined, () => undefined);
     return write;
   }
 
   private changeToolbarPreference(viewId: string, action: unknown): Promise<void> {
     const write = this.toolbarPreferenceWrites.then(async () => {
       // 到队首再读权威值，避免来自不同视图的动作互相覆盖。
+      this.refreshToolbarPreference();
       const next = applyToolbarPreferenceAction(this.toolbarPreference, action);
       if (next === this.toolbarPreference) {
         this.emitToolbarPreference(viewId);
         return;
       }
+      this.toolbarStorageTrusted = false;
       try {
         await this.state.update(TOOLBAR_PREFERENCE_KEY, next);
       } catch (error) {
@@ -2588,6 +2587,7 @@ export class ChatController implements vscode.Disposable {
         return;
       }
       this.toolbarPreference = next;
+      this.toolbarStorageTrusted = true;
       this.emitAll({ type: "toolbar/preference", preference: next });
     });
     // 即使投递异常，下一条动作也继续；调用方仍会收到这一条的异常。
@@ -10882,7 +10882,7 @@ export class ChatController implements vscode.Disposable {
         break;
 
       case "fileOpen/change":
-        await this.changeFileOpenPreference(viewId, message.action);
+        await this.changeFileOpenPreference(message.action, viewId);
         break;
 
       case "refreshSpecialPreferences":
@@ -14504,15 +14504,15 @@ export class ChatController implements vscode.Disposable {
     // `default` 是明确要求系统默认程序：最终 Host 目标若不在启用清单内（比如 "file:line"
     // 回退到了另一个文件，或 Host 映射出的绝对路径拼写不同），安全停止并提示，不能
     // 转而打开 VS Code。`choose` 只有最终目标在启用清单内才弹选择器，否则沿用普通流程。
-    this.refreshFileOpenPreference();
-    const filePreference = this.currentFileOpenPreference();
-    const enabledExtensions = filePreference.extensions;
-    const targetExtension = fileOpenExtension(opened.stat.absolutePath, enabledExtensions);
+    // 不走正文选择器的入口无需读取或展开偏好清单。
+    if (explicitOpenWith) this.refreshFileOpenPreference();
+    const filePreference = explicitOpenWith ? this.currentFileOpenPreference() : undefined;
+    const targetExtension = filePreference && fileOpenExtension(opened.stat.absolutePath, filePreference.extensions);
     let choice: FileOpenChoice = "vscode";
     let remember = false;
     let rememberedChoice = false;
     let pickedThisTime = false;
-    if (explicitOpenWith === "choose" && targetExtension !== undefined) {
+    if (explicitOpenWith === "choose" && filePreference && targetExtension !== undefined) {
       const remembered = effectiveFileOpenChoice(filePreference, targetExtension);
       if (remembered !== undefined) {
         this.log(`[open] 使用已记住的打开方式：${targetExtension} → ${remembered}`);
@@ -14535,7 +14535,7 @@ export class ChatController implements vscode.Disposable {
         pickedThisTime = true;
       }
     } else if (explicitOpenWith === "default") {
-      if (targetExtension === undefined || !filePreference.available.includes("externalDefault")) {
+      if (targetExtension === undefined || !filePreference?.available.includes("externalDefault")) {
         this.reportExternalFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
         return;
       }
@@ -14789,41 +14789,11 @@ export class ChatController implements vscode.Disposable {
    * 不弹已记住提示。成功才广播所有视图；失败只记日志并提示，权威状态不变。
    */
   private async saveRememberedFileOpenChoice(extension: string, choice: FileOpenChoice): Promise<void> {
-    const write = this.fileOpenPreferenceWrites.then(async () => {
-      this.refreshFileOpenPreference();
-      const current = this.fileOpenStored;
-      const next = applyFileOpenPreferenceAction(current, { type: "set", extension, choice });
-      if (next === current) return false;
-      this.fileOpenWriteInFlight = true;
-      try {
-        await this.state.update(FILE_OPEN_PREFERENCE_KEY, next);
-      } catch (error) {
-        this.fileOpenWriteInFlight = false;
-        this.fileOpenStorageTrusted = false;
-        throw error;
-      }
-      this.fileOpenWriteInFlight = false;
-      this.fileOpenStorageTrusted = true;
-      this.fileOpenStored = next;
-      this.emitAll({ type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
-      return true;
-    });
-    // 本次错误交给调用者报告，不阻塞下一次写入。
-    this.fileOpenPreferenceWrites = write.then(() => undefined, () => undefined);
-    try {
-      const saved = await write;
-      if (!saved) return;
-      this.log(`[open] 已记住 ${extension} 的打开方式：${choice}`);
-      void vscode.window.showInformationMessage(
-        vscode.l10n.t(
-          "Remembered how to open {0}. To change or clear it, open Special Settings.",
-          extension,
-        ),
-      );
-    } catch (error) {
-      this.log(`[open] 无法记住 ${extension} 的打开方式：${this.describeError(error)}`);
-      void vscode.window.showErrorMessage(vscode.l10n.t("Failed to save file opening preferences."));
-    }
+    if (!await this.changeFileOpenPreference({ type: "set", extension, choice })) return;
+    this.log(`[open] 已记住 ${extension} 的打开方式：${choice}`);
+    void vscode.window.showInformationMessage(
+      vscode.l10n.t("Remembered how to open {0}. To change or clear it, open Special Settings.", extension),
+    );
   }
 
   /** 自定义后缀确认后复核：扩展名仍在当前启用清单（Ctrl/Cmd default 不要求已有记忆）。 */
