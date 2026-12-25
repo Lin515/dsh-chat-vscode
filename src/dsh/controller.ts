@@ -2508,18 +2508,21 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 把 globalState 里最近一次观察到的值并入内存权威（多窗口可能各自改过）。
+   * 把 globalState 里最近一次观察到的值并入内存权威。发现其他窗口的变更时，
+   * 同步所有视图的悬停与点击规则；返回是否已广播，避免重复回复发起视图。
    *
    * 只在 `ready`、打开特殊配置面板、打开文件与写入前调用，不轮询。存储里还没有新键
    * （例如迁移写失败 / 刚启动还没落盘）时保留内存值，不回退成默认。
    */
-  private refreshFileOpenPreference(): void {
-    if (!this.fileOpenStorageTrusted) return;
+  private refreshFileOpenPreference(): boolean {
+    if (!this.fileOpenStorageTrusted) return false;
     const raw = this.state.get(FILE_OPEN_PREFERENCE_KEY);
-    if (raw === undefined) return;
+    if (raw === undefined) return false;
     const stored = normalizeStoredFileOpenPreference(raw);
-    if (sameStoredFileOpenPreference(stored, this.fileOpenStored)) return;
+    if (sameStoredFileOpenPreference(stored, this.fileOpenStored)) return false;
     this.fileOpenStored = stored;
+    this.emitAll({ type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
+    return true;
   }
 
   /** 当前权威的文件打开偏好（含按当前平台 / 远端现算的 available）。 */
@@ -2531,7 +2534,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   private emitFileOpenPreference(viewId: string): void {
-    this.refreshFileOpenPreference();
+    if (this.refreshFileOpenPreference()) return;
     this.emitToView(viewId, { type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
   }
 
@@ -2546,11 +2549,11 @@ export class ChatController implements vscode.Disposable {
   private changeFileOpenPreference(action: unknown, viewId?: string): Promise<boolean> {
     const write = this.fileOpenPreferenceWrites.then(async () => {
       // 到队首先并入其它窗口的最新存储值，再应用本次动作；避免拿旧快照覆盖别人。
-      this.refreshFileOpenPreference();
+      const broadcast = this.refreshFileOpenPreference();
       const isReset = isRecord(action) && action.type === "reset";
       const next = applyFileOpenPreferenceAction(this.fileOpenStored, action);
       if (next === this.fileOpenStored && !isReset) {
-        if (viewId) this.emitFileOpenPreference(viewId);
+        if (viewId && !broadcast) this.emitFileOpenPreference(viewId);
         return false;
       }
       try {

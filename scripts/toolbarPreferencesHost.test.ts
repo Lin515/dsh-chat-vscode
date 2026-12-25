@@ -334,8 +334,12 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
   const { controller, frames, dispose } = makeHarness(state);
   try {
     controller.bindView("v");
+    controller.bindViewKind("v", "primary");
     await controller.handle({ type: "ready" }, "v");
     assert.deepEqual(filePreferenceFromLatest(frames).choices, {});
+    controller.bindView("editor");
+    controller.bindViewKind("editor", "panel");
+    await controller.handle({ type: "ready" }, "editor");
 
     // 另一个窗口直接更新了存储。
     const syncedToolbar: ToolbarPreference = {
@@ -346,22 +350,36 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     const beforeRefresh = frames.length;
     await controller.handle({ type: "refreshSpecialPreferences" }, "v");
     const refreshed = relevantFrames(frames.slice(beforeRefresh));
+    const syncedFile = filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" });
     assert.deepEqual(refreshed, [
       { target: "v", frame: preference(syncedToolbar) },
-      { target: "v", frame: filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" }) },
-    ], "refreshSpecialPreferences 只回发两帧权威值，不重复回 ui/openPanel");
-    assert.ok(!refreshed.some(({ frame }) => frame.type === "ui/openPanel"));
+      { target: "all", frame: syncedFile },
+    ], "侧栏读到外部变更时，文件偏好同步给编辑区，不重复回发或打开面板");
+
+    const beforeRepeat = frames.length;
+    await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+    assert.deepEqual(relevantFrames(frames.slice(beforeRepeat)), [
+      { target: "v", frame: preference(syncedToolbar) },
+      { target: "v", frame: syncedFile },
+    ], "偏好未变时只回复请求视图");
 
     // 重新打开特殊配置面板也会读到最新值。
     await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [], removed: [".pdf"], choices: { ".pdf": "vscode" } });
     const beforePanel = frames.length;
     controller.openToolbarPreferences();
     const opened = relevantFrames(frames.slice(beforePanel));
-    assert.deepEqual(opened[1], {
-      target: "v",
-      frame: filePref(FILE_OPEN_EXTENSIONS.filter((ext) => ext !== ".pdf")),
-    }, "面板打开重读存储；removed 的 .pdf 记忆被规范化丢弃");
-    assert.equal(opened[2]?.frame.type, "ui/openPanel");
+    assert.deepEqual(opened, [
+      { target: "v", frame: preference(syncedToolbar) },
+      { target: "all", frame: filePref(FILE_OPEN_EXTENSIONS.filter((ext) => ext !== ".pdf")) },
+      { target: "v", frame: panel },
+    ], "移除 .pdf 并清除记忆后同步所有视图，面板仍只在活动视图打开");
+
+    await state.update(FILE_OPEN_PREFERENCE_KEY, { added: [".csv"], removed: [], choices: {} });
+    const beforeAdd = frames.length;
+    await controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".csv" } }, "v");
+    assert.deepEqual(relevantFrames(frames.slice(beforeAdd)), [
+      { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".csv"]) },
+    ], "写入前发现另一窗口已添加同一类型时只广播一次");
 
     // 写入前重读：先并入其它窗口的更新，再应用本次动作，不覆盖别人。
     await state.update(key, DEFAULT_TOOLBAR_PREFERENCE);
