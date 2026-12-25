@@ -613,6 +613,61 @@ export async function run(): Promise<{ checks: number }> {
     flushSync(() => { dispatchEscape(new KeyboardEvent("keydown", { key: "Escape" })); });
     check(closes === 2, "ESC 走模态层关闭");
     check(frames.length === 0 || frames.every((frame) => typeof frame === "object"), "测试未发出无关帧");
+
+    // ---------- 页签记忆：点击 / 键盘切换后重开恢复，首次与非法值回落工具栏 ----------
+    const tabStorageKey = "dsh.specialPreferences.tab";
+    const tabStorage = window.localStorage;
+    const selectedTab = (): "toolbar" | "file" => {
+      const buttons = tabs();
+      const selected = buttons.find((button) => button.getAttribute("aria-selected") === "true");
+      return selected === buttons[1] ? "file" : "toolbar";
+    };
+    const keydown = (target: HTMLElement, key: string): void => {
+      flushSync(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      });
+    };
+    tabStorage.removeItem(tabStorageKey);
+    open(toolbar, file);
+    check(selectedTab() === "toolbar" && tabStorage.getItem(tabStorageKey) === null, "首次打开默认工具栏且打开本身不写偏好");
+    click(tabs()[1]!);
+    check(selectedTab() === "file" && tabStorage.getItem(tabStorageKey) === "file", "点击切到文件页签并记住");
+    open(toolbar, file);
+    check(selectedTab() === "file" && tabs()[1]!.tabIndex === 0, "关闭重开后恢复上次点击的文件页签");
+    tabs()[1]!.focus();
+    keydown(tabs()[1]!, "ArrowLeft");
+    check(
+      selectedTab() === "toolbar" && document.activeElement === tabs()[0] && tabStorage.getItem(tabStorageKey) === "toolbar",
+      "键盘切回工具栏并记住",
+    );
+    open(toolbar, file);
+    check(selectedTab() === "toolbar" && tabs()[0]!.tabIndex === 0, "关闭重开后恢复上次键盘选中的工具栏页签");
+    keydown(tabs()[0]!, "End");
+    check(selectedTab() === "file" && tabStorage.getItem(tabStorageKey) === "file", "键盘 End 切到文件页签并记住");
+    open(toolbar, file);
+    check(selectedTab() === "file", "关闭重开后保留键盘切换的页签");
+    // 只记页签，不记筛选 / 添加输入内容。
+    flushSync(() => { setInput(one<HTMLInputElement>("input.file-preferences-input"), "csv"); });
+    check(tabStorage.length === 1 && tabStorage.key(0) === tabStorageKey, "输入内容不落盘，仅保存页签");
+    open(toolbar, file);
+    check(selectedTab() === "file" && one<HTMLInputElement>("input.file-preferences-input").value === "", "重开不恢复输入内容");
+    tabStorage.setItem(tabStorageKey, "bogus");
+    open(toolbar, file);
+    check(selectedTab() === "toolbar", "无法识别的值回落工具栏");
+    tabStorage.removeItem(tabStorageKey);
+    const realStorage = Object.getOwnPropertyDescriptor(window, "localStorage")!;
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } },
+    });
+    try {
+      open(toolbar, file);
+      check(selectedTab() === "toolbar", "存储不可用时回落工具栏");
+      click(tabs()[1]!);
+      check(selectedTab() === "file", "存储写入失败时本次仍可切换页签");
+    } finally {
+      Object.defineProperty(window, "localStorage", realStorage);
+    }
   } finally {
     flushSync(() => root.render(null));
     host.remove();

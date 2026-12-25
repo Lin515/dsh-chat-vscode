@@ -25,6 +25,27 @@ interface RowFocus {
   action: RowAction;
 }
 
+/** 特殊配置页签偏好的落盘键。 */
+const PREFERENCES_TAB_STORAGE_KEY = "dsh.specialPreferences.tab";
+
+/** 读上次选中的页签：没存过、无法识别或存储不可用时都回到工具栏页签。 */
+function readPreferencesTab(): PreferencesTab {
+  try {
+    return window.localStorage.getItem(PREFERENCES_TAB_STORAGE_KEY) === "file" ? "file" : "toolbar";
+  } catch {
+    return "toolbar";
+  }
+}
+
+/** 写上次选中的页签（写失败就算了，偏好不是功能）。 */
+function writePreferencesTab(tab: PreferencesTab): void {
+  try {
+    window.localStorage.setItem(PREFERENCES_TAB_STORAGE_KEY, tab);
+  } catch {
+    // 存储不可用时只在本次打开期间保留当前页签。
+  }
+}
+
 /** 只呈现宿主的权威顺序；上/下移动的是保留优先级，不是工具栏上的位置。 */
 export function ToolbarPreferences({
   preference,
@@ -47,7 +68,7 @@ export function ToolbarPreferences({
   const toolbarTabRef = useRef<HTMLButtonElement>(null);
   const fileTabRef = useRef<HTMLButtonElement>(null);
   const rowFocus = useRef<RowFocus | null>(null);
-  const [tab, setTab] = useState<PreferencesTab>("toolbar");
+  const [tab, setTab] = useState<PreferencesTab>(readPreferencesTab);
 
   useEscapeLayer(ESC_LAYER.modal, true, onClose);
   useLayoutEffect(() => {
@@ -76,6 +97,7 @@ export function ToolbarPreferences({
 
   function selectTab(next: PreferencesTab, focus: boolean): void {
     setTab(next);
+    if (next !== tab) writePreferencesTab(next);
     if (focus) (next === "toolbar" ? toolbarTabRef : fileTabRef).current?.focus();
   }
 
