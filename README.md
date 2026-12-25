@@ -94,7 +94,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | `dshChat.language` | `auto` | 聊天语言：跟随 VS Code，或 `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | 整数 px；`0` 跟随 VS Code，非零值最小 8 px，基准为 13px。字体会直接使用设定值，整个界面会根据设定值与基准值的比例进行缩放 |
 | `dshChat.questionBatch` | `1` | 问卷一次展开的题数；超出时逐题作答，已答记录默认收起、点开后也逐题复看，`0` 始终显示全部 |
-| `dshChat.openRealFileOnClick` | `false` | 开启后，在 VS Code 中单击文件链接、文件卡等直接打开文件的入口时打开可编辑的本机原件，而非只读预览；关闭时打开只读预览。无法验证本机原件时回退到只读预览并提示。此设置不改变查看改动的点击、是否弹出打开方式选择器或外部程序 |
+| `dshChat.openRealFileOnClick` | `false` | 开启后，在 VS Code 中单击文件链接、文件卡等直接打开文件的入口时打开可编辑的本机原件，而非只读预览；关闭时打开只读预览。无法验证本机原件时回退到只读预览并提示 |
 
 工具栏保留优先级与文件类型打开方式不通过设置项配置，统一在「DSH: 特殊配置」中管理，详见[特殊配置](#特殊配置)。
 
@@ -128,7 +128,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ### 特殊配置
 
-在命令面板运行「DSH: 特殊配置」，点击设置项 `dshChat.openRealFileOnClick` 说明中的「打开特殊配置」，或从「更多操作」菜单选择「特殊配置」，打开含两个页签的面板：
+在命令面板运行「DSH: 特殊配置」，或从「更多操作」菜单选择「特殊配置」，打开含两个页签的面板：
 
 - **工具栏保留优先级**：调整窄窗口优先保留哪些项目，不改变它们的左右位置。默认布局不变；如想让会话累计 **Token 用量** 紧挨上下文圆环，启用它并隐藏「上下文数值」。悬停于上下文圆环可查看精确的占用量与容量。
 - **文件类型打开方式**：输入 `.csv` 或 `csv` 即可添加类型。任何类型都可移除，包括默认项。移除会清除该类型的记忆，重新添加后默认为「每次询问」。也可为每种类型指定 VS Code、系统默认程序或其他程序（仅限本地 Windows）。
@@ -290,7 +290,7 @@ In a Remote-SSH window the extension runs in the remote extension host. Configur
 | `dshChat.language` | `auto` | Follow VS Code, or use `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | Integer px; `0` follows VS Code, nonzero values are at least 8 px, baseline 13px. The font uses the value directly and the whole UI scales by its ratio to the baseline |
 | `dshChat.questionBatch` | `1` | Number of questions shown together; larger sets use one question per page, including completed records when opened (collapsed by default); `0` always shows all |
-| `dshChat.openRealFileOnClick` | `false` | When enabled, single-clicking a file link, file card, or other control that opens a file in VS Code opens the editable local original instead of the read-only preview; when disabled, it opens the read-only preview. Falls back to the read-only preview with a notice when the local original cannot be verified. This setting does not change clicks that show changes, whether the open-with chooser appears, or external programs |
+| `dshChat.openRealFileOnClick` | `false` | When enabled, single-clicking a file link, file card, or other control that opens a file in VS Code opens the editable local original instead of the read-only preview; when disabled, it opens the read-only preview. Falls back to the read-only preview with a notice when the local original cannot be verified |
 
 Toolbar retention priority and file type opening methods are not settings; manage them in **DSH: Special Settings** (see [Special Settings](#special-settings)).
 
@@ -323,7 +323,7 @@ Open the notification drawer with **Show history**, **DSH: View Notifications**,
 
 ### Special Settings
 
-Run **DSH: Special Settings** from the Command Palette, click **Open Special Settings** in the description of `dshChat.openRealFileOnClick`, or choose **Special Settings** from the **More Actions** menu to open a panel with two tabs:
+Run **DSH: Special Settings** from the Command Palette or choose **Special Settings** from the **More Actions** menu to open a panel with two tabs:
 
 - **Toolbar priority**: choose what stays visible first in narrow views without changing where items appear. The default layout is unchanged. To put the session's cumulative **Token usage** beside the context ring, enable it and hide **Context numbers**. Hover over the ring for exact context usage and capacity.
 - **File types**: enter `.csv` or `csv` to add a type. You can remove any type, including defaults. Removing a type clears its saved choice, so adding it back restores **Ask every time**. You can also choose VS Code, the system default app, or another app (local Windows only) for each type.

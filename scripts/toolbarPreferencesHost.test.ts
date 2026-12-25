@@ -574,4 +574,59 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
   }
 }
 
+// 迁移写入在途：添加后缀须等待迁移完成，同一时间工具栏写入不受影响；释放后数据合并。
+{
+  resetTestConfig();
+  setTestConfigValue("fileOpenChoices", { ".pdf": "vscode" });
+  const state = fakeMemento();
+  let releaseMigration!: () => void;
+  const migrationBlocked = new Promise<void>((resolve) => { releaseMigration = resolve; });
+  state.beforeNextUpdate(() => migrationBlocked);
+  const { controller, frames, dispose } = makeHarness(state);
+  controller.bindView("v");
+  try {
+    const fileChange = controller.handle({ type: "fileOpen/change", action: { type: "add", extension: ".exe" } }, "v");
+    const toolbarChange = controller.handle({ type: "toolbar/change", action: { type: "hide", id: "attach:full" } }, "v");
+    await flush();
+
+    const toolbarCommitted = {
+      enabled: DEFAULT_TOOLBAR_PREFERENCE.enabled.filter((id) => id !== "attach:full"),
+      hidden: [...DEFAULT_TOOLBAR_PREFERENCE.hidden, "attach:full"],
+    } satisfies ToolbarPreference;
+    assert.deepEqual(state.get(key), toolbarCommitted, "文件偏好迁移阻塞时工具栏写入仍独立完成");
+    assert.deepEqual(
+      state.writes.filter((write) => write.key === FILE_OPEN_PREFERENCE_KEY).map((write) => write.value),
+      [{ added: [], removed: [], choices: { ".pdf": "vscode" } }],
+      "后续文件偏好动作排在迁移写入之后，不越过它",
+    );
+    assert.deepEqual(
+      relevantFrames(frames),
+      [{ target: "all", frame: preference(toolbarCommitted) }],
+      "工具栏成功写入立即广播，不等文件偏好迁移",
+    );
+
+    releaseMigration();
+    await Promise.all([fileChange, toolbarChange]);
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      added: [".exe"],
+      removed: [],
+      choices: { ".pdf": "vscode" },
+    }, "释放迁移后，排队的添加动作在迁移值之上合并");
+    assert.deepEqual(
+      state.writes.filter((write) => write.key === FILE_OPEN_PREFERENCE_KEY).map((write) => write.value),
+      [
+        { added: [], removed: [], choices: { ".pdf": "vscode" } },
+        { added: [".exe"], removed: [], choices: { ".pdf": "vscode" } },
+      ],
+    );
+    assert.deepEqual(
+      filePreferenceFromLatest(frames),
+      filePreference([...FILE_OPEN_EXTENSIONS, ".exe"], { ".pdf": "vscode" }),
+    );
+  } finally {
+    releaseMigration();
+    dispose();
+  }
+}
+
 console.log("toolbar-preferences-host: 就绪顺序、活动窗口路由、特殊配置双偏好、迁移与串行回显 ✓");

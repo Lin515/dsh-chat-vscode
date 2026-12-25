@@ -94,8 +94,7 @@ console.log("manifest: newSessionInGroup / newSessionBeside = 同一只鲸鱼图
 // ---------- 1c. 特殊配置入口：旧命令 ID 保留、显示名更新，文件打开偏好退出公开设置 ----------
 //
 // 旧命令 ID 要继续可用（快捷键 / API 不失效），但用户看到的名称改为「特殊配置」；
-// 文件类型打开方式不再作为公开配置项暴露，统一在特殊配置里管理。设置页的入口链接
-// 只有用 markdownDescription 才能渲染成可点击的 command 链接。
+// 文件类型打开方式不再作为公开配置项暴露，统一在特殊配置里管理。
 {
   const nlsEn = JSON.parse(readFileSync(join(process.cwd(), "package.nls.json"), "utf8")) as Record<string, string>;
   const nlsZh = JSON.parse(readFileSync(join(process.cwd(), "package.nls.zh-cn.json"), "utf8")) as Record<string, string>;
@@ -131,40 +130,15 @@ console.log("manifest: newSessionInGroup / newSessionBeside = 同一只鲸鱼图
 
   const click = properties["dshChat.openRealFileOnClick"];
   assert.ok(click, "dshChat.openRealFileOnClick 仍是公开配置项");
-  assert.strictEqual(
-    typeof click.markdownDescription,
-    "string",
-    "openRealFileOnClick 必须使用 markdownDescription，才能在设置页渲染打开特殊配置的链接",
-  );
+  assert.strictEqual(click.markdownDescription, "%config.openRealFileOnClick%");
   assert.ok(!("description" in click), "openRealFileOnClick 只保留 markdownDescription，避免两份说明漂移");
-  const descriptionKey = String(click.markdownDescription).replace(/^%|%$/g, "");
-  for (const [locale, nls, priorityText, methodsText, linkText] of [
-    [
-      "en",
-      nlsEn,
-      "toolbar retention priority",
-      "file type opening methods",
-      "[Open Special Settings](command:dshChat.toolbarPreferences)",
-    ],
-    [
-      "zh-cn",
-      nlsZh,
-      "工具栏保留优先级",
-      "文件类型打开方式",
-      "[打开特殊配置](command:dshChat.toolbarPreferences)",
-    ],
-  ] as const) {
-    const text = nls[descriptionKey];
+  for (const [locale, nls] of [["en", nlsEn], ["zh-cn", nlsZh]] as const) {
+    const text = nls["config.openRealFileOnClick"];
     assert.ok(text, `${locale} 缺少 openRealFileOnClick 的说明`);
-    assert.ok(
-      text.includes(linkText),
-      `${locale} 的 openRealFileOnClick 说明必须包含 ${linkText} 链接`,
-    );
-    assert.ok(text.includes(priorityText), `${locale} 说明应写明可管理工具栏保留优先级`);
-    assert.ok(text.includes(methodsText), `${locale} 说明应写明可管理文件类型打开方式`);
+    assert.ok(!text.includes("command:"), `${locale} 的 openRealFileOnClick 说明只描述设置效果，不含命令链接`);
   }
 }
-console.log("manifest: 特殊配置保留旧命令 ID、更新显示名，openRealFileOnClick 指向特殊配置，fileOpenChoices 退出公开设置 ✓");
+console.log("manifest: 特殊配置命令、文件单击设置说明与公开配置项 ✓");
 
 // ---------- 2b. 内部 DSH 命令在命令面板按单个 context key 互斥展示 ----------
 //

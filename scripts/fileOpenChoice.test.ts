@@ -33,6 +33,7 @@ import {
   migrateLegacyFileOpenChoices,
   normalizeStoredFileOpenPreference,
 } from "../src/dsh/fileOpenPreferences";
+import { createFileOpenPreferenceStore } from "../src/dsh/preferenceStore";
 import { HostFileError } from "../src/dsh/remoteFiles";
 import {
   DEFAULT_FILE_OPEN_PREFERENCE,
@@ -128,7 +129,23 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
   assert.strictEqual(offersOpenChoice("run.exe", [".exe"]), true);
   assert.strictEqual(offersOpenChoice("run.exe", []), false);
   assert.strictEqual(offersOpenChoice("report.pdf", []), false);
-  assert.strictEqual(offersOpenChoice("report.pdf", [".PDF"]), false, "调用方传入的清单须已规范化");
+  assert.strictEqual(fileOpenExtension("report.pdf", [".PDF"]), ".pdf", "传入清单无需预先规范化");
+  assert.strictEqual(fileOpenExtension("report.pdf", [" PDF "]), ".pdf", "清单项同样允许省略点与首尾空白");
+  assert.strictEqual(fileOpenExtension("report.pdf", ["PDF", "..bad", "İ"]), ".pdf", "重复 / 非法清单项被忽略");
+  const pdfOnly = [".PDF"];
+  assert.strictEqual(fileOpenExtension("report.pdf", pdfOnly), ".pdf");
+  assert.strictEqual(fileOpenExtension("report.docx", pdfOnly), undefined, "同一清单的缓存不串用");
+  assert.strictEqual(fileOpenExtension("报告.RePoRt.PpTx"), ".pptx", "默认类型匹配混合大小写实际文件名");
+  assert.strictEqual(fileOpenExtension("report.İ"), undefined, "İ 小写展开带组合点，路径也不命中");
+  for (const input of [".PDF", " PDF ", ".c++", "ẞ", "K", "İ", ".İ"]) {
+    const extension = normalizeFileExtension(input);
+    if (extension !== undefined) {
+      assert.strictEqual(normalizeFileExtension(extension), extension, `规范化结果必须幂等：${JSON.stringify(input)}`);
+    }
+  }
+  assert.strictEqual(normalizeFileExtension("ẞ"), ".ß", "小写后仍是合法字母的展开保留");
+  assert.strictEqual(normalizeFileExtension("İ"), undefined, "İ 小写后带组合点，拒绝");
+  assert.strictEqual(normalizeFileExtension(".İ"), undefined);
   assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.extensions, FILE_OPEN_EXTENSIONS);
   assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.choices, {});
   assert.deepStrictEqual(DEFAULT_FILE_OPEN_PREFERENCE.available, ["vscode"]);
@@ -207,6 +224,14 @@ console.log("fileOpenChoice: 平台与远端可用选项 ✓");
   assert.deepStrictEqual(migrateLegacyFileOpenChoices({ ".pdf": "externalOther" }), { ".pdf": "externalOther" }, "不可用值也迁移保留");
   assert.deepStrictEqual(migrateLegacyFileOpenChoices(null), {});
   assert.deepStrictEqual(migrateLegacyFileOpenChoices([1]), {});
+
+  // İ 不能进入存储的清单或记忆；存储值规范化保持幂等。
+  assert.strictEqual(applyFileOpenPreferenceAction(empty, { type: "add", extension: "İ" }), empty);
+  const dottedStored = normalizeStoredFileOpenPreference({
+    added: ["İ", ".EXE"], removed: [".PDF"], choices: { "İ": "vscode", ".EXE": "externalDefault" },
+  });
+  assert.deepStrictEqual(dottedStored, { added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" } });
+  assert.deepStrictEqual(normalizeStoredFileOpenPreference(dottedStored), dottedStored, "存储值规范化幂等");
 
   assert.ok(
     l10nZh["Remembered how to open {0}. To change or clear it, open Special Settings."]?.includes("特殊配置"),
@@ -570,9 +595,7 @@ async function scenario(options: Scenario = {}) {
     fileOpenRequests: new Map(),
     fileOpenRequestSeq: 100,
     state,
-    fileOpenStored: storedPreference,
-    fileOpenPreferenceWrites: Promise.resolve(),
-    fileOpenStorageTrusted: true,
+    fileOpenPreferenceStore: createFileOpenPreferenceStore(state, storedPreference),
     scopes: new Map([[SESSION, { sessionId: SESSION, workingDirectory: baseDir }]]),
     sessionCwds: new Map(),
     changesSummaries: new Map(),
@@ -1906,3 +1929,22 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
   assert.deepStrictEqual(remoteCustom.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
 }
 console.log("fileOpenChoice: 自定义后缀系统默认确认（记忆 / Ctrl / 明选 / 确认期间移除 / 远端） ✓");
+
+// 6y. 大写 / 混合大小写实际文件名：默认类型命中，提示与记忆键用规范扩展名并复用同一记忆。
+{
+  const name = "Quarterly Report.PptX";
+  const chosen = await scenario({ name, openWith: "choose", choice: "vscode", remember: true });
+  assert.strictEqual(chosen.prompts.length, 1);
+  assert.strictEqual(chosen.prompt!.fileName, name, "提示保留实际文件名");
+  assert.strictEqual(chosen.prompt!.extension, ".pptx", "提示扩展名规范为小写");
+  assert.deepStrictEqual(chosen.settingsUpdates, [
+    { key: "fileOpenPreference", value: { added: [], removed: [], choices: { ".pptx": "vscode" } } },
+  ], "记忆键是规范扩展名");
+  assert.strictEqual(chosen.opened[0]!.scheme, "dsh-chat-world");
+
+  const remembered = await scenario({ name, openWith: "choose", settings: { ".pptx": "vscode" } });
+  assert.strictEqual(remembered.prompts.length, 0, "大写实际文件名复用规范键下的记忆");
+  assert.strictEqual(remembered.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(remembered.settingsUpdates, []);
+}
+console.log("fileOpenChoice: 实际文件名大小写匹配 / 规范记忆键 ✓");

@@ -129,7 +129,7 @@ export async function run(): Promise<{ checks: number }> {
 
   try {
     const office = "docs/weekly-report.pptx";
-    const html = "out/index.html";
+    const html = "out/index.HtML";
     const pdf = "docs/manual.pdf";
     const code = "src/a.ts";
     const body: MessageView = {

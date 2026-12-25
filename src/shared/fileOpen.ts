@@ -37,6 +37,12 @@ export const FILE_OPEN_EXTENSIONS: readonly string[] = Object.freeze([
 
 const FILE_OPEN_EXTENSION_SET = new Set(FILE_OPEN_EXTENSIONS);
 
+/** 扩展名去掉前导点后的合法字符集：首字符字母或数字，其后允许字母、数字、`_`、`+`、`-`。 */
+const FILE_EXTENSION_BODY = /^[\p{L}\p{N}][\p{L}\p{N}_+-]*$/u;
+
+/** 传入清单引用 → 规范扩展名集合；同一 readonly 数组只规范化一次，调用方不要原地修改。 */
+const FILE_OPEN_EXTENSION_SETS = new WeakMap<readonly string[], ReadonlySet<string>>();
+
 /** 正文文件链接的打开方式轴：选择程序 / 直接交给系统默认程序。 */
 export type OpenWith = "choose" | "default";
 
@@ -90,7 +96,7 @@ export const DEFAULT_FILE_OPEN_PREFERENCE: FileOpenPreference = Object.freeze({
  * - `set`：设置该类型的记忆方式；`"ask"` 即删掉记忆、恢复每次询问；
  * - `reset`：恢复默认 22 项并清空全部记忆。
  *
- * 扩展名由宿主用 {@link normalizeFileExtension} 重新规范化；对未启用类型 `set`、对已启用
+ * 扩展名由宿主经 {@link normalizeFileExtension} 统一规范化；对未启用类型 `set`、对已启用
  * 类型 `add` 等无变化动作不会落盘。
  */
 export type FileOpenPreferenceAction =
@@ -99,26 +105,50 @@ export type FileOpenPreferenceAction =
   | { type: "reset" };
 
 /**
+ * 扩展名规范化的唯一内核：把已去掉前导点的字母体先转小写、再校验，成功结果必是固定点。
+ * `"İ"` 小写后是 `i` 加组合点（U+0307），校验不通过而被拒绝，不产出再次规范化会失败的 `".i̇"`。
+ */
+function normalizeFileExtensionBody(body: string): string | undefined {
+  if (body.length === 0) return undefined;
+  const lower = body.toLowerCase();
+  if (!FILE_EXTENSION_BODY.test(lower)) return undefined;
+  return `.${lower}`;
+}
+
+/**
  * 把用户输入 / 设置键规范成单个文件扩展名（带前导点、小写）。
  *
  * 允许省略前导点、首尾空白与大小写差异（`" PDF "` → `".pdf"`、`"7z"` → `".7z"`）。
  * 只接受单后缀：点之后只能由 Unicode 字母、数字与 `_`、`+`、`-` 组成，且首字符必须是
  * 字母或数字。路径分隔符、冒号、额外的点（含 `..` / `tar.gz`）、空白、通配符、`?`、`#`
  * 与控制符等一律拒绝。非字符串、空串与非法值返回 undefined。
+ *
+ * 成功返回的规范值再次规范化保持不变。
  */
 export function normalizeFileExtension(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   if (trimmed.length === 0) return undefined;
-  const body = trimmed.startsWith(".") ? trimmed.slice(1) : trimmed;
-  if (body.length === 0) return undefined;
-  if (!/^[\p{L}\p{N}][\p{L}\p{N}_+-]*$/u.test(body)) return undefined;
-  return `.${body.toLowerCase()}`;
+  return normalizeFileExtensionBody(trimmed.startsWith(".") ? trimmed.slice(1) : trimmed);
 }
 
 /** 这个规范扩展名是否属于默认的 22 种类型。 */
 export function isDefaultFileOpenExtension(extension: string): boolean {
   return FILE_OPEN_EXTENSION_SET.has(extension);
+}
+
+/** 默认清单复用预建 Set，其它清单按引用缓存规范化结果。 */
+function fileOpenExtensionSet(extensions: readonly string[]): ReadonlySet<string> {
+  if (extensions === FILE_OPEN_EXTENSIONS) return FILE_OPEN_EXTENSION_SET;
+  const cached = FILE_OPEN_EXTENSION_SETS.get(extensions);
+  if (cached !== undefined) return cached;
+  const set = new Set<string>();
+  for (const raw of extensions) {
+    const extension = normalizeFileExtension(raw);
+    if (extension !== undefined) set.add(extension);
+  }
+  FILE_OPEN_EXTENSION_SETS.set(extensions, set);
+  return set;
 }
 
 /** 路径、绑定和可用动作由宿主持有，界面仅展示本次选择所需的内容。 */
@@ -140,10 +170,11 @@ export interface FileOpenPrompt {
  * - 文件名含冒号（Win32 的备用数据流 `report.pdf:hidden`，或盘符相对写法）；
  * - 扩展名后还有 `?` / `#` 及其后内容。
  *
+ * 路径末扩展名与用户输入、清单项共用 {@link normalizeFileExtension} 的同一内核，大小写
+ * 不敏感，也不要求 `extensions` 已规范化（`[".PDF"]`、`[" PDF "]` 同样命中 `report.pdf`）。
  * `extensions` 缺省为默认 22 项；特殊配置启用自定义类型后，界面与宿主都传入当前
- * `FileOpenPreference.extensions`。调用方传入的列表项必须已经由宿主经
- * {@link normalizeFileExtension} 规范化（带前导点、小写）；显式传空数组时任何路径
- * 都不命中。这里是正文链接渲染的热路径，不做逐项重规范化。
+ * `FileOpenPreference.extensions`；显式传空数组时任何路径都不命中。清单的规范化集合按数组
+ * 引用缓存（同一 readonly 数组只规范化一次，调用方不要原地修改），不逐次重算。
  *
  * 相对 / 绝对路径、正反斜杠分隔符均可；不会解析 URL。界面、宿主与「记住打开方式」
  * 共用这一份规范扩展名。
@@ -158,9 +189,9 @@ export function fileOpenExtension(
   const dot = name.lastIndexOf(".");
   if (dot <= 0) return undefined;
   if (!/[^\s.]/u.test(name.slice(0, dot))) return undefined;
-  const extension = name.slice(dot).toLowerCase();
-  if (extensions === FILE_OPEN_EXTENSIONS) return FILE_OPEN_EXTENSION_SET.has(extension) ? extension : undefined;
-  return extensions.includes(extension) ? extension : undefined;
+  const extension = normalizeFileExtensionBody(name.slice(dot + 1));
+  if (extension === undefined) return undefined;
+  return fileOpenExtensionSet(extensions).has(extension) ? extension : undefined;
 }
 
 /** 这个路径的**字面文件名**是否以启用清单内的扩展名结尾。 */

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { ChatController } from "../src/dsh/controller";
 import { EMPTY_FILE_OPEN_PREFERENCE } from "../src/dsh/fileOpenPreferences";
+import { createFileOpenPreferenceStore, createToolbarPreferenceStore } from "../src/dsh/preferenceStore";
 import { HostFileAccess } from "../src/dsh/remoteFiles";
 import type { SelectionContext } from "../src/dsh/selectionContext";
 import { createTrajectoryResultWatchManager } from "../src/dsh/trajectoryResultWatch";
@@ -17,8 +18,8 @@ interface Harness {
   listeners: Set<(target: string, frame: HostToWebview) => void>;
   viewSessions: Map<string, string>;
   readyViews: Set<string>;
-  toolbarPreference: typeof DEFAULT_TOOLBAR_PREFERENCE;
-  fileOpenStored: typeof EMPTY_FILE_OPEN_PREFERENCE;
+  toolbarPreferenceStore: ReturnType<typeof createToolbarPreferenceStore>;
+  fileOpenPreferenceStore: ReturnType<typeof createFileOpenPreferenceStore>;
   copyFailureWatermarks: Map<string, number>;
   trajectoryResults: ReturnType<typeof createTrajectoryResultWatchManager>;
   pendingNotificationsOpen: boolean;
@@ -139,8 +140,9 @@ assert.deepEqual(response.urls, {}, "迟到结果只结算原请求，不能泄�
 console.log("image-scope-host: 在途换代后原请求结算但不回旧字节 ✓");
 
 // 该夹具绕过构造器；补齐 ready 使用的偏好初值和真实结果观察器。
-c.toolbarPreference = DEFAULT_TOOLBAR_PREFERENCE;
-c.fileOpenStored = EMPTY_FILE_OPEN_PREFERENCE;
+const emptyPreferenceStorage = { get: () => undefined, update: async () => undefined };
+c.toolbarPreferenceStore = createToolbarPreferenceStore(emptyPreferenceStorage, DEFAULT_TOOLBAR_PREFERENCE);
+c.fileOpenPreferenceStore = createFileOpenPreferenceStore(emptyPreferenceStorage, EMPTY_FILE_OPEN_PREFERENCE);
 c.trajectoryResults = createTrajectoryResultWatchManager();
 c.readyViews = new Set();
 c.copyFailureWatermarks = new Map();

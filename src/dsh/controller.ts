@@ -36,7 +36,11 @@ import type {
   TodoView,
 } from "../shared/chat";
 import type { ChangeCoordinates, HostToWebview, WebviewToHost } from "../shared/ipc";
-import { applyToolbarPreferenceAction, normalizeToolbarPreference, type ToolbarPreference } from "../shared/toolbarPreference";
+import {
+  applyToolbarPreferenceAction,
+  normalizeToolbarPreference,
+  type ToolbarPreference,
+} from "../shared/toolbarPreference";
 import { SessionAdapter, type ImageRef } from "./adapter";
 import { createTrajectoryResultWatchManager } from "./trajectoryResultWatch";
 import type { SubmissionReceipt } from "./submissionReceipts";
@@ -85,9 +89,14 @@ import {
   legacyGlobalFileOpenChoices,
   migrateLegacyFileOpenChoices,
   normalizeStoredFileOpenPreference,
-  sameStoredFileOpenPreference,
   type StoredFileOpenPreference,
 } from "./fileOpenPreferences";
+import {
+  TOOLBAR_PREFERENCE_KEY,
+  createFileOpenPreferenceStore,
+  createToolbarPreferenceStore,
+  type PreferenceStore,
+} from "./preferenceStore";
 import {
   fileOpenExtension,
   isDefaultFileOpenExtension,
@@ -246,7 +255,6 @@ import { isBlank, mergeWindowCache, WindowRestore, WorkspaceWindowStateStore, ty
 /** 多根工作区里用户换过的「新会话根目录」（`workspaceState` 的键，见 `rootFolder`）。 */
 const ACTIVE_ROOT_KEY = "dshChat.activeRoot";
 const SESSION_SECRET_PREFIX = "dshChat.session.";
-const TOOLBAR_PREFERENCE_KEY = "toolbarPreference";
 const TOOLBAR_PREFERENCES_PANEL = "toolbar-preferences";
 
 /**
@@ -1071,24 +1079,16 @@ export class ChatController implements vscode.Disposable {
    * 此时侧栏可能还未实例化，没有 `viewId` 可记到 `pendingPanelOpens`。
    */
   private pendingPrimaryPanelOpen?: { panel: string };
-  /** 底栏显示偏好以最近一次成功持久化的值为准；各视图的动作共用一条写入队列。 */
-  private toolbarPreference: ToolbarPreference;
-  private toolbarPreferenceWrites = Promise.resolve();
-  private toolbarStorageTrusted = true;
+  /** 底栏显示偏好：权威值、读取信任与串行写入由共用偏好存储持有。 */
+  private readonly toolbarPreferenceStore: PreferenceStore<ToolbarPreference>;
   /**
    * 文件打开偏好（相对默认清单的增删差量 + 已记住方式），存 globalState。
    *
    * 内存值只是最近一次观察 / 成功写入的权威值：在 `ready`、打开特殊配置面板、打开
    * 文件与每次写入前都重新读 `globalState`（多窗口可能各自改过），不靠轮询。写入
-   * 失败时保留旧值并向发起视图回发权威帧。
+   * 失败时保留旧值并向发起视图回发权威帧；读取信任与串行写入由共用偏好存储持有。
    */
-  private fileOpenStored: StoredFileOpenPreference;
-  private fileOpenPreferenceWrites = Promise.resolve();
-  /**
-   * Memento.update 可能在异步成功前就改了 `get` 的可见值：写入处理中不回读存储；
-   * 写失败后存储可能残留未提交值，在下一次成功写入前也不回读（只用内存权威值）。
-   */
-  private fileOpenStorageTrusted = true;
+  private readonly fileOpenPreferenceStore: PreferenceStore<StoredFileOpenPreference>;
   /**
    * 每窗口「界面本地复制失败」请求号的已见水位（见 `reportImageCopyFailure`）。
    *
@@ -1932,23 +1932,33 @@ export class ChatController implements vscode.Disposable {
           })),
       log,
     });
-    this.toolbarPreference = normalizeToolbarPreference(this.state.get(TOOLBAR_PREFERENCE_KEY));
+    this.toolbarPreferenceStore = createToolbarPreferenceStore(
+      this.state,
+      normalizeToolbarPreference(this.state.get(TOOLBAR_PREFERENCE_KEY)),
+    );
     // 文件打开偏好：已有新 globalState 键就只认它（新键存在本身即迁移标记，恢复默认后
     // 写回的默认对象也会挡住旧配置重导入）；没有才读旧设置的 globalValue 迁移一次。
     const storedFileOpenPreference = this.state.get(FILE_OPEN_PREFERENCE_KEY);
+    let fileOpenInitial: StoredFileOpenPreference;
+    let migrateFileOpen = false;
     if (storedFileOpenPreference !== undefined) {
-      this.fileOpenStored = normalizeStoredFileOpenPreference(storedFileOpenPreference);
+      fileOpenInitial = normalizeStoredFileOpenPreference(storedFileOpenPreference);
     } else {
       const migrated = migrateLegacyFileOpenChoices(legacyGlobalFileOpenChoices());
       if (Object.keys(migrated).length > 0) {
-        this.fileOpenStored = normalizeStoredFileOpenPreference({ choices: migrated });
-        this.fileOpenPreferenceWrites = this.persistFileOpenPreference(this.fileOpenStored).catch((error) => {
-          log(`[fileOpen] 迁移旧文件打开方式失败：${this.describeError(error)}`);
-        });
+        fileOpenInitial = normalizeStoredFileOpenPreference({ choices: migrated });
+        migrateFileOpen = true;
       } else {
-        this.fileOpenStored = EMPTY_FILE_OPEN_PREFERENCE;
+        fileOpenInitial = EMPTY_FILE_OPEN_PREFERENCE;
       }
     }
+    this.fileOpenPreferenceStore = createFileOpenPreferenceStore(
+      this.state,
+      fileOpenInitial,
+      migrateFileOpen
+        ? (error) => log(`[fileOpen] 迁移旧文件打开方式失败：${this.describeError(error)}`)
+        : undefined,
+    );
     this.deletedSessionIds = new Set(this.state.get<string[]>("deletedSessionIds") ?? []);
     // 未读游标一个会话一把键（见 `unreadStore.ts`）：整份数组在多窗口下会互相覆写，
     // 把别人清掉的旗标写回来。旧口径那份整份集合连同它的判据一起作废。
@@ -2498,37 +2508,35 @@ export class ChatController implements vscode.Disposable {
   }
 
   private refreshToolbarPreference(): void {
-    if (!this.toolbarStorageTrusted) return;
-    this.toolbarPreference = normalizeToolbarPreference(this.state.get(TOOLBAR_PREFERENCE_KEY));
+    this.toolbarPreferenceStore.refresh();
   }
 
   private emitToolbarPreference(viewId: string): void {
     this.refreshToolbarPreference();
-    this.emitToView(viewId, { type: "toolbar/preference", preference: this.toolbarPreference });
+    this.emitToView(viewId, { type: "toolbar/preference", preference: this.toolbarPreferenceStore.current });
   }
 
   /**
    * 把 globalState 里最近一次观察到的值并入内存权威。发现其他窗口的变更时，
-   * 同步所有视图的悬停与点击规则；返回是否已广播，避免重复回复发起视图。
+   * 由调用方同步所有视图的悬停与点击规则；返回是否读到新值，避免重复回复发起视图。
    *
    * 只在 `ready`、打开特殊配置面板、打开文件与写入前调用，不轮询。存储里还没有新键
    * （例如迁移写失败 / 刚启动还没落盘）时保留内存值，不回退成默认。
    */
   private refreshFileOpenPreference(): boolean {
-    if (!this.fileOpenStorageTrusted) return false;
-    const raw = this.state.get(FILE_OPEN_PREFERENCE_KEY);
-    if (raw === undefined) return false;
-    const stored = normalizeStoredFileOpenPreference(raw);
-    if (sameStoredFileOpenPreference(stored, this.fileOpenStored)) return false;
-    this.fileOpenStored = stored;
-    this.emitAll({ type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
+    if (!this.fileOpenPreferenceStore.refresh()) return false;
+    this.broadcastFileOpenPreference();
     return true;
+  }
+
+  private broadcastFileOpenPreference(): void {
+    this.emitAll({ type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
   }
 
   /** 当前权威的文件打开偏好（含按当前平台 / 远端现算的 available）。 */
   private currentFileOpenPreference(): FileOpenPreference {
     return fileOpenPreferenceFromStored(
-      this.fileOpenStored,
+      this.fileOpenPreferenceStore.current,
       fileOpenChoices(process.platform, Boolean(vscode.env.remoteName)),
     );
   }
@@ -2538,26 +2546,19 @@ export class ChatController implements vscode.Disposable {
     this.emitToView(viewId, { type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
   }
 
-  private async persistFileOpenPreference(next: StoredFileOpenPreference): Promise<void> {
-    this.fileOpenStorageTrusted = false;
-    await this.state.update(FILE_OPEN_PREFERENCE_KEY, next);
-    this.fileOpenStored = next;
-    this.fileOpenStorageTrusted = true;
-  }
-
   /** 面板和打开选择器共用同一写队列；只有面板需要在未写入时回显旧值。 */
   private changeFileOpenPreference(action: unknown, viewId?: string): Promise<boolean> {
-    const write = this.fileOpenPreferenceWrites.then(async () => {
+    return this.fileOpenPreferenceStore.enqueue(async () => {
       // 到队首先并入其它窗口的最新存储值，再应用本次动作；避免拿旧快照覆盖别人。
       const broadcast = this.refreshFileOpenPreference();
       const isReset = isRecord(action) && action.type === "reset";
-      const next = applyFileOpenPreferenceAction(this.fileOpenStored, action);
-      if (next === this.fileOpenStored && !isReset) {
+      const next = applyFileOpenPreferenceAction(this.fileOpenPreferenceStore.current, action);
+      if (next === this.fileOpenPreferenceStore.current && !isReset) {
         if (viewId && !broadcast) this.emitFileOpenPreference(viewId);
         return false;
       }
       try {
-        await this.persistFileOpenPreference(next);
+        await this.fileOpenPreferenceStore.persist(next);
       } catch (error) {
         this.log(`[fileOpen] 保存文件打开偏好失败：${this.describeError(error)}`);
         // 写入失败不改内存权威：向发起视图回发旧值，让界面回滚。
@@ -2565,37 +2566,29 @@ export class ChatController implements vscode.Disposable {
         void vscode.window.showErrorMessage(vscode.l10n.t("Failed to save file opening preferences."));
         return false;
       }
-      this.emitAll({ type: "fileOpen/preference", preference: this.currentFileOpenPreference() });
+      this.broadcastFileOpenPreference();
       return true;
     });
-    this.fileOpenPreferenceWrites = write.then(() => undefined, () => undefined);
-    return write;
   }
 
   private changeToolbarPreference(viewId: string, action: unknown): Promise<void> {
-    const write = this.toolbarPreferenceWrites.then(async () => {
+    return this.toolbarPreferenceStore.enqueue(async () => {
       // 到队首再读权威值，避免来自不同视图的动作互相覆盖。
       this.refreshToolbarPreference();
-      const next = applyToolbarPreferenceAction(this.toolbarPreference, action);
-      if (next === this.toolbarPreference) {
+      const next = applyToolbarPreferenceAction(this.toolbarPreferenceStore.current, action);
+      if (next === this.toolbarPreferenceStore.current) {
         this.emitToolbarPreference(viewId);
         return;
       }
-      this.toolbarStorageTrusted = false;
       try {
-        await this.state.update(TOOLBAR_PREFERENCE_KEY, next);
+        await this.toolbarPreferenceStore.persist(next);
       } catch (error) {
         this.log(`[toolbar] 保存底栏显示偏好失败：${this.describeError(error)}`);
         this.emitToolbarPreference(viewId);
         return;
       }
-      this.toolbarPreference = next;
-      this.toolbarStorageTrusted = true;
       this.emitAll({ type: "toolbar/preference", preference: next });
     });
-    // 即使投递异常，下一条动作也继续；调用方仍会收到这一条的异常。
-    this.toolbarPreferenceWrites = write.catch(() => {});
-    return write;
   }
 
   /**
@@ -14802,7 +14795,7 @@ export class ChatController implements vscode.Disposable {
   /** 自定义后缀确认后复核：扩展名仍在当前启用清单（Ctrl/Cmd default 不要求已有记忆）。 */
   private fileOpenExtensionStillEnabled(extension: string): boolean {
     this.refreshFileOpenPreference();
-    return enabledFileOpenExtensions(this.fileOpenStored).includes(extension);
+    return enabledFileOpenExtensions(this.fileOpenPreferenceStore.current).includes(extension);
   }
 
   /** 来自记忆的外部默认直开：确认后复核该记忆仍在且在当前平台可用。 */
