@@ -148,7 +148,6 @@ console.log("fileOpenChoice: 记住的打开方式（纯函数 / 成功提示保
 {
   const path = "C:\\资料\\O’Reilly 与 O'Reilly 周报.pdf";
   const fixedDefault = `Start-Process -FilePath $env:${EXTERNAL_OPEN_PATH_ENV} -ErrorAction Stop`;
-  const fixedOther = `Start-Process -FilePath $env:${EXTERNAL_OPEN_PATH_ENV} -Verb OpenAs -ErrorAction Stop`;
   const def = buildExternalOpenCommand("win32", path, "default");
   assert.ok(def, "Windows 默认程序命令应存在");
   assert.strictEqual(def.file, "powershell.exe");
@@ -161,13 +160,21 @@ console.log("fileOpenChoice: 记住的打开方式（纯函数 / 成功提示保
 
   const other = buildExternalOpenCommand("win32", path, "other");
   assert.ok(other, "Windows OpenAs 命令应存在");
-  assert.strictEqual(other.args[3], fixedOther);
-  assert.deepStrictEqual(other.env, { [EXTERNAL_OPEN_PATH_ENV]: path });
+  assert.deepStrictEqual(
+    other,
+    { file: "rundll32.exe", args: ["shell32.dll,OpenAs_RunDLL", path] },
+    "Windows「打开方式」用 OpenAs_RunDLL，路径作为独立参数；OpenAs 动词对已关联类型会报没有关联程序",
+  );
 
   const otherPath = "C:\\tmp\\普通 周报.pdf";
   const sameText = buildExternalOpenCommand("win32", otherPath, "default");
   assert.deepStrictEqual(sameText?.args, def.args, "路径变化不影响固定命令文本");
   assert.deepStrictEqual(sameText?.env, { [EXTERNAL_OPEN_PATH_ENV]: otherPath });
+  assert.deepStrictEqual(
+    buildExternalOpenCommand("win32", otherPath, "other")?.args,
+    ["shell32.dll,OpenAs_RunDLL", otherPath],
+    "打开方式路径始终作为一个独立参数，不拼进命令文本",
+  );
 
   const unicodePosix = "/tmp/资料/O’Reilly 与 O'Reilly 周报.pdf";
   assert.deepStrictEqual(buildExternalOpenCommand("darwin", unicodePosix, "default"), {

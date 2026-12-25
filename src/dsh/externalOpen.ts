@@ -94,7 +94,8 @@ export function rememberFileOpenChoice(
 /**
  * 一次外部启动要执行的命令（不经过 shell 拼接）。
  *
- * Windows 的待开路径只放在子进程环境 `env` 里；其他平台作为独立参数传给启动器。
+ * Windows 默认程序把待开路径只放在子进程环境 `env` 里；其他平台与 Windows 的
+ * 「打开方式」作为独立参数传给启动器。
  */
 export interface ExternalOpenCommand {
   readonly file: string;
@@ -105,10 +106,13 @@ export interface ExternalOpenCommand {
 /**
  * 构造用系统程序打开一条本地文件的命令。
  *
- * - Windows 用 PowerShell `Start-Process -FilePath $env:…`：命令文本固定，不含路径；
+ * - Windows 默认程序用 PowerShell `Start-Process -FilePath $env:…`：命令文本固定，不含路径；
  *   原始 Unicode 路径只经返回对象的 `env` 交给子进程，不做命令行内插或 URL 编码。
- *   `-ErrorAction Stop` 让失败变成非零退出码，调用方能给用户明确提示。`other`
- *   额外带 `-Verb OpenAs`，弹出系统「打开方式」对话框让用户挑具体程序。
+ *   `-ErrorAction Stop` 让失败变成非零退出码，调用方能给用户明确提示。
+ * - Windows「打开方式」用 `rundll32.exe shell32.dll,OpenAs_RunDLL <路径>`，路径作为独立参数。
+ *   不用 ShellExecute 的 `OpenAs` 动词：该动词只对没有关联的扩展名存在，已关联的类型
+ *   （本清单里的 Office / HTML / PDF / EPUB 通常都有）会直接返回 ERROR_NO_ASSOCIATION，
+ *   根本不弹选择器。rundll32 会一直运行到用户选完或关闭对话框，随后以 0 退出（取消不算失败）。
  * - macOS 用 `open <path>`，Linux 用 `xdg-open <path>`；只有默认程序一档。
  *
  * 调用方必须只传已经过本机存在性与内容一致性校验的绝对路径。
@@ -119,14 +123,19 @@ export function buildExternalOpenCommand(
   mode: ExternalOpenMode,
 ): ExternalOpenCommand | undefined {
   if (platform === "win32") {
-    const verb = mode === "other" ? " -Verb OpenAs" : "";
+    if (mode === "other") {
+      return {
+        file: "rundll32.exe",
+        args: ["shell32.dll,OpenAs_RunDLL", path],
+      };
+    }
     return {
       file: "powershell.exe",
       args: [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `Start-Process -FilePath $env:${EXTERNAL_OPEN_PATH_ENV}${verb} -ErrorAction Stop`,
+        `Start-Process -FilePath $env:${EXTERNAL_OPEN_PATH_ENV} -ErrorAction Stop`,
       ],
       env: { [EXTERNAL_OPEN_PATH_ENV]: path },
     };

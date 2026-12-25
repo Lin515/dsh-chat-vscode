@@ -14682,7 +14682,9 @@ export class ChatController implements vscode.Disposable {
    * `default` = 文件类型当前关联的默认程序；`other` = Windows「打开方式」对话框。
    * 具体命令由 `externalOpen.buildExternalOpenCommand` 纯函数按平台构造。独立方法便于
    * 离线测试用替身记录调用，不真的弹出 WPS。子进程固定不走 shell；Windows 的原始
-   * Unicode 路径只经子进程环境传入，并与父环境合并（见 `externalOpenSpawnOptions`）。
+   * Unicode 路径对默认程序只经子进程环境传入，对「打开方式」作为独立参数传给
+   * rundll32，并与父环境合并（见 `externalOpenSpawnOptions`）。「打开方式」的 rundll32
+   * 会一直运行到系统对话框关闭；用户取消时它也以 0 退出，不算启动失败。
    */
   private async launchFileExternally(path: string, mode: ExternalOpenMode): Promise<void> {
     const command = buildExternalOpenCommand(process.platform, path, mode);
