@@ -279,22 +279,6 @@ export function ToolRow({
   // 只认精确 write；原始参数仍在视图模型里，轨迹与其它工具不变。
   const showWriteBody = tool.name === "write" && (writePreview !== undefined || hasDiff);
   /**
-   * 文件修改族（官方同一个 FileMutationRow）：`write` / `edit` / `apply_patch`。
-   * 有 diff 或 write 原文预览时用各自的专用正文；只有成功且无 diff 的 `edit` /
-   * `apply_patch` 才省略没有阅读价值的通用 IN/OUT，失败、中断、运行中与无效 write
-   * 保留原参数和错误。
-   */
-  const isFileMutation = tool.name === "write" || tool.name === "edit" || tool.name === "apply_patch";
-  /**
-   * 成功结算却没有 diff 的 `edit` / `apply_patch`（例如只新增一个文件）：
-   * 参数是转义 JSON，结果通常只有 “Success. Updated the following files”，
-   * 两者都没有阅读价值，按官方文件行直接省略。失败、中断、运行中一律保留原参数
-   * 与错误输出；`write` 不在此列——有效参数已有原文预览，无效 / 缺失参数的
-   * 「回退到既有参数展示」承诺（docs/design-messages.md 的「write 参数原文预览」）
-   * 不能因为结算成功而被省略。
-   */
-  const omitMutationIo = isFileMutation && tool.name !== "write" && tool.status === "ok" && !hasDiff;
-  /**
    * 工具卡（官方 `ToolRow` 的 card 槽位）：读取 / 搜索 / 终端 / 网页。
    *
    * **有卡片就不再渲染 IN/OUT**——官方同一条规则（`card !== null` 时 `bodyText` 为
@@ -343,9 +327,11 @@ export function ToolRow({
     : workflowScript !== undefined
       ? { lang: "javascript", code: workflowScript }
       : undefined;
-  // 出错时结果文本（失败原因）比 diff 更有用，两者都显示
+  // 出错时结果文本（失败原因）比 diff 更有用，两者都显示。成功且有 diff 时由 diff
+  // 承担正文，不再重复通用输入输出；无 diff 的编辑 / 补丁保留输入输出，否则展开后
+  // 只剩下轨迹入口。
   const showOutput =
-    Boolean(tool.output) && !hasTodoChanges && !omitMutationIo && (!hasDiff || tool.status === "error");
+    Boolean(tool.output) && !hasTodoChanges && (!hasDiff || tool.status === "error");
   /**
    * 结果里**真的拿到了字节**的图（`read_image`、截图等工具的 image 内容块）。
    * 字节到达前数组里是空串（`ImageGallery` 自己会滤掉并返回 null），按长度算会先
@@ -428,8 +414,7 @@ export function ToolRow({
     !hasDiff &&
     !hasCard &&
     !hasTodoChanges &&
-    !codeCard &&
-    !omitMutationIo;
+    !codeCard;
   const input = useMemo(() => {
     // 输入不参与渲染时直接跳过 JSON.parse，折叠态与展开态都不为隐藏输入多解析一次。
     if (!tool.input || !canShowInput) return undefined;
@@ -464,7 +449,7 @@ export function ToolRow({
    */
   // 官方 `ReadImageRow` 不渲染参数体（路径摘要就是唯一的参数交互）；`PresentRow`
   // 也只有可展开的原始结果。两者都不再落进通用 IN/OUT。
-  const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent && !omitMutationIo;
+  const showInput = Boolean(inputText) && !codeCard && !isReadImage && !isPresent;
   const showIoCard =
     !specialized && !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&
     (showInput || showOutput || hasImages);

@@ -1325,10 +1325,16 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
   assert.ok(html.includes('<span class="tool-patch-static">src/gone.ts</span>'));
   assert.strictEqual((html.match(/class="tool-patch-target"/g) ?? []).length, 3);
   assert.ok(!html.includes("tool-patch-separator"), "文件卡片之间用间距分隔，不插入逗号");
-  assert.strictEqual((html.match(/class="tool-section io-section"/g) ?? []).length, 0, "成功且无 diff 的补丁行省略通用 IN/OUT");
-  assert.ok(!html.includes("io-label"), "原始补丁参数与成功回执不再作为 IN/OUT 正文");
-  assert.ok(!html.includes("Success. Updated the following files:"), "成功回执不再重复渲染");
-  assert.strictEqual(bodyCount(html), 1, "只剩文件目标一个阅读框");
+  assert.strictEqual((html.match(/class="tool-section io-section"/g) ?? []).length, 2, "成功且无 diff 的补丁行保留通用 IN/OUT");
+  assert.ok(html.includes('io-label">输入') && html.includes('io-label">输出'), "原始补丁参数与成功回执作为输入输出正文");
+  assert.ok(html.includes("&quot;input&quot;") && html.includes("Begin Patch"), "无 diff 补丁展示原参数");
+  assert.ok(html.includes("Success. Updated the following files:"), "无 diff 补丁展示成功回执");
+  assert.ok(
+    html.includes(`title="${dictionaryFor("zh").toolCopyInput}"`) &&
+      html.includes(`title="${dictionaryFor("zh").toolCopyOutput}"`),
+    "无 diff 补丁的输入与输出都可复制",
+  );
+  assert.strictEqual(bodyCount(html), 1, "统一阅读外框只渲染一个");
   assert.ok(html.includes("编辑"), "apply_patch 有自有标题");
   assert.ok(!html.includes("is-file-openable"), "多文件没有整行打开动作，不挂行头修饰键提示");
 
@@ -1346,6 +1352,7 @@ console.log("toolFiles: ToolRow 的 present 正文/状态/双语替代通用 IN/
     "文件目标列表与 diff 共用统一外框，各自是一个 section",
   );
   assert.ok(!diffHtml.includes("io-section"), "有 diff 时不再渲染 IN/OUT");
+  assert.ok(!diffHtml.includes("&quot;input&quot;") && !diffHtml.includes("Begin Patch"), "有 diff 时不渲染原始补丁参数");
 
   const failedPatch = render({
     ...patchTool,

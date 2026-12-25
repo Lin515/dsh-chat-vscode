@@ -302,7 +302,12 @@ export function run(wire: string): void {
     current = settled;
     flushSync(render);
     check(head().getAttribute("aria-expanded") === "true" && host.querySelector(".row-inspect") !== null, "运行中展开后结算仍保持展开并可访问查看按钮");
-    check(!host.querySelector(".io-section") && !host.textContent?.includes("Success. Updated"), "成功且无 diff 仍省略通用 IN/OUT 与成功回执");
+    check(
+      host.querySelectorAll(".io-section").length === 2 &&
+        (host.textContent ?? "").includes("Success. Updated") &&
+        (host.textContent ?? "").includes("Begin Patch"),
+      "成功且无 diff 保留通用 IN/OUT 与成功回执",
+    );
     click();
     check(head().getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "结算后点击行头必须能收起");
     click();
@@ -312,27 +317,28 @@ export function run(wire: string): void {
     flushSync(() => inspectButton!.click());
     check(inspected.length === 1 && inspected[0] === "call-single-patch", "查看按钮回调收到本次调用 id");
 
-    // 没有正文、没有查看动作：不新增可展开的空壳。
+    // 没有落点回调：输入输出仍是可展示正文，结算后照常可展开。
     withCallback = false;
     open = false;
     flushSync(render);
     check(
-      head().getAttribute("aria-expanded") === "false" && head().classList.contains("is-static") && !host.querySelector(".row-body"),
-      "无正文且无动作时必须不可展开、无空壳",
+      head().getAttribute("aria-expanded") === "false" && !head().classList.contains("is-static"),
+      "无回调时输入输出仍让行保持可开合",
     );
     click();
-    check(open === false && head().getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "无正文且无动作时点击行头不得展开空壳");
-    // 无回调时运行中手动展开，结算后没有正文也没有动作，不应新增空壳。
+    check(
+      head().getAttribute("aria-expanded") === "true" && host.querySelectorAll(".io-section").length === 2,
+      "无回调时展开显示输入输出",
+    );
+    // 无回调时运行中手动展开，结算后保留输入输出而不是空壳。
     current = running;
     flushSync(render);
-    check(open === false, "无回调时重新进入运行态仍从收起开始");
-    click();
-    check(head().getAttribute("aria-expanded") === "true" && host.querySelector(".row-running-section") !== null, "无回调时运行中仍可手动展开状态体");
+    check(open === true && host.querySelector(".row-running-section") !== null, "无回调时运行中仍可手动展开状态体");
     current = settled;
     flushSync(render);
     check(
-      !host.querySelector(".row-body") && !host.querySelector(".row-inspect") && head().classList.contains("is-static"),
-      "无回调时结算后没有正文与动作，不新增空壳",
+      host.querySelectorAll(".io-section").length === 2 && !host.querySelector(".row-inspect"),
+      "无回调时结算后仍显示输入输出且不出现轨迹按钮",
     );
   }
   /**
@@ -413,7 +419,10 @@ export function run(wire: string): void {
       );
       if (!job.includes(dictionaryFor(locale).toolCodeBlock)) throw new Error("无语言的任务输出使用本地化代码块标题");
       inspect(samples.receipt, locale, dedicatedBody(".td-root"), "核对回放");
-      inspect(samples.patch, locale, dedicatedBody(".patch-targets-section"), "src/c.ts");
+      inspect(
+        samples.patch, locale,
+        dedicatedBody(".patch-targets-section", "toolInput", "toolOutput"), "src/c.ts",
+      );
       empty.add(inspect(samples.empty, locale, dedicatedBody(".td-root"), ""));
       for (const tool of [samples.failed, samples.malformed, samples.split, samples.spill, samples.noTimeline, ...samples.generic]) {
         inspect(tool, locale, genericBody, tool.output!);
@@ -472,6 +481,10 @@ export function run(wire: string): void {
       copyCheck(samples.webSearch, locale, { copies: ["答案是 X\n\n1. Example https://example.com/a"] });
       copyCheck(samples.webFetch, locale, {});
       copyCheck(samples.runCode, locale, { output: "2", copies: ["return 1 + 1;"] });
+      copyCheck(samples.patch, locale, {
+        input: JSON.stringify(JSON.parse(samples.patch.input!), null, 2),
+        output: "Success. Updated the following files:",
+      });
       copyCheck(samples.editError, locale, {
         input: JSON.stringify({ file_path: "a.ts", old_string: "old", new_string: "new" }, null, 2),
         output: "boom",

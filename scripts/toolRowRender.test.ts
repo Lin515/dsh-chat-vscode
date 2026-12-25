@@ -296,7 +296,7 @@ console.log("toolRowRender: 读取节点带起始行，编辑节点只打开文�
 }
 console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅write/diff交接 ✓");
 
-// ---------- 3a. 文件修改行：只对成功且无 diff 的 edit / apply_patch 省略通用 IN/OUT ----------
+// ---------- 3a. 文件修改行：有 diff 时隐藏通用 IN/OUT，无 diff 时保留输入输出 ----------
 {
   const mutation = (
     name: string,
@@ -347,10 +347,35 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
       ? JSON.stringify({ file_path: "a.ts", old_string: "old", new_string: "new" })
       : JSON.stringify({ input: "*** Begin Patch\n*** Add File: a.ts\n+new\n*** End Patch" });
     const html = render(mutation(name, "ok", input, { output: "Success. Updated the following files:" }));
-    assert.ok(!html.includes("io-section") && !html.includes("io-label"), `成功且无 diff 的 ${name} 省略通用 IN/OUT`);
-    assert.ok(!html.includes("Success. Updated the following files:"), `成功且无 diff 的 ${name} 不重复成功回执`);
-    assert.strictEqual(copyCount(html, zh.toolCopyInput), 0, `成功且无 diff 的 ${name} 不再保留无用的输入复制`);
-    assert.ok(html.includes("is-static"), `成功且无 diff 的 ${name} 没有正文时不显示可开合箭头`);
+    assert.ok(
+      html.includes('class="row-body tool-detail"') && html.includes("tool-section io-section"),
+      `成功且无 diff 的 ${name} 保留通用 IN/OUT`,
+    );
+    assert.ok(html.includes('io-label">输入') && html.includes('io-label">输出'), `成功且无 diff 的 ${name} 同时展示输入与输出`);
+    assert.ok(
+      name === "edit"
+        ? html.includes("&quot;old_string&quot;") && html.includes("&quot;new_string&quot;")
+        : html.includes("Begin Patch"),
+      `成功且无 diff 的 ${name} 展示原参数`,
+    );
+    assert.ok(html.includes("Success. Updated the following files:"), `成功且无 diff 的 ${name} 展示成功回执`);
+    assert.strictEqual(copyCount(html, zh.toolCopyInput), 1, `成功且无 diff 的 ${name} 保留输入复制`);
+    assert.strictEqual(copyCount(html, zh.toolCopyOutput), 1, `成功且无 diff 的 ${name} 保留输出复制`);
+    assert.ok(!html.includes("is-static"), `成功且无 diff 的 ${name} 有正文时显示可开合箭头`);
+  }
+
+  for (const name of ["edit", "apply_patch"] as const) {
+    const input = name === "edit"
+      ? JSON.stringify({ file_path: "a.ts", old_string: "PARAM_OLD", new_string: "PARAM_NEW" })
+      : JSON.stringify({ input: "*** Begin Patch\n*** Update File: a.ts\n@@\n-old\n+new\n*** End Patch" });
+    const html = render(mutation(name, "ok", input, {
+      output: "Success. Updated the following files:",
+      diff: [{ path: "a.ts", lines: [{ kind: "add", text: "final change" }], added: 1, removed: 0 }],
+    }));
+    assert.ok(html.includes("final change"), `有 diff 的 ${name} 由 diff 展示变更`);
+    assert.ok(!html.includes("io-section") && !html.includes("io-label"), `有 diff 的 ${name} 隐藏通用 IN/OUT`);
+    assert.ok(!html.includes("PARAM_OLD") && !html.includes("Begin Patch"), `有 diff 的 ${name} 不重复展示原参数`);
+    assert.ok(!html.includes("Success. Updated the following files:"), `有 diff 的 ${name} 不重复展示成功回执`);
   }
 
   const invalidSuccess = render(mutation("write", "ok", invalidWrite, { output: "Wrote a.ts" }));
@@ -382,7 +407,7 @@ console.log("toolRowRender: write 原文/空内容/失败中断/安全回退/仅
   );
   assert.ok(!diffWrite.includes("io-section") && !diffWrite.includes("Wrote a.ts"), "有效 diff 接管后不重复渲染成功回执");
 }
-console.log("toolRowRender: 文件修改行仅成功且无 diff 时省略通用 IN/OUT，失败/中断/无效 write 回退保留参数、错误与复制 ✓");
+console.log("toolRowRender: 文件修改行有 diff 时隐藏通用 IN/OUT，无 diff 与失败/中断/无效 write 保留参数、输出与复制 ✓");
 
 // ---------- 3a-bis. 真实适配器链路：失败 / 中断 edit 的参数回退与结果 diff 优先 ----------
 {
@@ -492,7 +517,7 @@ console.log("toolRowRender: 文件修改行仅成功且无 diff 时省略通用 
 }
 console.log("toolRowRender: 真实适配器下失败/中断 edit 回退原参数与错误，真实结果 diff、成功与运行中预览及 write/apply_patch 行为保持 ✓");
 
-// ---------- 3b. 成功且无 diff、无目标列表的单文件 apply_patch：有效查看动作让行保持可开合 ----------
+// ---------- 3b. 成功且无 diff、无目标列表的单文件 apply_patch：保留输入输出，展开有正文 ----------
 {
   const singlePatch = (): ToolCallView => ({
     id: "call-single-patch",
@@ -504,13 +529,20 @@ console.log("toolRowRender: 真实适配器下失败/中断 edit 回退原参数
     output: "Success. Updated the following files:",
   });
   const withoutAction = render(singlePatch());
-  assert.ok(withoutAction.includes("is-static") && !withoutAction.includes('class="row-body'), "没有正文且无查看动作时不新增空壳");
+  assert.ok(
+    withoutAction.includes("tool-section io-section") && withoutAction.includes("Success. Updated the following files:"),
+    "无 diff 单文件补丁保留输入输出",
+  );
+  assert.ok(withoutAction.includes("Begin Patch") && withoutAction.includes("&quot;input&quot;"), "无 diff 单文件补丁展示原参数");
+  assert.ok(!withoutAction.includes("is-static"), "有输入输出时保持可开合");
   const withAction = render(singlePatch(), undefined, "zh", () => undefined);
   assert.ok(withAction.includes("row-inspect") && withAction.includes("查看"), "有效查看动作随展开体渲染");
-  assert.ok(!withAction.includes("is-static"), "有效查看动作让单文件补丁行保持可开合");
-  assert.ok(!withAction.includes("io-section") && !withAction.includes("Success. Updated the following files:"), "单文件补丁仍省略无用的通用 IN/OUT 与成功回执");
+  assert.ok(
+    withAction.includes("tool-section io-section") && withAction.includes("Success. Updated the following files:"),
+    "有查看动作时同样保留输入输出",
+  );
 }
-console.log("toolRowRender: 单文件 apply_patch 的有效查看动作计入可开合正文，无动作时不新增空壳 ✓");
+console.log("toolRowRender: 成功且无 diff 的单文件 apply_patch 保留输入输出并可开合，轨迹动作照常出现 ✓");
 
 {
   const html = render({

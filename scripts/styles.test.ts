@@ -1076,12 +1076,16 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
     "run_code / workflow 的正文用 CodeBlock（官方 `formatToolBody` 的 code 分支）",
   );
   assert.ok(
-    /const showInput = Boolean\(inputText\) && !codeCard && !isReadImage && !isPresent && !omitMutationIo;/.test(rows),
-    "run_code 只省掉 IN 段：输出照常渲染；只有成功且无 diff 的 edit / apply_patch 省略通用 IN/OUT，失败、中断、运行中与无效 write 仍回退到原参数展示",
+    /const showInput = Boolean\(inputText\) && !codeCard && !isReadImage && !isPresent;/.test(rows),
+    "run_code 只省掉 IN 段：输出照常渲染；文件修改族的通用输入不因工具名被省略",
   );
   assert.ok(
-    /const omitMutationIo = isFileMutation && tool\.name !== "write" && tool\.status === "ok" && !hasDiff;/.test(rows),
-    "省略通用 IN/OUT 仅限成功且无 diff 的 edit / apply_patch；write 的无效参数回退不能被省略",
+    /const showOutput =\s*Boolean\(tool\.output\) && !hasTodoChanges && \(!hasDiff \|\| tool\.status === "error"\);/.test(rows),
+    "有 diff 时由 diff 承担正文并隐藏通用输出（失败时仍保留错误），无 diff 时保留输出",
+  );
+  assert.ok(
+    !/omitMutationIo|isFileMutation/.test(rows),
+    "不再按工具名整体省略 edit / apply_patch 的通用 IN/OUT，避免无 diff 的节点展开后没有正文",
   );
   assert.ok(
     /diffStat=\{diffStat\}/.test(rows),
