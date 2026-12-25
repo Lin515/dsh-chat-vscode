@@ -44,6 +44,8 @@ import { useTexts } from "../texts";
 
 export interface MoreActionsProps {
   desktopConnected: boolean;
+  /** 当前抽屉 / 页面；别的入口打开面板时把菜单收掉（默认 `none`）。 */
+  panel?: string;
   dispatch: (action: { type: "ui/openPanel"; panel: string }) => void;
 }
 
@@ -54,7 +56,7 @@ interface MoreActionItem {
   run: () => void;
 }
 
-export function MoreActions({ desktopConnected, dispatch }: MoreActionsProps) {
+export function MoreActions({ desktopConnected, panel = "none", dispatch }: MoreActionsProps) {
   const texts = useTexts();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -81,6 +83,11 @@ export function MoreActions({ desktopConnected, dispatch }: MoreActionsProps) {
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [open, dismiss]);
+
+  // 命令面板 / 宿主帧打开了抽屉时收掉菜单：菜单层级压过抽屉遮罩，留着会浮在抽屉上面。
+  useEffect(() => {
+    if (panel !== "none") dismiss(false);
+  }, [panel, dismiss]);
 
   // 打开时把焦点交给第一条（ArrowUp 打开则最后一条）；关闭且需要归还时还给触发按钮。
   // 选条目的动作可能紧接着打开模态（特殊配置自己会聚焦），这里先归还、后挂载的模态再接管。

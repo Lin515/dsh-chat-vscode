@@ -41,8 +41,8 @@ const main = read("src", "webview", "main.tsx");
     "顶栏 App.tsx 不再直接渲染浏览器 / 桌面端二选一按钮",
   );
   assert.ok(
-    /<MoreActions\s+desktopConnected=\{state\.desktopConnected === true\}\s+dispatch=\{dispatch\}\s*\/>/.test(app),
-    "顶栏右侧渲染 MoreActions，并把桌面端连接态与视图 dispatch 传进去",
+    /<MoreActions\s+desktopConnected=\{state\.desktopConnected === true\}\s+panel=\{state\.panel\}\s+dispatch=\{dispatch\}\s*\/>/.test(app),
+    "顶栏右侧渲染 MoreActions，并把桌面端连接态、当前面板与视图 dispatch 传进去",
   );
   assert.ok(
     /className="icon-btn more-actions-trigger"/.test(more) && /<IconMore size=\{15\} \/>/.test(more),

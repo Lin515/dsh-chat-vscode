@@ -52,11 +52,12 @@ export async function run(): Promise<{ checks: number }> {
   const root = createRoot(host);
   let texts: Texts = dictionaryFor("zh");
   let desktopConnected = false;
+  let panel = "none";
   const render = (): void => {
     flushSync(() =>
       root.render(
         <TextsContext.Provider value={texts}>
-          <MoreActions desktopConnected={desktopConnected} dispatch={dispatch} />
+          <MoreActions desktopConnected={desktopConnected} panel={panel} dispatch={dispatch} />
         </TextsContext.Provider>,
       ),
     );
@@ -305,6 +306,16 @@ export async function run(): Promise<{ checks: number }> {
     await settle();
     check(menu() === null, "再点触发按钮关闭菜单");
     check(trigger().getAttribute("aria-expanded") === "false", "关闭后 aria-expanded=false");
+
+    // 别的入口（命令面板 / 宿主帧）打开抽屉时，菜单跟着收掉，不浮在抽屉遮罩上。
+    await open();
+    panel = "notifications";
+    render();
+    await settle();
+    check(menu() === null, "面板切到抽屉时菜单自动关闭");
+    panel = "none";
+    render();
+    await settle();
 
     // ---------- ⑧ 英文词典：同一条路，条目 / 触发按钮取英文文案 ----------
     texts = dictionaryFor("en");

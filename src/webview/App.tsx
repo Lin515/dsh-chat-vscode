@@ -170,7 +170,11 @@ function Header({
       {/* 最右侧常驻「更多操作」：扩展设置 / 特殊配置 / 消息通知 / 查看日志 /
           诊断信息，以及按 `state.desktopConnected` 二选一的「在浏览器打开 / 打开
           桌面端」。它不挂 `data-mini="hide"`，窄栏里也留着（见 `MoreActions`）。 */}
-      <MoreActions desktopConnected={state.desktopConnected === true} dispatch={dispatch} />
+      <MoreActions
+        desktopConnected={state.desktopConnected === true}
+        panel={state.panel}
+        dispatch={dispatch}
+      />
     </div>
   );
 }
