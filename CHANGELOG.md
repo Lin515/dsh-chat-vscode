@@ -3,6 +3,42 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.19.0（2026-12-26）
+
+### 中文
+
+- 新增：聊天顶栏的「更多操作」菜单集中提供设置、通知、日志、诊断和「在编辑器中打开」等入口。
+- 新增：从「更多操作」或命令面板打开「DSH: 特殊配置」，可管理工具栏保留优先级和文件打开方式，面板会记住上次使用的页签。
+- 新增：单击正文中的 Office、WPS、PDF 等文件链接，可选择在 VS Code 中打开只读副本或本机原件、用系统默认程序打开，或在本地 Windows 上选择其他程序，打开成功后可按扩展名记住选择。
+- 新增：「文件打开方式」预设 22 种文件类型，支持筛选、增删和逐项指定打开方式，工具栏与文件偏好均支持 VS Code 设置同步。
+- 改进：「单击时打开本机原件」已移至「文件打开方式」并自动迁移原有用户设置，正文中列入清单的文件仍按各自的打开方式处理。
+- 改进：按住 Alt 或 Option 单击正文文件链接可直接用 VS Code 打开本机原件，按住 Ctrl 或 Cmd 单击清单内的文件链接可用系统默认程序打开。
+- 改进：单击多文件补丁中的文件名可跳到对应的首处差异，跳转和打开文件使用不同图标。
+- 改进：工具详情按内容分区，长内容可独立滚动，复制按钮只复制对应分区的内容。
+- 改进：历史对话会记住上次查看的是普通还是归档列表，新建子代理会及时参与排序，子代理标题新增双气泡图标。
+- 改进：权限命令不再占用聊天记录，执行失败时会通知发起操作的会话。
+- 修复：编辑失败或中断时不再把预览当作实际改动，文件修改没有差异可显示时保留输入和输出。
+- 修复：切换会话或窗口后，先前的文件打开和改动对比请求不再弹出过期视图，保存目标时也不会覆盖其他窗口已提交的修改。
+- 修复：详细模式下手动展开的步骤在重新分组后保持可见，流式工具标题不再被不完整的参数替换。
+- 修复：纠正轨迹中的轮次编号，解决工具卡多行文字重叠以及窄栏中长标题和图片溢出的问题。
+
+### English
+
+- Added: The **More Actions** menu in the chat header brings together settings, notifications, logs, diagnostics, and actions such as **Open in editor**.
+- Added: Open **DSH: Special Settings** from **More Actions** or the Command Palette to manage toolbar priority and file opening preferences, with the last tab remembered.
+- Added: Click an Office, WPS, PDF, or other supported file link in a message to open a read-only copy or the local original in VS Code, use the system default app, or choose another app on local Windows, with the option to remember successful choices by extension.
+- Added: **File opening** includes 22 default file types you can filter, add, remove, or configure individually, and both toolbar and file preferences support VS Code Settings Sync.
+- Improved: **Open local originals on click** moves to **File opening** and imports your existing user setting, while listed file types in messages keep their own opening methods.
+- Improved: Alt-click or Option-click a file link in a message to open the local original directly in VS Code, or Ctrl-click or Cmd-click a listed type to use the system default app.
+- Improved: Click a file name in a multi-file patch to jump to its first change, with distinct icons for jumping to changes and opening files.
+- Improved: Tool details are grouped into independently scrollable sections, and each copy button copies only its section.
+- Improved: Chat history remembers whether you last viewed active or archived chats, new subagents appear in the correct order sooner, and subagent titles have a double speech bubble icon.
+- Improved: Permission commands no longer clutter chat history, and failures are reported in the session that issued the command.
+- Fixed: Failed or interrupted edits no longer show previews as actual changes, and file edits retain their input and output when no diff is available.
+- Fixed: Pending file and diff requests no longer open stale views after you switch sessions or windows, and saving a goal no longer overwrites changes submitted in another window.
+- Fixed: Manually expanded steps stay visible after regrouping in Detailed mode, and incomplete arguments no longer replace streaming tool titles.
+- Fixed: Corrected turn numbers in the trajectory view, overlapping lines in tool cards, and overflowing titles and images in narrow panels.
+
 ## 0.18.2（2026-12-22）
 
 ### 中文
