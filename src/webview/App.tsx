@@ -257,7 +257,7 @@ function HeaderDir({
       <Popover
         open={open}
         onClose={() => setOpenKey(undefined)}
-        align="left"
+        align="center"
         drop="down"
         className="header-dir-popover"
       >

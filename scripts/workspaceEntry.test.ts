@@ -419,7 +419,8 @@ const beta = workspaceOf("w-beta-1", "/work/beta", "Beta", {
 const management = managementOf([alphaOne, alphaTwo, beta], { currentId: "w-alpha-1" });
 const view = workspaceView(management);
 const dirView = workspaceDirView(view)!;
-const countStyle = read("src", "webview", "styles", "app.css").match(/\.workspace-extra-count\s*\{([^}]+)\}/)?.[1] ?? "";
+const appCss = read("src", "webview", "styles", "app.css");
+const countStyle = appCss.match(/\.workspace-extra-count\s*\{([^}]+)\}/)?.[1] ?? "";
 assert.match(countStyle, /color:\s*var\(--muted\)/, "附加目录数使用辅助文字色");
 assert.doesNotMatch(countStyle, /background|--badge-/, "附加目录数不是通知徽标");
 const esc = (text: string): string =>
@@ -549,6 +550,13 @@ for (const lang of ["zh", "en"] as const) {
     "新会话目录菜单与已有会话详情共用 ui/openWorkspaceManage 入口",
   );
   const headerDir = app.slice(app.indexOf("function HeaderDir"), app.indexOf("function SubagentCatalogRow"));
+  assert.match(headerDir, /align="center"\s+drop="down"\s+className="header-dir-popover"/, "目录详情居中向下展开");
+  assert.match(appCss, /\.header-dir-anchor > \.header-dir\s*\{[^}]*anchor-name:\s*--header-dir;/, "以执行目录按钮为锚点");
+  assert.match(
+    appCss,
+    /\.header-dir-popover\s*\{[^}]*left:\s*clamp\([^;]*anchor\(--header-dir center/,
+    "目录详情跟随按钮中心，窄栏限制在视口内",
+  );
   assert.ok(
     headerDir.includes("sessionWorkspaceAttribution(state)") &&
       headerDir.includes("managementHasMultipleDirectories(management)") &&

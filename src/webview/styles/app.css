@@ -100,6 +100,7 @@
 }
 
 .header-dir-anchor > .header-dir {
+  anchor-name: --header-dir;
   flex: 0 1 auto;
   max-width: 100%;
   margin-inline-start: 0;
@@ -112,15 +113,19 @@ button.header-dir.is-open {
 }
 
 .header-dir-anchor .popover.header-dir-popover {
+  --gutter: calc(8 * var(--dp));
+  --panel-width: min(calc(360 * var(--dp)), calc(100vw - 2 * var(--gutter)));
+  --edge: calc(var(--gutter) + var(--panel-width) / 2);
   position: fixed;
   top: calc(38 * var(--dp));
-  left: calc(8 * var(--dp));
+  /* .popover.center 已平移半个面板宽度；只在靠近视口边缘时偏离按钮中心。 */
+  top: calc(anchor(--header-dir bottom) + 6 * var(--dp));
+  left: clamp(var(--edge), anchor(--header-dir center, 50%), calc(100vw - var(--edge)));
   right: auto;
   bottom: auto;
   z-index: 29;
-  width: min(calc(360 * var(--dp)), calc(100vw - calc(16 * var(--dp))));
+  width: var(--panel-width);
   min-width: 0;
-  max-width: calc(100vw - calc(16 * var(--dp)));
   max-height: min(60vh, calc(420 * var(--dp)));
 }
 
