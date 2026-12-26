@@ -898,9 +898,25 @@ await test("save 已有：更旧的 rename 回执不覆盖镜像（官方 update
   });
   gate.resolve();
   const result = await pending;
-  assert.strictEqual(result.error, undefined);
-  assert.strictEqual(result.saved?.title, "Newer");
+  assert.strictEqual(result.error, "stale");
+  assert.strictEqual(result.saved, undefined);
   assert.strictEqual(snapshot(m)?.[0]?.title, "Newer");
+});
+
+await test("改名等待期间环境变更或访问范围缩小：不覆盖目录，不复活工作区", async () => {
+  for (const replace of [false, true]) {
+    const { m, item } = existingWorld();
+    const gate = deferred<unknown>();
+    const { client, calls } = fake({ rename: () => gate.promise });
+    const pending = m.run(client, request({ kind: "save", base: item, title: "Mine", folders: ["/a", "/c"] }), () => true);
+    m.accept(replace ? { type: "replace", value: { items: [], environments: [] } } : {
+      type: "environment", environment: e({ environmentId: "e1", resources: [{ kind: "dir", path: "/other" }], updatedAt: T(12) }),
+    });
+    gate.resolve({ workspace: w({ workspaceId: "w1", title: "Mine", defaultEnvironmentId: "e1", updatedAt: T(13) }) });
+    assert.equal((await pending).error, "stale");
+    assert.deepEqual(calls.map(call => call.method), ["workspaceRename"]);
+    assert.deepEqual(m.items?.map(row => row.path), replace ? [] : ["/other"]);
+  }
 });
 
 await test("save：权威回包形状不对 → failed / partial，不把坏数据写进镜像", async () => {

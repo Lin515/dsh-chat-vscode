@@ -179,7 +179,7 @@ function readManagedBase(value: unknown): ManagedWorkspace | undefined {
   };
 }
 
-/** 请求形状校验；`pick` / `reveal` 由主代理拦截，这里不接受。 */
+/** 请求形状校验；`pick` / `reveal` 由宿主目录选择器处理。 */
 function readRequest(value: unknown): (WorkspaceRequest & { operation: CheckOperation | SaveOperation }) | undefined {
   if (!isRecord(value) || value.type !== "workspace/manage") return undefined;
   const { requestId, generation, operation } = value;
@@ -297,20 +297,24 @@ export class WorkspaceManager {
   private readonly removedWorkspaceIds = new Set<string>();
   private readonly removedEnvironmentIds = new Set<string>();
   /** 正在保存的环境 id：同一环境的第二个并发保存直接判 `stale`，不写第二次。 */
-  private readonly savingEnvironments = new Set<string>();
+  private savingEnvironments = new Set<string>();
+  private snapshot?: ManagedWorkspace[];
 
   /** 断线 / 换连接 / 新开流：清空当前连接的全部可见状态与移除账本，`items` 回到 `undefined`。 */
   reset(): void {
     this.rows = [];
     this.environments = new Map();
     this.ready = false;
+    this.snapshot = undefined;
+    this.savingEnvironments = new Set();
     this.removedWorkspaceIds.clear();
     this.removedEnvironmentIds.clear();
   }
 
   /** 当前连接的多目录镜像；旧版、未收到完整基线或已重置时为 `undefined`。 */
   get items(): ManagedWorkspace[] | undefined {
-    return this.ready ? this.rows.map((row) => this.viewOf(row)) : undefined;
+    if (!this.ready) return undefined;
+    return this.snapshot ??= this.rows.map((row) => this.viewOf(row));
   }
 
   /**
@@ -319,6 +323,7 @@ export class WorkspaceManager {
    */
   accept(frame: unknown): void {
     if (!isRecord(frame)) return;
+    this.snapshot = undefined;
     switch (frame.type) {
       case "baseline":
         this.replaceFromBaseline(frame.value, true);
@@ -367,7 +372,10 @@ export class WorkspaceManager {
    * 执行 `check` / `save`。`current()` 是请求仍属于当前连接 / 窗口的判据，每次
    * `await` 之后都会重问；失效即停手并返回 `stale`。
    */
-  async run(client: DshClient, request: WorkspaceRequest, current: () => boolean): Promise<WorkspaceResult> {
+  async run(client: DshClient, request: WorkspaceRequest, connected: () => boolean): Promise<WorkspaceResult> {
+    // replace 也可能表示访问范围缩小，之前发出的请求不能用回包把不可见项写回来。
+    const baseline = this.environments;
+    const current = () => connected() && this.environments === baseline;
     const requestId = requestIdOf(request);
     const parsed = readRequest(request);
     if (parsed === undefined) return failed(requestId, "invalid");
@@ -418,6 +426,7 @@ export class WorkspaceManager {
     title: string,
     folders: readonly string[],
     current: () => boolean,
+    created = false,
   ): Promise<WorkspaceResult> {
     const installed = this.currentView(base.workspaceId);
     // 基线对不上当前镜像（别人改过 / 删了 / 自己草稿过期）：不写。
@@ -425,16 +434,18 @@ export class WorkspaceManager {
     // 环境信息没到齐时不能拿主目录冒充完整目录列表写回。
     const environmentId = installed.environmentId;
     if (environmentId === undefined || installed.folders === undefined) return failed(requestId, "unavailable");
-    if (this.savingEnvironments.has(environmentId)) return failed(requestId, "stale");
-    this.savingEnvironments.add(environmentId);
+    const saving = this.savingEnvironments;
+    if (saving.has(environmentId)) return failed(requestId, "stale");
+    saving.add(environmentId);
     try {
       let saved = installed;
-      let wrote = false;
+      let wrote = created;
       if (title !== saved.title) {
-        const outcome = await this.renameSaved(client, requestId, saved, title, current, false);
+        const outcome = await this.renameSaved(client, requestId, saved, title, current, wrote);
         if ("result" in outcome) return outcome.result;
-        // 环境在改名期间被换掉（或环境增量已移除）：草稿基线已经过期，不能继续写。
-        if (outcome.view.environmentId !== environmentId) return failed(requestId, "stale");
+        // 标题和环境是两次写入。改名期间另一端可能已改同一环境，不能用原草稿覆盖。
+        if (!current() || outcome.view.environmentId !== environmentId || outcome.view.title !== title ||
+          !sameStrings(saved.folders, outcome.view.folders)) return failed(requestId, "stale");
         saved = outcome.view;
         wrote = true;
       }
@@ -445,7 +456,7 @@ export class WorkspaceManager {
       }
       return { type: "workspace/result", requestId, saved };
     } finally {
-      this.savingEnvironments.delete(environmentId);
+      saving.delete(environmentId);
     }
   }
 
@@ -472,34 +483,14 @@ export class WorkspaceManager {
     if (!created.created) return failed(requestId, "exists");
 
     const environmentId = workspace.defaultEnvironmentId;
-    if (this.savingEnvironments.has(environmentId)) return failed(requestId, "stale");
-    this.savingEnvironments.add(environmentId);
-    try {
-      // `workspace/create` 建的环境只有一个主目录资源（`environments.create` 的契约）。
-      // 流里的 `environment` 增量可能还没到；先用 create 回包补出这一项，让保存后的
-      // 草稿基线与镜像对得上。已有环境（含更新的增量）不覆盖。
-      if (!this.environments.has(environmentId) && !this.removedEnvironmentIds.has(environmentId)) {
-        this.upsertEnvironment({ environmentId, folders: [workspace.path], updatedAt: workspace.updatedAt });
-      }
-      let saved = this.currentView(workspace.workspaceId);
-      if (saved === undefined || saved.environmentId !== environmentId || saved.folders === undefined) {
-        return failed(requestId, "stale");
-      }
-      if (title !== saved.title) {
-        const outcome = await this.renameSaved(client, requestId, saved, title, current, true);
-        if ("result" in outcome) return outcome.result;
-        if (outcome.view.environmentId !== environmentId) return failed(requestId, "stale");
-        saved = outcome.view;
-      }
-      if (!sameStrings(folders, saved.folders)) {
-        const outcome = await this.updateSaved(client, requestId, saved, environmentId, folders, current, true);
-        if ("result" in outcome) return outcome.result;
-        saved = outcome.view;
-      }
-      return { type: "workspace/result", requestId, saved };
-    } finally {
-      this.savingEnvironments.delete(environmentId);
+    // 创建只产生一个主目录，流增量可能还未到。已有环境（含更新的增量）不能覆盖。
+    if (!this.environments.has(environmentId) && !this.removedEnvironmentIds.has(environmentId)) {
+      this.upsertEnvironment({ environmentId, folders: [workspace.path], updatedAt: workspace.updatedAt });
     }
+    const base = this.currentView(workspace.workspaceId);
+    if (!base || base.environmentId !== environmentId || base.title !== workspace.title ||
+      !sameStrings(base.folders, [workspace.path])) return failed(requestId, "stale");
+    return this.saveExisting(client, requestId, base, title, [workspace.path, ...folders.slice(1)], current, true);
   }
 
   /**
@@ -560,7 +551,8 @@ export class WorkspaceManager {
     }
     this.upsertEnvironment(environment);
     const next = this.currentView(view.workspaceId);
-    return next === undefined ? { result: failed(requestId, "stale") } : { view: next };
+    return next?.environmentId !== environmentId || !sameStrings(next.folders, environment.folders)
+      ? { result: failed(requestId, "stale") } : { view: next };
   }
 
   /**
@@ -631,6 +623,7 @@ export class WorkspaceManager {
     const installed = this.rows[index];
     // 官方口径：只拒绝严格更旧的；相等表示同一时刻，后到者生效。
     if (installed !== undefined && Date.parse(workspace.updatedAt) < Date.parse(installed.updatedAt)) return;
+    this.snapshot = undefined;
     this.rows = index === -1
       ? [workspace, ...this.rows]
       : this.rows.map((row, position) => (position === index ? workspace : row));
@@ -641,6 +634,7 @@ export class WorkspaceManager {
     if (this.removedEnvironmentIds.has(environment.environmentId)) return;
     const installed = this.environments.get(environment.environmentId);
     if (installed !== undefined && Date.parse(environment.updatedAt) < Date.parse(installed.updatedAt)) return;
+    this.snapshot = undefined;
     this.environments.set(environment.environmentId, environment);
   }
 
