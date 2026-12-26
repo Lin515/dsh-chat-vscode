@@ -136,6 +136,8 @@ jobs 的入口计数、可见性与状态色差异须按当前 UI 核对，不�
 
 变更一律是**比较并交换**：新代走 `schedule/edit`（`patch` 只带改过的字段，基准是用户开始编辑时看到的 `updatedAt`，缺失明确发 `null`），旧代改时间才用 `schedule/update` 的完整规则原文（`scope.scheduleExpected`）。创建、立即运行、暂停恢复与名称 / 指令 / 目标编辑是新代能力，旧代不暴露；代际按目录形状判，空目录才用零形参只读的 `schedule/deliveryLimits` 探一次，只有明确的 404 才算旧代。
 
+管理端点可用不等于支持按工作区 ID 创建会话。后者单独按当前连接的 `workspace/follow` 判定，不能从任务目录是否为空、是否支持 `schedule/edit` 或路径是否相同推断，详见[自动化任务](<design-schedules.md>)。
+
 执行记录按需读取、一次 20 条（与官方详情页同口径），`before` 是上一页最旧一条的 messageId（排他游标）。新代 `schedule/history` 只传 `{id, limit, before?}`，旧代额外带 `sessionId`。`earlierRecordsUnavailable`（旧记录没有指令快照）与 `earlierRecordsPruned`（确实被保留窗口裁掉过）是两件事，只有后者配显示保留口径。
 
 删除是**硬删**（任务行与已保存的投递记录一起没）；新目录走 `schedule/edit` 的 `{id, action:'delete', expectedUpdatedAt}`，旧目录保留 `schedule/delete` 与原始会话绑定。两段式确认与后台任务的停止按钮共用同一台状态机（`webview/jobsKill.ts`）。

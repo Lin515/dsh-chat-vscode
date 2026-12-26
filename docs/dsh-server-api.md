@@ -46,11 +46,23 @@
 本扩展当前对齐到哪一版、以及每条兼容代码的登记与退役期限，见 `docs/dsh-compat.md`。
 读下面任何一节时先扫一眼这张清单。
 
-- **历史分页端点改为 `session/events`**（0.3.0-rc.4 之后的 master）：`session/page` 被移除，
+- **工作区与自动化任务按 ID 关联**（0.4.0-alpha.1）：`workspace/follow` 的基线新增
+  `environments`，工作区的 `defaultEnvironmentId` 指向默认环境。`path` 是该环境的主目录，
+  可以变化，多个工作区也可以同名、同路径。环境增量 `environment` / `environmentRemoved`
+  不替代工作区记录；主目录变化仍由工作区 `upsert` 更新。
+  `new_once` / `new` 的公开 `target.create` 用 `workspaceId` 指定工作区；与之互斥的 `cwd`
+  只指定未分组目录，两者均省略时使用宿主项目目录。旧版按 `cwd` 关联工作区且会忽略未知的
+  `workspaceId`。迁移由宿主负责，扩展不得自行从路径猜测 ID，见[自动化任务](<design-schedules.md>)。
+- **环境簿记**（0.4.0-alpha.1）：`environment/change` 仅记录 `{id}`，用于宿主折叠环境投影，
+  不作为消息或工作目录变更展示。本扩展登记为已知静默事件。
+- **终端结果**（0.3.0-rc.5）：`bash` / `pwsh` 未传 `description` 时，结果中记录的绝对
+  `meta.cwd` 仍能标识一次性调用。末行的 `[still running after …ms; moved to background job …]`
+  表示命令已转后台，不代表进程退出；保留原始结果，不推断退出码。
+- **历史分页端点改为 `session/events`**（0.4.0-alpha.1）：`session/page` 被移除，
   HTTP 客户端改发 `POST /api/session/events`。请求仍是同一个 `SessionPageRequest`
   （`address` / `throughSeq` / `beforeSeq` / `maxMessages`），回包是 `SessionEventsPage`：
   在 `records` / `hasMore` 之外多一个 `cursor`。`session/events` 早在 0.2.2-alpha.2 就已提供；
-  本扩展优先新名，仅明确缺路由时回退旧名并记住可用侧（兼容 ≤ 0.3.0-rc.4）。
+  本扩展优先新名，仅明确缺路由时回退旧名并记住可用侧。
 - **DeepSeek 网页搜索默认改为自动选择**（0.2.2-rc.5）：未显式指定提供方时，来自 `deepseek-official` 和 `deepseek-account` 模型路由的搜索走 Messages，其他搜索仍走 DeepSeek Search API。Messages 路径写入已有的 `web/deepseek-search-llm-request`，本扩展继续静默处理，工具结果契约不变。搜索端点不继承模型网关地址；网关部署若要让 Messages 搜索也经过网关，需单独配置搜索 Base URL，或显式选回 DeepSeek Search API。
 - **DeepSeek 内容拒答错误码改名**（0.2.2-rc.4）：模型流以 `stop_reason: 'refusal'` 结束时，轮次结束事件 `turn/end` 的 `reason.error.code` 由 `MALFORMED_RESPONSE` 改为 `CONTENT_REFUSED`，失败载荷形状不变。本扩展按 `reason.kind: 'error'` 展示服务端报文，轨迹保留错误码，不依赖旧码。
 - **子代理按目标会话操作**（0.2.2-rc.2）：停止端点改为 `subagents/interruptByUser`，平铺参数仅 `{childSessionId}`；`subagents/prompt` 的 `request` 删除 `parentSessionId` 与 `mode`，保留 `requestId`、`childSessionId`、`delivery`、`content`、可选 `clientTimeZone`，不再要求父 Agent 在线。新请求由普通对象 schema 解码，剥离未声明字段而非拒绝，因此携带旧字段的请求仍可成功；旧代兼容仅在执行前的网关形状拒绝或明确缺端点时协商，记住成功代际。目录事件版本 3 为可继续与外部子代理增加可选名称，版本 0/1/2 的共同字段继续可读；未知未来版本不猜测。
@@ -170,7 +182,8 @@
 - **会话来源多了侧栏会话**（0.2.3-alpha.3）：`SessionSummary` 与 `SessionWireHeader` 的
   `origin` 随 `SessionOrigin` 由 `'subagent'` 放宽为 `'subagent' | 'side'`。
   官方 Web 侧栏把两种取值**都隐藏**；本扩展同判据（`visibleSessionRows`）。
-  `session/fork` 新增可选 `origin: 'side'`，本扩展不创建侧栏会话，不传该字段。
+  0.4.0-alpha.1 起 `session/fork` 不再接受 `origin`。本扩展只发 `{sessionId, atSeq}`，
+  不创建侧栏会话；请求字段移除不影响摘要中的 `origin` 过滤。
 
 ---
 
@@ -742,7 +755,7 @@ yield entryFor(item.event);
 
 ### 3.7 `session/page` —— 历史回放（分页）
 
-> 0.3.0-rc.4 之后的 master 已移除 `session/page`：同一请求改发 `POST /api/session/events`，
+> 0.4.0-alpha.1 已移除 `session/page`：同一请求改发 `POST /api/session/events`，
 > 回包多一个 `cursor`（见「后续版本的契约变更」）。下面的请求与 `records` / `hasMore`
 > 形状两代相同；本扩展的新名优先与旧名回退见 `client.page`。
 
@@ -807,6 +820,8 @@ export type SessionControlFrame =
 **后台任务另走 `job/list`**：`payload.args` 为 `{request:{sessionId}}`，开流及生命周期变化时
 发送整份 `{type:'rows', jobs: JobView[]}`。名册包括该会话的任务和无归属任务；只有明确收到
 `rows` 帧及其空数组才意味着名册为空。单任务输出走 `job/follow`。
+0.4.0-alpha.1 起服务端过滤仍在前台附着的任务；`JobView.description` 为可选展示说明，
+本扩展仍使用 `label`，不依靠前台任务出现在名册中判断命令是否退出。
 
 ### 3.9 `session/rename` / `session/fork` / `workspace/archiveSession`
 
@@ -2080,7 +2095,7 @@ export interface TokenUsageProjection {
 | `subagents/prompt` 新增**必填** `delivery` | 0.1.2- → 0.1.5 | |
 | `fileUploads/upload` 新增（文件先上传取 `receiptId`） | 0.1.2- → 0.1.5 | |
 | 日志格式 v2 → v3：replace 信封 `{op:'replace', start, end}` → `{op:'replace', startSeq, endSeq}` | 存储层 | **只在读旧日志文件时相关；线上永远是 v3 形态** |
-| 历史分页 `session/page` 移除，统一走 `session/events` | 0.3.0-rc.4 → 之后的 master | 请求与 `records` / `hasMore` 同形，回包多 `cursor`；扩展优先新名，缺路由才回退旧名并记住 |
+| 历史分页 `session/page` 移除，统一走 `session/events` | 0.3.0-rc.5 → 0.4.0-alpha.1 | 请求与 `records` / `hasMore` 同形，回包多 `cursor`；扩展优先新名，缺路由才回退旧名并记住 |
 
 来源：`⟨W⟩\src\dsh\apiClient.ts:77-89` 的注释（原作者逐条核对过 0.1.2→0.1.5 差异）+ 本次独立核对。
 
@@ -2175,7 +2190,8 @@ export interface TokenUsageProjection {
 | `session/attachment` | `request` |
 | `session/updateQueue` | `request` |
 | `session/cancel` | `request` |
-| `session/page` | `request` |
+| `session/events` | `request` |
+| `session/page`（≤ 0.3.0-rc.5） | `request` |
 | `session/follow` | `request`（**stream**） |
 | `session/control` | *（无）*（**stream**） |
 | `desktopFiles/canOpen` | *（无）* |

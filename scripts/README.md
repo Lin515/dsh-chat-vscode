@@ -88,11 +88,11 @@
 - [jobsOrder.test.ts](<jobsOrder.test.ts>) — 后台任务名册排序口径（官方 `ordered()`）。
 - [jobView.test.ts](<jobView.test.ts>) — job 名册 / 单任务输出流 /「端点不存在」判据（0.1.7 搬运）。
 - [schedule.test.ts](<schedule.test.ts>) — 自动化任务（`schedule`）：目录与编辑基准收窄 / 执行记录与变更结算 / 频率与相对时间 / 运行时间草稿与提交 / cron 方言 / 时区清单 / 接线与样式。
-- [scheduleProjects.test.ts](<scheduleProjects.test.ts>) — 真控制器注册表及界面 bridge 生命周期：无会话目录、标题清空、顺序、清空与迟到世代隔离。
+- [scheduleProjects.test.ts](<scheduleProjects.test.ts>) — 真控制器注册表及界面 bridge 生命周期：工作区身份、同路径候选、无会话目录、标题清空、顺序与连接世代隔离。
 - [trajectoryResultWatch.test.ts](<trajectoryResultWatch.test.ts>) — live 结果观察的真实请求体、取消 / 重连 / 迟到回调隔离、合法空 JSON 值与界面订阅。
 - [scheduleManage.test.ts](<scheduleManage.test.ts>) — 自动化任务的管理面：目录新字段（目标 / 执行中 / 投递间隔）、归属过滤、编辑草稿与冲突重放、创建请求体、宿主边界校验、客户端载荷、结算账本（迟到帧）、状态机与界面 / 文案接线。
-- [scheduleEditor.test.ts](<scheduleEditor.test.ts>) — 自动化任务详情区：编辑状态机（相对基线的 dirty / patch、保存成功推进、冲突重放）、变更入口策略（unknown 代际 / 目录读取中 / 执行中 / 归档 / 投递间隔）、操作标识与执行记录迟到帧、目标会话占位与归档提示的服务端渲染。
-- [scheduleConcurrency.test.ts](<scheduleConcurrency.test.ts>) — 变更路由的上下文隔离（驱真控制器 + 假客户端）：成功先读回目录再结算、刷新失败仍结算、换绑 / 换连接后不写旧域且结算标 stale、当前上下文 404 才降级、冲突后重读。
+- [scheduleEditor.test.ts](<scheduleEditor.test.ts>) — 自动化任务详情区：编辑状态机（相对基线的 dirty / patch、保存成功推进、冲突重放）、变更入口策略（unknown 代际 / 目录读取中 / 执行中 / 归档 / 投递间隔）、操作标识与执行记录迟到帧、目标会话占位与归档提示、工作区候选及缺失状态的双语渲染。
+- [scheduleConcurrency.test.ts](<scheduleConcurrency.test.ts>) — 变更路由的上下文隔离（驱真控制器 + 假客户端）：成功先读回目录再结算、刷新失败仍结算、换绑 / 换连接后不写旧域且结算标 stale、当前上下文 404 才降级、冲突后重读、能力未确认时禁止发送工作区 ID。
 
 ### 附件 / 图片 / 引用
 
@@ -165,7 +165,7 @@
 - [approvalQuestionRender.test.ts](<approvalQuestionRender.test.ts>) — 授权卡 SSR 渲染：目标、范围、双语展示文案、默认不记忆、应用风险说明、系统输入授权和远端图标过滤。
 - [approvalQuestionBrowser.test.ts](<approvalQuestionBrowser.test.ts>) / [approvalQuestionBrowser.tsx](<approvalQuestionBrowser.tsx>) — 独立 DOM realm 点击生产授权卡：默认只回普通 approve label、勾选记忆后按方向回 `remember` label、重复点击只发一笔、系统输入无勾选框；不连接真实 DSH。
 - [questionRecord.test.ts](<questionRecord.test.ts>) / [questionRecordBrowser.tsx](<questionRecordBrowser.tsx>) — 独立 DOM realm 点击生产 Message 的 tool/question 记录入口，验证中英文、阈值/坏值、逐题前后复看、只读权威答案、整组复制、配置/题数变化与填写提交后的记录交接；同入口可在 Chromium 执行，不连接真实 DSH。
-- [toolRowRender.test.ts](<toolRowRender.test.ts>) — 工具节点渲染断言：技能正文、读 / 写 / 编辑与技能的行头动作和提示、write 预览与 diff 交接。
+- [toolRowRender.test.ts](<toolRowRender.test.ts>) — 工具节点渲染断言：技能正文、读 / 写 / 编辑与技能的行头动作和提示、write 预览与 diff 交接、终端退出状态与无状态结果回退。
 - [writePreview.test.ts](<writePreview.test.ts>) — 同一生产解码接口的完整／不完整 JSON、每个二段切点及逐字符切分、转义／代理对／CRLF／末尾空白、根键与嵌套干扰、无效回退、身份／替换重置、重放及大文本追加。
 - [codeBlock.test.ts](<codeBlock.test.ts>) — 代码块默认折展：超过 20 行默认收起（含 `aria-expanded` 与完整正文），20 行及以内没有折展入口、保持展开；SSR 在 settled / streaming 都不初始化高亮引擎，输出纯文本。
 - [modifierHeld.test.ts](<modifierHeld.test.ts>) — Ctrl/Cmd 全局修饰键状态：按住时给可打开文件节点加下划线的根类来源、指针事件补键盘焦点缺席、失焦 / 页面隐藏清理与引用计数卸载。
@@ -218,7 +218,7 @@
 ### 工具行 / 工具卡契约
 
 - [toolMeta.test.ts](<toolMeta.test.ts>) — 工具行契约事实：分类、退出码解析、`stopped` 状态。
-- [toolCard.test.ts](<toolCard.test.ts>) — 工具卡数据推导：哪些工具、什么条件下给卡片。
+- [toolCard.test.ts](<toolCard.test.ts>) — 工具卡数据推导与通用回退，含缺少描述的一次性命令、前台超时转后台等终端判据。
 - [toolRouting.test.ts](<toolRouting.test.ts>) / [toolRoutingBrowser.tsx](<toolRoutingBrowser.tsx>) — 工具事件经宿主结算、JSON 传输后在独立 DOM 中点击生产工具行，验证中英文详情、空态、通用回退与开合。
 - [toolDetails.test.ts](<toolDetails.test.ts>) — 结构化结果与本地化详情回归。
 - [toolFiles.test.ts](<toolFiles.test.ts>) — 补丁语法、打开目标与产物，图片卡、文件交付状态与回执的离线回放。

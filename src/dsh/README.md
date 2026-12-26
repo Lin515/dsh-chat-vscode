@@ -30,7 +30,7 @@
 - [produced.ts](<produced.ts>) — 成功第一方变更调用的**参数路径**判据（结果记录值的三档由 `shared/toolPath.mutationResultPath` 承担）。
 - [queueView.ts](<queueView.ts>) — `inbox` 投影的排队与插话、附件还原计划与肯定身份去重；不可还原时禁止摘队列。
 - [jobView.ts](<jobView.ts>) — `job/list` 任务名册与 `job/follow` 单任务输出、状态。
-- [scheduleView.ts](<scheduleView.ts>) — 自动化任务的目录 / 执行记录 / 变更结果读取，编辑基准（`expected`）的字段投影，新代目录字段（目标 / 执行中 / 投递间隔）、代际判定与外来请求体（创建 / patch）校验。
+- [scheduleView.ts](<scheduleView.ts>) — 自动化任务的目录 / 执行记录 / 变更结果读取，编辑基准（`expected`）的字段投影，工作区 ID 与目录目标解析、管理能力判定与外来请求体（创建 / patch）校验。
 - [trajectory.ts](<trajectory.ts>) — 同份 durable 的账本 / 请求表折叠；身份、时序与验收边界见[轨迹设计](<../../docs/design-trajectory.md>)。
 - [trajectoryBackfill.ts](<trajectoryBackfill.ts>) — 窗口没带进 `request/header` 时按需回补更早事件（判据 + 循环）。
 - [trajectoryResultWatch.ts](<trajectoryResultWatch.ts>) — 结果页按 `resultSeq` 观察 live-only 结果；每视图唯一、换行取消、断线清值、同连接恢复，不缓存历史。

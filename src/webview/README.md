@@ -99,7 +99,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [attachIntake.ts](<attachIntake.ts>) — drop / paste 字节通道，真路径归宿主。
 - [attachmentOpen.ts](<attachmentOpen.ts>) — 单击打开附件的 IPC 分派与可点判据。
 - [pastedImageNames.ts](<pastedImageNames.ts>) — 粘贴图片的会话内编号名（图N / imageN）。
-- [scheduleProjects.ts](<scheduleProjects.ts>) — 注册项目候选的独立 bridge store；保持缺失、清空与已知空表的区别。
+- [scheduleProjects.ts](<scheduleProjects.ts>) — 在独立的 bridge store 中同步工作区候选与当前连接的调度目标能力，区分未知注册表与已知空表。
 - [jobObserve.ts](<jobObserve.ts>) — 观察身份与重连锚点的输出累积。
 - [jobsKill.ts](<jobsKill.ts>) — armed → pending 停止状态机。
 - [scheduleOps.ts](<scheduleOps.ts>) — 自动化任务操作的结算账本：webview 生命周期内唯一、单调递增的操作标识与「这一帧是否结算当前这次等待」（迟到帧、别的行、别的操作一律不结算）。
