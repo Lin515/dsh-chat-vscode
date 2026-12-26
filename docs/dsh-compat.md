@@ -112,7 +112,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - 基准**单调向前**：它之前的官方版本不需要核对（从最早的 tag 补起会把二十多个历史版本变成待办）。
   要看两个历史版本之间的差异，用 `npm run dsh:diff -- <旧版本> <新版本>`。
 
-本扩展当前对齐：DSH `0.4.0-alpha.1`（npm 预发布，非 latest；2026-12-26 核对）。<!-- dsh-compat:baseline -->
+本扩展当前对齐：DSH `0.4.0-rc.1`（npm 预发布，非 latest；2026-12-27 核对）。<!-- dsh-compat:baseline -->
 
 登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装。子代理目录显示累计耗时，有结束时间时才显示最近一轮结束时刻，见[投影设计](<design-projections.md>)。权限问卷使用[专用授权卡](<design-messages.md#问卷作答与会话切换>)。Host 投影诊断元数据、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
 
@@ -125,6 +125,12 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - Agent 暂停 / 恢复尚无对外事件或投影。审批与提问仍按待处理交互展示，不据此推断暂停时长，见[输入区行为约定](<design-composer.md#行为约定>)。
 - 暂不提供执行主机选择或实验性的 `sidechat.fork` 入口。会话列表仍按响应的 `origin` 隐藏侧栏会话。
 - 暂不接入按 Agent 获取预设标签和辅助模型设置。
+
+### 暂缓待办：0.4.0-alpha.2 的新增能力（P1）
+
+- `session/searchStream` 流式搜索替代已移除的一元 `session/search`，并新增 `SessionSearchArchived` / `SessionSearchFrame` / `SessionSearchStreamRequest` 类型与 `Config.searchExpandedLimit`；本扩展未消费，仍按本地筛选展示会话列表。
+- `workspaceFiles` 的显式 `hostId` 执行主机路由、多根绑定 `WorkspaceRootBinding` 与主机搜索，以及仅与主机路由相关的 `workspace-file/host-not-authorized` / `workspace-file/host-unavailable` 错误码；本轮只随 P0 使用 `WorkspaceLocation`，不提供远端主机文件访问或目录搜索。
+- `ImageAttachmentRef.coordinateSpace` 可选逻辑坐标字段；未消费。
 
 ### 暂缓待办：0.2.3 系列的新增能力（P1）
 
@@ -170,6 +176,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 自动化任务按目录关联工作区 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts`、`src/dsh/scheduleView.ts`、`src/shared/scheduleProjects.ts`、`src/shared/schedule.ts` | 2026-12-26 | 2027-02-26 | 旧版仅按 `cwd` 关联工作区且静默忽略 `workspaceId`；0.4.0-alpha.1 起工作区必须用 ID，`cwd` 仅表示未分组目录。按当前连接的 `workspace/follow` 判定，不以变更请求试错。停止支持旧版后可移除目录选项回退，仍须保留未分组目录 |
 | 单目录工作区与空壳复用 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts`、`src/dsh/workspaceManager.ts` | 2026-12-26 | 2027-02-26 | 仅当前工作区流提供完整环境基线才展示管理入口。旧版保留根选择、按目录复用及注册回退；新版区分同路径不同 ID，已指定工作区时不可静默改为未分组。见[多根与 DSH 工作区管理](<design-sessions.md#多根与-dsh-工作区管理>) |
 | 停止后按原序重投待发消息 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts` 的 `stopLegacy` | 2026-12-26 | 2027-02-26 | 旧端缺 `session/resumeQueue`，仅完整旧代工作区基线启用重投。新版及未知代际保留原队列，等服务端确认空闲再唤醒；失败不切换重投，见[队列续发](<design-draft.md#esc-后队列续发>) |
+| `workspaceFiles/*` 的旧参数形状（平铺 `path`） | ≤ 0.4.0-alpha.1 | `src/dsh/remoteFiles.ts` 的 `HostFileAccess`（`requestWorkspaceFile` / `watch`） | 2026-12-27 | 2027-02-27 | 0.4.0-alpha.2 起第二参数改为 `location` 并要求执行世界绝对路径，旧服务端只认平铺 `path`。新形状优先，仅 `gateway/arguments-invalid` 回退旧形状并记住成功侧，请求与 `changes` 流都适用，其他错误不重试；相对路径由客户端按执行目录（缺失回退创建目录）解析成绝对后再发送 |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：

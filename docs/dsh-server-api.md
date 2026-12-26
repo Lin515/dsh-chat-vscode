@@ -46,6 +46,21 @@
 本扩展当前对齐到哪一版、以及每条兼容代码的登记与退役期限，见 `docs/dsh-compat.md`。
 读下面任何一节时先扫一眼这张清单。
 
+- **工作区文件按显式主机与绝对路径寻址**（0.4.0-alpha.2）：六个 `workspaceFiles` RPC
+  （`list` / `stat` / `read` / `readBytes` / `search` / `changes`）的第二参数由平铺 `path`
+  改为 `location: WorkspaceLocation`（`{path: string; hostId?: string}`）。`location.path`
+  须为执行世界绝对路径：`stat` / `read` / `readBytes`（未带绝对 `options.baseFile` 时）/
+  `changes` / `list` / `search` 收到相对路径会以 `gateway/bad-request` 拒绝；`readBytes`
+  带绝对 `options.baseFile` 时相对目标仍可用（本扩展未用）。工作区文件范围的旧 `workspaceRoot`
+  字段改为 `roots`（根绑定列表）。本扩展客户端按执行目录（`workingDirectory`
+  投影，缺失回退创建目录）把相对路径解析成绝对，优先新形状，仅 `gateway/arguments-invalid`
+  时回退旧平铺 `path` 形状并记住成功侧；请求与 `changes` 流都这样协商，其他错误不重试。
+  暂不接入远端 `hostId` 选择（P1）；显式主机路由新增的 `workspace-file/host-not-authorized` /
+  `workspace-file/host-unavailable` 错误码也未消费。
+- **会话搜索改为流式**（0.4.0-alpha.2）：`session/search` 移除，改 `session/searchStream`（stream），
+  新增流式搜索的请求、帧与归档筛选类型，以及 `Config.searchExpandedLimit`；本扩展未消费，仍按本地筛选展示会话列表。
+- **图片附件逻辑坐标**（0.4.0-alpha.2）：`ImageAttachmentRef` 新增可选
+  `coordinateSpace?: {width:number; height:number}`；本扩展未消费。
 - **唤醒待发队列**（0.4.0-alpha.1）：`session/resumeQueue` 接收 `{request:{sessionId}}`，
   `{accepted:true}` 只表示受理。普通会话及有权续发的子代理可用；停止后须先以 `session/wait`
   确认 `reason: 'idle'`，不能把等待输入当成空闲。见[队列续发](<design-draft.md#esc-后队列续发>)。
@@ -176,7 +191,9 @@
   （`CONTRACT_PACKAGES` 已补该包）。
 - **工作区有效根与桌面探测**（0.2.3-alpha.1）：会话 header 的创建目录不变；`workingDirectory`
   改由 `workspace-root/change` 折叠，旧 `working-directory/change` 不再改变有效根。
-  `workspaceFiles` 按有效根解析相对路径，改动清单另带固定的轮次 `cwd`，见「改动清单路由」。
+  `workspaceFiles` 自 0.4.0-alpha.2 起要求 `location.path` 为执行世界绝对路径，客户端按执行目录
+  （`workingDirectory` 投影，缺失回退创建目录）先解析相对输入；改动清单另带固定的轮次 `cwd`，
+  见「改动清单路由」。
   Web Host 的无票 `GET /` 返回 `401 unauthorized`；扩展仍须按[桌面端接入](<design-desktop.md>)的流程验票。
 - **子代理初始委派任务的来源改为 `agent-message`**（0.2.3-alpha.1）：它由子代理的父 Agent
   发出并带 `senderSessionId`，不再是 `source.kind === 'user'`。服务端的 `api-session/activity`
@@ -868,6 +885,8 @@ export type SessionControlFrame =
 
 ### 3.10 `session/search` —— 全文检索
 
+> 0.4.0-alpha.2 已移除 `session/search`，改由流式 `session/searchStream` 提供（见「后续版本的契约变更」）。
+
 ```json
 {"...","method":"session/search","payload":{"args":{"request":{"query":"关键词"}}}}
 → {"ok":true,"value":{"items":[{"sessionId":"01J...","snippet":"…关键词…"}],"hasMore":false}}
@@ -1226,8 +1245,8 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `workspace/insertBefore` | `{request:{workspaceId, beforeWorkspaceId?}}` | `{workspaceIds}` |
 | `workspace/insertSessionBefore` | `{request:{workspaceId, sessionId, beforeSessionId?}}` | `{workspace}` |
 | `workspace/follow` | `{}`（WS 流） | `WorkspaceFollowFrame` |
-| `workspaceFiles/list` | `{workspaceFileScopeId, path, ...}` | 目录列表 |
-| `workspaceFiles/read`/`readAll`/`stat`/`changes` | 见 §9.2 | 工作区文件读 / 监听 |
+| `workspaceFiles/list` | `{workspaceFileScopeId, location}`，`location: {path, hostId?}`（≤ 0.4.0-alpha.1 为平铺 `path`） | 目录列表；`location.path` 须为执行世界绝对路径 |
+| `workspaceFiles/read`/`stat`/`readBytes`/`search`/`changes` | `{workspaceFileScopeId, location, ...}`，`location: {path, hostId?}`（≤ 0.4.0-alpha.1 为平铺 `path`） | 工作区文件读 / 搜索 / 监听 |
 | `subagents/prompt` | `{request:{...}}` | **0.1.5 起 `delivery` 必填** |
 | `subagents/interruptByParent` | `{childSessionId, parentSessionId, mode}` | |
 | `goals/create`/`edit`/`pause`/`resume`/`complete`/`clear`/`get` | `{agentId, ref, request?}` | |
@@ -1861,6 +1880,9 @@ export interface FileAttachmentRef {
 }
 ```
 
+> 0.4.0-alpha.2 起 `ImageAttachmentRef` 新增可选 `coordinateSpace?: { width: number; height: number }`
+> （本扩展未消费）；见「后续版本的契约变更」。
+
 `AttachmentIdType` 只是 `AttachmentId` 的别名（`⟨P⟩\dsh-attachment\lib\types\index.d.ts:10`）。取图片字节：`session/attachment`（返回 base64），或直接 `GET /api/file?path=<绝对路径>`。
 
 `session/attachment` 的请求体在 0.2.2-alpha.2 改成**完整引用**：
@@ -2110,6 +2132,7 @@ export interface TokenUsageProjection {
 | `fileUploads/upload` 新增（文件先上传取 `receiptId`） | 0.1.2- → 0.1.5 | |
 | 日志格式 v2 → v3：replace 信封 `{op:'replace', start, end}` → `{op:'replace', startSeq, endSeq}` | 存储层 | **只在读旧日志文件时相关；线上永远是 v3 形态** |
 | 历史分页 `session/page` 移除，统一走 `session/events` | 0.3.0-rc.5 → 0.4.0-alpha.1 | 请求与 `records` / `hasMore` 同形，回包多 `cursor`；扩展优先新名，缺路由才回退旧名并记住 |
+| `workspaceFiles` 第二参数 `path` → `location` 且要求绝对路径 | 0.4.0-alpha.1 → 0.4.0-alpha.2 | 新形状优先，仅 `gateway/arguments-invalid` 回退旧平铺形状并记住成功侧；相对路径由客户端按执行目录（缺失回退创建目录）解析 |
 
 来源：`⟨W⟩\src\dsh\apiClient.ts:77-89` 的注释（原作者逐条核对过 0.1.2→0.1.5 差异）+ 本次独立核对。
 
@@ -2193,7 +2216,8 @@ export interface TokenUsageProjection {
 | 端点 | `args` 键（按序） |
 |---|---|
 | `session/list` | `_request` |
-| `session/search` | `request` |
+| `session/search`（≤ 0.4.0-alpha.1） | `request` |
+| `session/searchStream`（0.4.0-alpha.2 起） | `request`（**stream**） |
 | `session/create` | `request` |
 | `session/selectModel` | `request` |
 | `models/catalog` | *（无）* |
@@ -2242,9 +2266,11 @@ export interface TokenUsageProjection {
 | `subagents/interruptByParent` | `childSessionId`, `parentSessionId`, `mode` |
 | `workspace/create`/`rename`/`checkResources`/`updateEnvironment`/`delete`/`insertBefore`/`insertSessionBefore`/`archiveSession` | `request` |
 | `workspace/follow` | *（无）*（**stream**） |
-| `workspaceFiles/list`/`stat`/`readAll`/`readBytes`/`readRelated` | `workspaceFileScopeId`, `path` (+ …) |
-| `workspaceFiles/read` | `workspaceFileScopeId`, `path`, `range` |
-| `workspaceFiles/changes` | `workspaceFileScopeId`, `path`（**stream**） |
+| `workspaceFiles/list`/`stat` | `workspaceFileScopeId`, `location` |
+| `workspaceFiles/read` | `workspaceFileScopeId`, `location`, `range` |
+| `workspaceFiles/readBytes` | `workspaceFileScopeId`, `location`, `options` |
+| `workspaceFiles/search` | `workspaceFileScopeId`, `location`, `request` |
+| `workspaceFiles/changes` | `workspaceFileScopeId`, `location`（**stream**） |
 | `directoryPicker/list` | `path` |
 | `directoryPicker/pick` | *（无）* |
 | `directoryPicker/createDirectory` | `path`, `name` |
@@ -2254,16 +2280,19 @@ export interface TokenUsageProjection {
 | `$events` | *（无，但必须是 `{}`）*（**stream**） |
 | `$events/result` | `clientId`, `eventId`, `outcome` |
 
+`workspaceFiles/*` 的 `location`（`{path, hostId?}`）自 0.4.0-alpha.2 起取代平铺 `path`，`location.path` 须为执行世界绝对路径；旧版（≤ 0.4.0-alpha.1）的位置参数仍是 `workspaceFileScopeId`, `path` (+ …)。当前契约的六个方法为 `list` / `stat` / `read` / `readBytes` / `search` / `changes`。
+
 ### 9.3 流端点总表
 
 | `endpoint` | `payload.args` | 元素类型 |
 |---|---|---|
 | `session/follow` | `{request: SessionFollowRequest}` | `SessionFollowFrame` |
 | `session/control` | `{}` | `SessionControlFrame` |
+| `session/searchStream` | `{request: 流式搜索请求}` | 流式搜索帧（含归档筛选） |
 | `job/list` | `{request: {sessionId}}` | `JobListFrame` |
 | `job/follow` | `{request: {sessionId?, jobId, from?}}`；扩展传入会话 id | `JobFollowFrame` |
 | `workspace/follow` | `{}` | `WorkspaceFollowFrame` |
-| `workspaceFiles/changes` | `{workspaceFileScopeId, path}` | `WorkspaceFileWatchFrame` |
+| `workspaceFiles/changes` | `{workspaceFileScopeId, location}` | `WorkspaceFileWatchFrame` |
 | `$events` | `{}`（**必须空对象**） | `ready` / `emit` / `waterfall` / `cancel` |
 
 ### 9.4 错误码速查
