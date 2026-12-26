@@ -38,6 +38,9 @@
  * 各自选一个工作目录（用户 2026-10-10 口径），历史列表必须跟着**这个窗口当前那条
  * 会话的 cwd**；空态（还没选目录）则只列**未分组**的会话（用户 2026-10-17 口径），
  * 不能把别的窗口打开过的目录里那些**已分组**的会话漏进一个还没选目录的窗口。
+ *
+ * 历史抽屉的投影（`historyRowsForScope`）另有口径：无根、未绑定且未选目录时列出全部
+ * 可恢复会话；旧的顶层 `sessions` 帧仍走 `visibleForView`。
  */
 
 import { directoryPathKey, isAbsoluteWorkspacePath } from "../shared/workspacePath";
@@ -253,16 +256,19 @@ export interface HistoryScopeFilter {
   currentCwd?: string;
   /** VS Code 工作区的全部根目录。 */
   roots: readonly string[];
-  /** 服务端工作区注册表里所有记账的会话 id（`current` 无目录时判「未分组」）。 */
+  /** 服务端工作区注册表里所有记账的会话 id（`current` 无目录但仍开着根时判「未分组」）。 */
   groupedSessionIds: ReadonlySet<string>;
+  /** 窗口是否处于「无 VS Code 根、未绑定会话、未选目录」的空态（`current` 无目录时列全部）。 */
+  allDirectories: boolean;
 }
 
 /**
  * 按历史范围过滤**完整候选**（`historySessions`，不是按窗口收窄过的 `sessions`）。
  *
- * 三档语义与旧历史列表一致，只是范围更宽：
+ * 三档语义：
  *
- * 1. `current`：有目录证据就只留 cwd 相同的行；没有证据时只留未分组行（旧口径）；
+ * 1. `current`：有目录证据就只留 cwd 相同的行；没有证据时，`allDirectories` 的空态窗口
+ *    列出全部可恢复会话（包括已分组），否则只留未分组行（绑定暂无 cwd 不扩大范围）；
  * 2. `roots`：归一后的 cwd 与任一显式工作区根完全相同（多个根取并集，不递归匹配子目录）；
  * 3. `directory`：cwd 与指定目录相同。
  *
@@ -285,6 +291,7 @@ export function historyRowsForScope<T extends { id: string; cwd?: string }>(
   }
   const cwd = normalizePath(filter.currentCwd);
   if (cwd) return usable.filter((row) => normalizePath(row.cwd) === cwd);
+  if (filter.allDirectories) return usable;
   return usable.filter((row) => !filter.groupedSessionIds.has(row.id));
 }
 

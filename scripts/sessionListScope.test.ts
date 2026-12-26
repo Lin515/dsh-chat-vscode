@@ -189,8 +189,8 @@ interface ChatControllerInternals {
   adoptClient(client: unknown): void;
   /** 历史行（`historyView` 的候选；连接换代时清空）。 */
   historySessions: { id: string }[];
-  /** 每个窗口的历史范围（只有显式切过才有条目）。 */
-  viewHistoryScopes: Map<string, { kind: string; path?: string }>;
+  /** 每个窗口的历史范围与落定时的当前目录键（只有显式切过才有条目）。 */
+  viewHistoryScopes: Map<string, { scope: { kind: string; path?: string }; anchor: string }>;
   /** 本机身份门（`LocalAccessGate`）：本文件只验目录 / 列表语义，换成恒通过的替身。 */
   localAccess: { allows(path: string, budget: unknown): Promise<boolean> };
 }
@@ -946,7 +946,7 @@ console.log("sessionListScope: 历史列表跟随当前会话 cwd（驱动真控
     );
     assert.deepStrictEqual(historyIdsOf(reconnected, "sessions"), [], "换代先清空行，等新连接的列表回来");
     assert.deepStrictEqual(historyIdsOf(reconnected, "archivedSessions"), [], "归档那一份同样清空");
-    assert.strictEqual(c.viewHistoryScopes.get("v1")?.kind, "directory", "范围表里那条也还在（不再随换代清掉）");
+    assert.strictEqual(c.viewHistoryScopes.get("v1")?.scope.kind, "directory", "范围表里那条也还在（不再随换代清掉）");
     assert.deepStrictEqual(c.historySessions, [], "历史候选本身照旧整体作废");
     console.log(
       `  重连后 v1：scope=${JSON.stringify(reconnected.scope)} sessions=${JSON.stringify(historyIdsOf(reconnected, "sessions"))}`,
