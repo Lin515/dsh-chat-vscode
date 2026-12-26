@@ -2011,6 +2011,78 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   }
 }
 
+// ---------- 4p2. 旧 check 在途时环境补齐：旧目录的迟到错误不应用，新目录仍重新校验 ----------
+
+{
+  frames.length = 0;
+  const missing = item({ folders: undefined, environmentId: undefined });
+  const missingMg = management({
+    items: management().items.map((entry) =>
+      entry.workspaceId === "ws-alpha" ? missing : entry,
+    ),
+  });
+  const props = freshProps({ workspace: workspaceView(missingMg, { roots: SINGLE_ROOT }) });
+  const mounted = mountPanel(props);
+  try {
+    const oldCheck = lastRequest();
+    assert.deepStrictEqual(oldCheck.operation, { kind: "check", folders: [ALPHA] });
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Local Rename");
+    const arrived = item({ environmentId: "env-alpha", folders: [ALPHA, SHARED] });
+    const arrivedMg = management({
+      items: management().items.map((entry) =>
+        entry.workspaceId === "ws-alpha" ? arrived : entry,
+      ),
+    });
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(arrivedMg, { roots: SINGLE_ROOT }),
+    });
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-folder").length, 2);
+    assert.strictEqual(requests().length, 1, "旧 check 仍在途，新目录校验等它落地后再发");
+
+    // 旧目录 [ALPHA] 的迟到 stale 失败回执：不得写入，也不得拦住新草稿。
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(arrivedMg, { roots: SINGLE_ROOT }),
+      result: resultFor(oldCheck, { error: "stale" }),
+    });
+    assert.ok(
+      !(mounted.container.textContent ?? "").includes(dictionaryFor("zh").workspaceErrStale),
+      "旧目录的迟到错误不应用",
+    );
+    assert.ok(!(mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    const freshCheck = lastRequest();
+    assert.notStrictEqual(freshCheck.requestId, oldCheck.requestId);
+    assert.deepStrictEqual(
+      freshCheck.operation,
+      { kind: "check", folders: [ALPHA, SHARED] },
+      "目录变化后仍会按新目录重新发校验",
+    );
+    assert.strictEqual(requests().filter((request) => request.operation.kind === "check").length, 2);
+
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(arrivedMg, { roots: SINGLE_ROOT }),
+      result: resultFor(freshCheck, { unavailable: [] }),
+    });
+    assert.strictEqual(
+      buttonByText(mounted.container, "保存").disabled,
+      false,
+      "旧 check 的 stale 不阻断新草稿",
+    );
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    assert.deepStrictEqual(save.operation, {
+      kind: "save",
+      base: arrived,
+      title: "Local Rename",
+      folders: [ALPHA, SHARED],
+    });
+  } finally {
+    mounted.unmount();
+  }
+}
+
 {
   // 真实并发（服务端标题已变）不补全，有草稿时仍拦。
   frames.length = 0;

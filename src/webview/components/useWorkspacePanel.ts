@@ -462,14 +462,15 @@ export function useWorkspacePanel({
 
     const operation = current.operation;
     if (operation.kind === "check") {
+      // 校验结果只对发出时的目录快照有效；目录已变（如环境补齐）时，迟到的成功或
+      // 失败回执都不应用，等当前目录重新排队校验。
+      if (!sameFolderList(current.folders ?? [], draft.folders)) return;
       if (result.error) {
         setUnavailable([]);
         reportOperationError(result.error);
         return;
       }
-      if (sameFolderList(current.folders ?? [], draft.folders)) {
-        setUnavailable(result.unavailable ?? []);
-      }
+      setUnavailable(result.unavailable ?? []);
       return;
     }
     if (operation.kind === "pick") {
