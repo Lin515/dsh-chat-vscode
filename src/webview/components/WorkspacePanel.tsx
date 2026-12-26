@@ -24,7 +24,6 @@ import { useTexts } from "../texts";
 import {
   addWorkspaceFolders,
   createWorkspaceDraft,
-  defaultWorkspaceScope,
   draftFromWorkspace,
   isWorkspaceFolderUnavailable,
   missingWorkspaceRoots,
@@ -34,25 +33,34 @@ import {
   sameFolderList,
   sameWorkspacePath,
   setWorkspaceMainFolder,
-  usableWorkspaceRoots,
   workspaceDraftDirty,
   workspaceFingerprint,
   workspaceFolderCount,
   workspaceFoldersSignature,
+  workspaceInScope,
   workspaceListRows,
+  workspacePanelLanding,
   workspaceProblemTextKey,
+  workspaceRootMode,
+  workspaceRootsSignature,
   workspaceSaveOperation,
   type WorkspaceDraft,
+  type WorkspaceLanding,
   type WorkspaceProblem,
-  type WorkspaceScope,
 } from "../workspaceEditor";
 
 /**
  * 工作区管理抽屉（多目录工作区的列表与编辑）。
  *
- * 两个层级共用同一个窄抽屉：列表页按范围 / 搜索找已有工作区，点击进入编辑；顶部的
- * ＋ 与未注册根目录只打开**本地**新建草稿，用户点保存之前不发任何写请求。管理本身
- * 不切换会话，也不自动注册 VS Code 根目录。
+ * 两个层级共用同一个窄抽屉，范围完全由 VS Code 根目录决定，没有范围切换：
+ * - 单根直接编辑该根的工作区（`initialId` / `currentId` 明确时优先，唯一匹配也直达；
+ *   同根多个 ID 时只让用户在该根内选择；未注册的本机根直接打开预填的新建草稿）；
+ * - 多根只列主目录对应根目录的工作区与本机未注册根，点击进入编辑；
+ * - 无根列出全部 DSH 工作区。
+ * 单根编辑保存 / 取消 / 关闭都回聊天，不能返回全局列表；多根与无根从列表进入的编辑
+ * 保存 / 取消回列表。顶部的 ＋ 与未注册根目录只打开**本地**新建草稿，用户点保存之前
+ * 不发任何写请求。管理本身不切换会话，也不自动注册 VS Code 根目录。
+ * `management.local === false` 时仍按 `workspace.roots` 筛选，只禁用本机导入 / 选择 / 定位。
  *
  * 请求纪律：
  * - 所有 `workspace/manage` 请求（check / pick / reveal / save）**严格单在途**，
@@ -79,27 +87,19 @@ export function WorkspacePanel({
   const texts = useTexts();
   const management = workspace.management;
   const local = management?.local === true;
-  const usableRoots = usableWorkspaceRoots(workspace);
-  const hasRoots = usableRoots.length > 0;
-  const initialItem =
-    initialId && management
-      ? management.items.find((item) => item.workspaceId === initialId)
-      : undefined;
-  const initialMissing = initialId !== undefined && management !== undefined && !initialItem;
+  const roots = useMemo(() => workspace.roots ?? [], [workspace.roots]);
+  const mode = workspaceRootMode(roots);
+  const rootsKey = workspaceRootsSignature(roots);
+  const [landing] = useState<WorkspaceLanding>(() =>
+    workspacePanelLanding(management, roots, initialId),
+  );
 
-  const [view, setView] = useState<"list" | "edit">(() => (initialItem ? "edit" : "list"));
-  const [origin, setOrigin] = useState<"list" | "create" | "direct">(() =>
-    initialItem ? "direct" : "list",
-  );
-  const [scope, setScope] = useState<WorkspaceScope>(() => defaultWorkspaceScope(usableRoots));
+  const [view, setView] = useState<"list" | "edit">(landing.view);
+  const [origin, setOrigin] = useState<"list" | "direct">(landing.origin);
   const [query, setQuery] = useState("");
-  const [listNotice, setListNotice] = useState<"missing" | null>(() =>
-    initialMissing ? "missing" : null,
-  );
-  const [base, setBase] = useState<ManagedWorkspace | undefined>(initialItem);
-  const [draft, setDraft] = useState<WorkspaceDraft>(() =>
-    initialItem ? draftFromWorkspace(initialItem) : createWorkspaceDraft(),
-  );
+  const [listNotice, setListNotice] = useState<"missing" | null>(landing.listNotice);
+  const [base, setBase] = useState<ManagedWorkspace | undefined>(landing.base);
+  const [draft, setDraft] = useState<WorkspaceDraft>(landing.draft);
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [problem, setProblem] = useState<WorkspaceProblem | null>(null);
@@ -118,11 +118,10 @@ export function WorkspacePanel({
   const pendingRef = useRef<PendingRequest | null>(null);
   const consumedRef = useRef<string | null>(null);
   const observedServerRef = useRef<string | null>(
-    initialItem ? workspaceFingerprint(initialItem) : null,
+    landing.base ? workspaceFingerprint(landing.base) : null,
   );
   const lastCheckTokenRef = useRef("");
-  const scopeTouchedRef = useRef(false);
-  const lastInitialIdRef = useRef(initialId);
+  const lastRootsKeyRef = useRef(rootsKey);
   const previousMenuRef = useRef<string | null>(null);
   const skipMenuRestoreRef = useRef(false);
   const pendingFocusRef = useRef<FocusTarget | null>(null);
@@ -143,8 +142,8 @@ export function WorkspacePanel({
     pending === null;
 
   const rows = useMemo(
-    () => workspaceListRows(management, usableRoots, scope, query),
-    [management, usableRoots, scope, query],
+    () => workspaceListRows(management, roots, query),
+    [management, roots, query],
   );
   const unavailableNow = useMemo(
     () =>
@@ -154,15 +153,15 @@ export function WorkspacePanel({
     [unavailable, draft.folders],
   );
   const remainingRoots = useMemo(
-    () => (local ? missingWorkspaceRoots(draft.folders, usableRoots) : []),
-    [local, draft.folders, usableRoots],
+    () => (local ? missingWorkspaceRoots(draft.folders, roots) : []),
+    [local, draft.folders, roots],
   );
   const emptyText =
     query.trim() !== ""
       ? texts.workspaceSearchEmpty
-      : scope === "current"
-        ? texts.workspaceCurrentScopeEmpty
-        : texts.workspaceListEmpty;
+      : mode === "all"
+        ? texts.workspaceListEmpty
+        : texts.workspaceCurrentScopeEmpty;
   const problemText = problem ? texts[workspaceProblemTextKey(problem)] : null;
   const canReload = base !== undefined && (problem === "conflict" || problem === "stale");
 
@@ -238,21 +237,34 @@ export function WorkspacePanel({
     }
   };
 
-  const openEditor = (item: ManagedWorkspace, from: "list" | "direct"): void => {
+  /** 应用一个落点：清掉旧草稿、在途请求与临时状态，再进入目标视图。 */
+  const applyLanding = (next: WorkspaceLanding): void => {
     pendingRef.current = null;
     setPending(null);
     setOpenMenuKey(null);
-    setBase(item);
-    setDraft(draftFromWorkspace(item));
     setUnavailable([]);
     setProblem(null);
     setDiscardIntent(null);
-    setOrigin(from);
-    setView("edit");
-    setListNotice(null);
-    observedServerRef.current = workspaceFingerprint(item);
+    setOrigin(next.origin);
+    setView(next.view);
+    setBase(next.base);
+    setDraft(next.draft);
+    setListNotice(next.listNotice);
+    observedServerRef.current = next.base ? workspaceFingerprint(next.base) : null;
     lastCheckTokenRef.current = "";
-    setCheckNonce((nonce) => nonce + 1);
+    previousMenuRef.current = null;
+    skipMenuRestoreRef.current = false;
+    if (next.view === "edit") setCheckNonce((nonce) => nonce + 1);
+  };
+
+  const openEditor = (item: ManagedWorkspace, from: "list" | "direct"): void => {
+    applyLanding({
+      view: "edit",
+      origin: from,
+      base: item,
+      draft: draftFromWorkspace(item),
+      listNotice: null,
+    });
   };
 
   const openCreate = (seed?: {
@@ -261,41 +273,28 @@ export function WorkspacePanel({
     folders?: readonly string[];
   }): void => {
     if (!local) return;
-    pendingRef.current = null;
-    setPending(null);
-    setOpenMenuKey(null);
-    setBase(undefined);
-    setDraft(createWorkspaceDraft(seed ?? { path: workspace.path }));
-    setUnavailable([]);
-    setProblem(null);
-    setDiscardIntent(null);
-    setOrigin("create");
-    setView("edit");
-    setListNotice(null);
-    observedServerRef.current = null;
-    lastCheckTokenRef.current = "";
-    setCheckNonce((nonce) => nonce + 1);
+    applyLanding({
+      view: "edit",
+      origin: "list",
+      draft: createWorkspaceDraft(seed ?? { path: workspace.path }),
+      listNotice: null,
+    });
   };
 
   const goBackToList = (): void => {
-    pendingRef.current = null;
-    setPending(null);
-    setOpenMenuKey(null);
-    setBase(undefined);
-    setDraft(createWorkspaceDraft());
-    setUnavailable([]);
-    setProblem(null);
-    setDiscardIntent(null);
-    setOrigin("list");
-    setView("list");
-    setListNotice(null);
-    observedServerRef.current = null;
-    lastCheckTokenRef.current = "";
-    previousMenuRef.current = null;
+    applyLanding({
+      view: "list",
+      origin: "list",
+      draft: createWorkspaceDraft(),
+      listNotice: null,
+    });
   };
 
+  /** 单根没有可返回的列表；从目录详情直达的编辑保存 / 取消后也回聊天。 */
+  const returnsToChat = (): boolean => mode === "single" || origin === "direct";
+
   const cancelNow = (): void => {
-    if (origin === "direct") {
+    if (returnsToChat()) {
       onClose();
       return;
     }
@@ -388,6 +387,17 @@ export function WorkspacePanel({
   const pickFolder = (): void => {
     if (!local || !foldersReady) return;
     send({ kind: "pick" });
+  };
+
+  /** 列表顶部的 ＋：有根目录时预填当前目录对应的根（否则第一个根），无根时沿用当前目录。 */
+  const openListCreate = (): void => {
+    if (mode === "all") {
+      openCreate({ path: workspace.path });
+      return;
+    }
+    const root = roots.find((entry) => sameWorkspacePath(entry.path, workspace.path)) ?? roots[0];
+    if (!root) return;
+    openCreate({ title: root.name || root.path, folders: [root.path] });
   };
 
   const addAllRoots = (): void => {
@@ -506,7 +516,7 @@ export function WorkspacePanel({
     }
     // save
     if (!result.error) {
-      if (origin === "direct") {
+      if (returnsToChat()) {
         onClose();
         return;
       }
@@ -640,38 +650,26 @@ export function WorkspacePanel({
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [openMenuKey]);
 
-  // 默认范围：有可用根目录时「当前 VS Code」，否则「全部 DSH」。用户亲手切换后不覆盖。
+  // 根集合变化：当前编辑目标仍在新范围内就保留草稿（避免不必要的重置），否则丢弃
+  // 旧草稿并按新范围重新落点，绝不让旧根的草稿串到新根的目标上。initialId 变化由
+  // App 的 key 重挂抽屉处理，这里不重复跟踪。
   useEffect(() => {
-    if (!hasRoots) {
-      if (scope === "current") setScope("all");
-      return;
-    }
-    if (!scopeTouchedRef.current) setScope("current");
-  }, [hasRoots, scope]);
-
-  // initialId 变化（同一实例内）：直接进入对应工作区的编辑；找不到就回列表并提示。
-  useEffect(() => {
-    if (initialId === lastInitialIdRef.current) return;
-    lastInitialIdRef.current = initialId;
-    if (initialId === undefined) return;
-    const item = management?.items.find((entry) => entry.workspaceId === initialId);
-    if (item) {
-      openEditor(item, "direct");
-      return;
-    }
-    pendingRef.current = null;
-    setPending(null);
-    setBase(undefined);
-    setDraft(createWorkspaceDraft());
-    setProblem(null);
-    setUnavailable([]);
-    setOpenMenuKey(null);
-    setOrigin("list");
-    setView("list");
-    setListNotice("missing");
-    observedServerRef.current = null;
-    lastCheckTokenRef.current = "";
-  }, [initialId, management]);
+    if (lastRootsKeyRef.current === rootsKey) return;
+    lastRootsKeyRef.current = rootsKey;
+    if (!management) return;
+    const staysInScope =
+      view === "edit" &&
+      (base
+        ? (() => {
+            const item = management.items.find((entry) => entry.workspaceId === base.workspaceId);
+            return item !== undefined && workspaceInScope(item, roots);
+          })()
+        : roots.length === 0 ||
+          (draft.folders[0] !== undefined &&
+            roots.some((root) => sameWorkspacePath(root.path, draft.folders[0]!))));
+    if (staysInScope) return;
+    applyLanding(workspacePanelLanding(management, roots, undefined));
+  }, [rootsKey, management]);
 
   if (!management) {
     return (
@@ -727,7 +725,7 @@ export function WorkspacePanel({
                 title={local ? texts.workspaceNew : texts.workspaceNewDisabled}
                 aria-label={texts.workspaceNew}
                 disabled={!local}
-                onClick={() => openCreate()}
+                onClick={openListCreate}
               >
                 <IconPlus size={14} />
               </button>
@@ -752,32 +750,6 @@ export function WorkspacePanel({
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
-            <div className="ws-scope" role="group" aria-label={texts.workspaceScopeLabel}>
-              <button
-                type="button"
-                className={`ws-scope-item${scope === "current" ? " is-selected" : ""}`}
-                aria-pressed={scope === "current"}
-                disabled={!hasRoots}
-                title={hasRoots ? texts.workspaceScopeCurrent : texts.workspaceScopeNoRoots}
-                onClick={() => {
-                  scopeTouchedRef.current = true;
-                  setScope("current");
-                }}
-              >
-                {texts.workspaceScopeCurrent}
-              </button>
-              <button
-                type="button"
-                className={`ws-scope-item${scope === "all" ? " is-selected" : ""}`}
-                aria-pressed={scope === "all"}
-                onClick={() => {
-                  scopeTouchedRef.current = true;
-                  setScope("all");
-                }}
-              >
-                {texts.workspaceScopeAll}
-              </button>
-            </div>
             <div
               className="drawer-body ws-body"
               role="region"
@@ -865,16 +837,18 @@ export function WorkspacePanel({
         ) : (
           <>
             <div className="drawer-head ws-head">
-              <button
-                type="button"
-                className="icon-btn"
-                title={texts.workspaceBack}
-                aria-label={texts.workspaceBack}
-                disabled={saving}
-                onClick={requestBack}
-              >
-                <IconChevronLeft size={14} />
-              </button>
+              {mode === "single" ? null : (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={texts.workspaceBack}
+                  aria-label={texts.workspaceBack}
+                  disabled={saving}
+                  onClick={requestBack}
+                >
+                  <IconChevronLeft size={14} />
+                </button>
+              )}
               <span className="ws-head-title">
                 {base ? texts.workspaceEditTitle : texts.workspaceCreateTitle}
               </span>
