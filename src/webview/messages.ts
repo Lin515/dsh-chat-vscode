@@ -90,6 +90,12 @@ function compactCount(locale: "zh" | "en", value: number): string {
   }).format(value);
 }
 
+/** 界面计数的兜底：解析不了的值按 0 处理，避免拼出 undefined / NaN。 */
+function messageCount(value: number): number {
+  const count = Number(value);
+  return Number.isFinite(count) ? count : 0;
+}
+
 /**
  * 消息表的**形状契约**：键是标记名，值是 `LocalizedMessage`。
  */
@@ -2357,6 +2363,147 @@ export const MESSAGES = {
   toolTitleListTerminals: { zh: "查看终端", en: "List terminals" },
   toolTitleSignalTerminal: { zh: "发送终端信号", en: "Signal terminal" },
   toolTitleCloseTerminal: { zh: "关闭终端", en: "Close terminal" },
+
+  // 工作区管理抽屉（WorkspacePanel）：多目录工作区的列表、编辑与错误文案。
+  workspaceManage: { zh: "工作区管理", en: "Workspace management" },
+  workspaceManageCurrent: { zh: "管理当前工作区…", en: "Manage current workspace…" },
+  workspaceOtherFolders: { zh: "附加目录", en: "Additional folders" },
+  workspaceName: { zh: "工作区名称", en: "Workspace name" },
+  workspaceMainFolder: { zh: "主目录", en: "Main folder" },
+  workspaceAdditionalCount: {
+    zh: (count: number) => `${messageCount(count)} 个附加目录`,
+    en: (count: number) => {
+      const n = messageCount(count);
+      return `${n} additional folder${n === 1 ? "" : "s"}`;
+    },
+  },
+  workspaceEditTitle: { zh: "编辑工作区", en: "Edit workspace" },
+  workspaceCreateTitle: { zh: "新建工作区", en: "New workspace" },
+  workspaceNew: { zh: "新建工作区", en: "New workspace" },
+  workspaceNewDisabled: {
+    zh: "远端连接不能选择本机目录，无法新建工作区",
+    en: "Remote connections cannot select local folders, so a new workspace cannot be created",
+  },
+  workspaceSearchPlaceholder: { zh: "搜索工作区", en: "Search workspaces" },
+  workspaceScopeLabel: { zh: "工作区范围", en: "Workspace scope" },
+  workspaceScopeCurrent: { zh: "当前 VS Code", en: "Current VS Code" },
+  workspaceScopeAll: { zh: "全部 DSH", en: "All DSH" },
+  workspaceScopeNoRoots: {
+    zh: "当前 VS Code 没有可用的根目录",
+    en: "VS Code has no open roots available",
+  },
+  workspaceCurrentTag: { zh: "当前", en: "Current" },
+  workspaceUnregistered: { zh: "尚未注册", en: "Not registered" },
+  workspaceAddAsWorkspace: {
+    zh: "用此文件夹新建工作区",
+    en: "Create a workspace from this folder",
+  },
+  workspaceListEmpty: { zh: "还没有工作区", en: "No workspaces yet" },
+  workspaceSearchEmpty: { zh: "没有匹配的工作区", en: "No matching workspaces" },
+  workspaceCurrentScopeEmpty: {
+    zh: "当前 VS Code 工作区没有对应的 DSH 工作区，也没有未注册的根目录。",
+    en: "This VS Code workspace has no matching DSH workspaces or unregistered roots.",
+  },
+  workspaceFolderCount: {
+    zh: (count: number) => `${messageCount(count)} 个目录`,
+    en: (count: number) => {
+      const n = messageCount(count);
+      return `${n} folder${n === 1 ? "" : "s"}`;
+    },
+  },
+  workspaceSessionCount: {
+    zh: (count: number) => `${messageCount(count)} 个会话`,
+    en: (count: number) => {
+      const n = messageCount(count);
+      return `${n} session${n === 1 ? "" : "s"}`;
+    },
+  },
+  workspaceBack: { zh: "返回工作区列表", en: "Back to workspaces" },
+  workspaceNamePlaceholder: { zh: "输入工作区名称", en: "Enter a workspace name" },
+  workspaceNameRequired: { zh: "请输入工作区名称", en: "Enter a workspace name" },
+  workspaceFolders: { zh: "目录", en: "Folders" },
+  workspaceFolderActions: {
+    zh: (path: string) => `目录操作：${path}`,
+    en: (path: string) => `Folder actions: ${path}`,
+  },
+  workspaceUnavailable: { zh: "不可用", en: "Unavailable" },
+  workspaceFolderUnavailableHint: {
+    zh: "此目录不存在或不是文件夹",
+    en: "This folder does not exist or is not a folder",
+  },
+  workspaceSetMain: { zh: "设为主目录", en: "Set as main folder" },
+  workspaceCopyPath: { zh: "复制路径", en: "Copy path" },
+  workspaceReveal: { zh: "在资源管理器显示", en: "Reveal in File Explorer" },
+  workspaceAddFolder: { zh: "添加文件夹", en: "Add folder" },
+  workspaceAddRoot: {
+    zh: (path: string) => `添加目录 ${path}`,
+    en: (path: string) => `Add folder ${path}`,
+  },
+  workspaceAddAll: { zh: "全部添加", en: "Add all" },
+  workspaceRootsToAdd: { zh: "VS Code 根目录", en: "VS Code roots" },
+  workspaceRemoteNote: {
+    zh: "当前为远端连接：不能选择、定位或导入本机目录；仍可修改名称和服务端已有目录。",
+    en: "Remote connection: local folders cannot be picked, revealed, or imported. You can still edit the name and the existing server folders.",
+  },
+  workspaceLocalDisabled: {
+    zh: "远端连接不能选择、定位或导入本机目录",
+    en: "Remote connections cannot pick, reveal, or import local folders",
+  },
+  workspaceFoldersPending: {
+    zh: "正在读取工作区的目录信息，暂时不能修改目录或保存。",
+    en: "The workspace folder list is still loading; folders cannot be edited or saved yet.",
+  },
+  workspaceEffectNote: {
+    zh: "目录的修改对该工作区的全部会话生效，已有会话从下一轮开始使用新的目录。",
+    en: "Folder changes apply to every session in this workspace. Existing sessions use the new folders from their next turn.",
+  },
+  workspaceSave: { zh: "保存", en: "Save" },
+  workspaceSaving: { zh: "正在保存…", en: "Saving…" },
+  workspaceChecking: { zh: "正在检查目录…", en: "Checking folders…" },
+  workspaceWorking: { zh: "正在处理…", en: "Working…" },
+  workspaceNoFolders: { zh: "还没有目录，请添加文件夹。", en: "No folders yet. Add a folder." },
+  workspaceDiscardTitle: { zh: "放弃未保存的更改？", en: "Discard unsaved changes?" },
+  workspaceDiscardBody: { zh: "未保存的更改将丢失。", en: "Your unsaved changes will be lost." },
+  workspaceDiscardStay: { zh: "继续编辑", en: "Keep editing" },
+  workspaceDiscardConfirm: { zh: "放弃更改", en: "Discard changes" },
+  workspaceReload: { zh: "重新加载", en: "Reload" },
+  workspaceConflictChanged: {
+    zh: "此工作区已被其他窗口修改，请重新加载后再编辑。",
+    en: "This workspace was changed elsewhere. Reload before editing.",
+  },
+  workspaceConflictRemoved: { zh: "此工作区已被删除。", en: "This workspace was removed." },
+  workspaceItemMissing: {
+    zh: "找不到该工作区，可能已被删除。",
+    en: "That workspace could not be found; it may have been removed.",
+  },
+  workspaceManageUnavailable: {
+    zh: "当前连接不支持工作区管理。",
+    en: "Workspace management is not available on this connection.",
+  },
+  workspaceErrStale: {
+    zh: "工作区已被修改或连接已更新，请重新加载后再保存。",
+    en: "The workspace or connection has changed. Reload before saving.",
+  },
+  workspaceErrInvalid: {
+    zh: "工作区名称或目录无效。",
+    en: "The workspace name or folders are invalid.",
+  },
+  workspaceErrUnavailable: {
+    zh: "部分目录不可用，请移除或更换后再保存。",
+    en: "Some folders are unavailable. Remove or replace them before saving.",
+  },
+  workspaceErrDenied: { zh: "没有权限执行此操作。", en: "You do not have permission to do this." },
+  workspaceErrFailed: { zh: "操作失败，请重试。", en: "The operation failed. Try again." },
+  workspaceErrExists: {
+    zh: "同名或同路径的工作区已存在。",
+    en: "A workspace with this name or folder already exists.",
+  },
+  workspaceErrPartial: {
+    zh: "名称已保存，但目录保存失败，请重试保存目录。",
+    en: "The name was saved, but saving the folders failed. Try saving again.",
+  },
+  workspaceListLabel: { zh: "工作区列表", en: "Workspaces" },
+  workspaceFoldersListLabel: { zh: "目录列表", en: "Folders" },
 } satisfies Record<string, LocalizedMessage>;
 
 /** 标记名（表的键）——`Marker` 是从这张表**派生**出来的联合类型，不是手抄清单。 */
