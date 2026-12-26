@@ -10063,8 +10063,7 @@ export class ChatController implements vscode.Disposable {
    * （`jobs/list` 帧本身没删：面板打开时按需请求的那条路 `case "listJobs"` 仍然发它，
    * 删掉的只是同一次刷新里的第二次投递。）
    *
-   * 字段读取对两种线格式同时成立：0.1.7-alpha.1 的 `JobView` 与旧的 `SessionJob`
-   * 在前七个字段上同形（新的多 `progress`/`output`/`owner`，本扩展不消费）。
+   * 字段取舍与回退集中在 `jobItemsFromWire`，不把展示说明覆盖到原命令上。
    */
   private applyJobs(scope: SessionScope, jobs: unknown): void {
     scope.jobs = jobItemsFromWire(jobs);

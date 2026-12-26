@@ -29,7 +29,7 @@
 - [subagentTree.ts](<subagentTree.ts>) — 跨域血缘索引到多层子代理树的先序组装（第 1 层与顶层会话同级，父链断开 / 环不画错）。
 - [produced.ts](<produced.ts>) — 成功第一方变更调用的**参数路径**判据（结果记录值的三档由 `shared/toolPath.mutationResultPath` 承担）。
 - [queueView.ts](<queueView.ts>) — `inbox` 投影的排队与插话、附件还原计划与肯定身份去重；不可还原时禁止摘队列。
-- [jobView.ts](<jobView.ts>) — `job/list` 任务名册与 `job/follow` 单任务输出、状态。
+- [jobView.ts](<jobView.ts>) — `job/list` 任务名册（展示说明与原标签分离）与 `job/follow` 单任务输出、状态。
 - [scheduleView.ts](<scheduleView.ts>) — 自动化任务的目录 / 执行记录 / 变更结果读取，编辑基准（`expected`）的字段投影，工作区 ID 与目录目标解析、管理能力判定与外来请求体（创建 / patch）校验。
 - [trajectory.ts](<trajectory.ts>) — 同份 durable 的账本 / 请求表折叠；身份、时序与验收边界见[轨迹设计](<../../docs/design-trajectory.md>)。
 - [trajectoryBackfill.ts](<trajectoryBackfill.ts>) — 窗口没带进 `request/header` 时按需回补更早事件（判据 + 循环）。

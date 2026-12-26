@@ -821,7 +821,7 @@ export type SessionControlFrame =
 发送整份 `{type:'rows', jobs: JobView[]}`。名册包括该会话的任务和无归属任务；只有明确收到
 `rows` 帧及其空数组才意味着名册为空。单任务输出走 `job/follow`。
 0.4.0-alpha.1 起服务端过滤仍在前台附着的任务；`JobView.description` 为可选展示说明，
-本扩展仍使用 `label`，不依靠前台任务出现在名册中判断命令是否退出。
+用于行标题与操作提示，原命令仍取 `label`。不依靠前台任务出现在名册中判断命令是否退出。
 
 ### 3.9 `session/rename` / `session/fork` / `workspace/archiveSession`
 

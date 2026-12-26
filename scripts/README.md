@@ -86,7 +86,7 @@
 - [jobObserve.test.ts](<jobObserve.test.ts>) — 后台任务实时输出的累积口径与面板接线。
 - [jobsKill.test.ts](<jobsKill.test.ts>) — 后台任务停止按钮两段式状态机与接线 / 样式。
 - [jobsOrder.test.ts](<jobsOrder.test.ts>) — 后台任务名册排序口径（官方 `ordered()`）。
-- [jobView.test.ts](<jobView.test.ts>) — job 名册 / 单任务输出流 /「端点不存在」判据（0.1.7 搬运）。
+- [jobView.test.ts](<jobView.test.ts>) — 任务名册、单任务输出流、端点缺失判据，以及任务标题、操作提示与原命令复制的 DOM 回归。
 - [schedule.test.ts](<schedule.test.ts>) — 自动化任务（`schedule`）：目录与编辑基准收窄 / 执行记录与变更结算 / 频率与相对时间 / 运行时间草稿与提交 / cron 方言 / 时区清单 / 接线与样式。
 - [scheduleProjects.test.ts](<scheduleProjects.test.ts>) — 真控制器注册表及界面 bridge 生命周期：工作区身份、同路径候选、无会话目录、标题清空、顺序与连接世代隔离。
 - [trajectoryResultWatch.test.ts](<trajectoryResultWatch.test.ts>) — live 结果观察的真实请求体、取消 / 重连 / 迟到回调隔离、合法空 JSON 值与界面订阅。

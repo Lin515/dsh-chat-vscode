@@ -363,15 +363,16 @@ export interface JobListFrameWire {
  * 一条后台任务的线格式（`dsh-jobs` 的 `JobView`）。
  *
  * 与旧 `session/control` 里的 `SessionJob` 字段相容（`id`/`kind`/`label`/`status`/
- * `detail`/`startedAt`/`finishedAt`），并带 `progress`/`output`/`owner` 等新成员。
- * 本扩展消费 `id`/`kind`/`label`/`status`/`progress`/`detail`/`startedAt`/
- * `finishedAt`/`output`（`total` 判可展开性），`owner` 与 `output.spillPaths`
- * 不消费——形状读取在 `dsh/jobView.ts`，那是唯一落点。
+ * `detail`/`startedAt`/`finishedAt`），并带 `description`/`progress`/`output`/`owner`
+ * 等新成员。本扩展消费 `id`/`kind`/`label`/`description`/`status`/`progress`/`detail`/
+ * `startedAt`/`finishedAt`/`output`（`total` 判可展开性），`owner` 与
+ * `output.spillPaths` 不消费——形状读取在 `dsh/jobView.ts`，那是唯一落点。
  */
 export interface JobViewWire {
   id: string;
   kind?: string;
   label?: string;
+  description?: string;
   status?: string;
   progress?: string;
   detail?: string;

@@ -1261,6 +1261,14 @@ export interface JobItemView {
   kind: string;
   label: string;
   /**
+   * 服务端提供的人类可读说明（官方 `JobView.description`）。
+   *
+   * 非空时用作任务行标题及相关操作的提示名；没有时回退 `label`，再回退 `id`
+   * （`dsh/jobView.ts` 已把空 `label` 折成 `id`）。它不替代原始命令：展开区的
+   * 命令头与复制内容仍使用 `label`。
+   */
+  description?: string;
+  /**
    * 五态之一，也可能是**服务端将来新增的状态**。
    *
    * 这里刻意保留原字符串、不折成已知值：以前未知状态被兜底成 `"completed"`，

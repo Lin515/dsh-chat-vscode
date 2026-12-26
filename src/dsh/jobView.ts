@@ -56,6 +56,8 @@ function jobOutputFromWire(value: unknown): { total: number; earliest: number } 
  *   禁止的「按否定证据下结论」。界面按查表渲染，查不到就原样显示、不猜色调；
  * - `id` 是承重字段（面板的行键、停止按钮与观察流的目标）：没有它的整条丢弃，
  *   而不是编一个 id 出来；
+ * - `description` 只保留非空文本（官方 `JobView.description` 只发修剪后的非空说明）；
+ *   它只是展示标题，不替代原命令 `label`；
  * - `output` 读不出坐标时留 `undefined`（面板因此不给展开入口，见 `JobItemView`）。
  */
 export function jobItemsFromWire(jobs: unknown): JobItemView[] {
@@ -64,10 +66,12 @@ export function jobItemsFromWire(jobs: unknown): JobItemView[] {
   for (const job of list) {
     const item = job as JobViewWire | null;
     if (typeof item?.id !== "string" || !item.id) continue;
+    const description = typeof item.description === "string" ? item.description.trim() : "";
     items.push({
       id: item.id,
       kind: typeof item.kind === "string" && item.kind ? item.kind : "job",
       label: typeof item.label === "string" && item.label ? item.label : item.id,
+      description: description || undefined,
       status: typeof item.status === "string" && item.status ? item.status : "unknown",
       progress: typeof item.progress === "string" && item.progress ? item.progress : undefined,
       output: jobOutputFromWire(item.output),

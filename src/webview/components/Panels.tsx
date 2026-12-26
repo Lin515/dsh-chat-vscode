@@ -81,6 +81,14 @@ const JOB_TONE: Record<string, string> = {
 };
 
 /**
+ * 任务行标题与相关操作提示的显示名：非空 `description` 优先，其次 `label`，最后 `id`。
+ * 它只服务标题与提示；展开后的原始命令与复制内容仍读 `label`。
+ */
+function jobHeading(job: JobItemView): string {
+  return job.description ?? job.label;
+}
+
+/**
  * 一行后台任务的停止按钮（两段式，官方 `dsh-client-ui-jobs` 同口径）。
  *
  * **只在 `running` 行渲染**：`stopping` 表示停止请求已经在路上（按钮消失本身就是
@@ -101,12 +109,13 @@ function JobStopButton({
   const texts = useTexts();
   if (job.status !== "running") return null;
   const state = phase?.key === job.id ? phase.state : "idle";
+  const heading = jobHeading(job);
   const title =
     state === "armed"
       ? texts.jobStopConfirm
       : state === "failed"
         ? texts.jobStopFailed
-        : texts.jobStopTitle(job.label);
+        : texts.jobStopTitle(heading);
   return (
     <button
       type="button"
@@ -316,12 +325,13 @@ export function JobsPanel({
           // 生产者的实时进度优先于终态原因（官方 `jobDetail`）：在跑的行看进度，
           // 收场的行看 `detail`（`progress` 那时服务端自己清空了，不会两个都在）
           const qualifier = job.progress ?? job.detail;
+          const heading = jobHeading(job);
           const output = outputs?.[job.id];
           const head = (
             <>
               <span className={`dot ${JOB_TONE[job.status] ?? ""}`} />
-              <span className="job-label" title={job.label}>
-                {job.label}
+              <span className="job-label" title={heading}>
+                {heading}
               </span>
               <span className="job-kind">{job.kind}</span>
             </>
@@ -336,7 +346,7 @@ export function JobsPanel({
                     className="job-row-toggle"
                     aria-expanded={open}
                     aria-label={
-                      open ? texts.jobCollapseAria(job.label) : texts.jobExpandAria(job.label)
+                      open ? texts.jobCollapseAria(heading) : texts.jobExpandAria(heading)
                     }
                     onClick={() => toggleRow(job)}
                   >
@@ -376,7 +386,9 @@ export function JobsPanel({
  * - 正文为空 → 「无输出」占位（一个真的什么都没打的命令，与「还没收到帧」由
  *   `opened` 分开：锚点没到之前整块不画，免得闪一下假的「无输出」）。
  *
- * 复制按钮复制的是**任务标签**（官方 `copyText={job.label}`），不是输出正文。
+ * 命令头与复制按钮始终使用原始 **`label`**（官方 `command={job.label}` /
+ * `copyText={job.label}`）：即使任务行标题用了 `description`，展开区也不改写命令。
+ * 复制按钮复制的是任务标签，不是输出正文。
  */
 function JobOutputPanel({ job, output }: { job: JobItemView; output?: JobObserved }) {
   const texts = useTexts();

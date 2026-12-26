@@ -114,6 +114,7 @@ Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放�
 ## jobs、inbox 与轮次大纲
 
 - jobs 名册来自 `job/list` 流的整表 rows，旧 `session/control` 兼容通道已按期限删除，不走投影。输出单独走 `job/follow`；五态为 running / stopping / completed / killed / failed。打开面板只重发宿主内存，不刷新服务端，不能把“点击后出现”直接归因为取数时机。
+- 后台任务行、悬停与操作提示优先用非空 `description`，缺失时用 `label`（空标签退到 `id`）。展开区与复制始终使用原标签，不把任务说明当成可执行命令。
 - inbox 投影经 `queueView.ts` 折算，context 不显示；queued / steering 的呈现与操作差异见[发送设计](<design-draft.md>)。
 - turnOutline 已登记消费，大纲独立于本地分页窗口，含未加载轮次的预览与跳转。
 - imageLimits 的已消费项和整批准入缺口见[附件设计](<design-attachments.md>)，不在这里维护第二份限额表。
