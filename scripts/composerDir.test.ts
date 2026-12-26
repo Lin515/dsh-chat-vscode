@@ -220,7 +220,10 @@ for (const lang of ["zh", "en"] as const) {
 {
   const source = readFileSync(join(process.cwd(), "src", "webview", "components", "EmptyMeta.tsx"), "utf8");
   assert.ok(/post\(\{ type: "pickWorkspace" \}\)/.test(source), "无根目录形态仍走系统目录选择器");
-  assert.ok(/post\(\{ type: "switchRoot", path \}\)/.test(source), "根目录点选发 switchRoot");
+  assert.ok(
+    /workspaceRootSwitch\(choice\)/.test(source) && /post\(request\)/.test(source),
+    "根目录点选经 workspaceRootSwitch 发 switchRoot（同路径多 ID 时带 workspaceId）",
+  );
   assert.ok(/post\(\{ type: "pickOtherRoot" \}\)/.test(source), "「选择其他文件夹…」发 pickOtherRoot");
   assert.ok(/aria-haspopup="menu"/.test(source), "根目录形态是菜单入口（有 aria-haspopup）");
   assert.match(
@@ -230,7 +233,7 @@ for (const lang of ["zh", "en"] as const) {
   );
   const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
   const emptyGate = app.indexOf("state.messages.length === 0");
-  const emptyState = app.indexOf("<EmptyState state={state} />");
+  const emptyState = app.indexOf("<EmptyState", emptyGate);
   assert.ok(
     emptyGate > 0 && emptyState > emptyGate,
     "EmptyMeta 只在空白会话页渲染，已有对话没有目录编辑入口",

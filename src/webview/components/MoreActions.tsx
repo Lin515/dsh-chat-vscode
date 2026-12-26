@@ -14,6 +14,7 @@ import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import {
   IconBell,
   IconDesktop,
+  IconFolder,
   IconGlobe,
   IconInfo,
   IconLogs,
@@ -50,7 +51,13 @@ export interface MoreActionsProps {
   inEditorTab: boolean;
   /** 当前抽屉 / 页面；别的入口打开面板时把菜单收掉（默认 `none`）。 */
   panel?: string;
-  dispatch: (action: { type: "ui/openPanel"; panel: string }) => void;
+  /** 宿主提供工作区管理快照时才在消息通知之前显示「工作区管理」。 */
+  workspaceManageable?: boolean;
+  dispatch: (
+    action:
+      | { type: "ui/openPanel"; panel: string }
+      | { type: "ui/openWorkspaceManage"; workspaceId?: string },
+  ) => void;
 }
 
 interface MoreActionItem {
@@ -60,7 +67,13 @@ interface MoreActionItem {
   run: () => void;
 }
 
-export function MoreActions({ desktopConnected, inEditorTab, panel = "none", dispatch }: MoreActionsProps) {
+export function MoreActions({
+  desktopConnected,
+  inEditorTab,
+  panel = "none",
+  workspaceManageable = false,
+  dispatch,
+}: MoreActionsProps) {
   const texts = useTexts();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -128,6 +141,16 @@ export function MoreActions({ desktopConnected, inEditorTab, panel = "none", dis
       },
     ],
     [
+      ...(workspaceManageable
+        ? [
+            {
+              id: "workspace-manage",
+              label: texts.workspaceManage,
+              icon: <IconFolder size={14} />,
+              run: () => dispatch({ type: "ui/openWorkspaceManage" }),
+            },
+          ]
+        : []),
       {
         id: "notifications",
         label: texts.notifications,

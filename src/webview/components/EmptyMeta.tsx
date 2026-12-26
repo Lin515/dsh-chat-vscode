@@ -1,9 +1,17 @@
 import { useState } from "react";
 import type { AgentPresetsView, WorkspaceView } from "../../shared/chat";
+import type { WorkspaceManagement } from "../../shared/workspaceManagement";
 import { post } from "../bridge";
-import { dirKey, workspaceDirView, type WorkspaceDirView } from "../composerDir";
-import { shortDirectoryLabels } from "../directoryLabel";
-import { IconAgentPreset, IconCheck, IconChevronDown, IconFolder } from "../icons";
+import { workspaceDirView, type WorkspaceDirView } from "../composerDir";
+import {
+  currentManagedWorkspace,
+  manageWorkspaceIdForPath,
+  workspaceAdditionalCount,
+  workspaceRootChoices,
+  workspaceRootSwitch,
+  type SessionWorkspaceAttribution,
+} from "../workspaceEntry";
+import { IconAgentPreset, IconCheck, IconChevronDown, IconFolder, IconWrench } from "../icons";
 import { splitPath } from "../pathDisplay";
 import { presetDisplayText } from "../presetDisplay";
 import { useTexts } from "../texts";
@@ -28,6 +36,7 @@ export function EmptyMeta({
   sessionId,
   agentPresets,
   agentPreset,
+  onManageWorkspace,
 }: {
   sessionId?: string;
   /** 新会话的工作目录；拿不到（旧宿主）就不显示这一行。 */
@@ -36,10 +45,12 @@ export function EmptyMeta({
   agentPresets?: AgentPresetsView;
   /** 当前会话生效的预设 id；不知道是哪个时同样不渲染（官方 chip 同口径）。 */
   agentPreset?: string;
+  /** 打开工作区管理抽屉；不传时目录菜单不渲染管理入口。 */
+  onManageWorkspace?: (workspaceId?: string) => void;
 }) {
   return (
     <div className="empty-meta">
-      <WorkspaceChip workspace={workspace} />
+      <WorkspaceChip workspace={workspace} onManageWorkspace={onManageWorkspace} />
       {agentPresets && <AgentPresetChip key={sessionId} sessionId={sessionId} catalog={agentPresets} current={agentPreset} />}
     </div>
   );
@@ -76,18 +87,32 @@ function PathText({ path }: { path: string }) {
  * 判据由宿主下发（`WorkspaceView.roots` / `locked` / `canPickOther`）而不是界面
  * 自己问「有没有打开文件夹」—— webview 读不到 VS Code 的工作区状态。
  */
-function WorkspaceChip({ workspace }: { workspace?: WorkspaceView }) {
+function WorkspaceChip({
+  workspace,
+  onManageWorkspace,
+}: {
+  workspace?: WorkspaceView;
+  onManageWorkspace?: (workspaceId?: string) => void;
+}) {
   const texts = useTexts();
   const view = workspaceDirView(workspace);
   const [open, setOpen] = useState(false);
   if (!view) return null;
   const chosen = view.path;
+  const management = workspace?.management;
+  const currentWorkspace = currentManagedWorkspace(management, chosen);
+  const additionalCount = currentWorkspace ? workspaceAdditionalCount(currentWorkspace) : 0;
   const body = (
     <>
       <IconFolder size={13} />
       <span className="meta-label">
         {chosen ? <PathText path={chosen} /> : <span className="meta-name">{texts.workspaceNone}</span>}
       </span>
+      {additionalCount > 0 ? (
+        <span className="workspace-extra-count" title={texts.workspaceOtherFolders}>
+          {texts.workspaceAdditionalCount(additionalCount)}
+        </span>
+      ) : null}
     </>
   );
 
@@ -137,7 +162,12 @@ function WorkspaceChip({ workspace }: { workspace?: WorkspaceView }) {
           菜单因此紧贴按钮下方展开；容器宽度占满元信息列，菜单沿用原有宽度并相对
           按钮居中，不会像直接挂在按钮窄盒上那样把根目录名和路径挤成省略号。 */}
       <Popover open={open} onClose={() => setOpen(false)} align="center" drop="down">
-        <WorkspaceMenu view={view} onClose={() => setOpen(false)} />
+        <WorkspaceMenu
+          view={view}
+          onClose={() => setOpen(false)}
+          management={management}
+          onManage={onManageWorkspace}
+        />
       </Popover>
     </span>
   );
@@ -150,13 +180,24 @@ function WorkspaceChip({ workspace }: { workspace?: WorkspaceView }) {
  * 是工作区外目录时，在根目录上方单独列一条已选中行——用户点过「选择其他文件夹…」
  * 之后要能看出现在落在哪，而不是一列根目录里一个都没勾。
  */
-export function WorkspaceMenu({ view, onClose }: { view: WorkspaceDirView; onClose: () => void }) {
+export function WorkspaceMenu({
+  view,
+  onClose,
+  management,
+  onManage,
+}: {
+  view: WorkspaceDirView;
+  onClose: () => void;
+  /** 支持多目录管理时才显示附加目录计数与底部「管理当前工作区…」。 */
+  management?: WorkspaceManagement;
+  onManage?: (workspaceId?: string) => void;
+}) {
   const texts = useTexts();
-  const labels = shortDirectoryLabels(view.roots);
-  const choose = (path: string) => {
+  const choices = workspaceRootChoices(view, management);
+  const choose = (choice: (typeof choices)[number]) => {
     onClose();
-    if (dirKey(path) === dirKey(view.path)) return;
-    post({ type: "switchRoot", path });
+    const request = workspaceRootSwitch(choice);
+    if (request) post(request);
   };
   return (
     <>
@@ -170,23 +211,26 @@ export function WorkspaceMenu({ view, onClose }: { view: WorkspaceDirView; onClo
           <span className="popover-item-sub">{view.path}</span>
         </div>
       )}
-      {view.roots.map((root) => {
-        const current = dirKey(root.path) === dirKey(view.path);
-        return (
-          <button
-            key={root.path}
-            className={`popover-item${current ? " is-selected" : ""}`}
-            title={root.path}
-            onClick={() => choose(root.path)}
-          >
-            <span className="popover-item-icon">
-              {current ? <IconCheck size={14} /> : <IconFolder size={14} />}
+      {choices.map((choice) => (
+        <button
+          key={choice.key}
+          className={`popover-item${choice.current ? " is-selected" : ""}`}
+          title={`${choice.label}\n${choice.subtitle}`}
+          data-workspace-id={choice.workspaceId}
+          onClick={() => choose(choice)}
+        >
+          <span className="popover-item-icon">
+            {choice.current ? <IconCheck size={14} /> : <IconFolder size={14} />}
+          </span>
+          <span className="popover-item-main">{choice.label}</span>
+          {choice.additionalCount > 0 ? (
+            <span className="workspace-extra-count" title={texts.workspaceOtherFolders}>
+              {texts.workspaceAdditionalCount(choice.additionalCount)}
             </span>
-            <span className="popover-item-main">{labels.get(dirKey(root.path)) ?? root.name}</span>
-            <span className="popover-item-sub">{root.path}</span>
-          </button>
-        );
-      })}
+          ) : null}
+          <span className="popover-item-sub">{choice.subtitle}</span>
+        </button>
+      ))}
       {view.canPickOther ? (
         <button
           className="popover-item"
@@ -201,7 +245,79 @@ export function WorkspaceMenu({ view, onClose }: { view: WorkspaceDirView; onClo
           <span className="popover-item-main">{texts.dirOtherFolder}</span>
         </button>
       ) : null}
+      {management && onManage ? (
+        <>
+          <div className="popover-sep" role="separator" />
+          <button
+            type="button"
+            className="popover-item workspace-manage-entry"
+            data-action="manage-workspaces"
+            title={texts.workspaceManageCurrent}
+            onClick={() => {
+              const workspaceId = manageWorkspaceIdForPath(management, view.path);
+              onClose();
+              onManage(workspaceId);
+            }}
+          >
+            <span className="popover-item-icon">
+              <IconWrench size={14} />
+            </span>
+            <span className="popover-item-main">{texts.workspaceManageCurrent}</span>
+          </button>
+        </>
+      ) : null}
     </>
+  );
+}
+
+/**
+ * 已有会话目录标签的只读详情：工作区标题、会话执行目录、同工作区其他目录，以及
+ * 「管理当前工作区…」直达编辑。这里没有目录选择入口——已有会话的创建目录不可改。
+ */
+export function WorkspaceDirDetails({
+  attribution,
+  onManage,
+}: {
+  attribution: SessionWorkspaceAttribution;
+  onManage: (workspaceId: string) => void;
+}) {
+  const texts = useTexts();
+  const title = attribution.workspace.title || attribution.workspace.path;
+  return (
+    <div className="workspace-dir-details">
+      <div className="popover-section">{texts.workspaceName}</div>
+      <div className="workspace-dir-title" title={title}>
+        {title}
+      </div>
+      <div className="workspace-dir-line" title={attribution.executionDirectory}>
+        {texts.sessionDir(attribution.executionDirectory)}
+      </div>
+      {attribution.otherFolders.length > 0 ? (
+        <>
+          <div className="popover-section">{texts.workspaceOtherFolders}</div>
+          <div className="workspace-dir-folders">
+            {attribution.otherFolders.map((folder) => (
+              <div key={folder} className="workspace-dir-folder" title={folder}>
+                <IconFolder size={12} />
+                <span>{folder}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
+      <div className="popover-sep" role="separator" />
+      <button
+        type="button"
+        className="popover-item workspace-dir-manage"
+        title={texts.workspaceManageCurrent}
+        onClick={() => onManage(attribution.workspace.workspaceId)}
+      >
+        <span className="popover-item-icon">
+          <IconWrench size={14} />
+        </span>
+        <span className="popover-item-main">{texts.workspaceManageCurrent}</span>
+      </button>
+    </div>
   );
 }
 

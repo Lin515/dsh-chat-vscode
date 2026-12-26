@@ -18,6 +18,7 @@ import { executionDirectory } from "../shared/chat";
 import type { HostToWebview, SelectionContextView } from "../shared/ipc";
 import { DEFAULT_TOOLBAR_PREFERENCE, type ToolbarPreference } from "../shared/toolbarPreference";
 import { DEFAULT_FILE_OPEN_PREFERENCE, type FileOpenPreference } from "../shared/fileOpen";
+import type { WorkspaceResult } from "../shared/workspaceManagement";
 import { mergeWirePatch } from "../shared/wire";
 import { changesSummaryKey } from "../shared/changesSummary";
 import {
@@ -41,7 +42,7 @@ import {
  * 写成**允许名单**（`as const` 数组派生联合类型）：`ui/openPanel` 是宿主发来的字符串，
  * 界面必须只接受登记过的值，未知值一律忽略——见 `isPanelKind`。
  */
-export const PANEL_KINDS = ["none", "history", "jobs", "trajectory", "notifications"] as const;
+export const PANEL_KINDS = ["none", "history", "jobs", "trajectory", "notifications", "workspaces"] as const;
 
 export type PanelKind = (typeof PANEL_KINDS)[number];
 
@@ -176,6 +177,10 @@ export interface AppState extends ChatState {
   scheduleLimits?: { newSessionIntervalSeconds?: number; unsupported?: boolean; error?: string };
   /** 宿主通过 images/scope 通知的客户端身份；同名会话换连接时也须作废限制缓存。 */
   hostConnectionId?: string | null;
+  /** 打开工作区管理时要直达编辑的对象 ID（只认已注册 workspaceId，缺省进入列表）。 */
+  workspaceManageId?: string;
+  /** 最近一帧工作区管理回执；只在抽屉打开时保留，单在途请求由抽屉自己配对 requestId。 */
+  workspaceResult?: WorkspaceResult;
 }
 
 /** 一条任务的执行记录（界面侧累积，见 `AppState.scheduleHistory`）。 */
@@ -292,6 +297,8 @@ function mapMessage(
 export type Action =
   | HostToWebview
   | { type: "ui/setPanel"; panel: PanelKind }
+  /** 多个入口共用同一抽屉；带上已注册工作区 ID 时直达该对象的编辑。 */
+  | { type: "ui/openWorkspaceManage"; workspaceId?: string }
   | { type: "ui/closeToolbarPreferences" }
   | { type: "ui/setDraft"; text: string }
   /** 界面自产的「引用到输入框」（右键菜单）：文本已经是当前语言的成品，不走 `@key`。 */
@@ -339,9 +346,16 @@ export function reducer(state: AppState, action: Action): AppState {
       // 判据要「先前有会话 + id 变了」：首帧从「还没有会话」绑到 s1 时不能清，
       // 那一帧本身就是全量快照（清掉等于把随帧来的账本一起扔了）。
       const switched = state.session !== undefined && merged.session?.id !== state.session.id;
+      const generationChanged =
+        state.workspace?.management?.generation !== merged.workspace?.management?.generation;
+      const lostManagement =
+        state.panel === "workspaces" && merged.workspace?.management === undefined;
       return {
         ...merged,
-        panel: state.panel,
+        panel: lostManagement ? "none" : state.panel,
+        ...(generationChanged || lostManagement
+          ? { workspaceResult: undefined, workspaceManageId: undefined }
+          : {}),
         ...(switched ? { trajectory: undefined } : {}),
         // 清单缓存同理：键里带会话 id，理论上不会串，但换会话后旧会话那些条目再也
         // 用不上（一张会话几十轮就是几十条），跟着一起丢掉
@@ -361,8 +375,20 @@ export function reducer(state: AppState, action: Action): AppState {
       if (state.hostConnectionId === action.connectionId) return state;
       return { ...state, hostConnectionId: action.connectionId, scheduleLimits: undefined };
 
-    case "patch":
-      return mergeWirePatch(state, action.patch);
+    case "patch": {
+      const merged = mergeWirePatch(state, action.patch);
+      const generationChanged =
+        state.workspace?.management?.generation !== merged.workspace?.management?.generation;
+      const lostManagement =
+        state.panel === "workspaces" && merged.workspace?.management === undefined;
+      return {
+        ...merged,
+        ...(lostManagement ? { panel: "none" as const } : {}),
+        ...(generationChanged || lostManagement
+          ? { workspaceResult: undefined, workspaceManageId: undefined }
+          : {}),
+      };
+    }
 
     case "message/upsert": {
       // 流式中的助手消息可能没有 changesVersion 语义，直接整条替换
@@ -592,7 +618,26 @@ export function reducer(state: AppState, action: Action): AppState {
       return withoutSelectionContext(state);
 
     case "ui/setPanel":
-      return { ...state, panel: action.panel };
+      if (action.panel === "workspaces" && !state.workspace?.management) return state;
+      return {
+        ...state,
+        panel: action.panel,
+        workspaceManageId: undefined,
+        workspaceResult: undefined,
+      };
+
+    case "ui/openWorkspaceManage":
+      if (!state.workspace?.management) return state;
+      return {
+        ...state,
+        panel: "workspaces",
+        workspaceManageId: action.workspaceId,
+        workspaceResult: undefined,
+      };
+
+    case "workspace/result":
+      if (state.panel !== "workspaces") return state;
+      return { ...state, workspaceResult: action };
 
     case "ui/jobObserve": {
       // 展开：**覆盖**同 id 的旧条目（`jobObserveStart` 是空的）——上一轮的文本必须
@@ -653,7 +698,23 @@ export function reducer(state: AppState, action: Action): AppState {
         return state.toolbarPreferencesOpen ? state : { ...state, toolbarPreferencesOpen: true };
       }
       // 除独立模态外只认登记过的抽屉；未知值忽略。
-      return isPanelKind(action.panel) ? { ...state, panel: action.panel } : state;
+      if (!isPanelKind(action.panel)) return state;
+      if (action.panel === "workspaces") {
+        if (!state.workspace?.management) return state;
+        return {
+          ...state,
+          panel: "workspaces",
+          workspaceManageId: undefined,
+          workspaceResult: undefined,
+        };
+      }
+      return {
+        ...state,
+        panel: action.panel,
+        ...(state.panel === "workspaces"
+          ? { workspaceManageId: undefined, workspaceResult: undefined }
+          : {}),
+      };
 
     case "ui/closeToolbarPreferences":
       return state.toolbarPreferencesOpen ? { ...state, toolbarPreferencesOpen: false } : state;
