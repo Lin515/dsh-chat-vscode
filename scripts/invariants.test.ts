@@ -663,9 +663,12 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "空壳判据必须同时看服务端的 blank 与本地 blank 位（engagedSessions）——" +
       "只看服务端会把已经说过话的会话当空壳接回去（用户 2026-10-01 报的现场）",
   );
+  const matchesTarget = bodyOf("private blankMatchesTarget(");
   assert.ok(
-    /normalizePath\(row\.cwd\) !== target\.key/.test(reusable),
-    "空壳必须落在本工作区（cwd 归一后相同）",
+    /!this\.blankMatchesTarget\(row\.id, target, row\.cwd\)/.test(reusable) &&
+      /normalizePath\(cwd\) !== target\.key/.test(matchesTarget) &&
+      /this\.sessionWorkspaceId\(sessionId\)/.test(matchesTarget),
+    "空壳必须落在本工作区（cwd 归一后相同，新版还须核对成员身份）",
   );
   assert.ok(
     !/blankHolder|blankOccupants|blankReservations/.test(reusable),

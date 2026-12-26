@@ -613,4 +613,48 @@ console.log("workspaceIdentity: 按工作区身份选根、复用、认领与重
   console.log("  恢复失效空白改去工作区主目录空壳 ✓");
 }
 
+// 注册与创建的回执可以早于 workspace/follow。期间不丢壳，权威成员帧到达后不沿用临时身份。
+{
+  const h = makeHarness({ folders: [ROOT_A], managed: [], views: ["one", "two"] });
+  const target = h.c.captureSessionTarget("one");
+  await h.c.newSession("one");
+  const scope = h.c.scopeOfView("one");
+  assert.ok(scope, "登记新根后不等 upsert 也能绑定");
+  assert.equal(h.c.selectedWorkspaceId("one"), "ws-auto-1");
+  assert.ok(h.c.scopeMatchesFrozen(scope, target), "首条发送承认本次登记和建壳的回执");
+  h.c.detachStaleBlank("one");
+  assert.equal(h.c.viewSessions.get("one"), scope.sessionId);
+  h.memberships.get("ws-auto-1")!.push(scope.sessionId);
+  await h.c.newSession("two");
+  assert.equal(h.c.viewSessions.get("two"), scope.sessionId, "成员流尚未到达时第二个窗口也复用这条壳");
+  assert.equal(h.client.createdWorkspaces.length, 1);
+  h.managed.value = [managed("ws-auto-1", ROOT_A), managed("other", ROOT_A)];
+  const explicit = { ...target, workspaceId: "ws-auto-1" };
+  assert.equal(h.c.scopeMatchesFrozen(scope, target), false, "未指定 ID 的冻结目标出现歧义时不猜");
+  assert.equal(h.c.scopeMatchesFrozen(scope, explicit), true);
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: { workspaceId: "other", path: ROOT_A, sessionIds: [scope.sessionId] } });
+  assert.equal(h.c.selectedWorkspaceId("one"), "other");
+  assert.equal(h.c.scopeMatchesFrozen(scope, explicit), false, "同目录的另一工作区不能接收原目标的消息");
+  h.c.onWorkspaceFrame({ type: "remove", workspaceId: "other" });
+  assert.equal(h.c.selectedWorkspaceId("one"), undefined, "移除后不复活临时成员关系");
+  assert.equal(h.c.scopeMatchesFrozen(scope, explicit), false);
+  console.log("  延迟成员帧、首条发送的冻结身份与同目录跨组拒绝 ✓");
+}
+
+{
+  const h = makeHarness({
+    folders: [ROOT_A], managed: [managed("ws-a", ROOT_A)], views: ["one"],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_A, sessionIds: ["s"] }],
+  });
+  const target = h.c.captureSessionTarget("one");
+  const scope = { sessionId: "s", creationCwd: ROOT_A };
+  assert.ok(h.c.scopeMatchesFrozen(scope, target));
+  const pending = h.c.reuseOrCreateBlank("one", target, false, undefined, false);
+  h.c.workspaceGeneration += 1;
+  assert.equal(await pending, undefined);
+  assert.equal(h.client.createCalls.length, 0, "换流后不能带旧身份创建");
+  assert.equal(h.c.scopeMatchesFrozen(scope, target), false, "新部署即使有同名 ID 和目录也不能接收旧提交");
+  console.log("  换流淘汰在途工作区身份 ✓");
+}
+
 console.log("workspaceIdentity: 全部通过");

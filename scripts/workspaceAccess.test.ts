@@ -21,13 +21,17 @@ const server = {
   snapshot: () => ({ status: {}, supervisorAlive: false }),
 };
 const memento = { get: (_key: string, fallback?: unknown) => fallback, update: async () => {}, keys: () => [] };
-const controller = new ChatController(server as never, () => undefined, memento as never, memento as never, {} as never);
+const secrets = { delete: async () => {}, get: async () => undefined, store: async () => {} };
+const controller = new ChatController(server as never, () => undefined, memento as never, memento as never, secrets as never);
 const frames: { target: string; frame: HostToWebview }[] = [];
 controller.subscribe((target, frame) => frames.push({ target, frame }));
-const streams: { onItem(value: unknown): void; onEnd(): void }[] = [];
+const streams: { onItem(value: unknown): void; onEnd(): void; onError(error: { code: string; message: string }): void }[] = [];
 const calls: string[] = [];
+let failUpdate = true;
 const client = {
   workspaceCheckResources: DshClient.prototype.workspaceCheckResources,
+  workspaceRename: DshClient.prototype.workspaceRename,
+  workspaceUpdateEnvironment: DshClient.prototype.workspaceUpdateEnvironment,
   openStream(method: string, _request: object, callbacks: typeof streams[number]) {
     assert.equal(method, "workspace/follow");
     streams.push(callbacks);
@@ -36,6 +40,16 @@ const client = {
   async listSessions() { return { items: [] }; },
   async request(method: string, args: unknown) {
     calls.push(method);
+    if (method === "workspace/rename") {
+      assert.deepEqual(args, { request: { workspaceId: "ws", title: "Chat tools" } });
+      return { workspace: { ...row, title: "Chat tools" } };
+    }
+    if (method === "workspace/updateEnvironment") {
+      const resources = [...environment.resources, { kind: "dir", path: candidate }];
+      assert.deepEqual(args, { request: { environmentId: "env", resources } });
+      if (failUpdate) throw new Error("offline");
+      return { environment: { ...environment, resources } };
+    }
     assert.equal(method, "workspace/checkResources");
     assert.deepEqual(args, { request: { resources: [root, extra, candidate].map(path => ({ kind: "dir", path })) } });
     return { unavailable: [] };
@@ -74,12 +88,9 @@ async function action(operation: WorkspaceOperation, viewId = "a", epoch = gener
   assert.equal(results[0].target, viewId);
   return results[0].frame as WorkspaceResult;
 }
+const before = workspace();
 const checked = await action({ kind: "check", folders: [root, extra, candidate] });
 assert.deepEqual(checked.unavailable, []);
-if (process.argv.includes("--preview")) {
-  // 预览只输出真实控制器的投影与回执，不维护手写的第二套 UI 夹具。
-  console.log(JSON.stringify({ workspace: workspace(), checked }));
-}
 assert.deepEqual(calls, ["workspace/checkResources"]);
 assert.ok((await action({ kind: "save", folders: [other], title: "Unauthorized" })).error);
 assert.ok((await action({ kind: "reveal", path: other })).error);
@@ -90,6 +101,22 @@ assert.equal((await action({ kind: "check", folders: [other] }, "b")).error, "de
 assert.equal((await action({ kind: "reveal", path: other })).error, undefined);
 assert.deepEqual(executedCommands, ["revealFileInOS"]);
 assert.deepEqual(calls, ["workspace/checkResources"], "选择文件夹不触发创建和保存");
+const edit = { kind: "save", title: "Chat tools", folders: [root, extra, candidate] } as const;
+const partial = await action({ ...edit, folders: [...edit.folders], base: items[0] });
+assert.equal(partial.error, "partial");
+assert.equal(partial.saved?.title, edit.title);
+const renamed = workspace();
+assert.deepEqual(controller.snapshotFor("b").workspace?.management?.items[0], partial.saved);
+failUpdate = false;
+const saved = await action({ ...edit, folders: [...edit.folders], base: partial.saved });
+assert.equal(saved.error, undefined);
+assert.deepEqual(saved.saved?.folders, edit.folders);
+assert.deepEqual(controller.snapshotFor("b").workspace?.management?.items[0], saved.saved);
+assert.deepEqual(calls.splice(1), ["workspace/rename", "workspace/updateEnvironment", "workspace/updateEnvironment"]);
+if (process.argv.includes("--preview")) {
+  // 预览只输出真实控制器的投影与回执，不维护手写的第二套 UI 夹具。
+  console.log(JSON.stringify({ workspace: before, checked, renamed, partial, saved, after: workspace() }));
+}
 assert.equal(state.viewSessions.size, 0, "管理操作不绑定会话");
 
 streams[0].onItem({ type: "environment", environment: {
@@ -110,3 +137,47 @@ assert.equal((await action({ kind: "check", folders: [other] }, "a", management(
 streams[1].onEnd();
 assert.equal(management(), undefined, "丢失工作区流后不能继续编辑旧清单");
 assert.deepEqual(calls, ["workspace/checkResources"]);
+
+// 会话列表早于工作区基线返回，不能先按旧代选择同路径的第一条空壳或抢先注册。
+state.target = { kind: "internal" };
+state.openWorkspaceStream();
+let registered = false;
+Object.assign(client, { createWorkspace: async () => {
+  registered = true;
+  return { workspace: { workspaceId: "legacy" } };
+} });
+const pending = controller.newSession("a");
+await Promise.resolve();
+assert.equal(registered, false);
+streams[2].onItem({ ...baseline, value: {
+  ...baseline.value,
+  items: [row, { ...row, workspaceId: "second", defaultEnvironmentId: "env2", sessionIds: [] }],
+  environments: [environment, { ...environment, environmentId: "env2" }],
+} });
+await pending;
+assert.equal(management()?.items.length, 2);
+assert.equal(registered, false, "迟到的同路径多工作区基线要求选择，不自动登记");
+assert.equal(state.viewSessions.size, 0);
+
+// 正常结束已建立的新版流、网络故障和残缺首帧都不是旧版证据。下次显式操作重试。
+streams[2].onEnd();
+const interrupted = controller.newSession("a");
+assert.equal(streams.length, 4);
+streams[3].onItem({ type: "baseline", value: {} });
+await Promise.resolve();
+streams[3].onError({ code: "stream/socket-closed", message: "closed" });
+await interrupted;
+assert.equal(registered, false, "流中断不能按旧版登记");
+const recovered = controller.newSession("a");
+assert.equal(streams.length, 5);
+let createdIn: string | undefined;
+Object.assign(client, { createSession: async (target: { workspaceId?: string }) => {
+  createdIn = target.workspaceId;
+  streams[4].onEnd(); // 在途回执不再属于当前流。
+  return { sessionId: "late" };
+} });
+streams[4].onItem({ type: "baseline", value: { items: [] } });
+await recovered;
+assert.equal(registered, true, "确认旧版后可以继续按路径登记");
+assert.equal(createdIn, "legacy");
+assert.equal(state.viewSessions.size, 0, "流结束后不绑定迟到的创建回执");

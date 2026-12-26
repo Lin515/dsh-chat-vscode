@@ -113,7 +113,8 @@ function fakeClient(seed: { sessionId: string; blank?: boolean }[] = []) {
     followControl() {
       return { cancel() {} };
     },
-    openStream() {
+    openStream(method: string, _args: unknown, callbacks: { onItem(value: unknown): void }) {
+      if (method === "workspace/follow") callbacks.onItem({ type: "baseline", value: { items: [] } });
       return { cancel() {} };
     },
     openEvents() {
