@@ -13914,11 +13914,10 @@ export class ChatController implements vscode.Disposable {
     if (!this.client) return false;
     try {
       const address = scope.subagentAddress;
-      if (address) {
-        await this.client.interruptSubagent(scope.sessionId, address.parentSessionId);
-      } else {
-        await this.client.cancel(scope.sessionId);
-      }
+      const receipt = address
+        ? await this.client.interruptSubagent(scope.sessionId, address.parentSessionId)
+        : await this.client.cancel(scope.sessionId);
+      if (receipt?.accepted !== true) throw new Error("Invalid cancellation receipt");
       return true;
     } catch (error) {
       this.reportError(vscode.l10n.t("Failed to stop"), error);

@@ -2105,6 +2105,12 @@ for (const modern of [true, false]) {
   await stop();
   assert.deepStrictEqual(client.calls, ["session/cancel"], "中止被拒绝时不等待或续发");
 }
+{
+  const { client, stop } = await queuedSession();
+  client.cancel = async () => ({ accepted: false });
+  await stop();
+  assert.deepStrictEqual(client.calls, [], "中止缺少肯定回执时不等待或续发");
+}
 for (const reason of ["input-required", "timeout", "unknown", "error", "reconnect"]) {
   const { c, client, snapshot, stop } = await queuedSession();
   client.sessionWait = async () => {
