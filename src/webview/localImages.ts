@@ -62,6 +62,8 @@ let connectionId: string | null = null;
 let sessionId = "";
 let creationDirectory: string | undefined;
 let workingDirectory: string | undefined;
+let workingDirectoryHost: { readonly id: string; readonly cwd: string } | undefined;
+let hostId: string | undefined;
 let directory: string | undefined;
 let scopeVersion = 0;
 
@@ -69,7 +71,7 @@ const scopeListeners = new Set<() => void>();
 
 /** 范围键：`null` 与空串是两件事，用 JSON 数组编码避免分隔串碰撞。 */
 function scopeKeyOf(connection: string | null, session: string): string {
-  return JSON.stringify([connection, session, directory]);
+  return JSON.stringify([connection, session, directory, hostId]);
 }
 
 function currentScopeKey(): string {
@@ -87,9 +89,14 @@ function currentScopeKey(): string {
  * 版本号重新渲染并按新范围重新请求，不会停在旧范围的结论上。
  */
 function applyScope(nextConnectionId: string | null, nextSessionId: string): void {
-  const nextDirectory = workingDirectory ?? creationDirectory;
-  if (nextConnectionId === connectionId && nextSessionId === sessionId && nextDirectory === directory) return;
+  const nextDirectory = workingDirectoryHost
+    ? (workingDirectoryHost.cwd || undefined)
+    : (workingDirectory ?? creationDirectory);
+  const nextHostId = workingDirectoryHost?.id;
+  if (nextConnectionId === connectionId && nextSessionId === sessionId &&
+      nextDirectory === directory && nextHostId === hostId) return;
   directory = nextDirectory;
+  hostId = nextHostId;
   connectionId = nextConnectionId;
   sessionId = nextSessionId;
   cache.clear();
@@ -142,6 +149,7 @@ subscribe((message) => {
     if (typeof snapshot !== "object" || snapshot === null) return;
     creationDirectory = typeof snapshot.session?.cwd === "string" ? snapshot.session.cwd : undefined;
     workingDirectory = typeof snapshot.workingDirectory === "string" ? snapshot.workingDirectory : undefined;
+    workingDirectoryHost = readHost(snapshot.workingDirectoryHost);
     applyScope(connectionId, snapshot.session?.id ?? "");
     return;
   }
@@ -150,12 +158,17 @@ subscribe((message) => {
     if (typeof patch !== "object" || patch === null) return;
     const hasSession = Object.prototype.hasOwnProperty.call(patch, "session");
     const hasDirectory = Object.prototype.hasOwnProperty.call(patch, "workingDirectory");
-    if (!hasSession && !hasDirectory) return;
+    const hasHost = Object.prototype.hasOwnProperty.call(patch, "workingDirectoryHost");
+    if (!hasSession && !hasDirectory && !hasHost) return;
     if (hasSession) {
-      if (patch.session?.id !== sessionId) workingDirectory = undefined;
+      if (patch.session?.id !== sessionId) {
+        workingDirectory = undefined;
+        workingDirectoryHost = undefined;
+      }
       creationDirectory = typeof patch.session?.cwd === "string" ? patch.session.cwd : undefined;
     }
     if (hasDirectory) workingDirectory = typeof patch.workingDirectory === "string" ? patch.workingDirectory : undefined;
+    if (hasHost) workingDirectoryHost = readHost(patch.workingDirectoryHost);
     applyScope(connectionId, hasSession ? patch.session?.id ?? "" : sessionId);
     return;
   }
@@ -196,6 +209,12 @@ subscribe((message) => {
   for (const path of entry.missing) if (!(path in answered) && !cache.has(path)) cache.set(path, "");
   entry.resolve({ ...entry.known, ...answered });
 });
+
+function readHost(value: unknown): { readonly id: string; readonly cwd: string } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { id, cwd } = value as { id?: unknown; cwd?: unknown };
+  return typeof id === "string" && id.length > 0 && typeof cwd === "string" ? { id, cwd } : undefined;
+}
 
 /** 发起请求的那个范围是否仍是当前范围。 */
 function isCurrentScope(entry: PendingRequest): boolean {

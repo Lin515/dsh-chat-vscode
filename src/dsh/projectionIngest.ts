@@ -49,6 +49,7 @@ import {
   tokenUsageFromProjection,
   turnOutlineFromProjection,
   workingDirectoryFromProjection,
+  workingDirectoryHostFromProjection,
   type ModelSelectionDecoded,
   type SubagentCatalogEntryView,
 } from "./projections";
@@ -102,6 +103,8 @@ export interface ProjectionViewMap {
   sessionListMetadata: boolean | undefined;
   /** 当前执行目录；缺失 / null 清空，绝不写回 header.cwd。 */
   workingDirectory: string | undefined;
+  /** 远端执行主机与它的目录；null / 坏值 / 缺键都按本机执行。 */
+  workingDirectoryHost: { readonly id: string; readonly cwd: string } | undefined;
 }
 
 /** 本扩展**消费**的投影键。契约里其余的键（`schedule` / `subagent` …）不在这里。 */
@@ -168,6 +171,7 @@ const READERS: { [K in ProjectionKey]: (value: unknown) => ProjectionViewMap[K] 
     return typeof blank === "boolean" ? blank : undefined;
   },
   workingDirectory: workingDirectoryFromProjection,
+  workingDirectoryHost: workingDirectoryHostFromProjection,
 };
 
 /**

@@ -311,6 +311,10 @@ export const MESSAGES = {
     zh: (path: string) => `执行目录：${path}`,
     en: (path: string) => `Execution directory: ${path}`,
   },
+  sessionHost: {
+    zh: (id: string) => `执行主机：${id}`,
+    en: (id: string) => `Execution host: ${id}`,
+  },
   sessionCreationDir: {
     zh: (path: string) => `创建目录：${path}`,
     en: (path: string) => `Creation directory: ${path}`,
@@ -681,6 +685,14 @@ export const MESSAGES = {
   // 这里不替它断言「文件被删除」。
   hostOpenUnavailable: { zh: "Host 无法在桌面端打开此文件", en: "The Host could not open this file on the desktop" },
   fileAccessUnavailable: { zh: "无法访问此文件，请检查权限及连接状态", en: "Cannot access this file. Check permissions and the connection." },
+  remoteExecutionUnavailable: {
+    zh: "此会话正在远端执行主机上运行，无法在本机访问该文件",
+    en: "This session runs on a remote execution host, so this file is not available on this machine",
+  },
+  remoteLocalReferenceUnavailable: {
+    zh: "此会话正在远端执行主机上运行，不能添加本机文件引用",
+    en: "This session runs on a remote execution host, so local file references cannot be added",
+  },
   /**
    * 按修饰键打开本机原件失败：路径形态不是本机绝对路径、本机文件缺失、大小或字节
    * 不一致、超过逐字节校验上限、编辑器打开失败。随后已按只读预览打开，措辞要说明

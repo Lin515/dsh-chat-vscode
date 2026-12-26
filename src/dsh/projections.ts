@@ -16,11 +16,24 @@ import {
   type SubagentTimingView,
   type SubagentView,
   type TodoView,
+  type WorkingDirectoryHostView,
 } from "../shared/chat";
 
 /** workingDirectory 的线格式是 string | null；不按本机平台拒绝远端绝对路径。 */
 export function workingDirectoryFromProjection(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/**
+ * `workingDirectoryHost` 的线格式是 `{id, cwd} | null`；null 表示本机。
+ * 与官方 `isWorkingDirectoryHost` 同口径：id 必须非空字符串，cwd 必须是字符串。
+ * 坏值返回 undefined，调用方按本机处理（与官方 executionDirectory 的回退一致）。
+ */
+export function workingDirectoryHostFromProjection(value: unknown): WorkingDirectoryHostView | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { id, cwd } = value as { id?: unknown; cwd?: unknown };
+  if (typeof id !== "string" || id.length === 0 || typeof cwd !== "string") return undefined;
+  return { id, cwd };
 }
 
 /**

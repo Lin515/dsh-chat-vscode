@@ -104,6 +104,8 @@ export interface SessionView {
   agentPresetChoice?: ChatState["agentPresetChoice"];
   /** 执行目录是会话态，随切换整份替换；缺失在线上折成 null。 */
   workingDirectory?: ChatState["workingDirectory"];
+  /** 远端执行主机与目录；同样随会话切换整份替换，缺失折成 null。 */
+  workingDirectoryHost?: ChatState["workingDirectoryHost"];
 }
 
 /**
@@ -160,6 +162,7 @@ export const SESSION_VIEW_KEYS = [
   "agentPreset",
   "agentPresetChoice",
   "workingDirectory",
+  "workingDirectoryHost",
 ] as const satisfies readonly (keyof SessionView)[];
 
 /** 键清单里那个「字段名」的类型（`SESSION_VIEW_KEYS` 与字段表必须键集相同）。 */
@@ -309,6 +312,9 @@ export const SESSION_FIELDS = {
   },
   workingDirectory: {
     read: (source) => source.workingDirectory?.() as SessionView["workingDirectory"],
+  },
+  workingDirectoryHost: {
+    read: (source) => source.workingDirectoryHost?.() as SessionView["workingDirectoryHost"],
   },
 } satisfies SessionFields;
 
@@ -514,5 +520,6 @@ export function sessionSourceOf(
     agentPreset: () => (scope ? scope.agentPreset ?? scope.composedPreset?.id : pending?.agentPreset?.()),
     agentPresetChoice: () => scope?.agentPresetChoice,
     workingDirectory: () => scope?.workingDirectory,
+    workingDirectoryHost: () => scope?.workingDirectoryHost,
   };
 }

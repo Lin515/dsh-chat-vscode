@@ -73,6 +73,8 @@ export interface Texts {
   workspacePickDisabled: string;
   /** 标题目录标签悬停详情。 */
   sessionDir: (path: string) => string;
+  /** 标题目录标签悬停详情：当前远端执行主机。 */
+  sessionHost: (id: string) => string;
   sessionCreationDir: (path: string) => string;
   /** 预设下拉框的分组标题。 */
   agentPresetLabel: string;

@@ -1610,6 +1610,19 @@ export interface WorkspaceView {
   canPickOther?: boolean;
 }
 
+/**
+ * 当前会话选定的执行主机与它的目录（官方 `workingDirectoryHost` 投影）。
+ *
+ * 它是**另一个路径空间**：`cwd` 只能交给执行世界解释，绝不能拿来查扩展宿主的本机
+ * 文件系统或冒充会话创建目录。`null` / 缺失表示在本机执行。
+ */
+export interface WorkingDirectoryHostView {
+  /** 执行主机句柄（只展示，不做主机选择或管理）。 */
+  readonly id: string;
+  /** 执行主机上的绝对目录（保留原拼写）。 */
+  readonly cwd: string;
+}
+
 /** 一个可选的目录（输入栏目录胶囊 / 历史范围选择器）。 */
 export interface DirectoryOption {
   /** 绝对路径（执行世界的拼写，原样展示）。 */
@@ -1781,6 +1794,8 @@ export interface ChatState {
   session?: SessionSummaryView;
   /** 当前执行目录（workingDirectory 投影）；缺失时以会话创建目录作初始基准。 */
   workingDirectory?: string;
+  /** 远端执行主机与它的目录；缺失或 `null` 表示执行在本机。 */
+  workingDirectoryHost?: WorkingDirectoryHostView;
   messages: MessageView[];
   /**
    * 还没被服务端承认的用户消息（乐观回显，见 `PendingMessageView`）。
@@ -2102,6 +2117,17 @@ export interface ChatState {
     /** 同一批步的 provider 输出 token 合计。 */
     decodeTokens: number;
   };
+}
+
+/**
+ * 界面当前动作应使用的**执行目录**：选定远端执行主机时只用该主机的 `cwd`，缺失也不
+ * 回退到本机目录；否则用本地 `workingDirectory`，再回退会话创建目录。
+ */
+export function executionDirectory(
+  state: Pick<ChatState, "workingDirectory" | "workingDirectoryHost" | "session">,
+): string | undefined {
+  if (state.workingDirectoryHost) return state.workingDirectoryHost.cwd || undefined;
+  return state.workingDirectory ?? state.session?.cwd;
 }
 
 /**

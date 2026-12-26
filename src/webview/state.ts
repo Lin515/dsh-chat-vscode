@@ -14,6 +14,7 @@ import type {
   ContextWindowView,
   ContextOccupancyView,
 } from "../shared/chat";
+import { executionDirectory } from "../shared/chat";
 import type { HostToWebview, SelectionContextView } from "../shared/ipc";
 import { DEFAULT_TOOLBAR_PREFERENCE, type ToolbarPreference } from "../shared/toolbarPreference";
 import { DEFAULT_FILE_OPEN_PREFERENCE, type FileOpenPreference } from "../shared/fileOpen";
@@ -84,6 +85,8 @@ export interface AppState extends ChatState {
      * `resolveDisplayPath`）。
      */
     cwd: string;
+    /** 这次候选所属的执行主机句柄；空串 = 本机（旧宿主不发）。 */
+    hostId: string;
   };
   /**
    * 轨迹账本（宿主折叠后下发，见 `src/dsh/trajectory.ts`）。
@@ -231,7 +234,7 @@ export const initialState: AppState = {
   toolbarPreference: DEFAULT_TOOLBAR_PREFERENCE,
   fileOpenPreference: DEFAULT_FILE_OPEN_PREFERENCE,
   commands: [],
-  fileRefs: { query: "", items: [], sessions: [], resolved: false, cwd: "" },
+  fileRefs: { query: "", items: [], sessions: [], resolved: false, cwd: "", hostId: "" },
 };
 
 function replaceSegment(message: MessageView, segment: Segment): MessageView {
@@ -520,7 +523,11 @@ export function reducer(state: AppState, action: Action): AppState {
 
     case "files/list":
       if (action.sessionId !== undefined && action.sessionId !== state.session?.id) return state;
-      if (action.sessionId !== undefined && state.workingDirectory !== undefined && action.cwd !== state.workingDirectory) return state;
+      if (action.sessionId !== undefined && (action.hostId ?? "") !== (state.workingDirectoryHost?.id ?? "")) return state;
+      if (action.sessionId !== undefined && state.workingDirectory !== undefined &&
+          action.cwd !== executionDirectory(state)) return state;
+      if (action.sessionId !== undefined && state.workingDirectoryHost !== undefined &&
+          action.cwd !== executionDirectory(state)) return state;
       // 只换**文件**那一半：对话候选还在路上（它要扫全部会话日志，慢得多），先把
       // 上一批留在屏上——官方的 `@` 菜单就是 stale-while-revalidate
       // （`ui-input-trigger` 的 `menuReduce`：新一代替换之前，旧条目继续渲染）。
@@ -535,9 +542,11 @@ export function reducer(state: AppState, action: Action): AppState {
           sessionId: action.sessionId,
           query: action.query,
           items: action.items,
-          ...(action.sessionId !== state.fileRefs.sessionId || (action.cwd ?? "") !== state.fileRefs.cwd ? { sessions: [] } : {}),
+          ...(action.sessionId !== state.fileRefs.sessionId || (action.cwd ?? "") !== state.fileRefs.cwd ||
+            (action.hostId ?? "") !== state.fileRefs.hostId ? { sessions: [] } : {}),
           resolved: action.resolved === true,
           cwd: action.cwd ?? "",
+          hostId: action.hostId ?? "",
         },
       };
 
@@ -548,7 +557,9 @@ export function reducer(state: AppState, action: Action): AppState {
       if (action.sessionId !== undefined && (
         action.sessionId !== state.session?.id || action.sessionId !== state.fileRefs.sessionId ||
         (action.cwd ?? "") !== state.fileRefs.cwd ||
-        (state.workingDirectory !== undefined && action.cwd !== state.workingDirectory)
+        (action.hostId ?? "") !== state.fileRefs.hostId ||
+        (state.workingDirectory !== undefined && action.cwd !== executionDirectory(state)) ||
+        (state.workingDirectoryHost !== undefined && action.cwd !== executionDirectory(state))
       )) return state;
       return {
         ...state,

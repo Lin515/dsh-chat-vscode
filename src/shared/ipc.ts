@@ -245,7 +245,7 @@ export type HostToWebview =
    * 的 `resolveDisplayPath`）。没有会话工作目录时整位不出现，界面退回显示原样的相对
    * 路径。
    */
-  | { type: "files/list"; query: string; items: FileRefView[]; resolved?: boolean; cwd?: string; sessionId?: string }
+  | { type: "files/list"; query: string; items: FileRefView[]; resolved?: boolean; cwd?: string; sessionId?: string; hostId?: string }
   /**
    * `@` 候选的**对话那一半**（`sessionReferenceResolver/candidates`）。
    *
@@ -253,7 +253,7 @@ export type HostToWebview =
    * 那一批，晚到的旧批次直接丢——否则会渲染出「文件是这一层的、对话是上一层筛出来的」
    * （宿主侧更早就作废了旧查询，见 `controller.queryFiles` 的作废口径）。
    */
-  | { type: "files/sessions"; query: string; sessions: SessionRefView[]; cwd?: string; sessionId?: string }
+  | { type: "files/sessions"; query: string; sessions: SessionRefView[]; cwd?: string; sessionId?: string; hostId?: string }
   /** 执行世界连接换代；页面就绪时补发，断开时明确发 null。 */
   | { type: "images/scope"; connectionId: string | null }
   /**

@@ -65,6 +65,7 @@ function recorder(): { handlers: ProjectionHandlers; seen: Recorded[] } {
     agentPresetSelectable: track("agentPresetSelectable"),
     sessionListMetadata: track("sessionListMetadata"),
     workingDirectory: track("workingDirectory"),
+    workingDirectoryHost: track("workingDirectoryHost"),
   };
   return { handlers, seen };
 }
@@ -93,6 +94,7 @@ function recorder(): { handlers: ProjectionHandlers; seen: Recorded[] } {
     "agentPresetSelectable",
     "sessionListMetadata",
     "workingDirectory",
+    "workingDirectoryHost",
   ];
   assert.deepStrictEqual([...PROJECTION_KEYS].sort(), [...CONSUMED].sort(), "登记表与这份清单必须逐键对齐");
 
@@ -101,13 +103,13 @@ function recorder(): { handlers: ProjectionHandlers; seen: Recorded[] } {
   //   已由目录行消费（见 docs/design-projections.md「子代理：目录、身份与活性」）；
   // - `workingDirectoryHost` 属于远端执行主机，不是本地路径；
   // - `conversationContinuation` 是失败续跑提示，本扩展暂不提供空提交重试入口。
-  const NOT_CONSUMED = ["schedule", "subagent", "workingDirectoryHost", "conversationContinuation"];
+  const NOT_CONSUMED = ["schedule", "subagent", "conversationContinuation"];
   for (const key of NOT_CONSUMED) {
     assert.strictEqual(isProjectionKey(key), false, `${key} 有意不消费，不该进登记表`);
     assert.strictEqual(readProjection(key, { anything: true }), undefined, `${key} 没有读取器`);
   }
 }
-console.log(`projectionIngest: 键集合 ${PROJECTION_KEYS.length} 个与契约对齐（4 个有意不消费）✓`);
+console.log(`projectionIngest: 键集合 ${PROJECTION_KEYS.length} 个与契约对齐（3 个有意不消费）✓`);
 
 // ---------- 2. 一个键一条：逐个键解析 + 派发 ----------
 
@@ -148,6 +150,7 @@ console.log(`projectionIngest: 键集合 ${PROJECTION_KEYS.length} 个与契约�
     { key: "agentPresetSelectable", wire: true, expect: true },
     { key: "sessionListMetadata", wire: { blank: false }, expect: false },
     { key: "workingDirectory", wire: "/projects/worktree", expect: "/projects/worktree" },
+    { key: "workingDirectoryHost", wire: { id: "build", cwd: "/srv/repo" }, expect: { id: "build", cwd: "/srv/repo" } },
     { key: "inbox", wire: { "next-turn": [] }, expect: { "next-turn": [] } },
     { key: "contextPressure", wire: { pressureTokens: 5 }, expect: { pressureTokens: 5, projectedTokens: undefined, contextWindow: undefined } },
   ];
@@ -278,6 +281,27 @@ console.log("projectionIngest: 没有 asOfSeq 的 baseline 不清空 ✓");
   for (const invalid of ["", 1, {}, [], undefined]) assert.equal(readProjection("workingDirectory", invalid), undefined);
 }
 console.log("projectionIngest: 执行目录开帧、增量、旧水位拒绝和清空 ✓");
+
+// 执行主机：独立于本地 workingDirectory；null / 缺键 / 坏值都按本机，旧水位不能覆盖新值。
+{
+  const scope = new SessionScope("host");
+  const { handlers, seen } = recorder();
+  ingestFollowSnapshot(handlers, scope, { asOfSeq: 3, values: { workingDirectoryHost: { id: "build", cwd: "/srv/repo" } } });
+  assert.deepEqual(seen.at(-1)?.value, { id: "build", cwd: "/srv/repo" });
+  ingestProjection(handlers, scope, "workingDirectoryHost", { id: "build", cwd: "/srv/old" }, 4);
+  assert.equal(ingestProjection(handlers, scope, "workingDirectoryHost", { id: "other", cwd: "/srv/stale" }, 4), false);
+  assert.deepEqual(seen.at(-1)?.value, { id: "build", cwd: "/srv/old" });
+  ingestProjection(handlers, scope, "workingDirectoryHost", null, 5);
+  assert.equal(seen.at(-1)?.value, undefined);
+  for (const invalid of ["build", {}, [], { id: "", cwd: "/srv" }, { id: "build", cwd: 7 }, undefined]) {
+    assert.equal(readProjection("workingDirectoryHost", invalid), undefined);
+  }
+  ingestControlBaseline(handlers, scope, { asOfSeq: 6, values: { workingDirectoryHost: { id: "build", cwd: "/srv/repo" } } });
+  assert.deepEqual(seen.at(-1)?.value, { id: "build", cwd: "/srv/repo" });
+  ingestControlBaseline(handlers, scope, { asOfSeq: 7, values: {} });
+  assert.deepEqual(seen.at(-1), { key: "workingDirectoryHost", value: undefined, present: false });
+}
+console.log("projectionIngest: 执行主机快照、增量、清空、世代与坏值 ✓");
 
 console.log("\nprojectionIngest: all assertions passed");
 

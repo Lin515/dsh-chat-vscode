@@ -82,6 +82,7 @@ const EXPECTED_SESSION_KEYS = [
   "agentPreset",
   "agentPresetChoice",
   "workingDirectory",
+  "workingDirectoryHost",
 ];
 
 /** 声明的外观态字段清单（手写，同上）。 */
@@ -137,6 +138,7 @@ function fullSessionSource(): SessionViewSource {
     agentPreset: () => undefined,
     agentPresetChoice: () => undefined,
     workingDirectory: () => undefined,
+    workingDirectoryHost: () => undefined,
   };
 }
 

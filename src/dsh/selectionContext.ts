@@ -5,6 +5,8 @@ import { localFileReference, remoteFileReference, remoteSelectionCwdKey, type Se
 interface ViewFacts {
   sessionId: string | undefined;
   cwd: string | undefined;
+  /** 当前远端执行主机句柄；undefined 表示本机。本机编辑器选区只在 undefined 时可引用。 */
+  hostId?: string;
 }
 
 type BoundViewFacts = ViewFacts & { sessionId: string };
@@ -23,9 +25,9 @@ type Target = Readonly<{
   viewId: string;
 } & (
   // 本机相对引用只接受可折算的目录键。
-  | { kind: "local"; sessionId: string | undefined; cwdKey: string }
+  | { kind: "local"; sessionId: string | undefined; cwdKey: string; hostId?: string }
   // 只读副本还依赖原连接；其目录键只用于比较，无法折算时也保留原值。
-  | { kind: "remote"; sessionId: string; cwdKey: string | undefined; connectionId: string }
+  | { kind: "remote"; sessionId: string; cwdKey: string | undefined; connectionId: string; hostId?: string }
 )>;
 
 type Chip = Readonly<SelectionContextView>;
@@ -78,7 +80,8 @@ export class SelectionContext {
     this.initialView = viewId;
     const initial = this.beforeFirstView;
     this.beforeFirstView = undefined;
-    if (initial && initial.cwdKey === selectionDirectoryKey(this.host.view(viewId).cwd)) {
+    if (initial && !this.host.view(viewId).hostId &&
+        initial.cwdKey === selectionDirectoryKey(this.host.view(viewId).cwd)) {
       this.capture(initial.facts);
     }
   }
@@ -119,7 +122,7 @@ export class SelectionContext {
     const { target } = delivery;
     if (next?.automaticBlank && initial && target.kind === "local" && target.viewId === viewId &&
         target.sessionId === undefined && this.host.view(viewId).sessionId === undefined &&
-        target.cwdKey === selectionDirectoryKey(next.cwd)) {
+        target.cwdKey === selectionDirectoryKey(next.cwd) && target.hostId === next.hostId) {
       // 自动补同目录空壳只更新今后的投递归属，正在发送的快照仍是按下时的目标。
       delivery.target = { ...target, sessionId: next.sessionId };
     } else {
@@ -158,6 +161,9 @@ export class SelectionContext {
       return;
     }
     const view = this.host.view(viewId);
+    // 远端执行主机上的工具调用看不到本机编辑器文件，也没有已验证的本机映射；
+    // 自动引用不能拿同名路径去指另一个执行世界。
+    if (view.hostId) return this.clear("执行主机不是本机，不能引用本机文件");
     if (facts.remoteFile) {
       const { sessionId, connectionId, path } = facts.remoteFile;
       if (sessionId !== view.sessionId || !this.host.connectionCurrent(connectionId)) {
@@ -165,7 +171,7 @@ export class SelectionContext {
       }
       const token = remoteFileReference(path, view.cwd, facts.lines);
       if (token === undefined) return this.clear("无法引用只读副本的原路径");
-      this.queue({ kind: "remote", viewId, sessionId, connectionId, cwdKey: remoteSelectionCwdKey(view.cwd) },
+      this.queue({ kind: "remote", viewId, sessionId, connectionId, cwdKey: remoteSelectionCwdKey(view.cwd), hostId: view.hostId },
         { token, preview: facts.preview });
       return;
     }
@@ -173,7 +179,7 @@ export class SelectionContext {
     if (!cwdKey) return this.clear("执行目录未知或不支持");
     const token = localFileReference(facts.filePath, view.cwd, facts.lines);
     if (token === undefined) return this.clear("文件不在执行目录或路径不支持");
-    this.queue({ kind: "local", viewId, sessionId: view.sessionId, cwdKey }, { token, preview: facts.preview });
+    this.queue({ kind: "local", viewId, sessionId: view.sessionId, cwdKey, hostId: view.hostId }, { token, preview: facts.preview });
   }
 
   /** 只有同一编辑器来源的鼠标折叠才走这里；其他折叠由采样方立即清除。 */
@@ -237,10 +243,10 @@ export class SelectionContext {
   private matches(target: Target, view: ViewFacts, allowInitialBinding = false): boolean {
     if (target.kind === "remote") {
       return target.sessionId === view.sessionId && this.host.connectionCurrent(target.connectionId) &&
-        target.cwdKey === remoteSelectionCwdKey(view.cwd);
+        target.cwdKey === remoteSelectionCwdKey(view.cwd) && target.hostId === view.hostId;
     }
     return (target.sessionId === view.sessionId || (allowInitialBinding && target.sessionId === undefined)) &&
-      target.cwdKey === selectionDirectoryKey(view.cwd);
+      target.cwdKey === selectionDirectoryKey(view.cwd) && target.hostId === view.hostId;
   }
 
   private queue(target: Target, context: ChipContent): void {

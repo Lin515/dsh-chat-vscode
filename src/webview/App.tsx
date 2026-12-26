@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatState, MessageView, PendingMessageView } from "../shared/chat";
+import { executionDirectory } from "../shared/chat";
 import { RELOAD_WINDOW_COMMAND, type HostToWebview } from "../shared/ipc";
 import { persistIdentity, post, postUserAction, subscribe, watchHostConnection } from "./bridge";
 import { installModifierHeld } from "./modifierHeld";
@@ -182,9 +183,13 @@ function HeaderDir({ state }: { state: AppState }) {
   const badge = sessionDirBadge(state);
   if (!badge) return null;
   const execution = texts.sessionDir(badge.directory);
-  const title = badge.differentCreationDirectory
-    ? `${execution}\n${texts.sessionCreationDir(badge.differentCreationDirectory)}`
-    : execution;
+  const title = [
+    ...(badge.hostId ? [texts.sessionHost(badge.hostId)] : []),
+    execution,
+    ...(badge.differentCreationDirectory
+      ? [texts.sessionCreationDir(badge.differentCreationDirectory)]
+      : []),
+  ].join("\n");
   return (
     <span className="header-dir" title={title}>
       <IconFolder size={12} />
@@ -1210,7 +1215,7 @@ export function App() {
                         deferCollapse={deferredCollapseIds.has(row.message.id)}
                         // 正文引用消费最新执行目录；历史补丁目标与改动卡片用该轮可信改动清单的记录根（旧 Host 用创建目录）。
                         cwd={state.session?.cwd}
-                        workingDirectory={state.workingDirectory}
+                        workingDirectory={executionDirectory(state)}
                         // 技能节点的 SKILL.md 路径只认服务端 `skills/list` 提供的那份
                         skillPaths={skillPaths}
                         // 改动文件卡片：坐标在消息上，清单在 state 的缓存里（键带会话 id，

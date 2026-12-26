@@ -59,6 +59,16 @@ assert.equal(MESSAGES.sessionDir.zh(A), `执行目录：${A}`);
 assert.equal(MESSAGES.sessionDir.en(A), `Execution directory: ${A}`);
 assert.equal(MESSAGES.sessionCreationDir.zh(B), `创建目录：${B}`);
 assert.equal(MESSAGES.sessionCreationDir.en(B), `Creation directory: ${B}`);
+assert.equal(MESSAGES.sessionHost.zh("build"), "执行主机：build");
+assert.equal(MESSAGES.sessionHost.en("build"), "Execution host: build");
+const remote = sessionDirBadge({
+  workspace: single, session: summary(A),
+  workingDirectory: A, workingDirectoryHost: { id: "build", cwd: "/srv/remote/" },
+});
+assert.deepEqual(remote, {
+  name: "remote", directory: "/srv/remote/", hostId: "build", differentCreationDirectory: A,
+}, "远端主机即使与唯一根同名也显示，且悬停区分本地创建目录");
+assert.equal(sessionDirBadge({ workspace: multi, workingDirectoryHost: { id: "build", cwd: "/srv/repo" } })?.hostId, "build", "无工作区帧也能显示远端主机");
 
 const read = (...parts: string[]): string => readFileSync(join(process.cwd(), ...parts), "utf8");
 const app = read("src", "webview", "App.tsx");

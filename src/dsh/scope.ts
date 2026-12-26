@@ -236,6 +236,8 @@ export class SessionScope {
   presetQueued?: { generation: number; id: string };
   /** 当前执行目录；只由 workingDirectory 投影更新，不改创建目录与工作区归属。 */
   workingDirectory: string | undefined;
+  /** 当前远端执行主机与它的目录；undefined 表示在本机执行。 */
+  workingDirectoryHost: { readonly id: string; readonly cwd: string } | undefined;
 
   /**
    * 本会话下一轮将用的模型（`modelSelection` 投影，新会话没有选择时是部署默认）。

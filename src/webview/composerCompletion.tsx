@@ -718,6 +718,8 @@ export interface UseComposerCompletionInput {
   /** 当前查询归属与执行目录；改变任一项都要重取，即使查询串未变。 */
   sessionId?: string;
   workingDirectory?: string;
+  /** 当前远端执行主机句柄；本地 / 旧宿主为 undefined。 */
+  executionHost?: string;
   /**
    * 文件 / 对话候选（`fileReferences/list` + `sessionReferenceResolver/candidates`）
    * 与**这一块自己**的判定。
@@ -741,6 +743,8 @@ export interface UseComposerCompletionInput {
      * （见 `pathDisplay.ts` 的 `resolveDisplayPath`）。缺失时退回原样的展示路径。
      */
     cwd?: string;
+    /** 这次候选所属的执行主机句柄；与 executionHost 不同就是另一个执行世界。 */
+    hostId?: string;
   };
   /** 界面文案（词典）。 */
   texts: Texts;
@@ -843,6 +847,7 @@ function useCompletion(
     fileRefs,
     sessionId,
     workingDirectory,
+    executionHost,
     texts,
     noWorkspace,
     onDraft,
@@ -1002,7 +1007,8 @@ function useCompletion(
   const fresh = trigger !== undefined && (commandChannel || (
     fileRefs.query === trigger.query &&
     (sessionId === undefined || fileRefs.sessionId === sessionId) &&
-    (workingDirectory === undefined || fileRefs.cwd === workingDirectory)
+    (workingDirectory === undefined || fileRefs.cwd === workingDirectory) &&
+    (fileRefs.hostId ?? "") === (executionHost ?? "")
   ));
   const painted = paintedBox.current;
   const keep =
@@ -1026,7 +1032,9 @@ function useCompletion(
    * 没换，把用户刚挪过去的高亮抹掉是白改一次界面（官方 `menuReduce` 在 `hit` 时同样保留
    * 高亮，settle 时才重新校验）。
    */
-  const listKey = trigger === undefined ? "" : JSON.stringify([sessionId, workingDirectory, trigger.kind, trigger.start, trigger.query]);
+  const listKey = trigger === undefined
+    ? ""
+    : JSON.stringify([sessionId, workingDirectory, executionHost, trigger.kind, trigger.start, trigger.query]);
   const shownKey = keep ? keep.key : listKey;
 
   /**
@@ -1037,7 +1045,7 @@ function useCompletion(
    */
   useEffect(() => {
     if (trigger?.kind === "mention") post({ type: "queryFiles", query: trigger.query, ...(trigger.sessionOnly ? { sessionOnly: true } : {}) });
-  }, [trigger?.kind, trigger?.query, trigger?.sessionOnly, sessionId, workingDirectory]);
+  }, [trigger?.kind, trigger?.query, trigger?.sessionOnly, sessionId, workingDirectory, executionHost]);
 
   // 列表整份换掉了才把高亮回到第一条（判据见 `shownKey`）。
   useEffect(() => {

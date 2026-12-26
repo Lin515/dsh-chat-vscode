@@ -3761,7 +3761,12 @@ export class ChatController implements vscode.Disposable {
     if (previous === sessionId) return;
     // 换绑（含 A→B→A）：只动绑定世代，不动用户动作代号——发送等无关动作不取消打开。
     this.noteViewBindingChanged(viewId);
-    this.selection.bindingChanged(viewId, { sessionId, cwd: this.executionCwdOf(scope), automaticBlank });
+    this.selection.bindingChanged(viewId, {
+      sessionId,
+      cwd: this.executionCwdOf(scope),
+      hostId: scope.workingDirectoryHost?.id,
+      automaticBlank,
+    });
     // 换会话：这个窗口的后台任务观察流是**上一个会话**的，跟着一起收
     // （同一会话的重入在上面那行就返回了，展开中的面板不会被这次绑定打断）
     this.closeJobWatch(viewId);
@@ -8784,6 +8789,8 @@ export class ChatController implements vscode.Disposable {
     sessionListMetadata: (scope) => this.applyAgentPresetProjection(scope),
     workingDirectory: (scope, value, present, source) =>
       this.applyWorkingDirectoryProjection(scope, value, present, source),
+    workingDirectoryHost: (scope, value, present, source) =>
+      this.applyWorkingDirectoryHostProjection(scope, value, present, source),
   };
 
   /**
@@ -8809,16 +8816,21 @@ export class ChatController implements vscode.Disposable {
     const previous = this.executionCwdOf(scope);
     if (scope.workingDirectory === next) return;
     scope.workingDirectory = next;
-    this.selection.refresh();
-    // 在发补丁之前作废旧目录的查询；即使查询串没变，界面也会按新目录重取。
-    for (const [viewId, sessionId] of this.viewSessions) {
-      if (sessionId === scope.sessionId) this.menuQueries.get(viewId)?.abort();
+    const nextExecution = this.executionCwdOf(scope);
+    if (previous !== nextExecution) {
+      this.selection.refresh();
+      // 在发补丁之前作废旧目录的查询；即使查询串没变，界面也会按新目录重取。
+      for (const [viewId, sessionId] of this.viewSessions) {
+        if (sessionId === scope.sessionId) this.menuQueries.get(viewId)?.abort();
+      }
     }
     this.deliver(scope.sessionId, {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["workingDirectory"]),
     });
     if (source !== "live") return;
+    // 远端执行主机选定时，本地 workingDirectory 不再决定有效执行目录，也没有目录变化可报。
+    if (scope.workingDirectoryHost) return;
     // 清空不是「改到了某个目录」：这一条不出绿色通知（界面退回创建目录即可感知）
     if (next === undefined) return;
     // 没有基准（会话还没进列表、创建目录也拿不到）时不吞：宁可报一次，也不把真实变化
@@ -8830,6 +8842,37 @@ export class ChatController implements vscode.Disposable {
       kind: "workingDirectory",
       key: next,
       text: `@executionDirChanged:${next}`,
+    });
+  }
+
+  /**
+   * `workingDirectoryHost` 选定 / 更换 / 清空（null、缺键或坏值）时更新执行世界身份。
+   *
+   * 它不改变本地 `workingDirectory`、创建目录或工作区归属，也不发目录变化通知；
+   * 但执行世界换了就必须作废在途的 `@` 查询并让选区芯片按主机身份复核。
+   */
+  private applyWorkingDirectoryHostProjection(
+    scope: SessionScope,
+    value: { readonly id: string; readonly cwd: string } | undefined,
+    present: boolean,
+    _source: ProjectionSource,
+  ): void {
+    const next = present ? value : undefined;
+    const previous = scope.workingDirectoryHost;
+    if (previous?.id === next?.id && previous?.cwd === next?.cwd) return;
+    const previousExecution = this.executionCwdOf(scope);
+    const previousHostId = previous?.id;
+    scope.workingDirectoryHost = next;
+    const nextExecution = this.executionCwdOf(scope);
+    if (previousExecution !== nextExecution || previousHostId !== next?.id) {
+      this.selection.refresh();
+      for (const [viewId, sessionId] of this.viewSessions) {
+        if (sessionId === scope.sessionId) this.menuQueries.get(viewId)?.abort();
+      }
+    }
+    this.deliver(scope.sessionId, {
+      type: "patch",
+      patch: sessionPatch(this.sessionSource(scope), ["workingDirectoryHost"]),
     });
   }
 
@@ -12190,13 +12233,20 @@ export class ChatController implements vscode.Disposable {
           this.emitToView(viewId, { type: "images/resolved", ...responseScope, urls: {} });
           break;
         }
+        // workspaceFiles / /api/file 仍是本机后端：远端执行主机的目录不能拿来读本机同名文件。
+        if (scope.workingDirectoryHost) {
+          this.log(`[images] 远端执行主机 ${scope.workingDirectoryHost.id} 不支持本机媒体读取，已拒绝`);
+          this.emitToView(viewId, { type: "images/resolved", ...responseScope, urls: {} });
+          break;
+        }
         const sessionId = scope.sessionId;
         const result = await readHostImages(access, sessionId, message.paths, (path) => this.sessionFilePath(scope, path));
         // 迟到结果属于原连接/原会话：用户切走或换连接后不再发给新范围。
         if (
           this.client !== client ||
           this.hostFiles !== access ||
-          this.viewSessions.get(viewId) !== sessionId
+          this.viewSessions.get(viewId) !== sessionId ||
+          this.scopeOfView(viewId)?.workingDirectoryHost !== undefined
         ) {
           this.log(`[images] 丢弃迟到的图片解析结果（会话=${sessionId}）`);
           this.emitToView(viewId, { type: "images/resolved", ...responseScope, urls: {} });
@@ -12389,7 +12439,11 @@ export class ChatController implements vscode.Disposable {
     // 只看发送来源窗口，不看当前焦点。等待 RPC 期间切走再切回同一会话可能重建域；
     // 已确定落点时必须是同一个域对象，不能只比会话 id。
     if (current && (!scope || scope === current) &&
-        reference.matches({ sessionId: current.sessionId, cwd: this.executionCwdOf(current) })) return false;
+        reference.matches({
+          sessionId: current.sessionId,
+          cwd: this.executionCwdOf(current),
+          hostId: current.workingDirectoryHost?.id,
+        })) return false;
     this.retireEcho(requestId, "reference-target-changed");
     const sessionId = reference.sessionId ?? scope?.sessionId ?? this.viewSessions.get(viewId);
     if (sessionId) this.appendDraftForSession(sessionId, text, attachments, requestId);
@@ -13323,6 +13377,7 @@ export class ChatController implements vscode.Disposable {
    * 分隔符归一（`\` → `/`）与结尾斜杠都在 `manualDirectoryReference` 里。
    */
   private addDirectoryReference(viewId: string, path: string): void {
+    if (this.refuseRemoteLocalReference(viewId)) return;
     this.insertMention(viewId, manualDirectoryReference(path, this.selectionCwd(viewId)));
   }
 
@@ -14539,6 +14594,7 @@ export class ChatController implements vscode.Disposable {
   addSelection(filePath: string, lines?: { start: number; end: number }): void {
     const viewId = this.activeViewId();
     if (!viewId) return;
+    if (this.refuseRemoteLocalReference(viewId)) return;
     this.insertMention(viewId, manualFileReference(filePath, this.selectionCwd(viewId), lines));
   }
 
@@ -14553,6 +14609,7 @@ export class ChatController implements vscode.Disposable {
   addRemoteFileContext(address: RemoteFileAddress, lines?: SelectionFacts["lines"]): void {
     const viewId = this.activeViewId();
     if (!viewId || !this.remoteReferenceScope(viewId, address)) return;
+    if (this.refuseRemoteLocalReference(viewId)) return;
     const token = remoteFileReference(address.path, this.selectionCwd(viewId), lines);
     if (!token) return;
     this.insertMention(viewId, token);
@@ -14576,11 +14633,42 @@ export class ChatController implements vscode.Disposable {
     return {
       sessionId: scope?.sessionId,
       cwd: scope ? this.executionCwdOf(scope) : this.captureSessionTarget(viewId)?.path,
+      hostId: scope?.workingDirectoryHost?.id,
     };
   }
 
   private selectionCwd(viewId: string): string | undefined {
     return this.selectionView(viewId).cwd;
+  }
+
+  /** 远端执行主机上的文件不能按本机编辑器 / 文件选择器的路径引用。 */
+  private refuseRemoteLocalReference(viewId: string): boolean {
+    const scope = this.scopeOfView(viewId);
+    if (!scope?.workingDirectoryHost) return false;
+    this.log(`[mention] 远端执行主机 ${scope.workingDirectoryHost.id} 不能添加本机文件引用`);
+    this.notify({
+      sessionId: scope.sessionId,
+      level: "warn",
+      kind: "remoteLocalReferenceUnavailable",
+      text: "@remoteLocalReferenceUnavailable",
+    });
+    return true;
+  }
+
+  /** 官方 workspaceFiles / 原生打开 / 媒体读取仍走本机后端，远端执行主机下必须拒绝。 */
+  private refuseRemoteFileAction(viewId: string | undefined, sessionId?: string): boolean {
+    const scope = viewId ? this.scopeOfView(viewId) : undefined;
+    if (!scope?.workingDirectoryHost) return false;
+    this.log(
+      `[remote] 远端执行主机 ${scope.workingDirectoryHost.id} 不支持本机文件访问，已拒绝：${scope.workingDirectoryHost.cwd}`,
+    );
+    this.notify({
+      sessionId: sessionId ?? scope.sessionId,
+      level: "warn",
+      kind: "remoteExecutionUnavailable",
+      text: "@remoteExecutionUnavailable",
+    });
+    return true;
   }
 
   /**
@@ -14592,6 +14680,7 @@ export class ChatController implements vscode.Disposable {
   async addFileContext(path: string): Promise<void> {
     const viewId = this.activeViewId();
     if (!viewId) return;
+    if (this.refuseRemoteLocalReference(viewId)) return;
     // 目录与文件都插成 `@` 引用；目录走唯一的目录落点（与附件入口、粘贴同一条规则）。
     // 两者都按**目标窗口会话的执行目录**折算（与编辑器自动引用同一份函数），
     // 不按 VS Code 窗口根：绑定会话的执行目录可以不是窗口根。
@@ -14693,6 +14782,7 @@ export class ChatController implements vscode.Disposable {
     const client = this.client;
     const access = this.hostFiles;
     const binding = viewId === undefined ? undefined : this.viewBindingOf(viewId);
+    if (this.refuseRemoteFileAction(viewId, notifySession)) return;
     if (!sessionId || !access || !client) {
       this.log(`[open] 没有可用的会话/连接，放弃打开：${path}`);
       if (viewId) {
@@ -14712,7 +14802,8 @@ export class ChatController implements vscode.Disposable {
       this.client === client &&
       this.hostFiles === access &&
       (viewId === undefined ||
-        (this.viewSessions.get(viewId) === sessionId && this.viewBindingOf(viewId) === binding));
+        (this.viewSessions.get(viewId) === sessionId && this.viewBindingOf(viewId) === binding &&
+          this.scopeOfView(viewId)?.workingDirectoryHost === undefined));
     // 带清单坐标：**只有 Host 清单确认了该行**才有可信的目标与根。清单还没到 / 已
     // 不可用 / 下标越界 / 摘要字段坏掉时一律不猜——既不拿创建目录当根，也不拿 webview
     // 传来的拼写或扩展宿主的 cwd 顶替（见下面 `trusted` 那一段）。
@@ -15335,6 +15426,7 @@ export class ChatController implements vscode.Disposable {
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
       return;
     }
+    if (this.refuseRemoteFileAction(viewId, sessionId)) return;
     const cwd = scope ? this.executionCwdOf(scope) : undefined;
     const absolute = resolveExecutionWorldPath(cwd, normalizeLinkTargetPath(cwd, path));
     if (!absolute) {
@@ -15500,9 +15592,11 @@ export class ChatController implements vscode.Disposable {
     const access = this.hostFiles;
     const client = this.client;
     if (!access || !client) return false;
+    if (this.scopes.get(sessionId)?.workingDirectoryHost) return false;
     try {
       const stat = await access.stat(sessionId, path);
-      if (this.client !== client || this.hostFiles !== access) return false;
+      if (this.client !== client || this.hostFiles !== access ||
+          this.scopes.get(sessionId)?.workingDirectoryHost) return false;
       const uri = remoteFileUri({ connectionId: access.connectionId, sessionId, path: stat.absolutePath });
       await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
       return true;
@@ -15822,6 +15916,7 @@ export class ChatController implements vscode.Disposable {
    * scope 本身，不能是「未绑定窗口此刻解析到的另一个 scope」。
    */
   private executionCwdOf(scope: SessionScope): string | undefined {
+    if (scope.workingDirectoryHost) return scope.workingDirectoryHost.cwd || undefined;
     return scope.workingDirectory ?? this.cwdOf(scope);
   }
 
@@ -15868,12 +15963,13 @@ export class ChatController implements vscode.Disposable {
   ): Promise<Record<string, FileChangeKind>> {
     const access = context.access;
     if (!access || access.isClosed || !context.isCurrent()) return {};
+    if (this.scopes.get(sessionId)?.workingDirectoryHost) return {};
     const entries = await Promise.all(
       paths.map(async (path): Promise<[string, FileChangeKind] | undefined> => {
         try {
           const existence: FileExistence = await access.classify(sessionId, path);
           // 期间换了连接 / 重开了域：旧连接的存在性结论不能写进新域。
-          if (access.isClosed || !context.isCurrent()) return undefined;
+          if (access.isClosed || !context.isCurrent() || this.scopes.get(sessionId)?.workingDirectoryHost) return undefined;
           const kind = fileChangeKind(existence);
           return kind ? [path, kind] : undefined;
         } catch {
@@ -16177,7 +16273,13 @@ export class ChatController implements vscode.Disposable {
     const client = this.client;
     // 一次查询冻结同一个执行目录：抑制、补列、信任门与回帧不能各自在 await 后读新值。
     const cwd = scope ? this.executionCwdOf(scope) : undefined;
-    const queryScope = { ...(scope ? { sessionId: scope.sessionId } : {}), ...frameCwd(cwd) };
+    const remoteExecution = scope?.workingDirectoryHost !== undefined;
+    const executionHostId = scope?.workingDirectoryHost?.id;
+    const queryScope = {
+      ...(scope ? { sessionId: scope.sessionId } : {}),
+      ...(executionHostId ? { hostId: executionHostId } : {}),
+      ...frameCwd(cwd),
+    };
     const isCurrent = (): boolean => this.isCurrentMenuQuery(viewId, controller) &&
       (!scope || this.viewSessions.get(viewId) === scope.sessionId);
     // 本地 FS 预算**在首次本地 FS 操作之前**才开始计时：启动 / 恢复会话那几趟 RPC 的
@@ -16192,7 +16294,9 @@ export class ChatController implements vscode.Disposable {
      */
     let allowed: Promise<boolean> | undefined;
     const localAllowed = (): Promise<boolean> => {
-      allowed ??= cwd && !sessionOnly ? this.localAccess.allows(cwd, budget) : Promise.resolve(false);
+      allowed ??= !remoteExecution && cwd && !sessionOnly
+        ? this.localAccess.allows(cwd, budget)
+        : Promise.resolve(false);
       return allowed;
     };
     // 编辑过的会话标题不能再按同名文件判断「已引用」，也不具有目录浏览语义。
@@ -16246,7 +16350,9 @@ export class ChatController implements vscode.Disposable {
       // 由这里把被截掉的尾巴按同一套排序补回来（见 `completeFileListing`）
       const complete = sessionOnly
         ? []
-        : await this.completeFileListing(cwd, query, items ?? [], budget, localAllowed);
+        : remoteExecution
+          ? (items ?? [])
+          : await this.completeFileListing(cwd, query, items ?? [], budget, localAllowed);
       if (!isCurrent()) return;
       this.emitToView(viewId, { type: "files/list", query, items: complete, resolved: false, ...queryScope });
     });
