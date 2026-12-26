@@ -177,7 +177,7 @@ export interface AppState extends ChatState {
   scheduleLimits?: { newSessionIntervalSeconds?: number; unsupported?: boolean; error?: string };
   /** 宿主通过 images/scope 通知的客户端身份；同名会话换连接时也须作废限制缓存。 */
   hostConnectionId?: string | null;
-  /** 打开工作区管理时要直达编辑的对象 ID（只认已注册 workspaceId，缺省进入列表）。 */
+  /** 工作区管理的直达目标；缺省由面板按 VS Code 打开的根决定是否直接编辑。 */
   workspaceManageId?: string;
   /** 最近一帧工作区管理回执；只在抽屉打开时保留，单在途请求由抽屉自己配对 requestId。 */
   workspaceResult?: WorkspaceResult;

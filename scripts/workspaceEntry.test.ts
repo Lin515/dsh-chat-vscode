@@ -21,7 +21,6 @@ import { workspaceDirView } from "../src/webview/composerDir";
 import { dictionaryFor, TextsContext } from "../src/webview/texts";
 import {
   currentManagedWorkspace,
-  manageWorkspaceIdForPath,
   managedSessionDirBadge,
   managementHasMultipleDirectories,
   sessionWorkspaceAttribution,
@@ -215,26 +214,21 @@ const summary = (over: Partial<SessionSummaryView> = {}): SessionSummaryView => 
   );
 }
 
-// ---------- 3. 「管理当前工作区…」：只带已注册 ID；未注册 / 歧义打开列表 ----------
+// ---------- 3. 「管理当前工作区…」：只带已注册 ID；未注册 / 歧义由面板处理 ----------
 {
   const alphaOne = workspaceOf("w-alpha-1", "/work/alpha", "Alpha");
   const alphaTwo = workspaceOf("w-alpha-2", "/work/alpha", "Alpha 2");
   const beta = workspaceOf("w-beta-1", "/work/beta", "Beta");
   const management = managementOf([alphaOne, alphaTwo, beta], { currentId: "w-alpha-2" });
   assert.equal(
-    manageWorkspaceIdForPath(management, "/work/alpha"),
+    currentManagedWorkspace(management, "/work/alpha")?.workspaceId,
     "w-alpha-2",
     "同路径多 ID 以 currentId 为当前管理对象",
   );
-  assert.equal(manageWorkspaceIdForPath(management, "/work/beta"), "w-beta-1", "唯一匹配的根可直达编辑");
-  assert.equal(manageWorkspaceIdForPath(management, "/work/unregistered"), undefined, "未注册根打开列表");
+  assert.equal(currentManagedWorkspace(management, "/work/beta")?.workspaceId, "w-beta-1", "唯一匹配的根可直达编辑");
+  assert.equal(currentManagedWorkspace(management, "/work/unregistered"), undefined, "未注册根不指定 ID");
   assert.equal(
-    manageWorkspaceIdForPath(managementOf([alphaOne, alphaTwo]), "/work/alpha"),
-    undefined,
-    "同路径多 ID 且无 currentId 时不猜，打开列表",
-  );
-  assert.equal(
-    manageWorkspaceIdForPath(management, "/work/alpha-docs"),
+    currentManagedWorkspace(management, "/work/alpha-docs"),
     undefined,
     "currentId 不覆盖该路径时不借用别的工作区",
   );
@@ -459,6 +453,21 @@ for (const lang of ["zh", "en"] as const) {
   assert.ok(menu.includes(esc(texts.workspaceManageCurrent)), `${lang}: 菜单底部有管理当前工作区入口`);
   assert.ok(menu.includes(esc(texts.dirOtherFolder)), `${lang}: 原有选择其他文件夹入口保留`);
 
+  const outside = { ...view, roots: [dir("/work/beta")] };
+  const outsideMenu = renderToStaticMarkup(createElement(TextsContext.Provider, { value: texts },
+    createElement(WorkspaceMenu, {
+      view: workspaceDirView(outside)!, management, onClose: () => {}, onManage: () => {},
+    }),
+  ));
+  assert.ok(!outsideMenu.includes(esc(texts.workspaceManageCurrent)), `${lang}: 根外目录不误导到另一工作区`);
+  const outsideDetails = renderToStaticMarkup(createElement(TextsContext.Provider, { value: texts },
+    createElement(WorkspaceDirDetails, {
+      attribution: sessionWorkspaceAttribution({ workspace: outside, session: summary() })!, onManage: () => {},
+    }),
+  ));
+  assert.ok(outsideDetails.includes("/work/alpha-docs") && !outsideDetails.includes(esc(texts.workspaceManageCurrent)),
+    `${lang}: 移出根的工作区只显示目录详情`);
+
   const legacyMenu = renderToStaticMarkup(
     createElement(
       TextsContext.Provider,
@@ -551,10 +560,10 @@ for (const lang of ["zh", "en"] as const) {
     "已有会话的目录详情不赋予更换目录能力，也不自己注册工作区",
   );
   assert.ok(
-    empty.includes("manageWorkspaceIdForPath(management, view.path)") &&
-      empty.includes("onManage(workspaceId)") &&
+    empty.includes("currentManagedWorkspace(management, view.path)") &&
+      empty.includes("onManage(current?.workspaceId)") &&
       /data-action="manage-workspaces"/.test(empty),
-    "新会话目录菜单底部管理当前工作区走已注册 ID，缺省进入列表",
+    "新会话目录菜单底部管理当前工作区走已注册 ID，缺省由面板按根处理",
   );
   assert.ok(
     /case "ui\/openWorkspaceManage":[\s\S]{0,260}?panel: "workspaces"/.test(stateSource) &&

@@ -1669,7 +1669,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.ok((mounted.container.textContent ?? "").includes("名称已保存，但目录保存失败"));
     assert.ok((mounted.container.textContent ?? "").includes("编辑工作区"), "partial 后仍停在该编辑");
     assert.strictEqual(mounted.container.querySelector(".ws-row"), null);
-    assert.strictEqual(mounted.container.querySelector(".ws-input")!.value, "Alpha One");
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha One");
     // 自动 check 回执落地后重试：base 是 partial 返回的 saved，回执没有被快照切换吞掉。
     const check = lastRequest();
     assert.strictEqual(check.operation.kind, "check");

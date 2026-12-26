@@ -884,7 +884,6 @@ export interface Texts {
   searchSessions: string;
   /** 历史抽屉的范围选择器（独立于归档切换）。 */
   historyScope: string;
-  historyScopeCurrent: string;
   historyScopeRoots: string;
   /** 当前范围没有任何会话（区别于「从来没有历史对话」）。 */
   noScopedSessions: string;
@@ -1534,10 +1533,6 @@ export interface Texts {
   workspaceNew: string;
   workspaceNewDisabled: string;
   workspaceSearchPlaceholder: string;
-  workspaceScopeLabel: string;
-  workspaceScopeCurrent: string;
-  workspaceScopeAll: string;
-  workspaceScopeNoRoots: string;
   workspaceCurrentTag: string;
   workspaceUnregistered: string;
   workspaceAddAsWorkspace: string;

@@ -3,9 +3,9 @@ import type { AgentPresetsView, WorkspaceView } from "../../shared/chat";
 import type { WorkspaceManagement } from "../../shared/workspaceManagement";
 import { post } from "../bridge";
 import { workspaceDirView, type WorkspaceDirView } from "../composerDir";
+import { workspaceInScope } from "../workspaceEditor";
 import {
   currentManagedWorkspace,
-  manageWorkspaceIdForPath,
   workspaceAdditionalCount,
   workspaceRootChoices,
   workspaceRootSwitch,
@@ -194,6 +194,8 @@ export function WorkspaceMenu({
 }) {
   const texts = useTexts();
   const choices = workspaceRootChoices(view, management);
+  const current = currentManagedWorkspace(management, view.path);
+  const canManage = current ? workspaceInScope(current, view.roots) : view.currentInRoots;
   const choose = (choice: (typeof choices)[number]) => {
     onClose();
     const request = workspaceRootSwitch(choice);
@@ -245,7 +247,7 @@ export function WorkspaceMenu({
           <span className="popover-item-main">{texts.dirOtherFolder}</span>
         </button>
       ) : null}
-      {management && onManage ? (
+      {management && onManage && canManage ? (
         <>
           <div className="popover-sep" role="separator" />
           <button
@@ -254,9 +256,8 @@ export function WorkspaceMenu({
             data-action="manage-workspaces"
             title={texts.workspaceManageCurrent}
             onClick={() => {
-              const workspaceId = manageWorkspaceIdForPath(management, view.path);
               onClose();
-              onManage(workspaceId);
+              onManage(current?.workspaceId);
             }}
           >
             <span className="popover-item-icon">
@@ -305,18 +306,22 @@ export function WorkspaceDirDetails({
           </div>
         </>
       ) : null}
-      <div className="popover-sep" role="separator" />
-      <button
-        type="button"
-        className="popover-item workspace-dir-manage"
-        title={texts.workspaceManageCurrent}
-        onClick={() => onManage(attribution.workspace.workspaceId)}
-      >
-        <span className="popover-item-icon">
-          <IconWrench size={14} />
-        </span>
-        <span className="popover-item-main">{texts.workspaceManageCurrent}</span>
-      </button>
+      {attribution.canManage ? (
+        <>
+          <div className="popover-sep" role="separator" />
+          <button
+            type="button"
+            className="popover-item workspace-dir-manage"
+            title={texts.workspaceManageCurrent}
+            onClick={() => onManage(attribution.workspace.workspaceId)}
+          >
+            <span className="popover-item-icon">
+              <IconWrench size={14} />
+            </span>
+            <span className="popover-item-main">{texts.workspaceManageCurrent}</span>
+          </button>
+        </>
+      ) : null}
     </div>
   );
 }

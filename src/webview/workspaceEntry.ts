@@ -4,6 +4,7 @@ import { directoryPathKey } from "../shared/workspacePath";
 import type { WorkspaceDirView } from "./composerDir";
 import { shortDirectoryLabels } from "./directoryLabel";
 import { directoryShortName } from "./sessionDir";
+import { workspaceInScope } from "./workspaceEditor";
 
 /**
  * 工作区管理入口的纯判据（离线可断言，见 `scripts/workspaceEntry.test.ts`）。
@@ -103,25 +104,6 @@ export function currentManagedWorkspace(
   return atPath.length === 1 ? atPath[0] : undefined;
 }
 
-/**
- * 「管理当前工作区…」要带去的对象 ID。
- *
- * 未注册根、同路径多 ID 且无 `currentId`、当前项已不存在时返回 `undefined`：抽屉
- * 以空 `initialId` 打开列表，不自动注册、也不拿路径猜一个工作区去编辑。
- */
-export function manageWorkspaceIdForPath(
-  management: WorkspaceManagement | undefined,
-  path: string,
-): string | undefined {
-  if (!management) return undefined;
-  if (management.currentId) {
-    const current = managedWorkspaceById(management, management.currentId);
-    if (current && workspaceCoversPath(current, path)) return current.workspaceId;
-  }
-  const atPath = managedWorkspacesAtPath(management, path);
-  return atPath.length === 1 ? atPath[0]?.workspaceId : undefined;
-}
-
 /** 新会话目录菜单的一行；一个根对应一个已注册工作区，或同路径多个工作区各一行。 */
 export interface WorkspaceRootChoice {
   /** React key：同路径多 ID 时按 workspaceId 区分。 */
@@ -211,6 +193,8 @@ export function workspaceRootSwitch(
 /** 已有会话的目录标签可弹出的只读归属信息。 */
 export interface SessionWorkspaceAttribution {
   workspace: ManagedWorkspace;
+  /** 移出 VS Code 的工作区仍显示会话归属，但不提供直达编辑入口。 */
+  canManage: boolean;
   /** 会话执行目录（本机）；远端主机不进入此结构。 */
   executionDirectory: string;
   /** 该工作区里除执行目录之外的已知目录（含主目录，如果执行目录不是主目录）。 */
@@ -246,6 +230,7 @@ export function sessionWorkspaceAttribution(state: {
       : undefined;
   return {
     workspace,
+    canManage: workspaceInScope(workspace, state.workspace?.roots ?? []),
     executionDirectory,
     otherFolders,
     ...(differentCreationDirectory === undefined ? {} : { differentCreationDirectory }),

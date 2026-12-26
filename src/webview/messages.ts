@@ -1650,7 +1650,6 @@ export const MESSAGES = {
   searchSessions: { zh: "搜索历史对话", en: "Search past sessions" },
   // 历史抽屉的独立范围选择器：与归档切换正交，切归档不清范围
   historyScope: { zh: "范围", en: "Scope" },
-  historyScopeCurrent: { zh: "当前目录", en: "Current directory" },
   historyScopeRoots: { zh: "全部工作区根目录", en: "All workspace roots" },
   noScopedSessions: { zh: "此范围内没有会话", en: "No sessions in this scope" },
   today: { zh: "今天", en: "Today" },
@@ -2389,13 +2388,6 @@ export const MESSAGES = {
     en: "Remote connections cannot select local folders, so a new workspace cannot be created",
   },
   workspaceSearchPlaceholder: { zh: "搜索工作区", en: "Search workspaces" },
-  workspaceScopeLabel: { zh: "工作区范围", en: "Workspace scope" },
-  workspaceScopeCurrent: { zh: "当前 VS Code", en: "Current VS Code" },
-  workspaceScopeAll: { zh: "全部 DSH", en: "All DSH" },
-  workspaceScopeNoRoots: {
-    zh: "当前 VS Code 没有可用的根目录",
-    en: "VS Code has no open roots available",
-  },
   workspaceCurrentTag: { zh: "当前", en: "Current" },
   workspaceUnregistered: { zh: "尚未注册", en: "Not registered" },
   workspaceAddAsWorkspace: {
@@ -2405,8 +2397,8 @@ export const MESSAGES = {
   workspaceListEmpty: { zh: "还没有工作区", en: "No workspaces yet" },
   workspaceSearchEmpty: { zh: "没有匹配的工作区", en: "No matching workspaces" },
   workspaceCurrentScopeEmpty: {
-    zh: "当前 VS Code 工作区没有对应的 DSH 工作区，也没有未注册的根目录。",
-    en: "This VS Code workspace has no matching DSH workspaces or unregistered roots.",
+    zh: "没有与已打开的文件夹匹配的 DSH 工作区。",
+    en: "No DSH workspace matches the folders open in VS Code.",
   },
   workspaceFolderCount: {
     zh: (count: number) => `${messageCount(count)} 个目录`,
