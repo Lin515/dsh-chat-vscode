@@ -1210,6 +1210,13 @@ export class ChatController implements vscode.Disposable {
   /** 意外失去工作区流时，下一次显式落壳重开流，不能降级为按路径认领。 */
   private workspaceStreamFailed = false;
   /**
+   * 旧端「明确缺路由」结论落地的流世代（`openWorkspaceStream` 的收尾判定）。
+   *
+   * 这个结论也会让 `workspaceGeneration` 自增，但它是一条**肯定证据**：等待基线的
+   * 路径必须放行，不能把这次自增当成「等待期间换了流」而误判失败。新流 / 清理会作废它。
+   */
+  private workspaceLegacyGeneration = -1;
+  /**
    * `workspace/follow` 的**开流世代**（每开一条 +1，连接清理也 +1）。
    *
    * 取消句柄只保证之后不再收帧，挡不住已经排进事件循环、随后才执行的那一次回调；
@@ -1233,6 +1240,11 @@ export class ChatController implements vscode.Disposable {
   private readonly workspaceRegistrations = new Map<string, string>();
   /** session/create 先于成员帧返回时的临时归属；覆盖该行的注册表帧到达后立即让位。 */
   private readonly createdMemberships = new Map<string, string>();
+  /**
+   * 注册表「作废型」事件（完整快照 / 移除 / 换流）的序号：在飞的 `session/create`
+   * 回执落地前要比对它，期间发生过这类事件就不能把临时归属重新写回来。
+   */
+  private workspaceRegistryEpoch = 0;
   /** 在飞的注册请求（同键合并，避免两个窗口同时为新根各发一次幂等请求）。 */
   private readonly workspaceRegistrationPending = new Map<string, Promise<string | undefined>>();
   /** 连接世代：换 client 时 +1，参与工作区注册缓存的键（见上）。 */
@@ -2826,15 +2838,20 @@ export class ChatController implements vscode.Disposable {
     if (current() && result.saved) {
       this.realignWorkspaceBlanks();
       this.emitWorkspaceViews();
+      // 保存可能改了工作区主目录：未绑定窗口的当前目录与历史范围要同一刻跟上，
+      // 失效的显式范围恢复跟随，目录没变的窗口保留原范围（`historyView` 按锚点判断）。
+      this.emitHistoryViews();
     }
     if (samePage()) reply(current() ? result : stale);
   }
 
   private resetWorkspaceManagement(): void {
     const visible = this.workspaceManager?.items !== undefined;
+    this.workspaceRegistryEpoch += 1;
     this.workspaceBaseline?.finish(false);
     this.workspaceBaseline = undefined;
     this.workspaceStreamFailed = false;
+    this.workspaceLegacyGeneration = -1;
     this.createdMemberships?.clear();
     this.workspaceRegistrations?.clear();
     this.workspaceRegistrationPending?.clear();
@@ -3356,13 +3373,20 @@ export class ChatController implements vscode.Disposable {
           const cwd = this.sessionCreationCwd(sessionId) ?? this.sessionRow(sessionId)?.cwd;
           const aligned = cwd !== undefined && normalizePath(cwd) === normalizePath(workspace.path);
           if (!aligned || this.archivedSessionIds?.has(sessionId)) {
-            // 官方 restoreSelection：保存的空壳已不在工作区主目录（或已归档）时不直接接回，
-            // 改为打开该工作区主目录下的空壳（不沿用失效空壳的预设）。
-            this.log(
-              `[restore] 空白会话 ${sessionId} 不在工作区 ${workspace.workspaceId} 的主目录或已归档：改对齐该工作区的空壳`,
-            );
-            await this.realignBlankForView(viewId, workspace);
-            return;
+            const archived = this.archivedSessionIds?.has(sessionId) === true;
+            if (archived || this.workspaceRootIsOpen(workspace.path)) {
+              // 官方 restoreSelection：保存的空壳已不在工作区主目录（或已归档）时不直接接回，
+              // 改为打开该工作区主目录下的空壳（不沿用失效空壳的预设）。
+              this.log(
+                `[restore] 空白会话 ${sessionId} 不在工作区 ${workspace.workspaceId} 的主目录或已归档：改对齐该工作区的空壳`,
+              );
+              await this.realignBlankForView(viewId, workspace);
+              return;
+            }
+            // 主目录已经移出 VS Code 根：realign 不迁移。原空壳仍显示自己的创建目录，
+            // 直接接回原空壳（这里不 await，不给用户动作插入的机会），不能让它停在
+            // 没有绑定的窗口里、随后被自动补壳改绑到别组。
+            this.log(`[restore] 工作区 ${workspace.workspaceId} 的主目录不在当前根：保留原空壳 ${sessionId}`);
           }
         }
       }
@@ -6698,6 +6722,7 @@ export class ChatController implements vscode.Disposable {
     }
     const generation = this.connectionGeneration;
     const stream = this.workspaceGeneration;
+    const registryEpoch = this.workspaceRegistryEpoch;
     const request = (async (): Promise<string | undefined> => {
       try {
         const value = await client.createWorkspace(target.path);
@@ -6705,6 +6730,15 @@ export class ChatController implements vscode.Disposable {
         if (this.client !== client || this.connectionGeneration !== generation || stream !== this.workspaceGeneration) return undefined;
         const id = value?.workspace?.workspaceId;
         if (typeof id === "string" && id) {
+          if (this.workspaceRegistryEpoch !== registryEpoch) {
+            // 回执期间完整快照 / 移除落地：只认当前镜像里仍存在的身份，不把旧 ID 写回缓存。
+            if (!this.managedWorkspaces()?.some((item) => item.workspaceId === id)) {
+              this.log(`[workspace] 注册回执期间工作区 ${id} 已被移除 / 替换：不采信`);
+              return undefined;
+            }
+            this.log(`[workspace] 注册回执期间注册表已更新：工作区 ${id} 仍在镜像里，不写旧缓存`);
+            return id;
+          }
           this.workspaceRegistrations.set(key, id);
           this.log(`[workspace] 工作区已注册：${target.path} → ${id}`);
           return id;
@@ -6807,11 +6841,37 @@ export class ChatController implements vscode.Disposable {
       this.log(`[new] 窗口=${viewId} 已经停在空壳 ${bound} 上：新建对话不做任何事`);
       return;
     }
-    const blankTarget = this.captureSessionTarget(viewId);
+    let blankTarget = this.captureSessionTarget(viewId);
     // 新版重复路径没有显式工作区 ID：不猜、不退回 cwd，也不先把窗口摘成空态。
+    // 「+」可能停在内容会话上，此时目录菜单不可用：只给这次新建问一次显式工作区。
     if (this.workspaceTargetIsAmbiguous(blankTarget)) {
-      this.notifyWorkspaceChoiceNeeded(blankTarget?.path);
-      return;
+      const action = this.beginViewAction(viewId);
+      const pickerClient = this.client;
+      const pickerGeneration = this.workspaceGeneration;
+      const pickerBinding = this.viewBindingOf(viewId);
+      const pickerBound = this.viewSessions.get(viewId);
+      const workspaceId = await this.pickNewSessionWorkspace(blankTarget!);
+      if (!workspaceId) return;
+      // 原生选择器是异步的：返回后到写根 / 落壳前，复核动作、连接、工作区流世代、
+      // 绑定、窗口与根目录都还是选择前那一份；任一变化都不动原会话。
+      const currentTarget = this.captureSessionTarget(viewId);
+      if (!this.viewActionIsCurrent(action) || this.client !== pickerClient || this.connection !== "connected" ||
+          this.workspaceGeneration !== pickerGeneration || this.viewBindingOf(viewId) !== pickerBinding ||
+          this.viewSessions.get(viewId) !== pickerBound || !this.liveViewIds().includes(viewId) ||
+          currentTarget?.key !== blankTarget!.key || currentTarget.registered !== blankTarget!.registered ||
+          currentTarget.workspaceId !== undefined) {
+        this.log(`[new] 窗口=${viewId} 的新建工作区选择已过期或窗口状态已变化：不改原会话`);
+        return;
+      }
+      const chosen = this.managedWorkspaces()?.find((item) =>
+        item.workspaceId === workspaceId && normalizePath(item.path) === blankTarget!.key);
+      if (!chosen) {
+        this.log(`[new] 窗口=${viewId} 选中的工作区 ${workspaceId} 已不在原目录：不落壳`);
+        return;
+      }
+      this.viewRootChoices.set(viewId, { kind: "root", path: chosen.path, workspaceId: chosen.workspaceId });
+      blankTarget = this.captureSessionTarget(viewId);
+      if (!blankTarget || blankTarget.workspaceId !== chosen.workspaceId || blankTarget.key !== normalizePath(chosen.path)) return;
     }
     // 点「+」本身占一号：同一次点击的这一趟是唯一有权写绑定 / 做兜底的那一趟；也是让别的
     // 路径（`openSession` 的 `ensureConnected` 往返）回来时发现意图已经换人的那一下。
@@ -6835,6 +6895,39 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
+   * 为**这一次新建**问一次工作区身份：同路径多工作区且窗口没有显式选择时，`+` 不能
+   * 提示去空态才有的目录菜单。只读、不落任何状态；返回选中的工作区 ID，由调用方复核后落地。
+   */
+  private async pickNewSessionWorkspace(target: SessionTarget): Promise<string | undefined> {
+    const managed = this.managedWorkspaces();
+    if (!managed) return undefined;
+    const candidates = managed.filter((item) => normalizePath(item.path) === target.key);
+    if (candidates.length < 2) return undefined;
+    const rootLabel = basenameWorkspacePath(target.path.replace(/[/\\]+$/, "")) || target.path;
+    const titled = candidates.map((workspace) => ({
+      workspace,
+      title: workspace.title.trim() || rootLabel,
+    }));
+    const titleCounts = new Map<string, number>();
+    for (const { title } of titled) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+    // 与界面目录菜单同一条区分规则：标题相同（或都为空）时主文字追加完整工作区 ID，
+    // 副文字也保留身份，避免同名候选在原生选择器里无法区分。
+    const items = titled.map(({ workspace, title }) => {
+      const duplicate = (titleCounts.get(title) ?? 0) > 1;
+      return {
+        label: duplicate ? `${title} · ${workspace.workspaceId}` : title,
+        description: duplicate ? workspace.path : `${workspace.path} · ${workspace.workspaceId}`,
+        workspaceId: workspace.workspaceId,
+      };
+    });
+    const picked = await vscode.window.showQuickPick(items, {
+      title: vscode.l10n.t("Select a workspace for the new conversation"),
+      placeHolder: vscode.l10n.t("Multiple workspaces use this folder"),
+    });
+    return picked?.workspaceId;
+  }
+
+  /**
    * **同步**把窗口换到一条已知的空壳上（0 往返）：解绑 → 建域 → 换绑 → 推整份快照。
    *
    * 四步都是同步的（域是内存对象，跟随流是随后才开的），所以点「+」时界面下一帧就是空态。
@@ -6855,6 +6948,35 @@ export class ChatController implements vscode.Disposable {
     this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
     void this.adoptBlankForScope(scope);
     return true;
+  }
+
+  /**
+   * 按工作区身份落壳前，确认手里有一份**当前工作区流**的有效基线。
+   *
+   * 流曾中断（`workspaceStreamFailed`）时只有显式动作（`start`）才重开一条并等它的
+   * 基线；基线在途就等它给出结论。超时 / 中断 / 换流 / 断线都返回 false：拿不到
+   * 有效基线时不能退回旧版的 cwd 判据去复用或新建。旧版服务端由流的收尾明确判为可用。
+   */
+  private async awaitWorkspaceBaseline(start: boolean): Promise<boolean> {
+    if (this.workspaceStreamFailed) {
+      if (!start || this.connection !== "connected" || !this.client) return false;
+      this.openWorkspaceStream();
+    }
+    if (!this.workspaceBaseline) return true;
+    const client = this.client;
+    const generation = this.workspaceGeneration;
+    const usable = await this.workspaceBaseline.ready;
+    if (!usable || this.client !== client || this.connection !== "connected" ||
+        this.workspaceBaseline !== undefined || this.workspaceStreamFailed) return false;
+    if (this.workspaceGeneration === generation) return true;
+    // 旧端明确缺路由的结论也走一次 `workspaceGeneration += 1` 的收尾；只有这份肯定
+    // 证据（且没有新版管理快照）才放行，重新打开的新流造成的换号一律不接受。
+    return this.managedWorkspaces() === undefined && this.workspaceLegacyGeneration === this.workspaceGeneration;
+  }
+
+  /** 是否需要等（或重开）工作区流基线；没有待决基线时调用方不得凭空 await，免得改变时序。 */
+  private workspaceBaselinePending(): boolean {
+    return this.workspaceStreamFailed || this.workspaceBaseline !== undefined;
   }
 
   /**
@@ -6944,15 +7066,8 @@ export class ChatController implements vscode.Disposable {
         else await this.awaitActivationConnect();
       }
       if (!this.client) return undefined;
-      if (target && this.workspaceStreamFailed) {
-        if (!options.start || this.connection !== "connected") return undefined;
-        this.openWorkspaceStream();
-      }
-      if (target && this.workspaceBaseline) {
-        const client = this.client;
-        if (!(await this.workspaceBaseline.ready) || this.client !== client || this.workspaceBaseline || this.workspaceStreamFailed ||
-          this.connection !== "connected") return undefined;
-      }
+      // 拿到目录后（无论是冻结目标，还是下面这次目录选择）都要过同一道基线判据。
+      if (target && this.workspaceBaselinePending() && !(await this.awaitWorkspaceBaseline(options.start))) return undefined;
       // 等连接期间这个窗口的意图可能已经换人（又换了一次目录 / 点开历史 / 点「+」）：
       // 这一次动作到此作废，连已有的绑定也不当作它的结果交回去。
       if (action && !this.viewActionIsCurrent(action)) {
@@ -6970,6 +7085,9 @@ export class ChatController implements vscode.Disposable {
         // 「有没有真工作区」：用户已经在新会话页上选过目录时，发消息不该再问一遍
         // （`askWorkspaceDir` 每次都弹，见那里的注释）。
         const pickerAction = { viewId, epoch: this.viewActions.get(viewId) };
+        const pickerClient = this.client;
+        const pickerGeneration = this.workspaceGeneration;
+        const pickerBinding = this.viewBindingOf(viewId);
         if (this.hasWorkspaceDir()) {
           // **冻结在「发送那一刻没有目录」上**：等连接期间才出现的根（例如用户这时打开了
           // 文件夹）不能静默当成这条消息的落点——根偏好不是用户对这条消息的选择。打开着
@@ -6981,6 +7099,27 @@ export class ChatController implements vscode.Disposable {
           }
         } else if (!(await this.askWorkspaceDir(pickerAction))) return undefined;
         settledTarget = this.captureSessionTarget(viewId);
+        if (settledTarget) {
+          // 选目录是异步的：回来先核对动作、连接、工作区流世代与绑定都还是选之前那一份，
+          // 避免切线 / 换根 / 换流中途被当成这次发送的落点。
+          if (!this.viewActionIsCurrent(pickerAction) || this.client !== pickerClient ||
+              this.connection !== "connected" || this.workspaceGeneration !== pickerGeneration ||
+              this.viewBindingOf(viewId) !== pickerBinding) {
+            this.log(`[new] 窗口=${viewId} 选目录期间动作、连接、工作区流或绑定已变化：这次作废`);
+            return undefined;
+          }
+          // 用户当场选到目录后同样要重开失败流 / 等有效基线，并复核连接、动作、绑定与世代：
+          // 不能因为选目录之前没有 target 就跳过工作区身份判据，退回按 cwd 复用。
+          if (this.workspaceBaselinePending() && !(await this.awaitWorkspaceBaseline(options.start))) return undefined;
+          if (!this.viewActionIsCurrent(pickerAction) || this.viewBindingOf(viewId) !== pickerBinding ||
+              this.connection !== "connected" || !this.client) {
+            this.log(`[new] 窗口=${viewId} 等工作区基线期间动作、连接或绑定已变化：这次作废`);
+            return undefined;
+          }
+          if (action && !this.viewActionIsCurrent(action)) return undefined;
+          const boundAfterPick = this.scopeOfView(viewId);
+          if (boundAfterPick) return options.target === null ? undefined : boundAfterPick;
+        }
       } else if (!this.hasWorkspaceDir()) {
         // 建空壳必须先有工作目录：`session/create` 要么给 `workspaceId`、要么给 `cwd`，
         // 而 `workspacePath()` 在两者都没有时给的是**扩展宿主**的 `process.cwd()`
@@ -7140,13 +7279,17 @@ export class ChatController implements vscode.Disposable {
         if (action && !this.viewActionIsCurrent(action)) return undefined;
         const reusable = this.reusableBlank(resolvedTarget, preset);
         if (reusable !== undefined) this.log(`[new] 窗口=${viewId} 复用空壳 ${reusable}`);
+        // 完整快照 / 移除 / 换流会作废在飞的临时归属；迟到回执落地前要拿这个序号核对。
+        const registryEpoch = this.workspaceRegistryEpoch;
         const result =
           reusable !== undefined
             ? await this.adoptBlankShell(reusable, resolvedTarget)
             : await this.createSessionInWorkspace(workspaceId, preset, resolvedTarget);
         if (!current()) return undefined;
         // 只采信按 ID 真正新建的回执，不能用一次认领覆盖服务端已经撤销的成员关系。
-        if (managed && workspaceId && result.sessionId !== reusable && !this.sessionWorkspaceId(result.sessionId)) {
+        // create 期间收到完整快照 / 移除时，迟到回执不能重新写回临时归属。
+        if (managed && workspaceId && result.sessionId !== reusable && !this.sessionWorkspaceId(result.sessionId) &&
+            this.workspaceRegistryEpoch === registryEpoch) {
           this.createdMemberships.set(result.sessionId, workspaceId);
         }
         // 新壳要出现在 `this.sessions` 里才找得到（`reusableBlank` 扫的就是它），本地 blank
@@ -7489,8 +7632,7 @@ export class ChatController implements vscode.Disposable {
     replacedSessionId?: string,
   ): Promise<void> {
     if (!workspace.path) return;
-    const folders = vscode.workspace.workspaceFolders ?? [];
-    if (!folders.some((folder) => normalizePath(folder.uri.fsPath) === normalizePath(workspace.path))) {
+    if (!this.workspaceRootIsOpen(workspace.path)) {
       this.log(`[workspace] 窗口=${viewId} 要重对齐的工作区 ${workspace.workspaceId} 主目录不在当前根里：保持原绑定`);
       return;
     }
@@ -7515,6 +7657,12 @@ export class ChatController implements vscode.Disposable {
         this.viewAgentPreset.delete(viewId);
       }
     }
+  }
+
+  /** 工作区主目录是否还是本窗口 VS Code 根之一：重对齐只在根内进行。 */
+  private workspaceRootIsOpen(path: string): boolean {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    return folders.some((folder) => normalizePath(folder.uri.fsPath) === normalizePath(path));
   }
 
   /**
@@ -8851,6 +8999,7 @@ export class ChatController implements vscode.Disposable {
       this.workspaceGeneration += 1;
       this.resetWorkspaceManagement();
       this.workspaceStreamFailed = !legacy;
+      if (legacy) this.workspaceLegacyGeneration = this.workspaceGeneration;
     };
     this.workspaceHandle = this.client.openStream(
       "workspace/follow",
@@ -8973,6 +9122,7 @@ export class ChatController implements vscode.Disposable {
     /** 注册表内容 / 顺序变了：要重推创建目录候选（与会话分组刷新分开）。 */
     let registryChanged = false;
     if (appliesFullValue) {
+      this.workspaceRegistryEpoch += 1;
       const generation = workspaceBaselineGeneration(frame?.value);
       if (generation === "legacy" || this.managedWorkspaces()) {
         this.workspaceBaseline?.finish(true);
@@ -8994,8 +9144,10 @@ export class ChatController implements vscode.Disposable {
     } else if (frame?.type === "upsert" && frame.workspace) {
       const row = workspaceRow(frame.workspace);
       if (row) {
-        for (const [sessionId, id] of this.createdMemberships ?? []) {
-          if (id === row.workspaceId || row.sessionIds.includes(sessionId)) this.createdMemberships.delete(sessionId);
+        for (const sessionId of this.createdMemberships?.keys() ?? []) {
+          // 只有**真实成员行**（这条 upsert 列出了该会话）才让临时归属让位：同组的改名 /
+          // 环境 / 排序 upsert 尚未带上新会话时不能误清；另一组列出它时也要清掉旧临时归属。
+          if (row.sessionIds.includes(sessionId)) this.createdMemberships.delete(sessionId);
         }
         const index = this.workspaces.findIndex((item) => item.workspaceId === row.workspaceId);
         if (index >= 0) this.workspaces[index] = row;
@@ -9007,6 +9159,7 @@ export class ChatController implements vscode.Disposable {
         registryChanged = true;
       }
     } else if (frame?.type === "remove" && frame.workspaceId) {
+      this.workspaceRegistryEpoch += 1;
       for (const [sessionId, id] of this.createdMemberships ?? []) {
         if (id === frame.workspaceId) this.createdMemberships.delete(sessionId);
       }
@@ -9069,6 +9222,9 @@ export class ChatController implements vscode.Disposable {
       if (registryChanged || archivedChanged || frame?.type === "environment" || frame?.type === "environmentRemoved") {
         this.realignWorkspaceBlanks();
         this.emitWorkspaceViews();
+        // 纯环境增量不改注册表、不会触发列表刷新：主目录 A→B 的未绑定窗口仍要同步收到
+        // 历史投影（失效范围恢复跟随）；目录没变的窗口由 `historyView` 的锚点保留范围。
+        if (frame?.type === "environment" || frame?.type === "environmentRemoved") this.emitHistoryViews();
       }
     }
 

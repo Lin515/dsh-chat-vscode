@@ -9,8 +9,12 @@
  * `managedWorkspaces()` 返回 undefined 时保持旧版按路径行为。
  */
 import assert from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DshApiError } from "../src/dsh/client";
 import type { ManagedWorkspace } from "../src/shared/workspaceManagement";
+import { quickPickCalls, resetQuickPick, setQuickPickResponder } from "./vscodeTestStub";
 
 process.on("unhandledRejection", (error) => {
   console.error("[workspaceIdentity] 未处理的异步拒绝（当作失败）：", error);
@@ -51,12 +55,18 @@ function fakeClient(initialRows: Row[], workspacePaths: Map<string, string>, mem
   const calls: string[] = [];
   const createCalls: CreateCall[] = [];
   const createdWorkspaces: string[] = [];
+  const workspaceStreams: {
+    onItem(value: unknown): void;
+    onEnd(): void;
+    onError(error: { code: string; message: string }): void;
+  }[] = [];
   let autoWorkspace = 0;
   return {
     rows,
     calls,
     createCalls,
     createdWorkspaces,
+    workspaceStreams,
     async createWorkspace(path: string) {
       calls.push("workspace/create");
       createdWorkspaces.push(path);
@@ -161,6 +171,11 @@ function fakeClient(initialRows: Row[], workspacePaths: Map<string, string>, mem
       return { cancel() {} };
     },
     followControl() {
+      return { cancel() {} };
+    },
+    openStream(method: string, _request: unknown, callbacks: typeof workspaceStreams[number]) {
+      calls.push(method);
+      if (method === "workspace/follow") workspaceStreams.push(callbacks);
       return { cancel() {} };
     },
   };
@@ -392,32 +407,92 @@ console.log("workspaceIdentity: 按工作区身份选根、复用、认领与重
   console.log("  未分组目录不复用同路径工作区空壳 ✓");
 }
 
-// ---------- 6. 重复路径未选：不猜、不建、不切、不退 cwd ----------
+// ---------- 6. 重复路径未选：新建时显式选择身份；普通换根仍不猜 ----------
 {
   const h = makeHarness({
     folders: [ROOT_A],
-    managed: [managed("ws-a", ROOT_A), managed("ws-a2", ROOT_A)],
-    rows: [content("content-u", ROOT_A)],
+    managed: [managed("ws-a", ROOT_A, { title: "Same" }), managed("ws-a2", ROOT_A, { title: "Same" })],
+    rows: [content("content-u", ROOT_A), content("content-other", ROOT_A)],
     memberships: [
       { workspaceId: "ws-a", path: ROOT_A, sessionIds: [] },
       { workspaceId: "ws-a2", path: ROOT_A, sessionIds: [] },
     ],
-    views: ["v1", "v2"],
+    views: ["v1", "v2", "v3", "v4", "v5", "v6"],
   });
   await h.c.refreshSessions();
   h.c.viewSessions.set("v1", "content-u");
+  h.c.viewSessions.set("v2", "content-u");
+  h.c.viewSessions.set("v3", "content-u");
+  h.c.viewSessions.set("v4", "content-u");
+  h.c.viewSessions.set("v5", "content-u");
   const before = h.c.viewSessions.get("v1");
   const createsBefore = h.client.createCalls.length;
+
+  resetQuickPick();
   await h.c.newSession("v1");
+  assert.strictEqual(quickPickCalls.length, 1, "同路径多工作区时新建先让用户显式选择");
+  const items = quickPickCalls[0].items as { label: string; description?: string; workspaceId: string }[];
+  assert.deepStrictEqual(
+    items.map((item) => item.workspaceId).sort(),
+    ["ws-a", "ws-a2"],
+    "候选是当前根的全部同路径工作区",
+  );
+  assert.strictEqual(new Set(items.map((item) => item.label)).size, 2, "同名工作区在选择器里可区分");
+  assert.ok(items.every((item) => item.label.includes(item.workspaceId)), "同名候选主文字带工作区 ID");
   assert.strictEqual(h.c.viewSessions.get("v1"), before, "重复路径未选时不先把窗口摘成空态");
   assert.strictEqual(h.client.createCalls.length, createsBefore, "不建会话、不退回 cwd");
-  assert.ok(notificationTexts(h.frames).includes("@workspaceChooseIdentity"), "提示用户选择具体工作区");
+  assert.ok(!notificationTexts(h.frames).includes("@workspaceChooseIdentity"), "新建不再提示去不可用的菜单");
 
-  const choiceBefore = h.c.viewRootChoices.get("v2");
-  await h.c.switchRoot("v2", ROOT_A);
-  assert.deepStrictEqual(h.c.viewRootChoices.get("v2"), choiceBefore, "重复路径未选的 switchRoot 不改根");
-  assert.strictEqual(h.client.createCalls.length, createsBefore, "重复路径未选不新建");
-  console.log("  重复路径未选：提示选择，不盲猜 / 不建 / 不切 ✓");
+  // 选择期间用户另有动作：过期，不动原会话也不写根选择。
+  const choiceBefore = JSON.stringify(h.c.viewRootChoices.get("v2"));
+  setQuickPickResponder((call) => {
+    h.c.beginViewAction("v2");
+    return (call.items as { workspaceId?: string }[]).find((item) => item.workspaceId === "ws-a2");
+  });
+  await h.c.newSession("v2");
+  assert.strictEqual(h.c.viewSessions.get("v2"), "content-u", "过期的选择不动原会话");
+  assert.strictEqual(h.client.createCalls.length, createsBefore, "过期的选择不新建");
+  assert.strictEqual(JSON.stringify(h.c.viewRootChoices.get("v2")), choiceBefore, "过期的选择不写根");
+
+  // 选择期间工作区流换代：同样过期。
+  const generationBefore = h.c.workspaceGeneration;
+  setQuickPickResponder((call) => {
+    h.c.workspaceGeneration += 1;
+    return (call.items as { workspaceId?: string }[]).find((item) => item.workspaceId === "ws-a2");
+  });
+  await h.c.newSession("v3");
+  assert.strictEqual(h.c.viewSessions.get("v3"), "content-u", "工作区流换代后的选择不动原会话");
+  assert.strictEqual(h.client.createCalls.length, createsBefore, "工作区流换代后不新建");
+  h.c.workspaceGeneration = generationBefore;
+
+  // 选择期间绑定被别的路径换掉：不覆盖。
+  setQuickPickResponder((call) => {
+    h.c.viewSessions.set("v4", "content-other");
+    return (call.items as { workspaceId?: string }[]).find((item) => item.workspaceId === "ws-a2");
+  });
+  await h.c.newSession("v4");
+  assert.strictEqual(h.c.viewSessions.get("v4"), "content-other", "选择期间的新绑定保留");
+  assert.strictEqual(h.client.createCalls.length, createsBefore, "绑定变化后不新建");
+
+  // 确认：按选定身份落壳（没有现成空壳时按 workspaceId 新建）。
+  setQuickPickResponder((call) =>
+    (call.items as { workspaceId?: string }[]).find((item) => item.workspaceId === "ws-a2"));
+  await h.c.newSession("v5");
+  const created = h.client.createCalls.at(-1);
+  assert.strictEqual(created?.target.workspaceId, "ws-a2", "按选定身份落壳");
+  assert.strictEqual(created?.target.cwd, undefined, "新版按工作区 ID 落壳不带 cwd");
+  assert.strictEqual(h.c.viewSessions.get("v5"), h.client.rows.at(-1)?.sessionId, "窗口落到新建的空壳上");
+  assert.strictEqual(h.c.viewRootChoices.get("v5")?.workspaceId, "ws-a2", "本窗新会话根记住所选身份");
+
+  // 普通换根（未绑定窗口）重复路径仍不猜、仍提示目录菜单。
+  h.frames.length = 0;
+  const switchBefore = JSON.stringify(h.c.viewRootChoices.get("v6"));
+  await h.c.switchRoot("v6", ROOT_A);
+  assert.strictEqual(JSON.stringify(h.c.viewRootChoices.get("v6")), switchBefore, "重复路径未选的 switchRoot 不改根");
+  assert.strictEqual(h.client.createCalls.length, createsBefore + 1, "重复路径未选不新建");
+  assert.ok(notificationTexts(h.frames).includes("@workspaceChooseIdentity"), "普通换根仍提示选择");
+  resetQuickPick();
+  console.log("  重复路径未选：新建可显式选择，取消 / 过期不动原会话；普通换根仍不猜 ✓");
 }
 
 // ---------- 7. switchRoot：显式根 + ID 配对；同路径可切到另一个工作区；草稿不动 ----------
@@ -621,6 +696,9 @@ console.log("workspaceIdentity: 按工作区身份选根、复用、认领与重
   const scope = h.c.scopeOfView("one");
   assert.ok(scope, "登记新根后不等 upsert 也能绑定");
   assert.equal(h.c.selectedWorkspaceId("one"), "ws-auto-1");
+  // 同组的改名 / 环境 upsert 尚未列出新会话：不能误清按 ID 创建留下的临时归属。
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: { workspaceId: "ws-auto-1", path: ROOT_A, sessionIds: [] } });
+  assert.equal(h.c.selectedWorkspaceId("one"), "ws-auto-1", "同组 upsert 未列出该会话时保留临时归属");
   assert.ok(h.c.scopeMatchesFrozen(scope, target), "首条发送承认本次登记和建壳的回执");
   h.c.detachStaleBlank("one");
   assert.equal(h.c.viewSessions.get("one"), scope.sessionId);
@@ -655,6 +733,117 @@ console.log("workspaceIdentity: 按工作区身份选根、复用、认领与重
   assert.equal(h.client.createCalls.length, 0, "换流后不能带旧身份创建");
   assert.equal(h.c.scopeMatchesFrozen(scope, target), false, "新部署即使有同名 ID 和目录也不能接收旧提交");
   console.log("  换流淘汰在途工作区身份 ✓");
+}
+
+// create 在飞期间移除 / 完整快照：迟到回执不能重新写回临时归属。
+for (const interrupt of ["remove", "replace"] as const) {
+  const h = makeHarness({ folders: [ROOT_A], managed: [], views: ["one"] });
+  const original = h.client.createSession;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.client.createSession = async (target, reuse) => {
+    const result = await original(target, reuse);
+    await gate;
+    return result;
+  };
+  const pending = h.c.newSession("one");
+  await waitFor(() => h.client.createCalls.length === 1, "create 没有发出");
+  if (interrupt === "remove") {
+    h.c.onWorkspaceFrame({ type: "remove", workspaceId: "ws-auto-1" });
+  } else {
+    h.c.onWorkspaceFrame({ type: "replace", value: { items: [], environments: [], archivedSessionIds: [] } });
+  }
+  release();
+  await pending;
+  assert.equal(h.c.selectedWorkspaceId("one"), undefined, `${interrupt} 期间迟到回执不复活临时归属`);
+  assert.equal(h.c.createdMemberships.size, 0, `${interrupt} 后不留临时归属`);
+  assert.equal(h.c.viewSessions.get("one"), undefined, `${interrupt} 后不绑定已失效身份的空壳`);
+  console.log(`  create 期间 ${interrupt}：迟到回执不写回临时归属 ✓`);
+}
+
+// 恢复未归档空壳：工作区主目录已移出 VS Code 根时保留原空壳，不迁移到别组。
+{
+  const h = makeHarness({
+    folders: [ROOT_A],
+    managed: [managed("ws-a", ROOT_B)],
+    rows: [blank("blank-old", ROOT_A)],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_B, sessionIds: ["blank-old"] }],
+    views: ["one"],
+  });
+  await h.c.refreshSessions();
+  await h.c.restoreViewSession("one", "blank-old");
+  assert.equal(h.c.viewSessions.get("one"), "blank-old", "根外主目录的未归档空壳仍恢复原绑定");
+  assert.equal(h.c.selectedWorkspaceId("one"), "ws-a", "仍归属原工作区，不迁移到别组");
+  assert.equal(h.c.snapshotFor("one").workspace.path, ROOT_A, "仍显示原空壳的创建目录");
+  const creates = h.client.createCalls.length;
+  await h.c.adoptBlankForUnboundViews();
+  assert.equal(h.c.viewSessions.get("one"), "blank-old", "随后自动补壳不改绑");
+  assert.equal(h.client.createCalls.length, creates, "不另建空壳");
+  console.log("  根外主目录恢复未归档空壳：保留原绑定与原创建目录 ✓");
+}
+
+// 无根首次发送：选目录之后必须重开失败流、等有效基线，不能跳过身份判据按 cwd 复用。
+{
+  const picked = mkdtempSync(join(tmpdir(), "dsh-chat-identity-"));
+  const h = makeHarness({ folders: [], rows: [blank("grouped-blank", picked)], views: ["one"] });
+  h.c.target = { kind: "internal" };
+  h.c.workspaceStreamFailed = true;
+  const originalDialog = vscode.window.showOpenDialog;
+  (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => [
+    { fsPath: picked, scheme: "file" },
+  ];
+  try {
+    const pending = h.c.ensureSession("one", { start: true, askDir: true, target: null });
+    await waitFor(() => h.client.workspaceStreams.length === 1, "选目录后没有重开失败的工作区流");
+    h.managed.value = [managed("ws-a", picked)];
+    h.client.workspaceStreams[0]!.onItem({
+      type: "baseline",
+      value: {
+        items: [{ workspaceId: "ws-a", path: picked, title: "ws-a", defaultEnvironmentId: "env", sessionIds: ["grouped-blank"] }],
+        environments: [{ environmentId: "env", resources: [{ kind: "dir", path: picked }], updatedAt: "2026-12-27T00:00:00.000Z" }],
+        archivedSessionIds: [],
+      },
+    });
+    const scope = await pending;
+    assert.ok(scope, "有效基线到达后落到新建的空壳");
+    assert.notEqual(scope.sessionId, "grouped-blank", "不能按 cwd 复用已分组空壳");
+    const created = h.client.createCalls.at(-1);
+    assert.equal(created?.reuse, undefined);
+    assert.equal(created?.target.cwd, picked);
+    assert.equal(created?.target.workspaceId, undefined, "未分组目录不按工作区 ID 创建");
+  } finally {
+    (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = originalDialog;
+    rmSync(picked, { recursive: true, force: true });
+  }
+  console.log("  无根首次发送：选目录后重开失败流并等基线，不按 cwd 复用 ✓");
+}
+
+// 纯环境增量改了未绑定窗口所选工作区的主目录：同步发历史投影并恢复跟随。
+{
+  const h = makeHarness({
+    folders: [ROOT_A, ROOT_B],
+    managed: [managed("ws-a", ROOT_A)],
+    rows: [{ sessionId: "used-B", cwd: ROOT_B, blank: false, updatedAt: 1, running: false }],
+    views: ["one"],
+  });
+  await h.c.refreshSessions();
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: ROOT_B } }, "one");
+  h.c.snapshotFor("one");
+  h.frames.length = 0;
+  h.managed.value = [managed("ws-a", ROOT_B)];
+  h.c.onWorkspaceFrame({
+    type: "environment",
+    environment: { environmentId: "env", resources: [{ kind: "dir", path: ROOT_B }], updatedAt: "2026-12-27T00:00:00.000Z" },
+  });
+  const patch = h.frames
+    .map(({ frame }) => (frame.type === "patch" ? (frame.patch as { history?: Record<string, unknown> }) : undefined))
+    .find((value) => value?.history);
+  assert.ok(patch?.history, "环境增量后同步发历史投影");
+  assert.equal(patch.history.currentCwd, ROOT_B);
+  assert.deepEqual(patch.history.scope, { kind: "current" }, "失效的显式范围恢复跟随");
+  console.log("  环境增量使未绑定窗口主目录 A→B：同步发历史投影并恢复跟随 ✓");
 }
 
 console.log("workspaceIdentity: 全部通过");
