@@ -7,7 +7,7 @@ import { installModifierHeld } from "./modifierHeld";
 import { useAutoScroll } from "./autoScroll";
 import { useReadingPort } from "./readingPlacement";
 import { Composer } from "./components/Composer";
-import { EmptyMeta } from "./components/EmptyMeta";
+import { EmptyMeta, WorkspaceDirDetails } from "./components/EmptyMeta";
 import { HistoryPanel } from "./components/History";
 import { ImagePreviewLayer } from "./components/Images";
 import { ContextMenuLayer } from "./components/ContextMenu";
@@ -21,8 +21,9 @@ import { TrajectoryView } from "./components/Trajectory";
 import { TodoPanel } from "./components/TodoPanel";
 import { ToolbarPreferences } from "./components/ToolbarPreferences";
 import { FileOpenPromptLayer } from "./components/FileOpenDialog";
-import { Spinner } from "./components/primitives";
-import { AppState, useAppState, type PanelKind } from "./state";
+import { WorkspacePanel } from "./components/WorkspacePanel";
+import { Popover, Spinner } from "./components/primitives";
+import { AppState, useAppState, type Action, type PanelKind } from "./state";
 import { fileOpenPolicy } from "./fileOpenPort";
 import { FileOpenPolicyContext } from "./fileOpenPolicyContext";
 import { TODO_PANEL_DEFAULT, todosOpenIn, toggleTodos, type TodoPanelState } from "./todoPanel";
@@ -67,6 +68,11 @@ import { subagentRowFace } from "./subagentRow";
 import { subagentDetailNow, subagentTimingFace } from "./subagentTiming";
 import { subagentCurrentNode, subagentDescendants } from "./subagentTree";
 import { sessionDirBadge } from "./sessionDir";
+import {
+  managedSessionDirBadge,
+  managementHasMultipleDirectories,
+  sessionWorkspaceAttribution,
+} from "./workspaceEntry";
 import { SessionMark, sessionMarkKind } from "./sessionMark";
 import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
 import { CommandLinksContext, type CommandMenuRequest } from "./commandLinks";
@@ -92,7 +98,7 @@ function Header({
   dispatch,
 }: {
   state: AppState;
-  dispatch: (action: HostToWebview | { type: "ui/setPanel"; panel: PanelKind }) => void;
+  dispatch: (action: Action) => void;
 }) {
   const texts = useTexts();
 
@@ -126,7 +132,12 @@ function Header({
           点击展开「顶层会话 + 多层子代理树」；标题后的计数仍在。 */}
       <SessionTitle state={state} agentsBusy={agentsBusy} />
       {/* 只读的执行目录标签跟在标题（与子代理计数）之后。 */}
-      <HeaderDir state={state} />
+      <HeaderDir
+        state={state}
+        onManageWorkspace={(workspaceId) =>
+          dispatch({ type: "ui/openWorkspaceManage", workspaceId })
+        }
+      />
       <span className="header-spacer" />
       <button className="icon-btn" title={texts.newChat} onClick={() => postUserAction({ type: "newSession" })}>
         <IconPlus size={15} />
@@ -171,16 +182,39 @@ function Header({
         desktopConnected={state.desktopConnected === true}
         inEditorTab={state.inEditorTab === true}
         panel={state.panel}
+        workspaceManageable={state.workspace?.management !== undefined}
         dispatch={dispatch}
       />
     </div>
   );
 }
 
-/** 远端短名带执行主机；完整路径和创建目录在悬停时读，不提供切换动作。 */
-function HeaderDir({ state }: { state: AppState }) {
+/**
+ * 标题后的目录标签。
+ *
+ * 远端执行主机、没有明确归属（`management.currentId` 缺失或指向已删除项）时保持
+ * 静态说明，不猜工作区。已有会话归属明确时变成只读详情入口：列出工作区标题、
+ * 会话执行目录、同工作区的其他目录，并直达「管理当前工作区…」——不提供更换目录。
+ * 单根原本隐藏时，管理快照有多个目录 / 工作区也会显示，便于从标题直达管理。
+ */
+function HeaderDir({
+  state,
+  onManageWorkspace,
+}: {
+  state: AppState;
+  onManageWorkspace?: (workspaceId?: string) => void;
+}) {
   const texts = useTexts();
-  const badge = sessionDirBadge(state);
+  const [openKey, setOpenKey] = useState<string>();
+  const management = state.workspace?.management;
+  const existingSession = state.session?.blank === false || state.messages.length > 0;
+  const attribution = existingSession ? sessionWorkspaceAttribution(state) : undefined;
+  const baseBadge = sessionDirBadge(state);
+  const badge =
+    baseBadge ??
+    (attribution && managementHasMultipleDirectories(management)
+      ? managedSessionDirBadge(state)
+      : undefined);
   if (!badge) return null;
   const title = [
     ...(badge.hostId ? [texts.sessionHost(badge.hostId)] : []),
@@ -189,10 +223,52 @@ function HeaderDir({ state }: { state: AppState }) {
       ? [texts.sessionCreationDir(badge.differentCreationDirectory)]
       : []),
   ].join("\n");
-  return (
-    <span className="header-dir" title={title}>
+  const body = (
+    <>
       <IconFolder size={12} />
       <span className="header-dir-name">{badge.name}</span>
+    </>
+  );
+  if (!attribution || !onManageWorkspace) {
+    return (
+      <span className="header-dir" title={title}>
+        {body}
+      </span>
+    );
+  }
+  const popoverKey = [
+    state.session?.id ?? "",
+    attribution.workspace.workspaceId,
+    management?.generation ?? "",
+  ].join("\u0000");
+  const open = openKey === popoverKey;
+  return (
+    <span className="anchor header-dir-anchor">
+      <button
+        type="button"
+        className={`header-dir${open ? " is-open" : ""}`}
+        title={title}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpenKey(open ? undefined : popoverKey)}
+      >
+        {body}
+      </button>
+      <Popover
+        open={open}
+        onClose={() => setOpenKey(undefined)}
+        align="left"
+        drop="down"
+        className="header-dir-popover"
+      >
+        <WorkspaceDirDetails
+          attribution={attribution}
+          onManage={(workspaceId) => {
+            setOpenKey(undefined);
+            onManageWorkspace(workspaceId);
+          }}
+        />
+      </Popover>
     </span>
   );
 }
@@ -576,7 +652,13 @@ function ConnectionBar({ state }: { state: ChatState }) {
  * 空态：一行能力提示 + 两行新会话的元信息（落在哪个目录、用哪套 agent 组装）。
  * 不要问候语与起始卡片。
  */
-function EmptyState({ state }: { state: AppState }) {
+function EmptyState({
+  state,
+  onManageWorkspace,
+}: {
+  state: AppState;
+  onManageWorkspace?: (workspaceId?: string) => void;
+}) {
   const texts = useTexts();
   return (
     <div className="empty">
@@ -586,6 +668,7 @@ function EmptyState({ state }: { state: AppState }) {
         sessionId={state.session?.id}
         agentPresets={state.running || state.subagent || state.agentPresetChoice === "locked" ? undefined : state.agentPresets}
         agentPreset={state.agentPreset}
+        onManageWorkspace={onManageWorkspace}
       />
     </div>
   );
@@ -1179,7 +1262,12 @@ export function App() {
                     发送失败**不**收回那一行（它留在原地、红框、可重发/撤回），所以空态页
                     只在用户主动取消目录选择、正文回输入框之后才回来。 */}
                 {state.messages.length === 0 && visibleEchoes.length === 0 ? (
-                  <EmptyState state={state} />
+                  <EmptyState
+                    state={state}
+                    onManageWorkspace={(workspaceId) =>
+                      dispatch({ type: "ui/openWorkspaceManage", workspaceId })
+                    }
+                  />
                 ) : (
                   <>
                     {/* 「加载更早的历史」：跟随窗口只带 60 条，更早的内容从没进过客户端。
@@ -1320,6 +1408,20 @@ export function App() {
           <NotificationsPanel
             notifications={state.notifications}
             sessionId={sessionId}
+            onClose={closePanel}
+          />
+        ) : null}
+
+        {/* 工作区管理抽屉：入口只有「更多操作」、新会话目录菜单与已有会话目录详情，
+            不另加顶栏按钮。`generation` 变化使抽屉重建；`initialId` 也进 key，跨窗口
+            从「管理当前工作区」进入另一对象时直接重挂到对应编辑。能力丢失时 reducer
+            关闭抽屉，恢复后入口重新可用。 */}
+        {state.panel === "workspaces" && state.workspace?.management ? (
+          <WorkspacePanel
+            key={`${state.workspace.management.generation}:${state.workspaceManageId ?? ""}`}
+            workspace={state.workspace}
+            initialId={state.workspaceManageId}
+            result={state.workspaceResult}
             onClose={closePanel}
           />
         ) : null}

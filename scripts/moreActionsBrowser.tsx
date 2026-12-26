@@ -46,7 +46,11 @@ export async function run(): Promise<{ checks: number }> {
 
   const posted = (globalThis as unknown as { __posted: PostedFrame[] }).__posted;
   const dispatched: DispatchedAction[] = [];
-  const dispatch = (action: { type: "ui/openPanel"; panel: string }): void => {
+  const dispatch = (
+    action:
+      | { type: "ui/openPanel"; panel: string }
+      | { type: "ui/openWorkspaceManage"; workspaceId?: string },
+  ): void => {
     dispatched.push(action);
   };
 
@@ -56,6 +60,7 @@ export async function run(): Promise<{ checks: number }> {
   let texts: Texts = dictionaryFor("zh");
   let desktopConnected = false;
   let inEditorTab = false;
+  let workspaceManageable = false;
   let panel = "none";
   const render = (): void => {
     flushSync(() =>
@@ -65,6 +70,7 @@ export async function run(): Promise<{ checks: number }> {
             desktopConnected={desktopConnected}
             inEditorTab={inEditorTab}
             panel={panel}
+            workspaceManageable={workspaceManageable}
             dispatch={dispatch}
           />
         </TextsContext.Provider>,
@@ -390,6 +396,43 @@ export async function run(): Promise<{ checks: number }> {
       "英文界面条目顺序不变",
     );
     await close();
+
+    // ---------- ⑨ 工作区管理入口：仅管理能力存在时显示，排在消息通知之前 ----------
+    texts = dictionaryFor("zh");
+    workspaceManageable = false;
+    render();
+    await settle();
+    await open();
+    check(item("workspace-manage") === null, "没有工作区管理能力时不渲染工作区管理入口");
+    check(
+      items().map((node) => node.getAttribute("data-action")).join(",") ===
+        "extension-settings,toolbar-preferences,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
+      "没有工作区管理能力时原有条目顺序不变",
+    );
+    await close();
+
+    workspaceManageable = true;
+    render();
+    await open();
+    check(
+      items().map((node) => node.getAttribute("data-action")).join(",") ===
+        "extension-settings,toolbar-preferences,workspace-manage,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
+      "工作区管理排在消息通知之前，其余条目顺序不变",
+    );
+    check(
+      item("workspace-manage")?.textContent === texts.workspaceManage &&
+        item("workspace-manage")?.getAttribute("title") === texts.workspaceManage,
+      "工作区管理条目的文字与完整 title 取词典 workspaceManage",
+    );
+    posted.length = 0;
+    dispatched.length = 0;
+    await act("workspace-manage");
+    check(
+      JSON.stringify(dispatched) === JSON.stringify([{ type: "ui/openWorkspaceManage" }]),
+      `工作区管理打开同一个抽屉：实际 ${JSON.stringify(dispatched)}`,
+    );
+    check(posted.length === 0, "工作区管理入口不发宿主帧");
+    workspaceManageable = false;
 
     return { checks };
   } finally {

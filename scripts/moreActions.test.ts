@@ -39,8 +39,21 @@ const main = read("src", "webview", "main.tsx");
     "顶栏 App.tsx 不再直接渲染浏览器 / 桌面端二选一按钮",
   );
   assert.ok(
-    /<MoreActions\s+desktopConnected=\{state\.desktopConnected === true\}\s+inEditorTab=\{state\.inEditorTab === true\}\s+panel=\{state\.panel\}\s+dispatch=\{dispatch\}\s*\/>/.test(app),
-    "顶栏右侧渲染 MoreActions，并把桌面端连接态、编辑区标签状态、当前面板与视图 dispatch 传进去",
+    /<MoreActions\s+desktopConnected=\{state\.desktopConnected === true\}\s+inEditorTab=\{state\.inEditorTab === true\}\s+panel=\{state\.panel\}\s+workspaceManageable=\{state\.workspace\?\.management !== undefined\}\s+dispatch=\{dispatch\}\s*\/>/.test(app),
+    "顶栏右侧渲染 MoreActions，并把桌面端连接态、编辑区标签状态、当前面板、工作区管理能力与视图 dispatch 传进去",
+  );
+  assert.ok(
+    /workspaceManageable\s*\?[\s\S]{0,220}?id:\s*"workspace-manage"[\s\S]{0,180}?texts\.workspaceManage/.test(more),
+    "工作区管理入口只在宿主提供管理快照时出现，文字取词典 workspaceManage",
+  );
+  assert.ok(
+    more.indexOf('id: "workspace-manage"') > 0 &&
+      more.indexOf('id: "workspace-manage"') < more.indexOf('id: "notifications"'),
+    "工作区管理排在消息通知之前",
+  );
+  assert.ok(
+    /dispatch\(\{ type: "ui\/openWorkspaceManage" \}\)/.test(more),
+    "工作区管理进入与其它入口共用的 workspaces 抽屉",
   );
   assert.ok(
     /id: "open-in-editor"[\s\S]{0,160}?texts\.openInEditor/.test(more),

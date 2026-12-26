@@ -90,6 +90,93 @@
   white-space: nowrap;
 }
 
+/* 已有会话、归属明确时目录标签是只读详情入口（不是目录切换器）。锚点沿用
+   静态标签的收缩宽度；详情浮层固定到视口内，窄侧栏不随标签位置向右溢出。 */
+.header-dir-anchor {
+  flex: 0 0.35 auto;
+  min-width: 0;
+  max-width: min(36%, calc(160 * var(--dp)));
+  margin-inline-start: calc(4 * var(--dp));
+}
+
+.header-dir-anchor > .header-dir {
+  flex: 0 1 auto;
+  max-width: 100%;
+  margin-inline-start: 0;
+}
+
+button.header-dir:hover,
+button.header-dir.is-open {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.header-dir-anchor .popover.header-dir-popover {
+  position: fixed;
+  top: calc(38 * var(--dp));
+  left: calc(8 * var(--dp));
+  right: auto;
+  bottom: auto;
+  z-index: 29;
+  width: min(calc(360 * var(--dp)), calc(100vw - calc(16 * var(--dp))));
+  min-width: 0;
+  max-width: calc(100vw - calc(16 * var(--dp)));
+  max-height: min(60vh, calc(420 * var(--dp)));
+}
+
+.workspace-dir-details {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--dp));
+  min-width: 0;
+}
+
+.workspace-dir-title {
+  padding: 0 calc(6 * var(--dp)) calc(2 * var(--dp));
+  color: var(--fg);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-dir-line {
+  padding: 0 calc(6 * var(--dp));
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-dir-folders {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workspace-dir-folder {
+  display: flex;
+  align-items: center;
+  gap: calc(5 * var(--dp));
+  min-width: 0;
+  padding: calc(2 * var(--dp)) calc(6 * var(--dp));
+  color: var(--description);
+  font-size: var(--font-size-xs);
+}
+
+.workspace-dir-folder > svg {
+  flex: 0 0 auto;
+}
+
+.workspace-dir-folder > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .header-spacer {
   flex: 1 1 auto;
   min-width: 0;
@@ -4134,6 +4221,9 @@ button.changes-card-head:hover .changes-card-chevron,
 .app.is-mini .header-dir {
   display: none;
 }
+.app.is-mini .header-dir-anchor {
+  display: none;
+}
 .app.is-mini .icon-btn[data-mini="hide"] {
   display: none;
 }
@@ -4413,6 +4503,18 @@ button.meta-chip:hover {
 /* 末段（目录名 / 预设名）：不参与收缩 */
 .meta-name {
   flex: 0 0 auto;
+}
+
+/* 附加目录数量（+N）：目录胶囊与根菜单共用同一枚不参与收缩的计数徽标。 */
+.workspace-extra-count {
+  flex: 0 0 auto;
+  padding: 0 calc(4 * var(--dp));
+  border-radius: var(--radius-pill);
+  background: var(--badge-bg);
+  color: var(--badge-fg);
+  font-size: var(--font-size-2xs);
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
 /* ---- agent 预设菜单（空态页那枚下拉框里的卡片） ---- */

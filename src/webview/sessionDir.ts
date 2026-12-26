@@ -1,7 +1,8 @@
 import type { SessionSummaryView, WorkingDirectoryHostView, WorkspaceView } from "../shared/chat";
 import { basenameWorkspacePath, directoryPathKey, isWindowsStylePath } from "../shared/workspacePath";
 
-function directoryShortName(directory: string): string {
+/** 目录短名：盘根与 `/` 保留原拼写；POSIX 目录名里的反斜杠不当分隔符。 */
+export function directoryShortName(directory: string): string {
   // POSIX 目录名可以包含反斜杠。盘根和 / 没有末段，保留根的原来拼写。
   const windows = isWindowsStylePath(directory);
   const trimmed = directory.replace(windows ? /[/\\]+$/u : /\/+$/u, "");
