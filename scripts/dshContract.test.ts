@@ -233,6 +233,146 @@ export interface ModelSelection {
 }
 console.log("dshContract: 类型面抽取（interface 成员 / 联合分支 / 嵌套结构 / 注释剥离） ✓");
 
+// ---------- 3.1 括号联合类型：跨版本等价声明不误报，真实成员变化与后续声明都不丢 ----------
+
+/**
+ * 真实 npm 产物 `@deepseek-ai/dsh-subagent@0.4.0-alpha.1` → `0.4.0-alpha.2` 的
+ * `lib/types/control-types.d.ts` 里，`SubagentListEntry` 只给第一个交叉分支加了一对括号，
+ * 联合的两个分支和每个成员都没变。旧抽取器把声明起点放在第一个 `{` 上，`[^{;]*` 还会吃掉
+ * `{` 之前的 `(` 与 `SubagentCatalogRow &`；括号联合首分支结尾的 `}) | {` 让净深度归零，
+ * 随后一条 `readonly ...;` 被当成结尾，整段 diagnostic 分支被截掉，报出假 P0。
+ */
+const SUBAGENT_CHILD_BRANCH = `SubagentCatalogRow & {
+    readonly kind: 'child';
+    readonly hasChildren: boolean;
+}`;
+const SUBAGENT_DIAGNOSTIC_BRANCH = `{
+    readonly kind: 'diagnostic';
+    readonly id: SessionId;
+    readonly reason: 'corrupt' | 'unsupported' | 'unavailable';
+}`;
+const subagentTypes = (parenthesizeChild: boolean): string => `
+export type SubagentCatalogRow = {
+    readonly id: SessionId;
+    readonly activity: 'running' | 'inactive';
+} & KnownSubagentCatalogFields;
+export type SubagentListEntry = ${parenthesizeChild ? `(${SUBAGENT_CHILD_BRANCH})` : SUBAGENT_CHILD_BRANCH} | ${SUBAGENT_DIAGNOSTIC_BRANCH};
+export type SubagentAddress = {
+    readonly parentSessionId: SessionId;
+    readonly childSessionId: SessionId;
+} & ({
+    readonly mode: 'one-shot';
+} | {
+    readonly mode: 'continuable';
+} | {
+    readonly mode: 'unknown';
+});
+export type SubagentDelivery = 'queue' | 'steer';
+`;
+
+{
+  const unparenthesized = extractTypeContract([{ path: "lib/types/control-types.d.ts", text: subagentTypes(false) }]);
+  const parenthesized = extractTypeContract([{ path: "lib/types/control-types.d.ts", text: subagentTypes(true) }]);
+  assert.deepStrictEqual(
+    Object.keys(parenthesized).sort(),
+    ["SubagentAddress", "SubagentCatalogRow", "SubagentDelivery", "SubagentListEntry"],
+    "括号联合声明后面的声明不能被吞掉",
+  );
+  assert.deepStrictEqual(parenthesized, unparenthesized, "只给交叉分支加括号的等价声明必须归一化成同一份类型文本");
+
+  const entry = parenthesized["SubagentListEntry"]?.[0] ?? "";
+  assert.strictEqual(parenthesized["SubagentListEntry"]?.length, 1, "整个括号联合是一条右值");
+  assert.ok(entry.includes("SubagentCatalogRow &"), "右值从 = 之后抽取，交叉前缀不能丢");
+  assert.ok(entry.includes("kind: 'diagnostic'"), "括号联合的第二个分支不能被截断");
+  assert.ok(entry.includes("reason: 'corrupt' | 'unsupported' | 'unavailable'"), "整个右值要读到顶层分号");
+  assert.ok(!entry.includes("SubagentAddress"), "右值到自己的顶层分号结束，不吞后续声明");
+  assert.ok(parenthesized["SubagentAddress"]?.[0]?.includes("'unknown'"), "联合后的下一条类型别名仍要完整抽取");
+  assert.deepStrictEqual(parenthesized["SubagentDelivery"], ["'queue' | 'steer';"], "字面量联合要完整抽取，不能只剩分号");
+}
+
+{
+  const snapshotOfSubagent = (version: string, text: string): ContractSnapshot =>
+    snapshot(version, {
+      "@deepseek-ai/dsh-subagent": { endpoints: {}, events: [], types: extractTypeContract([{ path: "lib/types/control-types.d.ts", text }]) },
+    });
+  const consumedEntry: ConsumptionSurface = { endpoints: new Set(), events: new Set(), types: new Set(["SubagentListEntry"]) };
+  const before = snapshotOfSubagent("0.4.0-alpha.1", subagentTypes(false));
+  const after = snapshotOfSubagent("0.4.0-alpha.2", subagentTypes(true));
+  assert.deepStrictEqual(
+    diffSnapshots(before, after, consumedEntry),
+    [],
+    "跨版本只是给联合的交叉分支加括号：消费中的 SubagentListEntry 不能报 P0 / P1",
+  );
+
+  const renamed = snapshotOfSubagent(
+    "0.4.0-alpha.2",
+    subagentTypes(true).replace("readonly hasChildren: boolean;", "readonly hasDescendants: boolean;"),
+  );
+  const renameChange = diffSnapshots(before, renamed, consumedEntry).find(
+    (change) => change.kind === "type-members" && change.name === "SubagentListEntry",
+  );
+  assert.strictEqual(renameChange?.level, "P0", "括号联合里真实成员改名仍要报 P0");
+  assert.ok(renameChange?.detail.includes("Descendants"), "差异要指出被改的成员");
+
+  const added = snapshotOfSubagent(
+    "0.4.0-alpha.2",
+    subagentTypes(true).replace("readonly hasChildren: boolean;", "readonly hasChildren: boolean;\n    readonly label?: string;"),
+  );
+  assert.strictEqual(
+    diffSnapshots(before, added, consumedEntry).find(
+      (change) => change.kind === "type-members-added" && change.name === "SubagentListEntry",
+    )?.level,
+    "P1",
+    "括号联合里真实新增成员仍要报 P1（只新增不是破坏）",
+  );
+
+  const headChanged = snapshotOfSubagent(
+    "0.4.0-alpha.2",
+    subagentTypes(true).replace("SubagentCatalogRow & {", "SubagentCatalogRow | {"),
+  );
+  assert.strictEqual(
+    diffSnapshots(before, headChanged, consumedEntry).find(
+      (change) => change.kind === "type-members" && change.name === "SubagentListEntry",
+    )?.level,
+    "P0",
+    "交叉前缀变了也必须检出（不能为去噪把前缀丢掉）",
+  );
+}
+
+{
+  const typesOf = (text: string) => extractTypeContract([{ path: "lib/types/normalize.d.ts", text }]);
+  assert.deepStrictEqual(
+    typesOf("export type IntersectionOfUnion = (A & B) | C;").IntersectionOfUnion,
+    typesOf("export type IntersectionOfUnion = A & B | C;").IntersectionOfUnion,
+    "联合分支外层的交叉括号是冗余括号，归一化成同一文本",
+  );
+  assert.deepStrictEqual(
+    typesOf("export type WholeGroup = (A | B);").WholeGroup,
+    typesOf("export type WholeGroup = A | B;").WholeGroup,
+    "包住整个右值的括号是冗余括号",
+  );
+  assert.notDeepStrictEqual(
+    typesOf("export type Precedence = (A | B) & C;").Precedence,
+    typesOf("export type Precedence = A | B & C;").Precedence,
+    "改变优先级的括号必须保留：不能一律剥掉所有括号",
+  );
+
+  const sameLine = typesOf("export type First = (A & { x: string }) | { y: number }; export type Second = 'queue' | 'steer';");
+  assert.deepStrictEqual(sameLine.First, ["A & { x: string } | { y: number };"], "右值读到自己的顶层分号为止");
+  assert.deepStrictEqual(sameLine.Second, ["'queue' | 'steer';"], "同一行上的后续声明不能被吞掉");
+
+  const punctuation = typesOf("export type Punctuation = '};' | '{' | ')' | '(';");
+  assert.deepStrictEqual(punctuation.Punctuation, ["'};' | '{' | ')' | '(';"], "字符串字面量里的括号与分号不参与配对");
+
+  const generic = typesOf("export type Wrapped<T extends (...args: any[]) => void = () => void> = (T & { readonly once: boolean }) | null;");
+  assert.deepStrictEqual(
+    generic.Wrapped,
+    ["T & { readonly once: boolean } | null;"],
+    "带泛型参数（含箭头默认值）的类型别名仍从 = 之后开始抽取",
+  );
+}
+console.log("dshContract: 括号联合类型（等价声明不误报 / 真实成员变化可检出 / 后续声明不被吞） ✓");
+
 // ---------- 4. 差异分级：消费面上的变化才是 P0 ----------
 
 function snapshot(version: string, packages: ContractSnapshot["packages"], missing: string[] = []): ContractSnapshot {

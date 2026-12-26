@@ -141,8 +141,10 @@ export interface ContractSnapshot {
  *
  * 3：支持 alpha.3 起 `createTypertRemoteInfo({ methods })` 的描述符骨架（旧版是顶层
  * `invocations: [ … ]`），并把参数线上名按 `wire ?? name` 还原。
+ * 4：`type` 别名从 `=` 之后完整抽取右值（不再丢掉 `{` 之前的交叉 / 括号前缀），
+ *    并归一化联合 / 交叉分支外层的冗余括号；旧的类型快照缓存不可复用。
  */
-export const SNAPSHOT_FORMAT_VERSION = 3;
+export const SNAPSHOT_FORMAT_VERSION = 4;
 
 const EMPTY_PACKAGE: PackageContract = { endpoints: {}, events: [], types: {} };
 
@@ -757,15 +759,65 @@ interface Declaration {
 
 function declarationsOf(text: string): Declaration[] {
   const out: Declaration[] = [];
-  const pattern = /export (?:declare )?(interface|type) ([A-Za-z0-9_$]+)[^{;]*/g;
+  const pattern = /export (?:declare )?(interface|type) ([A-Za-z0-9_$]+)/g;
   for (const match of text.matchAll(pattern)) {
     const kind = match[1];
     const name = match[2];
-    const start = (match.index ?? 0) + match[0].length;
-    const members = kind === "interface" ? membersOfBlock(text, start) : [statementText(text, start)];
-    if (members.length > 0) out.push({ name, members });
+    const afterName = (match.index ?? 0) + match[0].length;
+    if (kind === "interface") {
+      const members = membersOfBlock(text, afterName);
+      if (members.length > 0) out.push({ name, members });
+      continue;
+    }
+    // 旧正则把 `{` / `;` 之前的右值前缀整段吃掉：`type X = A & {` 从 `{` 起算，
+    // `type X = (A & {` 会把开头的 `(` 丢掉。起点必须是 `=` 之后，才能保留交叉前缀与配对。
+    const start = typeValueStart(text, afterName);
+    if (start === -1) continue;
+    const value = statementText(text, start);
+    if (value !== "") out.push({ name, members: [value] });
   }
   return out;
+}
+
+/**
+ * `type X … =` 的右值起点。名字后的泛型参数（可含 `=` 默认值与 `=>`）先按尖括号配对跳过；
+ * 认不出 `=` 时不猜，直接跳过（`export type { X } from …` 之类的转发本来就不会匹配到名字）。
+ */
+function typeValueStart(text: string, afterName: number): number {
+  let cursor = skipTrivia(text, afterName);
+  if (text[cursor] === "<") {
+    const close = matchTypeParameterList(text, cursor);
+    if (close === -1) return -1;
+    cursor = skipTrivia(text, close + 1);
+  }
+  if (text[cursor] !== "=") return -1;
+  return cursor + 1;
+}
+
+/** 找与 `openIndex` 处 `<` 配对的 `>`；`=>` 是箭头不是右尖括号，字符串里的尖括号不算。 */
+function matchTypeParameterList(text: string, openIndex: number): number {
+  let depth = 0;
+  let cursor = openIndex;
+  while (cursor < text.length) {
+    const character = text[cursor];
+    if (character === '"' || character === "'" || character === "`") {
+      const end = skipStringLiteral(text, cursor);
+      if (end === -1) return -1;
+      cursor = end;
+      continue;
+    }
+    if (character === "=" && text[cursor + 1] === ">") {
+      cursor += 2;
+      continue;
+    }
+    if (character === "<") depth += 1;
+    else if (character === ">") {
+      depth -= 1;
+      if (depth === 0) return cursor;
+    }
+    cursor += 1;
+  }
+  return -1;
 }
 
 /** 读 `{ ... }` 里的成员：按花括号深度切，成员文本连同其嵌套结构一起归一化。 */
@@ -790,18 +842,124 @@ function membersOfBlock(text: string, start: number): string[] {
   return members;
 }
 
-/** 读 `type X = ...;` 的右值直到深度归零的分号。 */
+/**
+ * 读 `type X = …;` 的右值：从 `=` 之后开始，按 `{}` `()` `[]` 深度找顶层分号。
+ * 字符串字面量里的括号 / 分号不参与配对；首分支被括号包住的联合 `(A & {…}) | {…}`
+ * 不会再把 `}) | {` 的净深度当成语句结尾。末尾分号前会归一化冗余括号。
+ */
 function statementText(text: string, start: number): string {
-  const buffer: string[] = [];
   let depth = 0;
-  for (const raw of text.slice(start).split("\n")) {
-    const line = raw.trim();
-    if (line === "") continue;
-    buffer.push(line);
-    depth += countOf(line, "{", "}") + countOf(line, "(", ")") + countOf(line, "[", "]");
-    if (depth <= 0 && line.endsWith(";")) break;
+  let cursor = start;
+  let end = text.length;
+  while (cursor < text.length) {
+    const character = text[cursor];
+    if (character === '"' || character === "'" || character === "`") {
+      const next = skipStringLiteral(text, cursor);
+      cursor = next === -1 ? text.length : next;
+      continue;
+    }
+    if (character === "{" || character === "(" || character === "[") depth += 1;
+    else if (character === "}" || character === ")" || character === "]") depth = Math.max(0, depth - 1);
+    else if (character === ";" && depth === 0) {
+      end = cursor + 1;
+      break;
+    }
+    cursor += 1;
   }
-  return buffer.join(" ").replace(/\s+/g, " ").trim();
+  const raw = text.slice(start, end).replace(/\s+/g, " ").trim();
+  if (!raw.endsWith(";")) return raw;
+  return `${canonicalTypeText(raw.slice(0, -1))};`;
+}
+
+type TypeNesting = "top" | "union" | "intersection";
+
+/**
+ * 归一化类型右值里不改变语义的冗余括号：`(A & B) | C` 与 `A & B | C` 是同一类型，
+ * TypeScript 只是给联合的交叉分支补了一对括号，不该被当成成员变化。仅当括号整体包住
+ * 当前联合 / 交叉操作数，且去掉后优先级不变（内部无顶层 `=>` / 条件类型的 `?`，
+ * 交叉分支内也没有 `|`）时才去掉；`(A | B) & C` 这种改变语义的括号必须保留。
+ */
+function canonicalTypeText(text: string): string {
+  return canonicalTypeIn(text, "top");
+}
+
+function canonicalTypeIn(text: string, nesting: TypeNesting): string {
+  let value = text.trim();
+  for (;;) {
+    const inner = singleGroupInner(value);
+    if (inner === undefined || !groupIsRedundant(inner, nesting)) break;
+    value = inner.trim();
+  }
+  if (value === "") return value;
+  const unionParts = topLevelTypeParts(value, "|");
+  if (unionParts.length > 1) {
+    return unionParts
+      .map((part) => canonicalTypeIn(part, "union"))
+      .filter((part) => part !== "")
+      .join(" | ");
+  }
+  const intersectionParts = topLevelTypeParts(value, "&");
+  if (intersectionParts.length > 1) {
+    return intersectionParts.map((part) => canonicalTypeIn(part, "intersection")).join(" & ");
+  }
+  return value;
+}
+
+/** 整个右值或整个操作数恰好是一对括号时取其内部；`(x: string) => void` 的首对括号不是分组。 */
+function singleGroupInner(text: string): string | undefined {
+  if (text[0] !== "(") return undefined;
+  const close = matchBracket(text, 0);
+  if (close !== text.length - 1) return undefined;
+  return text.slice(1, close);
+}
+
+function groupIsRedundant(inner: string, nesting: TypeNesting): boolean {
+  if (nesting === "top") return true;
+  if (hasTopLevelTypeToken(inner, "=>") || hasTopLevelTypeToken(inner, "?")) return false;
+  if (nesting === "intersection" && hasTopLevelTypeToken(inner, "|")) return false;
+  return true;
+}
+
+function hasTopLevelTypeToken(text: string, token: string): boolean {
+  return topLevelTypeParts(text, token).length > 1;
+}
+
+/**
+ * 按顶层的 `|` / `&` / `=>` / `?` 切分类型文本：跳过字符串字面量，括号与泛型实参里的
+ * 同名符号不算顶层（`Record<string, A | B>`、`'{' | '}'` 都不切开）。`=>` 连同 `>` 一起
+ * 跳过，避免把箭头当成泛型右尖括号。
+ */
+function topLevelTypeParts(text: string, token: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let cursor = 0;
+  while (cursor < text.length) {
+    const character = text[cursor];
+    if (character === '"' || character === "'" || character === "`") {
+      const end = skipStringLiteral(text, cursor);
+      cursor = end === -1 ? text.length : end;
+      continue;
+    }
+    if (character === "=" && text[cursor + 1] === ">") {
+      if (token === "=>" && depth === 0) {
+        parts.push(text.slice(start, cursor));
+        start = cursor + 2;
+      }
+      cursor += 2;
+      continue;
+    }
+    if (character === "{" || character === "(" || character === "[" || character === "<") depth += 1;
+    else if (character === "}" || character === ")" || character === "]" || character === ">") {
+      if (depth > 0) depth -= 1;
+    } else if (depth === 0 && character === token) {
+      parts.push(text.slice(start, cursor));
+      start = cursor + 1;
+    }
+    cursor += 1;
+  }
+  parts.push(text.slice(start));
+  return parts;
 }
 
 function countOf(line: string, open: string, close: string): number {
