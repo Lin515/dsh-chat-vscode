@@ -73,10 +73,11 @@ const CREDENTIALS = [
 /** 桌面端可执行文件（中性夹具路径）。 */
 const EXE = "C:\\Apps\\DSH Desktop\\dsh-desktop.exe";
 
-/** 一条真实的 spawn 形态：Electron 以 Node 模式跑 `dsh-desktop-host` 的入口。 */
+/** Electron 传入入口、运行时目录、项目目录与默认运行时占位；监听参数由宿主内部设置。 */
+const RUNTIME = "C:\\Apps\\DSH Desktop\\runtime";
 const HOST_COMMAND =
-  `"${EXE}" --expose-internals C:\\Apps\\DSH Desktop\\resources\\app.asar.unpacked\\node_modules\\` +
-  "@deepseek-ai\\dsh-desktop-host\\lib\\index.js --host 127.0.0.1 --port 0";
+  `"${EXE}" --expose-internals "${RUNTIME}\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\index.js" ` +
+  `"${RUNTIME}" "C:\\Profiles\\desktop" ""`;
 
 // ---------- 1. 认人 ----------
 

@@ -36,26 +36,15 @@
 | 角色 | 事实 |
 |---|---|
 | Electron 主进程 | 持有窗口、`dsh-app://` 品牌协议，以及到内置服务的转发 |
-| DSH 子进程 | Electron 以 Node 模式 spawn，入口是 `@deepseek-ai/dsh-desktop-host`；profile 为 `<DSH_HOME>/profiles/desktop`，固定 `--host 127.0.0.1 --port 0`，端口每次启动随机 |
+| DSH 子进程 | Electron 以 Node 模式启动 `@deepseek-ai/dsh-desktop-host`，传入运行时和项目目录。宿主内部绑定回环地址，端口默认由系统分配，也可由配置覆盖；发现逻辑不依赖命令行中的监听参数 |
 | 服务启动时机 | `main()` 的 `reconcileBackend()` 在应用 ready 后即启动，**不依赖登录或进入 workspace**；停在欢迎页时服务同样在跑 |
-| 服务重启时机 | 安装更新会停掉宿主再拉起替换宿主，**端口与凭据都会变** |
+| 服务重启时机 | 安装更新会替换宿主；桌面私有凭据重新生成，端口可能改变 |
 | 单实例 | `claimDesktopSingleInstance`：重复启动只聚焦已有窗口，不开第二套服务 |
 | profile 归属 | desktop profile 由应用独占（见上节），扩展只读它的端点，不写它的配置 |
 
-## 启动令牌拿不到（设计如此）
+## 桌面私有认证与扩展接入
 
-链条每一环都堵住，不是"没找对地方"：
-
-| 环节 | 事实 |
-|---|---|
-| 生成 | `browser-auth` 的 `processLaunchToken` 用 `randomBytes(32)`，存在进程内 `WeakMap`，随进程生灭 |
-| 唯一出口 | `BrowserAuth.authenticatedUrl()` 把它拼进 URL 查询参数 |
-| 交付 | desktop-host 把含令牌的 `ready.url` 经 IPC 发给 Electron 主进程 |
-| 落地 | 主进程只在内存留 `hostUrl` / `hostCookie`，`authenticateWebHost` 用普通 `fetch` 换 cookie，`forwardWebRequest` 转发时自己写 Cookie 头 |
-| 隔离 | 转发响应剔除 `set-cookie`（`WITHHELD_RESPONSE_HEADERS`）；窗口加载的是 `dsh-app://app/`，从不加载带令牌的 URL。令牌与 cookie 都没进过 Chromium 的 cookie 库，渲染进程拿不到 |
-| 无旁路 | 没有 url-file / 环境变量 / CLI 开关；`printUrl` 打印的那行进的是子进程 stdout → Electron 主进程 stdout（打包 GUI 无可用控制台）；`DSH_WEB_URL` 是不含凭据的广告地址；未开 remote debugging |
-
-结论：扩展不可能"要"到令牌，只能自铸等价凭据。
+DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主交付独立凭据。桌面窗口不再通过浏览器启动令牌换票，`ready` 的普通 URL 也不授予访问权。扩展不接触桌面私有凭据，仍依赖宿主另行提供的浏览器认证。两条链路共享服务进程，不代表共享登录身份。
 
 ## 接入凭据：用本机签名密钥自铸浏览器会话 cookie
 
@@ -63,13 +52,11 @@
 
 - 位置：`<DSH_HOME>/.credentials.yaml` 的 `records` 下 `client-connection/browser-session`；`payload.secret` 是 32 字节 base64url（`STORED_SECRET_VERSION` 为 1），由服务端首次启动时生成，跨重启不变，桌面端与 `dsh web` 共用。
 - cookie 形状（`browser-auth`）：名字 `dsh-auth-` + base64url(sha256(authority))；值 `v1.` + base64url(JSON{version, authority, issuedAt, expiresAt}) + `.` + base64url(HMAC-SHA256(secret, 该 JSON 串))。`COOKIE_PAYLOAD_VERSION` 为 1。
-- 验签本身是无状态的：`BrowserAuth.authenticate` 重算签名、比对 `authority`、检查有效期，不查发放台账。谁有密钥谁就能签出合法票（但通过认证后会留下设备绑定，见下一条）。
+- 上述四字段是扩展使用的旧版 v1 形状。0.4.0-rc.1 的 Token 仍兼容缺少 `nonce` 和设备信息的旧票；准入除签名、`authority` 与有效期外还受登录撤销记录约束。已撤销的票不能访问受保护路由，无法确认撤销状态时服务可能临时不可用。
 - 有效期上限：请求的 `expiresAt - issuedAt` 不得超过 `connection` 行的 `cookieMaxAgeDays`（默认 30）。
 - **每张新票都会留下一条设备绑定**（桌面端 0.3.0-rc.4 实测）：服务端把通过认证的票按指纹记进凭据记录 `host-authentication-token/device-credentials-*`，满有效期才清，每加一条都重写整份 `.credentials.yaml`。所以扩展**复用已签的票**（`attachDesktopHost`「复用已签的票」）：同一扩展宿主里端点与密钥没变、剩余有效期超过 `COOKIE_REUSE_MARGIN_MS`，就不签新票。若每次心跳探测都现签，绑定会随探测次数持续累积、凭据文件也会被反复整份重写；曾经的心跳现签实现因此把宿主拖到探测超时。票只在内存里缓存，缓存记录端点权威、密钥摘要、票头与过期时刻，不存密钥原文，也不落盘。
 - authority 必须与请求 `Host` 完全一致：统一用 `127.0.0.1:<port>`，不与 `localhost` 混用，否则票只对另一个地址有效。
-- 通道覆盖：`rpc-host` 的 `admit()` 先认 v1 浏览器 cookie（`isAuthenticated`），再退到 v2 操作者 cookie（`authenticateApi`），因此一元 HTTP 与 `/api/remote.mux` 升级握手都认这张票。
-- 信任栅栏：`isTrustedApiRequest` 接受 loopback Host，且无 `Origin` 时放行（扩展是 Node 客户端，不带 Origin）。
-- 身份语义：v1 票对应进程内**共享的 `browserPeer`**（`rpc-host`），principal 为 owner、`interactions` 默认 `answer`——与桌面端窗口转发请求所用的是同一个 peer。审批与提问可能同时出现在桌面端窗口与扩展，任一侧作答都算作答；这与扩展连外部 `dsh web` 时与浏览器标签页并存的情形相同，不是新语义。
+- 通道覆盖：扩展对一元 HTTP 和 `/api/remote.mux` 升级握手使用同一浏览器凭据。服务端分别裁决请求准入，不能从端口可达推导认证成功。
 - 已核对：安装产物的 0.2.1-rc.2 与 checkout 的常量一致（cookie 前缀、v1 载荷、记录键、密钥长度）；对等版本的本机 loopback 服务实测：无票 `GET /` 401，自铸票 `GET /` 200、`POST /api/settings/describe` 返回 `ok:true`、`WS /api/remote.mux` 握手 101。
 
 ## 端点发现
@@ -121,7 +108,7 @@
 
 ## 浏览器访问：更多操作中的桌面端入口
 
-桌面端内置服务**对浏览器是关着的**：入口层对非 `dsh-app://app` 的来源直接回 403，转发时还剔掉 `set-cookie`；浏览器能碰到的只有宿主那条回环端口，而它无票一律 401（票的两条来路见上「启动令牌拿不到」与「接入凭据」）。扩展自铸的票服务端认，但**塞不进浏览器**——没有跨源写 cookie 的手段，`openExternal` 也带不了请求头。
+桌面端的普通回环 URL 不包含认证信息。`openExternal` 不能附加认证请求头，扩展也不向外部浏览器转交桌面或浏览器凭据，见「桌面私有认证与扩展接入」。
 
 当前连接为**桌面端内置服务**时（`ChatState.desktopConnected`：这一轮建起客户端的那份服务信息归属为 `desktop`），顶栏「更多操作」菜单中的浏览器入口替换为「打开 DSH 桌面端」。选择后启动桌面端应用或聚焦已有窗口，**不改变连接**；发现与重连仍由 `ensure()` 负责。仅选中桌面端但尚未连接时，菜单仍显示浏览器入口。「在编辑器中打开」也位于菜单最后一组，排在浏览器 / 桌面端入口上方；编辑区标签组会话不显示，侧栏与辅助栏会话显示。
 
@@ -137,20 +124,20 @@
 | 读不到密钥（记录不存在，例如从未启动过任何 web / 桌面端服务） | 判不可连接、回按钮态并说明，不重试 |
 | 启动类（可执行文件起不来、拉起后等不到就绪、**刚起来就退出**） | 判启动类失败，回按钮态 + 原因，**不自动重试**（避免 spawn 风暴），与内部那套的启动类口径一致。早退（`@desktopExited`）与等满上限（`@desktopNotReady`）分开报，前者不必白等满上限 |
 | 端口消失（桌面端退出）/ 无匹配进程 / 端口不是 DSH | **不是终结**：留在「正在连接…」，下个心跳重新发现（≤10 秒一次的探测），直到连上或用户点「停止连接」——与内部后台失踪时的口径一致 |
-| 更新重启宿主 | 端口与凭据同时变：已连接中途断线时，桌面端目标的重建**重新发现**（比对的端点是刚探到的那一份，不是上次 `ensure()` 留下的） |
+| 更新重启宿主 | 已连接中途断线时，桌面端目标的重建**重新发现**（比对的端点是刚探到的那一份，不是上次 `ensure()` 留下的） |
 | 验票时地址已不可达 | 按"没找到服务"处理（不是"票被拒"）：可能是宿主刚被换掉 |
 
 ## 安全与凭据处置
 
 - 读 `.credentials.yaml` 等于读服务端签名私钥：只在发现流程内短活持有，用后即弃；不进日志（走 `redactSecrets`）、不进界面、不进错误详情，失败只报"读不到凭据"。
-- 票按凭据对待（同外部会话 cookie）：**只在内存里持有**，扩展宿主退出即弃；缓存只记密钥摘要，不存密钥原文。**刻意不落 SecretStorage**——端口每次启动都变（安装更新还会换宿主），按固定键长期缓存一张过期的票只会误导。
+- 票按凭据对待（同外部会话 cookie）：**只在内存里持有**，扩展宿主退出即弃；缓存只记密钥摘要，不存密钥原文。**不落 SecretStorage**：端口可能变化，不能按固定键长期复用。
 - 发现只读进程表与 socket、只发只读一元调用；不执行任何进程操作（不杀、不改、不写入桌面端 profile）。
 - 桌面端的 stdout / stderr 落到会合目录里的 `desktop.log`（0o600，与那份 `supervisor.log` 同权限，目录 0o700）：里面可能有它自己打印的带令牌地址，所以**只在失败时**取尾巴进日志、经 `redactSecrets`；这份文件不进界面、不进错误详情。
 - `<DSH_HOME>/.credentials.yaml` 的权限由服务端保证，扩展不改它。
 
 ## 兼容与版本风险
 
-- 依赖的都不是公开契约：cookie 名字前缀、v1 载荷、HMAC 口径、凭据记录键属 `dsh-client-connection` 内部实现，不在 `CONTRACT_PACKAGES` 里；`dsh-desktop-host` 的入口路径与 spawn 形态属桌面端实现（`host-process`）。两者都要按仓库惯例在[版本兼容](<dsh-compat.md>)登记为兼容分支：起算日 + 两个月后的复核 / 移除期限，并随官方版本对拍。
+- 浏览器认证的内部形状与桌面宿主的启动形态都不是公开契约，也不在自动快照的覆盖范围内。两者仍是接入桌面端的必要条件，须在[版本兼容](<dsh-compat.md>)登记并随官方版本人工复核。
 - 基准提升时，除契约快照外要额外核对本文点名的常量：cookie 前缀、`COOKIE_PAYLOAD_VERSION` / `STORED_SECRET_VERSION`、凭据记录键、`dsh-desktop-host` 入口、候选端口的无票响应与验票端点。
 
 ## 验证方式
