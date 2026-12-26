@@ -281,6 +281,34 @@ async function waitFor(predicate: () => boolean, message: string): Promise<void>
   assert.fail(message);
 }
 
+const minuteAt = (minute: number): string => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+
+function registryRow(workspaceId: string, updatedAt: string, sessionIds: string[]): Record<string, unknown> {
+  return {
+    workspaceId,
+    path: ROOT_A,
+    title: workspaceId,
+    defaultEnvironmentId: `env-${workspaceId}`,
+    sessionIds,
+    updatedAt,
+  };
+}
+
+function registryBaseline(items: Record<string, unknown>[]): Record<string, unknown> {
+  return {
+    type: "baseline",
+    value: {
+      items,
+      environments: items.map((item) => ({
+        environmentId: item.defaultEnvironmentId,
+        resources: [{ kind: "dir", path: item.path }],
+        updatedAt: item.updatedAt,
+      })),
+      archivedSessionIds: [],
+    },
+  };
+}
+
 function notificationTexts(frames: Captured[]): string[] {
   const texts: string[] = [];
   for (const { frame } of frames) {
@@ -844,6 +872,201 @@ for (const interrupt of ["remove", "replace"] as const) {
   assert.equal(patch.history.currentCwd, ROOT_B);
   assert.deepEqual(patch.history.scope, { kind: "current" }, "失效的显式范围恢复跟随");
   console.log("  环境增量使未绑定窗口主目录 A→B：同步发历史投影并恢复跟随 ✓");
+}
+
+// 无关工作区的移除不作废在途身份；只有目标移除 / 完整快照 / 换流才作废。
+{
+  const h = makeHarness({ folders: [ROOT_A], managed: [], views: ["one"] });
+  const original = h.client.createSession;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.client.createSession = async (target, reuse) => {
+    const result = await original(target, reuse);
+    await gate;
+    return result;
+  };
+  const pending = h.c.newSession("one");
+  await waitFor(() => h.client.createCalls.length === 1, "create 没有发出");
+  h.c.onWorkspaceFrame({ type: "remove", workspaceId: "ws-unrelated" });
+  release();
+  await pending;
+  const sessionId = h.c.viewSessions.get("one");
+  assert.ok(sessionId, "删除无关工作区后 A 的建壳回执仍可绑定");
+  assert.equal(h.c.createdMemberships.get(sessionId), "ws-auto-1", "临时归属仍写入");
+  assert.equal(h.c.selectedWorkspaceId("one"), "ws-auto-1");
+  console.log("  无关工作区移除不影响在途 session/create 的临时归属 ✓");
+}
+
+{
+  const h = makeHarness({
+    folders: [ROOT_A],
+    managed: [managed("ws-b", ROOT_B)],
+    memberships: [{ workspaceId: "ws-b", path: ROOT_B, sessionIds: [] }],
+    views: [],
+  });
+  const original = h.client.createWorkspace;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.client.createWorkspace = async (path) => {
+    const value = await original(path);
+    await gate;
+    return value;
+  };
+  const target = { path: ROOT_A, key: keyFor(ROOT_A), registered: true };
+  const pending = h.c.ensureWorkspace(target);
+  await waitFor(() => h.client.createdWorkspaces.length === 1, "workspace/create 没有发出");
+  h.c.onWorkspaceFrame({ type: "remove", workspaceId: "ws-b" });
+  release();
+  assert.equal(await pending, "ws-auto-1", "删除无关工作区不影响在途 workspace/create 的身份");
+  const key = h.c.workspaceRegistrationKey(target);
+  assert.equal(h.c.workspaceRegistrations.get(key), "ws-auto-1", "注册结果仍写入缓存");
+  const again = await h.c.ensureWorkspace(target);
+  assert.equal(again, "ws-auto-1");
+  assert.equal(h.client.createdWorkspaces.length, 1, "同一目录不重复注册");
+  console.log("  无关工作区移除不影响在途 workspace/create 的登记结果 ✓");
+}
+
+// workspace/create 回执期间：目标被移除 / 完整快照替换仍然作废，不写缓存也不采信。
+for (const interrupt of ["remove", "replace"] as const) {
+  const h = makeHarness({ folders: [ROOT_A], managed: [], views: [] });
+  const original = h.client.createWorkspace;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.client.createWorkspace = async (path) => {
+    const value = await original(path);
+    await gate;
+    return value;
+  };
+  const target = { path: ROOT_A, key: keyFor(ROOT_A), registered: true };
+  const pending = h.c.ensureWorkspace(target);
+  await waitFor(() => h.client.createdWorkspaces.length === 1, "workspace/create 没有发出");
+  if (interrupt === "remove") {
+    h.c.onWorkspaceFrame({ type: "remove", workspaceId: "ws-auto-1" });
+  } else {
+    h.c.onWorkspaceFrame({ type: "replace", value: { items: [], environments: [], archivedSessionIds: [] } });
+  }
+  release();
+  assert.equal(await pending, undefined, `${interrupt} 期间 workspace/create 的迟到回执不采信`);
+  assert.equal(h.c.workspaceRegistrations.size, 0, `${interrupt} 后不留注册缓存`);
+  console.log(`  workspace/create 期间 ${interrupt}：迟到回执不采信 ✓`);
+}
+
+// 同流较旧 upsert：不覆盖更新帧确认的成员，也不清掉更新空行之后仍保留的临时归属。
+{
+  const h = makeHarness({
+    folders: [ROOT_A],
+    managed: [managed("ws-a", ROOT_A)],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_A, sessionIds: [] }],
+    views: ["one"],
+  });
+  h.c.onWorkspaceFrame(registryBaseline([registryRow("ws-a", minuteAt(10), [])]));
+  h.c.createdMemberships.set("s-new", "ws-a");
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(20), []) });
+  assert.equal(h.c.createdMemberships.get("s-new"), "ws-a", "较新空行不清临时归属");
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(15), ["s-new"]) });
+  assert.equal(h.c.createdMemberships.get("s-new"), "ws-a", "旧成员行晚到不清临时归属");
+  assert.deepEqual(
+    h.c.workspaces.find((item: { workspaceId: string }) => item.workspaceId === "ws-a").sessionIds,
+    [],
+    "旧成员行不塞回过时成员",
+  );
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(30), ["s-new"]) });
+  assert.equal(h.c.createdMemberships.has("s-new"), false, "更新成员行确认后临时归属让位");
+  assert.equal(h.c.sessionWorkspaceId("s-new"), "ws-a");
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(25), []) });
+  assert.equal(h.c.sessionWorkspaceId("s-new"), "ws-a", "已确认成员后晚到的旧空行不丢归属");
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(30), ["s-new", "s-equal"]) });
+  assert.equal(h.c.sessionWorkspaceId("s-equal"), "ws-a", "相等 updatedAt 后到者生效");
+  console.log("  同流旧 upsert 不覆盖更新成员、不清临时归属 ✓");
+}
+
+// 移除账本：晚到的成员行、完整 replace 都不能让已移除的工作区复活。
+{
+  const h = makeHarness({
+    folders: [ROOT_A],
+    managed: [managed("ws-a", ROOT_A)],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_A, sessionIds: ["s-old"] }],
+    views: [],
+  });
+  h.c.onWorkspaceFrame(registryBaseline([registryRow("ws-a", minuteAt(10), ["s-old"])]));
+  h.c.onWorkspaceFrame({ type: "remove", workspaceId: "ws-a" });
+  assert.equal(h.c.workspaces.length, 0);
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(99), ["s-old"]) });
+  assert.equal(h.c.workspaces.length, 0, "移除后晚到的成员行不复活");
+  assert.equal(h.c.sessionWorkspaceId("s-old"), undefined);
+  h.c.onWorkspaceFrame({
+    type: "replace",
+    value: {
+      items: [registryRow("ws-a", minuteAt(100), ["s-old"])],
+      environments: [{ environmentId: "env-ws-a", resources: [{ kind: "dir", path: ROOT_A }], updatedAt: minuteAt(100) }],
+      archivedSessionIds: [],
+    },
+  });
+  assert.equal(h.c.workspaces.length, 0, "已移除的 ID 不因 replace 复活");
+  console.log("  移除账本拒绝迟到成员行与 replace 复活 ✓");
+}
+
+// 旧版无时间戳帧照旧应用：不因缺 updatedAt 被拒。
+{
+  const h = makeHarness({ folders: [ROOT_A], managed: [], memberships: [], views: [] });
+  h.c.onWorkspaceFrame({
+    type: "baseline",
+    value: { items: [{ workspaceId: "ws-legacy", path: ROOT_A, sessionIds: [] }] },
+  });
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-legacy", path: ROOT_A, sessionIds: ["s-legacy"] },
+  });
+  assert.equal(h.c.sessionWorkspaceId("s-legacy"), "ws-legacy", "旧版无时间戳 upsert 照旧应用");
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-legacy", path: ROOT_A, sessionIds: ["s-legacy", "s-legacy-2"] },
+  });
+  assert.equal(h.c.sessionWorkspaceId("s-legacy-2"), "ws-legacy", "旧版后续 upsert 照旧应用");
+  console.log("  旧版无时间戳帧行为不变 ✓");
+}
+
+// 时间戳比较只用注册表自己收到的完整值 / upsert，不用保存改名回执写进管理器的过新时间。
+{
+  const h = makeHarness({
+    folders: [ROOT_A],
+    managed: [managed("ws-a", ROOT_A)],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_A, sessionIds: ["s-old"] }],
+    views: [],
+  });
+  h.c.onWorkspaceFrame(registryBaseline([registryRow("ws-a", minuteAt(10), ["s-old"])]));
+  h.c.workspaceManager.accept({ type: "upsert", workspace: registryRow("ws-a", minuteAt(100), ["s-old"]) });
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(20), ["s-old", "s-member"]) });
+  assert.equal(h.c.sessionWorkspaceId("s-member"), "ws-a", "保存回执的过新时间戳不吞掉后续成员帧");
+  console.log("  时间戳比较只用注册表自己收到的帧，不用保存回执 ✓");
+}
+
+// 异常载荷：完整值的 items 不是数组时仍按空表容错，不抛异常、不保留旧注册表。
+{
+  const h = makeHarness({
+    folders: [ROOT_A],
+    managed: [],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_A, sessionIds: ["s-old"] }],
+    views: [],
+  });
+  h.c.onWorkspaceFrame(registryBaseline([registryRow("ws-a", minuteAt(10), ["s-old"])]));
+  assert.equal(h.c.sessionWorkspaceId("s-old"), "ws-a");
+  for (const type of ["baseline", "replace"] as const) {
+    assert.doesNotThrow(
+      () => h.c.onWorkspaceFrame({ type, value: { items: {}, archivedSessionIds: [] } }),
+      `${type} 的 items:{} 不应抛异常`,
+    );
+    assert.deepEqual(h.c.workspaces, [], `${type} 的 items:{} 按空表容错`);
+    assert.equal(h.c.workspaceTitles.size, 0, `${type} 的 items:{} 不保留旧标题`);
+    assert.equal(h.c.sessionWorkspaceId("s-old"), undefined);
+  }
+  console.log("  完整值帧 items 非数组：按空表容错、不抛异常 ✓");
 }
 
 console.log("workspaceIdentity: 全部通过");

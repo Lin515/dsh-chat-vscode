@@ -323,6 +323,11 @@ export class WorkspaceManager {
     return this.snapshot ??= this.rows.map((row) => this.viewOf(row));
   }
 
+  /** 当前连接内这个工作区 id 是否已被移除：迟到帧与回执不能让它复活（只读）。 */
+  isWorkspaceRemoved(workspaceId: string): boolean {
+    return this.removedWorkspaceIds.has(workspaceId);
+  }
+
   /**
    * 消费一条 `workspace/follow` 帧。只接受本模块关心的类型；其余（`archived` /
    * `pinned` / 未知帧 / 坏形状）一律忽略，不改镜像。
