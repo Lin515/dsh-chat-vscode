@@ -2,7 +2,7 @@
  * 消息通知的**宿主侧行为**回归（驱动真 `ChatController`，不是源码字符串断言）。
  *
  * 覆盖宿主那一半的接线与授权；队列自身的合并 / 水位语义由 host 的队列单测覆盖，
- * 目录投影与命令分流也不在这里。六组：
+ * 目录投影与命令分流也不在这里。覆盖：
  *
  * 1. **可见范围**：多个窗口绑同一条会话时一次发生只产生一条记录（次数不按窗口虚增）；
  *    共享通知所有窗口可见，会话通知不跨会话，未绑定窗口只看到共享那一份；
@@ -15,7 +15,8 @@
  *    不许消费）；窗口存在但未 ready 时按窗口暂存，在首帧快照**之后**补发 `ui/openPanel`；
  * 5. **复制失败上报**：形状与「归属必须等于窗口此刻绑定」都先于水位判定——畸形帧与跨会话的
  *    大号帧都不许把水位顶高（顶高了后续合法上报会被当旧号丢掉）；
- * 6. **durable 水位清理**：真正删除会话清掉它的 `seq` 水位，归档不清。
+ * 6. **durable 水位清理**：真正删除会话清掉它的 `seq` 水位，归档不清；
+ * 7. **分支位置不可用**：只提示来源会话，不擅自改选其他轮次。
  *
  * vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、
  * 无 token、亚秒级）。夹具与 `unreadMarker.test.ts` / `blankRestoreRace.test.ts` 同形。
@@ -25,6 +26,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
+import { DshApiError } from "../src/dsh/client";
+import type { SessionScope } from "../src/dsh/scope";
 import type { NotificationView } from "../src/shared/chat";
 
 process.on("unhandledRejection", (error) => {
@@ -591,6 +594,36 @@ console.log("notificationsController: 通知的宿主侧接线与授权（真控
     // 自建临时根一律回收（删除成功后它已经空了，失败时也把残留带走）
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+// 分支只接受已存事件。回放中可见的中断轮尾不一定已经落盘，是否可用由服务端裁决。
+{
+  const { controller, frames, client } = makeHarness([row(A), row(B)]);
+  controller.bindView("source");
+  controller.bindView("other");
+  await controller.openSession("source", A);
+  await controller.openSession("other", B);
+  const { scopes } = controller as unknown as { scopes: Map<string, SessionScope> };
+  const adapter = scopes.get(A)?.adapter;
+  assert.ok(adapter);
+  adapter.applyEvent({ type: "turn/end", seq: 42, time: 1, data: { turn: 2, reason: { kind: "interrupted" } } });
+  const forks: unknown[] = [];
+  const request = client.request;
+  client.request = async (method, params) => {
+    if (method !== "session/fork") return request(method, params);
+    forks.push(params);
+    throw new DshApiError("session/fork-unavailable", "no stored event", { sessionId: A });
+  };
+  await controller.handle({ type: "branchFrom", messageId: "a:2" }, "source");
+  assert.deepEqual(forks, [{ request: { sessionId: A, atSeq: 42 } }], "不换轮次或省略 atSeq 重试");
+  const warning = mirror(frames, "source").find(item => item.text === "@branchUnavailable");
+  assert.equal(warning?.sessionId, A);
+  assert.equal(warning?.level, "warn");
+  assert.ok(!mirror(frames, "other").some(item => item.text === "@branchUnavailable"));
+  await controller.handle({ type: "branchFrom", messageId: "a:3" }, "source");
+  assert.ok(mirror(frames, "source").some(item => item.text === "@branchNoAnchor"));
+  assert.equal(forks.length, 1, "本地没有轮尾时不请求服务端");
+  console.log("  分支位置不可用只提示来源会话，不替换锚点 ✓");
 }
 
 console.log("\nnotificationsController: all assertions passed");

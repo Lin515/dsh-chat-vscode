@@ -8335,6 +8335,11 @@ export class ChatController implements vscode.Disposable {
       // **成功不入队**（用户 2026-10-18 口径）：视图已经切到新分支，这就是原位反馈。
       await this.openSession(viewId, childId);
     } catch (error) {
+      // 冷读补出的轮尾可能只存在于回放里。不能省略 atSeq 重试，否则会从别的轮次分支。
+      if (error instanceof DshApiError && error.code === "session/fork-unavailable") {
+        this.notify({ sessionId: source, level: "warn", kind: "branchUnavailable", text: "@branchUnavailable" });
+        return;
+      }
       this.reportError(vscode.l10n.t("Failed to create the branch"), error);
     }
   }

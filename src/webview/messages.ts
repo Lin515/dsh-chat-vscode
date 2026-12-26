@@ -2009,6 +2009,10 @@ export const MESSAGES = {
 
   branchFromHere: { zh: "从这里分支", en: "Branch from here" },
   branchFailed: { zh: "创建分支失败", en: "Could not create the branch" },
+  branchUnavailable: {
+    zh: "无法从此处创建分支：服务端未保存该位置的记录。请选择更早的已完成轮次。",
+    en: "The server has no saved event at this point. Try branching from an earlier completed turn.",
+  },
   branchNoAnchor: { zh: "这条消息还取不到分支锚点（本轮尚未收尾），暂时不能分支", en: "No branch anchor for this message yet (the turn has not finished)" },
   branchRunning: { zh: "生成中不能分支", en: "Cannot branch while generating" },
   historyMore: { zh: "加载更早的历史", en: "Load earlier history" },

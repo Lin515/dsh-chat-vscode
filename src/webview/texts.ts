@@ -1211,6 +1211,8 @@ export interface Texts {
   branchFromHere: string;
   /** 分支创建失败的提示。 */
   branchFailed: string;
+  /** 回放中有轮尾，但服务端没有对应的已存事件。 */
+  branchUnavailable: string;
   /** 这条消息还取不到分支锚点（本轮尚未收尾）。 */
   branchNoAnchor: string;
   /** 分支按钮的禁用说明（运行中不能分支）。 */
