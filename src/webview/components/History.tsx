@@ -4,6 +4,7 @@ import { post } from "../bridge";
 import { dirKey } from "../composerDir";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import {
+  activeHistoryScopeOption,
   historyDirectoryLabels,
   historyLists,
   historyScopeOptions,
@@ -122,18 +123,19 @@ export function HistoryPanel({
     () =>
       history
         ? historyScopeOptions(history, {
-            current: texts.historyScopeCurrent,
             roots: texts.historyScopeRoots,
+            // 没有目录证据时的中性占位：不冒用某个根名，也不默认落到「全部工作区根目录」。
+            currentUnknown: texts.historyScope,
           })
         : [],
-    [history, texts.historyScopeCurrent, texts.historyScopeRoots],
+    [history, texts.historyScope, texts.historyScopeRoots],
   );
   const scopeValue = scope ? historyScopeValue(scope) : "";
   // 宿主可能把路径规范化成另一种拼写（盘符大小写 / 斜杠方向）：不能拿编码后的字节串
-  // 直接比，否则同一目录会找不到选项，`<select>` 显示空白。选中项按 `sameHistoryScope` 认。
-  const activeScopeOption = scope
-    ? scopeOptions.find((option) => sameHistoryScope(option.scope, scope))
-    : undefined;
+  // 直接比，否则同一目录会找不到选项，`<select>` 显示空白。`current` 没有自己的固定
+  // 选项：按 `currentCwd` 归到匹配根的选项（根外目录 / 无证据各有自己的显示项）。
+  const activeScopeOption =
+    history && scope ? activeHistoryScopeOption(history, scopeOptions) : undefined;
   const selectValue = activeScopeOption?.value ?? scopeValue;
   const chooseScope = (value: string) => {
     const next = parseHistoryScopeValue(value);

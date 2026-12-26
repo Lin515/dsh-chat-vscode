@@ -16,8 +16,10 @@ import { shortDirectoryLabels } from "./directoryLabel";
  */
 
 export interface HistoryScopeLabels {
-  current: string;
+  /** 「全部工作区根目录」选项的文字。 */
   roots: string;
+  /** `current` 没有目录证据时的中性占位文字。 */
+  currentUnknown: string;
 }
 
 export interface HistoryScopeOption {
@@ -25,9 +27,12 @@ export interface HistoryScopeOption {
   value: string;
   scope: HistoryScope;
   label: string;
-  /** 悬停可读的完整路径（目录选项才有）。 */
+  /** 悬停说明：目录项是完整路径。 */
   title?: string;
 }
+
+/** 范围选择器读取的投影切片（`currentCwd` 是宿主的当前目录证据）。 */
+export type HistoryScopeView = Pick<HistoryDirectoryView, "roots" | "scope" | "currentCwd">;
 
 /** 一份历史抽屉实际渲染用的列表：有投影就**只**用投影，没有才退回旧顶层帧。 */
 export interface HistoryLists {
@@ -71,36 +76,86 @@ export function sameHistoryScope(left: HistoryScope, right: HistoryScope): boole
   return historyScopeKey(left) === historyScopeKey(right);
 }
 
+/** `currentCwd` 的目录证据：空白串不算证据。 */
+function currentDirectory(currentCwd: string | undefined): string | undefined {
+  return currentCwd?.trim() ? currentCwd : undefined;
+}
+
 /**
- * 多根工作区才有范围选择器：当前目录 → 全部工作区根 → 各显式添加的根目录。
+ * 多根工作区的范围选项：全部工作区根目录 + 各显式根，不再单列「当前目录」。
+ *
+ * `current` 按 `currentCwd` 归到匹配根（该项值编码 `current`，手选即回到跟随）；
+ * 根外 `currentCwd` 是唯一的临时 `current` 短名项，不成为 `directory` 候选；无证据时
+ * 只在 `current` 下追加中性占位项，避免 `<select>` 默认显示全部根。显式根外
+ * `directory` 保留为选中项。
  */
 export function historyScopeOptions(
-  view: Pick<HistoryDirectoryView, "roots">,
+  view: HistoryScopeView,
   labels: HistoryScopeLabels,
 ): HistoryScopeOption[] {
   if (view.roots.length < 2) return [];
-  const names = shortDirectoryLabels(view.roots);
+  const scope = view.scope;
+  const currentCwd = currentDirectory(view.currentCwd);
+  const currentKey = currentCwd === undefined ? undefined : dirKey(currentCwd);
+  const currentRoot =
+    currentKey === undefined ? undefined : view.roots.find((root) => dirKey(root.path) === currentKey);
+
+  const extras: { path: string; scope: HistoryScope }[] = [];
+  if (currentCwd !== undefined && currentRoot === undefined) {
+    extras.push({ path: currentCwd, scope: { kind: "current" } });
+  }
+  if (
+    scope.kind === "directory" &&
+    dirKey(scope.path) !== currentKey &&
+    !view.roots.some((root) => dirKey(root.path) === dirKey(scope.path))
+  ) {
+    extras.push({ path: scope.path, scope });
+  }
+
+  // 根与补充项一起算去重短名：根外当前目录与根同名时也能区分。
+  const names = shortDirectoryLabels([...view.roots, ...extras.map(({ path }) => ({ path }))]);
+  const item = (scope: HistoryScope, label: string, path: string): HistoryScopeOption => ({
+    value: historyScopeValue(scope),
+    scope,
+    label: names.get(dirKey(path)) ?? label,
+    title: path,
+  });
   const out: HistoryScopeOption[] = [
-    {
+    { value: historyScopeValue({ kind: "roots" }), scope: { kind: "roots" }, label: labels.roots },
+    ...view.roots.map((root) =>
+      item(
+        dirKey(root.path) === currentKey ? { kind: "current" } : { kind: "directory", path: root.path },
+        root.name,
+        root.path,
+      ),
+    ),
+    ...extras.map((extra) => item(extra.scope, extra.path, extra.path)),
+  ];
+  if (scope.kind === "current" && currentCwd === undefined) {
+    out.push({
       value: historyScopeValue({ kind: "current" }),
       scope: { kind: "current" },
-      label: labels.current,
-    },
-    {
-      value: historyScopeValue({ kind: "roots" }),
-      scope: { kind: "roots" },
-      label: labels.roots,
-    },
-  ];
-  for (const option of view.roots) {
-    out.push({
-      value: historyScopeValue({ kind: "directory", path: option.path }),
-      scope: { kind: "directory", path: option.path },
-      label: names.get(dirKey(option.path)) ?? option.name,
-      title: option.path,
+      label: labels.currentUnknown,
+      title: labels.currentUnknown,
     });
   }
   return out;
+}
+
+/**
+ * 下拉框应选中的项：先按 `sameHistoryScope` 精确匹配；显式 `directory` 恰好等于
+ * `currentCwd` 时归到 `current` 对应的根项 / 临时项（同一目录不重复列项）。
+ */
+export function activeHistoryScopeOption(
+  view: Pick<HistoryScopeView, "scope" | "currentCwd">,
+  options: readonly HistoryScopeOption[],
+): HistoryScopeOption | undefined {
+  const exact = options.find((option) => sameHistoryScope(option.scope, view.scope));
+  if (exact || view.scope.kind !== "directory") return exact;
+  const currentCwd = currentDirectory(view.currentCwd);
+  return currentCwd !== undefined && sameHistoryScope(view.scope, { kind: "directory", path: currentCwd })
+    ? options.find((option) => option.scope.kind === "current")
+    : undefined;
 }
 
 /**
