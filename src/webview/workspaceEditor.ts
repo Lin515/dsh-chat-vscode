@@ -43,8 +43,9 @@ export type WorkspaceProblemTextKey =
   | "workspaceConflictRemoved";
 
 /**
- * 路径比较口径：统一分隔符、压掉重复分隔符、去掉末尾分隔符；Windows 盘符与 UNC
- * 路径大小写不敏感（POSIX 路径保持大小写敏感）。不解析 `..`，也不访问文件系统。
+ * 路径比较口径（工作区入口与管理抽屉共用的目录身份）：统一分隔符、压掉重复分隔符、
+ * 去掉末尾分隔符；Windows 盘符与 UNC 路径大小写不敏感（POSIX 路径保持大小写敏感）。
+ * 不解析 `..`，也不访问文件系统；**不裁剪空白**，POSIX 路径末尾的空格是文件名的一部分。
  */
 export function normalizeWorkspacePath(value: string): string {
   // 保留 UNC 的双斜杠和 POSIX 文件名中的反斜杠。
@@ -56,20 +57,52 @@ export function sameWorkspacePath(a: string, b: string): boolean {
   return normalizeWorkspacePath(a) === normalizeWorkspacePath(b);
 }
 
-/** 工作区完整目录列表；宿主尚未送达环境时退回「只有主目录」的只读视图。 */
+function isBlankWorkspaceFolder(path: string): boolean {
+  return path.trim() === "";
+}
+
+/**
+ * 编辑与保存用的真实目录列表：原样保留宿主给出的顺序与拼写，不按展示口径去重。
+ *
+ * 宿主尚未送达环境时退回「只有主目录」的只读展示回退；调用方必须继续用
+ * `foldersReady`（`workspace.folders !== undefined`）作为写入门禁，不能把这里的
+ * 回退当成完整列表保存回去。
+ */
 export function workspaceFoldersOf(workspace: ManagedWorkspace): string[] {
   if (workspace.folders !== undefined) return [...workspace.folders];
-  return workspace.path ? [workspace.path] : [];
+  return isBlankWorkspaceFolder(workspace.path) ? [] : [workspace.path];
 }
 
-/** 目录总数（含主目录）。 */
+/**
+ * 只读展示用的目录列表：主目录在前，其余按宿主顺序，按统一目录身份去重；保留首次
+ * 出现的原始拼写（POSIX 尾空格有意义）。环境未到齐时只展示已知主目录，不合成附加目录。
+ */
+export function workspaceFoldersForDisplay(
+  workspace: Pick<ManagedWorkspace, "path" | "folders">,
+): string[] {
+  return uniqueWorkspaceFolders([workspace.path, ...(workspace.folders ?? [])]);
+}
+
+/** 展示口径的附加目录（不含主目录）；只用于计数与展示，不替代编辑草稿的有序列表。 */
+export function workspaceAdditionalFolders(
+  workspace: Pick<ManagedWorkspace, "path" | "folders">,
+): string[] {
+  const main = normalizeWorkspacePath(workspace.path);
+  return workspaceFoldersForDisplay(workspace).filter(
+    (folder) => normalizeWorkspacePath(folder) !== main,
+  );
+}
+
+/** 目录总数（含主目录；展示口径，按目录身份去重）。 */
 export function workspaceFolderCount(workspace: ManagedWorkspace): number {
-  return workspaceFoldersOf(workspace).length;
+  return workspaceFoldersForDisplay(workspace).length;
 }
 
-/** 附加目录数（不含主目录）。 */
-export function workspaceAdditionalCount(workspace: ManagedWorkspace): number {
-  return Math.max(0, workspaceFolderCount(workspace) - 1);
+/** 附加目录数（不含主目录；与入口的 `+N` 共用同一份展示口径）。 */
+export function workspaceAdditionalCount(
+  workspace: Pick<ManagedWorkspace, "path" | "folders">,
+): number {
+  return workspaceAdditionalFolders(workspace).length;
 }
 
 /** 管理抽屉按 VS Code 根目录的形态：单根直达编辑，多根按根筛选列表，无根列出全部 DSH 工作区。 */
@@ -106,7 +139,7 @@ export function uniqueWorkspaceFolders(folders: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const folder of folders) {
-    if (!folder) continue;
+    if (isBlankWorkspaceFolder(folder)) continue;
     const key = normalizeWorkspacePath(folder);
     if (!key || seen.has(key)) continue;
     seen.add(key);

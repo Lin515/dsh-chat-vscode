@@ -4,7 +4,14 @@ import { directoryPathKey } from "../shared/workspacePath";
 import type { WorkspaceDirView } from "./composerDir";
 import { shortDirectoryLabels } from "./directoryLabel";
 import { directoryShortName } from "./sessionDir";
-import { workspaceInScope } from "./workspaceEditor";
+import {
+  workspaceAdditionalCount,
+  workspaceAdditionalFolders,
+  workspaceFoldersForDisplay as workspaceFolders,
+  workspaceInScope,
+} from "./workspaceEditor";
+
+export { workspaceAdditionalCount, workspaceAdditionalFolders, workspaceFolders };
 
 /**
  * 工作区管理入口的纯判据（离线可断言，见 `scripts/workspaceEntry.test.ts`）。
@@ -14,46 +21,6 @@ import { workspaceInScope } from "./workspaceEditor";
  * 会话（或当前新会话目标）算好的身份；缺失、指向不存在的项或执行主机在远端时都
  * 不提供管理入口，避免把本机目录当成远端执行世界的工作区。
  */
-
-/** 一个工作区当前已知的全部目录：主目录在前，其余按宿主给的顺序去重。 */
-export function workspaceFolders(
-  workspace: Pick<ManagedWorkspace, "path" | "folders">,
-): string[] {
-  const seen = new Set<string>();
-  const folders: string[] = [];
-  const push = (path: string): void => {
-    const trimmed = path.trim();
-    if (!trimmed) return;
-    const key = directoryPathKey(trimmed);
-    if (seen.has(key)) return;
-    seen.add(key);
-    folders.push(path);
-  };
-  push(workspace.path);
-  for (const folder of workspace.folders ?? []) push(folder);
-  return folders;
-}
-
-/**
- * 主目录之外的附加目录。
- *
- * `folders` 缺省表示环境未到齐，不能把主目录当成完整列表写回；这里只用于展示
- * 数量，所以缺省时显示 0（不猜）。宿主给全量列表（含主目录）或只给附加目录两种
- * 口径都能得到同一个计数：按目录身份排除主目录即可。
- */
-export function workspaceAdditionalFolders(
-  workspace: Pick<ManagedWorkspace, "path" | "folders">,
-): string[] {
-  const main = directoryPathKey(workspace.path);
-  return workspaceFolders(workspace).filter((folder) => directoryPathKey(folder) !== main);
-}
-
-/** 胶囊 / 菜单上的 `+N` 数量。 */
-export function workspaceAdditionalCount(
-  workspace: Pick<ManagedWorkspace, "path" | "folders">,
-): number {
-  return workspaceAdditionalFolders(workspace).length;
-}
 
 /**
  * 是否不止一个目录 / 工作区。单根原本隐藏目录标签，管理能力带来多目录时仍要显示
@@ -82,24 +49,43 @@ export function managedWorkspacesAtPath(
 ): ManagedWorkspace[] {
   if (!management) return [];
   const key = directoryPathKey(path);
-  return management.items.filter((workspace) => directoryPathKey(workspace.path) === key);
+  return management.items.filter(
+    (workspace) => directoryPathKey(workspace.path) === key,
+  );
 }
 
 function workspaceCoversPath(workspace: ManagedWorkspace, path: string): boolean {
   const key = directoryPathKey(path);
-  return workspaceFolders(workspace).some((folder) => directoryPathKey(folder) === key);
+  return workspaceFolders(workspace).some(
+    (folder) => directoryPathKey(folder) === key,
+  );
 }
 
-/** 当前目标目录对应的工作区；同路径多 ID 且没有 `currentId` 时不猜。 */
+/**
+ * 只按管理快照的 `currentId` 认当前归属：ID 缺失、指向已删除项或该工作区不覆盖此路径
+ * 都返回 undefined。唯一路径匹配不能用来推断会话归属或展示其附加目录计数。
+ */
+export function explicitManagedWorkspace(
+  management: WorkspaceManagement | undefined,
+  path: string,
+): ManagedWorkspace | undefined {
+  if (!management?.currentId) return undefined;
+  const current = managedWorkspaceById(management, management.currentId);
+  return current && workspaceCoversPath(current, path) ? current : undefined;
+}
+
+/**
+ * 当前目标目录对应的工作区，供「管理当前工作区…」快捷入口使用：先认显式
+ * `currentId`，没有时接受该路径唯一的已注册工作区（只是管理快捷入口，不是会话归属）；
+ * 同路径多 ID 且没有 `currentId` 时不猜。
+ */
 export function currentManagedWorkspace(
   management: WorkspaceManagement | undefined,
   path: string,
 ): ManagedWorkspace | undefined {
   if (!management) return undefined;
-  if (management.currentId) {
-    const current = managedWorkspaceById(management, management.currentId);
-    if (current && workspaceCoversPath(current, path)) return current;
-  }
+  const current = explicitManagedWorkspace(management, path);
+  if (current) return current;
   const atPath = managedWorkspacesAtPath(management, path);
   return atPath.length === 1 ? atPath[0] : undefined;
 }
@@ -135,7 +121,9 @@ export function workspaceRootChoices(
         label: rootLabel,
         subtitle: root.path,
         additionalCount: 0,
-        current: pathCurrent,
+        // 有管理快照时，未注册根只在没有显式工作区身份时按路径认当前根；已绑定到
+        // 别的工作区的空壳即使停在同一路径，也不能把这一行误勾成不可点。
+        current: management ? pathCurrent && management.currentId === undefined : pathCurrent,
       });
       return;
     }
@@ -148,7 +136,7 @@ export function workspaceRootChoices(
         subtitle: root.path,
         workspaceId: workspace.workspaceId,
         additionalCount: workspaceAdditionalCount(workspace),
-        current: pathCurrent,
+        current: pathCurrent && management.currentId === workspace.workspaceId,
       });
       return;
     }
@@ -218,14 +206,20 @@ export function sessionWorkspaceAttribution(state: {
   if (!management || state.workingDirectoryHost) return undefined;
   const workspace = managedWorkspaceById(management, management.currentId);
   if (!workspace) return undefined;
-  const creation = state.session?.cwd?.trim();
-  const executionDirectory = state.workingDirectory?.trim() || creation || "";
+  const creationValue = state.session?.cwd;
+  const creation =
+    creationValue !== undefined && creationValue.trim() !== "" ? creationValue : undefined;
+  const workingValue = state.workingDirectory;
+  const workingDirectory =
+    workingValue !== undefined && workingValue.trim() !== "" ? workingValue : undefined;
+  const executionDirectory = workingDirectory ?? creation ?? "";
   if (!executionDirectory) return undefined;
   const otherFolders = workspaceFolders(workspace).filter(
     (folder) => directoryPathKey(folder) !== directoryPathKey(executionDirectory),
   );
   const differentCreationDirectory =
-    creation && directoryPathKey(creation) !== directoryPathKey(executionDirectory)
+    creation &&
+    directoryPathKey(creation) !== directoryPathKey(executionDirectory)
       ? creation
       : undefined;
   return {

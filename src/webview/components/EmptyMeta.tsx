@@ -6,6 +6,7 @@ import { workspaceDirView, type WorkspaceDirView } from "../composerDir";
 import { workspaceInScope } from "../workspaceEditor";
 import {
   currentManagedWorkspace,
+  explicitManagedWorkspace,
   workspaceAdditionalCount,
   workspaceRootChoices,
   workspaceRootSwitch,
@@ -100,8 +101,10 @@ function WorkspaceChip({
   if (!view) return null;
   const chosen = view.path;
   const management = workspace?.management;
-  const currentWorkspace = currentManagedWorkspace(management, chosen);
-  const additionalCount = currentWorkspace ? workspaceAdditionalCount(currentWorkspace) : 0;
+  // 胶囊上的 +N 属于当前明确归属的工作区；同路径唯一匹配只用于管理快捷入口，
+  // 未分组空壳不能因此显示某个已注册工作区的附加目录数。
+  const attributedWorkspace = explicitManagedWorkspace(management, chosen);
+  const additionalCount = attributedWorkspace ? workspaceAdditionalCount(attributedWorkspace) : 0;
   const body = (
     <>
       <IconFolder size={13} />
