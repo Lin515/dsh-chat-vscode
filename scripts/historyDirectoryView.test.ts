@@ -1,12 +1,11 @@
 /**
  * 历史抽屉范围选择器与投影列表的判据（`historyDirectoryView.ts`）及渲染。
  *
- * 契约：
- * - 有宿主投影（`ChatState.history`）时**只用**投影的两份列表；缺席时退回顶层
- *   `sessions` / `archivedSessions`（其他消费者仍读那份宽列表）；
- * - 范围选择器独立于归档切换、在列表为空时也看得见；普通与归档共用同一份范围；
- * - 混合目录的结果行显示去重后的创建目录短名，完整路径在悬停标题里；
- * - 行点击仍只按 id 打开会话，不碰空会话目录。
+ * 契约：有投影只用投影的两份列表，缺席退回顶层列表；多根才有选择器，选项只有
+ * 「全部工作区根目录」与各显式根；`current` 按 `currentCwd` 规范化匹配根名（空列表也
+ * 成立），手选当前根发回 `current`；根外当前目录是唯一临时 current 项；无证据用中性
+ * 占位项，不默认显示全部根；显式其它目录与 roots 保留；同名去重、Windows / POSIX、
+ * 中英渲染与旧宿主回退。
  *
  * 运行：npm test（在 esbuild.scripts.mjs 的 entries 里登记）。
  */
@@ -18,6 +17,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { HistoryDirectoryView, SessionSummaryView } from "../src/shared/chat";
 import { dirKey } from "../src/webview/composerDir";
 import {
+  activeHistoryScopeOption,
   historyDirectoryLabels,
   historyLists,
   historyScopeKey,
@@ -34,6 +34,9 @@ import { dictionaryFor, TextsContext } from "../src/webview/texts";
 };
 const { HistoryPanel } = await import("../src/webview/components/History");
 
+/** 主树 `HistoryDirectoryView` 会带 `currentCwd?: string`；本工作树尚未合并该字段。 */
+type ScopeView = HistoryDirectoryView & { currentCwd?: string };
+
 const row = (id: string, over: Partial<SessionSummaryView> = {}): SessionSummaryView => ({
   id,
   title: id.toUpperCase(),
@@ -45,14 +48,20 @@ const dir = (path: string, name?: string) => ({
   path,
   name: name ?? path.split(/[/\\]/u).filter(Boolean).pop() ?? path,
 });
-const view = (over: Partial<HistoryDirectoryView> = {}): HistoryDirectoryView => ({
+const view = (over: Partial<ScopeView> = {}): ScopeView => ({
   scope: { kind: "current" },
   roots: [dir("C:\\client\\app"), dir("C:\\server\\app")],
+  currentCwd: "C:\\client\\app",
   mixedDirectories: false,
   sessions: [],
   archivedSessions: [],
   ...over,
 });
+const labelsFor = (locale: "zh" | "en" = "en") => {
+  const texts = dictionaryFor(locale);
+  return { roots: texts.historyScopeRoots, currentUnknown: texts.historyScope };
+};
+const optionsFor = (over: Partial<ScopeView> = {}) => historyScopeOptions(view(over), labelsFor());
 
 // ---------- 1. 范围值编码：路径里的冒号 / 引号不参与解析 ----------
 {
@@ -77,21 +86,70 @@ const view = (over: Partial<HistoryDirectoryView> = {}): HistoryDirectoryView =>
   );
 }
 
-// ---------- 2. 选项：当前 / 全部根 / 各显式添加的根目录；少于两个根没有选项 ----------
+// ---------- 2. 选项：全部根 / 各显式根；current 按 currentCwd 匹配根名，不再单列「当前目录」 ----------
 {
-  const options = historyScopeOptions(view(), {
-    current: "Current directory",
-    roots: "All workspace roots",
-  });
+  const en = dictionaryFor("en");
+  const options = optionsFor();
   assert.deepStrictEqual(
     options.map((option) => option.label),
-    ["Current directory", "All workspace roots", "client/app", "server/app"],
-    "范围选项的次序与去重短名（不同根里同名的 app 必须能区分）",
+    [en.historyScopeRoots, "client/app", "server/app"],
+    "只有全部根与各显式根（同名根补父段），不再单列「当前目录」",
   );
-  assert.strictEqual(options[2]?.title, "C:\\client\\app", "目录选项悬停给完整路径");
-  for (const roots of [[], [dir("C:\\client\\app")]]) {
-    assert.deepStrictEqual(historyScopeOptions(view({ roots }), { current: "C", roots: "R" }), []);
+  assert.strictEqual(options[2]?.title, "C:\\server\\app", "目录选项悬停给完整路径");
+  assert.deepStrictEqual(options[1]?.scope, { kind: "current" }, "currentCwd 匹配的根项代表 current");
+  assert.strictEqual(options[1]?.value, historyScopeValue({ kind: "current" }), "手选当前根发回 current");
+  assert.strictEqual(options[2]?.value, historyScopeValue({ kind: "directory", path: "C:\\server\\app" }), "其它显式根仍是 directory");
+  for (const scope of [{ kind: "roots" as const }, { kind: "directory" as const, path: "C:\\server\\app" }]) {
+    const back = historyScopeOptions(view({ scope }), labelsFor()).find((option) => option.title === "C:\\client\\app");
+    assert.deepStrictEqual(parseHistoryScopeValue(back!.value), { kind: "current" }, "手选当前根回到跟随 current");
   }
+  assert.strictEqual(optionsFor({ currentCwd: "C:\\server\\app" })[2]?.scope.kind, "current", "空列表也按 currentCwd 选对根");
+  for (const roots of [[], [dir("C:\\client\\app")]]) {
+    assert.deepStrictEqual(historyScopeOptions(view({ roots }), labelsFor()), [], "单根 / 无根不提供范围选项");
+  }
+
+  // 表驱动：Windows 规范化、根外临时项、同名去重、显式目录（同当前根 / 其它根 / 根外）与 roots。
+  const cases: [string, Partial<ScopeView>, string[], string, string][] = [
+    ["Windows 盘符大小写 / 斜杠规范化匹配根", { roots: [dir("C:\\work\\alpha"), dir("C:\\work\\beta")], currentCwd: "c:/WORK/alpha/" }, [en.historyScopeRoots, "alpha", "beta"], "alpha", "current"],
+    ["根外当前目录以实际短名成为唯一临时 current 项", { currentCwd: "D:\\scratch\\notes" }, [en.historyScopeRoots, "client/app", "server/app", "notes"], "notes", "current"],
+    ["根外当前目录与根同名时逐级补父段", { currentCwd: "D:\\third\\app" }, [en.historyScopeRoots, "client/app", "server/app", "third/app"], "third/app", "current"],
+    ["显式 directory 等于当前根：归到同一项，不重复列项", { scope: { kind: "directory", path: "c:/WORK/alpha/" }, roots: [dir("C:\\work\\alpha"), dir("C:\\work\\beta")], currentCwd: "C:\\work\\alpha" }, [en.historyScopeRoots, "alpha", "beta"], "alpha", "current"],
+    ["显式 directory 是另一个根：保留该根的 directory 选中态", { scope: { kind: "directory", path: "c:/WORK/BETA/" }, roots: [dir("C:\\work\\alpha"), dir("C:\\work\\beta")], currentCwd: "C:\\work\\alpha" }, [en.historyScopeRoots, "alpha", "beta"], "beta", "directory"],
+    ["显式根外 directory 保留为选中项", { scope: { kind: "directory", path: "D:\\legacy\\old" }, currentCwd: "C:\\client\\app" }, [en.historyScopeRoots, "client/app", "server/app", "old"], "old", "directory"],
+    ["显式 directory 等于根外当前目录：归到同一 current 项", { scope: { kind: "directory", path: "D:\\scratch\\notes" }, currentCwd: "D:\\scratch\\notes" }, [en.historyScopeRoots, "client/app", "server/app", "notes"], "notes", "current"],
+    ["roots 范围保留", { scope: { kind: "roots" } }, [en.historyScopeRoots, "client/app", "server/app"], en.historyScopeRoots, "roots"],
+  ];
+  for (const [name, over, expectedLabels, activeLabel, activeKind] of cases) {
+    const currentView = view(over);
+    const currentOptions = historyScopeOptions(currentView, labelsFor());
+    assert.deepStrictEqual(currentOptions.map((option) => option.label), expectedLabels, name);
+    const active = activeHistoryScopeOption(currentView, currentOptions);
+    assert.strictEqual(active?.label, activeLabel, name);
+    assert.strictEqual(active?.scope.kind, activeKind, name);
+  }
+
+  const outside = optionsFor({ currentCwd: "D:\\scratch\\notes" });
+  assert.strictEqual(outside.filter((option) => option.scope.kind === "current").length, 1, "根外当前目录只有唯一临时项");
+  assert.ok(!outside.some((option) => option.scope.kind === "directory" && option.scope.path === "D:\\scratch\\notes"), "根外当前目录不成为 directory 候选");
+  for (const scope of [{ kind: "roots" as const }, { kind: "directory" as const, path: "C:\\server\\app" }]) {
+    const switched = optionsFor({ scope, currentCwd: "D:\\scratch\\notes" });
+    assert.deepStrictEqual(switched.map((option) => option.label), [en.historyScopeRoots, "client/app", "server/app", "notes"], "切走后仍保留根外 current 临时项");
+    assert.strictEqual(parseHistoryScopeValue(switched[3]!.value)?.kind, "current", "选回的是跟随 current");
+  }
+
+  for (const currentCwd of [undefined, "", "   "]) {
+    const noEvidence = optionsFor({ currentCwd });
+    assert.deepStrictEqual(noEvidence.map((option) => option.label), [en.historyScopeRoots, "client/app", "server/app", en.historyScope], "无证据用中性占位项");
+    assert.strictEqual(activeHistoryScopeOption(view({ currentCwd }), noEvidence)?.label, en.historyScope, "不默认假显示全部根");
+  }
+  assert.deepStrictEqual(optionsFor({ scope: { kind: "roots" }, currentCwd: undefined }).map((option) => option.label), [en.historyScopeRoots, "client/app", "server/app"], "占位只在 current 下出现");
+
+  const posixRoots = [dir("/work/Repo"), dir("/work/repo")];
+  const posix = view({ scope: { kind: "directory", path: "/work/repo" }, roots: posixRoots, currentCwd: "/work/Repo" });
+  assert.deepStrictEqual(activeHistoryScopeOption(posix, historyScopeOptions(posix, labelsFor()))?.scope, { kind: "directory", path: "/work/repo" }, "POSIX 大小写不同：显式 directory 不能选成当前根");
+  const posixMiss = optionsFor({ roots: [dir("/work/Repo"), dir("/work/Other")], currentCwd: "/work/repo" });
+  assert.strictEqual(posixMiss.find((option) => option.title === "/work/Repo")?.scope.kind, "directory", "POSIX 大小写不同不命中根");
+  assert.strictEqual(posixMiss.filter((option) => option.scope.kind === "current").length, 1, "不命中根的当前目录是唯一临时项");
 }
 
 // ---------- 3. 列表来源：投影优先，缺席才回退；不混用 ----------
@@ -133,45 +191,57 @@ const esc = (text: string): string =>
     .replace(/>/gu, "&gt;")
     .replace(/"/gu, "&quot;")
     .replace(/'/gu, "&#x27;");
-function renderPanel(history: HistoryDirectoryView | undefined, fallback: SessionSummaryView[] = []): string {
+const optionsOf = (markup: string) =>
+  [...markup.matchAll(/<option\b([^>]*)>([^<]*)<\/option>/gu)].map((match) => ({
+    label: match[2]!,
+    value: /value="([^"]*)"/u.exec(match[1]!)?.[1] ?? "",
+    selected: /\bselected=""/u.test(match[1]!),
+  }));
+const selectedOf = (markup: string) => {
+  const selected = optionsOf(markup).filter((option) => option.selected);
+  assert.strictEqual(selected.length, 1, "范围下拉框恰好一项处于选中态");
+  return selected[0]!;
+};
+function renderPanel(history: ScopeView | undefined, fallback: SessionSummaryView[] = [], locale: "zh" | "en" = "en"): string {
   return renderToStaticMarkup(
-    createElement(
-      TextsContext.Provider,
-      { value: dictionaryFor("en") },
-      createElement(HistoryPanel, {
-        sessions: fallback,
-        archivedSessions: [],
-        history,
-        currentId: undefined,
-        onClose: () => {},
-      }),
-    ),
+    createElement(TextsContext.Provider, { value: dictionaryFor(locale) }, createElement(HistoryPanel, {
+      sessions: fallback,
+      archivedSessions: [],
+      history,
+      currentId: undefined,
+      onClose: () => {},
+    })),
   );
 }
 
-// 5a) 有投影：渲染投影行，不渲染回退行的标题
+// 5a) 有投影：渲染投影行，不渲染回退行的标题；当前根按名称选中
 {
+  const en = dictionaryFor("en");
   const markup = renderPanel(view({ sessions: [row("PROJECTED")] }), [row("FALLBACK")]);
-  assert.ok(markup.includes("PROJECTED"), "有投影时显示投影会话");
-  assert.ok(!markup.includes("FALLBACK"), "有投影时不得把旧顶层列表混进来");
+  assert.ok(markup.includes("PROJECTED") && !markup.includes("FALLBACK"), "有投影只渲染投影列表，不混入回退列表");
   assert.ok(markup.includes('class="drawer-scope"'), "有投影时有独立范围选择器");
-  assert.ok(markup.includes(`aria-label="${esc(dictionaryFor("en").historyScope)}"`), "下拉框保留本地化无障碍名称");
-  assert.ok(!markup.includes(`>${esc(dictionaryFor("en").historyScope)}<`), "不另画可见的范围标签");
-  assert.ok(markup.includes(esc(dictionaryFor("en").historyScopeCurrent)), "默认范围是当前目录");
+  assert.ok(markup.includes(`aria-label="${esc(en.historyScope)}"`), "下拉框保留本地化无障碍名称");
+  assert.ok(!markup.includes(`>${esc(en.historyScope)}<`), "当前根有名字时不另画占位文案");
+  assert.deepStrictEqual(optionsOf(markup).map((option) => option.label), [en.historyScopeRoots, "client/app", "server/app"], "选项只有全部根与各显式根");
+  assert.strictEqual(selectedOf(markup).label, "client/app", "默认 current 按 currentCwd 显示为对应根名");
+  assert.strictEqual(selectedOf(markup).value, esc(historyScopeValue({ kind: "current" })));
 }
 
-// 5b) 当前范围没有结果：范围选择器仍在（否则用户没法换范围）
+// 5b) 当前范围没有结果：范围选择器仍在，仍按 currentCwd 选对根（空列表也能选对）
 {
-  const markup = renderPanel(view({ sessions: [], archivedSessions: [] }));
+  const en = dictionaryFor("en");
+  const markup = renderPanel(view({ sessions: [], archivedSessions: [], currentCwd: "C:\\server\\app" }));
   assert.ok(markup.includes('class="drawer-scope"'), "列表为空时范围选择器仍可见");
-  assert.ok(markup.includes(esc(dictionaryFor("en").noScopedSessions)), "空范围用「此范围没有会话」而不是「还没有历史」");
+  assert.ok(markup.includes(esc(en.noScopedSessions)), "空范围用「此范围没有会话」而不是「还没有历史」");
+  assert.strictEqual(selectedOf(markup).label, "server/app", "空列表也按 currentCwd 选中对应根名");
 }
 
 // 5c) 旧宿主：没有范围选择器，沿用旧的空态文案
 {
+  const en = dictionaryFor("en");
   const markup = renderPanel(undefined, []);
   assert.ok(!markup.includes('class="drawer-scope"'), "旧宿主不显示无法生效的范围选择器");
-  assert.ok(markup.includes(esc(dictionaryFor("en").noSessions)), "旧宿主保持原来的空态文案");
+  assert.ok(markup.includes(esc(en.noSessions)), "旧宿主保持原来的空态文案");
 }
 
 // 5c2) 同一历史投影在单根 / 无根下仍显示会话，但不画范围选择器
@@ -186,21 +256,41 @@ for (const roots of [[], [dir("C:\\client\\app")]]) {
   const canonical = view({
     scope: { kind: "directory", path: "c:/WORK/alpha/" },
     roots: [dir("C:\\work\\alpha"), dir("C:\\work\\beta")],
-    mixedDirectories: false,
+    currentCwd: "C:\\work\\beta",
     sessions: [row("ONE", { cwd: "C:\\work\\alpha" })],
   });
   const markup = renderPanel(canonical);
-  const selected = /<option value="([^"]*)"[^>]*selected=""/.exec(markup);
-  assert.ok(selected, "规范化后的目录范围仍能找到并选中对应选项（不显示空白）");
-  assert.strictEqual(
-    selected[1],
-    esc(historyScopeValue({ kind: "directory", path: "C:\\work\\alpha" })),
-    "选中值取候选里的规范拼写（宿主下一次回帧的同一身份）",
-  );
+  assert.strictEqual(selectedOf(markup).label, "alpha");
+  assert.strictEqual(selectedOf(markup).value, esc(historyScopeValue({ kind: "directory", path: "C:\\work\\alpha" })), "选中值取候选里的规范拼写");
   assert.ok(
-    !markup.includes(esc(historyScopeValue({ kind: "directory", path: "c:/WORK/alpha/" }))),
+    !optionsOf(markup).some((option) => option.value === esc(historyScopeValue({ kind: "directory", path: "c:/WORK/alpha/" }))),
     "不再补一条与同一目录重复的原始拼写选项",
   );
+}
+
+// 5c4) 根外当前目录 / 无证据占位 / 显式 directory 同当前根 / 中英渲染
+{
+  const en = dictionaryFor("en");
+  const zh = dictionaryFor("zh");
+  const outside = renderPanel(view({ currentCwd: "D:\\scratch\\notes" }));
+  assert.deepStrictEqual(optionsOf(outside).map((option) => option.label), [en.historyScopeRoots, "client/app", "server/app", "notes"]);
+  assert.strictEqual(selectedOf(outside).label, "notes", "根外当前目录显示实际短名，不能错显全部根");
+  assert.strictEqual(selectedOf(outside).value, esc(historyScopeValue({ kind: "current" })));
+  const noEvidence = renderPanel(view({ currentCwd: undefined }));
+  assert.strictEqual(selectedOf(noEvidence).label, en.historyScope, "无证据选中中性占位项，不默认显示全部根");
+  assert.notStrictEqual(selectedOf(noEvidence).label, en.historyScopeRoots);
+  const sameAsCurrent = renderPanel(view({
+    scope: { kind: "directory", path: "c:/WORK/alpha/" },
+    roots: [dir("C:\\work\\alpha"), dir("C:\\work\\beta")],
+    currentCwd: "C:\\work\\alpha",
+  }));
+  assert.strictEqual(selectedOf(sameAsCurrent).label, "alpha");
+  assert.strictEqual(selectedOf(sameAsCurrent).value, esc(historyScopeValue({ kind: "current" })));
+  assert.strictEqual(optionsOf(sameAsCurrent).filter((option) => option.label === "alpha").length, 1, "directory 同当前根不重复列项");
+  const zhMarkup = renderPanel(view({ sessions: [row("ZH")] }), [], "zh");
+  assert.ok(zhMarkup.includes(`aria-label="${esc(zh.historyScope)}"`) && zhMarkup.includes(esc(zh.historyScopeRoots)));
+  assert.strictEqual(selectedOf(zhMarkup).label, "client/app", "中文渲染同样按根名选中");
+  assert.strictEqual(selectedOf(renderPanel(view({ currentCwd: undefined }), [], "zh")).label, zh.historyScope);
 }
 
 // 5d) 混合目录：行内显示去重短名，完整路径在 title 上；非混合不显示
@@ -234,8 +324,12 @@ for (const roots of [[], [dir("C:\\client\\app")]]) {
     "范围是宿主投影的一份状态，普通 / 归档共用（不在 view 分支里各存一份）",
   );
   assert.ok(
-    /sameHistoryScope\(option\.scope, scope\)/.test(history) && /value=\{selectValue\}/.test(history),
-    "选中项按范围身份（sameHistoryScope）匹配，不按编码字节串",
+    /activeHistoryScopeOption\(history, scopeOptions\)/.test(history) && /value=\{selectValue\}/.test(history),
+    "选中项按 currentCwd / 范围身份解析，不按编码字节串硬找",
+  );
+  assert.ok(
+    /currentUnknown: texts\.historyScope/.test(history) && !/historyScopeCurrent/.test(history),
+    "不再使用已删除的「当前目录」词典；无证据占位复用中性的「范围」文案",
   );
   const batchLoops = [...history.matchAll(/for \(const sessionId of visibleSelected\)/g)];
   assert.strictEqual(batchLoops.length, 3, "归档 / 恢复 / 删除都只遍历当帧可见选中项");
