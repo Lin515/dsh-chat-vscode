@@ -120,7 +120,8 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 
 ### 暂缓待办：0.4.0-alpha.1 的新增能力（P1）
 
-- 队列续发 `session/resumeQueue` 与 Agent 暂停 / 恢复展示暂缓；不改变现有停止与队列处理流程。
+- 队列续发 `session/resumeQueue` 暂缓；不改变现有停止与队列处理流程。
+- Agent 暂停 / 恢复尚无对外事件或投影。审批与提问仍按待处理交互展示，不据此推断暂停时长，见[输入区行为约定](<design-composer.md#行为约定>)。
 - 暂不提供执行主机选择、多目录环境管理或实验性的 `sidechat.fork` 入口。工作区标识用于自动化任务目标；会话列表仍按响应的 `origin` 隐藏侧栏会话。
 - 暂不接入任务描述优先展示、按 Agent 获取预设标签、辅助模型设置及额外的请求诊断字段。
 

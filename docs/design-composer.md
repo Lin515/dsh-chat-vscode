@@ -42,6 +42,8 @@
 
 ## 行为约定
 
+`RunClock` 显示从 `turn/start` 起的整轮耗时，包括等待。界面有待处理的审批或提问时隐藏生成行，不改 `running`，不能据此启动续发。DSH 0.4.0-alpha.1 的 `agent/paused` / `agent/resumed` 是宿主内按 ID 配对、可重叠的事件，不转发给扩展；`session/state.pendingInput` 只列待处理请求类别，没有暂停区间。不能按本窗口看到交互卡片的时间扣减耗时。
+
 发送按钮与 Ctrl/Cmd+Enter 共用 `composerSend`：默认 queue 时加速手势为 steer，默认 steer 时为 queue；按钮在点击当下读修饰键，界面只发手势，宿主解析模式。只有附件、正文为空也能发送（官方 `empty` 把附件算作内容），此时不显示输入框占位文案。文件附件未就绪（上传中 / 上传失败）时发送按钮置灰，悬停说明原因；生成中已有正文或附件时保留排队 / 插话文案、不变成停止，两者都没有才仍是停止（发送门判据见 `shared/attachmentGate.ts`）。
 
 预设标签只在 messages.length 非零时显示，与空态判据一致。目录或当前 id 未到不画空壳；展示共用 presetDisplayText，内置四个走词典，用户自写原文，未知 id 原样。空态的可点预设选择与开轮后的只读标签不能混用。
