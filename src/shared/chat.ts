@@ -1590,6 +1590,8 @@ export interface ContextWindowView {
  * 记录（`newSessionCwd`），界面可以改。
  */
 export interface WorkspaceView {
+  /** 支持多目录的 DSH 连接才提供。 */
+  management?: import("./workspaceManagement").WorkspaceManagement;
   /** 绝对路径（新会话的 cwd）。 */
   path: string;
   /** 旧界面用的锁定标记；有 `roots` 时，是否显示选择器及候选由根目录清单决定。 */

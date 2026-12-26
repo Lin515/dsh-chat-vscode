@@ -71,6 +71,7 @@ export interface SelectionContextView {
 }
 
 export type HostToWebview =
+  | import("./workspaceManagement").WorkspaceResult
   /** 只投递给发起打开的视图；null 撤回未完成的选择。 */
   | { type: "ui/fileOpenPrompt"; prompt: FileOpenPrompt | null }
   /** webview 通信探测的回执，不进入会话状态。 */
@@ -326,6 +327,7 @@ export interface TrajectoryResultFrame {
 }
 
 export type WebviewToHost =
+  | import("./workspaceManagement").WorkspaceRequest
   /** 只探测这张页面到扩展宿主的消息通道，不触发连接或会话动作。 */
   | { type: "view/ping"; id: number }
   /** 用户实际操作本窗口：仅视图宿主消费，不进入控制器的消息分派。 */
@@ -443,7 +445,7 @@ export type WebviewToHost =
    * 多根工作区里把**新会话的根目录**换成 `path`（输入栏目录胶囊，只在空会话时有效）。
    * `path` 必须是当前工作区的根目录之一，宿主逐个核对。
    */
-  | { type: "switchRoot"; path: string }
+  | { type: "switchRoot"; path: string; workspaceId?: string }
   /**
    * 「选择其他文件夹…」：宿主弹系统文件夹选择器，选中的目录（可以不在工作区里）成为新会话的落脚点
    * （只对空会话有效；不注册成服务端工作区，重载窗口后失效）。

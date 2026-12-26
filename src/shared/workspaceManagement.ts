@@ -1,0 +1,45 @@
+/** DSH 工作区与目录编辑快照。路径仅用于展示和目录选择，不能充当工作区 ID。 */
+export interface ManagedWorkspace {
+  workspaceId: string;
+  title: string;
+  path: string;
+  sessionCount: number;
+  /** 环境未到齐时可以显示该行，但不能用主目录代替完整列表写回。 */
+  environmentId?: string;
+  folders?: string[];
+}
+
+export interface WorkspaceManagement {
+  /** 仅在当前连接的完整新版基线之后可用，重连使旧草稿失效。 */
+  generation: number;
+  items: ManagedWorkspace[];
+  currentId?: string;
+  /** 同一文件系统的肯定证据；否则不提供本地选择、导入和定位。 */
+  local: boolean;
+}
+
+export type WorkspaceOperation =
+  | { kind: "pick" }
+  | { kind: "check"; folders: string[] }
+  | { kind: "reveal"; path: string }
+  | { kind: "save"; base?: ManagedWorkspace; title: string; folders: string[] };
+
+export interface WorkspaceRequest {
+  type: "workspace/manage";
+  generation: number;
+  requestId: string;
+  operation: WorkspaceOperation;
+}
+
+export type WorkspaceFailure = "stale" | "invalid" | "unavailable" | "denied" | "failed" | "exists" | "partial";
+
+/** 只返回发起的聊天窗口；界面只接收在途请求的回执。取消选目录时不带 path。 */
+export interface WorkspaceResult {
+  type: "workspace/result";
+  requestId: string;
+  error?: WorkspaceFailure;
+  path?: string;
+  unavailable?: string[];
+  /** 保存成功，或创建/重命名成功但后续保存失败时，用于校正草稿基线。 */
+  saved?: ManagedWorkspace;
+}
