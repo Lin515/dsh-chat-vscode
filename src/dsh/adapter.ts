@@ -32,7 +32,7 @@ import {
 import { classifyTool, parseExitStatus, summaryKeys, terminalFailed } from "../shared/toolMeta";
 import { skillNameFromArgs } from "../shared/skill";
 import { todoChangesFromArgs, TodoHistoryIndex, type TodoChanges } from "../shared/todoChanges";
-import { deriveToolSummary, liveToolSummary, liveToolSummaryFromReader, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
+import { deriveToolSummary, isStatuslessShellResult, liveToolSummary, liveToolSummaryFromReader, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
 import { applyPatchTargetsOf, argumentPathOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath, ToolArgsReader } from "../shared/toolPath";
 import { toolDetailsOf } from "../shared/toolDetails";
 import { extraToolOf } from "../shared/extraTools";
@@ -3713,11 +3713,28 @@ export class SessionAdapter {
     // 终端类结果：先把尾部标记行剥掉并取出退出状态。
     // bash / pwsh **故意**不把非零退出标成 isError（「退出状态是结果数据」），
     // 所以失败必须在这里自己判定，否则 `exit 1` 和 `exit 0` 长得一模一样。
-    const terminal = classifyTool(tool.name) === "bash" ? parseExitStatus(output) : undefined;
+    // spill 预览与前台超时转后台的结果没有退出标记，parseExitStatus 会把它当成
+    // 「干净退出」给出 exitCode 0；官方 isStatuslessShellCall 对这两种结果不给终端卡，
+    // 也不推断退出状态——所以适配器自己写的 tool.exitCode / tool.status 必须一起收住。
+    const shellResult = classifyTool(tool.name) === "bash";
+    const statuslessShell =
+      shellResult &&
+      isStatuslessShellResult({
+        name: tool.name,
+        argsRaw: tool.input ?? "",
+        content: options.content,
+        output,
+        meta,
+        settled: true,
+      });
+    const terminal = shellResult && !statuslessShell ? parseExitStatus(output) : undefined;
     tool.output = parseToolResult(terminal ? terminal.output : output);
     if (terminal) {
       tool.exitCode = terminal.exitCode;
       tool.signal = terminal.signal;
+    } else {
+      delete tool.exitCode;
+      delete tool.signal;
     }
     const failed = isError || (terminal !== undefined && terminalFailed(terminal));
     // rc.4 `apply_patch` 的部分失败（`meta.stopped`）在工具行上是 error：只限这个精确工具，

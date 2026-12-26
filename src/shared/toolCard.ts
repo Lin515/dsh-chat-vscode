@@ -18,10 +18,12 @@
  *   `matches`（`files:[{path,matches:[{lineNumber,line}]}]`）或 `paths:string[]`
  *   （`searchCardModel`）；`grep` 的 `pattern` 可以为空、`glob` 的不行；`include`
  *   带逗号、以 `!` 开头会走通用路径（`validInclude`）。
- * - `bash` / `pwsh`：参数要有非空 `command`；**给了 `description` 才算「一次性命令」**
- *   ——官方把没有 description 的调用当作持久 shell（`shellCall` 返回
- *   `persistent: true`），结算后走通用 IN/OUT（持久 shell 会报重置与部分输出，
- *   没有唯一退出状态可推断）。运行中一律给卡（只有命令与「运行中」）。
+ * - `bash` / `pwsh`：参数要有非空 `command`；给了 `description` 的是常规一次性命令。
+ *   没有 `description` 时，已结算结果带绝对 `meta.cwd` 才按一次性命令处理（官方
+ *   `shellCall`），否则视为持久 shell，结算后走通用 IN/OUT（持久 shell 会报重置与
+ *   部分输出，没有唯一退出状态可推断）。spill 预览与前台超时后继续为后台任务的
+ *   结果同样没有可推断的退出状态（`isStatuslessShellResult`），退回通用路径。
+ *   运行中一律给卡（只有命令与「运行中」）。
  * - `web_search` / `web_fetch`：meta 必须带 `truncated:boolean`，搜索给
  *   `sources:[{url,title?,snippet?,publishedAt?}]`（`answer?`），获取给
  *   `url:string` + `statusCode:int`。
@@ -45,6 +47,7 @@
 import type { ToolCardView, ToolImageCardRef, WebSourceView } from "./chat";
 import { classifyTool, summaryKeys } from "./toolMeta";
 import { isCompleteJsonObject, terminalCwdOf, ToolArgsReader } from "./toolPath";
+import { recordedAbsolutePath } from "./workspacePath";
 
 /** 折卡片需要的全部事实（适配器在「建卡」与「结算」两处都能给齐）。 */
 export interface ToolCardFacts {
@@ -451,6 +454,17 @@ function hasSpillNotice(text: string): boolean {
   return tail.startsWith("(") && tail.includes(" Full formatted result stored at: ");
 }
 
+/**
+ * 前台命令超时后继续为后台任务时，结果末尾的标记（官方 `PROMOTED_MARKER`）。
+ * 字面量由 shell 工具的 Host 渲染器拥有；只认行尾，普通输出里提到这句话不算。
+ */
+const PROMOTED_MARKER = /(?:^|\n)\[still running after [^;\n]+ms; moved to background job [^\]\n]+\]$/;
+
+/** spill 预览与超时转后台的输出都没有可推断的退出状态。 */
+function hasStatuslessShellText(text: string): boolean {
+  return hasSpillNotice(text) || PROMOTED_MARKER.test(text);
+}
+
 /** 官方 `shellCall` 认得的字段（这里只取画卡需要的三样）。 */
 interface ShellCall {
   command: string;
@@ -460,7 +474,12 @@ interface ShellCall {
   background: boolean;
 }
 
-function shellCall(name: string, args: Record<string, unknown> | undefined): ShellCall | null {
+function shellCall(
+  name: string,
+  args: Record<string, unknown> | undefined,
+  meta: unknown,
+  settled: boolean,
+): ShellCall | null {
   if (!args) return null;
   if (name !== "bash" && name !== "pwsh") return null;
   const { command, description, workdir, run_in_background: background } = args;
@@ -473,12 +492,40 @@ function shellCall(name: string, args: Record<string, unknown> | undefined): She
     if (permission !== "workspace-write" && permission !== "danger-full-access") return null;
     if (typeof justification !== "string" || justification.trim() === "") return null;
   }
-  // 没有 description ⇒ 官方的持久 shell 路径（结算后没有唯一退出状态）
+  // 没有 description：已结算结果记录了绝对 cwd 才是一次性命令（bash / pwsh 都算）；
+  // 否则是持久 shell（结算后没有唯一退出状态）。
   if (description === undefined) {
-    return { command, workdir, persistent: true, background: false };
+    const oneShot = settled && recordedAbsolutePath(meta, "cwd") !== undefined;
+    if (!oneShot) return { command, persistent: true, background: false };
+  } else if (typeof description !== "string" || description.trim() === "") {
+    return null;
   }
-  if (typeof description !== "string" || description.trim() === "") return null;
   return { command, description, workdir, persistent: false, background: background === true };
+}
+
+/** `isStatuslessShellResult` 需要的最小事实（适配器结算与卡片推导共用）。 */
+export interface StatuslessShellFacts {
+  name: string;
+  argsRaw: string;
+  content?: unknown;
+  output?: string;
+  meta?: unknown;
+  settled: boolean;
+}
+
+/**
+ * 已结算的前台 shell 结果是否没有可推断的退出状态：spill 预览，或前台命令超时后
+ * 继续为后台任务的输出（官方 `isStatuslessShellCall`）。
+ *
+ * 只看唯一的文本块（官方 `singleResultText`）；多块 / 图片结果本来就不会成为终端卡，
+ * 这里不把它们当作「无退出状态」的肯定证据。
+ */
+export function isStatuslessShellResult(facts: StatuslessShellFacts): boolean {
+  if (!facts.settled) return false;
+  const call = shellCall(facts.name, parseToolArgs(facts.argsRaw), facts.meta, facts.settled);
+  if (call === null || call.background) return false;
+  const text = facts.content !== undefined ? singleText(facts.content) : facts.output;
+  return text !== undefined && hasStatuslessShellText(text);
 }
 
 // ---------- 网页 ----------
@@ -561,7 +608,7 @@ export function toolCardOf(facts: ToolCardFacts): ToolCardView | undefined {
   }
 
   if (variant === "bash") {
-    const call = shellCall(facts.name, args);
+    const call = shellCall(facts.name, args, facts.meta, facts.settled);
     if (!call || call.background) return undefined;
     const cwd = terminalCwdOf({
       name: facts.name,
@@ -574,12 +621,13 @@ export function toolCardOf(facts: ToolCardFacts): ToolCardView | undefined {
     if (!facts.settled) {
       return { kind: "terminal", command: call.command, cwd, output: "", running: true };
     }
-    // 出错、持久 shell、spill 预览都退回通用 IN/OUT（官方同口径：
-    // 这三种情形没有唯一的进程退出状态可推断）
+    // 出错、持久 shell、spill 预览与超时转后台都退回通用 IN/OUT（官方同口径：
+    // 这些情形没有唯一的进程退出状态可推断）
     if (facts.isError || facts.interrupted || call.persistent) return undefined;
-    if (singleText(facts.content) === undefined) return undefined;
+    const raw = singleText(facts.content);
+    if (raw === undefined) return undefined;
     const output = facts.output ?? "";
-    if (hasSpillNotice(output)) return undefined;
+    if (hasStatuslessShellText(raw)) return undefined;
     return {
       kind: "terminal",
       command: call.command,

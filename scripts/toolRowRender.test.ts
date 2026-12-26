@@ -813,6 +813,118 @@ for (const locale of ["zh", "en"] as const) {
   }
 }
 
+// ---------- 8b. 真实适配器链路：无 description 的一次性 shell 与超时转后台结果 ----------
+{
+  const call = (seq: number, callId: string, name: string, args: unknown) => ({
+    type: "tool/call", seq, time: 1000 + seq * 10,
+    data: { callId, name, arguments: JSON.stringify(args) },
+  });
+  const result = (seq: number, callId: string, text: string, meta?: unknown) => ({
+    type: "tool/result", seq, time: 1000 + seq * 10,
+    data: {
+      turn: 1, step: 1, ...(meta === undefined ? {} : { meta }),
+      message: {
+        id: `m-${callId}`, role: "tool", toolCallId: callId, isError: false,
+        content: [{ type: "text", text }], source: { kind: "tool", callId },
+      },
+    },
+  });
+  const zh = dictionaryFor("zh");
+  const PROMOTED = "partial\n[still running after 120000ms; moved to background job bash-7]";
+
+  for (const [name, cwd] of [["bash", "/work"], ["pwsh", "C:\\work"]] as const) {
+    for (const [exitCode, output, status] of [
+      [2, "boom\n[exit code: 2]", "error"],
+      [0, "clean", "ok"],
+    ] as const) {
+      const callId = `call-one-shot-${name}-${exitCode}`;
+      const tool = toolFromAdapter(callId, [
+        call(1, callId, name, { command: "Get-ChildItem" }),
+        result(2, callId, output, { cwd }),
+      ]);
+      assert.strictEqual(tool.status, status, `${name} 无 description 的一次性命令状态`);
+      assert.strictEqual(tool.exitCode, exitCode, "适配器写入真实退出码");
+      const card = tool.card;
+      assert.ok(card && card.kind === "terminal", "适配器把无 description 的绝对 cwd 结果折成终端卡");
+      assert.strictEqual(card.cwd, cwd);
+      assert.strictEqual(card.output, exitCode === 2 ? "boom" : "clean");
+      assert.strictEqual(card.exitCode, exitCode);
+      const html = render(tool);
+      assert.ok(html.includes("is-terminal"), `${name} 最终显示终端卡`);
+      assert.ok(html.includes(exitCode === 2 ? zh.terminalFailed : zh.terminalDone), "状态标签与退出状态一致");
+      assert.ok(html.includes(exitCode === 2 ? zh.toolExitCode(2) : "clean"), "非零退出码胶囊 / 输出");
+      assert.ok(!html.includes("&quot;command&quot;"), "有终端卡就不再展示通用参数 JSON");
+    }
+  }
+
+  // 没有绝对 meta.cwd 的 description-less 结果仍是持久 shell：不画终端卡
+  {
+    const callId = "call-persistent-shell";
+    const tool = toolFromAdapter(callId, [
+      call(1, callId, "pwsh", { command: "cd /tmp" }),
+      result(2, callId, "ok", { cwd: "relative" }),
+    ]);
+    assert.strictEqual(tool.card, undefined, "相对 cwd 不给终端卡");
+    const html = render(tool);
+    assert.ok(!html.includes("is-terminal"), "持久 shell 走通用 IN/OUT");
+    assert.ok(!html.includes(zh.terminalDone), "不显示已完成");
+    assert.ok(html.includes("&quot;command&quot;"), "通用路径保留参数");
+  }
+
+  // 超时转后台：有 / 无 description、bash / pwsh 都不能写出推断的退出码或已完成卡
+  for (const name of ["bash", "pwsh"]) {
+    for (const described of [true, false]) {
+      const args = described
+        ? { command: "npm run dev", description: "Run dev server" }
+        : { command: "npm run dev" };
+      const callId = `call-promoted-${name}-${described ? "described" : "bare"}`;
+      const tool = toolFromAdapter(callId, [
+        call(1, callId, name, args),
+        result(2, callId, PROMOTED, { cwd: "/work" }),
+      ]);
+      assert.strictEqual(tool.status, "ok", "转后台的结果不是工具错误（官方 data-state ok）");
+      assert.strictEqual(tool.card, undefined, "超时转后台退回通用 IN/OUT");
+      assert.strictEqual(tool.exitCode, undefined, "不得推断 exitCode 0");
+      assert.strictEqual(tool.signal, undefined);
+      assert.strictEqual(Object.hasOwn(tool, "exitCode"), false, "视图里不留下推断的 exitCode 字段");
+      assert.strictEqual(Object.hasOwn(tool, "signal"), false);
+      assert.ok(tool.output?.includes("[still running after 120000ms; moved to background job bash-7]"), "原始输出与标记保留");
+      const html = render(tool);
+      assert.ok(!html.includes("is-terminal"), "不画终端卡");
+      assert.ok(!html.includes("tool-detail-exit"), "通用路径不显示退出状态");
+      assert.ok(!html.includes(zh.terminalDone), "不显示已完成");
+      assert.ok(html.includes("[still running after 120000ms; moved to background job bash-7]"), "通用输出展示仍在运行");
+      assert.ok(html.includes("&quot;command&quot;"), "通用路径显示原始输入");
+    }
+  }
+
+  // spill 预览同样不推断退出状态（适配器不写 exitCode，卡片仍退回通用）
+  {
+    const callId = "call-spill-shell";
+    const text = "截断的正文\n\n(Some 12 bytes omitted. Full formatted result stored at: D:\\tmp\\x.txt. Read it with the read tool.)";
+    const tool = toolFromAdapter(callId, [
+      call(1, callId, "pwsh", { command: "ls", description: "List" }),
+      result(2, callId, text, { cwd: "C:\\work" }),
+    ]);
+    assert.strictEqual(tool.card, undefined);
+    assert.strictEqual(tool.exitCode, undefined, "spill 预览也不得推断 exitCode 0");
+    assert.strictEqual(Object.hasOwn(tool, "exitCode"), false);
+  }
+
+  // 标记在输出中间：不降级，正常解析退出状态
+  {
+    const callId = "call-promoted-earlier-line";
+    const tool = toolFromAdapter(callId, [
+      call(1, callId, "pwsh", { command: "ls", description: "List" }),
+      result(2, callId, `${PROMOTED}\nordinary output`, { cwd: "C:\\work" }),
+    ]);
+    assert.strictEqual(tool.card?.kind, "terminal", "只有行尾标记才降级");
+    assert.strictEqual(tool.exitCode, 0);
+    assert.ok(render(tool).includes(zh.terminalDone), "正常结束仍显示已完成");
+  }
+}
+console.log("toolRowRender: 无 description 的绝对 cwd 一次性 shell / 超时转后台不推断退出状态 ✓");
+
 // ---------- 9. 官方行头：leading 槽位、工具图标映射与专用卡容器 ----------
 {
   const icons = await import("../src/webview/icons");

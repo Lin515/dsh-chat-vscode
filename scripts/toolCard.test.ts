@@ -20,6 +20,7 @@ import assert from "node:assert";
 import type { ToolCardView } from "../src/shared/chat";
 import {
   deriveToolSummary,
+  isStatuslessShellResult,
   liveToolSummary,
   liveToolSummaryFromReader,
   todoProgressOf,
@@ -31,7 +32,15 @@ import { ToolArgsReader } from "../src/shared/toolPath";
 function settled(
   name: string,
   args: unknown,
-  options: { meta?: unknown; output?: string; content?: unknown; isError?: boolean; exitCode?: number | null; signal?: string } = {},
+  options: {
+    meta?: unknown;
+    output?: string;
+    content?: unknown;
+    isError?: boolean;
+    exitCode?: number | null;
+    signal?: string;
+    parentCallId?: string;
+  } = {},
 ) {
   const output = options.output ?? "";
   return toolCardOf({
@@ -45,6 +54,7 @@ function settled(
     isError: options.isError === true,
     interrupted: false,
     settled: true,
+    parentCallId: options.parentCallId,
   });
 }
 
@@ -184,6 +194,74 @@ function settled(
     settled("pwsh", { command: "cd /tmp" }, { meta, output: "ok" }),
     undefined,
     "没有 description 的调用按持久 shell 处理（官方 shellCall 的 persistent:true）",
+  );
+  // rc.5：没有 description 但结果 meta 记录了绝对 cwd ⇒ bash / pwsh 都算一次性命令
+  for (const [name, cwd] of [["bash", "/work"], ["pwsh", "C:\\work"]] as const) {
+    for (const parentCallId of [undefined, "parent"]) {
+      const oneShot = settled(
+        name,
+        { command: "exit 3" },
+        { meta: { cwd }, output: "failed", exitCode: 3, parentCallId },
+      );
+      assert.ok(oneShot && oneShot.kind === "terminal", `${name} 无 description 但有绝对 meta.cwd：一次性终端卡`);
+      assert.strictEqual(oneShot.cwd, cwd, "目录标签取记录的绝对 cwd");
+      assert.strictEqual(oneShot.output, "failed");
+      assert.strictEqual(oneShot.exitCode, 3, "退出状态照常来自退出标记");
+    }
+    assert.strictEqual(
+      settled(name, { command: "pwd" }, { meta: { cwd: "relative" }, output: "ok" }),
+      undefined,
+      "相对 meta.cwd 不是一次性命令的肯定证据",
+    );
+    assert.strictEqual(
+      settled(name, { command: "pwd" }, { meta: { cwd: "" }, output: "ok" }),
+      undefined,
+      "空 cwd 不是绝对路径",
+    );
+  }
+  // rc.5：前台命令超时后继续为后台任务的结果没有退出标记，不能推断退出码
+  const PROMOTED = "partial\n[still running after 120000ms; moved to background job bash-7]";
+  for (const name of ["bash", "pwsh"]) {
+    for (const args of [
+      { command: "ls -la", description: "List files" },
+      { command: "ls -la" },
+    ]) {
+      for (const text of [
+        PROMOTED,
+        PROMOTED.slice(PROMOTED.indexOf("[")),
+        "[still running after 1500.5ms; moved to background job pwsh-0123456789abcdef]",
+      ]) {
+        assert.strictEqual(
+          settled(name, args, { meta: { cwd: "/work" }, output: text }),
+          undefined,
+          `${name} 超时转后台的输出退回通用 IN/OUT（${JSON.stringify(args)}）`,
+        );
+      }
+    }
+  }
+  const earlierLine = settled("pwsh", { command: "ls", description: "List" }, {
+    meta: { cwd: "C:\\work" },
+    output: `${PROMOTED}\nordinary output`,
+    exitCode: 0,
+  });
+  assert.ok(earlierLine && earlierLine.kind === "terminal", "标记不在行尾：普通输出提到该短语不降级");
+  assert.strictEqual(earlierLine.exitCode, 0, "行尾仍是正常退出状态");
+  const trailingText = settled("pwsh", { command: "ls", description: "List" }, {
+    meta: { cwd: "C:\\work" },
+    output: `${PROMOTED} trailing`,
+  });
+  assert.ok(trailingText && trailingText.kind === "terminal", "标记后面还有文字：不是行尾标记，不降级");
+  // isStatuslessShellResult 只认前台结果：后台启动参数不是「无退出状态」的证据
+  assert.strictEqual(
+    isStatuslessShellResult({
+      name: "pwsh",
+      argsRaw: JSON.stringify({ command: "ls", description: "List", run_in_background: true }),
+      content: [{ type: "text", text: PROMOTED }],
+      meta: { cwd: "C:\\work" },
+      settled: true,
+    }),
+    false,
+    "后台启动调用不走 statusless 判据（官方 isStatuslessShellCall）",
   );
   // 后台命令、出错、spill 提示都不给终端卡
   assert.strictEqual(
