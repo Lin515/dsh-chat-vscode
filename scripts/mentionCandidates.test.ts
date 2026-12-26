@@ -246,7 +246,7 @@ console.log("mentionCandidates: 宿主下发的「上一层」行（首行 / 不
     "预算要在 ensureSession 落定之后才开始计时（否则启动会话的 RPC 直接吃掉它）",
   );
   assert.ok(
-    /const localAllowed = \(\): Promise<boolean> => \{\s*\n\s*allowed \?\?= cwd && !sessionOnly \? this\.localAccess\.allows\(cwd, budget\) : Promise\.resolve\(false\);/.test(
+    /const localAllowed = \(\): Promise<boolean> => \{\s*allowed \?\?= !remoteExecution && cwd && !sessionOnly\s*\? this\.localAccess\.allows\(cwd, budget\)\s*: Promise\.resolve\(false\);/.test(
       body,
     ),
     "信任门懒算且只算一次：纯会话查询不为它白等一趟本机 stat",
@@ -254,7 +254,7 @@ console.log("mentionCandidates: 宿主下发的「上一层」行（首行 / 不
   // 文件那一半在发帧**之前**经目录列举补全（服务器一次只回 20 条，见 scripts/fileRefListing.test.ts）：
   // 补全必须在这一帧上，不能另发一帧——另发一帧会让界面先收到半截列表再被替换
   assert.ok(
-    /const complete = sessionOnly\s*\n\s*\? \[\]\s*\n\s*: await this\.completeFileListing\(cwd, query, items \?\? \[\], budget, localAllowed\);/.test(body),
+    /const complete = sessionOnly\s*\? \[\]\s*: remoteExecution\s*\? \(items \?\? \[\]\)\s*: await this\.completeFileListing\(cwd, query, items \?\? \[\], budget, localAllowed\);/.test(body),
     "文件那一帧要经 completeFileListing（目录列举被服务器截掉的尾巴在这里补回来），并把预算与门一起传下去",
   );
   assert.ok(

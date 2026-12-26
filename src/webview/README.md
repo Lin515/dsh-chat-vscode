@@ -54,7 +54,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 
 - [cacheHit.ts](<cacheHit.ts>) — 会话累计的缓存命中与 Token 用量总数口径；缺数据不返回读数。
 - [pathDisplay.ts](<pathDisplay.ts>) — 单行路径拆分与保文件名省略。
-- [sessionDir.ts](<sessionDir.ts>) — 标题栏执行目录标签：短名、悬停详情的路径，以及单根时的省略判据。
+- [sessionDir.ts](<sessionDir.ts>) — 标题栏执行目录标签：远端主机标识、短名、悬停路径与本地单根省略判据。
 - [sessionMark.tsx](<sessionMark.tsx>) — 标题栏最左侧的会话类型标识：主会话保留单气泡星芒，子代理换为前后相叠的双气泡，两者同为中性色；类型只认窗口绑定的 `subagent` 上下文。
 - [sessionSelection.ts](<sessionSelection.ts>) — 历史列表多选：可选判据、选择集跟随列表、全选翻转。
 - [composerDir.ts](<composerDir.ts>) — 空态页工作目录行的形态判据：工作区根预设 / 系统目录选择器 / 老宿主只读，以及 `dirKey`（复用宿主 `directoryPathKey`）。
@@ -93,7 +93,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [patchDiffJump.ts](<patchDiffJump.ts>) — 多文件 `apply_patch` 目标到下方 diff 的节点内导航：有可信本轮改动清单时按 `changesTurnRoot` 的记录根补全历史目标（旧 Host 缺 `cwd` 回退创建目录），只沿 `ToolRow` 链传根、不读最新 `workingDirectory`；无可靠根时只用整行目标的集体精确与唯一后缀证据，含 `..` 不猜。`patchTargetHunkIndexes` 一次建精确索引，仅在仍有未定案可点击目标需要后缀证据时建后缀索引，非补丁行或空目标不建；精确身份先为全部目标定案并占用两侧命中路径，删除目标以 `label` 参与占用但不产出结果，剩余目标只在后缀唯一且未被占用时认领，竞争同一 hunk 只让更具体后缀认领、同长度不猜，根同名文件不能抢走已定案移动目标源侧或删除 hunk。移动目标先目标后源路径，同路径多 hunk 取首条；Windows / UNC 大小写与分隔符等价，POSIX 保留大小写与反斜杠（根下 `\a.ts` 不等于 `a.ts`）。`revealDiffHunk` 滚动 `.diff-body`，`usePatchDiffPort` 把 hunks / targets / 历史根与分区 ref、跳转动作合成一个端口；目标单击与悬停规则仍走 `patchTarget` 端口。
 - [linkHovers.ts](<linkHovers.ts>) — 链接悬停的共用基础：按执行目录归一目标路径、外链完整地址，以及作者 title 与提示的合并。
 - [modifierLabel.ts](<modifierLabel.ts>) — 悬停文案的平台修饰键标签（Mac→Cmd，Win/Linux→Ctrl）；点击判据仍只看 ctrlKey / metaKey。
-- [localImages.ts](<localImages.ts>) — 正文图片交宿主读取，缓存按连接、会话与有效执行目录隔离；图片叶节点自持 pending / ready / failed。
+- [localImages.ts](<localImages.ts>) — 正文图片交宿主读取，缓存按连接、会话、执行主机与有效目录隔离；图片叶节点自持 pending / ready / failed。
 - [imagePreview.ts](<imagePreview.ts>) — 原图浮层的开合订阅、滚轮缩放 / 拖动几何与「复原」端口；1 为适配视口，缩放锚定光标、平移受边界约束。
 - [imageClipboard.ts](<imageClipboard.ts>) — canvas 转 PNG 写剪贴板。
 - [attachIntake.ts](<attachIntake.ts>) — drop / paste 字节通道，真路径归宿主。

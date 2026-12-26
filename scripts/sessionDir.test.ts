@@ -66,9 +66,10 @@ const remote = sessionDirBadge({
   workingDirectory: A, workingDirectoryHost: { id: "build", cwd: "/srv/remote/" },
 });
 assert.deepEqual(remote, {
-  name: "remote", directory: "/srv/remote/", hostId: "build", differentCreationDirectory: A,
-}, "远端主机即使与唯一根同名也显示，且悬停区分本地创建目录");
-assert.equal(sessionDirBadge({ workspace: multi, workingDirectoryHost: { id: "build", cwd: "/srv/repo" } })?.hostId, "build", "无工作区帧也能显示远端主机");
+  name: "build:remote", directory: "/srv/remote/", hostId: "build", differentCreationDirectory: A,
+}, "远端短名带主机，悬停区分本地创建目录");
+assert.equal(sessionDirBadge({ workspace: single, workingDirectoryHost: { id: "build", cwd: A } })?.name, "build:alpha", "远端与唯一根同名也显示");
+assert.equal(sessionDirBadge({ workingDirectoryHost: { id: "build", cwd: "" } })?.name, "build", "缺工作区帧且目录为空时仍显示主机");
 
 const read = (...parts: string[]): string => readFileSync(join(process.cwd(), ...parts), "utf8");
 const app = read("src", "webview", "App.tsx");

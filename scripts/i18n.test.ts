@@ -112,6 +112,8 @@ const HOST_MARKERS: string[] = [
   "fileAccessUnavailable",
   // Host 原生打开 / reveal 没能完成，或执行世界读不到目标
   "hostOpenUnavailable",
+  "remoteExecutionUnavailable",
+  "remoteLocalReferenceUnavailable",
   // 外部程序档无法打开本机原件（只提示，不回退 VS Code）
   "externalFileUnavailable",
   // 拖放

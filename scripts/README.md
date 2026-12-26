@@ -107,7 +107,7 @@
 - [selection.test.ts](<selection.test.ts>) — 编辑器选区 → 行号区间（「下一行行首结束要少算一行」边界），以及芯片悬停预览的归一 / 截断 / 保留缩进。
 - [selectionContext.test.ts](<selectionContext.test.ts>) — 编辑器选区芯片：按会话执行目录折算、发送拼接、三档开关（含旧布尔迁移）、过期收起帧与中英文渲染（悬停查看完整发送引用和原文预览）。
 - [selectionDelivery.test.ts](<selectionDelivery.test.ts>) — 直接驱动宿主选区模块：首次补壳、占位的发送资格、已取出引用不随绑定或焦点改写，以及只读副本的目录与原连接复核。
-- [selectionSend.test.ts](<selectionSend.test.ts>) — 真控制器：芯片只投递活动窗口、恢复窗口迁移、防抖和收起、斜杠命令不受引用影响、普通消息发送前复核目标及失效回填、空壳认领期间的草稿与附件保护及断线重发。
+- [selectionSend.test.ts](<selectionSend.test.ts>) — 真控制器：芯片投递、恢复窗口迁移、防抖和收起、命令与引用隔离、发送前目标复核及失效回填、远端主机下的本机访问限制、空壳认领期间的草稿与附件保护及断线重发。
 - [imageAttachments.test.ts](<imageAttachments.test.ts>) — 图片链路适配器侧：`attachmentId` → data URL 异步补字节。
 - [imageFiles.test.ts](<imageFiles.test.ts>) — 图片地址 → 字节与保存对话框默认文件名（扩展名按真实媒体类型）。
 - [imageRender.test.ts](<imageRender.test.ts>) — 会话图片渲染断言（服务端渲染出 HTML，覆盖三处来源）。
@@ -178,7 +178,7 @@
 - [mentionCandidates.test.ts](<mentionCandidates.test.ts>) — `@` 候选两条帧：文件先到先渲染、对话各自结算；判定位 `resolved` 与 `query` 同一批收下、换查询即归零；宿主下发的「上一层」行保持首行且不重复合成；工作区外筛选的五档近似与两道上限的关系。
 - [fileRefListing.test.ts](<fileRefListing.test.ts>) — `@` 目录列举补全与工作区外发现：服务器 20 条上限之外的尾巴按官方同一套排序补齐、信任门关时不扩越界、绝对路径（M1）与相对 `..`（M3）的列举与档位筛选、宿主下发的「上一层」行（M2，帧内 `items[0]` 与门关不发）、不支持的根 / 盘符形态零 FS 调用，以及注入 fs 的 UNC / 符号链接段 / 盘根边界（真盘临时目录 + 真控制器）。
 - [localAccess.test.ts](<localAccess.test.ts>) — 本地 FS 访问层：一条查询一条 1500ms 预算（不逐步重置）、全局未完成操作上限（挂死操作只放弃等待、槽位等底层结算）、排队者的接棒与「作废 / 预算耗尽后不启动」、作废 / 过期后的 ok 结果不写缓存，以及信任门的形态、只缓存肯定通过与「哪些路径写法不做本地解释」。
-- [mentionResolve.test.ts](<mentionResolve.test.ts>) — 「光标所在的 `@` 块已经能引用到内容时不弹列表」的宿主侧判据：路径在盘上 / 带行号区间 / 对话引用 token，裸会话 id 必须照旧弹，信任门关时不凭本机 stat 抑制，盘符裸写是浏览入口且不查对话候选，不支持的根形态（`/foo`）不按 cwd 推断（真控制器 + 真盘临时目录）。
+- [mentionResolve.test.ts](<mentionResolve.test.ts>) — 「光标所在的 `@` 块已经能引用到内容时不弹列表」的宿主侧判据：路径在盘上 / 带行号区间 / 对话引用 token，裸会话 id 必须照旧弹，远端主机或信任门关闭时不凭本机 stat 抑制，同目录换主机丢弃旧候选，盘符裸写是浏览入口且不查对话候选，不支持的根形态（`/foo`）不按 cwd 推断（真控制器 + 真盘临时目录）。
 - [mentionNav.test.ts](<mentionNav.test.ts>) — `@` / `/` 补全规则集、「上一层」导航（工作区内回退、M2 宿主下发行、M3 含 `..` 的段算术与根止步、陈旧帧不掺入其候选）、`@` 块的两层判定（块认得出来 + 抑制门：浏览入口恒弹、判定说能引用就不弹；带引号空格目录解包整块）、刷新期间原地留屏（只换一次内容、留屏期间键位与点击冻结、换块与触发词消失后不复用）、焦点回到输入框算新编辑动作、目录块整段替换与候选行的悬停完整路径；斜杠链接定位草稿或插入命令后复用原生补全，无额外筛选框，官方描述双语；完整命令 / 技能块内（含名字中间与末尾、从参数区移回）不主动弹，半截前缀仍弹，显式请求例外；执行真实请求 effect 验证包装标点命令的定位、聚焦与筛选，真实 hook 与同一 nativeEvent 的 ESC 兜底链覆盖组字放行。
 - [mentionLinks.test.ts](<mentionLinks.test.ts>) — 正文里 `@` 引用的判定：文件 / 目录按形状，会话按「草稿里的原始 token」或「已发出消息的 `sessionRefs` 清单」两种来路。
 - [mentionLinksUi.test.ts](<mentionLinksUi.test.ts>) — 引用与目录确认的斜杠渲染成行内链接，覆盖命令筛选/技能文件打开分派、路径与会话区间排除、官方六项双语及原文回退、包装标点与路径边界、`.mention-link` 行内样式。
@@ -203,7 +203,7 @@
 - [composerMention.test.ts](<composerMention.test.ts>) — 草稿引用镜像逐字还原、可解析目标上色与文本域排版一致。
 - [composerHeightBrowser.test.ts](<composerHeightBrowser.test.ts>) / [composerHeightBrowser.tsx](<composerHeightBrowser.tsx>) — 独立 jsdom realm 驱动生产输入框：窄布局中插入引用后宽度恢复，自适应高度按新宽度重算且不重复观察循环；不证明真实排版，真实浏览器复核见任务记录。
 - [editorColumn.test.ts](<editorColumn.test.ts>) — 打开聊天与会话引用的标签组落点；标题栏普通 / `Alt` 打开、面板实际激活、侧栏活动帧、后台消息和恢复对活动窗口的影响。
-- [sessionDir.test.ts](<sessionDir.test.ts>) — 标题栏执行目录标签的取值与省略判据、悬停区别执行和创建目录、窄栏收缩与迷你模式收起。
+- [sessionDir.test.ts](<sessionDir.test.ts>) — 标题栏执行主机及目录标签、悬停区别执行和创建目录、窄栏收缩与迷你模式收起。
 - [changesCard.test.ts](<changesCard.test.ts>) — 改动文件卡片三段链路（`workspace/changes` 事件 → `/api/changes.summary` → 渲染）。
 - [changesDiff.test.ts](<changesDiff.test.ts>) — 本轮快照对比（`/api/changes.diff`）的 hunk 校验、两侧文本拼装与「看改动」接线。
 - [produced.test.ts](<produced.test.ts>) — 「本轮产出文件」推导（`producedPath`，按成功的写类调用）。
@@ -263,7 +263,8 @@
 - [historyDirectoryView.test.ts](<historyDirectoryView.test.ts>) — 历史抽屉的范围选项、当前范围显示，以及新 `history` 帧与旧列表帧的界面兼容。
 - [historyViewPreference.test.ts](<historyViewPreference.test.ts>) — 历史抽屉普通 / 归档视图的偏好默认值、存储降级、重新渲染恢复与切换接线。
 - [directoryPathKey.test.ts](<directoryPathKey.test.ts>) — 目录身份键：保留 POSIX `/` 与盘符根 `C:/`、Windows 形态忽略大小写、POSIX 保留大小写且不把反斜杠当分隔符。
-- [localImageResolve.test.ts](<localImageResolve.test.ts>) — 本地图片 loader 的范围隔离 / 回帧 / 去重 / 迟到帧，以及回帧前浏览器失败不触发最终降级；组件 DOM 时序由受控浏览器回放。
+- [imageScopeHost.test.ts](<imageScopeHost.test.ts>) — 宿主按连接、会话和执行主机核对正文图片请求，拒绝跨范围读取及迟到结果。
+- [localImageResolve.test.ts](<localImageResolve.test.ts>) — 本地图片 loader 的范围隔离（含同目录换主机）/ 回帧 / 去重 / 迟到帧，以及回帧前浏览器失败不触发最终降级；组件 DOM 时序由受控浏览器回放。
 - [trajectoryPre.test.ts](<trajectoryPre.test.ts>) — 轨迹原文呈现的默认不换行、渲染不写偏好以及复制与换行入口。
 - [trajectoryPromptDiff.test.ts](<trajectoryPromptDiff.test.ts>) — 系统提示词和工具目录的行级差分、上下文窗口与相同内容省略规则。
 - [sessionLog.test.ts](<sessionLog.test.ts>) — 受控合成 zstd 材料上的字节与路径入口对照、帧内部魔数以及非零字节视图边界；不读取用户日志。

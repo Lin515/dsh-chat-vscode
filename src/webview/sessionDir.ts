@@ -25,7 +25,7 @@ export function sessionDirBadge(state: {
     const host = state.workingDirectoryHost;
     const directory = host.cwd;
     return {
-      name: directory ? directoryShortName(directory) : host.id,
+      name: directory ? `${host.id}:${directoryShortName(directory)}` : host.id,
       directory,
       hostId: host.id,
       ...(creation?.trim() ? { differentCreationDirectory: creation } : {}),

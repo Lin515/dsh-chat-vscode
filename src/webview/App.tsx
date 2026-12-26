@@ -177,15 +177,14 @@ function Header({
   );
 }
 
-/** 标题只显示执行目录的短名；完整路径和不同的创建目录在悬停时读，不提供切换动作。 */
+/** 远端短名带执行主机；完整路径和创建目录在悬停时读，不提供切换动作。 */
 function HeaderDir({ state }: { state: AppState }) {
   const texts = useTexts();
   const badge = sessionDirBadge(state);
   if (!badge) return null;
-  const execution = texts.sessionDir(badge.directory);
   const title = [
     ...(badge.hostId ? [texts.sessionHost(badge.hostId)] : []),
-    execution,
+    ...(badge.directory ? [texts.sessionDir(badge.directory)] : []),
     ...(badge.differentCreationDirectory
       ? [texts.sessionCreationDir(badge.differentCreationDirectory)]
       : []),

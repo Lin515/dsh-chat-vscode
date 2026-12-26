@@ -1638,7 +1638,7 @@ console.log("completion(hook): 目录块整段替换（前后文不误吞） ✓
 
   const source = readFileSync(join(process.cwd(), "src", "webview", "composerCompletion.tsx"), "utf8");
   assert.ok(
-    /\}, \[trigger\?\.kind, trigger\?\.query, trigger\?\.sessionOnly, sessionId, workingDirectory\]\);/.test(source),
+    /\}, \[trigger\?\.kind, trigger\?\.query, trigger\?\.sessionOnly, sessionId, workingDirectory, executionHost\]\);/.test(source),
     "`@` 重取依赖查询语义、会话和执行目录，不依赖光标位置：块内每挪一格不应多发一帧",
   );
 }
@@ -1883,8 +1883,15 @@ console.log("completion(hook): 刷新期间列表原地留屏（只换一次内�
   assert.equal(fresh.draft, "@new.txt", "新目录候选可以选中");
   const switched = nextFrame(first, { sessionId: "other", workingDirectory: "/project", fileRefs: refs });
   assert.ok(!switched.html.includes("old.txt"), "不同会话即使目录相同也不复用留屏列表");
-  const source = readFileSync(join(process.cwd(), "src", "webview", "composerCompletion.tsx"), "utf8");
-  assert.ok(/\[trigger\?\.kind, trigger\?\.query, trigger\?\.sessionOnly, sessionId, workingDirectory\]/u.test(source), "执行目录和会话身份改变时重发同一查询");
+  const local = frame("@", 1, { sessionId: "owner", workingDirectory: "/project", fileRefs: refs });
+  const remote = nextFrame(local, { sessionId: "owner", workingDirectory: "/project", executionHost: "build", fileRefs: refs });
+  press(remote, "Enter");
+  assert.deepEqual(remote.written, [], "同一目录切换到远端主机后不能选中本机候选");
+  const refreshed = nextFrame(remote, { sessionId: "owner", workingDirectory: "/project", executionHost: "build", fileRefs: {
+    ...refs, hostId: "build", items: [{ path: "remote.txt", kind: "file" }],
+  } });
+  press(refreshed, "Enter");
+  assert.equal(refreshed.draft, "@remote.txt", "新主机的候选可以选中");
 }
 console.log("completion(hook): 同查询串切执行目录与切会话隔离 ✓");
 

@@ -95,6 +95,7 @@ async function openScenario(options: Scenario) {
   const controller = Object.assign(Object.create(ChatController.prototype), {
     client: { baseUrl: options.baseUrl ?? "http://127.0.0.1:3456" }, hostFiles: access,
     viewSessions: new Map([["native-view", "native-session"]]),
+    scopes: new Map([["native-session", { sessionId: "native-session" }]]),
     log: () => undefined,
     notify: (notification: { text?: string }) => notifications.push(notification),
   }) as OpenPort;

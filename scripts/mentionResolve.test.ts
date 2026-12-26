@@ -597,6 +597,8 @@ console.log("mentionResolve: 执行目录投影、补列、抑制、ABA 迟到�
   assert.notEqual(reducer(accepted, sessionFrame), accepted, "同主机当前帧的对话候选可收下");
   assert.equal(reducer(accepted, { ...sessionFrame, hostId: "other" }), accepted, "界面拒绝同 cwd 另一主机的对话帧");
   assert.equal(reducer(accepted, { ...sessionFrame, hostId: undefined }), accepted, "界面拒绝缺少 hostId 的旧主机对话帧");
+  const switchedHost = { ...accepted, workingDirectoryHost: { id: "other", cwd: root } };
+  assert.equal(reducer(switchedHost, sessionFrame), switchedHost, "新文件帧到达前已换主机，旧对话候选不能补入");
 }
 console.log("mentionResolve: 远端执行主机查询门、同 cwd 换主机作废与界面 hostId ✓");
 

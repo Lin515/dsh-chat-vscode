@@ -1031,7 +1031,7 @@ export class ChatController implements vscode.Disposable {
   /** 窗口（viewId）→ 当前绑定的会话 id。未绑定的窗口是「空态」（还没有会话）。 */
   private readonly viewSessions = new Map<string, string>();
   /**
-   * 窗口（viewId）→ **当前绑定**的世代号（换绑 / 退回空态时递增，见 `noteViewBindingChanged`；
+   * 窗口（viewId）→ **文件访问绑定**的世代号（换绑 / 退回空态 / 换执行主机时递增，见 `noteViewBindingChanged`；
    * 关窗时由 `unbindView` 删除条目）。
    *
    * 与 `viewActions` 的分工：后者记每个用户动作（发送、改模型等也占号），文件打开只需要
@@ -6550,7 +6550,7 @@ export class ChatController implements vscode.Disposable {
     return this.viewActions.get(action.viewId) === action.epoch;
   }
 
-  /** 记下一次绑定变化（换绑 / 解绑）；关窗由 `unbindView` 删除条目。 */
+  /** 记下一次会话或执行主机绑定变化；关窗由 `unbindView` 删除条目。 */
   private noteViewBindingChanged(viewId: string): void {
     this.viewBindings.set(viewId, ++this.viewBindingSeq);
     this.cancelFileOpenPrompt(viewId, true);
@@ -8343,9 +8343,8 @@ export class ChatController implements vscode.Disposable {
    * `session/fork` 把一个**冷可读的已完成轮前缀**复制成一个新会话：原会话不动，
    * 新会话带着到该轮为止的历史（所以它永远不是空白会话），并在列表里挂到源会话下。
    *
-   * 锚点必须落在 `turn/end` 上：契约里「边界是 atSeq 之后第一个 turn/end；
-   * 在**开放轮**里锚定会被拒绝而不是往前裁剪」。所以正在跑的那一轮不能分支
-   * （适配器也不给它的 seq），界面据此禁用按钮。
+   * 扩展固定从已完成轮次的 `turn/end` 分支；新版 `atSeq` 是精确存储位置，
+   * 冷读时补出的结束事件未必存在于存储中。不能改选其他位置重试。
    */
   private async branchFrom(viewId: string, messageId: string): Promise<void> {
     if (!this.client) return;
@@ -8789,8 +8788,8 @@ export class ChatController implements vscode.Disposable {
     sessionListMetadata: (scope) => this.applyAgentPresetProjection(scope),
     workingDirectory: (scope, value, present, source) =>
       this.applyWorkingDirectoryProjection(scope, value, present, source),
-    workingDirectoryHost: (scope, value, present, source) =>
-      this.applyWorkingDirectoryHostProjection(scope, value, present, source),
+    workingDirectoryHost: (scope, value, present) =>
+      this.applyWorkingDirectoryHostProjection(scope, value, present),
   };
 
   /**
@@ -8816,14 +8815,7 @@ export class ChatController implements vscode.Disposable {
     const previous = this.executionCwdOf(scope);
     if (scope.workingDirectory === next) return;
     scope.workingDirectory = next;
-    const nextExecution = this.executionCwdOf(scope);
-    if (previous !== nextExecution) {
-      this.selection.refresh();
-      // 在发补丁之前作废旧目录的查询；即使查询串没变，界面也会按新目录重取。
-      for (const [viewId, sessionId] of this.viewSessions) {
-        if (sessionId === scope.sessionId) this.menuQueries.get(viewId)?.abort();
-      }
-    }
+    if (previous !== this.executionCwdOf(scope)) this.invalidateExecutionContext(scope, false);
     this.deliver(scope.sessionId, {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["workingDirectory"]),
@@ -8853,27 +8845,28 @@ export class ChatController implements vscode.Disposable {
    */
   private applyWorkingDirectoryHostProjection(
     scope: SessionScope,
-    value: { readonly id: string; readonly cwd: string } | undefined,
+    value: SessionScope["workingDirectoryHost"],
     present: boolean,
-    _source: ProjectionSource,
   ): void {
     const next = present ? value : undefined;
     const previous = scope.workingDirectoryHost;
     if (previous?.id === next?.id && previous?.cwd === next?.cwd) return;
-    const previousExecution = this.executionCwdOf(scope);
-    const previousHostId = previous?.id;
     scope.workingDirectoryHost = next;
-    const nextExecution = this.executionCwdOf(scope);
-    if (previousExecution !== nextExecution || previousHostId !== next?.id) {
-      this.selection.refresh();
-      for (const [viewId, sessionId] of this.viewSessions) {
-        if (sessionId === scope.sessionId) this.menuQueries.get(viewId)?.abort();
-      }
-    }
+    this.invalidateExecutionContext(scope, true);
     this.deliver(scope.sessionId, {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["workingDirectoryHost"]),
     });
+  }
+
+  /** 先撤旧引用与查询，再发布新目录。换主机还须撤销打开方式选择器，防止回切后沿用旧授权。 */
+  private invalidateExecutionContext(scope: SessionScope, hostChanged: boolean): void {
+    this.selection.refresh();
+    for (const [viewId, sessionId] of this.viewSessions) {
+      if (sessionId !== scope.sessionId) continue;
+      this.menuQueries.get(viewId)?.abort();
+      if (hostChanged) this.noteViewBindingChanged(viewId);
+    }
   }
 
   /**
@@ -15433,7 +15426,7 @@ export class ChatController implements vscode.Disposable {
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
       return;
     }
-    await this.revealThroughHost(client, absolute, sessionId);
+    await this.revealThroughHost(client, absolute, sessionId, viewId);
   }
 
   /**
@@ -15447,11 +15440,14 @@ export class ChatController implements vscode.Disposable {
   private async revealThroughHost(
     client: DshClient,
     absolutePath: string,
-    sessionId: string | undefined,
+    sessionId: string,
+    viewId: string,
   ): Promise<void> {
+    const binding = this.viewBindingOf(viewId);
     try {
       const canOpen = await client.canOpenHostPath();
-      if (this.client !== client) return;
+      if (this.client !== client || this.viewBindingOf(viewId) !== binding ||
+          this.viewSessions.get(viewId) !== sessionId || this.scopeOfView(viewId)?.workingDirectoryHost) return;
       if (canOpen !== true) {
         this.log(`[reveal] Host 没有原生桌面能力，拒绝本机代展开：${absolutePath}`);
         this.notify({

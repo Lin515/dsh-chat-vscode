@@ -1451,6 +1451,20 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
   assert.ok(scope && access);
   const local = await showSelection(c, frames, "v1");
   const host = { id: "build", cwd: CWD };
+  let opens = 0;
+  let checks = 0;
+  Object.assign(client, {
+    async canOpenHostPath() {
+      checks++;
+      c.applyWorkingDirectoryHostProjection(scope, host, true, "snapshot");
+      c.applyWorkingDirectoryHostProjection(scope, undefined, false, "snapshot");
+      return true;
+    },
+    async openHostPath() { opens++; },
+  });
+  await c.handle({ type: "revealPath", path: "src" }, "v1");
+  assert.equal(checks, 1);
+  assert.equal(opens, 0, "等待桌面能力期间切换执行主机再切回也不展开旧目录");
   c.applyWorkingDirectoryHostProjection(scope, host, true, "snapshot");
   assert.strictEqual(chipsFor(frames, "v1").at(-1), null, "仅换执行主机（cwd 相同）也立即撤下本机选区");
   await c.handle(send("同名主机迟到", local), "v1");
