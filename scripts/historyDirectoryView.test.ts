@@ -34,9 +34,6 @@ import { dictionaryFor, TextsContext } from "../src/webview/texts";
 };
 const { HistoryPanel } = await import("../src/webview/components/History");
 
-/** 主树 `HistoryDirectoryView` 会带 `currentCwd?: string`；本工作树尚未合并该字段。 */
-type ScopeView = HistoryDirectoryView & { currentCwd?: string };
-
 const row = (id: string, over: Partial<SessionSummaryView> = {}): SessionSummaryView => ({
   id,
   title: id.toUpperCase(),
@@ -48,7 +45,7 @@ const dir = (path: string, name?: string) => ({
   path,
   name: name ?? path.split(/[/\\]/u).filter(Boolean).pop() ?? path,
 });
-const view = (over: Partial<ScopeView> = {}): ScopeView => ({
+const view = (over: Partial<HistoryDirectoryView> = {}): HistoryDirectoryView => ({
   scope: { kind: "current" },
   roots: [dir("C:\\client\\app"), dir("C:\\server\\app")],
   currentCwd: "C:\\client\\app",
@@ -61,7 +58,7 @@ const labelsFor = (locale: "zh" | "en" = "en") => {
   const texts = dictionaryFor(locale);
   return { roots: texts.historyScopeRoots, currentUnknown: texts.historyScope };
 };
-const optionsFor = (over: Partial<ScopeView> = {}) => historyScopeOptions(view(over), labelsFor());
+const optionsFor = (over: Partial<HistoryDirectoryView> = {}) => historyScopeOptions(view(over), labelsFor());
 
 // ---------- 1. 范围值编码：路径里的冒号 / 引号不参与解析 ----------
 {
@@ -109,7 +106,7 @@ const optionsFor = (over: Partial<ScopeView> = {}) => historyScopeOptions(view(o
   }
 
   // 表驱动：Windows 规范化、根外临时项、同名去重、显式目录（同当前根 / 其它根 / 根外）与 roots。
-  const cases: [string, Partial<ScopeView>, string[], string, string][] = [
+  const cases: [string, Partial<HistoryDirectoryView>, string[], string, string][] = [
     ["Windows 盘符大小写 / 斜杠规范化匹配根", { roots: [dir("C:\\work\\alpha"), dir("C:\\work\\beta")], currentCwd: "c:/WORK/alpha/" }, [en.historyScopeRoots, "alpha", "beta"], "alpha", "current"],
     ["根外当前目录以实际短名成为唯一临时 current 项", { currentCwd: "D:\\scratch\\notes" }, [en.historyScopeRoots, "client/app", "server/app", "notes"], "notes", "current"],
     ["根外当前目录与根同名时逐级补父段", { currentCwd: "D:\\third\\app" }, [en.historyScopeRoots, "client/app", "server/app", "third/app"], "third/app", "current"],
@@ -202,7 +199,7 @@ const selectedOf = (markup: string) => {
   assert.strictEqual(selected.length, 1, "范围下拉框恰好一项处于选中态");
   return selected[0]!;
 };
-function renderPanel(history: ScopeView | undefined, fallback: SessionSummaryView[] = [], locale: "zh" | "en" = "en"): string {
+function renderPanel(history: HistoryDirectoryView | undefined, fallback: SessionSummaryView[] = [], locale: "zh" | "en" = "en"): string {
   return renderToStaticMarkup(
     createElement(TextsContext.Provider, { value: dictionaryFor(locale) }, createElement(HistoryPanel, {
       sessions: fallback,

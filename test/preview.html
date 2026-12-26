@@ -851,13 +851,10 @@
       (function () {
         var frames = null;
         var currentRoot = null;
-        var currentScope = { kind: "current" };
         /** 录制帧里出现过的真实值：路径 / scope 原样当键，不做规范化。 */
         var recorded = {
           workspaces: Object.create(null), // workspace.path → 录制帧（null 原型：不认 constructor/__proto__）
-          roots: null, // history.scope.kind = "roots" 的录制帧
-          directories: Object.create(null), // history.scope.path → 录制帧
-          current: [], // history.scope.kind = "current" 的录制帧
+          histories: Object.create(null), // currentCwd → 该根下各个范围的录制帧
         };
         function clone(value) {
           return JSON.parse(JSON.stringify(value));
@@ -871,17 +868,11 @@
               recorded.workspaces[patch.workspace.path] = frame;
             }
             var history = patch.history;
-            if (!history) return;
+            if (!history || !history.currentCwd) return;
+            var byScope = recorded.histories[history.currentCwd] || (recorded.histories[history.currentCwd] = Object.create(null));
             var scope = history.scope || {};
-            if (scope.kind === "roots") recorded.roots = frame;
-            else if (scope.kind === "directory" && scope.path) recorded.directories[scope.path] = frame;
-            else if (scope.kind === "current") {
-              // current 帧属于哪个根，看录制下来的会话 cwd；不猜、不改写帧。
-              recorded.current.push({
-                frame: frame,
-                sessionDirs: (history.sessions || []).map(function (session) { return session.cwd; }),
-              });
-            }
+            if (scope.kind === "directory" && scope.path) byScope["directory:" + scope.path] = frame;
+            else if (scope.kind === "current" || scope.kind === "roots") byScope[scope.kind] = frame;
           });
         }
         function recordedRoots() {
@@ -889,28 +880,17 @@
           var workspace = paths.length > 0 ? recorded.workspaces[paths[0]].patch.workspace : null;
           return workspace && workspace.roots ? workspace.roots : [];
         }
-        /** 当前根下的 current 帧；没录到就返回 null，不拿别的根的帧顶替。 */
-        function currentFrame() {
-          if (!frames || !currentRoot) return null;
-          var match = recorded.current.filter(function (entry) {
-            return entry.sessionDirs.length > 0 && entry.sessionDirs.every(function (dir) {
-              return dir === currentRoot;
-            });
-          })[0];
-          return match ? match.frame : null;
-        }
         /** 界面发来的范围 → 已录好的 history 帧；按录制帧自己的 scope 值精确比较。 */
         function frameForScope(scope) {
-          if (!frames || !scope) return null;
-          if (scope.kind === "current") return currentFrame();
-          if (scope.kind === "roots") return recorded.roots;
-          if (scope.kind === "directory" && scope.path) return recorded.directories[scope.path] || null;
+          var byScope = recorded.histories[currentRoot];
+          if (!byScope || !scope) return null;
+          if (scope.kind === "current" || scope.kind === "roots") return byScope[scope.kind];
+          if (scope.kind === "directory" && scope.path) return byScope[scope.path === currentRoot ? "current" : "directory:" + scope.path];
           return null;
         }
         function applyScope(scope) {
           var frame = frameForScope(scope);
           if (!frame) return false;
-          currentScope = scope;
           window.__push(clone(frame));
           return true;
         }
@@ -920,7 +900,7 @@
           if (!frame) return false;
           currentRoot = path;
           window.__push(clone(frame));
-          applyScope(currentScope);
+          applyScope({ kind: "current" });
           return true;
         }
         window.__multiRootHistory = {

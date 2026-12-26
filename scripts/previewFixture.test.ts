@@ -1038,14 +1038,19 @@ for (const [label, check] of must) {
 
   assert.equal(pushed[0]?.patch?.workspace?.path, alpha, "首帧是录制的初始工作区");
   assert.equal(pushed[1]?.patch?.history?.scope?.kind, "current", "初始历史范围是 current");
+  assert.equal(pushed[1].patch.history.currentCwd, alpha);
   pushed[1].patch.history.sessions.forEach((session: any) => {
     assert.equal(session.cwd, alpha, "current 帧必须来自当前根，不拿别的根顶替");
   });
 
+  assert.equal(host.__multiRootHistory.applyScope({ kind: "roots" }), true);
+  assert.equal(pushed.at(-1).patch.history.currentCwd, alpha);
   const beforeRoot = pushed.length;
   assert.equal(host.__multiRootHistory.applyRoot(beta), true, "切到录制过的根要回帧");
   assert.equal(pushed.length, beforeRoot + 2, "切根回 workspace 帧 + 当前根的 current 历史帧");
   assert.equal(pushed[beforeRoot].patch.workspace.path, beta);
+  assert.equal(pushed[beforeRoot + 1].patch.history.currentCwd, beta);
+  assert.equal(pushed[beforeRoot + 1].patch.history.scope.kind, "current", "切根后恢复跟随");
   pushed[beforeRoot + 1].patch.history.sessions.forEach((session: any) => {
     assert.equal(session.cwd, beta, "切根后 current 历史跟着新根");
   });
@@ -1062,11 +1067,12 @@ for (const [label, check] of must) {
 
   const beforeScope = pushed.length;
   assert.equal(
-    host.__multiRootHistory.applyScope({ kind: "directory", path: beta }),
+    host.__multiRootHistory.applyScope({ kind: "directory", path: alpha }),
     true,
     "目录范围按录制帧的 scope.path 逐字匹配",
   );
-  assert.equal(pushed[beforeScope].patch.history.scope.path, beta);
+  assert.equal(pushed[beforeScope].patch.history.scope.path, alpha);
+  assert.equal(pushed[beforeScope].patch.history.currentCwd, beta);
   assert.equal(
     host.__multiRootHistory.applyScope({ kind: "directory", path: `${beta}-not-recorded` }),
     false,
@@ -1074,6 +1080,7 @@ for (const [label, check] of must) {
   );
   assert.equal(host.__multiRootHistory.applyScope({ kind: "roots" }), true, "录制过的 roots 范围照常回帧");
   assert.equal(pushed.length, beforeScope + 2);
+  assert.equal(pushed.at(-1).patch.history.currentCwd, beta, "全部根的录制帧仍需匹配实际根");
 
   assert.equal(
     host.__multiRootHistoryRoute({ type: "historyScope", scope: { kind: "roots" } }),

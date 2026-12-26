@@ -256,7 +256,7 @@ export interface HistoryScopeFilter {
   currentCwd?: string;
   /** VS Code 工作区的全部根目录。 */
   roots: readonly string[];
-  /** 服务端工作区注册表里所有记账的会话 id（`current` 无目录但仍开着根时判「未分组」）。 */
+  /** 缺少创建目录时，用注册表里的会话 id 判断「未分组」。 */
   groupedSessionIds: ReadonlySet<string>;
   /** 窗口是否处于「无 VS Code 根、未绑定会话、未选目录」的空态（`current` 无目录时列全部）。 */
   allDirectories: boolean;

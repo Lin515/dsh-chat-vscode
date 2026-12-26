@@ -6262,7 +6262,7 @@ export class ChatController implements vscode.Disposable {
     return this.sessionCwds.get(sessionId);
   }
 
-  /** 服务端工作区注册表里所有记账的会话 id（历史 `current` 无目录但仍开着根时判「未分组」）。 */
+  /** 服务端工作区注册表里所有记账的会话 id，用于缺少创建目录时的「未分组」兜底。 */
   private groupedSessionIds(): Set<string> {
     const ids = new Set<string>();
     for (const row of this.workspaces ?? []) {
@@ -6294,7 +6294,7 @@ export class ChatController implements vscode.Disposable {
     return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
   }
 
-  /** 单根或无根只看当前目录；多根可以看全部根或其中之一。 */
+  /** 只有多根可以手选全部根或其中之一，其余由 `current` 决定。 */
   private historyScopeAvailable(scope: HistoryScope, rootPaths: readonly string[]): boolean {
     if (scope.kind === "current") return true;
     if (rootPaths.length < 2) return false;

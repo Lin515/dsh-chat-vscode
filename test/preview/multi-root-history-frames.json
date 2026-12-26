@@ -28,6 +28,7 @@
         "scope": {
           "kind": "current"
         },
+        "currentCwd": "C:\\work\\alpha",
         "roots": [
           {
             "path": "C:\\work\\alpha",
@@ -80,6 +81,7 @@
         "scope": {
           "kind": "roots"
         },
+        "currentCwd": "C:\\work\\alpha",
         "roots": [
           {
             "path": "C:\\work\\alpha",
@@ -142,6 +144,7 @@
           "kind": "directory",
           "path": "C:\\work\\beta"
         },
+        "currentCwd": "C:\\work\\alpha",
         "roots": [
           {
             "path": "C:\\work\\alpha",
@@ -176,6 +179,7 @@
           "kind": "directory",
           "path": "C:\\work\\alpha"
         },
+        "currentCwd": "C:\\work\\beta",
         "roots": [
           {
             "path": "C:\\work\\alpha",
@@ -248,6 +252,7 @@
         "scope": {
           "kind": "current"
         },
+        "currentCwd": "C:\\work\\beta",
         "roots": [
           {
             "path": "C:\\work\\alpha",
@@ -260,6 +265,68 @@
         ],
         "mixedDirectories": false,
         "sessions": [
+          {
+            "id": "used-B",
+            "title": "另一个项目",
+            "updatedAt": 1002,
+            "cwd": "C:\\work\\beta",
+            "running": false,
+            "unread": false,
+            "occupied": false
+          }
+        ],
+        "archivedSessions": []
+      }
+    }
+  },
+  "historyBetaRootsFrame": {
+    "type": "patch",
+    "patch": {
+      "history": {
+        "scope": {
+          "kind": "roots"
+        },
+        "currentCwd": "C:\\work\\beta",
+        "roots": [
+          {
+            "path": "C:\\work\\alpha",
+            "name": "alpha"
+          },
+          {
+            "path": "C:\\work\\beta",
+            "name": "beta"
+          }
+        ],
+        "mixedDirectories": true,
+        "sessions": [
+          {
+            "id": "used-A1",
+            "title": "重构启动流程",
+            "updatedAt": 1005,
+            "cwd": "C:\\work\\alpha",
+            "running": false,
+            "unread": false,
+            "occupied": false
+          },
+          {
+            "id": "used-A2",
+            "title": "补测试",
+            "updatedAt": 1004,
+            "cwd": "C:\\work\\alpha",
+            "running": false,
+            "unread": false,
+            "occupied": false
+          },
+          {
+            "id": "blank-A",
+            "title": "",
+            "updatedAt": 1003,
+            "cwd": "C:\\work\\alpha",
+            "running": false,
+            "blank": true,
+            "unread": false,
+            "occupied": false
+          },
           {
             "id": "used-B",
             "title": "另一个项目",
@@ -296,6 +363,7 @@
         "scope": {
           "kind": "current"
         },
+        "currentCwd": "C:\\work\\alpha",
         "roots": [
           {
             "path": "C:\\work\\alpha",

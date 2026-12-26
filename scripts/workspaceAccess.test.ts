@@ -113,10 +113,7 @@ assert.equal(saved.error, undefined);
 assert.deepEqual(saved.saved?.folders, edit.folders);
 assert.deepEqual(controller.snapshotFor("b").workspace?.management?.items[0], saved.saved);
 assert.deepEqual(calls.splice(1), ["workspace/rename", "workspace/updateEnvironment", "workspace/updateEnvironment"]);
-if (process.argv.includes("--preview")) {
-  // 预览只输出真实控制器的投影与回执，不维护手写的第二套 UI 夹具。
-  console.log(JSON.stringify({ workspace: before, checked, renamed, partial, saved, after: workspace() }));
-}
+const after = workspace();
 assert.equal(state.viewSessions.size, 0, "管理操作不绑定会话");
 
 streams[0].onItem({ type: "environment", environment: {
@@ -181,3 +178,41 @@ await recovered;
 assert.equal(registered, true, "确认旧版后可以继续按路径登记");
 assert.equal(createdIn, "legacy");
 assert.equal(state.viewSessions.size, 0, "流结束后不绑定迟到的创建回执");
+
+if (process.argv.includes("--preview")) {
+  // 同一外部连接，改变 VS Code 打开的文件夹，输出真实控制器的管理与历史投影。
+  state.target = { kind: "external" };
+  state.openWorkspaceStream();
+  const projects = [
+    { ...row, sessionIds: ["session", "archived"] },
+    { ...row, workspaceId: "tools", title: "Tools", path: candidate, defaultEnvironmentId: "tools", sessionIds: ["scripts"] },
+    { ...row, workspaceId: "outside", title: "Outside", path: other, defaultEnvironmentId: "outside", sessionIds: [] },
+  ];
+  streams.at(-1)!.onItem({ type: "baseline", value: {
+    ...baseline.value, items: projects, archivedSessionIds: ["archived"],
+    environments: [environment, ...projects.slice(1).map(project => ({
+      ...time, environmentId: project.defaultEnvironmentId, resources: [{ kind: "dir", path: project.path }],
+    }))],
+  } });
+  const sessions = [
+    { sessionId: "session", title: "Grouped", cwd: root }, { sessionId: "archived", title: "Archived", cwd: root },
+    { sessionId: "scripts", title: "Build scripts", cwd: candidate }, { sessionId: "loose", title: "Loose", cwd: extra },
+  ].map(({ title, ...item }, i) => ({
+    ...item, projections: { values: { title } }, updatedAt: Date.now() - i * 1000, running: false, blank: false,
+  }));
+  Object.assign(client, { listSessions: async () => ({ items: sessions }) });
+  await controller.handle({ type: "listSessions" }, "a");
+  const snapshot = (workspaceFolders: typeof roots) => {
+    Object.assign(vscode.workspace, { workspaceFolders });
+    const { workspace, history } = controller.snapshotFor("a");
+    return { workspace, history };
+  };
+  const single = snapshot(roots.slice(0, 1));
+  const empty = snapshot([]);
+  state.viewSessions.set("a", "scripts");
+  const multi = snapshot(roots);
+  await controller.handle({ type: "historyScope", scope: { kind: "roots" } }, "a");
+  const allRoots = snapshot(roots);
+  state.viewSessions.delete("a");
+  console.log(JSON.stringify({ workspace: before, checked, renamed, partial, saved, after, single, multi, empty, allRoots }));
+}

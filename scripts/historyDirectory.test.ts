@@ -330,28 +330,6 @@ async function bindAndRefresh(h: Harness, viewId: string): Promise<void> {
   await h.c.handle({ type: "listSessions" }, viewId);
 }
 
-// 空窗口未选目录：同一份会话列表中，分组与未分组都应出现在历史抽屉。
-{
-  const h = makeHarness([
-    { sessionId: "grouped", cwd: DIR_A }, { sessionId: "loose", cwd: DIR_B },
-    { sessionId: "archived", cwd: DIR_A }, { sessionId: "no-cwd" },
-    { sessionId: "child", cwd: DIR_A, origin: "subagent", parentSessionId: "grouped" },
-  ]);
-  h.c.archivedSessionIds.add("archived");
-  await bindAndRefresh(h, "empty");
-  assert.deepStrictEqual(historyIds(h.frames, "empty")?.sort(), ["grouped", "loose"]);
-  h.c.workspaces = [{ workspaceId: "ws-a", path: DIR_A, sessionIds: ["grouped", "archived"] }];
-  await h.c.handle({ type: "listSessions" }, "empty");
-  assert.deepStrictEqual(h.c.historySessions.map(idOf).sort(), ["archived", "grouped", "loose"]);
-  assert.deepStrictEqual(historyIds(h.frames, "empty")?.sort(), ["grouped", "loose"], "无根未选目录时历史包含全部工作区");
-  assert.deepStrictEqual(historyIds(h.frames, "empty", true), ["archived"]);
-  assert.strictEqual(historyFor(h.frames, "empty")?.mixedDirectories, true);
-  assert.deepStrictEqual(h.c.snapshotFor("empty").history, historyFor(h.frames, "empty"));
-  await open(h, "empty", "grouped");
-  assert.deepStrictEqual(historyIds(h.frames, "empty"), ["grouped"], "打开分组会话后仍按该会话的创建目录筛选");
-  assert.deepStrictEqual(historyIds(h.frames, "empty", true), ["archived"]);
-}
-
 async function open(h: Harness, viewId: string, sessionId: string): Promise<void> {
   await h.c.handle({ type: "openSession", sessionId }, viewId);
 }
@@ -962,14 +940,15 @@ for (const folders of [[DIR_A], [DIR_A, DIR_B]]) {
     { sessionId: "no-cwd" },
     { sessionId: "child", cwd: DIR_A, origin: "subagent", parentSessionId: "grouped" },
   ]);
-  h.c.workspaces = [{ workspaceId: "ws-a", path: DIR_A, sessionIds: ["grouped", "archived"] }];
   h.c.archivedSessionIds.add("archived");
   await bindAndRefresh(h, "empty");
-  assert.deepStrictEqual(
-    historyIds(h.frames, "empty")?.sort(),
-    ["grouped", "loose"],
-    "无根空态列出全部分组与未分组普通会话",
-  );
+  assert.deepStrictEqual(historyIds(h.frames, "empty")?.sort(), ["grouped", "loose"]);
+  h.c.workspaces = [{ workspaceId: "ws-a", path: DIR_A, sessionIds: ["grouped", "archived"] }];
+  await h.c.handle({ type: "listSessions" }, "empty");
+  assert.deepStrictEqual(h.c.historySessions.map(idOf).sort(), ["archived", "grouped", "loose"]);
+  assert.deepStrictEqual(historyIds(h.frames, "empty")?.sort(), ["grouped", "loose"], "无根未选目录时历史包含全部工作区");
+  assert.strictEqual(historyFor(h.frames, "empty")?.mixedDirectories, true);
+  assert.deepStrictEqual(h.c.snapshotFor("empty").history, historyFor(h.frames, "empty"));
   assert.deepStrictEqual(historyIds(h.frames, "empty", true), ["archived"], "归档会话单独列出且不丢分组会话");
   assert.deepStrictEqual(legacyIds(h.frames, "empty", "sessions"), ["loose"], "旧顶层 sessions 仍是未分组口径");
   assert.deepStrictEqual(legacyIds(h.frames, "empty", "archivedSessions"), [], "旧顶层 archivedSessions 同样不变");
@@ -985,6 +964,10 @@ for (const folders of [[DIR_A], [DIR_A, DIR_B]]) {
     "新归档的分组会话进入归档列表",
   );
   assert.deepStrictEqual(legacyIds(h.frames, "empty", "sessions"), ["loose"], "归档后旧顶层仍是未分组口径");
+  await h.c.handle({ type: "unarchiveSession", sessionId: "grouped" }, "empty");
+  await open(h, "empty", "grouped");
+  assert.deepStrictEqual(historyIds(h.frames, "empty"), ["grouped"], "打开分组会话后仍按该会话的创建目录筛选");
+  assert.deepStrictEqual(historyIds(h.frames, "empty", true), ["archived"]);
 
   // 选了目录（无根）：仍按该目录筛选，不再全量。
   const picked = makeHarness(
