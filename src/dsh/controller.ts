@@ -157,7 +157,7 @@ import {
 import { chooseTarget, describeFacts, externalStateOf, targetForOwnership, type TargetFacts } from "./connectTarget";
 import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
 import { DshTlsError } from "./transport";
-import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
+import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, endpointRemoved, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
 import {
   PlaintextHttpConsent,
@@ -558,21 +558,29 @@ function workspaceRows(
   return rows;
 }
 
+type WorkspaceBaselineGeneration = "current" | "legacy";
+
 /**
- * 这份 workspace baseline 是否来自支持 `workspaceId` 调度目标的新代服务端。
+ * 一份 `workspace/follow` 完整 baseline / replace 形状能证明的服务端代际。
  *
- * 只认**完整 baseline / replace** 的形状，不从 upsert 猜、也不看任何请求成败：
- * 0.4.0-alpha.1 的 `WorkspaceBaseline` 带 `environments`，其中每条 WorkspaceView
- * 带 `defaultEnvironmentId`；旧版两者都没有。新版也可能工作区为空，所以 `environments`
- * 数组本身就是肯定证据；非空 items 全部带 `defaultEnvironmentId` 时也同样算肯定证据。
+ * - `current`：0.4.0-alpha.1 起的 `WorkspaceBaseline` 带 `environments`（空数组也算），
+ *   或非空 items 全部带非空 `defaultEnvironmentId`；
+ * - `legacy`：有合法 items 数组、但没有上述任何新字段（旧代）；
+ * - `undefined`：不是完整 baseline 形状（还没收到 / 坏帧），**不能**当成旧代。
+ *
+ * 队列续发（`session/resumeQueue`）与调度目标（`workspaceId`）是两件独立的能力，
+ * 只是恰好由同一份只读 baseline 给出代际证据；各自保存状态、各自清理。
  */
-function workspaceTargetsSupported(value: WorkspaceFollowFrameWire["value"]): boolean {
-  if (value === undefined || value === null || typeof value !== "object") return false;
-  if (!Array.isArray(value.items)) return false;
-  if (Array.isArray(value.environments)) return true;
-  return value.items.length > 0 && value.items.every((item) =>
+function workspaceBaselineGeneration(value: WorkspaceFollowFrameWire["value"]): WorkspaceBaselineGeneration | undefined {
+  if (value === undefined || value === null || typeof value !== "object") return undefined;
+  if (!Array.isArray(value.items)) return undefined;
+  if (Array.isArray(value.environments)) return "current";
+  if (value.items.length > 0 && value.items.every((item) =>
     typeof item?.defaultEnvironmentId === "string" && item.defaultEnvironmentId.trim() !== "",
-  );
+  )) return "current";
+  // 新字段残缺或工作区行不完整都不是旧代证据，不能据此摘掉服务端队列。
+  if ("environments" in value || value.items.some(item => !workspaceRow(item) || "defaultEnvironmentId" in item)) return undefined;
+  return "legacy";
 }
 
 /**
@@ -1433,6 +1441,20 @@ export class ChatController implements vscode.Disposable {
    * 这样旧服务端不会静默丢掉未知 `workspaceId`，新版断线期间也不会误发。
    */
   private scheduleWorkspaceTargets = false;
+  /**
+   * 当前连接的服务端代际（只看 `workspace/follow` 完整 baseline 形状）。
+   *
+   * 队列续发（`session/resumeQueue`）自己的能力状态，与 `scheduleWorkspaceTargets`
+   * 分开保存：两者恰好同源取证，但生命周期与用途各自独立。`unknown` 表示还没有可信
+   * 证据（连接刚建立 / 工作区流重开 / 坏帧）——未知时停止只保原队列、不摘不重发。
+   */
+  private resumeQueueGeneration: "current" | "legacy" | "unknown" = "unknown";
+  /** 本连接已经拿到过 `session/resumeQueue` 缺路由的肯定证据（优先于之后的 baseline）。 */
+  private resumeQueueRouteAbsent = false;
+  /** 上一次广播出去的 `resumeQueueAvailable`（只在变化时发 patch）。 */
+  private resumeQueueAvailablePublished = false;
+  /** 正在「停止后续发 / 手动续发」的会话（按会话合并，界面据此禁用入口）。 */
+  private readonly queueResumes = new Map<string, Promise<void>>();
   /** 已归档会话的权威集合（来自 workspace/follow 流）。 */
   private archivedSessionIds = new Set<string>();
   /**
@@ -2925,6 +2947,10 @@ export class ChatController implements vscode.Disposable {
           // 帧必须给同一个顺序，否则后到的那一帧会把界面上的先后改回去
           scope ? this.displayCatalog(scope.subagentEntries) : undefined,
           this.subagentTreeOf(scope),
+          {
+            available: this.resumeQueueAvailable,
+            resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
+          },
         ),
       ),
       // 输入区那三个字段按**窗口**存（未绑会话时）/ 按会话键存，不属于会话状态片段：
@@ -2957,6 +2983,10 @@ export class ChatController implements vscode.Disposable {
       // 目录的先后与快照同源（见 `orderedCatalog`）：两个生产者给同一个顺序
       scope ? this.displayCatalog(scope.subagentEntries) : undefined,
       this.subagentTreeOf(scope),
+      {
+        available: this.resumeQueueAvailable,
+        resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
+      },
     );
   }
 
@@ -5004,6 +5034,7 @@ export class ChatController implements vscode.Disposable {
       // 断线后旧 baseline 证明的 `workspaceId` 能力不再属于当前连接；重连收到新 baseline
       // 前界面继续用旧 `cwd` 目标，不能把新版目标发给可能换回的旧服务端。
       this.resetScheduleWorkspaceTargets();
+      this.resetResumeQueueCapability();
     }
     this.connection = state;
     this.connectionDetail = detail;
@@ -8384,6 +8415,8 @@ export class ChatController implements vscode.Disposable {
     this.workspaceRegistryKnown = false;
     this.scheduleWorkspaceTargets = false;
     this.emitScheduleProjects();
+    // 队列续发的代际 / 缺路由记忆属于上一条连接，一并作废并收掉在飞入口的禁用态。
+    this.resetResumeQueueCapability();
     // 同一份原始行上的预设账本一并作废（`adoptBlankShell` 照它报预设：另一台服务端上
     // 那个 id 的含义不再保证，宁可退回部署默认也不要递一个别处的预设过去）
     this.sessionPresets.clear();
@@ -8412,6 +8445,8 @@ export class ChatController implements vscode.Disposable {
     this.workspaceHandle?.cancel();
     // 新流是新的 generation：baseline 到达前不保留上一条连接的调度目标能力。
     this.resetScheduleWorkspaceTargets();
+    // 同一连接内重开工作区流：等下一份完整 baseline 再确认队列续发代际（缺路由记忆保留）。
+    this.resetResumeQueueGeneration();
     // 新开一条流就是一个新世代：旧流已排队的回调拿旧号，落地时被下一条判据丢掉。
     const generation = (this.workspaceGeneration += 1);
     this.workspaceHandle = this.client.openStream(
@@ -8476,6 +8511,35 @@ export class ChatController implements vscode.Disposable {
     this.emitScheduleProjects();
   }
 
+  /** 当前连接是否可续发已有队列：新代已确认且本连接没有拿到缺路由证据。 */
+  private get resumeQueueAvailable(): boolean {
+    return this.resumeQueueGeneration === "current" && !this.resumeQueueRouteAbsent;
+  }
+
+  /** 只在 `resumeQueueAvailable` 真的变化时广播；界面据它决定是否显示队列续发入口。 */
+  private emitResumeQueueCapability(): void {
+    const available = this.resumeQueueAvailable;
+    if (available === this.resumeQueueAvailablePublished) return;
+    this.resumeQueueAvailablePublished = available;
+    this.emitAll({ type: "patch", patch: { resumeQueueAvailable: available } });
+  }
+
+  /** 新开工作区流：代际证据作废（回到 unknown），缺路由记忆属于同一连接、保留。 */
+  private resetResumeQueueGeneration(): void {
+    this.resumeQueueGeneration = "unknown";
+    this.emitResumeQueueCapability();
+  }
+
+  /** 连接清理 / 断线：代际与缺路由记忆一并作废，并收掉在飞续发入口的禁用态。 */
+  private resetResumeQueueCapability(): void {
+    this.resumeQueueGeneration = "unknown";
+    this.resumeQueueRouteAbsent = false;
+    this.emitResumeQueueCapability();
+    const resuming = [...this.queueResumes.keys()];
+    this.queueResumes.clear();
+    for (const sessionId of resuming) this.publishQueueResuming(sessionId);
+  }
+
   /**
    * 工作区状态流承载两样东西，都是历史列表的权威判据：
    *
@@ -8502,8 +8566,10 @@ export class ChatController implements vscode.Disposable {
     /** 注册表内容 / 顺序变了：要重推创建目录候选（与会话分组刷新分开）。 */
     let registryChanged = false;
     if (appliesFullValue) {
-      const supportsWorkspaceTargets = workspaceTargetsSupported(frame?.value);
-      this.scheduleWorkspaceTargets = supportsWorkspaceTargets;
+      const generation = workspaceBaselineGeneration(frame?.value);
+      this.scheduleWorkspaceTargets = generation === "current";
+      this.resumeQueueGeneration = generation ?? "unknown";
+      this.emitResumeQueueCapability();
       this.workspaces = workspaceRows(frame?.value?.items);
       this.workspaceTitles.clear();
       for (const [workspaceId, title] of workspaceTitleEntries(frame?.value?.items)) {
@@ -11088,6 +11154,11 @@ export class ChatController implements vscode.Disposable {
         break;
       }
 
+      case "queueResume":
+        // 手动续发已有队列：不改草稿、附件与回显；会话身份以按钮帧带来的 id 为准。
+        await this.resumeQueueManually(viewId, message.sessionId);
+        break;
+
       case "newSession":
         await this.newSession(viewId);
         break;
@@ -13487,15 +13558,51 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 摘空可恢复的队列 → cancel → 等真空闲 → 按原序走 submitMessage。
+   * 用户停止（ESC / 停止按钮）的总入口：按当前连接已确认的服务端代际分流。
+   *
+   * - 队列为空：只中止（新旧代一样）。
+   * - 旧代（workspace baseline 明确无新字段）：走 `stopLegacy` 的原逻辑，一字不改。
+   * - 新代或代际未知：`stopAndResumeQueue` —— cancel → `session/wait` 确认 idle →
+   *   `session/resumeQueue`；不摘、不重发。未知代际先保原队列，若旧服务端缺路由，
+   *   只记缺路由并保留队列，**不**退回摘空重发。
+   * - 本连接已确认缺路由：只中止并保住服务端原队列，不再重复打缺路由。
+   */
+  private async stopRunning(viewId: string): Promise<void> {
+    const client = this.client;
+    if (!client || this.connection !== "connected") return;
+    const scope = this.scopeOfView(viewId);
+    if (!scope) return;
+    const sessionId = scope.sessionId;
+
+    if (this.queueResumes.has(sessionId)) return;
+    if (!scope.queueItems.length || scope.subagentAddress?.mode === "one-shot") {
+      await this.finishCancelOnly(scope);
+      return;
+    }
+
+    if (this.resumeQueueGeneration === "legacy") {
+      await this.stopLegacy(viewId, scope);
+      return;
+    }
+
+    if (this.resumeQueueRouteAbsent) {
+      // 已经知道本连接没有续发路由：不重复打缺路由，也不能就地摘空重发。
+      this.notify({ sessionId, level: "error", kind: "queueResumeUnsupported", text: "@queueResumeUnsupported" });
+      await this.finishCancelOnly(scope);
+      return;
+    }
+
+    await this.trackQueueResume(scope, client, current => this.stopAndResumeQueue(scope, client, current));
+  }
+
+  /**
+   * 旧代的停止逻辑（保持原样）：摘空可恢复的队列 → cancel → 等真空闲 → 按原序走 submitMessage。
    * 历史探针中仅 cancel 两轮均未接续；追加 prompt 唤醒旧队列分别为 3/3 与 0/3，不能依赖。
    * 先捕获 origin.content 保留附件；摘取失败 / 等待超时回滚，提交失败归还尚未提交的余项。
    * 这不是事务，不能保证竞态下绝不丢失 / 重复；边界见 docs/design-draft.md。
    */
-  private async stopRunning(viewId: string): Promise<void> {
+  private async stopLegacy(viewId: string, scope: SessionScope): Promise<void> {
     if (!this.client) return;
-    const scope = this.scopeOfView(viewId);
-    if (!scope) return;
     const sessionId = scope.sessionId;
 
     const pending = scope.queueItems
@@ -13552,6 +13659,127 @@ export class ChatController implements vscode.Disposable {
 
     // 3) 按原顺序重新提交（首条即是「接着发出去」的那条）
     await this.resubmit(viewId, removed);
+  }
+
+  /**
+   * 新代的停止续发：不摘队列、不重发，cancel 后由服务端按原序消费已有 inbox。
+   *
+   * 1. `cancelTurn` 必须成功；失败时原轮可能还在跑，绝不续发。
+   * 2. `session/wait` 只认 `reason === 'idle'`（服务端复核 `agent.whenIdle()` 的肯定结论）；
+   *    `input-required` 不算空闲，`timeout` / 异常 / 形状不认识都不续发。
+   * 3. `session/resumeQueue` 幂等：已在运行或 inbox 为空时服务端直接受理。
+   * 每个 await 之后都核对 client 是否仍是同一条连接：断线 / 换连接后的迟到结果不驱动新连接。
+   * 只读子代理不参与续发：直接中止并保住队列。
+   */
+  private async stopAndResumeQueue(scope: SessionScope, client: DshClient, current: () => boolean): Promise<void> {
+    const sessionId = scope.sessionId;
+    const cancelled = await this.cancelTurn(scope);
+    if (!cancelled || !current() || !scope.queueItems.length) return;
+    let waited: { reason?: unknown };
+    try {
+      // 与旧 waitUntilIdle 的 8 秒预算一致；maxMessages 只取最小输出窗口，不消费 output。
+      waited = await client.sessionWait(sessionId, 8_000);
+    } catch (error) {
+      if (current()) {
+        this.log(`[queue] session/wait 失败：会话=${sessionId} ${this.errorCode(error)}`);
+        this.notify({ sessionId, level: "error", kind: "queueResumeFailed", text: "@queueResumeFailed" });
+      }
+      return;
+    }
+    if (!current() || !scope.queueItems.length || this.resumeQueueRouteAbsent) return;
+    if (waited?.reason === "idle") {
+      await this.resumeQueueCall(client, sessionId, current);
+      return;
+    }
+    // input-required / timeout / 认不出的形状：不是服务端确认的真空闲，不续发；队列仍在服务端。
+    this.log(`[queue] 未续发：会话=${sessionId} wait.reason=${String(waited?.reason)}`);
+    this.notify({ sessionId, level: "error", kind: "queueResumeFailed", text: "@queueResumeFailed" });
+  }
+
+  /**
+   * 调 `session/resumeQueue` 并分开「缺路由」与「业务 / 传输失败」；任何失败都不回退重发。
+   *
+   * 只有 `endpointAbsent` / `endpointRemoved`（HTTP 404/405 或网关缺端点错误码）才是缺路由的
+   * 肯定证据：记住它并关掉本连接的入口（优先于之后的 baseline）。业务拒绝、超时、断线都只是
+   * 「这次没确认」：不记缺路由、不改代际，仅聊天内提示并保留脱敏日志（只记错误码 / 名称）。
+   */
+  private async resumeQueueCall(client: DshClient, sessionId: string, current: () => boolean): Promise<void> {
+    try {
+      const receipt = await client.resumeQueue(sessionId);
+      if (receipt?.accepted !== true) throw new Error("Invalid queue receipt");
+    } catch (error) {
+      const missing = endpointRemoved(error);
+      if (current()) {
+        if (missing) {
+          this.resumeQueueRouteAbsent = true;
+          this.emitResumeQueueCapability();
+        }
+        this.log(`[queue] resumeQueue 失败：会话=${sessionId} ${this.errorCode(error)}`);
+        this.notify({
+          sessionId,
+          level: "error",
+          kind: missing ? "queueResumeUnsupported" : "queueResumeFailed",
+          text: missing ? "@queueResumeUnsupported" : "@queueResumeFailed",
+        });
+      }
+    }
+  }
+
+  /** 日志只留错误码 / 名称（不把服务端报文写进日志，避免把敏感内容带出去）。 */
+  private errorCode(error: unknown): string {
+    if (error instanceof DshApiError) return error.code;
+    if (error instanceof DshAuthError) return "auth";
+    return error instanceof Error ? error.name : typeof error;
+  }
+
+  /**
+   * 手动续发（队列栏按钮）。`sessionId` 是按钮渲染时那个会话：窗口后来换绑 / 切会话，
+   * 迟到的这一帧不能作用到新绑定的会话。空闲、队列非空、新代已确认、非只读子代理、
+   * 且没有等待中的审批 / 提问时才执行；不碰草稿、附件与回显。
+   */
+  private async resumeQueueManually(viewId: string, sessionId: unknown): Promise<void> {
+    const client = this.client;
+    if (!client || this.connection !== "connected") return;
+    const scope = this.scopeOfView(viewId);
+    if (!scope || typeof sessionId !== "string" || !sessionId || scope.sessionId !== sessionId) return;
+    if (scope.running || !scope.queueItems.length) return;
+    if (!this.resumeQueueAvailable) return;
+    if (scope.subagentAddress?.mode === "one-shot") return;
+    await this.trackQueueResume(scope, client, async current => {
+      if (this.scopeOfView(viewId) !== scope || !this.resumeQueueAvailable || scope.running || !scope.queueItems.length) return;
+      if (this.interactions.forSession(sessionId).length > 0) return;
+      await this.resumeQueueCall(client, sessionId, current);
+    });
+  }
+
+  /**
+   * 同会话共享一笔操作，以 Promise 自身为身份。断线清表后，即使原 client 自动重连，
+   * 旧回执也不能触发续发、关闭新入口或在 finally 里清掉新操作。
+   */
+  private trackQueueResume(scope: SessionScope, client: DshClient, run: (current: () => boolean) => Promise<void>): Promise<void> {
+    const sessionId = scope.sessionId;
+    const existing = this.queueResumes.get(sessionId);
+    if (existing) return existing;
+    const current = (): boolean => this.client === client && this.connection === "connected" &&
+      this.scopes.get(sessionId) === scope && this.queueResumes.get(sessionId) === flow;
+    const flow: Promise<void> = Promise.resolve().then(() => current() ? run(current) : undefined).finally(() => {
+      if (this.queueResumes.get(sessionId) !== flow) return;
+      this.queueResumes.delete(sessionId);
+      this.publishQueueResuming(sessionId);
+    });
+    this.queueResumes.set(sessionId, flow);
+    this.publishQueueResuming(sessionId);
+    return flow;
+  }
+
+  /** 只把这一会话的 `queueResuming` 变化推给正在看它的窗口（切走的窗口不越会话）。 */
+  private publishQueueResuming(sessionId: string): void {
+    const scope = this.scopes.get(sessionId);
+    if (!scope) return;
+    this.deliver(sessionId, {
+      type: "patch",
+      patch: sessionPatch(this.sessionSource(scope), ["queueResuming"]),
+    });
   }
 
   /** 只中止，并把界面上的「生成中」收掉（服务端迟迟不回时兜底）。 */
@@ -13627,8 +13855,8 @@ export class ChatController implements vscode.Disposable {
    * 子代理走用户停止端点（旧代回退父地址端点）；普通会话走 session/cancel。
    * 不乐观置 running:false，须等服务端收尾，否则 waitUntilIdle 会提前重发进未续跑的队列。
    */
-  private async cancelTurn(scope: SessionScope): Promise<void> {
-    if (!this.client) return;
+  private async cancelTurn(scope: SessionScope): Promise<boolean> {
+    if (!this.client) return false;
     try {
       const address = scope.subagentAddress;
       if (address) {
@@ -13636,8 +13864,10 @@ export class ChatController implements vscode.Disposable {
       } else {
         await this.client.cancel(scope.sessionId);
       }
+      return true;
     } catch (error) {
       this.reportError(vscode.l10n.t("Failed to stop"), error);
+      return false;
     }
   }
 

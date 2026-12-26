@@ -237,6 +237,18 @@ export const METHODS = {
   sessionModelCatalog: "session/modelCatalog",
   sessionSelectModel: "session/selectModel",
   sessionUpdateQueue: "session/updateQueue",
+  /**
+   * 空闲队列续发（0.4.0-alpha.1 起）：`{request:{sessionId}}` → `{accepted:true}`。
+   * 唤醒空闲 Agent 按原序消费已有 inbox，不插入新消息；已在运行或 inbox 为空时幂等。
+   * 旧服务端没有这条路由——只认肯定缺路由，不能拿业务拒绝或传输失败当代际判据。
+   */
+  sessionResumeQueue: "session/resumeQueue",
+  /**
+   * 被动等待会话停稳（0.2.2-alpha.2 起）：`{request:{sessionId,timeoutMs?,afterSeq?,maxMessages?}}`
+   * → `{reason:'idle'|'input-required'|'timeout', state, output}`。`idle` 是服务端复核
+   * `agent.whenIdle()` 后的肯定结论；`input-required` 不是空闲。输出由 `maxMessages` 限界。
+   */
+  sessionWait: "session/wait",
   sessionAttachment: "session/attachment",
   /**
    * Host 桌面打开。0.2.3-alpha.4 起原生文件操作从 `session` 命名空间搬到

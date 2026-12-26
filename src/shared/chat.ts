@@ -1869,6 +1869,16 @@ export interface ChatState {
    * 来源是 `inbox` 投影（键 `'inbox'`）；折算见 `dsh/queueView.ts`。
    */
   queueItems: QueuedMessageView[];
+  /**
+   * 当前连接是否确认可以续发已有队列（`session/resumeQueue`）。
+   *
+   * 只有新代 workspace baseline（`environments` / 每条工作区的 `defaultEnvironmentId`）
+   * 给出肯定代际证据、且本连接没有拿到过缺路由证据时才为真。旧代与尚未确认时一律为
+   * 假：队列栏的续发入口只在这个值为真时出现，不在旧服务端上误显示。
+   */
+  resumeQueueAvailable?: boolean;
+  /** 本会话正在执行「停止后自动续发」或手动续发（界面据此禁用重复点击）。 */
+  queueResuming?: boolean;
   attachments: Attachment[];
   draft: string;
   models: ProviderGroupView[];

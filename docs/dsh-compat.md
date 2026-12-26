@@ -120,7 +120,6 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 
 ### 暂缓待办：0.4.0-alpha.1 的新增能力（P1）
 
-- 队列续发 `session/resumeQueue` 暂缓；不改变现有停止与队列处理流程。
 - Agent 暂停 / 恢复尚无对外事件或投影。审批与提问仍按待处理交互展示，不据此推断暂停时长，见[输入区行为约定](<design-composer.md#行为约定>)。
 - 暂不提供执行主机选择、多目录环境管理或实验性的 `sidechat.fork` 入口。工作区标识用于自动化任务目标；会话列表仍按响应的 `origin` 隐藏侧栏会话。
 - 暂不接入按 Agent 获取预设标签和辅助模型设置。提供方响应标识与截断上限见[请求诊断](<design-trajectory.md#请求诊断>)。
@@ -167,6 +166,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 权限问卷旧 `always` 标签 | ≤ 0.2.3-alpha.4 | `src/shared/questionIntent.ts`、`src/webview/approvalQuestion.ts` | 2026-12-14 | 2027-02-14 | 新 `remember` 成对指定持久允许和拒绝，只有缺失时才读旧 `always`；旧标签只用于持久允许，拒绝仍回普通 `reject` |
 | 历史分页旧端点名（`session/page` → `session/events`） | ≤ 0.3.0-rc.5 | `src/dsh/client.ts` 的 `page`（与模型目录 / 桌面打开共用 `requestRenamed`） | 2026-12-21 | 2027-02-21 | 0.4.0-alpha.1 移除 `session/page`，同一请求改发 `session/events`，回包多一个不消费的 `cursor`。首次优先新名，仅明确缺路由（HTTP 404/405 或网关不可用类错误码）才回退旧名并记住成功侧，升级与回滚均可重新协商 |
 | 自动化任务按目录关联工作区 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts`、`src/dsh/scheduleView.ts`、`src/shared/scheduleProjects.ts`、`src/shared/schedule.ts` | 2026-12-26 | 2027-02-26 | 旧版仅按 `cwd` 关联工作区且静默忽略 `workspaceId`；0.4.0-alpha.1 起工作区必须用 ID，`cwd` 仅表示未分组目录。按当前连接的 `workspace/follow` 判定，不以变更请求试错。停止支持旧版后可移除目录选项回退，仍须保留未分组目录 |
+| 停止后按原序重投待发消息 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts` 的 `stopLegacy` | 2026-12-26 | 2027-02-26 | 旧端缺 `session/resumeQueue`，仅完整旧代工作区基线启用重投。新版及未知代际保留原队列，等服务端确认空闲再唤醒；失败不切换重投，见[队列续发](<design-draft.md#esc-后队列续发>) |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：

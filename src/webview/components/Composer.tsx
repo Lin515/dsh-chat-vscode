@@ -1071,7 +1071,7 @@ export function Composer({
           )}
         </div>
       ) : null}
-      <Lump state={state} onFollowLatest={onFollowLatest} />
+      <Lump state={state} waiting={!!pending} onFollowLatest={onFollowLatest} />
 
       {/* 运行状态：会话底部一行无边框文字；等待审批/提问时 agent 暂停，
           不该说「生成中」；队列消息与它并存（不再互相覆盖）。
@@ -1787,9 +1787,11 @@ const RunClock = memo(function RunClock({ startedAt }: { startedAt: number | und
  */
 function Lump({
   state,
+  waiting,
   onFollowLatest,
 }: {
   state: AppState;
+  waiting: boolean;
   /** 把排队的那条立刻发出去 = 要看回答：与 `send` 同一条"贴回最新"规则（见 `Composer`）。 */
   onFollowLatest?: () => void;
 }) {
@@ -1805,9 +1807,28 @@ function Lump({
     // 它在界面上唯一的去处就是这个队列（乐观回显只服务「已经发出去」的那一类，
     // 见 `webview/pendingMessage.ts`）。
     const items = queueDisplayOrder(state.queueItems);
+    const sessionId = state.session?.id;
+    const canResume = state.resumeQueueAvailable && state.connection === "ready" &&
+      !state.running && !waiting && state.subagent?.mode !== "one-shot";
     return (
       <div className="queue">
-        <span className="queue-head">{fill(texts.queued, { n: items.length })}</span>
+        <div className="queue-head">
+          <span>{fill(texts.queued, { n: items.length })}</span>
+          {canResume && sessionId ? (
+            <button
+              className="queue-resume"
+              type="button"
+              title={texts.queueResume}
+              disabled={state.queueResuming}
+              onClick={() => {
+                onFollowLatest?.();
+                post({ type: "queueResume", sessionId });
+              }}
+            >
+              {texts.queueResume}
+            </button>
+          ) : null}
+        </div>
         {items.map((item) => {
           return (
             <QueueItem

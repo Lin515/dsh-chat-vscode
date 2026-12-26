@@ -362,8 +362,12 @@ function settle(): Promise<void> {
   await settle();
   assert.equal(snapshotWire(c).scheduleWorkspaceTargets, true, "新版 baseline 确认 workspaceId 能力");
   assert.equal(latestProjects(frames)?.length, 2, "同目录同名工作区都保留");
-  const patch = frames.filter((frame) => frame.frame.type === "patch").at(-1)?.frame as { patch?: Record<string, unknown> };
-  assert.equal(patch?.patch?.scheduleWorkspaceTargets, true, "能力与候选同一 patch 下发");
+  // 队列续发能力也会广播；只取实际更新候选的 patch，不要求它恰好最后到。
+  const latestRegistry = () => frames.flatMap(({ frame }) => {
+    const { patch } = frame as { patch?: Record<string, unknown> };
+    return patch && "scheduleProjects" in patch ? [patch] : [];
+  }).at(-1);
+  assert.equal(latestRegistry()?.scheduleWorkspaceTargets, true, "能力与候选同一 patch 下发");
   client.streams[0].callbacks.onItem({ type: "upsert", workspace: { workspaceId: "ws-a", path: DIR_B, title: "A", sessionIds: [], defaultEnvironmentId: "env-a" } });
   client.streams[0].callbacks.onItem({ type: "order", workspaceIds: ["ws-b", "ws-a"] });
   client.streams[0].callbacks.onItem({ type: "remove", workspaceId: "ws-a" });
@@ -371,7 +375,7 @@ function settle(): Promise<void> {
   c.openWorkspaceStream();
   assert.equal(snapshotWire(c).scheduleWorkspaceTargets, false, "新流未收到 baseline 前清零");
   assert.equal(
-    (jsonSafeFrame(frames.at(-1)?.frame as never) as unknown as { patch?: Record<string, unknown> }).patch?.scheduleWorkspaceTargets,
+    latestRegistry()?.scheduleWorkspaceTargets,
     false,
     "新流清零以 patch 下发",
   );

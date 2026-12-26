@@ -42,6 +42,10 @@ export interface SessionView {
   /** 本轮起点（官方 `startTime`）；`running` 为假或认不出起点时没有这个键。 */
   runStartedAt?: ChatState["runStartedAt"];
   queueItems: ChatState["queueItems"];
+  /** 当前连接已确认支持 `session/resumeQueue` 且未缺路由；决定队列栏是否显示续发入口。 */
+  resumeQueueAvailable?: ChatState["resumeQueueAvailable"];
+  /** 本会话正在停止续发 / 手动续发（界面据此禁用重复点击）。 */
+  queueResuming?: ChatState["queueResuming"];
   models: ChatState["models"];
   model?: ChatState["model"];
   permission?: ChatState["permission"];
@@ -126,6 +130,8 @@ export const SESSION_VIEW_KEYS = [
   "running",
   "runStartedAt",
   "queueItems",
+  "resumeQueueAvailable",
+  "queueResuming",
   "models",
   "model",
   "permission",
@@ -212,6 +218,12 @@ export const SESSION_FIELDS = {
   },
   queueItems: {
     read: (source) => (source.queueItems?.() ?? []) as SessionView["queueItems"],
+  },
+  resumeQueueAvailable: {
+    read: (source) => source.resumeQueueAvailable?.() as SessionView["resumeQueueAvailable"],
+  },
+  queueResuming: {
+    read: (source) => source.queueResuming?.() as SessionView["queueResuming"],
   },
   models: {
     read: (source) => (source.models?.() ?? []) as SessionView["models"],
@@ -455,6 +467,11 @@ export function sessionSourceOf(
    * 整棵树，所以和 `subagent` 一样由调用方传入。
    */
   subagentTree?: SessionView["subagentTree"],
+  /**
+   * 队列续发的连接级能力与本次会话的在飞状态：由控制器持有（能力按连接清理，
+   * 在飞状态按会话合并），`sessionSourceOf` 够不到控制器，所以和子代理上下文一样由调用方传入。
+   */
+  queueResume?: { available?: boolean; resuming?: boolean },
 ): SessionViewSource {
   const adapter: SessionAdapter | undefined = scope?.adapter;
   return {
@@ -466,6 +483,8 @@ export function sessionSourceOf(
     running: () => scope?.running,
     runStartedAt: () => scope?.runStartedAt,
     queueItems: () => scope?.queueItems,
+    resumeQueueAvailable: () => queueResume?.available === true,
+    queueResuming: () => queueResume?.resuming === true,
     models: () => models,
     model: () => (scope ? scope.model : pending?.model?.()),
     permission: () => (scope ? scope.permission : pending?.permission?.()),

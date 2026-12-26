@@ -1388,6 +1388,7 @@ export const MESSAGES = {
     en: (duration: string) => `Deep diving for ${duration}`,
   },
   queued: { zh: "待发送 {n} 条", en: "{n} queued" },
+  queueResume: { zh: "继续发送队列", en: "Resume queue" },
   queueRemove: { zh: "取消这条消息", en: "Remove this message" },
   queueEdit: { zh: "取回重新编辑", en: "Take back to edit" },
   queueMediaOnly: { zh: "（附件）", en: "(attachment)" },
@@ -1836,6 +1837,20 @@ export const MESSAGES = {
    * 两种收场各自在界面上看得见，这里只说「没发出去」。
    */
   queueDispatchFailed: { zh: "排队消息没能发出", en: "The queued message could not be sent" },
+  /**
+   * 续发队列（`session/resumeQueue`）的结果没能确认或明确失败。
+   *
+   * 不承诺队列已继续，也不说消息丢了：队列仍在服务端待发送列表里，请用户检查。
+   */
+  queueResumeFailed: {
+    zh: "未能确认队列是否已继续发送。请检查待发送列表。",
+    en: "Queue resumption could not be confirmed. Check the queued messages.",
+  },
+  /** 已确认当前服务端没有续发队列的端点（缺路由），与业务拒绝 / 传输失败分开说明。 */
+  queueResumeUnsupported: {
+    zh: "当前服务端不支持继续发送队列，排队消息仍保留在待发送列表中。",
+    en: "This server cannot resume the queue. The queued messages remain pending.",
+  },
   unknownEvent: {
     zh: (type: string) => `遇到了本客户端不认识的事件「${type}」，已跳过其内容。`,
     en: (type: string) => `Skipped an event this client does not understand: "${type}".`,

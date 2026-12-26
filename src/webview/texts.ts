@@ -667,6 +667,7 @@ export interface Texts {
   /** 运行状态的计时文案（时长由 `turnClock` 格式化，末尾的点由 `<Ellipsis />` 画）。 */
   runningElapsed: (duration: string) => string;
   queued: string;
+  queueResume: string;
   queueRemove: string;
   /** 把排队消息取回输入框重新编辑。 */
   queueEdit: string;
@@ -1054,6 +1055,10 @@ export interface Texts {
   queueContentLost: string;
   /** 排队消息没能发出时的提示（两种收场各自在界面上看得见，见 messages.ts 的同名条目）。 */
   queueDispatchFailed: string;
+  /** 续发队列的结果没能确认或明确失败（队列仍在待发送列表里，请用户检查）。 */
+  queueResumeFailed: string;
+  /** 已确认当前服务端没有续发队列的端点（缺路由），与业务拒绝 / 传输失败分开说明。 */
+  queueResumeUnsupported: string;
   turnFailed: string;
   interrupted: string;
   compacted: string;

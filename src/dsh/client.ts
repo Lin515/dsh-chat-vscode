@@ -743,6 +743,27 @@ export class DshClient {
   }
 
   /**
+   * 唤醒空闲会话按原序消费已有 inbox（`session/resumeQueue`，0.4.0-alpha.1 起）。
+   *
+   * 不插入新消息，也不摘队列；已在运行或 inbox 为空时服务端幂等返回。旧服务端没有这条
+   * 路由，只有调用方拿到肯定缺路由才把它记成「旧代没有」——业务拒绝与传输失败都不算。
+   */
+  resumeQueue(sessionId: string): Promise<{ accepted: true }> {
+    return this.request(METHODS.sessionResumeQueue, { request: { sessionId } });
+  }
+
+  /**
+   * 被动等待会话停稳（`session/wait`，0.2.2-alpha.2 起）。
+   *
+   * `reason === 'idle'` 是服务端在确认无待处理交互、且 `agent.whenIdle()` 完成后的肯定
+   * 结论；`input-required` 与 `timeout` 都不是空闲。`maxMessages: 1` 只取最小输出窗口，
+   * 调用方不消费 output。旧服务端缺这条路由时由调用方按「没等到」处理，不回退重发。
+   */
+  sessionWait(sessionId: string, timeoutMs: number): Promise<{ reason?: string }> {
+    return this.request(METHODS.sessionWait, { request: { sessionId, timeoutMs, maxMessages: 1 } });
+  }
+
+  /**
    * 续发可继续子代理：rc.2 仅按目标会话授权，不再发送父地址和 mode。
    * 只有网关在执行前拒绝 request 形状时才切换代际；复用 requestId，并记住成功格式。
    */

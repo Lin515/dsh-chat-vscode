@@ -29,6 +29,7 @@ process.on("unhandledRejection", (error) => {
 });
 
 const { ChatController } = await import("../src/dsh/controller");
+const { DshClient, DshApiError } = await import("../src/dsh/client");
 import type { PendingMessageView } from "../src/shared/chat";
 // 原生通知（`reportError`）的落点：桩里只记录，供「没有回显时才弹原生提示」这条口径断言
 const { nativeErrors } = await import("./vscodeTestStub");
@@ -102,6 +103,14 @@ function fakeClient(options: { running?: boolean; failPrompt?: boolean } = {}) {
     async cancel() {
       calls.push("session/cancel");
       onCancel?.();
+      return { accepted: true };
+    },
+    async sessionWait(sessionId: string, timeoutMs: number) {
+      calls.push(`wait:${sessionId}:${timeoutMs}`);
+      return { reason: "idle" };
+    },
+    async resumeQueue(sessionId: string) {
+      calls.push(`resume:${sessionId}`);
       return { accepted: true };
     },
     async createSession(target: { workspaceId?: string; cwd?: string }, reuse?: string) {
@@ -229,7 +238,11 @@ function makeController(options: { running?: boolean; failPrompt?: boolean } = {
     connection: string;
     sessions: { id: string }[];
     viewSessions: Map<string, string>;
-    scopes: Map<string, { running: boolean }>;
+    scopes: Map<string, import("../src/dsh/scope").SessionScope>;
+    onWorkspaceFrame(frame: unknown): void;
+    snapshotFor(viewId: string): import("../src/shared/chat").ChatState;
+    teardownStreams(): void;
+    interactions: import("../src/dsh/pendingInteractions").PendingInteractions;
     newSessionCwd?: string;
     bindView(viewId: string): void;
     handle(message: Record<string, unknown>, viewId: string): Promise<void>;
@@ -2009,7 +2022,121 @@ console.log("pendingEcho: inbox 投影、重连搬运、水位与身份边界 �
   );
 }
 
-// ---------- 五之二、ESC 后把排队消息**接着发出去**：走统一路径 ----------
+// ---------- 新版只唤醒原队列：不取回、不重发、没有第二份回显 ----------
+{
+  const calls: unknown[] = [];
+  const receiver = { request: async (...args: unknown[]) => { calls.push(args); } } as unknown as InstanceType<typeof DshClient>;
+  await DshClient.prototype.sessionWait.call(receiver, "s", 8000);
+  await DshClient.prototype.resumeQueue.call(receiver, "s");
+  assert.deepStrictEqual(calls, [
+    ["session/wait", { request: { sessionId: "s", timeoutMs: 8000, maxMessages: 1 } }],
+    ["session/resumeQueue", { request: { sessionId: "s" } }],
+  ]);
+}
+
+const legacyWorkspace = { type: "baseline", value: { items: [], archivedSessionIds: [] } };
+const modernWorkspace = { type: "baseline", value: { ...legacyWorkspace.value, environments: [] } };
+async function queuedSession(modern = true) {
+  const { c, client, frames } = makeController();
+  c.bindView("v1");
+  await c.handle({ type: "send", text: "第一条", attachments: [], gesture: "enter" }, "v1");
+  client.followers.session?.(userMessageEvent(1, "第一条", client.prompts[0].requestId));
+  const sessionId = c.viewSessions.get("v1")!;
+  const scope = c.scopes.get(sessionId)!;
+  client.rows[0].running = true;
+  if (modern) c.onWorkspaceFrame(modernWorkspace);
+  scope.running = true;
+  client.setOnCancel(() => { scope.running = client.rows[0].running = false; });
+  const item = (id: string) => ({ id, source: { kind: "user" }, content: [{ type: "text", text: id }] });
+  client.followers.control?.({ type: "projection", sessionId, key: "inbox", seq: 5,
+    value: { "next-turn": [item("queued")], "next-step": [item("steering")] } });
+  await c.handle({ type: "setDraft", text: "保留草稿" }, "v1");
+  c.putAttachment("v1", { id: "keep", kind: "file", name: "keep.txt" });
+  const snapshot = () => c.snapshotFor("v1");
+  assert.equal(snapshot().queueItems.length, 2);
+  assert.equal(snapshot().resumeQueueAvailable, modern);
+  client.calls.length = frames.length = 0;
+  return { c, client, frames, sessionId, scope, snapshot,
+    stop: () => c.handle({ type: "stop" }, "v1"),
+    resume: () => c.handle({ type: "queueResume", sessionId }, "v1"),
+  };
+}
+
+for (const modern of [true, false]) {
+  const { c, client, frames, sessionId, stop, resume, snapshot } = await queuedSession(modern);
+  await Promise.all([stop(), stop(), resume()]);
+  assert.deepStrictEqual(client.calls, ["session/cancel", `wait:${sessionId}:8000`, `resume:${sessionId}`]);
+  assert.equal(snapshot().queueItems.length, 2, "accepted 不等于已消费，等 inbox 更新");
+  assert.equal(pendingOf(frames, "v1"), undefined);
+  assert.equal(c.draftOf("v1"), "保留草稿");
+  assert.deepStrictEqual(c.attachmentIds("v1"), ["keep"]);
+}
+{
+  const { c, scope, sessionId, client, resume, snapshot } = await queuedSession();
+  assert.equal(scope.running, true);
+  await resume(); // 仍运行
+  assert.deepStrictEqual(client.calls, []);
+  scope.running = client.rows[0].running = false;
+  await c.handle({ type: "queueResume", sessionId: "another" }, "v1");
+  c.interactions.hold({ sessionId, eventId: "ask", kind: "question", request: {} });
+  await resume();
+  c.interactions.settle("ask");
+  scope.subagentAddress = { parentSessionId: "parent", mode: "one-shot" };
+  await resume();
+  scope.subagentAddress = undefined;
+  c.onWorkspaceFrame(legacyWorkspace);
+  await resume();
+  c.onWorkspaceFrame(modernWorkspace);
+  assert.deepStrictEqual(client.calls.filter(call => call !== "session/list"), [], "错会话、待交互、只读、旧版不允许手动续发");
+  client.calls.length = 0;
+  await Promise.all([resume(), resume()]);
+  assert.deepStrictEqual(client.calls, [`resume:${sessionId}`]);
+  assert.ok(!snapshot().queueResuming);
+  assert.equal(c.draftOf("v1"), "保留草稿");
+  assert.deepStrictEqual(c.attachmentIds("v1"), ["keep"]);
+  client.followers.control?.({ type: "projection", sessionId, key: "inbox", seq: 6,
+    value: { "next-turn": [], "next-step": [] } });
+  await resume();
+  assert.equal(client.calls.length, 1, "队列已空时忽略迟到操作");
+}
+{
+  const { client, stop } = await queuedSession();
+  client.setOnCancel(() => { throw new Error("rejected"); });
+  await stop();
+  assert.deepStrictEqual(client.calls, ["session/cancel"], "中止被拒绝时不等待或续发");
+}
+for (const reason of ["input-required", "timeout", "unknown", "error", "reconnect"]) {
+  const { c, client, snapshot, stop } = await queuedSession();
+  client.sessionWait = async () => {
+    assert.ok(snapshot().queueResuming);
+    if (reason === "error") throw new Error("offline");
+    if (reason === "reconnect") {
+      c.teardownStreams();
+      c.onWorkspaceFrame(modernWorkspace);
+      return { reason: "idle" };
+    }
+    return { reason };
+  };
+  await stop();
+  assert.deepStrictEqual(client.calls.filter(call => call !== "session/list"), ["session/cancel"], `${reason} 不唤醒也不重发`);
+  assert.ok(!snapshot().queueResuming);
+}
+for (const error of [new Error("offline"), new DshApiError("session/not-found", "missing"),
+  new DshApiError("gateway/method-unavailable", "missing")]) {
+  const { client, snapshot, stop } = await queuedSession();
+  client.resumeQueue = async () => { throw error; };
+  await stop();
+  assert.equal(snapshot().resumeQueueAvailable, !(error instanceof DshApiError && error.code === "gateway/method-unavailable"));
+  assert.equal(snapshot().queueItems.length, 2);
+  assert.ok(!snapshot().queueResuming);
+  assert.ok(snapshot().notifications?.some(n => n.text === (snapshot().resumeQueueAvailable
+    ? "@queueResumeFailed" : "@queueResumeUnsupported")), "区分缺路由与未确认");
+  assert.equal(client.prompts.length, 1, "结果不确定或缺路由均不得重投");
+  assert.ok(!client.calls.some(call => call.startsWith("session/updateQueueRemove")));
+}
+console.log("pendingEcho: 自动与手动续发原队列，真空闲、同会话去重、重连与错误隔离 ✓");
+
+// ---------- 五之二、旧版 ESC 后把排队消息**接着发出去**：走统一路径 ----------
 //
 // 用户 2026-09-25 口径：「队列消息发出到会话」与「用户空闲主动发出到会话」是同一条路线。
 // ESC 中止时客户端把队列摘空、按原顺序重新提交，首条就是「接着发出去」的那一条——
@@ -2051,6 +2178,7 @@ console.log("pendingEcho: inbox 投影、重连搬运、水位与身份边界 �
   await c.handle({ type: "setDraft", text: "我正在打的新草稿" }, "v1");
   c.putAttachment("v1", { id: "keep-1", kind: "file", name: "keep.txt" });
 
+  c.onWorkspaceFrame(legacyWorkspace);
   frames.length = 0;
   await c.handle({ type: "stop" }, "v1");
 
@@ -2117,10 +2245,13 @@ console.log("pendingEcho: inbox 投影、重连搬运、水位与身份边界 �
     },
   });
   client.setFailRemove("m3");
+  // 工作区 baseline 会刷新会话列表。列表与本轮运行态必须一致，不能提前假造 idle。
+  client.rows[0].running = true;
+  c.onWorkspaceFrame(legacyWorkspace);
   // 回滚的重发会失败（这一档要断言的就是它失败后怎么收场）
   client.setFailPrompt(true);
   client.setOnCancel(() => {
-    scope.running = false;
+    scope.running = client.rows[0].running = false;
   });
 
   frames.length = 0;
@@ -2199,6 +2330,7 @@ console.log("pendingEcho: inbox 投影、重连搬运、水位与身份边界 �
       "next-step": [],
     },
   });
+  c.onWorkspaceFrame(legacyWorkspace);
   frames.length = 0;
   await c.handle({ type: "stop" }, "v1");
 

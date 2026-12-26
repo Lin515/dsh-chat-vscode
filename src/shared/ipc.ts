@@ -423,6 +423,13 @@ export type WebviewToHost =
    * 否则回 `session/steer-unavailable`（官方把它当静默 no-op）。
    */
   | { type: "queueSteer"; id: string }
+  /**
+   * 空闲时手动续发服务端已有的排队消息（`session/resumeQueue`）。
+   *
+   * 不提交新消息、不摘队列、不清草稿与附件；宿主只在已确认的新代连接、空闲、队列
+   * 非空且不是只读子代理时执行。已在续发中重复点击是空操作。
+   */
+  | { type: "queueResume"; sessionId: string }
   /** 新建会话。 */
   | { type: "newSession" }
   /**

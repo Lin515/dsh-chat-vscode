@@ -99,6 +99,8 @@ const HOST_MARKERS: string[] = [
   "queueAttachmentsLost",
   "queueContentLost",
   "queueDispatchFailed",
+  "queueResumeFailed",
+  "queueResumeUnsupported",
   // 文件芯片
   "chipFileDeleted",
   "chipPathUnresolved",

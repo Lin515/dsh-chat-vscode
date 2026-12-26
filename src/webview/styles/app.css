@@ -4754,11 +4754,35 @@ button.meta-chip:hover {
 }
 
 .queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6 * var(--dp));
   padding: 0 calc(2 * var(--dp));
   font-size: var(--font-size-2xs);
   color: var(--muted);
   opacity: 0.85;
 }
+
+.queue-head > span,
+.queue-resume {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.queue-resume {
+  border: none;
+  padding: calc(3 * var(--dp));
+  background: none;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+}
+
+.queue-resume:hover:not(:disabled) { text-decoration: underline; }
+.queue-resume:disabled { cursor: default; opacity: 0.6; }
 
 .queue-item {
   display: flex;
