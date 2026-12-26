@@ -37,9 +37,15 @@ export type WorkspaceFailure = "stale" | "invalid" | "unavailable" | "denied" | 
 export interface WorkspaceResult {
   type: "workspace/result";
   requestId: string;
+  /**
+   * `stale` 表示草稿基线、连接、权限或目标已失效。若本次已有写入成功且当前连接 / 权限
+   * 与镜像目标仍可信、环境身份和完整目录列表齐全，并发冲突的 `stale` 会同时给出最新的
+   * `saved`；界面应保留草稿并阻断重试，不能继续按旧草稿写入。后续步骤失败时镜像已被
+   * 并发修改也按同样方式返回 `stale`，只有镜像仍是原基线才返回 `partial`。
+   */
   error?: WorkspaceFailure;
   path?: string;
   unavailable?: string[];
-  /** 保存成功，或创建/重命名成功但后续保存失败时，用于校正草稿基线。 */
+  /** 保存成功、并发冲突（`stale`），或创建 / 重命名成功但后续保存失败（`partial`）时，用于校正草稿基线。 */
   saved?: ManagedWorkspace;
 }

@@ -20,6 +20,7 @@ import type {
   ManagedWorkspace,
   WorkspaceOperation,
   WorkspaceRequest,
+  WorkspaceResult,
 } from "../src/shared/workspaceManagement";
 
 process.on("unhandledRejection", (error) => {
@@ -90,6 +91,14 @@ function deferred<T>(): {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/** 让动作在若干轮微任务之后落地（用来卡在内部 await 返回与调用方恢复之间）。 */
+function afterMicrotasks(turns: number, action: () => void): void {
+  queueMicrotask(() => {
+    if (turns <= 1) action();
+    else afterMicrotasks(turns - 1, action);
+  });
 }
 
 interface FakeHandlers {
@@ -865,10 +874,32 @@ await test("save 已有：等待期间工作区被移除 → 回执不复活，�
   assert.deepStrictEqual(snapshot(m), []);
 });
 
-await test("save 已有：更旧的 rename 回执不覆盖镜像（官方 updatedAt 竞态语义）", async () => {
+await test("save 已有：update 成功后目标已被移除 → 仅 stale，不复活旧行", async () => {
+  const { m, item } = existingWorld();
+  const gate = deferred<unknown>();
+  const { client } = fake({ update: () => gate.promise });
+  const pending = m.run(client, request({ kind: "save", base: item, title: "Alpha", folders: ["/a", "/c"] }), () => true);
+  m.accept({ type: "remove", workspaceId: "w1" });
+  gate.resolve({
+    environment: e({
+      environmentId: "e1",
+      resources: [
+        { kind: "dir", path: "/a" },
+        { kind: "dir", path: "/c" },
+      ],
+      updatedAt: T(12),
+    }),
+  });
+  const result = await pending;
+  assert.strictEqual(result.error, "stale");
+  assert.strictEqual(result.saved, undefined);
+  assert.deepStrictEqual(snapshot(m), []);
+});
+
+await test("save 已有：更旧的 rename 回执不覆盖镜像，stale 带回镜像最新行（官方 updatedAt 竞态语义）", async () => {
   const { m, item } = existingWorld();
   const gate = deferred<void>();
-  const { client } = fake({
+  const { client, calls } = fake({
     rename: async () => {
       await gate.promise;
       return {
@@ -899,7 +930,10 @@ await test("save 已有：更旧的 rename 回执不覆盖镜像（官方 update
   gate.resolve();
   const result = await pending;
   assert.strictEqual(result.error, "stale");
-  assert.strictEqual(result.saved, undefined);
+  assert.deepStrictEqual(result.saved, snapshot(m)?.[0]);
+  assert.strictEqual(result.saved?.title, "Newer");
+  assert.deepStrictEqual(result.saved?.folders, ["/a", "/b"]);
+  assert.deepStrictEqual(calls.map((call) => call.method), ["workspaceRename"]);
   assert.strictEqual(snapshot(m)?.[0]?.title, "Newer");
 });
 
@@ -913,10 +947,486 @@ await test("改名等待期间环境变更或访问范围缩小：不覆盖目�
       type: "environment", environment: e({ environmentId: "e1", resources: [{ kind: "dir", path: "/other" }], updatedAt: T(12) }),
     });
     gate.resolve({ workspace: w({ workspaceId: "w1", title: "Mine", defaultEnvironmentId: "e1", updatedAt: T(13) }) });
-    assert.equal((await pending).error, "stale");
+    const result = await pending;
+    assert.equal(result.error, "stale");
+    if (replace) {
+      assert.equal(result.saved, undefined, "访问范围缩小只报 stale，不能用回执复活旧行");
+    } else {
+      // 并发改环境属于另一端的权威状态：改名已成功，saved 是镜像里最新的行，不是旧回执。
+      assert.deepEqual(result.saved, m.items?.[0]);
+      assert.equal(result.saved?.title, "Mine");
+      assert.deepEqual(result.saved?.folders, ["/other"]);
+    }
     assert.deepEqual(calls.map(call => call.method), ["workspaceRename"]);
     assert.deepEqual(m.items?.map(row => row.path), replace ? [] : ["/other"]);
   }
+});
+
+await test("改名成功返回到外层前落地的环境变更 / 移除：重新取镜像复核，不再 update", async () => {
+  for (const removal of [false, true]) {
+    const { m, item } = existingWorld();
+    const gate = deferred<void>();
+    const { client, calls } = fake({
+      rename: async (_workspaceId, title) => {
+        await gate.promise;
+        // 让变更恰好落在 renameSaved 已返回视图、saveExisting 尚未恢复之间。
+        afterMicrotasks(3, () => {
+          m.accept(removal
+            ? { type: "remove", workspaceId: "w1" }
+            : {
+              type: "environment",
+              environment: e({
+                environmentId: "e1",
+                resources: [
+                  { kind: "dir", path: "/a" },
+                  { kind: "dir", path: "/other" },
+                ],
+                updatedAt: T(40),
+              }),
+            });
+        });
+        return {
+          workspace: w({
+            workspaceId: "w1",
+            defaultEnvironmentId: "e1",
+            title,
+            path: "/a",
+            sessionIds: ["s1", "s2", "s3"],
+            updatedAt: T(11),
+          }),
+        };
+      },
+      update: () => {
+        throw new Error("update should not be called");
+      },
+    });
+    const pending = m.run(client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/c"] }), () => true);
+    gate.resolve();
+    const result = await pending;
+    assert.strictEqual(result.error, "stale");
+    if (removal) {
+      assert.strictEqual(result.saved, undefined);
+      assert.deepStrictEqual(snapshot(m), []);
+    } else {
+      assert.strictEqual(result.saved?.title, "Beta");
+      assert.deepStrictEqual(result.saved?.folders, ["/a", "/other"]);
+    }
+    assert.deepStrictEqual(calls.map((call) => call.method), ["workspaceRename"]);
+  }
+});
+
+await test("environmentRemoved / 不完整行不算可信基线：改名、更新、创建成功后的并发移除都只报 stale", async () => {
+  // 改名成功期间环境被移除：镜像行不再带 environmentId / folders。
+  {
+    const { m, item } = existingWorld();
+    const gate = deferred<unknown>();
+    const { client, calls } = fake({ rename: () => gate.promise });
+    const pending = m.run(client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/c"] }), () => true);
+    m.accept({ type: "environmentRemoved", environmentId: "e1" });
+    gate.resolve({ workspace: w({ workspaceId: "w1", title: "Beta", defaultEnvironmentId: "e1", updatedAt: T(11) }) });
+    const result = await pending;
+    assert.strictEqual(result.error, "stale");
+    assert.strictEqual(result.saved, undefined);
+    assert.deepStrictEqual(calls.map((call) => call.method), ["workspaceRename"]);
+    assert.ok(!("folders" in (snapshot(m)?.[0] ?? {})));
+  }
+  // 更新成功期间环境被移除：回执不能复活环境。
+  {
+    const { m, item } = existingWorld();
+    const gate = deferred<unknown>();
+    const { client } = fake({ update: () => gate.promise });
+    const pending = m.run(client, request({ kind: "save", base: item, title: "Alpha", folders: ["/a", "/c"] }), () => true);
+    m.accept({ type: "environmentRemoved", environmentId: "e1" });
+    gate.resolve({
+      environment: e({
+        environmentId: "e1",
+        resources: [
+          { kind: "dir", path: "/a" },
+          { kind: "dir", path: "/c" },
+        ],
+        updatedAt: T(12),
+      }),
+    });
+    const result = await pending;
+    assert.strictEqual(result.error, "stale");
+    assert.strictEqual(result.saved, undefined);
+    assert.ok(!("folders" in (snapshot(m)?.[0] ?? {})));
+  }
+  // 创建成功期间环境被移除：创建回执同样不能补出环境。
+  {
+    const m = managerWith([], []);
+    const gate = deferred<unknown>();
+    const { client } = fake({ create: () => gate.promise });
+    const pending = m.run(client, request({ kind: "save", title: "Mine", folders: ["/a"] }), () => true);
+    m.accept({ type: "environmentRemoved", environmentId: "e9" });
+    gate.resolve({
+      created: true,
+      workspace: w({
+        workspaceId: "w9",
+        defaultEnvironmentId: "e9",
+        title: "Mine",
+        path: "/a",
+        sessionIds: [],
+        updatedAt: T(30),
+      }),
+    });
+    const result = await pending;
+    assert.strictEqual(result.error, "stale");
+    assert.strictEqual(result.saved, undefined);
+    assert.ok(!("folders" in (snapshot(m)?.[0] ?? {})));
+  }
+});
+
+await test("save 已有：update 成功后另一端再改环境（回执较旧被忽略）→ stale + 镜像最新 saved", async () => {
+  const { m, item } = existingWorld();
+  const gate = deferred<unknown>();
+  const { client, calls } = fake({ update: () => gate.promise });
+  const pending = m.run(client, request({ kind: "save", base: item, title: "Alpha", folders: ["/a", "/c"] }), () => true);
+  // 更新在途时，流增量先带来另一客户端改过的目录（时间比本次回执更新）。
+  m.accept({
+    type: "environment",
+    environment: e({
+      environmentId: "e1",
+      resources: [
+        { kind: "dir", path: "/a" },
+        { kind: "dir", path: "/other" },
+      ],
+      updatedAt: T(20),
+    }),
+  });
+  gate.resolve({
+    environment: e({
+      environmentId: "e1",
+      resources: [
+        { kind: "dir", path: "/a" },
+        { kind: "dir", path: "/c" },
+      ],
+      updatedAt: T(12),
+    }),
+  });
+  const result = await pending;
+  assert.strictEqual(result.error, "stale");
+  assert.deepStrictEqual(result.saved, {
+    workspaceId: "w1",
+    title: "Alpha",
+    path: "/a",
+    sessionCount: 3,
+    environmentId: "e1",
+    folders: ["/a", "/other"],
+  });
+  assert.deepStrictEqual(calls.map((call) => call.method), ["workspaceUpdateEnvironment"]);
+  assert.deepStrictEqual(snapshot(m)?.[0], result.saved);
+});
+
+await test("save 已有：update 成功后默认环境被另一端换掉 → stale + 新环境的最新 saved", async () => {
+  const m = managerWith(
+    [w({ workspaceId: "w1", defaultEnvironmentId: "e1", title: "Alpha", path: "/a", updatedAt: T(10) })],
+    [
+      e({ environmentId: "e1", resources: [{ kind: "dir", path: "/a" }], updatedAt: T(10) }),
+      e({
+        environmentId: "e2",
+        resources: [
+          { kind: "dir", path: "/x" },
+          { kind: "dir", path: "/y" },
+        ],
+        updatedAt: T(10),
+      }),
+    ],
+  );
+  const item = snapshot(m)?.[0];
+  assert.ok(item !== undefined);
+  const gate = deferred<unknown>();
+  const { client } = fake({ update: () => gate.promise });
+  const pending = m.run(client, request({ kind: "save", base: item, title: "Alpha", folders: ["/a", "/b"] }), () => true);
+  m.accept({
+    type: "upsert",
+    workspace: w({ workspaceId: "w1", defaultEnvironmentId: "e2", title: "Alpha", path: "/x", updatedAt: T(20) }),
+  });
+  gate.resolve({
+    environment: e({
+      environmentId: "e1",
+      resources: [
+        { kind: "dir", path: "/a" },
+        { kind: "dir", path: "/b" },
+      ],
+      updatedAt: T(12),
+    }),
+  });
+  const result = await pending;
+  assert.strictEqual(result.error, "stale");
+  assert.deepStrictEqual(result.saved, {
+    workspaceId: "w1",
+    title: "Alpha",
+    path: "/x",
+    sessionCount: 2,
+    environmentId: "e2",
+    folders: ["/x", "/y"],
+  });
+  assert.deepStrictEqual(snapshot(m)?.[0], result.saved);
+});
+
+await test("save 已有：update 成功后另一端改名 → stale + 改名后的最新 saved，不误报成功", async () => {
+  const { m, item } = existingWorld();
+  const { client, calls } = fake({
+    rename: (_workspaceId, title) => ({
+      workspace: w({
+        workspaceId: "w1",
+        defaultEnvironmentId: "e1",
+        title,
+        path: "/a",
+        sessionIds: ["s1", "s2", "s3"],
+        updatedAt: T(11),
+      }),
+    }),
+    update: (_environmentId, resources) => {
+      // 更新在途时另一端改了名称。
+      m.accept({
+        type: "upsert",
+        workspace: w({
+          workspaceId: "w1",
+          defaultEnvironmentId: "e1",
+          title: "Other",
+          path: "/a",
+          sessionIds: ["s1", "s2", "s3"],
+          updatedAt: T(20),
+        }),
+      });
+      return { environment: e({ environmentId: "e1", resources: [...resources], updatedAt: T(12) }) };
+    },
+  });
+  const result = await m.run(client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/c"] }), () => true);
+  assert.strictEqual(result.error, "stale");
+  assert.deepStrictEqual(result.saved, {
+    workspaceId: "w1",
+    title: "Other",
+    path: "/a",
+    sessionCount: 3,
+    environmentId: "e1",
+    folders: ["/a", "/c"],
+  });
+  assert.deepStrictEqual(calls.map((call) => call.method), ["workspaceRename", "workspaceUpdateEnvironment"]);
+  assert.deepStrictEqual(snapshot(m)?.[0], result.saved);
+});
+
+await test("save 已有：rename 成功后 update 抛错 / 坏回包且另一端改了环境 → stale + 最新 saved，不报 partial", async () => {
+  for (const malformed of [false, true]) {
+    const { m, item } = existingWorld();
+    const { client, calls } = fake({
+      rename: (_workspaceId, title) => ({
+        workspace: w({
+          workspaceId: "w1",
+          defaultEnvironmentId: "e1",
+          title,
+          path: "/a",
+          sessionIds: ["s1", "s2", "s3"],
+          updatedAt: T(11),
+        }),
+      }),
+      update: () => {
+        // 更新在途时另一端先改了环境。
+        m.accept({
+          type: "environment",
+          environment: e({
+            environmentId: "e1",
+            resources: [
+              { kind: "dir", path: "/a" },
+              { kind: "dir", path: "/other" },
+            ],
+            updatedAt: T(40),
+          }),
+        });
+        if (!malformed) throw new DshApiError("gateway/internal", "offline");
+        return { environment: { environmentId: "e1", resources: "nope", updatedAt: T(12) } };
+      },
+    });
+    const result = await m.run(client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/c"] }), () => true);
+    assert.strictEqual(result.error, "stale", malformed ? "坏回包" : "抛错");
+    assert.deepStrictEqual(result.saved, {
+      workspaceId: "w1",
+      title: "Beta",
+      path: "/a",
+      sessionCount: 3,
+      environmentId: "e1",
+      folders: ["/a", "/other"],
+    });
+    assert.deepStrictEqual(calls.map((call) => call.method), ["workspaceRename", "workspaceUpdateEnvironment"]);
+    assert.deepStrictEqual(snapshot(m)?.[0], result.saved);
+  }
+});
+
+await test("save 已有：未写入的一步失败遇并发修改 → 保留原错误码且不捎 saved", async () => {
+  // update 是第一步（未改名），失败时镜像已被另一端改过：仍报原错误，不报 stale + saved。
+  {
+    const { m, item } = existingWorld();
+    const { client } = fake({
+      update: () => {
+        m.accept({
+          type: "environment",
+          environment: e({
+            environmentId: "e1",
+            resources: [
+              { kind: "dir", path: "/a" },
+              { kind: "dir", path: "/other" },
+            ],
+            updatedAt: T(40),
+          }),
+        });
+        throw new DshApiError("workspace/environment-resources-invalid", "missing dir");
+      },
+    });
+    const result = await m.run(client, request({ kind: "save", base: item, title: "Alpha", folders: ["/a", "/c"] }), () => true);
+    assert.strictEqual(result.error, "invalid");
+    assert.strictEqual(result.saved, undefined);
+    assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/a", "/other"]);
+  }
+  // rename 是第一步（目录不变），失败时镜像已被另一端改过：仍报原错误，不捎 saved。
+  {
+    const { m, item } = existingWorld();
+    const { client } = fake({
+      rename: () => {
+        m.accept({
+          type: "environment",
+          environment: e({
+            environmentId: "e1",
+            resources: [
+              { kind: "dir", path: "/a" },
+              { kind: "dir", path: "/other" },
+            ],
+            updatedAt: T(40),
+          }),
+        });
+        throw new DshApiError("remote-access/denied", "no");
+      },
+    });
+    const result = await m.run(client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/b"] }), () => true);
+    assert.strictEqual(result.error, "denied");
+    assert.strictEqual(result.saved, undefined);
+    assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/a", "/other"]);
+  }
+});
+
+await test("run：内层保存已算出结果后、run 恢复前失效 → 仅 stale，不带 saved", async () => {
+  const { m, item } = existingWorld();
+  const { client } = fake({
+    rename: (_workspaceId, title) => ({
+      workspace: w({
+        workspaceId: "w1",
+        defaultEnvironmentId: "e1",
+        title,
+        path: "/a",
+        sessionIds: ["s1", "s2", "s3"],
+        updatedAt: T(11),
+      }),
+    }),
+  });
+  const internals = m as unknown as {
+    save: (...args: unknown[]) => Promise<WorkspaceResult>;
+  };
+  const original = internals.save.bind(m);
+  let alive = true;
+  internals.save = async (...args: unknown[]) => {
+    const result = await original(...args);
+    alive = false; // 保存已经算出成功，回到 run 恢复之前失效。
+    return result;
+  };
+  const result = await m.run(client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/b"] }), () => alive);
+  assert.strictEqual(result.error, "stale");
+  assert.strictEqual(result.saved, undefined);
+  assert.strictEqual(snapshot(m)?.[0]?.title, "Beta");
+});
+
+await test("run：内层保存返回后、run 恢复前镜像又变 → saved 重新校验，内容变化报 stale + 最新行", async () => {
+  for (const removal of [false, true]) {
+    const { m, item } = existingWorld();
+    const { client } = fake({
+      update: (_environmentId, resources) => ({
+        environment: e({ environmentId: "e1", resources: [...resources], updatedAt: T(12) }),
+      }),
+    });
+    const internals = m as unknown as {
+      save: (...args: unknown[]) => Promise<WorkspaceResult>;
+    };
+    const original = internals.save.bind(m);
+    internals.save = async (...args: unknown[]) => {
+      const result = await original(...args);
+      assert.strictEqual(result.error, undefined);
+      // 保存已成功算出 saved；回到 run 恢复前又有帧落地。
+      m.accept(removal
+        ? { type: "remove", workspaceId: "w1" }
+        : {
+          type: "environment",
+          environment: e({
+            environmentId: "e1",
+            resources: [
+              { kind: "dir", path: "/a" },
+              { kind: "dir", path: "/other" },
+            ],
+            updatedAt: T(40),
+          }),
+        });
+      return result;
+    };
+    const result = await m.run(client, request({ kind: "save", base: item, title: "Alpha", folders: ["/a", "/c"] }), () => true);
+    assert.strictEqual(result.error, "stale");
+    if (removal) {
+      assert.strictEqual(result.saved, undefined);
+      assert.deepStrictEqual(snapshot(m), []);
+    } else {
+      assert.deepStrictEqual(result.saved, {
+        workspaceId: "w1",
+        title: "Alpha",
+        path: "/a",
+        sessionCount: 3,
+        environmentId: "e1",
+        folders: ["/a", "/other"],
+      });
+    }
+  }
+});
+
+await test("run：partial 返回后、run 恢复前镜像被并发修改 → 升级为 stale + 最新 saved", async () => {
+  const { m, item } = existingWorld();
+  const { client } = fake({
+    rename: (_workspaceId, title) => ({
+      workspace: w({
+        workspaceId: "w1",
+        defaultEnvironmentId: "e1",
+        title,
+        path: "/a",
+        sessionIds: ["s1", "s2", "s3"],
+        updatedAt: T(11),
+      }),
+    }),
+    update: () => {
+      throw new DshApiError("workspace/environment-resources-invalid", "missing dir");
+    },
+  });
+  const internals = m as unknown as {
+    save: (...args: unknown[]) => Promise<WorkspaceResult>;
+  };
+  const original = internals.save.bind(m);
+  internals.save = async (...args: unknown[]) => {
+    const result = await original(...args);
+    assert.strictEqual(result.error, "partial");
+    assert.strictEqual(result.saved?.title, "Beta");
+    m.accept({
+      type: "environment",
+      environment: e({
+        environmentId: "e1",
+        resources: [
+          { kind: "dir", path: "/a" },
+          { kind: "dir", path: "/other" },
+        ],
+        updatedAt: T(40),
+      }),
+    });
+    return result;
+  };
+  const result = await m.run(client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/c"] }), () => true);
+  assert.strictEqual(result.error, "stale");
+  assert.strictEqual(result.saved?.title, "Beta");
+  assert.deepStrictEqual(result.saved?.folders, ["/a", "/other"]);
+  assert.deepStrictEqual(snapshot(m)?.[0], result.saved);
 });
 
 await test("save：权威回包形状不对 → failed / partial，不把坏数据写进镜像", async () => {
@@ -1231,6 +1741,204 @@ await test("save 新建：跨 await 失效 → stale，不再写、不应用 cre
   assert.strictEqual(result.saved, undefined);
   assert.strictEqual(renames, 0);
   assert.deepStrictEqual(snapshot(m), []);
+});
+
+await test("save 新建：create 成功后另一端已改该环境 → stale + 镜像最新 saved，不继续 rename / update", async () => {
+  const m = managerWith([], []);
+  const gate = deferred<unknown>();
+  const { client, calls } = fake({
+    create: () => gate.promise,
+    rename: () => {
+      throw new Error("rename should not be called");
+    },
+    update: () => {
+      throw new Error("update should not be called");
+    },
+  });
+  const pending = m.run(client, request({ kind: "save", title: "Mine", folders: ["/a", "/b"] }), () => true);
+  // 创建在途时，流增量先带来另一客户端给新环境加的目录（比创建回执更新）。
+  m.accept({
+    type: "environment",
+    environment: e({
+      environmentId: "e9",
+      resources: [
+        { kind: "dir", path: "/a" },
+        { kind: "dir", path: "/other" },
+      ],
+      updatedAt: T(40),
+    }),
+  });
+  gate.resolve({
+    created: true,
+    workspace: w({
+      workspaceId: "w9",
+      defaultEnvironmentId: "e9",
+      title: "Mine",
+      path: "/a",
+      sessionIds: [],
+      updatedAt: T(30),
+    }),
+  });
+  const result = await pending;
+  assert.strictEqual(result.error, "stale");
+  assert.deepStrictEqual(result.saved, {
+    workspaceId: "w9",
+    title: "Mine",
+    path: "/a",
+    sessionCount: 0,
+    environmentId: "e9",
+    folders: ["/a", "/other"],
+  });
+  assert.deepStrictEqual(calls.map((call) => call.method), ["createWorkspace"]);
+  assert.deepStrictEqual(snapshot(m), [result.saved]);
+});
+
+await test("save 新建：create 已写入后 rename 抛错 / 坏回包且另一端改了环境 → stale + 最新 saved，不报 partial", async () => {
+  for (const malformed of [false, true]) {
+    const m = managerWith([], []);
+    const { client, calls } = fake({
+      create: () => ({
+        created: true,
+        workspace: w({
+          workspaceId: "w9",
+          defaultEnvironmentId: "e9",
+          title: "a",
+          path: "/a",
+          sessionIds: [],
+          updatedAt: T(30),
+        }),
+      }),
+      rename: () => {
+        m.accept({
+          type: "environment",
+          environment: e({
+            environmentId: "e9",
+            resources: [
+              { kind: "dir", path: "/a" },
+              { kind: "dir", path: "/other" },
+            ],
+            updatedAt: T(40),
+          }),
+        });
+        if (!malformed) throw new DshApiError("remote-access/denied", "no");
+        return { workspace: { workspaceId: "w9" } };
+      },
+    });
+    const result = await m.run(client, request({ kind: "save", title: "Mine", folders: ["/a"] }), () => true);
+    assert.strictEqual(result.error, "stale", malformed ? "坏回包" : "抛错");
+    assert.deepStrictEqual(result.saved, {
+      workspaceId: "w9",
+      title: "a",
+      path: "/a",
+      sessionCount: 0,
+      environmentId: "e9",
+      folders: ["/a", "/other"],
+    });
+    assert.deepStrictEqual(calls.map((call) => call.method), ["createWorkspace", "workspaceRename"]);
+    assert.deepStrictEqual(snapshot(m)?.[0], result.saved);
+  }
+});
+
+await test("save 新建：create 回执被另一端更新的工作区行盖过 → stale + 镜像里的新行", async () => {
+  const m = managerWith([], []);
+  const gate = deferred<unknown>();
+  const { client, calls } = fake({ create: () => gate.promise });
+  const pending = m.run(client, request({ kind: "save", title: "Mine", folders: ["/a"] }), () => true);
+  m.accept({
+    type: "upsert",
+    workspace: w({
+      workspaceId: "w9",
+      defaultEnvironmentId: "e9",
+      title: "Other",
+      path: "/a",
+      sessionIds: [],
+      updatedAt: T(40),
+    }),
+  });
+  gate.resolve({
+    created: true,
+    workspace: w({
+      workspaceId: "w9",
+      defaultEnvironmentId: "e9",
+      title: "Mine",
+      path: "/a",
+      sessionIds: [],
+      updatedAt: T(30),
+    }),
+  });
+  const result = await pending;
+  assert.strictEqual(result.error, "stale");
+  assert.strictEqual(result.saved?.title, "Other");
+  assert.deepStrictEqual(result.saved, snapshot(m)?.[0]);
+  assert.deepStrictEqual(calls.map((call) => call.method), ["createWorkspace"]);
+});
+
+await test("save 新建：create 成功后目标被移除 → 仅 stale，不用回执复活", async () => {
+  const m = managerWith([], []);
+  const gate = deferred<unknown>();
+  const { client } = fake({ create: () => gate.promise });
+  const pending = m.run(client, request({ kind: "save", title: "Mine", folders: ["/a"] }), () => true);
+  m.accept({ type: "remove", workspaceId: "w9" });
+  gate.resolve({
+    created: true,
+    workspace: w({
+      workspaceId: "w9",
+      defaultEnvironmentId: "e9",
+      title: "Mine",
+      path: "/a",
+      sessionIds: [],
+      updatedAt: T(30),
+    }),
+  });
+  const result = await pending;
+  assert.strictEqual(result.error, "stale");
+  assert.strictEqual(result.saved, undefined);
+  assert.deepStrictEqual(snapshot(m), []);
+});
+
+await test("save 新建：创建已写入但同一环境正被并发保存 → stale + saved，不伪称成功", async () => {
+  const m = managerWith(
+    [w({ workspaceId: "w1", defaultEnvironmentId: "e1", title: "Same", path: "/new", updatedAt: T(10) })],
+    [e({ environmentId: "e1", resources: [{ kind: "dir", path: "/new" }], updatedAt: T(10) })],
+  );
+  const item = snapshot(m)?.[0];
+  assert.ok(item !== undefined);
+  const gate = deferred<unknown>();
+  let renames = 0;
+  const { client } = fake({
+    create: () => ({
+      created: true,
+      workspace: w({
+        workspaceId: "w9",
+        defaultEnvironmentId: "e1",
+        title: "Same",
+        path: "/new",
+        sessionIds: [],
+        updatedAt: T(30),
+      }),
+    }),
+    rename: () => {
+      renames += 1;
+      return gate.promise;
+    },
+  });
+  // 另一窗口正在保存同一环境（改名在途并持锁）。
+  const inFlight = m.run(client, request({ kind: "save", base: item, title: "Other", folders: ["/new"] }), () => true);
+  const created = await m.run(client, request({ kind: "save", title: "Same", folders: ["/new"] }), () => true);
+  assert.strictEqual(created.error, "stale");
+  assert.deepStrictEqual(created.saved, {
+    workspaceId: "w9",
+    title: "Same",
+    path: "/new",
+    sessionCount: 0,
+    environmentId: "e1",
+    folders: ["/new"],
+  });
+  assert.strictEqual(renames, 1);
+  gate.resolve({
+    workspace: w({ workspaceId: "w1", defaultEnvironmentId: "e1", title: "Other", path: "/new", updatedAt: T(11) }),
+  });
+  assert.strictEqual((await inFlight).error, undefined);
 });
 
 // ---------- DshClient 新封装的请求体 ----------

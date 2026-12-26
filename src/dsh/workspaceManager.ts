@@ -18,6 +18,12 @@
  * `run()` 在每次 `await` 之后重问 `current()`，失效即返回 `stale` 并停手；同一环境
  * 的保存是排他的；目标环境 id 只取镜像里的值，界面传来的 `base.environmentId`
  * 只参与基线比较。
+ *
+ * 写入已经成功后若发现另一端并发修改，保留对方的权威状态：当前连接 / 权限仍有效
+ * 且目标仍在镜像中、环境身份与完整目录列表齐全时，返回 `stale` + 镜像里最新的
+ * `saved` 行（不是本次回执），界面据此校正草稿并阻断重试；连接失效、访问范围缩小、
+ * 目标已移除或只剩不完整行时仍仅返回 `stale`。后续一步失败且镜像已被并发修改时也
+ * 按并发冲突处理，不报 `partial`（带最新基线重试会覆盖并发修改）。
  */
 
 import {
@@ -381,10 +387,12 @@ export class WorkspaceManager {
     if (parsed === undefined) return failed(requestId, "invalid");
     if (!current()) return failed(parsed.requestId, "stale");
     if (!this.ready) return failed(parsed.requestId, "unavailable");
-    if (parsed.operation.kind === "check") {
-      return await this.check(client, parsed.requestId, parsed.operation, current);
-    }
-    return await this.save(client, parsed.requestId, parsed.operation, current);
+    const result = parsed.operation.kind === "check"
+      ? await this.check(client, parsed.requestId, parsed.operation, current)
+      : await this.save(client, parsed.requestId, parsed.operation, current);
+    // 内层返回到 run 恢复之间仍可能有帧 / 权限变化落地：失效后不能再交回 saved 或成功。
+    if (!current()) return failed(parsed.requestId, "stale");
+    return this.revalidateSaved(parsed.requestId, result);
   }
 
   private async check(
@@ -435,7 +443,11 @@ export class WorkspaceManager {
     const environmentId = installed.environmentId;
     if (environmentId === undefined || installed.folders === undefined) return failed(requestId, "unavailable");
     const saving = this.savingEnvironments;
-    if (saving.has(environmentId)) return failed(requestId, "stale");
+    // 同一环境的另一笔保存还在途。新建已经写入时同样要把镜像里的最新行交回，
+    // 否则界面拿不到创建成功后的权威基线；没写过就只报 stale。
+    if (saving.has(environmentId)) {
+      return created ? this.staleAfterWrite(requestId, installed) : failed(requestId, "stale");
+    }
     saving.add(environmentId);
     try {
       let saved = installed;
@@ -444,9 +456,13 @@ export class WorkspaceManager {
         const outcome = await this.renameSaved(client, requestId, saved, title, current, wrote);
         if ("result" in outcome) return outcome.result;
         // 标题和环境是两次写入。改名期间另一端可能已改同一环境，不能用原草稿覆盖。
-        if (!current() || outcome.view.environmentId !== environmentId || outcome.view.title !== title ||
-          !sameStrings(saved.folders, outcome.view.folders)) return failed(requestId, "stale");
-        saved = outcome.view;
+        // renameSaved 返回到这里之间仍可能有帧落地：重新从镜像取当下的行再复核。
+        if (!current()) return failed(requestId, "stale");
+        // 改名已经成功：并发变更时把镜像里最新且完整的行交回（不是本次回执），供界面
+        // 校正草稿并阻断重试；环境已移除 / 未到齐时没有可信完整行，只报 stale。
+        const settled = this.settleWrite(requestId, { ...saved, title }, this.currentView(saved.workspaceId));
+        if ("result" in settled) return settled.result;
+        saved = settled.view;
         wrote = true;
       }
       if (!sameStrings(folders, saved.folders)) {
@@ -487,15 +503,33 @@ export class WorkspaceManager {
     if (!this.environments.has(environmentId) && !this.removedEnvironmentIds.has(environmentId)) {
       this.upsertEnvironment({ environmentId, folders: [workspace.path], updatedAt: workspace.updatedAt });
     }
-    const base = this.currentView(workspace.workspaceId);
-    if (!base || base.environmentId !== environmentId || base.title !== workspace.title ||
-      !sameStrings(base.folders, [workspace.path])) return failed(requestId, "stale");
-    return this.saveExisting(client, requestId, base, title, [workspace.path, ...folders.slice(1)], current, true);
+    // 创建已经成功。回执被较新的行盖过或环境已有并发更新时不能再用创建回执覆盖，
+    // 把镜像里最新且完整的行交回作为可信基线；不完整 / 已移除时只报 stale。
+    const expected: ManagedWorkspace = {
+      workspaceId: workspace.workspaceId,
+      title: workspace.title,
+      path: workspace.path,
+      sessionCount: workspace.sessionCount,
+      environmentId,
+      folders: [workspace.path],
+    };
+    const settled = this.settleWrite(requestId, expected, this.currentView(workspace.workspaceId));
+    if ("result" in settled) return settled.result;
+    return this.saveExisting(
+      client,
+      requestId,
+      settled.view,
+      title,
+      [workspace.path, ...folders.slice(1)],
+      current,
+      true,
+    );
   }
 
   /**
-   * 改名一步。`partial` 表示此前已有成功的写（新建 / 创建后改名），失败时把镜像里
-   * 最新的行作为 `saved` 交回，便于带新基线重试。
+   * 改名一步。`partial` 表示此前已有成功的写（新建 / 创建后改名）。失败时若镜像仍是
+   * 改名前的基线，把最新行作为 `partial` 的 `saved` 交回便于重试；若期间已被并发修改，
+   * 改报 `stale` + 最新完整行（带最新基线重试会覆盖对方的修改）。
    */
   private async renameSaved(
     client: DshClient,
@@ -510,12 +544,14 @@ export class WorkspaceManager {
       value = await client.workspaceRename(view.workspaceId, title);
     } catch (error) {
       if (!current()) return { result: failed(requestId, "stale") };
-      return { result: partial ? this.partialAfterWrite(requestId, view.workspaceId) : failed(requestId, failureOf(error)) };
+      if (!partial) return { result: failed(requestId, failureOf(error)) };
+      return { result: this.failedAfterWrite(requestId, view, this.currentView(view.workspaceId)) };
     }
     if (!current()) return { result: failed(requestId, "stale") };
     const renamed = readWorkspaceValue(value);
     if (renamed === undefined || renamed.workspaceId !== view.workspaceId) {
-      return { result: partial ? this.partialAfterWrite(requestId, view.workspaceId) : failed(requestId, "failed") };
+      if (!partial) return { result: failed(requestId, "failed") };
+      return { result: this.failedAfterWrite(requestId, view, this.currentView(view.workspaceId)) };
     }
     // 走与流增量同一条 upsert：移除过的行、或比已安装投影更旧的回执不生效。
     this.upsertWorkspace(renamed);
@@ -539,29 +575,83 @@ export class WorkspaceManager {
     } catch (error) {
       if (!current()) return { result: failed(requestId, "stale") };
       const latest = this.currentView(view.workspaceId);
-      if (latest === undefined) return { result: failed(requestId, "stale") };
-      return { result: partial ? failed(requestId, "partial", latest) : failed(requestId, failureOf(error)) };
+      if (!partial) {
+        return { result: latest === undefined ? failed(requestId, "stale") : failed(requestId, failureOf(error)) };
+      }
+      return { result: this.failedAfterWrite(requestId, view, latest) };
     }
     if (!current()) return { result: failed(requestId, "stale") };
     const environment = readEnvironmentValue(value);
     if (environment === undefined || environment.environmentId !== environmentId) {
       if (!partial) return { result: failed(requestId, "failed") };
-      const latest = this.currentView(view.workspaceId);
-      return { result: latest === undefined ? failed(requestId, "stale") : failed(requestId, "partial", latest) };
+      return { result: this.failedAfterWrite(requestId, view, this.currentView(view.workspaceId)) };
     }
     this.upsertEnvironment(environment);
     const next = this.currentView(view.workspaceId);
-    return next?.environmentId !== environmentId || !sameStrings(next.folders, environment.folders)
-      ? { result: failed(requestId, "stale") } : { view: next };
+    // 更新已经成功，但镜像里已是另一端更新的状态（回执较旧被忽略 / 默认环境被换掉 /
+    // 另一端改名）：按期望状态核对，不一致就返回并发冲突回执。
+    const expected: ManagedWorkspace = {
+      ...view,
+      path: environment.folders[0],
+      environmentId,
+      folders: [...environment.folders],
+    };
+    return this.settleWrite(requestId, expected, next);
   }
 
   /**
-   * 新建 / 改名已成功之后的失败：把镜像里最新的那一行交回界面校正草稿。
-   * 行已经不在（被并发移除）时只能报 `stale`，不能用回执复活它。
+   * 写入成功后的期望状态核对：当下镜像与 `expected` 一致才继续 / 成功；不一致说明另一端
+   * 已并发修改，返回 `stale` + 最新完整行（不完整 / 已移除时仅 `stale`）。
    */
-  private partialAfterWrite(requestId: string, workspaceId: string): WorkspaceResult {
-    const saved = this.currentView(workspaceId);
-    return saved === undefined ? failed(requestId, "stale") : failed(requestId, "partial", saved);
+  private settleWrite(
+    requestId: string,
+    expected: ManagedWorkspace,
+    latest: ManagedWorkspace | undefined,
+  ): StepOutcome {
+    if (latest === undefined) return { result: failed(requestId, "stale") };
+    return sameDraft(expected, latest)
+      ? { view: latest }
+      : { result: this.staleAfterWrite(requestId, latest) };
+  }
+
+  /**
+   * 已写入成功后的并发冲突回执：`saved` 只接受环境身份与完整目录列表都在的镜像行，
+   * 供界面校正草稿并阻断重试；没有完整行（环境已移除 / 未到齐）或目标已移除时只报 `stale`。
+   */
+  private staleAfterWrite(requestId: string, view: ManagedWorkspace | undefined): WorkspaceResult {
+    return view === undefined || view.environmentId === undefined || view.folders === undefined
+      ? failed(requestId, "stale")
+      : failed(requestId, "stale", view);
+  }
+
+  /**
+   * 后续一步失败（RPC 抛错 / 回执形状不对）且本次请求已有成功写入：`before` 是失败前
+   * 的镜像基线。镜像仍与它一致才报 `partial` + 最新行，供按新基线重试；已被另一端并发
+   * 修改时报 `stale` + 最新完整行（不能报 `partial`，否则带该基线重试会覆盖并发修改）。
+   * 未成功写入的请求不走这里，保留原错误码且不捎 `saved`。
+   */
+  private failedAfterWrite(
+    requestId: string,
+    before: ManagedWorkspace,
+    latest: ManagedWorkspace | undefined,
+  ): WorkspaceResult {
+    if (latest === undefined) return failed(requestId, "stale");
+    if (!sameDraft(before, latest)) return this.staleAfterWrite(requestId, latest);
+    return failed(requestId, "partial", latest);
+  }
+
+  /**
+   * `run` 恢复后把带回 `saved` 的结果再与当下镜像对一次：内层返回之后仍可能有帧落地。
+   * 目标行已移除 / 不完整（失效）→ 仅 `stale`；内容已变 → 并发冲突（`stale` + 最新完整行）；
+   * 仍是同一份内容才保留原结果。
+   */
+  private revalidateSaved(requestId: string, result: WorkspaceResult): WorkspaceResult {
+    if (result.saved === undefined) return result;
+    const latest = this.currentView(result.saved.workspaceId);
+    if (latest === undefined || latest.environmentId === undefined || latest.folders === undefined) {
+      return failed(requestId, "stale");
+    }
+    return sameDraft(result.saved, latest) ? result : this.staleAfterWrite(requestId, latest);
   }
 
   private currentView(workspaceId: string): ManagedWorkspace | undefined {
