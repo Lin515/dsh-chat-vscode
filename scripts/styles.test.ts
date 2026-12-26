@@ -3189,7 +3189,7 @@ console.log("styles: 三颗「打开」入口图标两两不同（编辑区=方�
   );
   assert.ok(/onFollowLatest\?: \(\) => void;/.test(composer), "Composer 要接「用户要看最新」回调");
   assert.ok(
-    /<Lump state=\{state\} onFollowLatest=\{onFollowLatest\} \/>/.test(composer),
+    /<Lump state=\{state\} waiting=\{!!pending\} onFollowLatest=\{onFollowLatest\} \/>/.test(composer),
     "排队条（Lump）的「立刻发出」也要能要最新：Composer 必须把同一份动作透传下去（这是组件内部的接线，端口收敛动不到它）",
   );
   assert.ok(

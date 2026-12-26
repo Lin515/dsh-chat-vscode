@@ -292,7 +292,7 @@ console.log("subagentPanel: 子代理域的 running 打底 ✓");
     "子代理会话有文件附件时直接不发并提示（服务端会整轮拒绝）",
   );
   assert.ok(
-    /await this\.client\.interruptSubagent\(scope\.sessionId, address\.parentSessionId\);/.test(
+    /await this\.client\.interruptSubagent\(scope\.sessionId, address\.parentSessionId\)/.test(
       controller,
     ),
     "子代理的停止由客户端协商用户端点与旧代父地址端点",
