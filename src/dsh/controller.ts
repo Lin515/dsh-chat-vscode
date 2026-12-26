@@ -8314,6 +8314,7 @@ export class ChatController implements vscode.Disposable {
         isCurrent: () =>
           classifyAccess !== undefined &&
           this.followIsCurrent(scope, classifyClient, generation),
+        resolvePath: (path) => this.sessionFilePath(scope, path),
       });
     // 创建目录交给适配器：账本还没到也没关系，`syncScopeSessionCwds` 会补。
     adapter.sessionCwd = this.cwdOf(scope);
@@ -12836,8 +12837,9 @@ export class ChatController implements vscode.Disposable {
 
       case "resolveImages": {
         // 正文里的本地图（`![](out/chart.png)`）：路径属于该窗口会话的**执行世界**。
-        // 相对路径按读取时的执行目录解析，缺失时回退创建目录；两者都缺失则交给 Host
-        // 裁决，不退回 VS Code 工作区；绝对路径根外能否读取由 provider 裁决，扩展名不是授权条件。
+        // 相对路径按读取时的执行目录解析，缺失时回退创建目录；两者都缺失时保持原拼写，
+        // 由服务端裁决（0.4.0-alpha.2 起会以参数错误拒绝，客户端不猜本机路径），不退回
+        // VS Code 工作区；绝对路径根外能否读取由 provider 裁决，扩展名不是授权条件。
         if (
           !Number.isSafeInteger(message.requestId) || message.requestId < 1 ||
           !Array.isArray(message.paths) || !message.paths.every((path) => typeof path === "string") ||
@@ -15361,11 +15363,12 @@ export class ChatController implements vscode.Disposable {
    * 打开一个文件：VS Code 只读档走**只读虚拟资源**，本机原件档尝试本机原件；
    * 系统程序档（`openWith`）无论 `real` 如何都只尝试本机原件。
    *
-   * 路径属于 DSH 执行世界：先问 `workspaceFiles.stat` 取得 Host 认可的绝对路径。
+   * 路径属于 DSH 执行世界：入口处先把相对输入按当前执行目录（缺失时回退会话创建目录）解析成
+   * 执行世界绝对路径（`sessionFilePath`），再问 `workspaceFiles.stat` 取得 Host 认可的绝对
+   * 路径。0.4.0-alpha.2 起服务端只接受 `location.path` 的执行世界绝对路径，不再由 Host
+   * 按会话根猜相对拼写；客户端也不拿 VS Code 工作区兜底。
    * 默认再生成绑定「连接 + 会话 + 路径」的 `dsh-chat-world:` URI，绝不 `Uri.file`；
-   * 只有本机连接且目标为本机普通文件时才可用 `file:` 打开原件，否则回退只读并提示。正文引用
-   * 由调用方按执行目录解析；其余相对输入仍由 Host 的创建根或 sandbox 根裁决，客户端不拿
-   * VS Code 工作区兜底。
+   * 只有本机连接且目标为本机普通文件时才可用 `file:` 打开原件，否则回退只读并提示。
    *
    * `diff` 表示想看本轮改动：**先按 Host 清单坐标取快照**，不把「当前文件还能
    * stat 到」当成历史对比的前提——文件在本轮之后被删掉，删除对比仍然打得开。
@@ -15421,6 +15424,13 @@ export class ChatController implements vscode.Disposable {
       }
       return;
     }
+    // 入口先按当前执行目录解析相对拼写（缺投影回退创建目录）：0.4.0-alpha.2 起 Host
+    // 只接受执行世界绝对路径，不再替客户端按创建根 / sandbox 根猜。带清单坐标时下面会
+    // 按该轮记录根覆盖这一结果——历史轮次绝不能沿用当前执行目录。
+    const scope = viewId !== undefined
+      ? (this.scopeOfView(viewId) ?? this.scopes.get(sessionId))
+      : this.scopes.get(sessionId);
+    let openPath = this.sessionFilePath(scope, path);
     // 下文多处 await 都可能跨过换线或切会话。每次回到同步段都复核这次打开的连接、
     // 文件访问器与窗口绑定的会话 / 世代是否仍是发起时那一份；过期就作废，不读盘也不
     // 打开旧资源。没有窗口身份（viewId 缺省）时只看连接与访问器。
@@ -15433,7 +15443,6 @@ export class ChatController implements vscode.Disposable {
     // 带清单坐标：**只有 Host 清单确认了该行**才有可信的目标与根。清单还没到 / 已
     // 不可用 / 下标越界 / 摘要字段坏掉时一律不猜——既不拿创建目录当根，也不拿 webview
     // 传来的拼写或扩展宿主的 cwd 顶替（见下面 `trusted` 那一段）。
-    let openPath = path;
     let turnRoot: string | undefined;
     let trusted = changes === undefined;
     if (changes) {
@@ -15460,9 +15469,9 @@ export class ChatController implements vscode.Disposable {
       if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
     }
     // 没有可信目标（清单不可用 / 下标越界 / 摘要坏掉 / 相对拼写且无任何可信根）：
-    // **不降级打开猜出来的文件**。相对拼写只能交给 Host 按创建根或 sandbox 根解释，
-    // 那正是「用错的根读另一个文件」；给中性不可用提示（复用既有文案），历史对比
-    // 已在上面按坐标单独试过。
+    // **不降级打开猜出来的文件**。历史轮次只能按该轮记录根解析，入口按当前执行目录
+    // 算出的 openPath 不能拿来顶替（那正是「用错的根读另一个文件」）；给中性不可用
+    // 提示（复用既有文案），历史对比已在上面按坐标单独试过。
     if (!trusted) {
       this.log(
         `[open] 改动清单不可用且没有可信目标，不猜路径打开：seq=${changes?.seq} index=${changes?.index}`,
@@ -16135,6 +16144,8 @@ export class ChatController implements vscode.Disposable {
   /**
    * 附件的**执行世界**来路：stat → 只读虚拟资源 → `vscode.open`。
    *
+   * 相对拼写先按该会话的执行目录（缺投影回退创建目录）解析成执行世界绝对路径，
+   * 0.4.0-alpha.2 起 Host 不再按会话根解释相对输入。
    * 不把路径变成 `file:`，也不把「本机同名文件存在」当成功；失败回 false，让调用方
    * 继续走最终提示。
    */
@@ -16142,16 +16153,18 @@ export class ChatController implements vscode.Disposable {
     const access = this.hostFiles;
     const client = this.client;
     if (!access || !client) return false;
-    if (this.scopes.get(sessionId)?.workingDirectoryHost) return false;
+    const scope = this.scopes.get(sessionId);
+    if (scope?.workingDirectoryHost) return false;
+    const resolved = this.sessionFilePath(scope, path);
     try {
-      const stat = await access.stat(sessionId, path);
+      const stat = await access.stat(sessionId, resolved);
       if (this.client !== client || this.hostFiles !== access ||
           this.scopes.get(sessionId)?.workingDirectoryHost) return false;
       const uri = remoteFileUri({ connectionId: access.connectionId, sessionId, path: stat.absolutePath });
       await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
       return true;
     } catch (error) {
-      this.log(`[open] 附件执行世界路径打开失败 ${path}：${describeHostFileError(error)}`);
+      this.log(`[open] 附件执行世界路径打开失败 ${resolved}：${describeHostFileError(error)}`);
       return false;
     }
   }
@@ -16361,7 +16374,7 @@ export class ChatController implements vscode.Disposable {
    * 是该轮的记录根（见 `changesTurnRoot`），**不是**当前执行目录：否则会话后来切到
    * 别处时，回填会去读另一目录的同名文件，hunk 对不上就悄悄退化成片段（甚至读错文件）。
    * 没有可信根（清单不可用 / 摘要坏掉）时，相对 `diff.path` **不读**当前文本、只铺
-   * hunk 片段：把相对拼写交给 Host 会让它按创建根或 sandbox 根解释，等于又猜一次。
+   * hunk 片段：新服务端不接受相对路径，旧版按创建根或 sandbox 根解释也等于又猜一次。
    * 绝对 `diff.path` 不依赖根，照旧可读——`resolveChangePath` 正好是这个口径
    * （根缺失时绝对原样返回、相对返回 undefined）。
    *
@@ -16401,8 +16414,8 @@ export class ChatController implements vscode.Disposable {
     }
     let current: string | undefined;
     // 当前文本只在**可信根**下读取：`diff.path` 是相对拼写时必须先有该轮记录根
-    // （有效摘要的 `cwd`，或旧摘要缺字段时回退的创建目录）。没有根就不读——把相对
-    // 拼写交给 Host 会让它按创建根 / sandbox 根解释，等于用错的根读另一个文件；
+    // （有效摘要的 `cwd`，或旧摘要缺字段时回退的创建目录）。没有根就不读——新服务端
+    // 不接受相对路径，旧版按创建根 / sandbox 根解释也会用错的根读另一个文件；
     // 这时只铺 hunk 片段（历史对比本身仍按坐标可用）。绝对 `diff.path` 不依赖根。
     const currentTarget = resolveChangePath(root, diff.path);
     if (currentTarget !== undefined) {
@@ -16509,6 +16522,8 @@ export class ChatController implements vscode.Disposable {
       readonly access: HostFileAccess | undefined;
       /** 仍是同一次开流、同一条连接吗（迟到结果直接丢）。 */
       readonly isCurrent: () => boolean;
+      /** 芯片上的原始路径 → 执行世界绝对路径（按当前执行目录，缺失回退创建目录）。 */
+      readonly resolvePath: (path: string) => string;
     },
   ): Promise<Record<string, FileChangeKind>> {
     const access = context.access;
@@ -16517,7 +16532,7 @@ export class ChatController implements vscode.Disposable {
     const entries = await Promise.all(
       paths.map(async (path): Promise<[string, FileChangeKind] | undefined> => {
         try {
-          const existence: FileExistence = await access.classify(sessionId, path);
+          const existence: FileExistence = await access.classify(sessionId, context.resolvePath(path));
           // 期间换了连接 / 重开了域：旧连接的存在性结论不能写进新域。
           if (access.isClosed || !context.isCurrent() || this.scopes.get(sessionId)?.workingDirectoryHost) return undefined;
           const kind = fileChangeKind(existence);

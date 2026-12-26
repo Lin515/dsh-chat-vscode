@@ -789,7 +789,11 @@ try {
         offset: number;
         data: Uint8Array;
         eof: boolean;
-      }>("workspaceFiles/readBytes", { request: { sessionId: "session-1", path: "a.bin" } });
+      }>("workspaceFiles/readBytes", {
+        workspaceFileScopeId: "session-1",
+        location: { path: "/w/a.bin" },
+        options: {},
+      });
       assert.ok(binary.data instanceof Uint8Array, "readBytes 的 data 应回填为 Uint8Array");
       assert.deepStrictEqual(Buffer.from(binary.data), rpcData, "multipart 附件字节应完整回填到 data");
       assert.strictEqual(binary.bytes, rpcData.length, "信封其余字段应保留");

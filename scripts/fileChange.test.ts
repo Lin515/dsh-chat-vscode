@@ -15,7 +15,9 @@ import {
   sessionCreationCwd,
   splitPathLineSuffix,
 } from "../src/dsh/fileChange";
-import { sameExecutionPath } from "../src/dsh/remoteFiles";
+import { HostFileAccess, isExecutionWorldAbsolute, sameExecutionPath } from "../src/dsh/remoteFiles";
+import { SessionScope } from "../src/dsh/scope";
+import { executedCommands } from "./vscodeTestStub";
 
 // ---------- 1. 只有明确 absent 才画删除线 ----------
 {
@@ -263,5 +265,174 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
   assert.strictEqual(h.notifications.visible(REVEAL_SESSION)[0]?.text, "@chipPathUnresolved");
 }
 console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退创建目录），不 stat 目录 ✓");
+
+// ---------- 7. 打开文件 / 芯片分类 / 附件回退：发 RPC 前先解析成执行世界绝对路径 ----------
+//
+// 0.4.0-alpha.2 起 `workspaceFiles/*` 只认 `location.path` 的执行世界绝对路径，Host 不再
+// 按会话根解释相对输入。三条消费链都要在发 RPC 前用 `sessionFilePath` 解析：执行目录
+// 优先，缺投影时回退创建目录；绝对输入原样转发。芯片分类的结果表键仍是原始芯片路径。
+{
+  const SESSION = "session-file-path";
+  const EXEC = REVEAL_EXECUTION;
+  const CREATE = REVEAL_CREATION;
+  const CHIP = join("src", "chip.ts");
+
+  interface PathHarness {
+    controller: InstanceType<typeof ChatController>;
+    requests: { method: string; args: Record<string, unknown> }[];
+    scope: SessionScope;
+    notifications: { pendingCount(): number };
+    openFollow(): void;
+  }
+
+  function pathHarness(options: {
+    workingDirectory?: string;
+    creationCwd?: string | null;
+    missing?: readonly string[];
+  }): PathHarness {
+    const server = {
+      externalUrl: undefined,
+      commandConfigured: true,
+      desktopConfigured: false,
+      activeBaseUrl: undefined,
+      onHeartbeat() {},
+      freshToken: () => undefined,
+      dispose() {},
+      snapshot: () => ({ status: { state: "stopped" } }),
+    };
+    const controller = new ChatController(
+      server as never,
+      () => undefined,
+      emptyMemento() as never,
+      emptyMemento() as never,
+      { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
+    );
+    const requests: { method: string; args: Record<string, unknown> }[] = [];
+    const client = {
+      async request(method: string, args: Record<string, unknown>) {
+        requests.push({ method, args });
+        if (method !== "workspaceFiles/stat") return undefined;
+        assert.strictEqual("path" in args, false, "0.4.0-alpha.2 起不再发送平铺 path");
+        const path = (args.location as { path?: unknown } | undefined)?.path;
+        assert.strictEqual(typeof path, "string", "workspaceFiles/stat 的目标在 location.path");
+        if (options.missing?.includes(path)) throw { code: "workspace-file/not-found" };
+        return { absolutePath: path, version: "v1", bytes: 1 };
+      },
+      async getJson() {
+        return undefined;
+      },
+      followSession() {
+        return { cancel() {} };
+      },
+      followJobs() {
+        return { cancel() {} };
+      },
+      followControl() {
+        return { cancel() {} };
+      },
+    };
+    const internals = controller as unknown as {
+      connection: string;
+      client: unknown;
+      hostFiles?: HostFileAccess;
+      viewSessions: Map<string, string>;
+      viewBindings: Map<string, number>;
+      viewBindingSeq: number;
+      scopes: Map<string, SessionScope>;
+      sessionCwds: Map<string, string>;
+      openScopeFollow(scope: SessionScope): void;
+    };
+    internals.connection = "connected";
+    internals.client = client;
+    internals.hostFiles = new HostFileAccess(client as never);
+    const scope = new SessionScope(SESSION);
+    scope.workingDirectory = options.workingDirectory;
+    internals.scopes.set(SESSION, scope);
+    if (options.creationCwd !== null) internals.sessionCwds.set(SESSION, options.creationCwd ?? CREATE);
+    internals.viewSessions.set("v1", SESSION);
+    internals.viewBindings.set("v1", 1);
+    internals.viewBindingSeq = 1;
+    const notifications = (
+      controller as unknown as { notifications: { pendingCount(): number } }
+    ).notifications;
+    return {
+      controller,
+      requests,
+      scope,
+      notifications,
+      openFollow: () => internals.openScopeFollow(scope),
+    };
+  }
+
+  const lastStatPath = (h: PathHarness): string => {
+    const stat = h.requests.filter((entry) => entry.method === "workspaceFiles/stat").at(-1);
+    assert.ok(stat, "应发出 workspaceFiles/stat");
+    return (stat.args.location as { path: string }).path;
+  };
+
+  // (a) 非链接 openFile（文件芯片路径）：执行目录优先 → 缺投影回退创建目录 → 绝对不改写。
+  {
+    const h = pathHarness({ workingDirectory: EXEC, creationCwd: CREATE });
+    const openedBefore = executedCommands.filter((command) => command === "vscode.open").length;
+    await h.controller.handle({ type: "openFile", path: CHIP } as never, "v1");
+    assert.strictEqual(lastStatPath(h), join(EXEC, CHIP), "非链接芯片按当前执行目录解析");
+    assert.strictEqual(isExecutionWorldAbsolute(lastStatPath(h)), true, "发给 transport 的 location.path 是执行世界绝对路径");
+    assert.ok(
+      executedCommands.filter((command) => command === "vscode.open").length > openedBefore,
+      "非链接芯片仍走普通打开流程",
+    );
+    assert.strictEqual(h.notifications.pendingCount(), 0, "成功打开不出提示");
+
+    h.scope.workingDirectory = undefined;
+    await h.controller.handle({ type: "openFile", path: CHIP } as never, "v1");
+    assert.strictEqual(lastStatPath(h), join(CREATE, CHIP), "缺执行目录时回退创建目录");
+
+    const absolute = join(EXEC, "elsewhere", "abs.ts");
+    await h.controller.handle({ type: "openFile", path: absolute } as never, "v1");
+    assert.strictEqual(lastStatPath(h), absolute, "绝对输入不被改写");
+  }
+
+  // (b) classifyFiles：走 openScopeFollow 的真实装配；结果键仍是原始芯片路径。
+  {
+    const h = pathHarness({
+      workingDirectory: EXEC,
+      creationCwd: CREATE,
+      missing: [join(EXEC, CHIP), join(CREATE, CHIP)],
+    });
+    h.openFollow();
+    const classify = h.scope.adapter?.classifyFiles;
+    assert.ok(classify, "openScopeFollow 应把 classifyFiles 接到适配器");
+    assert.deepStrictEqual(await classify([CHIP]), { [CHIP]: "deleted" }, "结果表的键保持芯片上的原始路径");
+    assert.strictEqual(lastStatPath(h), join(EXEC, CHIP), "芯片分类按当前执行目录解析");
+    assert.strictEqual(isExecutionWorldAbsolute(lastStatPath(h)), true);
+
+    h.scope.workingDirectory = undefined;
+    assert.deepStrictEqual(await classify([CHIP]), { [CHIP]: "deleted" });
+    assert.strictEqual(lastStatPath(h), join(CREATE, CHIP), "芯片分类缺执行目录回退创建目录");
+
+    const absolute = join(EXEC, "elsewhere", "chip.ts");
+    await classify([absolute]);
+    assert.strictEqual(lastStatPath(h), absolute, "芯片分类的绝对输入不被改写");
+  }
+
+  // (c) openAttachment 的 message.path 回退：同样按会话执行目录解析后再 stat。
+  {
+    const h = pathHarness({ workingDirectory: EXEC, creationCwd: CREATE });
+    const openAttachment = (path: string) =>
+      h.controller.handle({ type: "openAttachment", name: "a.ts", kind: "file", path } as never, "v1");
+    await openAttachment(join("src", "att.ts"));
+    assert.strictEqual(lastStatPath(h), join(EXEC, "src", "att.ts"), "附件执行世界回退按当前执行目录解析");
+    assert.strictEqual(isExecutionWorldAbsolute(lastStatPath(h)), true);
+
+    h.scope.workingDirectory = undefined;
+    await openAttachment(join("src", "att.ts"));
+    assert.strictEqual(lastStatPath(h), join(CREATE, "src", "att.ts"), "附件回退缺执行目录时用创建目录");
+
+    const absolute = join(EXEC, "elsewhere", "att.ts");
+    await openAttachment(absolute);
+    assert.strictEqual(lastStatPath(h), absolute, "附件回退的绝对输入不被改写");
+  }
+}
+console.log("fileChange: 非链接 openFile / 芯片分类 / 附件回退在 RPC 前解析绝对路径（执行目录优先，缺投影回退创建目录，绝对不改写）✓");
 
 console.log("\nfileChange: all assertions passed");

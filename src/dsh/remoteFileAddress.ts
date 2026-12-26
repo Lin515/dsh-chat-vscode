@@ -15,7 +15,7 @@ import { basenameWorkspacePath } from "../shared/workspacePath";
 export interface RemoteFileAddress {
   /** 产生这条路径的 DSH 连接身份；连接关闭后这个地址不再解析。 */
   readonly connectionId: string;
-  /** 路径所属会话；相对路径由该会话的 Host 基准解析。 */
+  /** 路径所属会话；资源路径是 `workspaceFiles.stat` 返回的执行世界绝对路径。 */
   readonly sessionId: string;
   /**
    * `workspaceFiles.stat` 返回的**执行世界绝对路径**。

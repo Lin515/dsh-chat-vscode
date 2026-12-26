@@ -50,8 +50,10 @@ function fakeClient(gate?: { entered: ReturnType<typeof deferred>; released: Ret
   return {
     get reads() { return reads; },
     paths,
-    async request(_method: string, params: { path: string }) {
-      paths.push(params.path);
+    async request(_method: string, params: { location?: { path?: string }; path?: unknown }) {
+      assert.equal("path" in params, false, "0.4.0-alpha.2 起不再发送平铺 path");
+      assert.equal(typeof params.location?.path, "string", "路径放在 location.path");
+      paths.push(params.location!.path!);
       reads++;
       return { absolutePath: "/world/chart.png", version: "v1", bytes: 3 };
     },

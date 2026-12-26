@@ -8,7 +8,9 @@
  *
  * **时效**：`readFile` 是读取那一刻的快照；普通文件走 `workspaceFiles/readBytes`
  * 二进制 RPC（不是媒体路由）。打开中的资源同时订阅 Host 的
- * `workspaceFiles/changes`（官方 payload `{workspaceFileScopeId, path}`），并用
+ * `workspaceFiles/changes`（0.4.0-alpha.2 起 payload 是
+ * `{workspaceFileScopeId, location: { path }}`，旧版平铺 `path` 由
+ * `HostFileAccess.watch` 协商），并用
  * 一个有界 restat 兜底断线/观察失败；版本变化才发 `Changed`，明确的
  * `workspace-file/not-found` 才发 `Deleted`，权限/未知错误不发删除。删除后观察
  * 继续，文件重建时发 `Created`。同一个 URI 的多个观察者各自 dispose，最后一个

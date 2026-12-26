@@ -57,7 +57,7 @@ function fakeClient() {
   const prompts: { sessionId: string; requestId: string; content: unknown[]; mode: string }[] = [];
   const followers: { session?: (value: unknown) => void; control?: (value: unknown) => void } = {};
   const files = new Map<string, Set<string>>();
-  const fileStats: { workspaceFileScopeId: string; path: string }[] = [];
+  const fileStats: { workspaceFileScopeId: string; location: { path: string } }[] = [];
   return {
     calls,
     executed,
@@ -88,9 +88,10 @@ function fakeClient() {
     async request(method: string, params?: Record<string, unknown>) {
       calls.push(method);
       if (method === "workspaceFiles/stat") {
+        if (params && "path" in params) throw new Error("unexpected flat workspaceFiles path");
         const workspaceFileScopeId = String(params?.workspaceFileScopeId);
-        const path = String(params?.path);
-        fileStats.push({ workspaceFileScopeId, path });
+        const path = String((params?.location as { path?: unknown } | undefined)?.path);
+        fileStats.push({ workspaceFileScopeId, location: { path } });
         if (!files.get(workspaceFileScopeId)?.has(path)) throw new Error("unexpected file stat");
         return { absolutePath: path, version: "v1" };
       }
@@ -682,8 +683,8 @@ mock.timers.enable({ apis: ["setTimeout"] });
     openCommand.mock.restore();
   }
   assert.deepStrictEqual(client.fileStats, [
-    { workspaceFileScopeId: sessionId, path: insidePath },
-    { workspaceFileScopeId: sessionId, path: outsidePath },
+    { workspaceFileScopeId: sessionId, location: { path: insidePath } },
+    { workspaceFileScopeId: sessionId, location: { path: outsidePath } },
   ]);
   assert.strictEqual(opened.length, 2);
   const [insideUri, outsideUri] = opened;
@@ -1533,11 +1534,15 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
     classifyFiles(
       sessionId: string,
       paths: readonly string[],
-      context: { access: HostFileAccess; isCurrent: () => boolean },
+      context: { access: HostFileAccess; isCurrent: () => boolean; resolvePath: (path: string) => string },
     ): Promise<Record<string, string>>;
   }).classifyFiles;
   assert.deepStrictEqual(
-    await classify.call(controller, scope.sessionId, [FILE], { access, isCurrent: () => true }),
+    await classify.call(controller, scope.sessionId, [FILE], {
+      access,
+      isCurrent: () => true,
+      resolvePath: (path: string) => path,
+    }),
     {},
     "远端执行主机不把本机存在性当作改动芯片依据",
   );

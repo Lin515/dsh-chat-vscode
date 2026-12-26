@@ -2,8 +2,9 @@
  * 正文图片：执行世界的 stat + `/api/file` 字节 → data URL。
  *
  * 这里没有本机 fs：fake transport 可以返回「与扩展宿主同形同名的另一份内容」，
- * 断言读到的始终是 Host 的字节；相对路径原样交给 Host（缺 cwd 也可以），绝对
- * 根外路径不由客户端按目录拒绝；UNC / 控制字符在客户端就拒绝。
+ * 断言读到的始终是 Host 的字节；调用方给的解析器负责把相对路径变成执行世界绝对
+ * 路径（本文件的 fake 未给解析器，只验证原样转发），绝对根外路径不由客户端按目录
+ * 拒绝；UNC / 控制字符在客户端就拒绝。
  *
  * 张数不截断（全部处理，只限并发），单图大小由 Host 媒体路由裁决：客户端不再有
  * 16 MiB / 24 张这类本地门。
@@ -27,7 +28,7 @@ class Fake implements HostFileTransport {
 
   async request<T>(method: string, args: Record<string, unknown>): Promise<T> {
     this.calls.push({ method, args });
-    const path = String(args.path);
+    const path = String((args.location as { path?: unknown } | undefined)?.path);
     const failure = this.fail?.(path);
     if (failure) throw failure;
     const file = this.files[path];
@@ -68,12 +69,15 @@ class Fake implements HostFileTransport {
   const result = await readHostImages(access, "s1", ["out/chart.png"]);
   assert.ok(result.urls["out/chart.png"]?.startsWith("data:image/png;base64,"));
   assert.deepStrictEqual(result.failures, {});
-  assert.deepStrictEqual(transport.calls[0]?.args, { workspaceFileScopeId: "s1", path: "out/chart.png" });
+  assert.deepStrictEqual(transport.calls[0]?.args, {
+    workspaceFileScopeId: "s1",
+    location: { path: "out/chart.png" },
+  });
   assert.ok(transport.bytesCalls[0]?.includes(encodeURIComponent("/remote/out/chart.png")));
 }
 console.log("local-images: 执行世界字节（不是本机同名文件）✓");
 
-// ---------- 2. 根外绝对路径与缺 cwd 相对路径都交给 Host ----------
+// ---------- 2. 根外绝对路径与未解析的相对路径原样转发 ----------
 {
   const transport = new Fake({
     "/etc/shots/a.png": { bytes: new Uint8Array([1]), absolutePath: "/etc/shots/a.png", mediaType: "image/png" },
@@ -82,9 +86,13 @@ console.log("local-images: 执行世界字节（不是本机同名文件）✓")
   const access = new HostFileAccess(transport);
   const result = await readHostImages(access, "s1", ["/etc/shots/a.png", "rel.png"]);
   assert.deepStrictEqual(Object.keys(result.urls).sort(), ["/etc/shots/a.png", "rel.png"]);
-  assert.strictEqual(transport.calls[1]?.args.path, "rel.png", "相对路径不拼本机 cwd");
+  assert.strictEqual(
+    (transport.calls[1]?.args.location as { path?: unknown } | undefined)?.path,
+    "rel.png",
+    "本模块不自己拼本机 cwd；解析由调用方给入的解析器负责",
+  );
 }
-console.log("local-images: 根外绝对 / 缺 cwd 相对路径由 Host 裁决 ✓");
+console.log("local-images: 根外绝对与调用方传入的相对路径原样转发 ✓");
 
 // ---------- 3. UNC / 控制字符客户端拒绝；扩展名不是授权门 ----------
 {

@@ -427,7 +427,8 @@ function rail(options: RailOptions): {
         return undefined;
       },
       async request(method: string, params?: Record<string, unknown>) {
-        const path = typeof params?.path === "string" ? params.path : "";
+        const location = params?.location as { path?: unknown } | undefined;
+        const path = typeof location?.path === "string" ? location.path : "";
         if (method === "workspaceFiles/read") {
           state.reads.push(path);
           return options.read ?? readPage(path);

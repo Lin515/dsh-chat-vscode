@@ -6,10 +6,16 @@
  * 这里只保留一条读取通道，并把它绑定到**一条连接**：连接换代后旧资源不能再被
  * 当前连接解释（见 {@link HostFileAccess.close}）。
  *
- * 契约（已核对官方 `packages/api/workspace-files`）：
- * - `stat` / `read` 的 scope 是 `workspaceFileScopeId`（session id）。相对输入由 Host
- *   按活动会话的有效工作区根解析；冷会话依次取缓存的 `workingDirectory`、`header.cwd`、
- *   部署 sandbox 根。读取不受工作区包含性限制，客户端不先做本机 realpath / 目录拼接。
+ * 契约（已核对官方 `packages/api/workspace-files` 的 0.4.0-alpha.2 / rc.1）：
+ * - `stat` / `read` / `readBytes` / `changes` 的 scope 是 `workspaceFileScopeId`（session id），
+ *   目标位置是 `location: { path }`，且 `path` 必须是执行世界绝对路径（POSIX `/...`、
+ *   Windows 盘符或 UNC）。相对输入由调用方按会话执行目录（缺投影时回退创建目录）先解析
+ *   成绝对路径；客户端不做本机 realpath / 目录拼接，读取不受工作区包含性限制。
+ * - 0.4.0-alpha.1 及更早把 `path` 平铺在参数里，且 Host 允许按会话根解析相对输入。
+ *   兼容分支只在 `gateway/arguments-invalid` 上切换形状并记住成功的一侧；新服务端拒绝
+ *   平铺形状、旧服务端拒绝 `location`。兼容层的移除期限为 2027-02-27（起算日 2026-12-27，
+ *   登记在 docs/dsh-compat.md 的兼容层表）。
+ * - `hostId`（远端执行主机路由）是 P1，本扩展不发送；远端执行主机下的文件访问仍拒绝。
  * - `read` 按行分页，`text` 是页内行用 `\n` 连接、末尾不带终结符；页的 `version`
  *   来自读前的 stat。它只承诺「行片段」，**不承诺原始终结符**，所以绝不能拿它
  *   冒充整份文件字节。`readBytes` 是 binary RPC，本扩展不伪造 JSON 字节形状；
@@ -49,13 +55,13 @@ export interface HostFileTransport {
   ): Promise<T>;
   getBytes(path: string, timeoutMs?: number): Promise<HostFileBytesResponse | undefined>;
   /**
-   * 可选的 `workspaceFiles/changes` 流（已核对 rc.3 与 alpha.2：payload 是
-   * `{workspaceFileScopeId, path}`）。传输层只负责原始帧；形状与目标校验在
+   * 可选的 `workspaceFiles/changes` 流：接收**已拼好**的 args（新版是
+   * `{workspaceFileScopeId, location: { path }}`，旧版是平铺 `path`，协商由
+   * {@link HostFileAccess.watch} 负责）。传输层只负责原始帧；形状与目标校验在
    * {@link HostFileAccess.watch} 里。
    */
   watchWorkspaceFile?(
-    sessionId: string,
-    path: string,
+    args: Record<string, unknown>,
     callbacks: {
       readonly onFrame: (frame: unknown) => void;
       readonly onEnd?: () => void;
@@ -167,6 +173,18 @@ const PAGE_TIMEOUT_MS = 60_000;
 const BYTES_TIMEOUT_MS = 60_000;
 /** 完整字节读取的服务端上限是 32 MiB，给握手与传输留足时间。 */
 const BINARY_RPC_TIMEOUT_MS = 120_000;
+
+/** `workspaceFiles/*` 的两种 args 形状：新版 `location`，旧版平铺 `path`。 */
+type WorkspaceFileArgumentShape = "location" | "flat";
+
+/** 只有网关的参数形状拒绝才触发另一形状的重试。 */
+function isWorkspaceFileArgumentsInvalid(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "gateway/arguments-invalid"
+  );
+}
 
 /** 安全整数且非负。 */
 function isCount(value: unknown): value is number {
@@ -445,6 +463,12 @@ export class HostFileAccess {
   readonly connectionId = randomUUID();
   private closed = false;
   private readonly maxTextBytes: number;
+  /**
+   * `workspaceFiles/*` 的 args 形状记忆：0.4.0-alpha.2 起是 `location`，旧版是平铺 `path`。
+   * 每个实例各自协商；首次优先新形状，成功（一元请求成功 / 观察流收到首帧）后记住，
+   * 只有 `gateway/arguments-invalid` 才尝试另一形状，升级与回滚都能恢复。
+   */
+  private workspaceFileShape: WorkspaceFileArgumentShape = "location";
 
   constructor(
     private readonly transport: HostFileTransport,
@@ -468,18 +492,73 @@ export class HostFileAccess {
     }
   }
 
+  /** 按形状拼 `workspaceFiles/*` 的 args；`hostId` 是 P1，这里不发送。 */
+  private workspaceFileArgs(
+    shape: WorkspaceFileArgumentShape,
+    sessionId: string,
+    path: string,
+    extra: Record<string, unknown>,
+  ): Record<string, unknown> {
+    return {
+      workspaceFileScopeId: sessionId,
+      ...(shape === "location" ? { location: { path } } : { path }),
+      ...extra,
+    };
+  }
+
+  /**
+   * 发一元 `workspaceFiles/*` 请求，并在两个 args 形状之间协商。
+   *
+   * 按记忆的形状先试，另一个形状留作退路；**只有** `gateway/arguments-invalid` 才重试，
+   * 成功就记住该形状。业务拒绝、认证、网络与结果校验错误原样抛出，不触发重试、不改记忆。
+   */
+  private async requestWorkspaceFile<T>(
+    method: string,
+    sessionId: string,
+    path: string,
+    extra: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<T> {
+    const preferred = this.workspaceFileShape;
+    try {
+      const value = await this.transport.request<T>(
+        method,
+        this.workspaceFileArgs(preferred, sessionId, path, extra),
+        timeoutMs,
+      );
+      this.workspaceFileShape = preferred;
+      return value;
+    } catch (error) {
+      if (!isWorkspaceFileArgumentsInvalid(error)) throw error;
+      if (this.closed) {
+        throw new HostFileError("closed", "the DSH connection that owns this file has closed");
+      }
+      const fallback: WorkspaceFileArgumentShape = preferred === "location" ? "flat" : "location";
+      const value = await this.transport.request<T>(
+        method,
+        this.workspaceFileArgs(fallback, sessionId, path, extra),
+        timeoutMs,
+      );
+      this.workspaceFileShape = fallback;
+      return value;
+    }
+  }
+
   /**
    * 读取一个文件的身份、版本与大小。
    *
-   * `path` 可以是执行世界绝对路径，也可以原样交给 Host 的相对路径；客户端不拼
-   * 目录、不检查包含性。
+   * `path` 应是执行世界绝对路径：调用方先按会话执行目录（缺投影时回退创建目录）解析
+   * 相对输入，再交给这里。客户端不拼目录、不检查包含性；形状协商见
+   * {@link HostFileAccess.requestWorkspaceFile}。
    */
   async stat(sessionId: string, path: string): Promise<HostFileStat> {
     this.assertOpen();
     try {
-      const raw = await this.transport.request<unknown>(
+      const raw = await this.requestWorkspaceFile<unknown>(
         "workspaceFiles/stat",
-        { workspaceFileScopeId: sessionId, path },
+        sessionId,
+        path,
+        {},
         PAGE_TIMEOUT_MS,
       );
       const stat = statFromWire(raw, path);
@@ -549,8 +628,9 @@ export class HostFileAccess {
    * 读取完整文件或原始字节（**普通文件**：`workspaceFiles/readBytes` 二进制 RPC）。
    *
    * 这条通道承载任意普通文件，不经过媒体路由的 MIME / 图片限额；`data` 是原始
-   * 字节，`stat` 与窗口字段逐项校验。相对路径由 Host 按会话根解析；`baseFile`
-   * 保留官方契约（相对 `path` 从该文件所在目录解释）。
+   * 字节，`stat` 与窗口字段逐项校验。`path` 与 `baseFile` 都是执行世界绝对路径：
+   * 调用方先按会话执行目录（缺投影时回退创建目录）解析相对输入，`baseFile` 的
+   * 相对目标仍由 Host 按官方契约从该文件所在目录解释。
    *
    * 需要 `/api/file` 的消费方（正文图片、媒体预览）走 {@link readBytesAt}：那条
    * 路由的部署限额由 Host 裁决，不能拿这个 RPC 冒充，也不能反过来把媒体路由当
@@ -580,9 +660,11 @@ export class HostFileAccess {
     }
     if (options.baseFile !== undefined) wire.baseFile = options.baseFile;
     try {
-      const raw = await this.transport.request<unknown>(
+      const raw = await this.requestWorkspaceFile<unknown>(
         "workspaceFiles/readBytes",
-        { workspaceFileScopeId: sessionId, path, options: wire },
+        sessionId,
+        path,
+        { options: wire },
         BINARY_RPC_TIMEOUT_MS,
       );
       this.assertOpen();
@@ -662,6 +744,10 @@ export class HostFileAccess {
    * `{kind:'change', change:{absolutePath, absent:true}}`。`absolutePath` 必须与
    * 打开时 stat 的目标一致，否则忽略——不能拿另一个路径的版本刷新这个资源。
    * 观察失败（权限、传输断开、watch 不支持）只报 `error`，绝不发 `absent`。
+   *
+   * args 与一元请求同样按连接协商：收到**任何帧之前**的 `gateway/arguments-invalid`
+   * 换另一形状重开一次，收到首帧后记住该形状；首帧之后的错误或其他错误只转发
+   * `error`，不重试、不改记忆。dispose 之后不再转发任何帧或错误。
    */
   watch(
     sessionId: string,
@@ -670,36 +756,83 @@ export class HostFileAccess {
     onEvent: (event: HostFileWatchEvent) => void,
   ): HostFileWatch | undefined {
     if (this.closed || !this.transport.watchWorkspaceFile) return undefined;
-    const stream = this.transport.watchWorkspaceFile(sessionId, path, {
-      onFrame: (frame) => {
-        if (this.closed) return;
-        if (typeof frame !== "object" || frame === null || Array.isArray(frame)) return;
-        const kind = (frame as { kind?: unknown }).kind;
-        if (kind === "ready") {
-          onEvent({ kind: "ready" });
-          return;
-        }
-        if (kind !== "change") return;
-        const change = (frame as { change?: unknown }).change;
-        if (typeof change !== "object" || change === null || Array.isArray(change)) return;
-        const record = change as { absolutePath?: unknown; version?: unknown; absent?: unknown };
-        if (typeof record.absolutePath !== "string" || !sameExecutionPath(record.absolutePath, absolutePath)) {
-          return;
-        }
-        if (record.absent === true) {
-          onEvent({ kind: "absent" });
-          return;
-        }
-        if (typeof record.version === "string" && record.version.length > 0) {
-          onEvent({ kind: "changed", version: record.version });
-        }
-      },
-      onEnd: () => onEvent({ kind: "end" }),
-      onError: (error) => onEvent({ kind: "error", error }),
-    });
+    const transport = this.transport;
+    let disposed = false;
+    let stream: { cancel(): void } | undefined;
+    let generation = 0;
+    let sawFrame = false;
+    let retried = false;
+
+    const cancelCurrent = (): void => {
+      const current = stream;
+      stream = undefined;
+      current?.cancel();
+    };
+
+    const open = (shape: WorkspaceFileArgumentShape): void => {
+      const current = ++generation;
+      const callbacks = {
+        onFrame: (frame: unknown) => {
+          if (disposed || this.closed || current !== generation) return;
+          // 收到任何帧都说明服务端接受了这组 args：记住成功形状。
+          sawFrame = true;
+          this.workspaceFileShape = shape;
+          if (typeof frame !== "object" || frame === null || Array.isArray(frame)) return;
+          const kind = (frame as { kind?: unknown }).kind;
+          if (kind === "ready") {
+            onEvent({ kind: "ready" });
+            return;
+          }
+          if (kind !== "change") return;
+          const change = (frame as { change?: unknown }).change;
+          if (typeof change !== "object" || change === null || Array.isArray(change)) return;
+          const record = change as { absolutePath?: unknown; version?: unknown; absent?: unknown };
+          if (typeof record.absolutePath !== "string" || !sameExecutionPath(record.absolutePath, absolutePath)) {
+            return;
+          }
+          if (record.absent === true) {
+            onEvent({ kind: "absent" });
+            return;
+          }
+          if (typeof record.version === "string" && record.version.length > 0) {
+            onEvent({ kind: "changed", version: record.version });
+          }
+        },
+        onEnd: () => {
+          if (disposed || current !== generation) return;
+          onEvent({ kind: "end" });
+        },
+        onError: (error: unknown) => {
+          if (disposed || current !== generation) return;
+          if (!this.closed && !sawFrame && !retried && isWorkspaceFileArgumentsInvalid(error)) {
+            retried = true;
+            // 先作废当前流的回调：取消若同步触发 onEnd，也不能把半次协商报成 end。
+            generation += 1;
+            cancelCurrent();
+            open(shape === "location" ? "flat" : "location");
+            return;
+          }
+          onEvent({ kind: "error", error });
+        },
+      };
+      const opened = transport.watchWorkspaceFile!(
+        this.workspaceFileArgs(shape, sessionId, path, {}),
+        callbacks,
+      );
+      if (current === generation) {
+        stream = opened;
+      } else {
+        // 回调在返回前就触发了换形状（测试替身可能同步回调）：旧句柄立刻取消。
+        opened.cancel();
+      }
+    };
+
+    open(this.workspaceFileShape);
     return {
       dispose: () => {
-        stream.cancel();
+        if (disposed) return;
+        disposed = true;
+        cancelCurrent();
       },
     };
   }
@@ -709,14 +842,12 @@ export class HostFileAccess {
     path: string,
     offset: number,
   ): Promise<HostFileStat & { offset: number; text: string; lines: number; eof: boolean }> {
-    const raw = await this.transport.request<unknown>(
+    const raw = await this.requestWorkspaceFile<unknown>(
       "workspaceFiles/read",
-      {
-        workspaceFileScopeId: sessionId,
-        path,
-        // 不传 limit：由服务端的 maxLines 决定页大小，客户端不猜部署配置。
-        range: { offset },
-      },
+      sessionId,
+      path,
+      // 不传 limit：由服务端的 maxLines 决定页大小，客户端不猜部署配置。
+      { range: { offset } },
       PAGE_TIMEOUT_MS,
     );
     return pageFromWire(raw, path, offset);

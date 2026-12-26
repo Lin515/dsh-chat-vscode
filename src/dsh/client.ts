@@ -1318,20 +1318,19 @@ export class DshClient {
   /**
    * 跟随一个执行世界文件 / 目录的变更（`workspaceFiles/changes`，stream）。
    *
-   * payload 是 `{workspaceFileScopeId, path}`（官方 `changes()` 的两个位置参数；
-   * 旧 API 档案只列了 scope，已核对 alpha.2 与 rc.3 的 `client/change-feed.ts`、
-   * `changes.ts` 与生成契约一致）。帧由 `HostFileAccess.watch` 验形状，这里只转原样。
+   * args 由 `HostFileAccess.watch` 拼好并协商：0.4.0-alpha.2 起是
+   * `{workspaceFileScopeId, location: { path }}`（要求执行世界绝对路径），旧版是平铺
+   * `path`。帧由 `HostFileAccess.watch` 验形状，这里只转原样。
    */
   watchWorkspaceFile(
-    sessionId: string,
-    path: string,
+    args: Record<string, unknown>,
     callbacks: {
       readonly onFrame: (frame: unknown) => void;
       readonly onEnd?: () => void;
       readonly onError?: (error: unknown) => void;
     },
   ): StreamHandle {
-    return this.openStream("workspaceFiles/changes", { workspaceFileScopeId: sessionId, path }, {
+    return this.openStream("workspaceFiles/changes", args, {
       onItem: callbacks.onFrame,
       ...(callbacks.onEnd ? { onEnd: callbacks.onEnd } : {}),
       ...(callbacks.onError ? { onError: (error) => callbacks.onError?.(error) } : {}),
