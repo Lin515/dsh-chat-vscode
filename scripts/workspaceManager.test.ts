@@ -20,7 +20,6 @@ import type {
   ManagedWorkspace,
   WorkspaceOperation,
   WorkspaceRequest,
-  WorkspaceResult,
 } from "../src/shared/workspaceManagement";
 
 process.on("unhandledRejection", (error) => {
@@ -66,6 +65,11 @@ function managerWith(items: readonly unknown[], environments: readonly unknown[]
   const manager = new WorkspaceManager();
   manager.accept(baseline(items, environments));
   return manager;
+}
+
+/** 读取当前镜像快照；每次重新取，避免 assert 的字面量收窄污染后续断言。 */
+function snapshot(manager: WorkspaceManager): ManagedWorkspace[] | undefined {
+  return manager.items;
 }
 
 let requestSeq = 0;
@@ -150,7 +154,7 @@ function existingWorld(): { m: WorkspaceManager; item: ManagedWorkspace } {
       }),
     ],
   );
-  const item = m.items?.[0];
+  const item = snapshot(m)?.[0];
   assert.ok(item !== undefined, "existingWorld 的基线应产生一行");
   return { m, item };
 }
@@ -166,16 +170,16 @@ async function test(name: string, body: () => void | Promise<void>): Promise<voi
 
 await test("旧版 / 未完整基线 → items undefined；完整基线（含空表）才就绪", () => {
   const m = new WorkspaceManager();
-  assert.strictEqual(m.items, undefined);
+  assert.strictEqual(snapshot(m), undefined);
   // 旧版基线：有 items，没有 environments。
   m.accept({ type: "baseline", value: { items: [w()], archivedSessionIds: [] } });
-  assert.strictEqual(m.items, undefined);
+  assert.strictEqual(snapshot(m), undefined);
   // 坏形状的 baseline 不保留旧状态。
   m.accept({ type: "baseline", value: { items: "bad", environments: [] } });
-  assert.strictEqual(m.items, undefined);
+  assert.strictEqual(snapshot(m), undefined);
   // 空表是权威的「一个工作区也没有」。
   m.accept(baseline([], []));
-  assert.deepStrictEqual(m.items, []);
+  assert.deepStrictEqual(snapshot(m), []);
 });
 
 await test("完整基线：主目录取环境第一项，folders 完整，sessionIds 不外发", () => {
@@ -194,7 +198,7 @@ await test("完整基线：主目录取环境第一项，folders 完整，sessio
       }),
     ],
   );
-  assert.deepStrictEqual(m.items, [
+  assert.deepStrictEqual(snapshot(m), [
     {
       workspaceId: "w1",
       title: "Workspace 1",
@@ -205,9 +209,9 @@ await test("完整基线：主目录取环境第一项，folders 完整，sessio
     },
     { workspaceId: "w2", title: "Two", path: "/only-w2", sessionCount: 2 },
   ]);
-  assert.ok(!("sessionIds" in (m.items?.[0] ?? {})));
-  assert.ok(!("environmentId" in (m.items?.[1] ?? {})));
-  assert.ok(!("folders" in (m.items?.[1] ?? {})));
+  assert.ok(!("sessionIds" in (snapshot(m)?.[0] ?? {})));
+  assert.ok(!("environmentId" in (snapshot(m)?.[1] ?? {})));
+  assert.ok(!("folders" in (snapshot(m)?.[1] ?? {})));
 });
 
 await test("环境增量可以先于 upsert；updatedAt 只拒绝严格更旧（相等接受）", () => {
@@ -223,7 +227,7 @@ await test("环境增量可以先于 upsert；updatedAt 只拒绝严格更旧（
       updatedAt: T(5),
     }),
   });
-  assert.deepStrictEqual(m.items, []);
+  assert.deepStrictEqual(snapshot(m), []);
   m.accept({
     type: "upsert",
     workspace: w({
@@ -234,7 +238,7 @@ await test("环境增量可以先于 upsert；updatedAt 只拒绝严格更旧（
       updatedAt: T(6),
     }),
   });
-  assert.deepStrictEqual(m.items, [
+  assert.deepStrictEqual(snapshot(m), [
     {
       workspaceId: "w2",
       title: "Two",
@@ -249,19 +253,19 @@ await test("环境增量可以先于 upsert；updatedAt 只拒绝严格更旧（
     type: "environment",
     environment: e({ environmentId: "e2", resources: [{ kind: "dir", path: "/older" }], updatedAt: T(4) }),
   });
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/two-main", "/two-extra"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/two-main", "/two-extra"]);
   // 相等：后到者生效（官方 `Date.parse(new) < Date.parse(installed)` 才拒绝）。
   m.accept({
     type: "environment",
     environment: e({ environmentId: "e2", resources: [{ kind: "dir", path: "/equal" }], updatedAt: T(5) }),
   });
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/equal"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/equal"]);
   // 更新：替换环境并重新取第一项为主目录。
   m.accept({
     type: "environment",
     environment: e({ environmentId: "e2", resources: [{ kind: "dir", path: "/newer" }], updatedAt: T(7) }),
   });
-  assert.strictEqual(m.items?.[0]?.path, "/newer");
+  assert.strictEqual(snapshot(m)?.[0]?.path, "/newer");
 });
 
 await test("工作区 updatedAt 竞态、新行置顶、order 只重排已有行", () => {
@@ -273,18 +277,18 @@ await test("工作区 updatedAt 竞态、新行置顶、order 只重排已有行
     [e({ environmentId: "e1", resources: [{ kind: "dir", path: "/a" }] }), e({ environmentId: "e2", resources: [{ kind: "dir", path: "/b" }] })],
   );
   m.accept({ type: "upsert", workspace: w({ workspaceId: "w1", defaultEnvironmentId: "e1", title: "Old", updatedAt: T(9) }) });
-  assert.strictEqual(m.items?.[0]?.title, "New");
+  assert.strictEqual(snapshot(m)?.[0]?.title, "New");
   m.accept({ type: "upsert", workspace: w({ workspaceId: "w1", defaultEnvironmentId: "e1", title: "Equal", updatedAt: T(10) }) });
-  assert.strictEqual(m.items?.[0]?.title, "Equal");
+  assert.strictEqual(snapshot(m)?.[0]?.title, "Equal");
   // 新工作区 upsert 置顶。
   m.accept({ type: "upsert", workspace: w({ workspaceId: "w3", defaultEnvironmentId: "e3", title: "Three", updatedAt: T(11) }) });
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["w3", "w1", "w2"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["w3", "w1", "w2"]);
   // order：帧里的 ghost 不建行；未提到的 w1 留在末尾。
   m.accept({ type: "order", workspaceIds: ["w2", "ghost", "w3"] });
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["w2", "w3", "w1"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["w2", "w3", "w1"]);
   // 非字符串成员让整帧作废，不改顺序。
   m.accept({ type: "order", workspaceIds: ["w1", 5] });
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["w2", "w3", "w1"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["w2", "w3", "w1"]);
 });
 
 await test("移除不复活：迟到 upsert / order / replace 基线 / 回执都带不回已移除行", () => {
@@ -305,11 +309,11 @@ await test("移除不复活：迟到 upsert / order / replace 基线 / 回执都
     type: "replace",
     value: { items: [w({ workspaceId: "w1" }), w({ workspaceId: "w2", defaultEnvironmentId: "e2", path: "/b" })], environments: [e(), e({ environmentId: "e2", resources: [{ kind: "dir", path: "/b" }] })], archivedSessionIds: [], pinnedSessionIds: [] },
   });
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["w2"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["w2"]);
 
   // 环境移除：行还在但不再带 folders / environmentId；后续环境增量 / replace 都不复活它。
   m.accept({ type: "environmentRemoved", environmentId: "e2" });
-  assert.deepStrictEqual(m.items?.[0], {
+  assert.deepStrictEqual(snapshot(m)?.[0], {
     workspaceId: "w2",
     title: "Workspace 1",
     path: "/b",
@@ -319,19 +323,19 @@ await test("移除不复活：迟到 upsert / order / replace 基线 / 回执都
     type: "environment",
     environment: e({ environmentId: "e2", resources: [{ kind: "dir", path: "/resurrect" }], updatedAt: T(99) }),
   });
-  assert.ok(!("folders" in (m.items?.[0] ?? {})));
+  assert.ok(!("folders" in (snapshot(m)?.[0] ?? {})));
   m.accept({
     type: "replace",
     value: { items: [w({ workspaceId: "w2", defaultEnvironmentId: "e2", path: "/b" })], environments: [e({ environmentId: "e2", resources: [{ kind: "dir", path: "/resurrect" }], updatedAt: T(99) })], archivedSessionIds: [], pinnedSessionIds: [] },
   });
-  assert.ok(!("folders" in (m.items?.[0] ?? {})));
+  assert.ok(!("folders" in (snapshot(m)?.[0] ?? {})));
 
   // reset 是换连接：可见状态与移除账本一起清空（新连接可能是另一台机器且同 ID），
   // 增量在基线前仍不生效；下一份完整基线可以把之前移除过的 ID 带回来。
   m.reset();
-  assert.strictEqual(m.items, undefined);
+  assert.strictEqual(snapshot(m), undefined);
   m.accept({ type: "upsert", workspace: w({ workspaceId: "w9", defaultEnvironmentId: "e9" }) });
-  assert.strictEqual(m.items, undefined);
+  assert.strictEqual(snapshot(m), undefined);
   m.accept(
     baseline(
       [
@@ -346,8 +350,8 @@ await test("移除不复活：迟到 upsert / order / replace 基线 / 回执都
       ],
     ),
   );
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["w1", "w2", "w9"]);
-  assert.deepStrictEqual(m.items?.[1]?.folders, ["/b"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["w1", "w2", "w9"]);
+  assert.deepStrictEqual(snapshot(m)?.[1]?.folders, ["/b"]);
 });
 
 await test("字段校验：坏行 / 坏环境逐条丢弃；无关帧与坏增量不改镜像", () => {
@@ -368,19 +372,19 @@ await test("字段校验：坏行 / 坏环境逐条丢弃；无关帧与坏增�
       e({ environmentId: "bad-env-time", updatedAt: "x" }),
     ],
   );
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["good"]);
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/w1"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["good"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/w1"]);
 
   m.accept({ type: "upsert", workspace: { workspaceId: "good", title: 5 } });
-  assert.strictEqual(m.items?.[0]?.title, "Workspace 1");
+  assert.strictEqual(snapshot(m)?.[0]?.title, "Workspace 1");
   m.accept({ type: "environment", environment: { environmentId: "e1", resources: [{ kind: "dir", path: "" }], updatedAt: T(99) } });
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/w1"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/w1"]);
   m.accept({ type: "environmentRemoved", environmentId: 5 });
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/w1"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/w1"]);
   // 不完整的 replace 忽略，不抹掉已安装状态。
   m.accept({ type: "replace", value: { items: [] } });
   m.accept({ type: "replace" });
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["good"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["good"]);
   // 不消费的帧类型与坏形状忽略。
   m.accept({ type: "archived", archivedSessionIds: ["x"] });
   m.accept({ type: "pinned", pinnedSessionIds: ["x"] });
@@ -388,7 +392,7 @@ await test("字段校验：坏行 / 坏环境逐条丢弃；无关帧与坏增�
   m.accept(null);
   m.accept("baseline");
   m.accept([]);
-  assert.deepStrictEqual(m.items?.map((item) => item.workspaceId), ["good"]);
+  assert.deepStrictEqual(snapshot(m)?.map((item) => item.workspaceId), ["good"]);
 });
 
 // ---------- run：请求校验与 check ----------
@@ -565,7 +569,7 @@ await test("save 已有：仅改名 → 只调 rename（标题 trim 后比较）
   assert.strictEqual(result.error, undefined);
   assert.strictEqual(result.saved?.title, "Beta");
   assert.deepStrictEqual(calls, ["rename"]);
-  assert.strictEqual(m.items?.[0]?.title, "Beta");
+  assert.strictEqual(snapshot(m)?.[0]?.title, "Beta");
 });
 
 await test("save 已有：仅改目录 → 只调 updateEnvironment，用镜像里的 environmentId 与完整列表", async () => {
@@ -585,7 +589,7 @@ await test("save 已有：仅改目录 → 只调 updateEnvironment，用镜像�
   assert.deepStrictEqual(seen, [["e1", [{ kind: "dir", path: "/a" }, { kind: "dir", path: "/c" }]]]);
   assert.deepStrictEqual(result.saved?.folders, ["/a", "/c"]);
   assert.strictEqual(result.saved?.path, "/a");
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/a", "/c"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/a", "/c"]);
 
   // 只调换顺序也是变化：主目录随环境第一项走。
   const reordered = await m.run(
@@ -745,8 +749,8 @@ await test("save 已有：同一环境的并发保存不覆盖；不同环境不
       e({ environmentId: "e2", resources: [{ kind: "dir", path: "/two" }], updatedAt: T(10) }),
     ],
   );
-  const item1 = m.items?.find((item) => item.workspaceId === "w1");
-  const item2 = m.items?.find((item) => item.workspaceId === "w2");
+  const item1 = snapshot(m)?.find((item) => item.workspaceId === "w1");
+  const item2 = snapshot(m)?.find((item) => item.workspaceId === "w2");
   assert.ok(item1 !== undefined && item2 !== undefined);
   const gate = deferred<unknown>();
   let renames = 0;
@@ -817,7 +821,7 @@ await test("save 已有：跨 await 失效 → stale，不再写、不应用回�
   assert.strictEqual(result.error, "stale");
   assert.strictEqual(result.saved, undefined);
   assert.strictEqual(updates, 0);
-  assert.strictEqual(m.items?.[0]?.title, "Alpha");
+  assert.strictEqual(snapshot(m)?.[0]?.title, "Alpha");
 
   const gate2 = deferred<unknown>();
   const second = fake({ update: () => gate2.promise });
@@ -836,7 +840,7 @@ await test("save 已有：跨 await 失效 → stale，不再写、不应用回�
   });
   const result2 = await pending2;
   assert.strictEqual(result2.error, "stale");
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/a", "/b"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/a", "/b"]);
 });
 
 await test("save 已有：等待期间工作区被移除 → 回执不复活，结果 stale", async () => {
@@ -858,7 +862,7 @@ await test("save 已有：等待期间工作区被移除 → 回执不复活，�
   const result = await pending;
   assert.strictEqual(result.error, "stale");
   assert.strictEqual(result.saved, undefined);
-  assert.deepStrictEqual(m.items, []);
+  assert.deepStrictEqual(snapshot(m), []);
 });
 
 await test("save 已有：更旧的 rename 回执不覆盖镜像（官方 updatedAt 竞态语义）", async () => {
@@ -896,7 +900,7 @@ await test("save 已有：更旧的 rename 回执不覆盖镜像（官方 update
   const result = await pending;
   assert.strictEqual(result.error, undefined);
   assert.strictEqual(result.saved?.title, "Newer");
-  assert.strictEqual(m.items?.[0]?.title, "Newer");
+  assert.strictEqual(snapshot(m)?.[0]?.title, "Newer");
 });
 
 await test("save：权威回包形状不对 → failed / partial，不把坏数据写进镜像", async () => {
@@ -905,17 +909,17 @@ await test("save：权威回包形状不对 → failed / partial，不把坏数�
   const r0 = await m.run(badCreate.client, request({ kind: "save", title: "a", folders: ["/a"] }), () => true);
   assert.strictEqual(r0.error, "failed");
   assert.strictEqual(r0.saved, undefined);
-  assert.deepStrictEqual(m.items, []);
+  assert.deepStrictEqual(snapshot(m), []);
 
   const { m: m2, item } = existingWorld();
   const badRename = fake({ rename: () => ({ workspace: { workspaceId: "w1" } }) });
   const r1 = await m2.run(badRename.client, request({ kind: "save", base: item, title: "Beta", folders: ["/a", "/b"] }), () => true);
   assert.strictEqual(r1.error, "failed");
-  assert.strictEqual(m2.items?.[0]?.title, "Alpha");
+  assert.strictEqual(snapshot(m2)?.[0]?.title, "Alpha");
 
   let updateCalls = 0;
   const badUpdate = fake({
-    rename: (workspaceId, title) => ({
+    rename: (_workspaceId, title) => ({
       workspace: w({
         workspaceId: "w1",
         defaultEnvironmentId: "e1",
@@ -935,7 +939,7 @@ await test("save：权威回包形状不对 → failed / partial，不把坏数�
   assert.strictEqual(r2.saved?.title, "Beta");
   assert.deepStrictEqual(r2.saved?.folders, ["/a", "/b"]);
   assert.strictEqual(updateCalls, 1);
-  assert.deepStrictEqual(m2.items?.[0]?.folders, ["/a", "/b"]);
+  assert.deepStrictEqual(snapshot(m2)?.[0]?.folders, ["/a", "/b"]);
 });
 
 // ---------- run：新建工作区 ----------
@@ -978,7 +982,7 @@ await test("save 新建：仅第一目录 create；created:true 后 saved 带环
     environmentId: "e9",
     folders: ["/a"],
   });
-  assert.deepStrictEqual(m.items, [result.saved]);
+  assert.deepStrictEqual(snapshot(m), [result.saved]);
 });
 
 await test("save 新建：多目录 + 自定义标题 → create(第一目录) → rename → updateEnvironment(完整列表)", async () => {
@@ -1069,7 +1073,7 @@ await test("save 新建：created:false → exists，绝不 rename / update 覆�
   assert.strictEqual(result.error, "exists");
   assert.strictEqual(result.saved, undefined);
   assert.deepStrictEqual(calls, ["create:/a"]);
-  assert.deepStrictEqual(m.items?.[0]?.folders, ["/a", "/old-extra"]);
+  assert.deepStrictEqual(snapshot(m)?.[0]?.folders, ["/a", "/old-extra"]);
 });
 
 await test("save 新建：create 失败按枚举返回，不留 saved", async () => {
@@ -1082,7 +1086,7 @@ await test("save 新建：create 失败按枚举返回，不留 saved", async ()
   const result = await m.run(client, request({ kind: "save", title: "a", folders: ["/a"] }), () => true);
   assert.strictEqual(result.error, "invalid");
   assert.strictEqual(result.saved, undefined);
-  assert.deepStrictEqual(m.items, []);
+  assert.deepStrictEqual(snapshot(m), []);
 });
 
 await test("save 新建：create 成功、rename 失败 → partial + saved；带 saved 重试只改名", async () => {
@@ -1104,7 +1108,7 @@ await test("save 新建：create 成功、rename 失败 → partial + saved；�
         }),
       };
     },
-    rename: (workspaceId, title) => {
+    rename: (_workspaceId, title) => {
       calls.push("rename");
       if (failRename) throw new DshApiError("remote-access/denied", "no");
       return {
@@ -1162,7 +1166,7 @@ await test("save 新建：create 成功、update 失败 → partial + saved；�
         }),
       };
     },
-    update: (environmentId, resources) => {
+    update: (_environmentId, resources) => {
       calls.push("update");
       if (failUpdate) throw new DshApiError("workspace/environment-resources-invalid", "no");
       return { environment: e({ environmentId: "e9", resources: [...resources], updatedAt: T(32) }) };
@@ -1210,7 +1214,7 @@ await test("save 新建：跨 await 失效 → stale，不再写、不应用 cre
   assert.strictEqual(result.error, "stale");
   assert.strictEqual(result.saved, undefined);
   assert.strictEqual(renames, 0);
-  assert.deepStrictEqual(m.items, []);
+  assert.deepStrictEqual(snapshot(m), []);
 });
 
 // ---------- DshClient 新封装的请求体 ----------
