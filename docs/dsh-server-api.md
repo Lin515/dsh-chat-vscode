@@ -1761,7 +1761,7 @@ export type WorkspaceFileDiff =
   | { kind: 'oversized'; path: string; display: string } // 某一侧超过 `maxFileBytes`，不给行
 ```
 
-Host 只在 Session 存活期间现算这份对比，Session 释放或 Host 重启后该路由 404。
+Host 只在 Session 存活期间现算这份对比，清单与对比**不随会话日志落盘**；Session 释放或 Host 重启后该路由 404。
 
 > **未确认**：`team/member`、`team/message/delivered`、`team/message/queued`、`team/task` 在 `KNOWN_SESSION_EVENT_TYPES` 里，但**安装树里没有任何 `.d.ts` 声明它们的 data 形状**。推测属于未安装的 experimental agent-team 包。客户端应按 `ignorable` 规则处理。
 
