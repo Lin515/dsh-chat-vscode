@@ -298,6 +298,20 @@ function historyIds(frames: Captured[], viewId: string, archived = false): strin
   return rows.map(idOf);
 }
 
+/** 旧顶层 `sessions` / `archivedSessions` 帧里的 id（验证历史投影不改变旧消费者）。 */
+function legacyIds(
+  frames: Captured[],
+  viewId: string,
+  type: "sessions" | "archivedSessions",
+): string[] | undefined {
+  for (let i = frames.length - 1; i >= 0; i -= 1) {
+    const { target, frame } = frames[i];
+    if (target !== "all" && target !== viewId) continue;
+    if (frame.type === type) return ((frame.sessions ?? []) as { id: string }[]).map(idOf);
+  }
+  return undefined;
+}
+
 /** 某个窗口最近一帧 `workspace`（patch / state）。 */
 function workspaceFor(frames: Captured[], viewId: string): Record<string, unknown> | undefined {
   for (let i = frames.length - 1; i >= 0; i -= 1) {
@@ -314,6 +328,28 @@ function workspaceFor(frames: Captured[], viewId: string): Record<string, unknow
 async function bindAndRefresh(h: Harness, viewId: string): Promise<void> {
   h.c.bindView(viewId);
   await h.c.handle({ type: "listSessions" }, viewId);
+}
+
+// 空窗口未选目录：同一份会话列表中，分组与未分组都应出现在历史抽屉。
+{
+  const h = makeHarness([
+    { sessionId: "grouped", cwd: DIR_A }, { sessionId: "loose", cwd: DIR_B },
+    { sessionId: "archived", cwd: DIR_A }, { sessionId: "no-cwd" },
+    { sessionId: "child", cwd: DIR_A, origin: "subagent", parentSessionId: "grouped" },
+  ]);
+  h.c.archivedSessionIds.add("archived");
+  await bindAndRefresh(h, "empty");
+  assert.deepStrictEqual(historyIds(h.frames, "empty")?.sort(), ["grouped", "loose"]);
+  h.c.workspaces = [{ workspaceId: "ws-a", path: DIR_A, sessionIds: ["grouped", "archived"] }];
+  await h.c.handle({ type: "listSessions" }, "empty");
+  assert.deepStrictEqual(h.c.historySessions.map(idOf).sort(), ["archived", "grouped", "loose"]);
+  assert.deepStrictEqual(historyIds(h.frames, "empty")?.sort(), ["grouped", "loose"], "无根未选目录时历史包含全部工作区");
+  assert.deepStrictEqual(historyIds(h.frames, "empty", true), ["archived"]);
+  assert.strictEqual(historyFor(h.frames, "empty")?.mixedDirectories, true);
+  assert.deepStrictEqual(h.c.snapshotFor("empty").history, historyFor(h.frames, "empty"));
+  await open(h, "empty", "grouped");
+  assert.deepStrictEqual(historyIds(h.frames, "empty"), ["grouped"], "打开分组会话后仍按该会话的创建目录筛选");
+  assert.deepStrictEqual(historyIds(h.frames, "empty", true), ["archived"]);
 }
 
 async function open(h: Harness, viewId: string, sessionId: string): Promise<void> {
@@ -914,6 +950,235 @@ for (const folders of [[DIR_A], [DIR_A, DIR_B]]) {
   assert.ok(
     !(historyIds(h.frames, "v1") ?? []).includes("upper"),
     "`/work/Repo` 与 `/work/repo` 不能合并",
+  );
+}
+
+// ---------- 十一b、无根空态：历史全量（含分组），旧顶层 / 选目录 / 归档边界不变 ----------
+{
+  const h = makeHarness([
+    { sessionId: "grouped", cwd: DIR_A },
+    { sessionId: "loose", cwd: DIR_B },
+    { sessionId: "archived", cwd: DIR_A },
+    { sessionId: "no-cwd" },
+    { sessionId: "child", cwd: DIR_A, origin: "subagent", parentSessionId: "grouped" },
+  ]);
+  h.c.workspaces = [{ workspaceId: "ws-a", path: DIR_A, sessionIds: ["grouped", "archived"] }];
+  h.c.archivedSessionIds.add("archived");
+  await bindAndRefresh(h, "empty");
+  assert.deepStrictEqual(
+    historyIds(h.frames, "empty")?.sort(),
+    ["grouped", "loose"],
+    "无根空态列出全部分组与未分组普通会话",
+  );
+  assert.deepStrictEqual(historyIds(h.frames, "empty", true), ["archived"], "归档会话单独列出且不丢分组会话");
+  assert.deepStrictEqual(legacyIds(h.frames, "empty", "sessions"), ["loose"], "旧顶层 sessions 仍是未分组口径");
+  assert.deepStrictEqual(legacyIds(h.frames, "empty", "archivedSessions"), [], "旧顶层 archivedSessions 同样不变");
+  assert.ok(!("currentCwd" in (historyFor(h.frames, "empty") ?? {})), "无目录证据时 history 省略 currentCwd");
+
+  // 归档切换不改变空态全量口径。
+  h.frames.length = 0;
+  await h.c.handle({ type: "archiveSession", sessionId: "grouped" }, "empty");
+  assert.deepStrictEqual(historyIds(h.frames, "empty"), ["loose"], "空态归档后活动列表仍列出剩余会话");
+  assert.deepStrictEqual(
+    historyIds(h.frames, "empty", true)?.sort(),
+    ["archived", "grouped"],
+    "新归档的分组会话进入归档列表",
+  );
+  assert.deepStrictEqual(legacyIds(h.frames, "empty", "sessions"), ["loose"], "归档后旧顶层仍是未分组口径");
+
+  // 选了目录（无根）：仍按该目录筛选，不再全量。
+  const picked = makeHarness(
+    [
+      { sessionId: "grouped", cwd: DIR_A },
+      { sessionId: "loose", cwd: DIR_B },
+      { sessionId: "archived", cwd: DIR_A },
+    ],
+    { dir: DIR_A },
+  );
+  picked.c.workspaces = [{ workspaceId: "ws-a", path: DIR_A, sessionIds: ["grouped", "archived"] }];
+  picked.c.archivedSessionIds.add("archived");
+  await bindAndRefresh(picked, "v1");
+  assert.strictEqual(historyFor(picked.frames, "v1")?.currentCwd, DIR_A, "未绑定但选了目录时 currentCwd 是该目录");
+  assert.deepStrictEqual(historyIds(picked.frames, "v1"), ["grouped"], "选了目录后仍按该目录筛选（含分组）");
+  assert.deepStrictEqual(historyIds(picked.frames, "v1", true), ["archived"]);
+}
+
+// ---------- 十一c、currentCwd 始终是真实当前目录：多根未绑定 / 绑定会话 / 手选不改它 ----------
+{
+  const h = makeHarness(
+    [
+      { sessionId: "used-A", cwd: DIR_A },
+      { sessionId: "used-B", cwd: DIR_B },
+    ],
+    { folders: [DIR_A, DIR_B] },
+  );
+  await bindAndRefresh(h, "v1");
+  assert.strictEqual(historyFor(h.frames, "v1")?.currentCwd, DIR_A, "多根未绑定时 currentCwd 是本窗口的根");
+  await open(h, "v1", "used-B");
+  assert.strictEqual(historyFor(h.frames, "v1")?.currentCwd, DIR_B, "绑定会话后 currentCwd 是该会话的创建目录");
+  h.frames.length = 0;
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: DIR_A } }, "v1");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "directory", path: DIR_A });
+  assert.strictEqual(
+    historyFor(h.frames, "v1")?.currentCwd,
+    DIR_B,
+    "显式选择别的根不改变 currentCwd（仍是真实当前目录）",
+  );
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-A"]);
+}
+
+// ---------- 十一d、自动跟随：切会话 / 手选当前目录 / 刷新同目录 / 归档切换 ----------
+{
+  const h = makeHarness(
+    [
+      { sessionId: "used-A", cwd: DIR_A },
+      { sessionId: "used-B", cwd: DIR_B },
+      { sessionId: "used-C", cwd: DIR_C },
+      { sessionId: "arch-B", cwd: DIR_B },
+    ],
+    { folders: [DIR_A, DIR_B, DIR_C] },
+  );
+  h.c.archivedSessionIds.add("arch-B");
+  await bindAndRefresh(h, "v1");
+  await open(h, "v1", "used-A");
+  h.frames.length = 0;
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: DIR_B } }, "v1");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "directory", path: DIR_B });
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-B"], "前置：手选 B 后只看 B");
+  assert.deepStrictEqual(historyIds(h.frames, "v1", true), ["arch-B"]);
+
+  // 刷新同一目录：显式范围保留。
+  await h.c.handle({ type: "listSessions" }, "v1");
+  assert.deepStrictEqual(
+    historyFor(h.frames, "v1")?.scope,
+    { kind: "directory", path: DIR_B },
+    "同目录刷新不重置手选范围",
+  );
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-B"]);
+
+  // 归档切换：显式范围保留，列表按归档规则换。
+  await h.c.handle({ type: "archiveSession", sessionId: "used-B" }, "v1");
+  assert.deepStrictEqual(
+    historyFor(h.frames, "v1")?.scope,
+    { kind: "directory", path: DIR_B },
+    "归档不重置手选范围",
+  );
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), []);
+  assert.deepStrictEqual(historyIds(h.frames, "v1", true)?.sort(), ["arch-B", "used-B"]);
+  await h.c.handle({ type: "unarchiveSession", sessionId: "used-B" }, "v1");
+  assert.deepStrictEqual(
+    historyFor(h.frames, "v1")?.scope,
+    { kind: "directory", path: DIR_B },
+    "恢复归档不重置手选范围",
+  );
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-B"]);
+
+  // 切会话改变当前目录：恢复跟随，不残留手选的 B。
+  h.frames.length = 0;
+  await open(h, "v1", "used-C");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "current" }, "切会话改变当前目录后恢复跟随");
+  assert.strictEqual(historyFor(h.frames, "v1")?.currentCwd, DIR_C);
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-C"], "只显示新当前目录 C 的会话");
+  assert.deepStrictEqual(historyIds(h.frames, "v1", true), []);
+
+  // 手选与当前目录相同的根：回到跟随。
+  h.frames.length = 0;
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: DIR_C } }, "v1");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "current" }, "手选当前目录本身回到跟随");
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-C"]);
+
+  // 手选 B 后切回 A：依旧恢复跟随（不保留 B）。
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: DIR_B } }, "v1");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "directory", path: DIR_B });
+  await open(h, "v1", "used-A");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "current" });
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-A"]);
+  assert.strictEqual(historyFor(h.frames, "v1")?.currentCwd, DIR_A);
+}
+
+// ---------- 十一e、根外历史不扩大可选根：只作为当前目录可读，不能选成范围 ----------
+{
+  const h = makeHarness(
+    [
+      { sessionId: "used-A", cwd: DIR_A },
+      { sessionId: "used-B", cwd: DIR_B },
+      { sessionId: "used-C", cwd: DIR_C },
+    ],
+    { folders: [DIR_A, DIR_B] },
+  );
+  await bindAndRefresh(h, "v1");
+  await open(h, "v1", "used-C");
+  const outside = historyFor(h.frames, "v1") as Record<string, unknown>;
+  assert.strictEqual(outside.currentCwd, DIR_C, "根外会话的当前目录照实给出");
+  assert.deepStrictEqual(
+    (outside.roots as { path: string }[]).map((root) => root.path),
+    [DIR_A, DIR_B],
+    "roots 只来自显式根",
+  );
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-C"], "当前范围按根外会话的创建目录筛选");
+  h.frames.length = 0;
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: DIR_C } }, "v1");
+  assert.strictEqual(historyFor(h.frames, "v1"), undefined, "根外目录不能选成显式范围");
+  await h.c.handle({ type: "historyScope", scope: { kind: "roots" } }, "v1");
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-A", "used-B"], "roots 只含显式根，不含根外历史");
+  assert.deepStrictEqual(
+    (historyFor(h.frames, "v1")?.roots as { path: string }[]).map((root) => root.path),
+    [DIR_A, DIR_B],
+  );
+}
+
+// ---------- 十一f、换新会话根：当前目录变化后恢复跟随（手选目录 / roots 都不残留） ----------
+{
+  const h = makeHarness(
+    [
+      { sessionId: "used-A", cwd: DIR_A },
+      { sessionId: "used-B", cwd: DIR_B },
+      { sessionId: "used-C", cwd: DIR_C },
+    ],
+    { folders: [DIR_A, DIR_B, DIR_C] },
+  );
+  await bindAndRefresh(h, "v1");
+  assert.strictEqual(historyFor(h.frames, "v1")?.currentCwd, DIR_A, "前置：空态窗口的当前目录是默认根 A");
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: DIR_B } }, "v1");
+  assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-B"], "前置：空态手选 B");
+
+  h.frames.length = 0;
+  await h.c.handle({ type: "switchRoot", path: DIR_C }, "v1");
+  const afterSwitch = historyFor(h.frames, "v1") as Record<string, unknown>;
+  assert.deepStrictEqual(afterSwitch.scope, { kind: "current" }, "换新会话根后恢复跟随");
+  assert.strictEqual(afterSwitch.currentCwd, DIR_C, "currentCwd 跟到新根 C");
+  assert.ok((historyIds(h.frames, "v1") ?? []).includes("used-C"), "新根 C 的会话可见");
+  assert.ok(!(historyIds(h.frames, "v1") ?? []).includes("used-B"), "手选的 B 不遮住新根");
+
+  // 手选全部根也随当前目录变化恢复跟随。
+  await h.c.handle({ type: "historyScope", scope: { kind: "roots" } }, "v1");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "roots" });
+  assert.ok((historyIds(h.frames, "v1") ?? []).includes("used-B"), "前置：roots 能看到 B");
+  h.frames.length = 0;
+  await h.c.handle({ type: "switchRoot", path: DIR_A }, "v1");
+  assert.deepStrictEqual(historyFor(h.frames, "v1")?.scope, { kind: "current" }, "roots 也随当前目录变化恢复跟随");
+  assert.strictEqual(historyFor(h.frames, "v1")?.currentCwd, DIR_A);
+  assert.ok((historyIds(h.frames, "v1") ?? []).includes("used-A"));
+  assert.ok(!(historyIds(h.frames, "v1") ?? []).includes("used-B"), "恢复跟随后只列当前根 A 的会话");
+}
+
+// ---------- 十一g、绑定但暂无 cwd 证据：不按无根空态全量放宽 ----------
+{
+  const h = makeHarness([
+    { sessionId: "grouped", cwd: DIR_A },
+    { sessionId: "loose", cwd: DIR_B },
+    { sessionId: "no-cwd" },
+  ]);
+  h.c.workspaces = [{ workspaceId: "ws-a", path: DIR_A, sessionIds: ["grouped"] }];
+  await bindAndRefresh(h, "empty");
+  assert.deepStrictEqual(historyIds(h.frames, "empty")?.sort(), ["grouped", "loose"], "前置：无根空态全量");
+  await open(h, "empty", "no-cwd");
+  assert.strictEqual(h.c.viewSessions.get("empty"), "no-cwd", "前置：窗口已绑定无 cwd 的会话");
+  assert.ok(!("currentCwd" in (historyFor(h.frames, "empty") ?? {})), "没有目录证据时不下发 currentCwd 键");
+  assert.deepStrictEqual(
+    historyIds(h.frames, "empty"),
+    ["loose"],
+    "绑定暂无 cwd 不扩大到已分组会话（沿用未分组兜底）",
   );
 }
 

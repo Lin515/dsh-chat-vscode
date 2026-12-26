@@ -1266,9 +1266,11 @@ export class ChatController implements vscode.Disposable {
   private defaultRootLoaded = false;
   /**
    * 每个窗口历史抽屉的只读范围。缺省 = `current`（绑定会话的创建目录 / 本窗预选目录）。
+   * 显式范围带 `anchor`：落定那一刻的当前目录键。当前目录变化（切会话 / 换新会话根）后
+   * `historyView` 恢复跟随；刷新同一目录与归档切换不改当前目录，范围保留。
    * 只影响本窗口的 `history` 帧，不改默认、不注册、不影响旧的 `sessions` 帧消费者。
    */
-  private readonly viewHistoryScopes = new Map<string, HistoryScope>();
+  private readonly viewHistoryScopes = new Map<string, { scope: HistoryScope; anchor: string }>();
   /**
    * 每个窗口**在飞提交**的计数：`submitMessage` 在 `beginSend` 之后同步占住，finally 释放。
    *
@@ -6260,7 +6262,7 @@ export class ChatController implements vscode.Disposable {
     return this.sessionCwds.get(sessionId);
   }
 
-  /** 服务端工作区注册表里所有记账的会话 id（历史 `current` 无目录时判「未分组」）。 */
+  /** 服务端工作区注册表里所有记账的会话 id（历史 `current` 无目录但仍开着根时判「未分组」）。 */
   private groupedSessionIds(): Set<string> {
     const ids = new Set<string>();
     for (const row of this.workspaces ?? []) {
@@ -6271,7 +6273,8 @@ export class ChatController implements vscode.Disposable {
 
   /**
    * 历史 `current` 范围用的目录证据：绑定会话的**创建目录**（权威 `sessionCwds`），
-   * 未绑定时是本窗预选的新目录 / 当前根。没有证据时返回 undefined，按旧的「未分组」档。
+   * 未绑定时是本窗预选的新目录 / 当前根。没有证据时返回 undefined；无根、未绑定且未选
+   * 目录的空态列出全部可恢复会话，其余沿用「未分组」兜底（见 `historyRowsForScope`）。
    */
   private historyCurrentCwd(viewId: string): string | undefined {
     const sessionId = this.viewSessions.get(viewId);
@@ -6306,23 +6309,31 @@ export class ChatController implements vscode.Disposable {
    */
   private historyView(viewId: string): NonNullable<ChatState["history"]> {
     const rootPaths = this.historyRootPaths();
-    let scope = this.viewHistoryScopes.get(viewId) ?? { kind: "current" as const };
-    if (!this.historyScopeAvailable(scope, rootPaths)) {
-      // 目录已经无从证明：不让旧目标留在界面上（迟到目标一律拒绝）
-      if (this.viewHistoryScopes.delete(viewId)) {
-        this.log(`[history] 窗口=${viewId} 的范围已经不可用，折回 current：${JSON.stringify(scope)}`);
-      }
-      scope = { kind: "current" };
+    const currentCwd = this.historyCurrentCwd(viewId);
+    const currentKey = normalizePath(currentCwd);
+    const stored = this.viewHistoryScopes.get(viewId);
+    // 显式范围只在当前目录没变时成立：切会话 / 换新会话根后恢复跟随，不残留旧的手选目录。
+    // 当前目录没有证据（同一端点重连清空 cwd 账本的那一段）不算变化；所选根失效仍折回。
+    const moved = currentKey !== "" && stored?.anchor !== currentKey;
+    if (stored && (moved || !this.historyScopeAvailable(stored.scope, rootPaths))) {
+      this.viewHistoryScopes.delete(viewId);
+      this.log(`[history] 窗口=${viewId} 的当前目录已变化或范围不可用，恢复跟随：${JSON.stringify(stored.scope)}`);
     }
+    const scope: HistoryScope = this.viewHistoryScopes.get(viewId)?.scope ?? { kind: "current" };
+    const allDirectories =
+      rootPaths.length === 0 && this.viewSessions.get(viewId) === undefined && !this.newSessionCwd;
     const rows = historyRowsForScope(this.historySessions, {
       scope,
-      currentCwd: this.historyCurrentCwd(viewId),
+      currentCwd,
       roots: rootPaths,
       groupedSessionIds: this.groupedSessionIds(),
+      allDirectories,
     });
     const { active, archived } = this.groupSessionLists(rows);
     return {
       scope,
+      // 嵌套字段跟随 `history` 整体替换：没有目录证据时省略这个键，不残留上一份的值。
+      ...(currentCwd === undefined ? {} : { currentCwd }),
       roots: this.directoryOptions(rootPaths),
       mixedDirectories: historyIsMixed(rows),
       sessions: active,
@@ -6341,11 +6352,22 @@ export class ChatController implements vscode.Disposable {
       this.log(`[history] 窗口=${viewId} 已经下线，迟到的范围切换丢弃`);
       return;
     }
-    if (!this.historyScopeAvailable(scope, this.historyRootPaths())) {
+    const rootPaths = this.historyRootPaths();
+    if (!this.historyScopeAvailable(scope, rootPaths)) {
       this.log(`[history] 窗口=${viewId} 的范围不可用，拒绝：${JSON.stringify(scope)}`);
       return;
     }
-    this.viewHistoryScopes.set(viewId, scope);
+    const currentKey = normalizePath(this.historyCurrentCwd(viewId));
+    // 手选与当前目录相同的根（或显式发 `current`）＝回到跟随：不记显式范围，之后切会话 /
+    // 换根继续自动匹配。比较走目录键：Windows 大小写 / 分隔符等价，POSIX 保留大小写。
+    const follow =
+      scope.kind === "current" ||
+      (scope.kind === "directory" && currentKey !== "" && normalizePath(scope.path) === currentKey);
+    if (follow) {
+      this.viewHistoryScopes.delete(viewId);
+    } else {
+      this.viewHistoryScopes.set(viewId, { scope, anchor: currentKey });
+    }
     this.emitToView(viewId, { type: "patch", patch: { history: this.historyView(viewId) } });
   }
 

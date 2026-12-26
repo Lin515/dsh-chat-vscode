@@ -1636,9 +1636,10 @@ export interface DirectoryOption {
 /**
  * 历史抽屉的**只读视图范围**。
  *
- * 默认（`current`）跟随当前窗口：绑定会话的创建目录，或新会话页上预选的新目录；两者都没有时
- * 沿用旧口径（未分组）。`roots` 看全部 VS Code 工作区根；`directory` 看指定目录——可以是某个
- * 根，也可以是当前连接已知会话所属的其他目录（含已经移出工作区的）。
+ * 默认（`current`）跟随当前窗口：绑定会话的创建目录，或新会话页上预选的新目录；无根、未绑定
+ * 且未选目录时列出全部可恢复会话。`roots` 看全部 VS Code 根，`directory` 只能选显式根。
+ * 当前目录变化或所选根失效后恢复 `current`；手选目录等于当前目录时也回到 `current`。
+ * 刷新同一目录与归档切换不重置显式范围。
  *
  * 浏览范围只是一次读取：不注册服务端工作区、不建会话、不改默认口径、不影响别的窗口。
  */
@@ -1657,6 +1658,11 @@ export type HistoryScope =
 export interface HistoryDirectoryView {
   /** 这一份实际用的范围（无效 / 过期范围会折回 `current`）。 */
   scope: HistoryScope;
+  /**
+   * 这个窗口此刻的当前目录（`historyCurrentCwd` 的真实结果），界面据此在多根下拉里自动匹配，
+   * 不从列表第一行推断。没有目录证据时省略这个键（`history` 整体替换，不会残留上一份）。
+   */
+  currentCwd?: string;
   /** VS Code 工作区显式包含的根目录；至少两个根时才可切换历史范围。 */
   roots: DirectoryOption[];
   /** 这一份列表是否跨了不止一个目录（界面据此提示「混合目录」）。 */
