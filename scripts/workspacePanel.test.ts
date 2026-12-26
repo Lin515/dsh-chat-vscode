@@ -1,12 +1,12 @@
 /**
  * 工作区管理抽屉的离线回归。
  *
- * 1. 纯逻辑：路径规范化、范围筛选（含同路径多 ID / 未注册根 / 搜索）、草稿运算、
- *    基线指纹与请求标识；
- * 2. 真实 React DOM（jsdom）：列表默认范围、范围切换与搜索、进入编辑自动 check、
- *    不可用标记、目录菜单键盘、移除保留一个、设为主目录、未保存确认、保存失败 /
- *    partial 基线校正、local=false 的禁用面与远端说明；
- * 3. 词典：工作区入口与管理抽屉的中英文文案。
+ * 1. 纯逻辑：路径规范化、根目录范围（单根 / 多根 / 无根，远端仍筛选）、落点解析、
+ *    草稿运算、基线指纹与请求标识；
+ * 2. 真实 React DOM（jsdom）：单根直达编辑与同根多 ID 选择、未注册根预填新建、
+ *    多根 / 无根列表与搜索边界、远端只禁用本机操作、根集合变化不串草稿、冲突与
+ *    越界 initialId、保存 / 取消 / 关闭 / ESC、目录菜单与失败回执；
+ * 3. 词典：工作区入口与管理抽屉的中英文文案，且不再出现范围切换。
  *
  * 运行：npm test。
  */
@@ -14,7 +14,7 @@ import assert from "node:assert";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WorkspaceView } from "../src/shared/chat";
+import type { DirectoryOption, WorkspaceView } from "../src/shared/chat";
 import type {
   ManagedWorkspace,
   WorkspaceManagement,
@@ -28,7 +28,6 @@ import { TextsContext, dictionaryFor } from "../src/webview/texts";
 import {
   addWorkspaceFolders,
   createWorkspaceDraft,
-  defaultWorkspaceScope,
   draftFromWorkspace,
   isWorkspaceFolderUnavailable,
   missingWorkspaceRoots,
@@ -39,15 +38,18 @@ import {
   sameWorkspacePath,
   setWorkspaceMainFolder,
   uniqueWorkspaceFolders,
-  usableWorkspaceRoots,
   workspaceAdditionalCount,
   workspaceDraftDirty,
   workspaceFailureTextKey,
   workspaceFingerprint,
   workspaceFolderCount,
   workspaceFoldersSignature,
+  workspaceInScope,
   workspaceListRows,
+  workspacePanelLanding,
   workspaceProblemTextKey,
+  workspaceRootMode,
+  workspaceRootsSignature,
   workspaceSaveOperation,
   type WorkspaceDraft,
   type WorkspaceListRow,
@@ -58,6 +60,13 @@ const SHARED = "/work/shared";
 const BETA = "/work/beta";
 const GAMMA = "/work/gamma";
 const NEW_ROOT = "/work/new-root";
+
+const ROOT_ALPHA: DirectoryOption = { path: ALPHA, name: "alpha" };
+const ROOT_BETA: DirectoryOption = { path: BETA, name: "beta" };
+const ROOT_NEW: DirectoryOption = { path: NEW_ROOT, name: "new-root" };
+const ROOTS: DirectoryOption[] = [ROOT_ALPHA, ROOT_NEW];
+const BETA_ROOTS: DirectoryOption[] = [ROOT_ALPHA, ROOT_BETA];
+const SINGLE_ROOT: DirectoryOption[] = [ROOT_ALPHA];
 
 function item(overrides: Partial<ManagedWorkspace> = {}): ManagedWorkspace {
   return {
@@ -85,11 +94,6 @@ function management(overrides: Partial<WorkspaceManagement> = {}): WorkspaceMana
   };
 }
 
-const ROOTS = [
-  { path: ALPHA, name: "alpha" },
-  { path: NEW_ROOT, name: "new-root" },
-];
-
 function workspaceView(
   mg: WorkspaceManagement = management(),
   extra: Partial<WorkspaceView> = {},
@@ -101,7 +105,7 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   return rows.map((row) => (row.kind === "workspace" ? row.workspace.workspaceId : `root:${row.path}`));
 }
 
-// ---------- 1. 词典：入口与抽屉的中英文文案 ----------
+// ---------- 1. 词典：入口与抽屉的中英文文案（不再有范围切换） ----------
 
 {
   const zh = dictionaryFor("zh");
@@ -119,6 +123,8 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   assert.ok(en.workspaceAdditionalCount(1).includes("1 additional folder"));
   assert.ok(zh.workspaceFolderCount(1).includes("1 个目录"));
   assert.ok(en.workspaceSessionCount(2).includes("2 sessions"));
+  assert.ok(zh.workspaceCurrentScopeEmpty.length > 0);
+  assert.ok(en.workspaceCurrentScopeEmpty.length > 0);
   assert.strictEqual(workspaceFailureTextKey("partial"), "workspaceErrPartial");
   assert.strictEqual(workspaceProblemTextKey("conflict"), "workspaceConflictChanged");
   assert.strictEqual(workspaceProblemTextKey("removed"), "workspaceConflictRemoved");
@@ -131,14 +137,32 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
     ),
   );
   assert.ok(markup.includes("Workspace management"));
-  assert.ok(markup.includes("Current VS Code"));
-  assert.ok(markup.includes("All DSH"));
-  assert.ok(markup.includes("Current"));
   assert.ok(markup.includes("Not registered"));
-  assert.ok(markup.includes("Workspace management") && markup.includes('role="dialog"'));
+  assert.ok(!markup.includes("Workspace scope"));
+  assert.ok(!markup.includes("Current VS Code"));
+  assert.ok(!markup.includes("All DSH"));
+  assert.ok(!markup.includes("ws-scope"));
+  assert.ok(markup.includes('role="dialog"'));
+
+  // 单根直达编辑：英文标题，且没有返回列表按钮。
+  const singleMarkup = renderToStaticMarkup(
+    createElement(
+      TextsContext.Provider,
+      { value: en },
+      createElement(WorkspacePanel, {
+        workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+        initialId: "ws-alpha",
+        onClose: () => {},
+      }),
+    ),
+  );
+  assert.ok(singleMarkup.includes("Edit workspace"));
+  assert.ok(singleMarkup.includes("Alpha One"));
+  assert.ok(!singleMarkup.includes("Back to workspaces"));
+  assert.ok(!singleMarkup.includes("Workspace scope"));
 }
 
-// ---------- 2. 路径与列表筛选 ----------
+// ---------- 2. 路径、根目录范围与列表行 ----------
 
 {
   assert.strictEqual(normalizeWorkspacePath("C:\\Work\\Alpha\\"), "c:/work/alpha");
@@ -149,36 +173,83 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   assert.ok(!sameWorkspacePath("/work/a\\b", "/work/a/b"));
   assert.ok(!sameWorkspacePath("/work/alpha", "/work/alpha2"));
 
+  assert.strictEqual(workspaceRootMode(undefined), "all");
+  assert.strictEqual(workspaceRootMode([]), "all");
+  assert.strictEqual(workspaceRootMode(SINGLE_ROOT), "single");
+  assert.strictEqual(workspaceRootMode(ROOTS), "multi");
+
+  // 只按主目录匹配，不看附加目录；无根时全部 DSH 都在范围内。
+  assert.ok(workspaceInScope(item(), SINGLE_ROOT));
+  assert.ok(!workspaceInScope(item({ path: BETA, folders: [ALPHA] }), SINGLE_ROOT), "附加目录命中不算在范围内");
+  assert.ok(workspaceInScope(item({ path: BETA }), []), "无根时全部在范围内");
+  assert.ok(workspaceInScope(item({ path: GAMMA }), ROOTS) === false);
+  assert.ok(workspaceInScope(item({ path: "C:\\Work\\Alpha" }), [{ path: "c:/work/alpha", name: "alpha" }]));
+
+  assert.strictEqual(
+    workspaceRootsSignature([ROOT_ALPHA, ROOT_NEW]),
+    workspaceRootsSignature([{ ...ROOT_NEW }, { ...ROOT_ALPHA, path: `${ALPHA}/` }]),
+    "根集合签名与顺序、重复项、分隔符无关",
+  );
+  assert.strictEqual(workspaceRootsSignature([ROOT_ALPHA, ROOT_ALPHA]), workspaceRootsSignature([ROOT_ALPHA]));
+  assert.notStrictEqual(workspaceRootsSignature(SINGLE_ROOT), workspaceRootsSignature(ROOTS));
+  assert.strictEqual(workspaceRootsSignature(undefined), workspaceRootsSignature([]));
+}
+
+{
   const mg = management();
-  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "current", "")), [
+  // 多根：只列主目录对应根目录的工作区，再列本机未注册根；同路径多 ID 全部保留。
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "")), [
     "ws-alpha",
     "ws-alpha-two",
     "root:/work/new-root",
   ]);
-  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "all", "")), [
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, BETA_ROOTS, "")), [
+    "ws-alpha",
+    "ws-alpha-two",
+    "ws-beta",
+  ]);
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, SINGLE_ROOT, "")), ["ws-alpha", "ws-alpha-two"]);
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, [ROOT_NEW, ROOT_NEW], "")), ["root:/work/new-root"]);
+
+  // 搜索只在根范围内生效，不改变「根是否已注册」的判定。
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "shared")), ["ws-alpha"]);
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "alpha")), ["ws-alpha", "ws-alpha-two"]);
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "new-root")), ["root:/work/new-root"]);
+  assert.deepStrictEqual(workspaceListRows(mg, ROOTS, "beta"), [], "根外工作区不能通过搜索进入");
+  assert.deepStrictEqual(workspaceListRows(mg, ROOTS, "no-such"), []);
+
+  // 无根：列全部 DSH，不列未注册根。
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, [], "")), [
     "ws-alpha",
     "ws-alpha-two",
     "ws-beta",
     "ws-gamma",
   ]);
-  // 同路径多个 ID 全部显示；搜索不改变「根是否已注册」的判定。
-  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "current", "shared")), ["ws-alpha"]);
-  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "current", "alpha")), [
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, undefined, "")), [
     "ws-alpha",
     "ws-alpha-two",
+    "ws-beta",
+    "ws-gamma",
   ]);
-  assert.deepStrictEqual(rowIds(workspaceListRows(mg, ROOTS, "current", "new-root")), [
-    "root:/work/new-root",
-  ]);
-  assert.deepStrictEqual(workspaceListRows(mg, ROOTS, "current", "no-such"), []);
+  assert.deepStrictEqual(rowIds(workspaceListRows(mg, [], "beta")), ["ws-beta"]);
 
-  // local=false：本机根不参与筛选 / 导入，默认全部 DSH。
-  const remote = workspaceView(management({ local: false }));
-  assert.deepStrictEqual(usableWorkspaceRoots(remote), []);
-  assert.strictEqual(defaultWorkspaceScope(usableWorkspaceRoots(remote)), "all");
-  assert.strictEqual(defaultWorkspaceScope(ROOTS), "current");
-  assert.strictEqual(defaultWorkspaceScope([]), "all");
-  assert.strictEqual(defaultWorkspaceScope(undefined), "all");
+  // local=false 仍按根筛选，只是不列本机未注册根。
+  const remote = management({ local: false });
+  assert.deepStrictEqual(rowIds(workspaceListRows(remote, ROOTS, "")), ["ws-alpha", "ws-alpha-two"]);
+  assert.deepStrictEqual(rowIds(workspaceListRows(remote, SINGLE_ROOT, "")), ["ws-alpha", "ws-alpha-two"]);
+  assert.deepStrictEqual(rowIds(workspaceListRows(remote, [ROOT_NEW], "")), []);
+  assert.deepStrictEqual(rowIds(workspaceListRows(remote, [], "")), [
+    "ws-alpha",
+    "ws-alpha-two",
+    "ws-beta",
+    "ws-gamma",
+  ]);
+
+  // 附加目录命中不算根注册：主目录在根外的工作区既不出现，也不占用该根。
+  const folderOnly = management({
+    items: [item({ workspaceId: "ws-elsewhere", path: BETA, folders: [ALPHA] })],
+  });
+  assert.deepStrictEqual(rowIds(workspaceListRows(folderOnly, SINGLE_ROOT, "")), ["root:/work/alpha"]);
 
   // 根目录导入：规范化比较，已加入的不再出现。
   assert.deepStrictEqual(
@@ -188,6 +259,142 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   assert.deepStrictEqual(missingWorkspaceRoots([ALPHA, NEW_ROOT], ROOTS), []);
   assert.ok(isWorkspaceFolderUnavailable([`${SHARED}/`], SHARED));
   assert.ok(!isWorkspaceFolderUnavailable([ALPHA], SHARED));
+}
+
+// ---------- 2b. 落点解析：单根直达、同根多 ID、未注册根、远端与越界 ----------
+
+{
+  const mg = management();
+
+  // 单根：显式有效 initialId 优先于 currentId。
+  let landing = workspacePanelLanding(mg, SINGLE_ROOT, "ws-alpha-two");
+  assert.strictEqual(landing.view, "edit");
+  assert.strictEqual(landing.origin, "direct");
+  assert.strictEqual(landing.base?.workspaceId, "ws-alpha-two");
+  assert.deepStrictEqual(
+    landing.draft,
+    draftFromWorkspace(mg.items.find((entry) => entry.workspaceId === "ws-alpha-two")!),
+  );
+
+  // 单根：没有 initialId 时 currentId 优先于同根多 ID 的歧义。
+  landing = workspacePanelLanding(mg, SINGLE_ROOT);
+  assert.strictEqual(landing.view, "edit");
+  assert.strictEqual(landing.base?.workspaceId, "ws-alpha");
+
+  // 单根：根外 initialId 不能越界直达；当前 ID 仍在根内时用它。
+  landing = workspacePanelLanding(mg, SINGLE_ROOT, "ws-beta");
+  assert.strictEqual(landing.base?.workspaceId, "ws-alpha");
+
+  // 单根：currentId 指向根外、同根多 ID → 只让选该根 ID，不猜。
+  landing = workspacePanelLanding(management({ currentId: "ws-beta" }), SINGLE_ROOT);
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.base, undefined);
+  assert.deepStrictEqual(landing.draft, { title: "", folders: [] });
+  assert.strictEqual(landing.listNotice, null);
+
+  // 单根：currentId 根外但同根唯一匹配 → 可直达该唯一匹配。
+  const singleMatch = management({
+    currentId: "ws-beta",
+    items: [item(), item({ workspaceId: "ws-beta", title: "Beta", path: BETA, folders: [BETA] })],
+  });
+  landing = workspacePanelLanding(singleMatch, SINGLE_ROOT);
+  assert.strictEqual(landing.base?.workspaceId, "ws-alpha");
+
+  // 单根：无 currentId 且唯一匹配 → 直达；多匹配 → 只列该根的选择页。
+  landing = workspacePanelLanding(
+    management({
+      currentId: undefined,
+      items: [item(), item({ workspaceId: "ws-beta", title: "Beta", path: BETA, folders: [BETA] })],
+    }),
+    SINGLE_ROOT,
+  );
+  assert.strictEqual(landing.base?.workspaceId, "ws-alpha");
+  landing = workspacePanelLanding(management({ currentId: undefined }), SINGLE_ROOT);
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.origin, "list");
+  assert.strictEqual(landing.base, undefined);
+  assert.strictEqual(landing.listNotice, null);
+
+  // 选择页上的缺失 initialId 仍提示找不到，不进入编辑。
+  landing = workspacePanelLanding(management({ currentId: undefined }), SINGLE_ROOT, "ws-gone");
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.listNotice, "missing");
+
+  // 单根：本机未注册根 → 直达预填新建草稿（不写库）。
+  landing = workspacePanelLanding(mg, [ROOT_NEW]);
+  assert.strictEqual(landing.view, "edit");
+  assert.strictEqual(landing.origin, "list");
+  assert.strictEqual(landing.base, undefined);
+  assert.deepStrictEqual(landing.draft, { title: "new-root", folders: [NEW_ROOT] });
+  assert.strictEqual(landing.listNotice, null);
+  landing = workspacePanelLanding(management({ currentId: "ws-beta" }), [ROOT_NEW], "ws-beta");
+  assert.deepStrictEqual(landing.draft, { title: "new-root", folders: [NEW_ROOT] }, "根外 ID 不覆盖未注册根的预填草稿");
+
+  // 单根远端未匹配 → 只停在列表提示，不建草稿。
+  landing = workspacePanelLanding(management({ local: false }), [ROOT_NEW]);
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.base, undefined);
+  assert.deepStrictEqual(landing.draft, { title: "", folders: [] });
+  // 远端单根已有匹配：仍可直达编辑 / 同根多 ID 选择。
+  landing = workspacePanelLanding(management({ local: false }), SINGLE_ROOT);
+  assert.strictEqual(landing.base?.workspaceId, "ws-alpha");
+  landing = workspacePanelLanding(management({ local: false, currentId: undefined }), SINGLE_ROOT);
+  assert.strictEqual(landing.view, "list");
+
+  // 多根：默认列表，即使 currentId 或唯一匹配也不自动编辑。
+  landing = workspacePanelLanding(
+    management({
+      currentId: undefined,
+      items: [item(), item({ workspaceId: "ws-beta", title: "Beta", path: BETA, folders: [BETA] })],
+    }),
+    ROOTS,
+  );
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.base, undefined);
+  landing = workspacePanelLanding(mg, ROOTS);
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.base, undefined);
+  assert.strictEqual(landing.listNotice, null);
+
+  // 多根：目录详情带来的显式有效 ID 继续直达；越界 ID 不进入编辑也不误报已删除。
+  landing = workspacePanelLanding(mg, BETA_ROOTS, "ws-beta");
+  assert.strictEqual(landing.view, "edit");
+  assert.strictEqual(landing.origin, "direct");
+  assert.strictEqual(landing.base?.workspaceId, "ws-beta");
+  landing = workspacePanelLanding(mg, ROOTS, "ws-beta");
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.base, undefined);
+  assert.strictEqual(landing.listNotice, null);
+  landing = workspacePanelLanding(mg, ROOTS, "ws-gone");
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.listNotice, "missing");
+
+  // 远端多根同样按根筛选：根外显式 ID 被忽略，根内显式 ID 可直达。
+  landing = workspacePanelLanding(management({ local: false }), ROOTS, "ws-beta");
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.base, undefined);
+  landing = workspacePanelLanding(management({ local: false }), ROOTS, "ws-alpha");
+  assert.strictEqual(landing.view, "edit");
+  assert.strictEqual(landing.base?.workspaceId, "ws-alpha");
+
+  // 无根：默认列全部 DSH（即使只有一项或已有 currentId）；显式有效 ID 直达。
+  landing = workspacePanelLanding(mg, []);
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.base, undefined);
+  assert.strictEqual(landing.listNotice, null);
+  landing = workspacePanelLanding(mg, undefined);
+  assert.strictEqual(landing.view, "list");
+  landing = workspacePanelLanding(mg, [], "ws-beta");
+  assert.strictEqual(landing.view, "edit");
+  assert.strictEqual(landing.origin, "direct");
+  assert.strictEqual(landing.base?.workspaceId, "ws-beta");
+  landing = workspacePanelLanding(mg, [], "ws-gone");
+  assert.strictEqual(landing.view, "list");
+  assert.strictEqual(landing.listNotice, "missing");
+
+  landing = workspacePanelLanding(undefined, SINGLE_ROOT, "ws-alpha");
+  assert.strictEqual(landing.view, "list");
+  assert.deepStrictEqual(landing.draft, { title: "", folders: [] });
 }
 
 // ---------- 3. 草稿运算与保存基线 ----------
@@ -426,7 +633,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   };
 }
 
-// ---------- 4a. 列表：默认范围、当前标记、同路径多 ID、未注册根、搜索 ----------
+// ---------- 4a. 多根列表：只列根对应工作区、未注册根、搜索边界、无范围切换 ----------
 
 {
   frames.length = 0;
@@ -441,34 +648,30 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   try {
     const text = mounted.container.textContent ?? "";
     assert.ok(text.includes("工作区管理"));
-    assert.ok(text.includes("当前 VS Code") && text.includes("全部 DSH"));
     assert.ok(text.includes("Alpha One") && text.includes("Alpha Two"), "同路径两个 ID 都显示");
-    assert.ok(text.includes("new-root") && text.includes("尚未注册"), "未注册根列在当前范围");
-    assert.ok(!text.includes("Beta") && !text.includes("Gamma"), "当前范围只列主目录对应根的工作区");
+    assert.ok(text.includes("new-root") && text.includes("尚未注册"), "本机未注册根保留一行");
+    assert.ok(!text.includes("Beta") && !text.includes("Gamma"), "多根只列主目录对应根目录的工作区");
+    assert.ok(!text.includes("当前 VS Code") && !text.includes("全部 DSH"), "不再有范围切换文案");
+    assert.strictEqual(mounted.container.querySelector(".ws-scope"), null, "不再渲染范围切换栏目");
     assert.ok(text.includes("2 个目录") && text.includes("3 个会话"));
     assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 3);
     assert.ok(mounted.container.querySelector(".ws-row.is-current")?.textContent?.includes("当前"));
-    assert.strictEqual(dom.window.document.activeElement, mounted.container.querySelector("input"));
+    assert.strictEqual(dom.window.document.activeElement, mounted.container.querySelector(".drawer-search"));
     assert.strictEqual(requests().length, 0, "只打开列表不发任何管理请求，也不自动注册");
     assert.strictEqual(closed, 0);
 
-    click(buttonByText(mounted.container, "全部 DSH"));
-    const allText = mounted.container.textContent ?? "";
-    assert.ok(allText.includes("Beta") && allText.includes("Gamma"));
-    assert.ok(!allText.includes("尚未注册"), "全部 DSH 不列未注册根");
-    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 4);
-
-    const search = mounted.container.querySelector<HTMLInputElement>("input")!;
+    const search = mounted.container.querySelector<HTMLInputElement>(".drawer-search")!;
     typeInto(search, "beta");
-    assert.ok((mounted.container.textContent ?? "").includes("Beta"));
-    assert.ok(!(mounted.container.textContent ?? "").includes("Alpha One"));
-    typeInto(search, "zzz");
     assert.ok((mounted.container.textContent ?? "").includes("没有匹配的工作区"));
-
+    assert.ok(!(mounted.container.textContent ?? "").includes("Beta"), "根外工作区不能通过搜索进入");
+    typeInto(search, "shared");
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 1);
+    assert.ok((mounted.container.textContent ?? "").includes("Alpha One"));
     typeInto(search, "new-root");
-    click(buttonByText(mounted.container, "当前 VS Code"));
     assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 1);
     assert.ok((mounted.container.textContent ?? "").includes("尚未注册"));
+    typeInto(search, "zzz");
+    assert.ok((mounted.container.textContent ?? "").includes("没有匹配的工作区"));
     typeInto(search, "");
     assert.ok(!mounted.container.textContent?.includes("ws-alpha-two"), "标题不同不额外展示 ID");
     const identical = management({ items: [item(), item({ workspaceId: "ws-alpha-two" })] });
@@ -478,6 +681,40 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 1);
     assert.ok(mounted.container.textContent?.includes("ws-alpha-two"), "筛选后仍展示 ID");
     assert.strictEqual(requests().length, 0);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4a2. 无根列表：列出全部 DSH，搜索只在全部 DSH 内过滤 ----------
+
+{
+  frames.length = 0;
+  let closed = 0;
+  const props: PanelProps = {
+    workspace: workspaceView(management(), { roots: [] }),
+    onClose: () => {
+      closed += 1;
+    },
+  };
+  const mounted = mountPanel(props);
+  try {
+    const text = mounted.container.textContent ?? "";
+    assert.ok(text.includes("工作区管理"));
+    assert.ok(text.includes("Alpha One") && text.includes("Alpha Two"));
+    assert.ok(text.includes("Beta") && text.includes("Gamma"), "无根列全部 DSH");
+    assert.ok(!text.includes("尚未注册"));
+    assert.ok(!text.includes("当前 VS Code") && !text.includes("全部 DSH"));
+    assert.strictEqual(mounted.container.querySelector(".ws-scope"), null);
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 4);
+    assert.strictEqual(requests().length, 0);
+    assert.strictEqual(closed, 0);
+    const search = mounted.container.querySelector<HTMLInputElement>(".drawer-search")!;
+    typeInto(search, "beta");
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 1);
+    assert.ok((mounted.container.textContent ?? "").includes("Beta"));
+    typeInto(search, "");
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 4);
   } finally {
     mounted.unmount();
   }
@@ -495,7 +732,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.deepStrictEqual(opened.request.operation, { kind: "check", folders: [ALPHA, SHARED] });
     assert.strictEqual(requests().length, 1, "进入编辑只发 check，不切会话");
     assert.ok(!frames.some((frame) => (frame as { type?: string }).type === "openSession"));
-    const nameInput = mounted.container.querySelector<HTMLInputElement>("input")!;
+    const nameInput = mounted.container.querySelector<HTMLInputElement>(".ws-input")!;
     assert.strictEqual(nameInput.value, "Alpha One");
     assert.strictEqual(dom.window.document.activeElement, nameInput, "进入编辑聚焦名称输入");
     assert.ok((mounted.container.textContent ?? "").includes(ALPHA));
@@ -608,8 +845,8 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.strictEqual(closed, 0);
     click(buttonByText(confirm, "继续编辑"));
     assert.strictEqual(mounted.container.querySelector(".ws-confirm-card"), null);
-    assert.ok(mounted.container.querySelector<HTMLInputElement>("input")!.value === "Alpha One");
-    assert.strictEqual(dom.window.document.activeElement, mounted.container.querySelector("input"));
+    assert.ok(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value === "Alpha One");
+    assert.strictEqual(dom.window.document.activeElement, mounted.container.querySelector(".ws-input"));
 
     // 取消：有草稿先确认；放弃后回列表，不写保存。
     click(buttonByText(mounted.container, "取消"));
@@ -623,7 +860,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
       saveCount,
       "放弃草稿不发 save",
     );
-    assert.strictEqual(closed, 0, "从列表进入的编辑取消后回列表而不是关抽屉");
+    assert.strictEqual(closed, 0, "从多根列表进入的编辑取消后回列表而不是关抽屉");
   } finally {
     mounted.unmount();
   }
@@ -643,7 +880,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   const mounted = mountPanel(props);
   try {
     const opened = openEditor(mounted, props, "Alpha One");
-    const nameInput = mounted.container.querySelector<HTMLInputElement>("input")!;
+    const nameInput = mounted.container.querySelector<HTMLInputElement>(".ws-input")!;
     typeInto(nameInput, "Alpha Renamed");
     const saveButton = () => buttonByText(mounted.container, "保存");
     assert.strictEqual(saveButton().disabled, false);
@@ -660,7 +897,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     // 普通失败：错误显示、草稿保留、仍可重试。
     mounted.rerender({ ...opened.props, result: resultFor(request, { error: "failed" }) });
     assert.ok((mounted.container.textContent ?? "").includes("操作失败，请重试。"));
-    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>("input")!.value, "Alpha Renamed");
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha Renamed");
     assert.strictEqual(saveButton().disabled, false);
     assert.strictEqual(closed, 0);
 
@@ -677,7 +914,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     };
     mounted.rerender({ ...opened.props, result: resultFor(request, { error: "partial", saved }) });
     assert.ok((mounted.container.textContent ?? "").includes("名称已保存，但目录保存失败"));
-    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>("input")!.value, "Alpha Renamed");
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha Renamed");
     // partial 后会自动 check 草稿目录；回执落地后重试保存，base 必须是 saved。
     const partialCheck = lastRequest();
     assert.strictEqual(partialCheck.operation.kind, "check");
@@ -742,22 +979,33 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   }
 }
 
-// ---------- 4f. local=false：不导入本机根，禁用选择 / 定位，仍可改名与保存 ----------
+// ---------- 4f. local=false：仍按根筛选，只禁用本机导入 / 选择 / 定位 ----------
 
 {
   frames.length = 0;
-  const mg = management({ local: false });
-  const props = freshProps({ workspace: workspaceView(mg) });
+  let closed = 0;
+  const remoteMg = management({ local: false });
+  const props: PanelProps = {
+    workspace: workspaceView(remoteMg),
+    onClose: () => {
+      closed += 1;
+    },
+  };
   const mounted = mountPanel(props);
   try {
     const listText = mounted.container.textContent ?? "";
-    assert.ok(listText.includes("Beta") && listText.includes("Gamma"), "远端默认全部 DSH");
+    assert.ok(listText.includes("Alpha One") && listText.includes("Alpha Two"));
+    assert.ok(!listText.includes("Beta") && !listText.includes("Gamma"), "远端仍只列根目录对应工作区");
     assert.ok(!listText.includes("尚未注册"), "远端不列本机未注册根");
-    const currentScope = buttonByText(mounted.container, "当前 VS Code");
-    assert.strictEqual(currentScope.disabled, true);
+    assert.ok(listText.includes("远端连接"));
+    assert.strictEqual(mounted.container.querySelector(".ws-scope"), null);
     const newButton = buttonByTitle(mounted.container, "远端连接不能选择本机目录，无法新建工作区");
     assert.strictEqual(newButton.disabled, true);
-    assert.ok(listText.includes("远端连接"));
+    const search = mounted.container.querySelector<HTMLInputElement>(".drawer-search")!;
+    typeInto(search, "beta");
+    assert.ok(!(mounted.container.textContent ?? "").includes("Beta"));
+    assert.ok((mounted.container.textContent ?? "").includes("没有匹配的工作区"));
+    typeInto(search, "");
 
     const opened = openEditor(mounted, props, "Alpha One");
     assert.deepStrictEqual(opened.request.operation, { kind: "check", folders: [ALPHA, SHARED] });
@@ -774,7 +1022,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.strictEqual(buttonByText(menu, "设为主目录").disabled, false);
     click(sharedMenuButton);
 
-    typeInto(mounted.container.querySelector<HTMLInputElement>("input")!, "Remote Renamed");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Remote Renamed");
     click(buttonByText(mounted.container, "保存"));
     const save = lastRequest();
     assert.deepStrictEqual(save.operation, {
@@ -783,12 +1031,66 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
       title: "Remote Renamed",
       folders: [ALPHA, SHARED],
     });
+    assert.strictEqual(closed, 0);
   } finally {
     mounted.unmount();
   }
+
+  // 根外 initialId 在远端也不能直达；已存在的根外 ID 不误报「找不到」。
+  const outOfScope = mountPanel({
+    workspace: workspaceView(remoteMg),
+    initialId: "ws-beta",
+    onClose: () => {},
+  });
+  try {
+    const text = outOfScope.container.textContent ?? "";
+    assert.ok(text.includes("Alpha One"));
+    assert.ok(!text.includes("Beta"), "根外 initialId 不进入编辑");
+    assert.strictEqual(outOfScope.container.querySelector(".ws-input"), null);
+    assert.ok(!text.includes("找不到该工作区"));
+    assert.strictEqual(outOfScope.container.querySelector(".ws-scope"), null);
+  } finally {
+    outOfScope.unmount();
+  }
+
+  // 远端单根已匹配当前 ID：直接编辑，仅本机操作禁用。
+  const singleRemote = mountPanel({
+    workspace: workspaceView(remoteMg, { roots: SINGLE_ROOT }),
+    onClose: () => {},
+  });
+  try {
+    assert.ok((singleRemote.container.textContent ?? "").includes("编辑工作区"));
+    assert.strictEqual(singleRemote.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha One");
+    assert.strictEqual(singleRemote.container.querySelector(".ws-row"), null);
+    assert.strictEqual(buttonByText(singleRemote.container, "添加文件夹").disabled, true);
+    const sharedMenu = singleRemote.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="目录操作：${SHARED}"]`,
+    )!;
+    click(sharedMenu);
+    const menu = singleRemote.container.querySelector<HTMLDivElement>(".ws-folder-menu")!;
+    assert.strictEqual(buttonByText(menu, "在资源管理器显示").disabled, true);
+    assert.strictEqual(buttonByText(menu, "设为主目录").disabled, false);
+    click(sharedMenu);
+  } finally {
+    singleRemote.unmount();
+  }
+
+  // 远端单根多 ID 未明确：只列该根 ID，不列根外。
+  const chooser = mountPanel({
+    workspace: workspaceView(management({ local: false, currentId: undefined }), { roots: SINGLE_ROOT }),
+    onClose: () => {},
+  });
+  try {
+    const text = chooser.container.textContent ?? "";
+    assert.ok(text.includes("Alpha One") && text.includes("Alpha Two"));
+    assert.ok(!text.includes("Beta") && !text.includes("Gamma"));
+    assert.strictEqual(chooser.container.querySelectorAll(".ws-row").length, 2);
+  } finally {
+    chooser.unmount();
+  }
 }
 
-// ---------- 4g. 并发修改冲突、重新加载、已删除与 stale ----------
+// ---------- 4g. 并发修改冲突、重新加载、已删除与 stale、越界 initialId ----------
 
 {
   frames.length = 0;
@@ -796,7 +1098,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   const mounted = mountPanel(props);
   try {
     const opened = openEditor(mounted, props, "Alpha One");
-    typeInto(mounted.container.querySelector<HTMLInputElement>("input")!, "Local Draft");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Local Draft");
     const changed = management({
       items: management().items.map((entry) =>
         entry.workspaceId === "ws-alpha" ? { ...entry, title: "Server Changed" } : entry,
@@ -805,7 +1107,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     mounted.rerender({ ...opened.props, workspace: workspaceView(changed) });
     assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
     assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
-    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>("input")!.value, "Local Draft");
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Local Draft");
 
     // 重新加载：有草稿时先确认；放弃后基线 / 草稿换成服务端最新值。
     click(buttonByText(mounted.container, "重新加载"));
@@ -813,13 +1115,13 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.ok(confirm);
     click(buttonByText(confirm, "放弃更改"));
     assert.strictEqual(
-      mounted.container.querySelector<HTMLInputElement>("input")!.value,
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
       "Server Changed",
     );
     assert.ok(!(mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
 
     // 已删除：提示并禁用保存。
-    typeInto(mounted.container.querySelector<HTMLInputElement>("input")!, "Again");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Again");
     const removed = management({
       items: management().items.filter((entry) => entry.workspaceId !== "ws-alpha"),
     });
@@ -841,12 +1143,28 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     } finally {
       missing.unmount();
     }
+
+    // 根外但存在的 initialId：多根下不能直达，只显示根范围内的列表。
+    const outOfScope = mountPanel({
+      workspace: workspaceView(),
+      initialId: "ws-beta",
+      onClose: () => {},
+    });
+    try {
+      const text = outOfScope.container.textContent ?? "";
+      assert.ok(text.includes("Alpha One"));
+      assert.ok(!text.includes("Beta"), "根外 initialId 不能进入编辑或出现在列表");
+      assert.strictEqual(outOfScope.container.querySelector(".ws-input"), null);
+      assert.ok(!text.includes("找不到该工作区"), "存在的根外 ID 不误报已删除");
+    } finally {
+      outOfScope.unmount();
+    }
   } finally {
     mounted.unmount();
   }
 }
 
-// ---------- 4h. 直接编辑（initialId）与 ESC 归属 ----------
+// ---------- 4h. 多根直达（initialId）与 ESC 归属 ----------
 
 {
   frames.length = 0;
@@ -869,10 +1187,11 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   };
   const mounted = mountPanel(props);
   try {
-    assert.ok((mounted.container.textContent ?? "").includes("编辑工作区"), "initialId 直接进入编辑");
+    assert.ok((mounted.container.textContent ?? "").includes("编辑工作区"), "多根 initialId 直接进入编辑");
+    assert.ok(buttonByTitle(mounted.container, "返回工作区列表"), "多根直达仍可返回根范围列表");
     assert.strictEqual(requests().length, 1);
     assert.strictEqual(requests()[0]!.operation.kind, "check");
-    assert.strictEqual(dom.window.document.activeElement, mounted.container.querySelector("input"));
+    assert.strictEqual(dom.window.document.activeElement, mounted.container.querySelector(".ws-input"));
     // 没有改动时 ESC 直接关闭抽屉。
     pressEscape();
     assert.strictEqual(closed, 1);
@@ -896,16 +1215,564 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
       ...secondProps,
       result: resultFor(check, { unavailable: [] }),
     });
-    typeInto(second.container.querySelector<HTMLInputElement>("input")!, "Unsaved");
+    typeInto(second.container.querySelector<HTMLInputElement>(".ws-input")!, "Unsaved");
     pressEscape();
     assert.ok(second.container.querySelector(".ws-confirm-card"), "ESC 有草稿时弹确认");
     assert.strictEqual(secondClosed, 0);
     pressEscape();
     assert.strictEqual(second.container.querySelector(".ws-confirm-card"), null);
-    assert.strictEqual(second.container.querySelector<HTMLInputElement>("input")!.value, "Unsaved");
+    assert.strictEqual(second.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Unsaved");
     assert.strictEqual(secondClosed, 0);
   } finally {
     second.unmount();
+  }
+}
+
+// ---------- 4i. 单根直达编辑：无返回列表，保存 / 取消 / 关闭回聊天 ----------
+
+{
+  frames.length = 0;
+  let closed = 0;
+  const props: PanelProps = {
+    workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+    onClose: () => {
+      closed += 1;
+    },
+  };
+  const mounted = mountPanel(props);
+  try {
+    const text = mounted.container.textContent ?? "";
+    assert.ok(text.includes("编辑工作区"));
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha One");
+    assert.strictEqual(mounted.container.querySelector(".ws-row"), null);
+    assert.strictEqual(mounted.container.querySelector(".ws-scope"), null);
+    assert.strictEqual(mounted.container.querySelector('button[title="返回工作区列表"]'), null, "单根不能返回全局列表");
+    assert.deepStrictEqual(requests().map((request) => request.operation), [
+      { kind: "check", folders: [ALPHA, SHARED] },
+    ]);
+    assert.ok(!requests().some((request) => request.operation.kind === "save"), "进入编辑不自动保存");
+    click(buttonByText(mounted.container, "取消"));
+    assert.strictEqual(closed, 1, "单根取消回聊天");
+    assert.ok(!requests().some((request) => request.operation.kind === "save"));
+  } finally {
+    mounted.unmount();
+  }
+
+  let closedByX = 0;
+  const x = mountPanel({
+    workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+    onClose: () => {
+      closedByX += 1;
+    },
+  });
+  try {
+    click(buttonByTitle(x.container, "关闭"));
+    assert.strictEqual(closedByX, 1, "单根关闭回聊天");
+  } finally {
+    x.unmount();
+  }
+
+  // 有未保存草稿：取消先确认，确认后回聊天，不写保存。
+  let dirtyClosed = 0;
+  const dirty = mountPanel({
+    workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+    onClose: () => {
+      dirtyClosed += 1;
+    },
+  });
+  try {
+    typeInto(dirty.container.querySelector<HTMLInputElement>(".ws-input")!, "Changed");
+    click(buttonByText(dirty.container, "取消"));
+    const confirm = dirty.container.querySelector<HTMLDivElement>(".ws-confirm-card");
+    assert.ok(confirm);
+    assert.strictEqual(dirtyClosed, 0);
+    click(buttonByText(confirm, "放弃更改"));
+    assert.strictEqual(dirtyClosed, 1, "单根确认放弃后回聊天");
+    assert.ok(!requests().some((request) => request.operation.kind === "save"));
+  } finally {
+    dirty.unmount();
+  }
+
+  // 保存成功：单根直接回聊天，不回到任何列表。
+  let savedClosed = 0;
+  const saveProps: PanelProps = {
+    workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+    onClose: () => {
+      savedClosed += 1;
+    },
+  };
+  const saving = mountPanel(saveProps);
+  try {
+    const initialCheck = lastRequest();
+    saving.rerender({ ...saveProps, result: resultFor(initialCheck, { unavailable: [] }) });
+    typeInto(saving.container.querySelector<HTMLInputElement>(".ws-input")!, "Alpha Renamed");
+    click(buttonByText(saving.container, "保存"));
+    const save = lastRequest();
+    assert.strictEqual(save.operation.kind, "save");
+    assert.strictEqual(save.operation.kind === "save" ? save.operation.title : "", "Alpha Renamed");
+    saving.rerender({ ...saveProps, result: resultFor(save, { saved: { ...item(), title: "Alpha Renamed" } }) });
+    assert.strictEqual(savedClosed, 1, "单根保存成功回聊天");
+    assert.strictEqual(saving.container.querySelector(".ws-row"), null, "保存成功不回到全局列表");
+  } finally {
+    saving.unmount();
+  }
+}
+
+// ---------- 4j. 单根：显式 initialId 优先、同根多 ID 选择、搜索不越界 ----------
+
+{
+  frames.length = 0;
+  let closed = 0;
+  const explicit = mountPanel({
+    workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+    initialId: "ws-alpha-two",
+    onClose: () => {
+      closed += 1;
+    },
+  });
+  try {
+    assert.ok((explicit.container.textContent ?? "").includes("编辑工作区"));
+    assert.strictEqual(explicit.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha Two");
+    assert.ok(!(explicit.container.textContent ?? "").includes("Alpha One"), "显式 initialId 优先于 currentId");
+    assert.strictEqual(explicit.container.querySelector(".ws-row"), null);
+    assert.strictEqual(explicit.container.querySelector('button[title="返回工作区列表"]'), null);
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [ALPHA] });
+  } finally {
+    explicit.unmount();
+  }
+
+  frames.length = 0;
+  let chooserClosed = 0;
+  const chooser = mountPanel({
+    workspace: workspaceView(management({ currentId: undefined }), { roots: SINGLE_ROOT }),
+    onClose: () => {
+      chooserClosed += 1;
+    },
+  });
+  try {
+    const text = chooser.container.textContent ?? "";
+    assert.ok(text.includes("Alpha One") && text.includes("Alpha Two"));
+    assert.ok(!text.includes("Beta") && !text.includes("Gamma"));
+    assert.ok(!text.includes("当前 VS Code") && !text.includes("全部 DSH"));
+    assert.strictEqual(chooser.container.querySelector(".ws-scope"), null);
+    assert.strictEqual(chooser.container.querySelector('button[title="返回工作区列表"]'), null);
+    assert.strictEqual(chooser.container.querySelectorAll(".ws-row").length, 2, "只列该根的两个 ID");
+    assert.strictEqual(requests().length, 0, "同根多 ID 选择页不发写请求");
+
+    const search = chooser.container.querySelector<HTMLInputElement>(".drawer-search")!;
+    typeInto(search, "beta");
+    assert.ok((chooser.container.textContent ?? "").includes("没有匹配的工作区"));
+    assert.ok(!(chooser.container.textContent ?? "").includes("Beta"));
+    typeInto(search, "alpha");
+    assert.strictEqual(chooser.container.querySelectorAll(".ws-row").length, 2);
+    typeInto(search, "");
+
+    click(rowButton(chooser.container, "Alpha Two"));
+    assert.ok((chooser.container.textContent ?? "").includes("编辑工作区"));
+    assert.strictEqual(chooser.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha Two");
+    assert.strictEqual(chooser.container.querySelector('button[title="返回工作区列表"]'), null, "单根选择后也不能回列表");
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [ALPHA] });
+    click(buttonByText(chooser.container, "取消"));
+    assert.strictEqual(chooserClosed, 1, "单根从选择页进入编辑后取消回聊天");
+    assert.ok(!requests().some((request) => request.operation.kind === "save"));
+  } finally {
+    chooser.unmount();
+  }
+
+  // currentId 指向根外：同根多 ID 仍只让选该根 ID。
+  const outsideCurrent = mountPanel({
+    workspace: workspaceView(management({ currentId: "ws-beta" }), { roots: SINGLE_ROOT }),
+    onClose: () => {},
+  });
+  try {
+    const text = outsideCurrent.container.textContent ?? "";
+    assert.ok(text.includes("Alpha One") && text.includes("Alpha Two"));
+    assert.ok(!text.includes("Beta") && !text.includes("Gamma"));
+    assert.strictEqual(outsideCurrent.container.querySelectorAll(".ws-row").length, 2);
+    assert.strictEqual(outsideCurrent.container.querySelector(".ws-input"), null);
+  } finally {
+    outsideCurrent.unmount();
+  }
+}
+
+// ---------- 4k. 单根未注册本机根：预填新建草稿、不自动写入、保存 / 关闭回聊天 ----------
+
+{
+  frames.length = 0;
+  let closed = 0;
+  const props: PanelProps = {
+    workspace: workspaceView(management(), { roots: [ROOT_NEW], path: NEW_ROOT }),
+    onClose: () => {
+      closed += 1;
+    },
+  };
+  const mounted = mountPanel(props);
+  try {
+    const text = mounted.container.textContent ?? "";
+    assert.ok(text.includes("新建工作区"));
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "new-root");
+    assert.ok(text.includes(NEW_ROOT));
+    assert.strictEqual(mounted.container.querySelector(".ws-row"), null);
+    assert.strictEqual(mounted.container.querySelector('button[title="返回工作区列表"]'), null);
+    assert.strictEqual(mounted.container.querySelector(".ws-scope"), null);
+    assert.deepStrictEqual(requests().map((request) => request.operation), [
+      { kind: "check", folders: [NEW_ROOT] },
+    ], "只校验目录，不自动保存");
+    assert.ok(!requests().some((request) => request.operation.kind === "save"));
+    mounted.rerender({ ...props, result: resultFor(lastRequest(), { unavailable: [] }) });
+
+    click(buttonByTitle(mounted.container, "关闭"));
+    const confirm = mounted.container.querySelector<HTMLDivElement>(".ws-confirm-card");
+    assert.ok(confirm, "预填草稿关闭前确认");
+    click(buttonByText(confirm, "继续编辑"));
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "new-root");
+
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "My New");
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    assert.deepStrictEqual(save.operation, { kind: "save", title: "My New", folders: [NEW_ROOT] });
+    assert.ok(!("base" in save.operation));
+    mounted.rerender({
+      ...props,
+      result: resultFor(save, {
+        saved: {
+          workspaceId: "ws-new",
+          title: "My New",
+          path: NEW_ROOT,
+          sessionCount: 0,
+          folders: [NEW_ROOT],
+        },
+      }),
+    });
+    assert.strictEqual(closed, 1, "单根新建保存成功回聊天");
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4l. 单根远端未匹配：只显示提示，不建本机目录 / 草稿 ----------
+
+{
+  frames.length = 0;
+  const textsZh = dictionaryFor("zh");
+  const mounted = mountPanel({
+    workspace: workspaceView(management({ local: false }), { roots: [ROOT_NEW], path: NEW_ROOT }),
+    onClose: () => {},
+  });
+  try {
+    const text = mounted.container.textContent ?? "";
+    assert.ok(text.includes(textsZh.workspaceCurrentScopeEmpty));
+    assert.ok(text.includes("远端连接"));
+    assert.strictEqual(mounted.container.querySelector(".ws-input"), null, "远端未匹配不进入新建草稿");
+    assert.strictEqual(mounted.container.querySelector(".ws-edit-body"), null);
+    assert.strictEqual(mounted.container.querySelector(".ws-row"), null);
+    assert.strictEqual(mounted.container.querySelector(".ws-scope"), null);
+    assert.strictEqual(
+      buttonByTitle(mounted.container, "远端连接不能选择本机目录，无法新建工作区").disabled,
+      true,
+    );
+    assert.strictEqual(requests().length, 0, "远端未匹配不校验本机目录也不保存");
+  } finally {
+    mounted.unmount();
+  }
+
+  // 根外 initialId 不能把远端未匹配根变成编辑。
+  const leaked = mountPanel({
+    workspace: workspaceView(management({ local: false }), { roots: [ROOT_NEW] }),
+    initialId: "ws-alpha",
+    onClose: () => {},
+  });
+  try {
+    assert.ok((leaked.container.textContent ?? "").includes(textsZh.workspaceCurrentScopeEmpty));
+    assert.strictEqual(leaked.container.querySelector(".ws-input"), null);
+    assert.ok(!(leaked.container.textContent ?? "").includes("Alpha One"));
+  } finally {
+    leaked.unmount();
+  }
+}
+
+// ---------- 4m. 根集合变化：不串草稿，目标仍有效时不重置 ----------
+
+{
+  frames.length = 0;
+  const props: PanelProps = {
+    workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+    onClose: () => {},
+  };
+  const mounted = mountPanel(props);
+  try {
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha One");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Alpha Draft");
+    const before = requests().length;
+    assert.strictEqual(before, 1);
+
+    // 增加第二个根：当前编辑的 ALPHA 仍在范围内，保留草稿、不重新校验。
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(management(), { roots: [ROOT_ALPHA, ROOT_BETA] }),
+    });
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Alpha Draft",
+      "加根保留当前根草稿",
+    );
+    assert.ok(buttonByTitle(mounted.container, "返回工作区列表"), "多根编辑出现返回列表");
+    assert.strictEqual(requests().length, before, "目标仍在范围内不重新校验 / 重置");
+
+    // 切到只开 BETA 的单根：旧根草稿不能串到新根的目标上。
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(management(), { roots: [ROOT_BETA] }),
+    });
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Beta",
+      "旧根草稿不串到新根",
+    );
+    assert.ok(!(mounted.container.textContent ?? "").includes("Alpha Draft"));
+    assert.ok((mounted.container.textContent ?? "").includes(BETA));
+    assert.strictEqual(mounted.container.querySelector('button[title="返回工作区列表"]'), null);
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [BETA] }, "新根重新排队目录校验");
+    assert.ok(requests().length > before);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+{
+  frames.length = 0;
+  const props: PanelProps = {
+    workspace: workspaceView(management(), { roots: [ROOT_NEW], path: NEW_ROOT }),
+    onClose: () => {},
+  };
+  const mounted = mountPanel(props);
+  try {
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "new-root");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "New Root Draft");
+    const before = requests().length;
+
+    // 锚定的 NEW_ROOT 仍在：保留预填新建草稿，不重置。
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(management(), { roots: [ROOT_NEW, ROOT_BETA] }),
+    });
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "New Root Draft",
+      "锚定根仍在时保留新建草稿",
+    );
+    assert.ok((mounted.container.textContent ?? "").includes(NEW_ROOT));
+    assert.strictEqual(requests().length, before);
+    assert.ok(buttonByTitle(mounted.container, "返回工作区列表"));
+
+    // 锚定的根被移除：未注册根的新建草稿不能串到新根。
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(management(), { roots: [ROOT_BETA] }),
+    });
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Beta",
+      "未注册根的新建草稿不串到新根",
+    );
+    assert.ok(!(mounted.container.textContent ?? "").includes("New Root Draft"));
+    assert.ok(!(mounted.container.textContent ?? "").includes(NEW_ROOT));
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [BETA] });
+  } finally {
+    mounted.unmount();
+  }
+}
+
+{
+  frames.length = 0;
+  const props: PanelProps = {
+    workspace: workspaceView(management(), { roots: ROOTS }),
+    onClose: () => {},
+  };
+  const mounted = mountPanel(props);
+  try {
+    const search = mounted.container.querySelector<HTMLInputElement>(".drawer-search")!;
+    typeInto(search, "alpha");
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 2);
+    // 同一根集合仅顺序变化：不重置搜索与列表。
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(management(), { roots: [ROOT_NEW, ROOT_ALPHA] }),
+    });
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".drawer-search")!.value,
+      "alpha",
+      "根集合重排不重置搜索",
+    );
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 2);
+    assert.strictEqual(requests().length, 0);
+
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".drawer-search")!, "");
+    // 多根列表切到单根：currentId 优先直达编辑。
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(management(), { roots: SINGLE_ROOT }),
+    });
+    assert.strictEqual(mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha One");
+    assert.strictEqual(mounted.container.querySelector('button[title="返回工作区列表"]'), null);
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [ALPHA, SHARED] });
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// 保存把主目录切到根外（partial）：快照先到也不能把编辑切走、丢掉 save 回执与重试。
+{
+  frames.length = 0;
+  const props = freshProps();
+  const mounted = mountPanel(props);
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    const sharedMenuButton = mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="目录操作：${SHARED}"]`,
+    )!;
+    click(sharedMenuButton);
+    const menu = mounted.container.querySelector<HTMLDivElement>(".ws-folder-menu")!;
+    click(buttonByText(menu, "设为主目录"));
+    assert.deepStrictEqual(lastRequest().operation, {
+      kind: "check",
+      folders: [SHARED, ALPHA],
+    });
+    const mainCheck = lastRequest();
+    mounted.rerender({
+      ...opened.props,
+      workspace: workspaceView(management()),
+      result: resultFor(mainCheck, { unavailable: [] }),
+    });
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    assert.strictEqual(save.operation.kind, "save");
+    assert.strictEqual(save.operation.kind === "save" ? save.operation.title : "", "Alpha One");
+    // 服务端已把主目录落到根外 SHARED，但目录保存失败（partial）：saved 是根外主目录。
+    const saved: ManagedWorkspace = {
+      workspaceId: "ws-alpha",
+      title: "Alpha One",
+      path: SHARED,
+      sessionCount: 3,
+      folders: [ALPHA],
+    };
+    const moved = management({
+      items: management().items.map((entry) =>
+        entry.workspaceId === "ws-alpha" ? saved : entry,
+      ),
+    });
+    mounted.rerender({
+      ...opened.props,
+      workspace: workspaceView(moved),
+      result: resultFor(save, { error: "partial", saved }),
+    });
+    assert.ok((mounted.container.textContent ?? "").includes("名称已保存，但目录保存失败"));
+    assert.ok((mounted.container.textContent ?? "").includes("编辑工作区"), "partial 后仍停在该编辑");
+    assert.strictEqual(mounted.container.querySelector(".ws-row"), null);
+    assert.strictEqual(mounted.container.querySelector(".ws-input")!.value, "Alpha One");
+    // 自动 check 回执落地后重试：base 是 partial 返回的 saved，回执没有被快照切换吞掉。
+    const check = lastRequest();
+    assert.strictEqual(check.operation.kind, "check");
+    mounted.rerender({ ...opened.props, workspace: workspaceView(moved), result: resultFor(check, { unavailable: [] }) });
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, false, "partial 后可重试保存");
+    click(buttonByText(mounted.container, "保存"));
+    const retry = lastRequest();
+    assert.strictEqual(retry.operation.kind, "save");
+    assert.deepStrictEqual(retry.operation.kind === "save" ? retry.operation.base : undefined, saved);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4n. 多根 / 无根显式有效 ID 直达后的保存、取消与列表返回 ----------
+
+{
+  frames.length = 0;
+  let closed = 0;
+  const multi = mountPanel({
+    workspace: workspaceView(management(), { roots: ROOTS }),
+    initialId: "ws-alpha",
+    onClose: () => {
+      closed += 1;
+    },
+  });
+  try {
+    assert.ok((multi.container.textContent ?? "").includes("编辑工作区"));
+    assert.ok(buttonByTitle(multi.container, "返回工作区列表"), "多根直达仍可返回根范围列表");
+    assert.strictEqual(multi.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Alpha One");
+    click(buttonByText(multi.container, "取消"));
+    assert.strictEqual(closed, 1, "多根直达取消回聊天");
+  } finally {
+    multi.unmount();
+  }
+
+  frames.length = 0;
+  let savedClosed = 0;
+  const noRootsProps: PanelProps = {
+    workspace: workspaceView(management(), { roots: [] }),
+    initialId: "ws-beta",
+    onClose: () => {
+      savedClosed += 1;
+    },
+  };
+  const noRoots = mountPanel(noRootsProps);
+  try {
+    assert.strictEqual(noRoots.container.querySelector<HTMLInputElement>(".ws-input")!.value, "Beta");
+    assert.ok(!(noRoots.container.textContent ?? "").includes("Gamma"));
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [BETA] });
+    noRoots.rerender({ ...noRootsProps, result: resultFor(lastRequest(), { unavailable: [] }) });
+    typeInto(noRoots.container.querySelector<HTMLInputElement>(".ws-input")!, "Beta Renamed");
+    click(buttonByText(noRoots.container, "保存"));
+    const save = lastRequest();
+    assert.strictEqual(save.operation.kind, "save");
+    noRoots.rerender({
+      ...noRootsProps,
+      result: resultFor(save, {
+        saved: item({ workspaceId: "ws-beta", title: "Beta Renamed", path: BETA, folders: [BETA] }),
+      }),
+    });
+    assert.strictEqual(savedClosed, 1, "无根直达保存成功回聊天");
+  } finally {
+    noRoots.unmount();
+  }
+}
+
+// 无根从列表进入编辑：保存成功回列表；取消回列表。
+{
+  frames.length = 0;
+  let closed = 0;
+  const props: PanelProps = {
+    workspace: workspaceView(management(), { roots: [] }),
+    onClose: () => {
+      closed += 1;
+    },
+  };
+  const mounted = mountPanel(props);
+  try {
+    click(rowButton(mounted.container, "Beta"));
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [BETA] });
+    mounted.rerender({ ...props, result: resultFor(lastRequest(), { unavailable: [] }) });
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Beta Renamed");
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    const renamedMg = management({
+      items: management().items.map((entry) =>
+        entry.workspaceId === "ws-beta" ? { ...entry, title: "Beta Renamed" } : entry,
+      ),
+    });
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(renamedMg, { roots: [] }),
+      result: resultFor(save, {
+        saved: item({ workspaceId: "ws-beta", title: "Beta Renamed", path: BETA, folders: [BETA] }),
+      }),
+    });
+    assert.strictEqual(closed, 0, "无根从列表保存后不关闭抽屉");
+    assert.ok((mounted.container.textContent ?? "").includes("工作区管理"));
+    assert.ok((mounted.container.textContent ?? "").includes("Beta Renamed"));
+    assert.strictEqual(mounted.container.querySelector(".ws-input"), null);
+  } finally {
+    mounted.unmount();
   }
 }
 

@@ -37,53 +37,6 @@
   min-width: 0;
 }
 
-.ws-scope {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: stretch;
-  gap: calc(2 * var(--dp));
-  margin: 0 calc(6 * var(--dp)) calc(6 * var(--dp));
-  padding: calc(2 * var(--dp));
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--input-bg);
-  min-width: 0;
-}
-
-.ws-scope-item {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: calc(4 * var(--dp)) calc(6 * var(--dp));
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--description);
-  font-size: var(--font-size-xs);
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ws-scope-item:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--fg);
-}
-
-.ws-scope-item.is-selected {
-  background: var(--primary);
-  color: var(--primary-fg);
-}
-
-.ws-scope-item.is-selected:hover:not(:disabled) {
-  background: var(--primary-hover);
-  color: var(--primary-fg);
-}
-
-.ws-scope-item:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .ws-body {
   min-width: 0;
 }

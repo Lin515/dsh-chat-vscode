@@ -1,11 +1,11 @@
 /**
- * 工作区管理抽屉（`WorkspacePanel`）的纯逻辑：范围筛选、草稿运算、请求标识与错误映射。
+ * 工作区管理抽屉（`WorkspacePanel`）的纯逻辑：根目录范围、落点、草稿运算、请求标识与错误映射。
  *
  * 组件只管渲染与把动作交给宿主；这里的判据都能离线断言，不碰 DOM，也不发 IPC。
  * 路径只用于展示、去重和与 VS Code 根目录比对，**不是工作区身份**——同一路径可以
  * 对应多个 `workspaceId`，列表必须全部保留。
  */
-import type { DirectoryOption, WorkspaceView } from "../shared/chat";
+import type { DirectoryOption } from "../shared/chat";
 import { directoryPathKey } from "../shared/workspacePath";
 import type {
   ManagedWorkspace,
@@ -13,9 +13,6 @@ import type {
   WorkspaceManagement,
   WorkspaceOperation,
 } from "../shared/workspaceManagement";
-
-/** 列表范围：当前 VS Code 工作区的根目录，或该 DSH 连接上的全部工作区。 */
-export type WorkspaceScope = "current" | "all";
 
 /** 编辑草稿：只有本地状态，保存才交给宿主写。 */
 export interface WorkspaceDraft {
@@ -75,21 +72,33 @@ export function workspaceAdditionalCount(workspace: ManagedWorkspace): number {
   return Math.max(0, workspaceFolderCount(workspace) - 1);
 }
 
-/**
- * 可用于「当前 VS Code」范围与导入的根目录。
- *
- * `local === false` 时执行世界不在本机：VS Code 打开的根目录是本机路径，既不能拿来
- * 筛选服务端工作区，也不能作为目录导入。仍可在「全部 DSH」里编辑已有工作区。
- */
-export function usableWorkspaceRoots(workspace: WorkspaceView): DirectoryOption[] {
-  const management = workspace.management;
-  if (!management?.local) return [];
-  return workspace.roots ?? [];
+/** 管理抽屉按 VS Code 根目录的形态：单根直达编辑，多根按根筛选列表，无根列出全部 DSH 工作区。 */
+export type WorkspaceRootMode = "single" | "multi" | "all";
+
+export function workspaceRootMode(roots: readonly DirectoryOption[] | undefined): WorkspaceRootMode {
+  const count = roots?.length ?? 0;
+  return count === 1 ? "single" : count > 1 ? "multi" : "all";
 }
 
-/** 默认范围：有可用根目录时「当前 VS Code」，否则「全部 DSH」。 */
-export function defaultWorkspaceScope(roots: readonly DirectoryOption[] | undefined): WorkspaceScope {
-  return roots && roots.length > 0 ? "current" : "all";
+/**
+ * 工作区是否落在根目录范围内：只按主目录（`path`）匹配，不看附加目录；没有打开任何
+ * 根目录时全部 DSH 工作区都在范围内。`local` 不参与判定——远端连接同样按根目录筛选，
+ * 只是不能导入、选择或定位本机目录。
+ */
+export function workspaceInScope(
+  item: ManagedWorkspace,
+  roots: readonly DirectoryOption[],
+): boolean {
+  return (
+    roots.length === 0 || roots.some((root) => sameWorkspacePath(root.path, item.path))
+  );
+}
+
+/** 根目录集合的稳定签名（与顺序、重复项无关），用于识别根集合变化。 */
+export function workspaceRootsSignature(roots: readonly DirectoryOption[] | undefined): string {
+  return JSON.stringify(
+    [...new Set((roots ?? []).map((root) => normalizeWorkspacePath(root.path)))].sort(),
+  );
 }
 
 /** 去掉空串并按规范化路径去重（保留首次出现的原始拼写与顺序）。 */
@@ -207,22 +216,101 @@ export function workspaceBaselineChanged(a: ManagedWorkspace, b: ManagedWorkspac
   return workspaceFingerprint(a) !== workspaceFingerprint(b);
 }
 
+/** 管理抽屉打开时的落点：编辑已有工作区、直接进入新建草稿，或停在列表。 */
+export interface WorkspaceLanding {
+  view: "list" | "edit";
+  /** `direct` 表示从明确目标直达；保存或取消后回聊天（单根模式始终如此）。 */
+  origin: "list" | "direct";
+  base?: ManagedWorkspace;
+  draft: WorkspaceDraft;
+  listNotice: "missing" | null;
+}
+
+function landingForEditor(
+  workspace: ManagedWorkspace,
+  origin: WorkspaceLanding["origin"],
+): WorkspaceLanding {
+  return {
+    view: "edit",
+    origin,
+    base: workspace,
+    draft: draftFromWorkspace(workspace),
+    listNotice: null,
+  };
+}
+
+function landingForCreate(root: DirectoryOption): WorkspaceLanding {
+  return {
+    view: "edit",
+    origin: "list",
+    draft: createWorkspaceDraft({ title: root.name || root.path, folders: [root.path] }),
+    listNotice: null,
+  };
+}
+
+function landingForList(listNotice: WorkspaceLanding["listNotice"] = null): WorkspaceLanding {
+  return { view: "list", origin: "list", draft: createWorkspaceDraft(), listNotice };
+}
+
 /**
- * 列表行：先列范围内已注册的工作区，再列范围内**没有**任何工作区以它为主目录的
- * VS Code 根目录。注册判定看整份快照（不受搜索影响），同一路径的多个 ID 全部保留。
+ * 管理抽屉的初始落点。
+ *
+ * - 显式 `initialId` 存在且在根目录范围内时优先直达；越界或缺失的 ID 不进入编辑。
+ * - 单根：`currentId`（须属于该根）优先，其次该根唯一匹配的工作区；同根多个 ID 且没有
+ *   明确身份时只停在包含该根工作区的选择列表，不猜；没有匹配时本机直接进入预填的新建
+ *   草稿（不写入），远端只停在空列表提示。
+ * - 多根与无根：停在列表（多根只列主目录对应根目录的工作区，无根列全部 DSH）。
+ */
+export function workspacePanelLanding(
+  management: WorkspaceManagement | undefined,
+  roots: readonly DirectoryOption[] | undefined,
+  initialId?: string,
+): WorkspaceLanding {
+  if (!management) return landingForList();
+  const rootList = roots ?? [];
+  const mode = workspaceRootMode(rootList);
+  const explicit =
+    initialId === undefined
+      ? undefined
+      : management.items.find((item) => item.workspaceId === initialId);
+  if (explicit && workspaceInScope(explicit, rootList)) {
+    return landingForEditor(explicit, "direct");
+  }
+  const missing =
+    initialId !== undefined &&
+    !management.items.some((item) => item.workspaceId === initialId);
+  if (mode !== "single") return landingForList(missing ? "missing" : null);
+
+  const root = rootList[0]!;
+  const current =
+    management.currentId === undefined
+      ? undefined
+      : management.items.find((item) => item.workspaceId === management.currentId);
+  if (current && workspaceInScope(current, rootList)) {
+    return landingForEditor(current, "direct");
+  }
+  const matches = management.items.filter((item) => sameWorkspacePath(item.path, root.path));
+  if (matches.length === 1) return landingForEditor(matches[0]!, "direct");
+  if (matches.length > 1) return landingForList(missing ? "missing" : null);
+  if (management.local) return landingForCreate(root);
+  return landingForList(missing ? "missing" : null);
+}
+
+/**
+ * 列表行：先列范围内的已注册工作区（主目录匹配根目录；无根时全部 DSH），再列范围内
+ * **没有**任何工作区以它为主目录的 VS Code 根目录（仅本机连接，远端不显示本机未注册根）。
+ * 注册判定看整份快照（不受搜索影响），同一路径的多个 ID 全部保留。
  */
 export function workspaceListRows(
   management: WorkspaceManagement | undefined,
-  roots: readonly DirectoryOption[],
-  scope: WorkspaceScope,
+  roots: readonly DirectoryOption[] | undefined,
   query: string,
 ): WorkspaceListRow[] {
   if (!management) return [];
+  const rootList = roots ?? [];
   const needle = query.trim().toLowerCase();
   const matches = (...values: (string | undefined)[]): boolean =>
     needle === "" || values.some((value) => value !== undefined && value.toLowerCase().includes(needle));
-  const inScope = (item: ManagedWorkspace): boolean =>
-    scope === "all" || roots.some((root) => sameWorkspacePath(root.path, item.path));
 
   const labelKey = (item: ManagedWorkspace) => `${normalizeWorkspacePath(item.path)}\0${item.title.trim()}`;
   const counts = new Map<string, number>();
@@ -231,16 +319,20 @@ export function workspaceListRows(
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const rows: WorkspaceListRow[] = management.items
-    .filter((item) => inScope(item))
+    .filter((item) => workspaceInScope(item, rootList))
     .filter((item) => matches(item.title, item.path, item.workspaceId, ...(item.folders ?? [])))
     .map((workspace) => ({ kind: "workspace", workspace, showId: counts.get(labelKey(workspace))! > 1 }));
 
-  if (scope === "current") {
+  if (rootList.length > 0 && management.local) {
     const registered = new Set(
       management.items.map((item) => normalizeWorkspacePath(item.path)),
     );
-    for (const root of roots) {
-      if (registered.has(normalizeWorkspacePath(root.path))) continue;
+    const seenRoots = new Set<string>();
+    for (const root of rootList) {
+      const key = normalizeWorkspacePath(root.path);
+      if (seenRoots.has(key)) continue;
+      seenRoots.add(key);
+      if (registered.has(key)) continue;
       if (!matches(root.name, root.path)) continue;
       rows.push({ kind: "root", path: root.path, name: root.name });
     }
