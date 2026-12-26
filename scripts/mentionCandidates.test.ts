@@ -231,11 +231,11 @@ console.log("mentionCandidates: 宿主下发的「上一层」行（首行 / 不
   // 「这一块已经能引用到内容」→ 一个查询都不发、当场回一条 `resolved: true` 的空帧
   // （用户 2026-10-11 口径；行为断言在 scripts/mentionResolve.test.ts）
   assert.ok(
-    /const resolves = !sessionOnly && scope\s*\n\s*\? await this\.mentionResolves\(query, budget, localAllowed, cwd\)\s*\n\s*: false;/.test(body) &&
+    /const resolves = !sessionOnly && scope\s*\n\s*\? await this\.mentionResolves\(query, budget, localCwd\)\s*\n\s*: false;/.test(body) &&
       /if \(!isCurrent\(\)\) return;\s*\n\s*if \(resolves\) \{\s*\n\s*this\.emitToView\(viewId, \{ type: "files\/list", query, items: \[\], resolved: true, \.\.\.queryScope \}\);/.test(body),
     "抑制分支要在两条 RPC 之前：不查、当场回帧（界面据此整块不弹），走完判定再确认一次句柄",
   );
-  // 本地 FS 预算：一次查询一条，信任门 / 抑制判定 / 目录读取共用（见 localAccess.ts）。
+  // 本地 FS 预算：一次查询一条，抑制判定 / 目录读取共用（见 localAccess.ts）。
   // 计时点必须在**落会话之后**——启动 / 恢复会话那几趟 RPC 的时间不该吃掉本地预算。
   assert.ok(
     /const budget = new LocalFsBudget\(undefined, \{ signal: controller\.signal \}\)/.test(body),
@@ -245,17 +245,11 @@ console.log("mentionCandidates: 宿主下发的「上一层」行（首行 / 不
     body.indexOf("const budget = new LocalFsBudget(") > body.indexOf("await this.ensureSession("),
     "预算要在 ensureSession 落定之后才开始计时（否则启动会话的 RPC 直接吃掉它）",
   );
-  assert.ok(
-    /const localAllowed = \(\): Promise<boolean> => \{\s*allowed \?\?= !remoteExecution && cwd && !sessionOnly\s*\? this\.localAccess\.allows\(cwd, budget\)\s*: Promise\.resolve\(false\);/.test(
-      body,
-    ),
-    "信任门懒算且只算一次：纯会话查询不为它白等一趟本机 stat",
-  );
   // 文件那一半在发帧**之前**经目录列举补全（服务器一次只回 20 条，见 scripts/fileRefListing.test.ts）：
   // 补全必须在这一帧上，不能另发一帧——另发一帧会让界面先收到半截列表再被替换
   assert.ok(
-    /const complete = sessionOnly\s*\? \[\]\s*: remoteExecution\s*\? \(items \?\? \[\]\)\s*: await this\.completeFileListing\(cwd, query, items \?\? \[\], budget, localAllowed\);/.test(body),
-    "文件那一帧要经 completeFileListing（目录列举被服务器截掉的尾巴在这里补回来），并把预算与门一起传下去",
+    /const complete = localCwd\s*\? await completeDirectoryListing\(\{ cwd: localCwd, query, known: items \?\? \[\], budget \}\)/.test(body),
+    "本机连接在文件帧发出前使用同一预算补齐目录",
   );
   assert.ok(
     !/Promise\.all\(\[\s*this\.client/.test(body),

@@ -17,7 +17,6 @@ import type {
   DirectoryOption,
   DshTarget,
   FileChangeKind,
-  FileRefView,
   GoalView,
   HistoryScope,
   ModelSelectionView,
@@ -104,11 +103,10 @@ import {
   type OpenWith,
 } from "../shared/fileOpen";
 import { isRecord } from "../shared/jsonValue";
-import { missingDirectoryEntries, parentDirectoryEntry } from "./fileRefListing";
+import { completeDirectoryListing } from "./fileRefListing";
 import {
-  hostPlatform,
   isNativeAbsolutePath,
-  LocalAccessGate,
+  isLocalDirectory,
   LocalFsBudget,
   probeExistence,
   unsupportedLocalPathForm,
@@ -116,7 +114,6 @@ import {
 import { basenameWorkspacePath, normalizeLinkTargetPath, resolveWorkspacePath } from "../shared/workspacePath";
 import { scheduleProjectsFromWire } from "../shared/scheduleProjects";
 import { readHostImages } from "./localImages";
-import { isLocalAbsolutePath, localPlatform, sameBytes } from "./localPath";
 import {
   HostFileAccess,
   HostFileError,
@@ -155,7 +152,7 @@ import {
   type FoldedReplies,
   type TranscriptViewMode,
 } from "../shared/transcriptView";
-import { chooseTarget, describeFacts, externalStateOf, targetForOwnership, type TargetFacts } from "./connectTarget";
+import { chooseTarget, describeFacts, externalStateOf, isLocalDsh, targetForOwnership, type TargetFacts } from "./connectTarget";
 import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
 import { DshTlsError } from "./transport";
 import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, endpointRemoved, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
@@ -907,15 +904,6 @@ function isTlsConnectionDetail(detail: string | undefined): boolean {
 const AGENT_DIFF_READ_LIMIT = 8 * 1024 * 1024;
 
 /**
- * 打开本机原件时，最多读多少字节做**逐字节身份校验**。
- *
- * 本机副本与执行世界可能是同一台机器上的两份同形路径（远端 / 容器 / WSL）；只有
- * 存在性和大小还不够。源码类文件远小于这条线；超过它就无法证明内容一致，回退只读，
- * 避免为了点开一个大日志把整份文件搬进扩展宿主内存。
- */
-const REAL_FILE_VERIFY_BYTES = 8 * 1024 * 1024;
-
-/**
  * `agentDiffs` 的条数上限。
  *
  * 每一条是一次点击 / 悬停带来的逐文件对比；正常使用只会同时关心最近几轮，32 条
@@ -1344,17 +1332,6 @@ export class ChatController implements vscode.Disposable {
    * 所以不需要另开一个序号表。窗口下线时一并作废（`unbindView`）。
    */
   private readonly menuQueries = new Map<string, AbortController>();
-  /**
-   * `@` 工作区外发现的**信任门**（宿主独家持有）。
-   *
-   * `@` 的承诺是「执行世界能读到这个路径」；`dshChat.url` 指向别的机器、或
-   * `dshChat.command` 跑的是 WSL 时，本机列出的路径在那边可能不存在、或是另一个同名
-   * 文件。门关时不扩越界发现、不发根目录的「上一层」行、也不凭本机 `stat` 抑制文件
-   * 候选（仍可手写引用并正常发送）；会话引用不经过文件系统信任门。完整口径见
-   * `docs/design-mentions.md`「工作区外的发现范围」。结果按 cwd 串缓存，见
-   * `localAccess.ts` 的 `LocalAccessGate`。
-   */
-  private readonly localAccess = new LocalAccessGate();
   /**
    * 本客户端**亲眼见过它在说话**的会话 id（官方 `api-session-controller` 的
    * `engagedSessions`，见 `client/sessions/manager.ts`）。
@@ -2800,17 +2777,18 @@ export class ChatController implements vscode.Disposable {
     return this.newSessionCwd ? upperDriveLetter(this.newSessionCwd) : process.cwd();
   }
 
-  /**
-   * 系统目录选择器能不能用来选**工作区外**目录。
-   *
-   * 远端窗口（Remote-SSH / WSL / 容器 / Codespaces）里这个选择器给出的是**客户端本机**的
-   * 路径，而会话的 cwd 属于扩展宿主 / DSH 执行世界——把没验证过的本地路径当执行世界路径
-   * 是错的。这类窗口明确禁用「选择其他文件夹…」，只列 VS Code 的工作区根（它们才是宿主
-   * 侧路径）；不做「本机恰好存在就当同一个」的猜测。
-   */
-  private canPickOtherRoot(): boolean {
-    return !vscode.env.remoteName;
+  /** 只看当前连接，不能用下一次连接的配置判断本次操作。 */
+  private hasLocalDsh(): boolean {
+    return !!this.client && isLocalDsh(this.target?.kind, this.client.baseUrl);
   }
+
+  /** 未连接时允许预选目录；远程窗口的客户端选择器不能代表扩展宿主。 */
+  private canPickOtherRoot(viewId?: string): boolean {
+    return !vscode.env.remoteName && !this.scopeOfView(viewId)?.workingDirectoryHost &&
+      (!this.client || this.hasLocalDsh());
+  }
+
+  private readonly isLocalDirectory = isLocalDirectory;
 
   /** 目录候选（`DirectoryOption`）：路径原样、名字取末段。 */
   private directoryOptions(paths: readonly string[]): DirectoryOption[] {
@@ -2820,21 +2798,8 @@ export class ChatController implements vscode.Disposable {
     }));
   }
 
-  /** 仅工作区管理将 127.0.0.1 视作本机连接；这不证明文件同源，也不授予内部服务控制权。 */
   private canManageLocalFolders(viewId?: string): boolean {
-    if (!vscode.workspace.isTrusted || !this.canPickOtherRoot() || this.scopeOfView(viewId)?.workingDirectoryHost) {
-      return false;
-    }
-    const kind = this.target?.kind;
-    if (kind === "internal" || kind === "desktop") return true;
-    if (kind !== "external" || !this.client?.baseUrl) return false;
-    // 只看当前客户端，不读取用户可能已经改过的下一次连接配置。
-    try {
-      const { protocol, hostname } = new URL(this.client.baseUrl);
-      return (protocol === "http:" || protocol === "https:") && hostname === "127.0.0.1";
-    } catch {
-      return false;
-    }
+    return vscode.workspace.isTrusted && !!this.client && this.canPickOtherRoot(viewId);
   }
 
   private async manageWorkspace(request: WorkspaceRequest, viewId: string): Promise<void> {
@@ -2907,7 +2872,7 @@ export class ChatController implements vscode.Disposable {
         // 多个根时还能在根之间切（界面按 roots 是否存在决定入口，见 `WorkspaceView`）。
         locked: true,
         roots,
-        canPickOther: this.canPickOtherRoot(),
+        canPickOther: this.canPickOtherRoot(viewId),
       };
     }
     // 没有打开文件夹：用户选过的那个目录；**没选过就是空串**——界面显示
@@ -2919,7 +2884,7 @@ export class ChatController implements vscode.Disposable {
       locked: false,
       // 没有工作区根可列；旧路径 `pickWorkspace` 负责选目录（见 `ipc.ts`）。
       // 远端窗口同样禁用：系统选择器给的是客户端本机路径，不是执行世界目录。
-      canPickOther: this.canPickOtherRoot(),
+      canPickOther: this.canPickOtherRoot(viewId),
     };
   }
 
@@ -5339,9 +5304,9 @@ export class ChatController implements vscode.Disposable {
     }
     this.resetWorkspaceManagement();
     this.cancelAllFileOpenPrompts(true);
-    // 初次本地后台连接不是执行世界切换；已建立过连接后，不以 cwd 字符串相同当作同一世界。
-    const firstInternalConnection = this.connectionGeneration === 0 && client !== undefined && this.target?.kind === "internal";
-    if (!firstInternalConnection) this.selection.executionWorldChanged();
+    // 首次本机连接保留已有选区；换线后即使 cwd 相同也要重置。
+    const firstLocalConnection = this.connectionGeneration === 0 && client && isLocalDsh(this.target?.kind, client.baseUrl);
+    if (!firstLocalConnection) this.selection.executionWorldChanged();
     // 工作区注册 id 属于**上一条连接**的注册表（同一路径在另一台 Host 上是另一条记录）：
     // 世代号 +1 让全部缓存键失效，旧请求回来也写不回新连接。
     this.connectionGeneration = (this.connectionGeneration ?? 0) + 1;
@@ -7681,10 +7646,7 @@ export class ChatController implements vscode.Disposable {
       this.refreshWorkspace();
       return;
     }
-    if (!this.canPickOtherRoot()) {
-      this.log(`[workspace] 远端窗口：系统目录选择器给出的本地路径不能当执行世界路径，忽略选目录`);
-      return;
-    }
+    if (!this.canPickOtherRoot(viewId)) return;
     if (!this.liveViewIds().includes(viewId) || !this.canChangeRoot(viewId)) return;
     // 与发送 / 关窗共用一个动作代号，作废迟到的选择。
     const action = this.beginViewAction(viewId);
@@ -7798,10 +7760,7 @@ export class ChatController implements vscode.Disposable {
   private async pickOtherRoot(viewId: string): Promise<void> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (!folders.length || !this.canChangeRoot(viewId)) return;
-    if (!this.canPickOtherRoot()) {
-      this.log(`[workspace] 远端窗口：系统目录选择器给出的本地路径不能当执行世界路径，忽略「选择其他文件夹」`);
-      return;
-    }
+    if (!this.canPickOtherRoot(viewId)) return;
     // 弹框前占号：对话框是异步的，期间发送 / 打开会话 / 关窗都让这次选择作废
     const action = this.beginViewAction(viewId);
     const picked = await vscode.window.showOpenDialog({
@@ -7813,7 +7772,7 @@ export class ChatController implements vscode.Disposable {
     });
     const pickedUri = picked?.[0];
     const path = pickedUri?.fsPath;
-    if (!path) return;
+    if (!path || !this.canPickOtherRoot(viewId)) return;
     // 选的时候窗口可能已经变了（对话框是异步的）：动作代号 + 存活 + 可换根三道都再核一次
     if (!this.viewActionIsCurrent(action) || !this.liveViewIds().includes(viewId) || !this.canChangeRoot(viewId)) {
       this.log(`[workspace] 窗口=${viewId} 在选目录期间又发生了别的动作，这次选择作废`);
@@ -7832,14 +7791,12 @@ export class ChatController implements vscode.Disposable {
     }
     const current = this.rootPath(viewId);
     if (current && normalizePath(current) === normalizePath(path)) return;
-    // 选中目录必须通过**本机身份**证据（与工作区外 `@` 发现同一道门）：远端执行世界 / 本机
-    // 不存在的路径不许当落脚点。这是启发式门，不宣称能识别所有远端部署（见 `localAccess.ts`）。
-    if (!(await this.localAccess.allows(path, new LocalFsBudget()))) {
-      this.log(`[workspace] 选中的目录没有通过本机身份检查，拒绝作为新会话根：${path}`);
+    if (!(await this.isLocalDirectory(path))) {
+      this.log(`[workspace] 选中的目录不可用，拒绝作为新会话根：${path}`);
       return;
     }
-    // 再核一次：身份检查也是一次 await；工作区根集合也按这一刻重读
-    if (!this.viewActionIsCurrent(action) || !this.liveViewIds().includes(viewId) || !this.canChangeRoot(viewId)) return;
+    if (!this.canPickOtherRoot(viewId) || !this.viewActionIsCurrent(action) ||
+        !this.liveViewIds().includes(viewId) || !this.canChangeRoot(viewId)) return;
     const latestFolders = vscode.workspace.workspaceFolders ?? [];
     if (!latestFolders.length) return;
     if (latestFolders.some((folder) => normalizePath(folder.uri.fsPath) === normalizePath(path))) {
@@ -7918,10 +7875,6 @@ export class ChatController implements vscode.Disposable {
    * 不弹框、目录改不了」的根因（用户 2026-10-10 报的现场）：第一次选完目录之后
    * `hasWorkspaceDir()` 就为真，之后再点连对话框都不弹，而对话框是这一下点击唯一的反馈。
    *
-   * 选中目录还要过**本机身份**门（与「选择其他文件夹…」同一条 `LocalAccessGate`）：
-   * 远端执行世界、本机不存在的路径都不记，拒绝时保持原目录不变。这是启发式证据，
-   * 不宣称能识别所有远端部署（见 `localAccess.ts`）。
-   *
    * @returns 现在有目录了（本来就打开着文件夹、或选了一个）就是 true；用户取消 / 被拒 → false。
    */
   private async askWorkspaceDir(
@@ -7929,7 +7882,7 @@ export class ChatController implements vscode.Disposable {
     explicit = false,
   ): Promise<boolean> {
     if (vscode.workspace.workspaceFolders?.[0]) return !explicit;
-    if (!this.canPickOtherRoot()) return false;
+    if (!this.canPickOtherRoot(action.viewId)) return false;
     const picked = await vscode.window.showOpenDialog({
       canSelectFiles: false,
       canSelectFolders: true,
@@ -7946,21 +7899,19 @@ export class ChatController implements vscode.Disposable {
     if (vscode.workspace.workspaceFolders?.[0]) return !explicit;
     const pickedUri = picked?.[0];
     const path = pickedUri?.fsPath;
-    if (!path) return false;
+    if (!path || !this.canPickOtherRoot(action.viewId)) return false;
     if (pickedUri?.scheme && pickedUri.scheme !== "file") {
       this.log(`[workspace] 目录选择器返回了非本地 scheme（${pickedUri.scheme}），拒绝当作工作目录`);
       return false;
     }
-    // 选中的目录必须通过**本机身份**证据（与工作区外「选择其他文件夹…」同一道门）：
-    // 远端执行世界 / 本机不存在的路径不许当工作目录，拒绝时保持原目录不变。
-    if (!(await this.localAccess.allows(path, new LocalFsBudget()))) {
-      this.log(`[workspace] 选中的目录没有通过本机身份检查，拒绝作为工作目录（保持原目录）：${path}`);
+    if (!(await this.isLocalDirectory(path))) {
+      this.log(`[workspace] 选中的目录不可用，保持原目录：${path}`);
       return false;
     }
-    // 身份检查也是一次 await：动作代号、窗口存活、可换根再核一次，文件夹集合按这一刻重读
-    if (!this.viewActionIsCurrent(action) || !this.liveViewIds().includes(action.viewId) ||
-        (explicit && !this.canChangeRoot(action.viewId))) {
-      this.log(`[workspace] 窗口=${action.viewId} 在本机身份检查期间又发生了别的动作，这次选择作废`);
+    // 等待目录检查时，连接、窗口动作和工作区都可能改变。
+    if (!this.canPickOtherRoot(action.viewId) || !this.viewActionIsCurrent(action) ||
+        !this.liveViewIds().includes(action.viewId) || (explicit && !this.canChangeRoot(action.viewId))) {
+      this.log(`[workspace] 窗口=${action.viewId} 在目录检查期间发生变化，这次选择作废`);
       return false;
     }
     if (vscode.workspace.workspaceFolders?.[0]) return !explicit;
@@ -15208,8 +15159,7 @@ export class ChatController implements vscode.Disposable {
    *
    * 路径属于 DSH 执行世界：先问 `workspaceFiles.stat` 取得 Host 认可的绝对路径。
    * 默认再生成绑定「连接 + 会话 + 路径」的 `dsh-chat-world:` URI，绝不 `Uri.file`；
-   * 非选择路径的 `real`（按住 Alt 或开启 `openRealFileOnClick`）时才在路径形态、存在性、
-   * 大小与（限额内）字节校验都通过的前提下用 `file:` 打开，失败回退只读并提示。正文引用
+   * 只有本机连接且目标为本机普通文件时才可用 `file:` 打开原件，否则回退只读并提示。正文引用
    * 由调用方按执行目录解析；其余相对输入仍由 Host 的创建根或 sandbox 根裁决，客户端不拿
    * VS Code 工作区兜底。
    *
@@ -15396,9 +15346,12 @@ export class ChatController implements vscode.Disposable {
       }
       choice = "externalDefault";
     }
+    if ((choice === "externalDefault" || choice === "externalOther") && !this.hasLocalDsh()) {
+      this.reportExternalFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
+      return;
+    }
     // 自定义后缀可能关联可执行程序：来自记忆或 Ctrl/Cmd default 的系统默认直开必须先取得
     // 真实用户确认（原生模态），本次在选择器里明选系统默认是当次明确动作，不重复确认。
-    // 确认后才进入逐字节校验；确认 / 校验期间清单被移除（或记忆被改掉）就不继续启动。
     const customDefault =
       choice === "externalDefault" &&
       targetExtension !== undefined &&
@@ -15423,8 +15376,6 @@ export class ChatController implements vscode.Disposable {
     if (choice === "externalDefault" || choice === "externalOther") {
       const mode: ExternalOpenMode = choice === "externalOther" ? "other" : "default";
       const ok = await this.openExternalFile(
-        access,
-        sessionId,
         opened.stat,
         mode,
         viewId,
@@ -15438,7 +15389,7 @@ export class ChatController implements vscode.Disposable {
     // 命中清单后的 VS Code 选择由记忆 / 本次选择决定，忽略本次 real、普通单击配置及 Alt；
     // 其余路径（非选择入口、清单外文件等）仍按 real 尝试本机原件。
     if (choice === "vscodeReal") {
-      if (await this.openRealFile(access, sessionId, opened.stat, opened.line, stillCurrent)) {
+      if (await this.openRealFile(opened.stat, opened.line, stillCurrent)) {
         return rememberAfterOpen("vscodeReal");
       }
       if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
@@ -15514,103 +15465,25 @@ export class ChatController implements vscode.Disposable {
     });
   }
 
-  /**
-   * 校验「执行世界报告的文件」与扩展宿主本机同路径文件确实是同一份内容。
-   *
-   * 「在编辑器打开本机原件」与「交给系统默认程序 / 打开方式对话框」都先走这一关：
-   * 只有本机同路径存在、是普通文件、大小一致，且在大小上限内逐字节一致才返回 true。
-   * Host 字节先读，再读本机（等 RPC 期间本机若变了，随后的本机读取会拒绝）；Host
-   * 返回的 stat 路径、版本、大小也必须与先前的同一份一致。等待中连接 / 访问器 /
-   * 窗口会话过期就不再继续读盘并返回 false。
-   * 任一项不满足只记日志并返回 false，由调用方决定提示与只读回退；绝不凭文件名就把
-   * 本机另一份文件交给外部程序。
-   */
-  private async verifyLocalFileCopy(
-    access: HostFileAccess,
-    sessionId: string,
-    stat: HostFileStat,
-    stillCurrent: () => boolean,
-  ): Promise<boolean> {
-    if (!stillCurrent()) return false;
-    const platform = localPlatform(process.platform);
-    if (!isLocalAbsolutePath(stat.absolutePath, platform)) {
-      this.log(`[open] 执行世界路径不是本机 ${platform} 绝对路径：${stat.absolutePath}`);
-      return false;
-    }
-    const uri = vscode.Uri.file(stat.absolutePath);
+  /** 不读取文件内容；非本机连接连同名文件的 stat 也不做。 */
+  private async canOpenLocalFile(path: string): Promise<boolean> {
+    if (!this.hasLocalDsh() || !isNativeAbsolutePath(path)) return false;
     try {
-      const local = await vscode.workspace.fs.stat(uri);
-      if (!stillCurrent()) return false;
-      if (local.type !== vscode.FileType.File) {
-        this.log(`[open] 本机同路径不是普通文件，拒绝打开：${stat.absolutePath}`);
-        return false;
-      }
-      if (stat.bytes === undefined) {
-        this.log(`[open] Host 没有给出文件大小，无法校验本机副本：${stat.absolutePath}`);
-        return false;
-      }
-      const expectedBytes = stat.bytes;
-      if (local.size !== expectedBytes) {
-        this.log(
-          `[open] 本机副本大小不一致（Host ${expectedBytes} / 本机 ${local.size}），拒绝打开：${stat.absolutePath}`,
-        );
-        return false;
-      }
-      if (expectedBytes > REAL_FILE_VERIFY_BYTES) {
-        this.log(
-          `[open] 文件超过逐字节校验上限 ${REAL_FILE_VERIFY_BYTES} 字节，拒绝打开：${stat.absolutePath}`,
-        );
-        return false;
-      }
-      const remote = await access.readBytes(sessionId, stat.absolutePath, {
-        maxBytes: REAL_FILE_VERIFY_BYTES,
-      });
-      if (!stillCurrent()) return false;
-      if (
-        remote.stat.absolutePath !== stat.absolutePath ||
-        remote.stat.version !== stat.version ||
-        remote.stat.bytes !== expectedBytes ||
-        remote.data.byteLength !== expectedBytes ||
-        (remote.offset !== undefined && remote.offset !== 0) ||
-        remote.eof === false
-      ) {
-        this.log(`[open] Host 返回的字节不属于同一个文件，拒绝打开：${stat.absolutePath}`);
-        return false;
-      }
-      const localBytes = await vscode.workspace.fs.readFile(uri);
-      if (!stillCurrent()) return false;
-      if (localBytes.byteLength !== expectedBytes) {
-        this.log(`[open] 本机副本在读取期间大小已变，拒绝打开：${stat.absolutePath}`);
-        return false;
-      }
-      if (!sameBytes(remote.data, localBytes)) {
-        this.log(`[open] 本机副本与执行世界字节不一致，拒绝打开：${stat.absolutePath}`);
-        return false;
-      }
+      const local = await vscode.workspace.fs.stat(vscode.Uri.file(path));
+      return local.type === vscode.FileType.File;
     } catch (error) {
-      this.log(`[open] 本机原件校验失败 ${stat.absolutePath}：${this.describeError(error)}`);
+      this.log(`[open] 本机文件不可用 ${path}：${this.describeError(error)}`);
       return false;
     }
-    return true;
   }
 
-  /**
-   * 尝试把执行世界文件当**本机原件**打开（Alt 那一档）。
-   *
-   * 先经 {@link verifyLocalFileCopy} 过三道门：路径形态属于扩展宿主平台、本机是同一份
-   * 普通文件且大小一致、在大小上限内逐字节一致。任何一道失败都返回 `false`，由调用方
-   * 回退现有的只读虚拟资源并提示——绝不因为本机有同路径文件就直接打开。
-   * 成功时用 `file:` 打开可编辑的本机原件；校验后、真正打开前再次复核 `stillCurrent`，
-   * 避免选中 VS Code 本机原件项后切换会话 / 连接仍打开旧目标。
-   */
+  /** VS Code 原件不可用时由调用方回退到绑定原连接的只读副本。 */
   private async openRealFile(
-    access: HostFileAccess,
-    sessionId: string,
     stat: HostFileStat,
     line: number | undefined,
     stillCurrent: () => boolean,
   ): Promise<boolean> {
-    if (!(await this.verifyLocalFileCopy(access, sessionId, stat, stillCurrent))) return false;
+    if (!(await this.canOpenLocalFile(stat.absolutePath))) return false;
     if (!stillCurrent()) return false;
     const uri = vscode.Uri.file(stat.absolutePath);
     try {
@@ -15781,7 +15654,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 外部程序档的统一入口：只尝试通过同一份本机逐字节校验的本机原件。
+   * 外部程序只尝试本机原件。
    *
    * 外部专属门禁先拦：远端窗口（`vscode.env.remoteName`，与 DSH 连接类型无关）不启动
    * 桌面程序；UNC 网络路径与 Windows 盘符后冒号在访问本机文件系统之前拒绝。任何
@@ -15789,8 +15662,6 @@ export class ChatController implements vscode.Disposable {
    * `openExternalFailed`。返回是否真正启动成功且调用方仍当前有效（供「记住」判据）。
    */
   private async openExternalFile(
-    access: HostFileAccess,
-    sessionId: string,
     stat: HostFileStat,
     mode: ExternalOpenMode,
     viewId: string | undefined,
@@ -15811,14 +15682,14 @@ export class ChatController implements vscode.Disposable {
       this.reportExternalFileUnavailable(viewId, notifySession, stat.absolutePath);
       return false;
     }
-    if (!(await this.verifyLocalFileCopy(access, sessionId, stat, stillCurrent))) {
+    if (!(await this.canOpenLocalFile(stat.absolutePath))) {
       if (!stillCurrent()) return false; // 校验期间已过期：不提示旧会话，也不开只读资源
       this.reportExternalFileUnavailable(viewId, notifySession, stat.absolutePath);
       return false;
     }
     if (!stillCurrent()) return false; // 校验期间已过期：不启动外部程序
     if (!stillAllowed()) {
-      // 自定义后缀确认后、逐字节校验期间清单 / 记忆被移除：不继续启动。
+      // 确认后、等待本机 stat 期间清单或记忆被移除：不继续启动。
       this.log(`[open] 文件打开偏好已变更，取消启动系统程序：${stat.absolutePath}`);
       return false;
     }
@@ -16746,37 +16617,25 @@ export class ChatController implements vscode.Disposable {
     // 落会话可能等了一会儿，期间用户又敲了字：这一次已经被作废，一个字节都不发
     if (!this.isCurrentMenuQuery(viewId, controller)) return;
     const client = this.client;
-    // 一次查询冻结同一个执行目录：抑制、补列、信任门与回帧不能各自在 await 后读新值。
+    // 抑制、补列与回帧共享查询开始时的执行目录。
     const cwd = scope ? this.executionCwdOf(scope) : undefined;
-    const remoteExecution = scope?.workingDirectoryHost !== undefined;
+    const localCwd = !sessionOnly && !scope?.workingDirectoryHost && this.hasLocalDsh() && cwd && isNativeAbsolutePath(cwd)
+      ? cwd : undefined;
     const executionHostId = scope?.workingDirectoryHost?.id;
     const queryScope = {
       ...(scope ? { sessionId: scope.sessionId } : {}),
       ...(executionHostId ? { hostId: executionHostId } : {}),
       ...frameCwd(cwd),
     };
-    const isCurrent = (): boolean => this.isCurrentMenuQuery(viewId, controller) &&
+    const isCurrent = (): boolean => this.client === client && this.isCurrentMenuQuery(viewId, controller) &&
       (!scope || this.viewSessions.get(viewId) === scope.sessionId);
     // 本地 FS 预算**在首次本地 FS 操作之前**才开始计时：启动 / 恢复会话那几趟 RPC 的
-    // 时间不该吃掉本地预算。一次查询只有这一条预算，信任门、抑制判定与目录读取共用，
+    // 时间不该吃掉本地预算。一次查询只有这一条预算，抑制判定与目录读取共用，
     // 不逐步重新计时（见 `localAccess.ts`）。
     const budget = new LocalFsBudget(undefined, { signal: controller.signal });
-    /**
-     * 这次的本地发现许可（形状 + cwd 是本机目录的肯定证据）。
-     *
-     * **懒算且只算一次**：会话引用块与块已能引用的判定都不需要它，浏览入口也只在下发
-     * 候选那一帧才需要——早算就会让一次纯会话查询白等一趟本机 stat。
-     */
-    let allowed: Promise<boolean> | undefined;
-    const localAllowed = (): Promise<boolean> => {
-      allowed ??= !remoteExecution && cwd && !sessionOnly
-        ? this.localAccess.allows(cwd, budget)
-        : Promise.resolve(false);
-      return allowed;
-    };
     // 编辑过的会话标题不能再按同名文件判断「已引用」，也不具有目录浏览语义。
     const resolves = !sessionOnly && scope
-      ? await this.mentionResolves(query, budget, localAllowed, cwd)
+      ? await this.mentionResolves(query, budget, localCwd)
       : false;
     if (!isCurrent()) return;
     if (resolves) {
@@ -16821,13 +16680,11 @@ export class ChatController implements vscode.Disposable {
     // 文件那一帧是界面认「这是哪一次查询」的锚，所以它**永远先发**：这里只串起发帧
     // 顺序，两个 RPC 仍是并行的（对话候选慢，不影响文件那一帧什么时候出去）。
     const filesFrame = files.then(async (items) => {
-      // 服务器一次最多回 20 条（`maxResults` 是插件配置，多要不到），目录列举那一路
-      // 由这里把被截掉的尾巴按同一套排序补回来（见 `completeFileListing`）
-      const complete = sessionOnly
-        ? []
-        : remoteExecution
-          ? (items ?? [])
-          : await this.completeFileListing(cwd, query, items ?? [], budget, localAllowed);
+      // 服务端默认只返回前 20 条。仅本机连接补全目录，其他连接保留服务端结果。
+      if (!isCurrent()) return;
+      const complete = localCwd
+        ? await completeDirectoryListing({ cwd: localCwd, query, known: items ?? [], budget })
+        : items ?? [];
       if (!isCurrent()) return;
       this.emitToView(viewId, { type: "files/list", query, items: complete, resolved: false, ...queryScope });
     });
@@ -16894,18 +16751,11 @@ export class ChatController implements vscode.Disposable {
    *    推断——它们不相对会话 cwd，`join(cwd, …)` 会拼出用户没指的路径（见
    *    `localAccess.isNativeAbsolutePath` 的相邻判据 `unsupportedLocalPathForm`）。
    *
-   * **文件路径这一条新增同一道信任门**（用户 2026-10-18 口径）：门关时不凭本机 `stat`
-   * 抑制候选——远端 / WSL 部署下本机看到的「这个文件在」对执行世界没有意义，那种部署里
-   * 列表宁可照旧弹（`@` 仍可手写、照旧能发）。会话引用那一条不过门，继续按会话账本判。
-   *
-   * 拿不到证据（门关、没有会话工作目录、路径解析不了、`stat` 报的是未知错误）一律返回
-   * `false`：**宁可弹列表**——那块本来就可能是个要检索的片段，而把列表按住的代价是
-   * 用户彻底看不到候选。
+   * 远端不按本机路径抑制候选；会话引用仍按会话账本判断。
    */
   private async mentionResolves(
     query: string,
     budget: LocalFsBudget,
-    localAllowed: () => Promise<boolean>,
     cwd: string | undefined,
   ): Promise<boolean> {
     if (isBrowseQuery(query)) return false;
@@ -16916,68 +16766,14 @@ export class ChatController implements vscode.Disposable {
       return this.sessionCwds.has(sessionId) || this.sessions.some((row) => row.id === sessionId);
     }
     const path = mentionPathOf(query);
-    if (path === "") return false;
+    if (!cwd || path === "") return false;
     // 不支持的根 / 盘符形态（Windows 上的单根相对 `/foo`、驱动器相对 `D:foo`，以及
     // POSIX 宿主上的盘符 / 设备命名空间写法）：**不做本地推断**。它们不是相对会话 cwd
     // 的路径（`join(cwd, "/foo")` 会拼出一个用户没指的 `cwd/foo`），本机恰好同名的文件
     // 会把它误抑制成一条已解析引用。宁可弹列表：服务器候选与手写引用照旧。
-    if (unsupportedLocalPathForm(path, hostPlatform())) return false;
-    if (!(await localAllowed())) return false;
-    const absolute = isNativeAbsolutePath(path, hostPlatform()) ? path : cwd ? join(cwd, path) : undefined;
-    if (absolute === undefined) return false;
+    if (unsupportedLocalPathForm(path)) return false;
+    const absolute = isNativeAbsolutePath(path) ? path : join(cwd, path);
     return (await probeExistence(absolute, budget)) === "present";
-  }
-
-  /**
-   * 目录列举的**补全**：服务器只回前 20 条，这里把被截掉的尾巴补在它们后面。
-   *
-   * 为什么会有这个上限：官方 `WorkspaceFileSearch.list()` 在「查询是空串或以 `/` 结尾」
-   * 时走 `listDirectory`，而它末尾同样过 `rankCandidates(candidates, fragment, maxResults)`
-   * ——目录列举也被 `DEFAULT_FILE_SEARCH_MAX_RESULTS`（20）截断；全局模糊查询同样是 20 条。
-   * `maxResults` 是 dsh 插件的**配置**，不是每次请求的参数（扩展侧只能发
-   * `{ agentId, query }`），所以多要不到，只能自己补齐（见 `dsh/fileRefListing.ts`）。
-   *
-   * **服务器那 20 条一条不动、顺序不动**：只按 path 去重后往后追加。fragment 为空时
-   * 每条候选的分数都是 0（官方 `scoreCandidate` 对空查询第一行就返回 0），排序退化为
-   * 「目录在前、文件在后」+ 路径的 code-unit 比较，是确定性的——所以「服务器排好的前
-   * 20 条」正是正确顺序的前缀，拼接之后整体仍是这一个正确的字母序。
-   *
-   * **fragment 非空（用户在目录里打了筛选字）时一律不补**：那种查询服务器按 fuzzy 分数
-   * 排序，本地复现不出来，硬拼只会得到两段规则不同的清单（那一半保持原样，见
-   * `listingTarget` 的肯定证据判据）。
-   *
-   * 枚举用的是这次查询冻结的**执行目录**（服务器那次查询的根，它不一定是 VS Code 打开的文件夹）；
-   * 任何一步失败都静默退回服务器结果，`@` 列表绝不会因此变空或把错误抛上去。
-   *
-   * **工作区外的发现**（M1 绝对路径 / M3 相对 `..`）由同一趟补进来，但只在信任门通过
-   * （`outsideAllowed`）时参与。
-   */
-  private async completeFileListing(
-    cwd: string | undefined,
-    query: string,
-    items: FileRefView[],
-    budget: LocalFsBudget,
-    localAllowed: () => Promise<boolean>,
-  ): Promise<FileRefView[]> {
-    if (!cwd) return items;
-    const outsideAllowed = await localAllowed();
-    // 预算可能已经被信任门那一趟耗尽（不可达的网络 cwd）：保守不补，且**不重建 deadline**
-    // ——重建就等于把 1500ms 的总预算变成「每一步各自计时」。
-    if (!budget.usable()) return items;
-    // M2：裸 `@` 那一层多一行「上一层」（cwd 的父目录，绝对形态）。它由宿主下发、
-    // **排在服务器那几条之前**（列表顶部那一行，键盘上下第一下就够得到），只在门通过、
-    // 查询为空串、父目录在本机确实是目录时出现；cwd 就是盘根 / 共享根时不发（没有上一层），
-    // 父目录是盘根时照发（`@D:/` 是可浏览的一层）。任何一步失败都只是「没有这一行」，
-    // 服务器结果一条不动（见 `docs/design-mentions.md`「三种入口」的 M2 口径）。
-    const parent = query === "" && outsideAllowed && !items.some((item) => item.parent === true)
-      ? await parentDirectoryEntry({ cwd, budget })
-      : undefined;
-    const extra = await missingDirectoryEntries({ cwd, query, known: items, budget, outsideAllowed });
-    const head: FileRefView[] = parent
-      ? [{ path: parent.path, kind: parent.kind, parent: true }]
-      : [];
-    if (!extra.length) return [...head, ...items];
-    return [...head, ...items, ...extra.map((entry): FileRefView => ({ path: entry.path, kind: entry.kind }))];
   }
 
   // ---------- 在浏览器中打开（官方 Web UI 的入口） ----------

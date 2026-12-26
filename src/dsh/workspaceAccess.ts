@@ -2,13 +2,12 @@ import * as vscode from "vscode";
 import type { WorkspaceRequest, WorkspaceResult } from "../shared/workspaceManagement";
 import { upperDriveLetter } from "../shared/workspacePath";
 import type { DshClient } from "./client";
-import { LocalAccessGate, LocalFsBudget } from "./localAccess";
+import { isLocalDirectory } from "./localAccess";
 import type { WorkspaceManager } from "./workspaceManager";
 
 /** 工作区管理不借用聊天的换根动作。选择器只授予本页向本次连接提交该路径的资格。 */
 export class WorkspaceAccess {
   private readonly chosen = new Set<string>();
-  private readonly gate = new LocalAccessGate();
 
   private localCandidate(path: string): boolean {
     return this.chosen.has(path) || (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
@@ -37,7 +36,7 @@ export class WorkspaceAccess {
         })) ?? [];
         if (!current()) return stale;
         if (!uri) return reply;
-        if (uri.scheme !== "file" || !await this.gate.allows(uri.fsPath, new LocalFsBudget())) return denied;
+        if (uri.scheme !== "file" || !await isLocalDirectory(uri.fsPath)) return denied;
         if (!current()) return stale;
         const path = upperDriveLetter(uri.fsPath);
         this.chosen.add(path);
@@ -49,7 +48,7 @@ export class WorkspaceAccess {
         const listed = () => this.localCandidate(path) || manager.items?.some(item => item.folders?.includes(path));
         // 禁止按服务端提供的 UNC 路径主动连接共享；本地根或用户亲自选择的目录除外。
         if (/^[/\\]{2}/u.test(path) && !this.localCandidate(path)) return denied;
-        if (!listed() || !await this.gate.allows(path, new LocalFsBudget())) return denied;
+        if (!listed() || !await isLocalDirectory(path)) return denied;
         if (!current() || !listed()) return stale;
         await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(path));
         return reply;

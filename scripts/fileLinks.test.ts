@@ -345,12 +345,7 @@ console.log("fileLinks: 词表 = 本轮 produced ∪ deliverables ✓");
     /case "openFile": \{[\s\S]*?message\.real === true/.test(controller),
     "openFile 帧要把 real 标记传给宿主（缺省只读，显式才尝试本机原件）",
   );
-  assert.ok(
-    /private async openRealFile\(/.test(controller) &&
-      /isLocalAbsolutePath\(stat\.absolutePath, platform\)/.test(controller) &&
-      /sameBytes\(remote\.data, localBytes\)/.test(controller),
-    "本机原件打开要有本机路径形态、本机存在性与字节身份校验",
-  );
+  // 原件的本机连接、路径和文件类型判断由 localPath.test.ts 运行真实控制器验证。
 
   const ipc = read("src", "shared", "ipc.ts");
   assert.ok(

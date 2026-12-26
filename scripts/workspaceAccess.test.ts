@@ -135,19 +135,23 @@ assert.equal((await action({ kind: "pick" })).error, "stale");
 assert.equal((await action({ kind: "pick" }, "a", management()!.generation)).error, "denied");
 assert.equal((await action({ kind: "check", folders: [other] }, "a", management()!.generation)).error, "denied");
 
-// 仅放宽当前客户端的 127.0.0.1，不按地址前缀、路径、用户名或 DNS 名判断。
+// 目录管理和会话目录选择使用同一条当前连接判据。
 const epoch = management()!.generation;
 const pick = () => action({ kind: "pick" }, "a", epoch);
 for (const url of [
-  "invalid", "ftp://127.0.0.1", "http://localhost", "http://127.0.0.2", "http://127.0.0.1.example.org",
+  "invalid", "ftp://127.0.0.1", "http://localhost.example.org", "http://127.0.0.1.example.org",
   "http://127.0.0.1@example.org", "https://example.org/127.0.0.1",
 ]) {
   client.baseUrl = url;
   assert.equal(management()!.local, false, url);
+  assert.equal(workspace().canPickOther, false, url);
   assert.equal((await pick()).error, "denied", url);
 }
-client.baseUrl = "https://127.0.0.1:3080/dsh";
-assert.equal(management()!.local, true, "HTTPS 回环地址允许本机目录操作");
+for (const url of ["https://127.0.0.1:3080/dsh", "http://localhost", "http://127.0.0.2", "http://[::1]"]) {
+  client.baseUrl = url;
+  assert.equal(management()!.local, true, url);
+  assert.equal(workspace().canPickOther, true, url);
+}
 client.baseUrl = "http://127.0.0.1:3080";
 Object.assign(vscode.workspace, { isTrusted: false });
 assert.equal((await pick()).error, "denied", "未受信任窗口");

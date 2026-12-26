@@ -12,7 +12,7 @@
  *    2026-10-10 报的「显示不全，像有个上限值」。本模块把被截掉的尾巴**按同一套语义**
  *    补回来（不重排服务器那 20 条，只往后追加）。
  * 2. **工作区外的发现**（见 `docs/design-mentions.md`「工作区外的发现范围」，M1 / M3）：
- *    信任门（`localAccess.ts` 的 `LocalAccessGate`）通过时，绝对路径与含 `..` 段的相对
+ *    仅本机连接调用此模块，绝对路径与含 `..` 段的相对
  *    查询由本模块自己出清单。越界这一侧**服务器恒为空**（任何含 `/` 的查询都走官方
  *    `resolveDisplayDirectory` 的越界拒绝），所以两份规则不同的清单不会同时存在。
  *
@@ -42,7 +42,7 @@
  * 相对 `D:foo/`、设备命名空间与不完整 UNC）在 `listingTarget` 就判假，三条路都不走
  * （见 `localAccess.unsupportedLocalPathForm`）。
  *
- * 任何失败（目录不存在 / 不可读 / 权限 / 断链 / 超时 / 查询已作废）一律静默回退空表：
+ * 任何失败（目录不存在 / 不可读 / 权限 / 断链 / 超时 / 查询已作废）一律保留服务器结果：
  * `@` 列表宁可少几条，也绝不能变空或把错误抛上去。Windows 宿主的 UNC 与映射盘只在用户
  * 显式输入时访问，不扫描网络邻居。
  */
@@ -183,25 +183,21 @@ export function listingTarget(
 }
 
 /**
- * 列出 `query` 这个目录里**服务器没返回**的条目（按官方顺序，已去重）。
+ * 保留服务器顺序并补齐目录条目。只有成功列出当前目录后才加「上一层」，无需预查 cwd。
  *
  * @param options.cwd 会话的**工作目录**（服务器那次查询的根；它不一定是 VS Code 打开的
  *                    文件夹——`@` 引用按会话的 cwd 列，见官方 `list()` 的
  *                    `agent.session.header.cwd`）。
  * @param options.query 这次 `@` 的查询串（未归一）。
  * @param options.known 服务器已经返回的条目：一条不动，只在它们之后追加。
- * @param options.budget 本次查询的本地 FS 预算（与信任门共用一条，见 `localAccess.ts`）。
- * @param options.outsideAllowed 信任门是否通过；**不通过时越界（绝对 / 含 `..` 段）一律
- *                    不参与**——那种部署下本机列出的东西不能保证执行世界读得到。
+ * @param options.budget 与路径抑制判定共用的本地 FS 预算。
  * @param options.platform / options.fs 测试注入（形态与 FS）。
- * @returns 要追加在服务器结果之后的条目；不由本地补、或任何一步失败时是空表。
  */
-export async function missingDirectoryEntries(options: {
+export async function completeDirectoryListing(options: {
   cwd: string;
   query: string;
-  known: readonly FileRefEntry[];
+  known: FileRefEntry[];
   budget?: LocalFsBudget;
-  outsideAllowed?: boolean;
   platform?: HostPlatform;
   fs?: FsProbe;
 }): Promise<FileRefEntry[]> {
@@ -211,19 +207,16 @@ export async function missingDirectoryEntries(options: {
   const budget = options.budget ?? new LocalFsBudget();
   try {
     const target = listingTarget(query, platform);
-    if (!target) return [];
-    if (!budget.usable()) return [];
-    if (target.scope !== "inside" && options.outsideAllowed !== true) return [];
-    if (target.scope === "inside" && !cwd) return [];
+    if (!target || !budget.usable()) return known;
     const excluded = new Set(EXCLUDED_DIRECTORY_NAMES);
     // 目录前缀里出现被排除的目录名：服务器对这次查询直接回空表，这里不补
     // （否则等于把服务器刻意隐掉的目录又捞回列表）
-    if (target.prefix.split("/").some((segment) => excluded.has(segment))) return [];
+    if (target.prefix.split("/").some((segment) => excluded.has(segment))) return known;
 
     const absolute = await resolveListingDirectory({ cwd, target, budget, fs, platform });
-    if (absolute === undefined) return [];
+    if (absolute === undefined) return known;
     const listing = await withinBudget(budget, () => fs.readdir(absolute));
-    if (!listing.ok) return [];
+    if (!listing.ok) return known;
 
     const candidates: FileRefEntry[] = [];
     const includeDot = target.fragment.startsWith(".");
@@ -242,17 +235,20 @@ export async function missingDirectoryEntries(options: {
 
     const ranked = rankOutsideCandidates(candidates, target.fragment);
     const listed = new Set(known.map((entry) => entry.path));
-    return ranked.filter((entry) => !listed.has(entry.path)).slice(0, MAX_COMPLETED_ENTRIES);
+    const extra = ranked.filter((entry) => !listed.has(entry.path)).slice(0, MAX_COMPLETED_ENTRIES);
+    const parent = query === "" && !known.some(entry => entry.parent)
+      ? await parentDirectoryEntry({ cwd, budget, platform, fs }) : undefined;
+    return parent ? [parent, ...known, ...extra] : [...known, ...extra];
   } catch {
     // 目录不存在 / 不可读 / 权限失败：静默退回服务器结果（调用方原样返回它的列表）
-    return [];
+    return known;
   }
 }
 
 /**
  * 工作区根的**「上一层」行**（M2，`{ path, kind: "directory", parent: true }` 的 path）。
  *
- * 只在裸 `@`（查询为空串）且信任门通过时由宿主下发，作为那一层候选的第一条；`cwd` 就是
+ * 只在本机裸 `@`（查询为空串）时由宿主下发，作为那一层候选的第一条；`cwd` 就是
  * 盘根（或 UNC 共享根）时没有上一层，返回 `undefined`。父目录是盘根时照发——`@D:/` 是
  * 可浏览的一层。父目录用**绝对形态**（用户在那儿看到的路径就是真路径）。
  */

@@ -254,7 +254,7 @@ console.log("fileLinkPaths: 渲染 href 保真、悬停按执行世界归一 ✓
     "目录引用展开走同一条规则（悬停与动作不能指向两个目录）",
   );
   // 归一只是拼写容忍，不是另开一条读取通道：仍先过 `workspaceFiles.stat`，本机原件
-  // 档仍要本机一致性校验（见 fileLinks.test.ts 的同组断言）。
+  // 档还要检查连接与本机文件（见 localPath.test.ts）。
   assert.ok(
     /message\.link === true \? this\.sessionFilePath\(scope, message\.path\) : message\.path/.test(controller),
     "正文链接仍交给 sessionFilePath 解析（帧里的原始拼写不可信）",

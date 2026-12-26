@@ -392,8 +392,7 @@ export function rankCandidates(
   }
   const files: MentionCandidate[] = [...items];
   const refs: MentionCandidate[] = isDirectoryQuery(trigger.query) ? [] : [...sessions];
-  // 宿主已经下发了「上一层」行（裸 `@` 且信任门通过时，它由 `dsh/controller.ts` 的
-  // `completeFileListing` 挂成 `items[0]`）：原样留着——它本来就是这一层的首行，
+  // 本机裸 `@` 的「上一层」由宿主的 `completeDirectoryListing` 放在首行，
   // 界面**不再自己合成一条**，否则同一个目标会在列表里出现两行「..」。
   if (files.some(isParentCandidate)) return [...files, ...refs];
   // 界面自己合成的「上一层」：`cwd` 传下去，含 `..` 段的相对查询才知道往上还能走几层
@@ -521,7 +520,7 @@ export interface CandidateRow {
  * 这一条候选是不是**「返回上一层」行**。
  *
  * 两个来源同形：界面自己合成的（`rankCandidates`，进了子目录时的 `..`）与宿主下发的
- * （裸 `@` 且信任门通过时由 `completeFileListing` 放在 `items[0]`）。渲染、动作与排序
+ * （本机裸 `@` 由 `completeDirectoryListing` 放在 `items[0]`）。渲染、动作与排序
  * 都只读这一个判据，不各推一遍。
  */
 function isParentCandidate(candidate: MentionCandidate): boolean {

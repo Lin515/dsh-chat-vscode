@@ -1,40 +1,20 @@
 /**
- * 本地文件系统访问层：`@` 发现的**信任门**、有界等待与全局未完成操作上限。
- *
- * 为什么需要它：工作区外的 `@` 发现（见 `docs/design-mentions.md`「工作区外的发现范围」）
- * 只有在**执行世界就是本机**时才成立——`dshChat.url` 指向别的机器、或 `dshChat.command`
- * 里跑的是 WSL 时，本机列出的路径在那边可能不存在、或是另一个同名文件。门由宿主独家
- * 持有（界面没有文件系统），两条判据缺一即关：
- *
- * 1. **形状**：服务器报的会话 cwd 必须是**宿主平台的原生绝对形态**
- *    （见 {@link isNativeAbsolutePath}）。POSIX 形态的 cwd 在 Windows 宿主上直接判假——
- *    否则 `Uri.file("/")` 会落到 `C:\`，把远端世界误判成本机；
- * 2. **证据**：该 cwd 在本机 `stat` 出来是**目录**（{@link LocalAccessGate.allows}）。
- *
- * 这是**启发式**的门，不是执行世界的身份认证：同路径的另一台机器它认不出来（那种
- * 部署下本机恰好有同名目录时两边会混），本模块不宣称能识别所有远端部署。
- *
- * 另一条硬约束是**等待有界**：UNC / 映射盘上的 stat 可能挂到几十秒，而 libuv 默认只有
- * 4 个 FS worker——挂住几个就把扩展宿主其它文件操作一起拖住。于是：
+ * 本机文件系统访问层：限制等待时间与未完成操作数量。UNC / 映射盘上的 stat 可能挂到几十秒，
+ * 占满 libuv 默认的 4 个 FS worker 后，扩展宿主的其他文件操作也会被阻塞。
  *
  * - {@link LocalFsBudget}：一条查询链路一条预算（默认 {@link LOCAL_FS_BUDGET_MS}），
- *   信任门检查、抑制判定、路径逐段检查与目录读取**共用同一条**，不逐步重新计时；
+ *   抑制判定、路径逐段检查与目录读取共用同一条，不逐步重新计时；
  * - {@link withinBudget}：所有本地 FS 调用都从它走。全局（跨窗口、跨查询）最多
  *   {@link MAX_PENDING_FS_OPS} 个底层操作在飞；超时只放弃**等待**，槽位要等底层操作
  *   自己结算才释放——「未完成操作有界」就是这条：迟到的结果一律丢弃，不会再起新的；
  * - 排队等槽的调用在预算耗尽或查询作废时**连底层操作都不启动**。
- *
- * 缓存：门的结果按 **cwd 串**缓存（容量 {@link GATE_CACHE_LIMIT}，超出按插入顺序淘汰）。
- * 会话 cwd 变化（切会话、换目录）是另一个键，自然重算。**只有肯定的通过结果进缓存**，
- * absent / unknown / 超时都不缓存——网络短暂恢复后下一次查询还能再试，不会把一次
- * 抖动永久钉成「这个 cwd 不可用」。迟到结果按 cwd 键写，不会污染别的 cwd 的判定。
  */
 import { lstat, readdir, stat } from "node:fs/promises";
 
 /**
  * 本地 FS 查询总预算（毫秒）。
  *
- * 覆盖信任门存在性检查、抑制判定、路径逐段检查与目录读取：一次 `@` 查询里
+ * 覆盖抑制判定、路径逐段检查与目录读取：一次 `@` 查询里
  * 这些步骤共用同一个截止时刻，任何一步都不能把它推后。超时回退服务端已有结果。
  */
 export const LOCAL_FS_BUDGET_MS = 1500;
@@ -47,9 +27,6 @@ export const LOCAL_FS_BUDGET_MS = 1500;
  * 用户敲字时不会因为一个不可达的共享盘整个宿主卡住。
  */
 export const MAX_PENDING_FS_OPS = 2;
-
-/** 门缓存容量（键 = cwd 串）。缓存只在会话 cwd 反复切换时有用，不需要更大。 */
-export const GATE_CACHE_LIMIT = 64;
 
 /**
  * 一条查询链路的本地 FS 预算。
@@ -212,8 +189,7 @@ export async function withinBudget<T>(
   if (timer) clearTimeout(timer);
   if (onAbort) budget.signal?.removeEventListener("abort", onAbort);
   // 收场时**再查一次**：事件循环被别的活阻塞时 deadline 可能早就过了（微任务先于
-  // 定时器跑），或这次查询已被作废——那种情况下底层操作「恰好先回来」也不算证据，
-  // 否则一个过期的 ok 会被写进门的缓存。
+  // 定时器跑），或这次查询已被作废——那种情况下底层操作「恰好先回来」也不算证据。
   if (outcome.ok && !budget.usable()) return budgetFailure(budget);
   return outcome;
 }
@@ -349,50 +325,9 @@ export async function probeExistence(
   return outcome.reason === "error" ? classifyFsFailure(outcome.error) : "unknown";
 }
 
-/**
- * 信任门：服务器报的会话 cwd 是不是**本机**上一个真实存在的目录。
- *
- * 门是「执行世界就是本机」的启发式肯定证据（见文件头：不是身份认证）。结果按 cwd 串
- * 缓存，**只缓存通过**；缓存有界。
- */
-export class LocalAccessGate {
-  private readonly cache = new Set<string>();
-  private readonly platform: HostPlatform;
-  private readonly fs: FsProbe;
-
-  constructor(options: { platform?: HostPlatform; fs?: FsProbe } = {}) {
-    this.platform = options.platform ?? hostPlatform();
-    this.fs = options.fs ?? nodeFsProbe;
-  }
-
-  /**
-   * 这一条 cwd 能不能把发现范围扩到本机文件系统。
-   *
-   * 形状先过（{@link isNativeAbsolutePath}，零 FS 成本），再用本机 `stat` 找证据：
-   * 只有明确 `isDirectory()` 才算通过。abs/unknown/超时/作废一律判关，且**不进缓存**。
-   */
-  async allows(cwd: string, budget: LocalFsBudget): Promise<boolean> {
-    if (!isNativeAbsolutePath(cwd, this.platform)) return false;
-    // 预算已耗尽 / 这次查询已作废时不给通过结果：作废查询不该拿到门，更不该把
-    // 它算成一次「用过门」（缓存写入只发生在下面那次真实的 stat 之后）
-    if (!budget.usable()) return false;
-    if (this.cache.has(cwd)) return true;
-    const outcome = await withinBudget(budget, () => this.fs.stat(cwd));
-    if (!outcome.ok || !outcome.value.isDirectory()) return false;
-    this.remember(cwd);
-    return true;
-  }
-
-  /** 当前缓存条数（测试与诊断用）。 */
-  get size(): number {
-    return this.cache.size;
-  }
-
-  private remember(cwd: string): void {
-    if (this.cache.size >= GATE_CACHE_LIMIT) {
-      const oldest = this.cache.values().next().value;
-      if (oldest !== undefined) this.cache.delete(oldest);
-    }
-    this.cache.add(cwd);
-  }
+/** 只检查用户要选择或定位的目录是否可用，不用它推断 DSH 在哪里。 */
+export async function isLocalDirectory(path: string): Promise<boolean> {
+  if (!isNativeAbsolutePath(path)) return false;
+  const result = await withinBudget(new LocalFsBudget(), () => nodeFsProbe.stat(path));
+  return result.ok && result.value.isDirectory();
 }

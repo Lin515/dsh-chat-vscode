@@ -26,7 +26,7 @@ export const EXTERNAL_OPEN_PATH_ENV = "DSH_CHAT_EXTERNAL_OPEN_PATH";
  *   在访问本机文件系统之前拦截，避免把网络共享上的同名文件当成「本机原件」；
  * - `drive-colon`：Windows 盘符路径中盘符之后还出现冒号（目录或文件名的备用数据流）。
  *
- * VS Code 本机原件（`vscodeReal`）档不使用这条门禁：它沿用原来的路径形态与逐字节校验规则。
+ * VS Code 本机原件（`vscodeReal`）档不使用这条系统程序专属限制。
  */
 export type ExternalPathRejection = "unc" | "drive-colon";
 
@@ -79,7 +79,7 @@ export interface ExternalOpenCommand {
  *   根本不弹选择器。rundll32 会一直运行到用户选完或关闭对话框，随后以 0 退出（取消不算失败）。
  * - macOS 用 `open <path>`，Linux 用 `xdg-open <path>`；只有默认程序一档。
  *
- * 调用方必须只传已经过本机存在性与内容一致性校验的绝对路径。
+ * 调用方只传本机连接下已确认存在的普通文件绝对路径。
  */
 export function buildExternalOpenCommand(
   platform: NodeJS.Platform,

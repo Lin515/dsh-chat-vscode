@@ -33,7 +33,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   listingTarget,
-  missingDirectoryEntries,
+  completeDirectoryListing,
   parentDirectoryEntry,
   outsideRank,
   type FileRefEntry,
@@ -102,7 +102,7 @@ for (const dir of ["OutDir", "adir", "sub2", join("sub2", "qqdir")]) {
 for (const file of ["Zeta.ts", "alpha.ts", "sub2/qq", "sub2/qqnotes.txt", "sub2/anoqq.txt", "sub2/q1q.txt", "sub2/x.txt", "sub2/.hidden"]) {
   await writeFile(join(outside, ...file.split("/")), "x\n");
 }
-/** 绝对形态的前缀（正斜杠）：与 `missingDirectoryEntries` 产出的 path 同形。 */
+/** 绝对形态的前缀（正斜杠）：与 `completeDirectoryListing` 产出的 path 同形。 */
 const outsidePrefix = `${outside.replaceAll("\\", "/")}/`;
 const OUTSIDE_LISTING = ["OutDir", "adir", "sub2", "Zeta.ts", "alpha.ts"];
 /** `sub2` 这一层：目录在前、再按 code-unit（`.` 开头的条目在筛选词为空时跳过）。 */
@@ -112,7 +112,8 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
 
 // ---------- 1. 枚举与排序 ----------
 {
-  const all = await missingDirectoryEntries({ cwd: root, query: "", known: [] });
+  const [parent, ...all] = await completeDirectoryListing({ cwd: root, query: "", known: [] });
+  assert.strictEqual(parent?.parent, true);
   assert.deepStrictEqual(
     paths(all),
     ROOT_LISTING,
@@ -130,49 +131,44 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
 
   // 服务器只回了前 3 条（真实场景是它的 20 条上限）：尾巴按同一顺序追加在后面
   const known = ROOT_LISTING.slice(0, 3).map((path) => ({ path, kind: path.includes(".") ? ("file" as const) : ("directory" as const) }));
-  const tail = await missingDirectoryEntries({ cwd: root, query: "", known });
+  const result = await completeDirectoryListing({ cwd: root, query: "", known });
+  assert.deepStrictEqual(result.slice(1, 4), known);
   assert.deepStrictEqual(
-    paths(tail),
-    ROOT_LISTING.slice(3),
-    "补齐的尾巴必须是整份列举里还没被服务器列出的那一段（顺序一致）",
-  );
-  assert.deepStrictEqual(
-    [...paths(known), ...paths(tail)],
+    paths(result.slice(1)),
     ROOT_LISTING,
     "「服务器结果 + 补齐的尾巴」拼起来就是完整且正确的字母序列表",
   );
 
   // 服务器给的不是前缀时也只按 path 去重：它那几条一条不动，其余按序补在后面
   const partial: FileRefEntry[] = [{ path: "alpha.ts", kind: "file" }];
-  const rest = await missingDirectoryEntries({ cwd: root, query: "", known: partial });
-  assert.ok(!paths(rest).includes("alpha.ts"), "服务器已经给过的 path 不再重复补（按 path 去重）");
+  const merged = await completeDirectoryListing({ cwd: root, query: "", known: partial });
   assert.deepStrictEqual(
-    [...paths(partial), ...paths(rest)],
+    paths(merged.slice(1)),
     ["alpha.ts", "Dir1", "adir", "big", "sub", "Zeta.ts", "_under.ts", "beta.ts", "gamma.ts"],
     "服务器结果的顺序与位置一个都不动，补齐的条目按自己的排序跟在后面",
   );
 
   // 子目录列举：路径带上前缀，且用户已经进去的点目录照常列（点开头的跳过只针对条目名）
   assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: root, query: "sub/", known: [] })),
+    paths(await completeDirectoryListing({ cwd: root, query: "sub/", known: [] })),
     ["sub/inner", "sub/A.txt", "sub/b.txt"],
     "进了子目录时列的是它的内容（前缀带上、'.dot' 跳过、目录不带结尾斜杠）",
   );
   assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: root, query: ".cache/", known: [] })),
+    paths(await completeDirectoryListing({ cwd: root, query: ".cache/", known: [] })),
     [".cache/inside.ts"],
     "用户已经进去的点目录照常列（跳过点开头只针对**条目名**，不是用户进去的那个目录）",
   );
   // 反斜杠写法（Windows 提示符下用户手输 / 服务端先归一）：与正斜杠逐字同一条路
   assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: root, query: "sub\\", known: [] })),
+    paths(await completeDirectoryListing({ cwd: root, query: "sub\\", known: [] })),
     ["sub/inner", "sub/A.txt", "sub/b.txt"],
     "反斜杠先归一成 `/` 再切目录前缀（候选路径一律正斜杠，官方同样先归一）",
   );
 
   // 一次补全的**兜底**上限（防「几万条的目录把整份列举塞进一帧」）：界面自己那道渲染上限
   // 更小（`CANDIDATE_LIST_LIMIT`），所以这个界只在病态大的目录上生效，不影响正常目录补全
-  const big = await missingDirectoryEntries({ cwd: root, query: "big/", known: [] });
+  const big = await completeDirectoryListing({ cwd: root, query: "big/", known: [] });
   assert.strictEqual(big.length, 1000, `一次最多补 1000 条（兜底上限），现在补了 ${big.length} 条`);
   assert.strictEqual(big[0].path, "big/f0000.txt", "兜底截断保留的是排序之后的**前**一段");
   assert.strictEqual(big[big.length - 1].path, "big/f0999.txt", "截断点落在排序过的顺序里（不是读盘顺序）");
@@ -199,7 +195,7 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
   for (const query of ["a", "sub/a", "sub/ab", "alp"]) {
     assert.strictEqual(listingTarget(query), undefined, `"${query}" 不是本地补全（fragment 非空，工作区内）`);
     assert.deepStrictEqual(
-      await missingDirectoryEntries({ cwd: root, query, known: [] }),
+      await completeDirectoryListing({ cwd: root, query, known: [] }),
       [],
       `"${query}" 由服务器按 fuzzy 分数排序，本地不补（补了就是两段不同规则的清单）`,
     );
@@ -209,38 +205,28 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
 // ---------- 3. 失败一律静默退回 ----------
 {
   assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: root, query: "nope/", known: [] }),
+    await completeDirectoryListing({ cwd: root, query: "nope/", known: [] }),
     [],
     "目录不存在时不抛错，只是不补",
   );
   assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: root, query: "../", known: [] }),
-    [],
-    "信任门没通过时越界路径不列（拿不到「执行世界就是本机」的证据就不动手）",
-  );
-  assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: root, query: `${outsidePrefix}`, known: [], outsideAllowed: true })),
-    OUTSIDE_LISTING.map((path) => `${outsidePrefix}${path}`),
-    "信任门通过后绝对路径照列（M1）——这是越界发现的正题",
-  );
-  assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: root, query: "node_modules/", known: [] }),
+    await completeDirectoryListing({ cwd: root, query: "node_modules/", known: [] }),
     [],
     "被排除的目录前缀：服务器对这次查询直接回空表，本地也不许把它捞回来",
   );
   assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: "", query: "", known: [] }),
+    await completeDirectoryListing({ cwd: "", query: "", known: [] }),
     [],
     "没有会话工作目录就无从列举（不是错误，是不补）",
   );
   assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: join(root, "nope"), query: "", known: [] }),
+    await completeDirectoryListing({ cwd: join(root, "nope"), query: "", known: [] }),
     [],
     "工作目录本身不存在时也不抛错",
   );
   // 服务器回空表 + 不是目录列举 ⇒ 结果仍是空表（不许凭本地枚举把列表「补」出来）
   assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: root, query: "zzz", known: [] }),
+    await completeDirectoryListing({ cwd: root, query: "zzz", known: [] }),
     [],
     "服务器回空表时原样返回（不抛错、也不凭空造候选）",
   );
@@ -345,7 +331,7 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
     };
     c.newSessionCwd = cwd;
     const client = fakeClient(serverItems);
-    c.client = client as never;
+    Object.assign(c, { client, target: { kind: "desktop" } });
     c.connection = "connected";
     return { c, frames, client };
   }
@@ -394,21 +380,18 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
     assert.strictEqual(frame?.cwd, root, "files/list 帧要带上这次查询的会话 cwd（悬停完整路径的解析基准）");
   }
 
-  // 4a2. 门关时不下发「上一层」行（cwd 在本机判不出「是目录」：工作目录不存在）
+  // 4a2. 非回环连接不向服务端清单混入本机文件或「上一层」。
   {
     const serverItems: FileRefEntry[] = [{ path: "only.ts", kind: "file" }];
-    const { c, frames } = makeController(join(root, "gone"), serverItems);
+    const { c, frames, client } = makeController(root, serverItems);
+    Object.assign(c, { target: { kind: "external" } });
+    Object.assign(client, { baseUrl: "https://remote.example" });
     c.bindView("v1");
     await c.newSession("v1");
     frames.length = 0;
     await c.handle({ type: "queryFiles", query: "" }, "v1");
     const items = lastItems(frames, "v1", "");
-    assert.deepStrictEqual(paths(items), ["only.ts"], "门关时服务器结果原样下发");
-    assert.strictEqual(
-      items.some((item) => item.parent === true),
-      false,
-      "门关时不下发「上一层」行：本机拿不到「这个 cwd 是目录」的肯定证据，就不做本地发现",
-    );
+    assert.deepStrictEqual(items, serverItems, "非回环连接原样下发服务器结果");
   }
 
   // 4b. 服务器回空表 + fragment 非空 → 帧里就是空表（不抛错、不凭空补）
@@ -446,7 +429,7 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
     assert.deepStrictEqual(
       paths(lastItems(frames, "v1", outsidePrefix)),
       OUTSIDE_LISTING.map((path) => `${outsidePrefix}${path}`),
-      "信任门通过（cwd 是本机真目录）时，绝对路径查询的候选由本地出",
+      "本机连接下，绝对路径查询由本机补列",
     );
     assert.ok(
       client.calls.some((call) => call.method === "fileReferences/list"),
@@ -459,18 +442,17 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
 {
   // M1：绝对路径目录列举（前缀是那条绝对路径，目录行不带结尾斜杠）
   assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: root, query: outsidePrefix, known: [], outsideAllowed: true })),
+    paths(await completeDirectoryListing({ cwd: root, query: outsidePrefix, known: [] })),
     OUTSIDE_LISTING.map((path) => `${outsidePrefix}${path}`),
     "绝对路径列举：目录在前、文件在后，路径前缀就是查询里那一段",
   );
   // 反斜杠写法同样归一（Windows 手输）
   assert.deepStrictEqual(
     paths(
-      await missingDirectoryEntries({
+      await completeDirectoryListing({
         cwd: root,
         query: outside.replaceAll("/", "\\") + "\\",
         known: [],
-        outsideAllowed: true,
       }),
     ),
     OUTSIDE_LISTING.map((path) => `${outsidePrefix}${path}`),
@@ -478,13 +460,13 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
   );
   // M3：相对 `..` 允许越出 cwd（cwd 在 root/sub 里，`../` 列的是 root）
   assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: join(root, "sub"), query: "../", known: [], outsideAllowed: true })),
+    paths(await completeDirectoryListing({ cwd: join(root, "sub"), query: "../", known: [] })),
     ROOT_LISTING.map((path) => `../${path}`),
     "相对 `..` 越出工作目录：列的是 cwd 的父目录，前缀保留 `../`",
   );
   // `..` 只在段的位置上才算：`a..b/` 是普通目录名
   assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: join(root, "sub"), query: "a..b/", known: [], outsideAllowed: true }),
+    await completeDirectoryListing({ cwd: join(root, "sub"), query: "a..b/", known: [] }),
     [],
     "名字里含 `..` 但不是 `..` 段：仍走工作区内那条路（目录不存在 → 空表）",
   );
@@ -492,7 +474,7 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
   // 临时目录名无关——「路径包含」那一档才只可能来自候选自己的路径
   const sub2Cwd = join(outside, "sub2");
   const filtered = paths(
-    await missingDirectoryEntries({ cwd: sub2Cwd, query: "../sub2/qq", known: [], outsideAllowed: true }),
+    await completeDirectoryListing({ cwd: sub2Cwd, query: "../sub2/qq", known: [] }),
   );
   assert.deepStrictEqual(
     filtered,
@@ -505,12 +487,12 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
   );
   // 文件名以 `.` 开头：筛选词本身以 `.` 开头时照列（官方 `!fragment.startsWith('.')` 同判据）
   assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: sub2Cwd, query: "../sub2/.h", known: [], outsideAllowed: true })),
+    paths(await completeDirectoryListing({ cwd: sub2Cwd, query: "../sub2/.h", known: [] })),
     ["../sub2/.hidden"],
     "筛选词以 `.` 开头时点开头的条目照列（与官方同判据）",
   );
   assert.deepStrictEqual(
-    paths(await missingDirectoryEntries({ cwd: sub2Cwd, query: "../sub2/", known: [], outsideAllowed: true })),
+    paths(await completeDirectoryListing({ cwd: sub2Cwd, query: "../sub2/", known: [] })),
     SUB2_LISTING.map((path) => `../sub2/${path}`),
     "筛选词为空时点开头的条目跳过（`.hidden` 不在），目录仍排在前面",
   );
@@ -518,7 +500,7 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
   await mkdir(join(outside, "node_modules"), { recursive: true });
   await writeFile(join(outside, "node_modules", "dep.js"), "x\n");
   assert.deepStrictEqual(
-    await missingDirectoryEntries({ cwd: root, query: `${outsidePrefix}node_modules/`, known: [], outsideAllowed: true }),
+    await completeDirectoryListing({ cwd: root, query: `${outsidePrefix}node_modules/`, known: [] }),
     [],
     "越界侧同样不把被排除的目录捞回来（要引用具体路径仍可把完整路径打全）",
   );
@@ -638,11 +620,10 @@ const budget = () => new LocalFsBudget();
   });
   for (const query of ["/foo/", "D:foo/", "//server/"]) {
     assert.deepStrictEqual(
-      await missingDirectoryEntries({
+      await completeDirectoryListing({
         cwd: "D:/",
         query,
         known: [],
-        outsideAllowed: true,
         platform: WINDOWS,
         fs: noProbe.probe,
         budget: budget(),
@@ -655,11 +636,10 @@ const budget = () => new LocalFsBudget();
   // 所以它同样一次 FS 调用都不发（否则会去 stat 一个根本不是共享的根）
   for (const query of ["//?/UNC/server/share/", "//./C:/dev/"]) {
     assert.deepStrictEqual(
-      await missingDirectoryEntries({
+      await completeDirectoryListing({
         cwd: "/home/u",
         query,
         known: [],
-        outsideAllowed: true,
         platform: "posix",
         fs: noProbe.probe,
         budget: budget(),
@@ -678,11 +658,10 @@ const budget = () => new LocalFsBudget();
   // 形态判据直接判假，**一次 FS 调用都不许发**——「不探测未输入的共享」在形态这一层成立
   const bare = fakeFs({ stats: { "/": "dir" } });
   assert.deepStrictEqual(
-    await missingDirectoryEntries({
+    await completeDirectoryListing({
       cwd: "//server/share",
       query: "//server/",
       known: [],
-      outsideAllowed: true,
       platform: WINDOWS,
       fs: bare.probe,
       budget: budget(),
@@ -700,11 +679,10 @@ const budget = () => new LocalFsBudget();
   });
   assert.deepStrictEqual(
     paths(
-      await missingDirectoryEntries({
+      await completeDirectoryListing({
         cwd: "//server/share",
         query: "//server/share/dev/",
         known: [],
-        outsideAllowed: true,
         platform: WINDOWS,
         fs: unc.probe,
         budget: budget(),
@@ -717,11 +695,10 @@ const budget = () => new LocalFsBudget();
 
   // 设备 / 扩展长度命名空间本轮不支持：显式判假，绝不按普通 UNC 去探测 `\\?\UNC\`
   assert.deepStrictEqual(
-    await missingDirectoryEntries({
+    await completeDirectoryListing({
       cwd: "D:/dev",
       query: "//?/UNC/server/share/",
       known: [],
-      outsideAllowed: true,
       platform: WINDOWS,
       fs: unc.probe,
       budget: budget(),
@@ -736,11 +713,10 @@ const budget = () => new LocalFsBudget();
     listing: { "D:/link/other": [{ name: "x.txt", kind: "file" }] },
   });
   assert.deepStrictEqual(
-    await missingDirectoryEntries({
+    await completeDirectoryListing({
       cwd: "D:/proj",
       query: "D:/link/other/",
       known: [],
-      outsideAllowed: true,
       platform: WINDOWS,
       fs: link.probe,
       budget: budget(),
@@ -752,11 +728,10 @@ const budget = () => new LocalFsBudget();
   // `link/..` 那种写法：`path.resolve` 会先吃掉 link，逐段检查必须自己处理 `..`
   const linkUp = fakeFs({ stats: { "D:/": "dir", "D:/link": "symlink", "D:/link/other": "dir" } });
   assert.deepStrictEqual(
-    await missingDirectoryEntries({
+    await completeDirectoryListing({
       cwd: "D:/proj",
       query: "D:/link/other/../",
       known: [],
-      outsideAllowed: true,
       platform: WINDOWS,
       fs: linkUp.probe,
       budget: budget(),
@@ -768,11 +743,10 @@ const budget = () => new LocalFsBudget();
   // 相对 `..`：父目录本身是符号链接同样拒绝（`dirname` 之后仍要 lstat）
   const linkParent = fakeFs({ stats: { "D:/link": "symlink", "D:/link/proj": "dir" } });
   assert.deepStrictEqual(
-    await missingDirectoryEntries({
+    await completeDirectoryListing({
       cwd: "D:/link/proj",
       query: "../",
       known: [],
-      outsideAllowed: true,
       platform: WINDOWS,
       fs: linkParent.probe,
       budget: budget(),
@@ -789,11 +763,10 @@ const budget = () => new LocalFsBudget();
   });
   assert.deepStrictEqual(
     paths(
-      await missingDirectoryEntries({
+      await completeDirectoryListing({
         cwd: "D:/dev/proj",
         query: "../../../../",
         known: [],
-        outsideAllowed: true,
         platform: WINDOWS,
         fs: rootStop.probe,
         budget: budget(),
@@ -806,11 +779,10 @@ const budget = () => new LocalFsBudget();
 
   // 不存在的目录：静默空表，不抛错
   assert.deepStrictEqual(
-    await missingDirectoryEntries({
+    await completeDirectoryListing({
       cwd: "D:/dev",
       query: "D:/nope/",
       known: [],
-      outsideAllowed: true,
       platform: WINDOWS,
       fs: rootStop.probe,
       budget: budget(),
@@ -868,7 +840,7 @@ const budget = () => new LocalFsBudget();
 }
 
 {
-  // 排序的档位纯函数：同档内目录优先、再 code-unit 由 `missingDirectoryEntries` 收口，
+  // 排序的档位纯函数：同档内目录优先、再 code-unit 由 `completeDirectoryListing` 收口，
   // 这里钉档位本身（越界侧的五档近似）
   const file = (path: string): FileRefEntry => ({ path, kind: "file" });
   assert.strictEqual(outsideRank(file("D:/x/no"), "no"), 0);

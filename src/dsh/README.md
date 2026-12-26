@@ -46,7 +46,6 @@
 - [remoteFileAddress.ts](<remoteFileAddress.ts>) — 资源 URI 的「连接 + 会话 + 路径」编码与 basename（纯字符串）。
 - [remoteFileSync.ts](<remoteFileSync.ts>) — 资源观察核心（不依赖 vscode）：版本→稳定递增 mtime、同 URI 引用计数、删除后保留观察并可恢复、单飞轮询与有界表。
 - [remoteFileSystem.ts](<remoteFileSystem.ts>) — VS Code 只读虚拟文件系统 provider：按原连接 id 解析、普通文件走二进制 RPC、change feed + 有界 restat。
-- [localPath.ts](<localPath.ts>) — 本机原件档的纯判据：平台路径形态与字节一致性比较；连接类型不参与准入，本机同路径内容一致才按本机原件打开。
 - [externalOpen.ts](<externalOpen.ts>) — 各平台可用的打开方式、偏好对象读写纯函数与外部程序命令构造。VS Code 只读副本与 `vscodeReal` 本机原件两档在所有平台与远端窗口都提供，外部方式只在非远端按平台提供。仅接受通过校验的本机原件（拒绝 UNC）；Windows 默认程序用固定 PowerShell 文本及子进程环境传递路径，「用其他程序打开」把路径作为独立参数交给 `rundll32.exe shell32.dll,OpenAs_RunDLL`（ShellExecute 的 `OpenAs` 动词只对未关联扩展名存在），macOS `open`、Linux `xdg-open` 用独立参数。
 - [preferenceStore.ts](<preferenceStore.ts>) — 特殊偏好的共用持久化：权威内存值、读取信任与串行写入；写入失败保留旧值，下一次成功写入恢复信任。
 - [fileOpenPreferences.ts](<fileOpenPreferences.ts>) — 文件打开偏好（类型增删、打开方式记忆与 `openRealFileOnClick` 单击开关）的存储、规范化与迁移；只读旧用户级 `dshChat.fileOpenChoices` / `dshChat.openRealFileOnClick` 显式值一次，旧存储缺开关字段时也迁移一次。
@@ -55,8 +54,8 @@
 ## 附件、引用与图片
 
 - [references.ts](<references.ts>) — 附件与引用模型，不内联文件正文。
-- [fileRefListing.ts](<fileRefListing.ts>) — 本地目录列举：工作区内空查询 / 尾斜杠的尾巴补全，以及信任门通过后的工作区外发现（M1 绝对路径 / M2 根目录「上一层」行 / M3 相对 `..`）；逐段拒绝符号链接段，不支持的根 / 盘符形态（单根相对、驱动器相对、设备命名空间）在纯字符串判据处就拒绝。
-- [localAccess.ts](<localAccess.ts>) — `@` 发现的本地访问层：一条查询一条有界预算、全局未完成 FS 操作上限，cwd 原生形态 + 本机目录证据组成的信任门（只缓存肯定通过），以及「哪些路径写法不做本地解释」的形态判据（`unsupportedLocalPathForm`）。
+- [fileRefListing.ts](<fileRefListing.ts>) — 本机连接的 `@` 目录补全：保留服务端顺序，补齐目录条目，支持绝对路径、根目录「上一层」与相对 `..`；逐段拒绝符号链接。
+- [localAccess.ts](<localAccess.ts>) — 本机路径形态与目录可用性检查、`@` 查询的文件系统等待预算及全局未完成操作上限。
 - [attachments.ts](<attachments.ts>) — 接入分类、限额、去重与内容块；进不了内容块的图片在这里判为「按文件上传」（`notInlined` 记原因），见[附件设计](<../../docs/design-attachments.md>)。接入会话门（没有会话整批拒收）与宿主 `send` 兜底在 `controller.ts`。
 - [attachmentLifecycle.ts](<attachmentLifecycle.ts>) — 附件唯一归属表、上传轮次与提交租约。
 - [attachmentOpen.ts](<attachmentOpen.ts>) — 打开附件的临时副本命名 / 落盘与内容身份索引。
@@ -77,7 +76,7 @@
 - [supervisorRunner.ts](<supervisorRunner.ts>) — VS Code Node 的 detached + unref 启动器。
 - [supervisorErrors.ts](<supervisorErrors.ts>) — 互不阻断的文件 / 广播错误上报。
 - [runtimeResolve.ts](<runtimeResolve.ts>) — VS Code 自带 Node 定位，不依赖 PATH。
-- [connectTarget.ts](<connectTarget.ts>) — 激活选路：可达外部优先（外部 TLS 错误选外部且不回退），其后是 DSH TCP 可达的内部、可接入桌面端、仅存活内部守护进程，最后按内部到桌面端启动；目标粘性。归属到目标的 `targetForOwnership` 与目标到自定义 CA 的 `caFileForTarget` / `TargetCaFiles`（桌面端无 CA）。
+- [connectTarget.ts](<connectTarget.ts>) — 激活选路：可达外部优先（外部 TLS 错误选外部且不回退），其后是 DSH TCP 可达的内部、可接入桌面端、仅存活内部守护进程，最后按内部到桌面端启动；目标粘性。`targetForOwnership` 映射连接归属，`caFileForTarget` / `TargetCaFiles` 选择自定义 CA（桌面端无 CA），`isLocalDsh` 按当前目标与外部回环地址判断是否为本机连接。
 - [connectionAttempts.ts](<connectionAttempts.ts>) — 轮次、客户端身份、收场意图与创建 seam；`newClient(target, baseUrl, token)` 按目标从 `caFiles` 取 CA，底层仍只用 `DshClientFactory`。
 - [plaintextHttpConsent.ts](<plaintextHttpConsent.ts>) — 明文 HTTP + 自定义 CA 时发送凭据前的确认判据、生命周期内许可缓存与过期应答作废；不 import vscode，不落盘。
 - [browserSession.ts](<browserSession.ts>) — 自铸浏览器会话凭据（名字推导、票构造、密钥扫描）。

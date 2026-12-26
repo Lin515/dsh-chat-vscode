@@ -1,13 +1,7 @@
 /**
- * 本地 FS 访问层（`src/dsh/localAccess.ts`）：有界等待、全局未完成操作上限与信任门。
- *
- * 这一层是「工作区外的发现」的地基（见 `docs/design-mentions.md`「信任门」与「补充决策」）：
- *
- * - **一次查询一条预算**（默认 1500ms），信任门、抑制判定、路径检查与目录读取共用；
+ * 本地 FS 访问层：抑制判定、路径检查和目录读取共用一次查询预算。
  * - **全局未完成操作有上界**：Node 的 fs 调用取消不了，UNC / 映射盘挂死时只能放弃等待、
- *   把槽位留给底层操作自己结算，否则 libuv 默认那 4 个 FS worker 会被连续输入的探针占满；
- * - **门只缓存肯定的通过结果**：超时 / 未知 / 不存在的 cwd 不进缓存，网络短暂恢复后还能
- *   再试；迟到（查询已作废 / 预算已耗尽）的 ok 结果不许写缓存。
+ *   把槽位留给底层操作自己结算，否则 libuv 默认的 4 个 FS worker 会被连续输入的探针占满。
  *
  * 全部用注入的假 FS 或纯计算，不碰真实磁盘、不连任何共享。
  *
@@ -16,10 +10,8 @@
 import assert from "node:assert";
 import {
   classifyFsFailure,
-  GATE_CACHE_LIMIT,
   isNativeAbsolutePath,
   LOCAL_FS_BUDGET_MS,
-  LocalAccessGate,
   LocalFsBudget,
   MAX_PENDING_FS_OPS,
   pendingFsOperations,
@@ -59,12 +51,11 @@ function statOnly(handler: (path: string) => Promise<FsStatsLike>): FsProbe {
   };
 }
 
-console.log("localAccess: 有界等待 / 全局未完成上限 / 信任门");
 
 // ---------- 1. 预算：一条查询一条，不逐步重置 ----------
 {
   const budget = new LocalFsBudget(100);
-  assert.strictEqual(LOCAL_FS_BUDGET_MS, 1500, "总预算是 1500ms（覆盖信任门、抑制判定与目录读取）");
+  assert.strictEqual(LOCAL_FS_BUDGET_MS, 1500, "总预算是 1500ms");
   assert.ok(budget.remaining() <= 100 && budget.remaining() > 0, "剩余时间随构造时刻起算");
   assert.strictEqual(budget.expired(), false, "刚建出来没过期");
   assert.strictEqual(budget.usable(), true, "既没过期也没作废时可用");
@@ -205,7 +196,7 @@ console.log("localAccess: 有界等待 / 全局未完成上限 / 信任门");
   assert.strictEqual(pendingFsOperations(), baseline, "收尾后槽位全部归还（不留隐式依赖）");
 }
 
-// ---------- 4. 作废 / 过期后的 ok 结果一律丢弃（不许写缓存） ----------
+// ---------- 4. 作废 / 过期后的 ok 结果一律丢弃 ----------
 {
   // 4a. 已启动后作废：立刻收场，槽位等底层结算
   const controller = new AbortController();
@@ -240,7 +231,7 @@ console.log("localAccess: 有界等待 / 全局未完成上限 / 信任门");
   assert.deepStrictEqual(
     await late,
     { ok: false, reason: "timeout" },
-    "收场时再查一次预算：过期之后回来的 ok 不算证据（否则会被写进门的缓存）",
+    "收场时再查一次预算：过期之后回来的 ok 不算证据",
   );
 }
 
@@ -323,136 +314,4 @@ console.log("localAccess: 有界等待 / 全局未完成上限 / 信任门");
   assert.strictEqual(unsupportedLocalPathForm("", "posix"), false, "空串不是形态问题（由调用方各自判空）");
 }
 
-// ---------- 7. 信任门：形状 + 证据 + 缓存 ----------
-{
-  /**
-   * 建一个记账的门：`handler` 是这次 stat 的答案，`calls()` 是真实发出去的 stat 次数。
-   */
-  const build = (handler: () => Promise<FsStatsLike>) => {
-    let calls = 0;
-    const instance = new LocalAccessGate({
-      platform: "win32",
-      fs: statOnly(async () => {
-        calls += 1;
-        return handler();
-      }),
-    });
-    return { instance, calls: () => calls };
-  };
-
-  // 7a. 形状不过：一次 FS 调用都不发
-  {
-    const shape = build(async () => stats("dir"));
-    for (const cwd of ["/home/u/proj", "//server", "D:", "relative/path", ""]) {
-      assert.strictEqual(await shape.instance.allows(cwd, new LocalFsBudget(1000)), false, `"${cwd}" 形状不过 → 门关`);
-    }
-    assert.strictEqual(shape.calls(), 0, "形状判据零 FS 成本（不拿不像本机路径的 cwd 去 stat）");
-  }
-
-  // 7b. 证据：只有明确是目录才算通过；不存在 / 不是目录 / 权限问题 / 超时一律判关
-  {
-    const dir = build(async () => stats("dir"));
-    assert.strictEqual(await dir.instance.allows("D:/dev/proj", new LocalFsBudget(1000)), true, "本机真目录 → 门开");
-    assert.strictEqual(dir.instance.size, 1, "通过的结果进缓存");
-    assert.strictEqual(await dir.instance.allows("D:/dev/proj", new LocalFsBudget(1000)), true);
-    assert.strictEqual(dir.calls(), 1, "同一条 cwd 第二次直接命中缓存（不再 stat）");
-  }
-  const denials: [string, () => Promise<FsStatsLike>][] = [
-    ["文件", async () => stats("file")],
-    ["不存在", async () => {
-      throw missing("ENOENT");
-    }],
-    ["权限问题", async () => {
-      throw missing("EACCES");
-    }],
-  ];
-  for (const [name, handler] of denials) {
-    const denied = build(handler);
-    assert.strictEqual(await denied.instance.allows("D:/dev/proj", new LocalFsBudget(1000)), false, `${name} → 门关`);
-    assert.strictEqual(denied.instance.size, 0, `${name} 不进缓存（网络 / 权限抖动之后还能再试）`);
-    assert.strictEqual(await denied.instance.allows("D:/dev/proj", new LocalFsBudget(1000)), false);
-    assert.strictEqual(denied.calls(), 2, `${name} 第二次仍要重新 stat（负结果不缓存）`);
-  }
-  {
-    // 挂死的 stat：超时收场，但槽位仍挂在它手里（不提前释放）；用**可释放的** deferred
-    // 而不是永久 pending 的 Promise——否则这个槽位会一直占到用例结束，后面几节隐式
-    // 依赖「还剩一个空槽」而自己不知道（见 7d 与第 3b 节）。
-    const baseline = pendingFsOperations();
-    let releaseSlow: ((value: FsStatsLike) => void) | undefined;
-    const slow = build(() => new Promise<FsStatsLike>((resolve) => {
-      releaseSlow = resolve;
-    }));
-    assert.strictEqual(await slow.instance.allows("D:/dev/proj", new LocalFsBudget(10)), false, "超时 → 门关");
-    assert.strictEqual(slow.instance.size, 0, "超时同样不缓存");
-    assert.ok(releaseSlow, "前提：底层 stat 真的启动过（超时只放弃等待，不取消底层操作）");
-    assert.strictEqual(pendingFsOperations(), baseline + 1, "槽位仍挂在未结算的底层操作上");
-    releaseSlow?.(stats("dir"));
-    await tick();
-    assert.strictEqual(pendingFsOperations(), baseline, "底层结算后归还槽位");
-  }
-
-  // 7c. 作废 / 耗尽的预算不给通过结果：缓存命中也一样
-  {
-    const cached = build(async () => stats("dir"));
-    assert.strictEqual(await cached.instance.allows("D:/dev/proj", new LocalFsBudget(1000)), true);
-    const controller = new AbortController();
-    const budget = new LocalFsBudget(1000, { signal: controller.signal });
-    controller.abort();
-    assert.strictEqual(
-      await cached.instance.allows("D:/dev/proj", budget),
-      false,
-      "已经作废的查询不许拿到门（哪怕缓存里就是通过）",
-    );
-    assert.strictEqual(await cached.instance.allows("D:/dev/proj", new LocalFsBudget(0)), false, "预算耗尽同理");
-  }
-
-  // 7d. FS 启动后作废、随后才回来：不许允许、也不许写缓存
-  //
-  // 「启动了」这一步必须**等到**：`allows` 返回后立刻 abort 时，`withinBudget` 还停在
-  // `await acquireSlot(...)` 那一跳上，底层 stat 一次都没跑——那样这条断言测的是
-  // 「作废前就没启动」，槽位与缓存两条都空转（见第 3b 节：那才是「排队者作废不启动」）。
-  {
-    const baseline = pendingFsOperations();
-    let releaseStat: ((value: FsStatsLike) => void) | undefined;
-    let markStarted: (() => void) | undefined;
-    const began = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    const gateSlow = new LocalAccessGate({
-      platform: "win32",
-      fs: statOnly(() => {
-        markStarted?.();
-        return new Promise<FsStatsLike>((resolve) => {
-          releaseStat = resolve;
-        });
-      }),
-    });
-    const controller = new AbortController();
-    const budget = new LocalFsBudget(10_000, { signal: controller.signal });
-    const pending = gateSlow.allows("D:/dev/proj", budget);
-    await began;
-    assert.ok(releaseStat, "前提：底层 stat 已经启动（这时才谈得上「作废后仍占槽」）");
-    assert.strictEqual(pendingFsOperations(), baseline + 1, "未结算的 stat 占着一个槽位");
-    controller.abort();
-    assert.strictEqual(await pending, false, "作废立刻收场（不等那次 stat）");
-    assert.strictEqual(pendingFsOperations(), baseline + 1, "槽位仍在底层操作手里（不提前释放）");
-    releaseStat?.(stats("dir"));
-    await tick();
-    assert.strictEqual(pendingFsOperations(), baseline, "底层结算后归还槽位");
-    assert.strictEqual(gateSlow.size, 0, "迟到的肯定结果不许写进缓存（它属于一条已作废的查询）");
-  }
-
-  // 7e. 缓存有界（按插入顺序淘汰最老的）
-  {
-    const bounded = build(async () => stats("dir"));
-    for (let index = 0; index < GATE_CACHE_LIMIT + 5; index += 1) {
-      await bounded.instance.allows(`D:/dev/p${index}`, new LocalFsBudget(1000));
-    }
-    assert.strictEqual(bounded.instance.size, GATE_CACHE_LIMIT, "缓存条数有上界");
-    const before = bounded.calls();
-    assert.strictEqual(await bounded.instance.allows("D:/dev/p0", new LocalFsBudget(1000)), true);
-    assert.strictEqual(bounded.calls(), before + 1, "最早那条已被淘汰：再问一次要重新查盘");
-  }
-}
-
-console.log("localAccess: 有界等待 / 全局未完成上限 / 信任门 ✓");
+console.log("localAccess: 有界等待 / 全局未完成上限 / 路径形态 ✓");

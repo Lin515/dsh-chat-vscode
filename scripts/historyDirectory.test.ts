@@ -225,7 +225,7 @@ function makeHarness(seed: Row[], options: { folders?: string[]; dir?: string } 
   const c = controller as unknown as Internals;
   if (options.dir !== undefined) c.newSessionCwd = options.dir;
   const client = fakeClient(seed);
-  c.client = client as never;
+  Object.assign(c, { client, target: { kind: "internal" } });
   c.connection = "connected";
   return { c, client, frames, globalState, workspaceState };
 }
@@ -1286,7 +1286,7 @@ function stubConnectWait(h: Harness, during: () => Promise<void>): void {
   const h = makeHarness([{ sessionId: "used-B", cwd: DIR_B }], { folders: [] });
   await bindAndRefresh(h, "v1");
   assert.strictEqual(h.c.viewSessions.get("v1"), undefined, "前置：窗口未绑定、没有目录");
-  // 用户选的目录要过本机身份门（`LocalAccessGate` 的 `stat`）：夹具必须是本机真实目录，
+  // 选中的路径必须是本机真实目录，
   // 不能拿 `C:\work\alpha` 这种只存在于服务端会话行里的假路径。
   const picked = mkdtempSync(join(tmpdir(), "dsh-chat-picked-"));
   const dialog = stubDialog([picked]);

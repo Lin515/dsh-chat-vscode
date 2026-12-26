@@ -703,22 +703,18 @@ export const MESSAGES = {
     zh: "此会话正在远端执行主机上运行，不能添加本机文件引用",
     en: "This session runs on a remote execution host, so local file references cannot be added",
   },
-  /**
-   * 按修饰键打开本机原件失败：路径形态不是本机绝对路径、本机文件缺失、大小或字节
-   * 不一致、超过逐字节校验上限、编辑器打开失败。随后已按只读预览打开，措辞要说明
-   * 不是“文件不存在”（Path 的 not-found 另走 `fileNotFound`）。
-   */
+  /** 非本机连接或本机原件不可用时回退只读；Host 明确报缺失另走 `fileNotFound`。 */
   realFileUnavailable: {
-    zh: "无法打开可编辑的本机原件（本机文件缺失、内容不一致或无法校验），已按只读方式打开",
-    en: "The editable local original is not available (missing, different content, or could not be verified); opened read-only instead",
+    zh: "无法打开本机原件，改为打开只读副本。",
+    en: "The local original is unavailable. Opening a read-only copy instead.",
   },
   /**
    * 外部程序档（选择器里的系统默认 / 其他程序，以及清单内 Ctrl/Cmd）失败：目标没有
    * 通过本机校验。只提示，不回退只读，不创建临时副本。启动失败另走 `openExternalFailed`。
    */
   externalFileUnavailable: {
-    zh: "外部程序只能打开已验证的本机原件。未打开此文件。",
-    en: "External apps can only open verified local originals. This file was not opened.",
+    zh: "外部程序只能打开本机原件。未打开此文件。",
+    en: "External apps can only open local originals. This file was not opened.",
   },
   producedMore: { zh: (count: number) => `+ ${count} 个文件`, en: (count: number) => `+ ${count} file${count === 1 ? "" : "s"}` },
   openFileAria: { zh: (name: string) => `打开文件 ${name}`, en: (name: string) => `Open file ${name}` },
@@ -1733,8 +1729,8 @@ export const MESSAGES = {
   /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
   filePreferencesOpenRealLabel: { zh: "单击时打开本机原件", en: "Open local originals on click" },
   filePreferencesOpenRealDescription: {
-    zh: "开启后，普通单击文件链接等入口默认在 VS Code 中打开本机原件；原件不存在或校验未通过时提示并回退到只读副本。正文清单内的类型不受此开关影响，可在下方单独配置。",
-    en: "When enabled, a plain click on a file link opens the local original in VS Code. If the original is missing or fails verification, a notice appears and the read-only copy opens instead. File types in the body list are unaffected by this toggle; configure them separately below.",
+    zh: "开启后，单击文件链接默认在 VS Code 中打开本机原件。连接远端 DSH 或原件不可用时，改为打开只读副本并提示。下方列出的文件类型可单独配置，不受此开关影响。",
+    en: "Click a file link to open the local original in VS Code. If DSH is remote or the original is unavailable, VS Code shows a notice and opens a read-only copy instead. File types listed below use their own settings.",
   },
   filePreferencesListTitle: { zh: "已配置的文件类型", en: "Configured file types" },
   filePreferencesFilterNoMatch: { zh: "没有匹配的文件类型。", en: "No matching file types." },

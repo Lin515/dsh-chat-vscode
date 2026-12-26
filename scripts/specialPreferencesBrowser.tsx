@@ -219,13 +219,13 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(
       zh.filePreferencesOpenRealDescription ===
-        "开启后，普通单击文件链接等入口默认在 VS Code 中打开本机原件；原件不存在或校验未通过时提示并回退到只读副本。正文清单内的类型不受此开关影响，可在下方单独配置。",
-      "顶部开关中文说明逐字（新句）",
+        "开启后，单击文件链接默认在 VS Code 中打开本机原件。连接远端 DSH 或原件不可用时，改为打开只读副本并提示。下方列出的文件类型可单独配置，不受此开关影响。",
+      "顶部开关中文说明包含远端只读回退",
     );
     check(
       en.filePreferencesOpenRealDescription ===
-        "When enabled, a plain click on a file link opens the local original in VS Code. If the original is missing or fails verification, a notice appears and the read-only copy opens instead. File types in the body list are unaffected by this toggle; configure them separately below.",
-      "顶部开关英文说明逐字（新句）",
+        "Click a file link to open the local original in VS Code. If DSH is remote or the original is unavailable, VS Code shows a notice and opens a read-only copy instead. File types listed below use their own settings.",
+      "顶部开关英文说明包含远端只读回退",
     );
     check(
       zh.filePreferencesOpenRealDescription.includes("VS Code") &&

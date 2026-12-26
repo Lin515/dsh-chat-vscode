@@ -131,7 +131,7 @@
 - [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
 - [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口与正文发帧：点击动作、悬停标题、策略、词典、平台标签，覆盖正文清单（普通单击固定 choose、Alt 只发 real:true、恒显示两档提示）、辅助 Markdown、直接按钮、改动入口及开关关闭 / 开启下的悬停提示。
 - [patchDiffJump.test.ts](<patchDiffJump.test.ts>) — 多文件补丁目标到 diff hunk 的定位：绝对 / 相对、Windows / POSIX 路径、同一文件多 hunk、移动目标、无对应改动与唯一后缀认领。
-- [localPath.test.ts](<localPath.test.ts>) — 本机原件一致性准入：平台路径 / 字节纯判据，以及真控制器的外部连接按内容打开、不一致零误读、超限与缺大小回退、原连接只读回退。
+- [localPath.test.ts](<localPath.test.ts>) — 本机原件打开：内部、桌面端与外部回环地址，非回环不探测同名文件，大文件与缺失大小不预读，原连接只读回退。
 - [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文文件打开的控制器测试：选择与取消、扩展名清单与记忆（只读副本 / 本机原件两档）、旧设置迁移、绑定过期、VS Code 档本机原件 / 只读与回退、外部原件校验与跨平台启动命令。
 - [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — 文件打开端口和单步选择框的 jsdom 点击回归：各入口发帧、悬停、多文件补丁目标的节点内跳转与修饰键、勾选、取消及新请求重置。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。
@@ -176,9 +176,9 @@
 - [presetMatch.test.ts](<presetMatch.test.ts>) — 配置项 `dshChat.agentPreset` 认 id 也认显示名（中英两名、撞名取第一个、认不出原样传）。
 - [agentPresetChipBrowser.test.ts](<agentPresetChipBrowser.test.ts>) / [agentPresetChipBrowser.tsx](<agentPresetChipBrowser.tsx>) — 预设胶囊的连点行为：回帧前改点回旧档（或连点两档）时末次选择照样发出，在途与生效值去重由宿主负责；独立 jsdom 真实点击生产组件，不连接真实 DSH。
 - [mentionCandidates.test.ts](<mentionCandidates.test.ts>) — `@` 候选两条帧：文件先到先渲染、对话各自结算；判定位 `resolved` 与 `query` 同一批收下、换查询即归零；宿主下发的「上一层」行保持首行且不重复合成；工作区外筛选的五档近似与两道上限的关系。
-- [fileRefListing.test.ts](<fileRefListing.test.ts>) — `@` 目录列举补全与工作区外发现：服务器 20 条上限之外的尾巴按官方同一套排序补齐、信任门关时不扩越界、绝对路径（M1）与相对 `..`（M3）的列举与档位筛选、宿主下发的「上一层」行（M2，帧内 `items[0]` 与门关不发）、不支持的根 / 盘符形态零 FS 调用，以及注入 fs 的 UNC / 符号链接段 / 盘根边界（真盘临时目录 + 真控制器）。
-- [localAccess.test.ts](<localAccess.test.ts>) — 本地 FS 访问层：一条查询一条 1500ms 预算（不逐步重置）、全局未完成操作上限（挂死操作只放弃等待、槽位等底层结算）、排队者的接棒与「作废 / 预算耗尽后不启动」、作废 / 过期后的 ok 结果不写缓存，以及信任门的形态、只缓存肯定通过与「哪些路径写法不做本地解释」。
-- [mentionResolve.test.ts](<mentionResolve.test.ts>) — 「光标所在的 `@` 块已经能引用到内容时不弹列表」的宿主侧判据：路径在盘上 / 带行号区间 / 对话引用 token，裸会话 id 必须照旧弹，远端主机或信任门关闭时不凭本机 stat 抑制，同目录换主机丢弃旧候选，盘符裸写是浏览入口且不查对话候选，不支持的根形态（`/foo`）不按 cwd 推断（真控制器 + 真盘临时目录）。
+- [fileRefListing.test.ts](<fileRefListing.test.ts>) — `@` 目录补全与工作区外发现：服务端顺序与去重、绝对路径与相对 `..`、父目录行、UNC / 符号链接 / 盘根边界，非回环连接只保留服务端结果。
+- [localAccess.test.ts](<localAccess.test.ts>) — 本机 FS 访问：每次查询共用 1500ms 预算、全局未完成操作上限、排队与作废、过期结果丢弃及路径形态判据。
+- [mentionResolve.test.ts](<mentionResolve.test.ts>) — `@` 候选抑制：本机路径、行号区间与会话引用；非回环连接或远端执行主机不按本机同名路径抑制，换主机丢弃旧候选，盘符裸写与不支持的根形态不误判。
 - [mentionNav.test.ts](<mentionNav.test.ts>) — `@` / `/` 补全规则集、「上一层」导航（工作区内回退、M2 宿主下发行、M3 含 `..` 的段算术与根止步、陈旧帧不掺入其候选）、`@` 块的两层判定（块认得出来 + 抑制门：浏览入口恒弹、判定说能引用就不弹；带引号空格目录解包整块）、刷新期间原地留屏（只换一次内容、留屏期间键位与点击冻结、换块与触发词消失后不复用）、焦点回到输入框算新编辑动作、目录块整段替换与候选行的悬停完整路径；斜杠链接定位草稿或插入命令后复用原生补全，无额外筛选框，官方描述双语；完整命令 / 技能块内（含名字中间与末尾、从参数区移回）不主动弹，半截前缀仍弹，显式请求例外；执行真实请求 effect 验证包装标点命令的定位、聚焦与筛选，真实 hook 与同一 nativeEvent 的 ESC 兜底链覆盖组字放行。
 - [mentionLinks.test.ts](<mentionLinks.test.ts>) — 正文里 `@` 引用的判定：文件 / 目录按形状，会话按「草稿里的原始 token」或「已发出消息的 `sessionRefs` 清单」两种来路。
 - [mentionLinksUi.test.ts](<mentionLinksUi.test.ts>) — 引用与目录确认的斜杠渲染成行内链接，覆盖命令筛选/技能文件打开分派、路径与会话区间排除、官方六项双语及原文回退、包装标点与路径边界、`.mention-link` 行内样式。

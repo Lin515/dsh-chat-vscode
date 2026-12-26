@@ -9,7 +9,7 @@
  * 单步取消，错视图 / 错 id /
  * 非法字段 / 清单外选项拒绝与重放防护，提示替换，ready 重载 / 窗口销毁 / 换连接 / 销毁
  * 清理，Host stat 路径伪装，UNC 与盘符冒号，Remote-SSH 窗口，工作区配置覆盖隔离，
- * 本机逐字节校验失败、Host 身份不一致、启动失败与过期，以及仅成功后保存的全局记忆。
+ * 非本机连接、本机文件不可用、启动失败与过期，以及仅成功后保存的全局记忆。
  *
  * 只测本地、离线部分：不启动 DSH、不真的调用 PowerShell / WPS / 浏览器，不写磁盘。
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
@@ -354,10 +354,7 @@ console.log("fileOpenChoice: 系统默认程序 / OpenAs 命令构造与子进�
 const VIEW = "open-choice-view";
 const OTHER_VIEW = "open-choice-other-view";
 const SESSION = "open-choice-session";
-const DATA = new Uint8Array([1, 2, 3, 4]);
-const VERIFY_LIMIT = 8 * 1024 * 1024;
-
-type StaleWhen = "hostStat" | "choice" | "localRead" | "hostRead" | "docLoad" | "showDoc";
+type StaleWhen = "hostStat" | "choice" | "localStat" | "docLoad" | "showDoc";
 type StaleTarget = "client" | "hostFiles" | "view" | "binding" | "closeRebuild";
 
 interface Scenario {
@@ -381,14 +378,9 @@ interface Scenario {
   failSave?: boolean;
   localMissing?: boolean;
   localSize?: number;
-  localData?: Uint8Array;
-  localReadFails?: boolean;
+  localDirectory?: boolean;
   missingSize?: boolean;
   statBytes?: number;
-  hostData?: Uint8Array;
-  readStat?: { absolutePath?: string; version?: string; bytes?: number };
-  readOffset?: number;
-  readEof?: boolean;
   /** 覆盖发往 handle 的 openFile 帧字段（undefined 表示去掉该键）。 */
   frame?: Record<string, unknown>;
   /** 假客户端的 getJson（带 changes 坐标的场景用）。 */
@@ -401,9 +393,9 @@ interface Scenario {
   removedExtensions?: string[];
   /** 原生警告确认框的应答（默认取消）；异步实现可在确认期间改偏好。 */
   onWarning?: (ctx: PromptContext, call: WarningCallRecord) => unknown;
-  /** 本机读取字节时触发（用于模拟逐字节校验期间偏好被移除）。 */
-  onLocalRead?: (ctx: PromptContext) => Promise<void> | void;
-  /** 覆盖 DSH 客户端地址，证明外部准入不按连接类型判断。 */
+  /** 模拟本机 stat 期间偏好被移除。 */
+  onLocalStat?: (ctx: PromptContext) => Promise<void> | void;
+  /** 外部 DSH 的实际连接地址。 */
   baseUrl?: string;
   /** 窗口是否为远端（Remote-SSH / WSL / 容器）。 */
   remoteName?: string;
@@ -494,13 +486,12 @@ async function scenario(options: Scenario = {}) {
   let localReads = 0;
   let hostReads = 0;
   let hostStats = 0;
-  const readOptions: unknown[] = [];
-  const localSize = options.localSize ?? options.statBytes ?? DATA.length;
+  const localSize = options.localSize ?? options.statBytes ?? 4;
   const hostStat: { absolutePath: string; version: string; bytes?: number } = {
     absolutePath,
     version: "v1",
   };
-  if (!options.missingSize) hostStat.bytes = options.statBytes ?? DATA.length;
+  if (!options.missingSize) hostStat.bytes = options.statBytes ?? 4;
 
   let internals!: ControllerInternals;
   let ctx!: PromptContext;
@@ -583,21 +574,10 @@ async function scenario(options: Scenario = {}) {
       maybeExpire("hostStat");
       return requestAbsolute === hostStat.absolutePath ? hostStat : { ...hostStat, absolutePath: requestAbsolute };
     },
-    async readBytes(sessionId: string, requested: string, readOptionsArg?: unknown) {
-      assert.strictEqual(sessionId, SESSION);
-      assert.strictEqual(requested, absolutePath, "Host readBytes 必须针对 stat 确认的同一条绝对路径");
-      hostReads++;
-      readOptions.push(readOptionsArg);
-      maybeExpire("hostRead");
-      return {
-        stat: { ...hostStat, ...(options.readStat ?? {}) },
-        data: options.hostData ?? DATA,
-        offset: options.readOffset ?? 0,
-        eof: options.readEof ?? true,
-      };
-    },
+    async readBytes() { hostReads++; },
   };
   const controller = Object.assign(Object.create(ChatController.prototype), {
+    target: { kind: "external" },
     client: {
       baseUrl: options.baseUrl ?? "http://127.0.0.1:3456",
       async getJson(url: string) {
@@ -695,16 +675,12 @@ async function scenario(options: Scenario = {}) {
     fs: {
       async stat() {
         localStats++;
+        maybeExpire("localStat");
+        await options.onLocalStat?.(ctx);
         if (options.localMissing) throw new Error("fixture: local missing");
-        return { type: vscode.FileType.File, size: localSize };
+        return { type: options.localDirectory ? vscode.FileType.Directory : vscode.FileType.File, size: localSize };
       },
-      async readFile() {
-        localReads++;
-        maybeExpire("localRead");
-        if (options.onLocalRead) await options.onLocalRead(ctx);
-        if (options.localReadFails) throw new Error("fixture: local read failed");
-        return options.localData ?? DATA;
-      },
+      async readFile() { localReads++; },
     },
   });
   vscode.workspace.openTextDocument = async (uri: unknown) => {
@@ -791,6 +767,7 @@ async function scenario(options: Scenario = {}) {
     .filter((entry) => entry.frame.type === "ui/fileOpenPrompt")
     .map((entry) => entry.target);
   assert.strictEqual(quickPickCalls.length, 0, "单步模态链路不得再调用原生 showQuickPick");
+  assert.strictEqual(hostReads + localReads, 0, "打开方式判断不得预读 Host 或本机文件内容");
   const pendingRequests = (controller as unknown as ControllerInternals).fileOpenRequests.size;
   return {
     path: basePath,
@@ -808,7 +785,6 @@ async function scenario(options: Scenario = {}) {
     localReads,
     hostReads,
     hostStats,
-    readOptions,
     settingsUpdates: stateWrites
       .filter((update) => update.key === "fileOpenPreference")
       .map((update) => ({ ...update })),
@@ -852,9 +828,6 @@ async function scenario(options: Scenario = {}) {
     assert.strictEqual(realResult.opened.length, 1);
     assert.strictEqual(realResult.opened[0]!.scheme, "file", `vscodeReal 直接打开本机原件（real=${real}）`);
     assert.strictEqual(realResult.localStats, 1);
-    assert.strictEqual(realResult.localReads, 1);
-    assert.strictEqual(realResult.hostReads, 1);
-    assert.strictEqual((realResult.readOptions[0] as { maxBytes?: number }).maxBytes, VERIFY_LIMIT);
     assert.deepStrictEqual(realResult.external, []);
     assert.deepStrictEqual(realResult.notifications, []);
   }
@@ -933,9 +906,8 @@ async function scenario(options: Scenario = {}) {
 // 6d. 选择器里的 VS Code 本机原件项：本机校验失败仍回退只读副本并提示 realFileUnavailable。
 for (const bad of [
   { localMissing: true },
-  { localData: new Uint8Array([1, 2, 3, 5]) },
-  { hostData: new Uint8Array([1, 2, 3, 5]) },
-  { missingSize: true },
+  { localDirectory: true },
+  { baseUrl: "https://remote.example" },
 ] as Scenario[]) {
   for (const real of [false, true]) {
     const result = await scenario({ openWith: "choose", real, choice: "vscodeReal", ...bad });
@@ -965,8 +937,6 @@ for (const bad of [
       assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode }]);
       assert.deepStrictEqual(result.opened, [], "系统程序档绝不再开 VS Code");
       assert.strictEqual(result.localStats, 1);
-      assert.strictEqual(result.localReads, 1);
-      assert.strictEqual(result.hostReads, 1);
       assert.deepStrictEqual(result.notifications, []);
     }
   }
@@ -1007,7 +977,7 @@ for (const bad of [
   }
 }
 
-// 6f. openWith:'default' 跳过选择器直接走系统默认程序；无论 real 都只开本机原件。
+// 6f. 非回环外部 DSH 的 default 不启动系统程序，不探测同名文件。
 for (const real of [false, true]) {
   const result = await scenario({
     name: "report.pdf",
@@ -1016,12 +986,10 @@ for (const real of [false, true]) {
     baseUrl: "https://remote.example",
   });
   assert.strictEqual(result.prompts.length, 0, "default 不弹模态框");
-  assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
+  assert.deepStrictEqual(result.external, []);
   assert.deepStrictEqual(result.opened, []);
-  assert.strictEqual(result.localStats, 1);
-  assert.strictEqual(result.localReads, 1);
-  assert.strictEqual(result.hostReads, 1);
-  assert.deepStrictEqual(result.notifications, [], "外部准入不按 DSH 连接地址判定");
+  assert.strictEqual(result.localStats, 0);
+  assert.deepStrictEqual(result.notifications.map(item => item.kind), ["externalFileUnavailable"]);
 }
 
 // 6g. 清单外 / 无有效意图：沿用原流程（普通请求与 choose）；default 明确要求外部则安全停止提示。
@@ -1229,8 +1197,6 @@ for (const real of [false, true]) {
         assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
         assert.deepStrictEqual(result.opened, []);
         assert.strictEqual(result.localStats, 1);
-        assert.strictEqual(result.localReads, 1);
-        assert.strictEqual(result.hostReads, 1);
         assert.deepStrictEqual(result.notifications, []);
       } else {
         assert.strictEqual(result.prompts.length, 1);
@@ -1242,15 +1208,11 @@ for (const real of [false, true]) {
   }
 }
 
-// 6l. 外部校验与 VS Code 真实校验共用同一套 8MiB 本机逐字节门；外部失败只提示并结束且不写记忆。
+// 6l. 外部程序失败只提示并结束，不写记忆。
 for (const bad of [
   { localMissing: true },
-  { localSize: DATA.length + 1 },
-  { localData: new Uint8Array([1, 2, 3, 5]) },
-  { hostData: new Uint8Array([1, 2, 3, 5]) },
-  { missingSize: true },
-  { statBytes: VERIFY_LIMIT + 1, localSize: VERIFY_LIMIT + 1 },
-  { localReadFails: true },
+  { localDirectory: true },
+  { baseUrl: "https://remote.example" },
 ] as Scenario[]) {
   for (const request of [
     { openWith: "default" },
@@ -1262,29 +1224,15 @@ for (const bad of [
     assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
     assert.deepStrictEqual(result.settingsUpdates, [], "校验失败不写记忆");
     assert.deepStrictEqual(result.informationMessages, [], "校验失败不弹已记住提示");
-    if (bad.statBytes !== undefined || bad.missingSize) {
-      assert.strictEqual(result.localReads, 0, "超限 / 缺大小时不读任何字节");
-      assert.strictEqual(result.hostReads, 0);
-    }
+    if (bad.baseUrl) assert.strictEqual(result.localStats, 0);
   }
 }
 
-// 6m. Host 返回的字节必须属于同一路径、同一版本、同一大小且完整。
-for (const mismatch of [
-  { readStat: { absolutePath: join(tmpdir(), "dsh-chat-open-choice", "other.pdf") } },
-  { readStat: { version: "v2" } },
-  { readStat: { bytes: DATA.length + 1 } },
-  { hostData: new Uint8Array([1, 2, 3]) },
-  { readEof: false },
-  { readOffset: 1 },
-] as Scenario[]) {
-  const result = await scenario({ name: "report.pdf", openWith: "default", ...mismatch });
-  assert.deepStrictEqual(result.external, [], "身份或完整性不一致不得启动外部程序");
-  assert.deepStrictEqual(result.opened, []);
-  assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
+// 6m. 大文件、缺少大小或本机文件大小已变化，都不阻止回环连接启动系统程序。
+for (const options of [{ statBytes: 64 * 1024 * 1024 }, { missingSize: true }, { localSize: 123 }]) {
+  const result = await scenario({ ...options, openWith: "default", baseUrl: "https://[::1]:3080" });
+  assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
   assert.strictEqual(result.localStats, 1);
-  assert.strictEqual(result.hostReads, 1);
-  assert.strictEqual(result.localReads, 0, "Host 身份 / 完整性不一致时不再读本机字节");
 }
 
 // 6n. 外部启动失败：明确提示 openExternalFailed，不静默、不改开 VS Code；选「记住」也不落盘。
@@ -1363,8 +1311,6 @@ for (const mismatch of [
   assert.strictEqual(remoteChooseVscodeReal.opened.length, 1);
   assert.strictEqual(remoteChooseVscodeReal.opened[0]!.scheme, "file", "远端窗口也可选本机原件");
   assert.strictEqual(remoteChooseVscodeReal.localStats, 1);
-  assert.strictEqual(remoteChooseVscodeReal.localReads, 1);
-  assert.strictEqual(remoteChooseVscodeReal.hostReads, 1);
   assert.deepStrictEqual(remoteChooseVscodeReal.external, []);
   assert.deepStrictEqual(remoteChooseVscodeReal.notifications, []);
 
@@ -1405,12 +1351,10 @@ for (const mismatch of [
   assert.strictEqual(remoteReal.opened.length, 1);
   assert.strictEqual(remoteReal.opened[0]!.scheme, "file", "远端窗口 VS Code 本机原件档规则不变");
   assert.strictEqual(remoteReal.localStats, 1);
-  assert.strictEqual(remoteReal.localReads, 1);
-  assert.strictEqual(remoteReal.hostReads, 1);
   assert.deepStrictEqual(remoteReal.notifications, []);
 }
 
-// 6p. 等待选择 / stat / 校验 / Host 字节时换连接、换 hostFiles 或切走窗口：不读不改开不提示。
+// 6p. 等待选择、Host 或本机 stat 时换连接、换 hostFiles 或切走窗口，不打开旧目标。
 {
   const staleTargets: StaleTarget[] = ["client", "hostFiles", "view"];
   for (const target of staleTargets) {
@@ -1441,65 +1385,17 @@ for (const mismatch of [
     assert.strictEqual(statStale.localStats + statStale.localReads + statStale.hostReads, 0);
     assert.deepStrictEqual(statStale.notifications, [], `${target}: stat 过期不提示`);
 
-    for (const when of ["localRead", "hostRead"] as const) {
-      const externalStale = await scenario({
-        openWith: "default",
-        stale: { when, target },
-      });
-      assert.strictEqual(externalStale.localStats, 1);
-      assert.strictEqual(externalStale.hostReads, 1);
-      assert.strictEqual(
-        externalStale.localReads,
-        when === "localRead" ? 1 : 0,
-        `${target}/${when}: Host 先读；hostRead 时过期后不再读本机`,
-      );
-      assert.deepStrictEqual(externalStale.external, [], `${target}/${when}: 过期不启动外部程序`);
-      assert.deepStrictEqual(externalStale.opened, [], `${target}/${when}: 过期不打开旧只读资源`);
-      assert.deepStrictEqual(externalStale.notifications, [], `${target}/${when}: 过期不提示旧会话`);
+    for (const request of [
+      { openWith: "default" }, { real: true }, { openWith: "choose", choice: "vscodeReal" },
+    ] as Scenario[]) {
+      for (const localMissing of [true, false]) {
+        const stale = await scenario({ ...request, localMissing, stale: { when: "localStat", target } });
+        assert.strictEqual(stale.localStats, 1);
+        assert.deepStrictEqual(stale.external, [], `${target}: 过期不启动外部程序`);
+        assert.deepStrictEqual(stale.opened, [], `${target}: 过期不打开原件或只读副本`);
+        assert.deepStrictEqual(stale.notifications, [], `${target}: 过期不提示旧会话`);
+      }
     }
-
-    for (const when of ["localRead", "hostRead"] as const) {
-      const realStale = await scenario({
-        real: true,
-        stale: { when, target },
-      });
-      assert.strictEqual(realStale.localStats, 1);
-      assert.strictEqual(realStale.hostReads, 1);
-      assert.strictEqual(
-        realStale.localReads,
-        when === "localRead" ? 1 : 0,
-    `${target}/${when}: VS Code 本机原件档 Host 先读；过期后不再读本机`,
-      );
-  assert.deepStrictEqual(realStale.opened, [], `${target}/${when}: VS Code 本机原件档过期不打开旧资源`);
-  assert.deepStrictEqual(realStale.notifications, [], `${target}/${when}: VS Code 本机原件档过期不提示`);
-    }
-
-  // 模态框选了 VS Code 本机原件项：选择期间 / Host 等待 / 本机读取期间过期都不能打开旧目标。
-    for (const stale of [
-      { when: "choice" as const, target },
-      { when: "hostRead" as const, target },
-      { when: "localRead" as const, target },
-    ]) {
-      const realChoiceStale = await scenario({
-        openWith: "choose",
-        real: false,
-        choice: "vscodeReal",
-        stale,
-      });
-      assert.strictEqual(realChoiceStale.prompts.length, 1, `${target}/${stale.when}: 模态已弹出一次`);
-      assert.deepStrictEqual(realChoiceStale.opened, [], `${target}/${stale.when}: 过期不打开旧真实目标`);
-      assert.deepStrictEqual(realChoiceStale.external, []);
-      assert.deepStrictEqual(realChoiceStale.notifications, [], `${target}/${stale.when}: 过期不提示旧会话`);
-    }
-
-    const failedStale = await scenario({
-      openWith: "default",
-      hostData: new Uint8Array([1, 2, 3, 5]),
-      stale: { when: "hostRead", target },
-    });
-    assert.deepStrictEqual(failedStale.external, []);
-    assert.deepStrictEqual(failedStale.opened, [], `${target}: 校验失败且过期不回退旧资源`);
-    assert.deepStrictEqual(failedStale.notifications, [], `${target}: 校验失败且过期不提示旧会话`);
   }
 }
 
@@ -1524,12 +1420,10 @@ for (const mismatch of [
     assert.deepStrictEqual(statStale.external, [], `${target}: stat 等待后回切或重建不启动外部程序`);
     assert.strictEqual(statStale.localStats + statStale.localReads + statStale.hostReads, 0);
     assert.deepStrictEqual(statStale.notifications, []);
-    for (const when of ["localRead", "hostRead"] as const) {
-      const result = await scenario({ openWith: "default", stale: { when, target } });
-      assert.deepStrictEqual(result.external, [], `${target}/${when}: 校验期间回切或重建不启动外部程序`);
-      assert.deepStrictEqual(result.opened, []);
-      assert.deepStrictEqual(result.notifications, []);
-    }
+    const localStale = await scenario({ openWith: "default", stale: { when: "localStat", target } });
+    assert.deepStrictEqual(localStale.external, [], `${target}: 本机 stat 期间回切或重建不启动外部程序`);
+    assert.deepStrictEqual(localStale.opened, []);
+    assert.deepStrictEqual(localStale.notifications, []);
   }
   // 发送消息等动作会占 `viewActions` 代号，但不换绑定世代：不得取消已经开始的打开。
   const actionAtStat = await scenario({ openWith: "default", unrelatedAction: "hostStat" });
@@ -1887,7 +1781,7 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   for (const failure of [
     { choice: "vscode" as const, vscodeOpenFails: true },
     { choice: "vscodeReal" as const, vscodeOpenFails: true },
-    { choice: "vscodeReal" as const, stale: { when: "hostRead", target: "binding" as const } },
+    { choice: "vscodeReal" as const, stale: { when: "localStat", target: "binding" as const } },
     { choice: "vscode" as const, frame: { line: 2 }, stale: { when: "docLoad", target: "view" as const } },
   ] as const) {
     const failed = await scenario({ openWith: "choose", remember: true, ...failure });
@@ -1901,7 +1795,7 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   for (const line of [undefined, 2] as const) {
     for (const [failureLabel, failure] of [
       ["缺文件", { localMissing: true }],
-      ["字节校验失败", { localData: new Uint8Array([1, 2, 3, 5]) }],
+      ["非回环连接", { baseUrl: "https://remote.example" }],
       ["原件打开失败", { realOpenFails: true }],
     ] as const) {
       const fallback = await scenario({
@@ -2054,6 +1948,11 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
 // 6x. 自定义后缀的系统默认直开：记忆 / Ctrl 先原生确认；选择器当次明选免重复确认；远端不先确认。
 {
   const custom = { name: "tool.exe", addedExtensions: [".exe"] };
+  for (const openWith of ["choose", "default"] as const) {
+    const remote = await scenario({ ...custom, openWith, baseUrl: "https://remote.example", settings: { ".exe": "externalDefault" } });
+    assert.strictEqual(remote.warnings.length + remote.localStats + remote.external.length, 0);
+    assert.deepStrictEqual(remote.notifications.map(item => item.kind), ["externalFileUnavailable"]);
+  }
   // 选择器明选 externalDefault：本次明确动作，不弹原生确认；remember 成功后下次复用需确认。
   const picked = await scenario({ ...custom, openWith: "choose", choice: "externalDefault", remember: true });
   assert.strictEqual(picked.prompts.length, 1);
@@ -2086,8 +1985,6 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
   assert.strictEqual(rememberedApproved.warnings.length, 1);
   assert.deepStrictEqual(rememberedApproved.external, [{ path: rememberedApproved.absolutePath, mode: "default" }]);
   assert.strictEqual(rememberedApproved.localStats, 1);
-  assert.strictEqual(rememberedApproved.localReads, 1);
-  assert.strictEqual(rememberedApproved.hostReads, 1);
 
   // Ctrl/Cmd default 无需已有记忆，但自定义后缀同样要原生确认。
   const ctrlDenied = await scenario({ ...custom, openWith: "default" });
@@ -2120,7 +2017,7 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
     });
     assert.strictEqual(changed.warnings.length, 1);
     assert.deepStrictEqual(changed.external, [], `确认期间偏好变更后不启动：${JSON.stringify(action)}`);
-    assert.strictEqual(changed.localStats, 0, "确认期间偏好变更后不再逐字节校验");
+    assert.strictEqual(changed.localStats, 0, "确认期间偏好变更后不再访问本机文件");
     assert.deepStrictEqual(changed.notifications, []);
   }
 
@@ -2137,18 +2034,18 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
   assert.deepStrictEqual(ctrlRemoved.external, []);
   assert.strictEqual(ctrlRemoved.localStats, 0);
 
-  // 逐字节校验期间移除类型：不再启动。
+  // 本机 stat 期间移除类型：不再启动。
   const removedDuringVerify = await scenario({
     ...custom,
     openWith: "choose",
     settings: { ".exe": "externalDefault" },
     onWarning: (_ctx, call) => call.items[0],
-    onLocalRead: async (ctx) => {
+    onLocalStat: async (ctx) => {
       await ctx.sendChange({ type: "remove", extension: ".exe" });
     },
   });
   assert.strictEqual(removedDuringVerify.warnings.length, 1);
-  assert.strictEqual(removedDuringVerify.localReads, 1, "已进入逐字节校验");
+  assert.strictEqual(removedDuringVerify.localStats, 1, "已进入本机 stat");
   assert.deepStrictEqual(removedDuringVerify.external, [], "校验期间偏好移除后不启动");
   assert.deepStrictEqual(removedDuringVerify.notifications, []);
 

@@ -191,8 +191,7 @@ interface ChatControllerInternals {
   historySessions: { id: string }[];
   /** 每个窗口的历史范围与落定时的当前目录键（只有显式切过才有条目）。 */
   viewHistoryScopes: Map<string, { scope: { kind: string; path?: string }; anchor: string }>;
-  /** 本机身份门（`LocalAccessGate`）：本文件只验目录 / 列表语义，换成恒通过的替身。 */
-  localAccess: { allows(path: string, budget: unknown): Promise<boolean> };
+  isLocalDirectory(path: string): Promise<boolean>;
 }
 
 interface HarnessOptions {
@@ -218,13 +217,12 @@ function makeHarness(seed: Row[], options: HarnessOptions = {}): Harness {
   ).subscribe((target, frame) => frames.push({ target, frame }));
   const c = controller as unknown as ChatControllerInternals;
   // 夹具目录（`C:\work\alpha` 这类）只是服务端会话行里的 cwd 字符串，本机并不存在；
-  // 本文件验的是「目录 → 历史范围」的纯语义，所以把身份门换成恒通过替身。门本身
-  // （真实存在才放行、拒绝保持原目录）由 `workspaceDirRepick.test.ts` 用本机临时目录覆盖。
-  c.localAccess = { allows: async () => true };
+  // 本文件只验证目录和历史范围的关系。
+  c.isLocalDirectory = async () => true;
   if (options.dir !== undefined) c.newSessionCwd = options.dir;
   if (options.workspaces) c.workspaces = options.workspaces;
   const client = fakeClient(seed);
-  c.client = client as never;
+  Object.assign(c, { client, target: { kind: "internal" } });
   c.connection = "connected";
   return { c, client, frames };
 }

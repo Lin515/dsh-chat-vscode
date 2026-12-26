@@ -149,7 +149,7 @@ const fakeMemento = () => {
   };
 };
 
-function makeController(cwd: string) {
+function makeController(cwd: string, baseUrl = "http://localhost:3080") {
   const controller = new ChatController(
     fakeServer() as never,
     () => undefined,
@@ -171,7 +171,7 @@ function makeController(cwd: string) {
   };
   c.newSessionCwd = cwd;
   const client = fakeClient(SERVER_ITEMS);
-  c.client = client as never;
+  Object.assign(c, { client: Object.assign(client, { baseUrl }), target: { kind: "external" } });
   c.connection = "connected";
   return { controller, c, frames, client };
 }
@@ -373,57 +373,22 @@ console.log("mentionResolve: 「已经能引用到内容」的判定（真控制
 }
 console.log("mentionResolve: 编辑后的完整标题只查询会话，不受文件存在性或分隔符影响 ✓");
 
-// ---------- 7. 信任门关：不凭本机 stat 抑制文件候选 ----------
-//
-// 用户 2026-10-18 口径：文件路径的抑制判定复用**工作区外发现**的同一道信任门。门关时
-// （远端 / WSL / 拿不到「执行世界就是本机」的肯定证据）本机看到的「这个文件在」没有
-// 意义，于是**不抑制**——列表照旧弹、手写引用照旧能发。这里用「会话 cwd 指向一个本机
-// 不存在的位置」造门关，再问一条**本机确实存在**的绝对路径：旧判据会说「已经能引用
-// 到内容」（于是整块不弹），新判据必须说不能。
+// ---------- 7. 非回环连接：即使 cwd 和目标文件在本机都存在，也只用服务器候选 ----------
 {
-  const { ChatController } = await import("../src/dsh/controller");
-  const controller = new ChatController(
-    fakeServer() as never,
-    () => undefined,
-    fakeMemento() as never,
-    fakeMemento() as never,
-    { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
-  );
-  const seeing: { target: string; frame: Record<string, unknown> }[] = [];
-  (controller as never as { subscribe(listener: (target: string, frame: Record<string, unknown>) => void): unknown })
-    .subscribe((target, frame) => seeing.push({ target, frame }));
-  const inner = controller as unknown as {
-    client: unknown;
-    connection: string;
-    newSessionCwd?: string;
-    bindView(viewId: string): void;
-    newSession(viewId?: string): Promise<void>;
-    handle(message: Record<string, unknown>, viewId: string): Promise<void>;
-  };
-  // cwd 是一个**本机不存在**的原生绝对路径：形状过得去，证据拿不到 → 门关
-  const missingCwd = join(tmpdir(), "dsh-mention-resolve-missing-cwd");
-  inner.newSessionCwd = missingCwd;
-  inner.client = fakeClient(SERVER_ITEMS) as never;
-  inner.connection = "connected";
-  inner.bindView("v2");
-  await inner.newSession("v2");
-
-  const existing = join(root, "alpha.ts");
-  seeing.length = 0;
-  await inner.handle({ type: "queryFiles", query: existing }, "v2");
-  const frame = seeing.find(({ frame: value }) => value.type === "files/list" && value.query === existing)?.frame;
-  assert.ok(frame, "应当发出这条查询的 files/list 帧");
-  assert.strictEqual(
-    frame.resolved,
-    false,
-    "门关时不凭本机 stat 抑制候选（这个文件确实在本机，但执行世界不一定是本机）",
-  );
-  assert.ok(
-    seeing.some(({ frame: value }) => value.type === "files/list" && value.query === existing && Array.isArray(value.items)),
-    "不抑制时照旧给候选那一帧（列表照旧弹）",
-  );
+  const remote = makeController(root, "https://remote.example");
+  remote.c.bindView("v1");
+  await remote.c.newSession("v1");
+  const before = statCalls;
+  for (const query of [join(root, "alpha.ts"), "alpha.ts", "", "sub/"]) {
+    remote.frames.length = 0;
+    await remote.c.handle({ type: "queryFiles", query }, "v1");
+    const frame = frameOf(remote.frames, query);
+    assert.strictEqual(frame?.resolved, false, "不按本机同名文件抑制");
+    assert.deepStrictEqual(frame?.items, SERVER_ITEMS, "不补列本机目录或上一层");
+  }
+  assert.strictEqual(statCalls, before, "远端查询不探测本机路径");
 }
-console.log("mentionResolve: 信任门关时不凭本机 stat 抑制候选 ✓");
+console.log("mentionResolve: 非回环连接只用服务器文件候选 ✓");
 
 // ---------- 8. 盘符裸写（`@D:`）：浏览入口 + 目录查询，不是会话检索 ----------
 //

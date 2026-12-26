@@ -21,10 +21,7 @@
  * 3. 之后发消息真的发给新目录那条会话（用户报的「还没有真实创建会话」）；
  * 4. 真·工作区（VS Code 打开着文件夹）仍然是锁定口径：不弹框、界面不可改；
  *    已经说过话的会话不因换目录被改写（cwd 是创建事实）；
- * 5. 选中的目录要过**本机身份**门（与「选择其他文件夹…」同一条 `LocalAccessGate`，
- *    见 `localAccess.ts`）：本机不存在的路径被拒绝且**保持原目录**；门那次 await
- *    期间用户又动了手（动作代号 / 关窗 / 文件夹打开 / 提交在飞）则整条选择作废。
- *    这道门是启发式证据，不宣称能识别所有远端部署。
+ * 5. 选中目录不存在或检查期间动作失效时，保持原目录。
  *
  * vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、
  * 无 token、亚秒级）。
@@ -47,8 +44,7 @@ const vscode = await import("vscode");
 // 工作区根目录只是字符串（VS Code 的文件夹集合），不必真实存在。
 const ROOT_A = "C:\\work\\alpha";
 const ROOT_B = "C:\\work\\beta";
-// 系统选择器选中的目录必须在本机**真实存在**：宿主用与工作区外 `@` 同一个本机身份门
-// 验证后才接受（见 `askWorkspaceDir` / `pickOtherRoot`）。夹具按宿主平台拼绝对路径。
+// 选中的目录必须真实存在。夹具按宿主平台拼绝对路径。
 const DIR_A = mkdtempSync(join(tmpdir(), "dsh-chat-dir-a-"));
 const DIR_B = mkdtempSync(join(tmpdir(), "dsh-chat-dir-b-"));
 process.on("exit", () => {
@@ -189,8 +185,7 @@ interface ControllerInternals {
   sessions: { id: string; cwd: string; blank?: boolean }[];
   viewSessions: Map<string, string>;
   newSessionCwd?: string;
-  /** 身份门（`LocalAccessGate`）：测试里换成挂起版本以制造 await 期间的竞态。 */
-  localAccess: { allows(path: string, budget: unknown): Promise<boolean> };
+  isLocalDirectory(path: string): Promise<boolean>;
   /** 「提交在飞」名额：> 0 时 `canChangeRoot` 为假（见 controller 的 `pendingSends`）。 */
   pendingSends: Map<string, number>;
   bindView(viewId: string): void;
@@ -222,7 +217,7 @@ function makeHarness(options: { dir?: string } = {}): Harness {
   };
   if (options.dir !== undefined) c.newSessionCwd = options.dir;
   const client = fakeClient();
-  c.client = client as never;
+  Object.assign(c, { client, target: { kind: "internal" } });
   c.connection = "connected";
   return { c, client, frames, binds };
 }
@@ -262,14 +257,9 @@ function stubFolder(path: string | undefined) {
   };
 }
 
-/**
- * 把本机身份门换成「挂起 + 手动放行」：用来复现 `await localAccess.allows(...)` 期间
- * 用户又动了手（换动作 / 关窗 / 打开文件夹 / 提交在飞）。`entered` 在门被调用时 resolve，
- * `release` 决定门最后判通过还是拒绝。
- */
-function deferredGate(c: ControllerInternals) {
-  const gate = c.localAccess;
-  const original = gate.allows;
+/** 挂起目录检查，模拟等待期间用户切换操作。 */
+function deferredDirectoryCheck(c: ControllerInternals) {
+  const original = c.isLocalDirectory;
   let enter!: () => void;
   const entered = new Promise<void>((resolve) => {
     enter = resolve;
@@ -278,7 +268,7 @@ function deferredGate(c: ControllerInternals) {
   const outcome = new Promise<boolean>((resolve) => {
     release = resolve;
   });
-  gate.allows = () => {
+  c.isLocalDirectory = () => {
     enter();
     return outcome;
   };
@@ -286,7 +276,7 @@ function deferredGate(c: ControllerInternals) {
     entered,
     release,
     restore() {
-      gate.allows = original;
+      c.isLocalDirectory = original;
     },
   };
 }
@@ -569,7 +559,7 @@ console.log("workspaceDirRepick: 空态页的目录胶囊能反复改目录（�
 // 选择器选的**任意**目录（不能只给工作区里那几个，否则是半成品）。工作区外的目录不注册成服务端
 // 工作区（会长期留在 Web 侧栏），会话按 cwd 建；选回工作区里的根才注册。已有对话不许换。
 {
-  // 工作区外目录必须真实存在：宿主用与 `@` 同一个本机身份门验证后才接受
+  // 工作区外目录必须真实存在。
   const OUTSIDE = mkdtempSync(join(tmpdir(), "dsh-chat-outside-"));
   const workspace = vscode.workspace as unknown as { workspaceFolders: unknown };
   const originalFolders = workspace.workspaceFolders;
@@ -624,10 +614,7 @@ console.log("workspaceDirRepick: 空态页的目录胶囊能反复改目录（�
   }
 }
 
-// ---------- 十、本机身份门：选中的目录不存在 → 拒绝，原目录不变 ----------
-//
-// 与「选择其他文件夹…」同一条 `LocalAccessGate`：远端执行世界、本机不存在的路径不许
-// 当工作目录（见 `localAccess.ts`）。拒绝**不改** `newSessionCwd`，也不建壳。
+// ---------- 十、选中的目录不存在 → 拒绝，原目录不变 ----------
 {
   const missing = join(tmpdir(), `dsh-chat-missing-${process.pid}-${Date.now()}`);
   const dialog = stubDialog([DIR_A, missing]);
@@ -649,24 +636,24 @@ console.log("workspaceDirRepick: 空态页的目录胶囊能反复改目录（�
   }
 }
 
-// ---------- 十一、身份门那次 await 期间用户又动了手：这次选择作废 ----------
-//
-// 门是异步的：等它的来回里用户可能点了「+」（= 同一窗口的新动作代号）。回来时动作代号
-// 已经不是这一趟的了，目录与壳都不许落地（与迟到对话框同一口径）。
-{
+// ---------- 十一、等待目录检查时有新动作或切到非回环连接：这次选择作废 ----------
+for (const change of ["newSession", "remote"]) {
   const dialog = stubDialog([DIR_B]);
   try {
     const { c, client } = makeHarness();
     c.bindView("v1");
-    const gate = deferredGate(c);
+    const gate = deferredDirectoryCheck(c);
     try {
       const picking = clickChip(c, "v1");
       await gate.entered;
-      await c.handle({ type: "newSession" }, "v1");
+      if (change === "newSession") {
+        await c.handle({ type: "newSession" }, "v1");
+      } else {
+        Object.assign(c, { target: { kind: "external" }, client: { ...client, baseUrl: "https://remote.example" } });
+      }
       gate.release(true);
       await picking;
-      console.log(`  身份检查期间点了「+」 → newSessionCwd=${c.newSessionCwd}，服务端 ${client.rows.length} 条会话`);
-      assert.strictEqual(c.newSessionCwd, undefined, "动作代号已换：这次选择作废，不记目录");
+      assert.strictEqual(c.newSessionCwd, undefined, `${change}：这次选择作废，不记目录`);
       assert.deepStrictEqual(client.rows, [], "作废的选择不建会话");
     } finally {
       gate.restore();
@@ -744,4 +731,4 @@ console.log("workspaceDirRepick: 空态页的目录胶囊能反复改目录（�
   assert.strictEqual(draft, "落壳后被换绑的正文", "正文回到 B 的输入框（与取消目录选择同一收场）");
 }
 
-console.log("workspaceDirRepick: 目录胶囊每次都弹框、换目录真的换到新目录那条壳上（含先切后建、换回复用与本机身份门）✓");
+console.log("workspaceDirRepick: 目录胶囊重选、换壳与目录检查 ✓");
