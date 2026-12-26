@@ -425,6 +425,9 @@ const beta = workspaceOf("w-beta-1", "/work/beta", "Beta", {
 const management = managementOf([alphaOne, alphaTwo, beta], { currentId: "w-alpha-1" });
 const view = workspaceView(management);
 const dirView = workspaceDirView(view)!;
+const countStyle = read("src", "webview", "styles", "app.css").match(/\.workspace-extra-count\s*\{([^}]+)\}/)?.[1] ?? "";
+assert.match(countStyle, /color:\s*var\(--muted\)/, "附加目录数使用辅助文字色");
+assert.doesNotMatch(countStyle, /background|--badge-/, "附加目录数不是通知徽标");
 const esc = (text: string): string =>
   text
     .replace(/&/gu, "&amp;")
@@ -449,7 +452,7 @@ for (const lang of ["zh", "en"] as const) {
   );
   assert.ok(menu.includes("w-alpha-1") && menu.includes("w-alpha-2"), `${lang}: 同路径两个 ID 都出现`);
   assert.ok(
-    menu.includes(esc(texts.workspaceAdditionalCount(1))) &&
+    menu.includes('class="workspace-extra-count"') && menu.includes(esc(texts.workspaceAdditionalCount(1))) &&
       menu.includes(esc(texts.workspaceAdditionalCount(2))),
     `${lang}: 菜单根行按各自工作区显示 +N`,
   );
@@ -480,7 +483,7 @@ for (const lang of ["zh", "en"] as const) {
     ),
   );
   assert.ok(
-    meta.includes(esc(texts.workspaceAdditionalCount(1))),
+    meta.includes('class="workspace-extra-count"') && meta.includes(esc(texts.workspaceAdditionalCount(1))),
     `${lang}: 新会话目录胶囊显示当前工作区的 +N`,
   );
 

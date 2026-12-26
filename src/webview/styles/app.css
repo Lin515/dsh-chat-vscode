@@ -4505,15 +4505,11 @@ button.meta-chip:hover {
   flex: 0 0 auto;
 }
 
-/* 附加目录数量（+N）：目录胶囊与根菜单共用同一枚不参与收缩的计数徽标。 */
+/* 附加目录数量（+N）是目录的补充说明，不使用通知徽标的强调色。 */
 .workspace-extra-count {
   flex: 0 0 auto;
-  padding: 0 calc(4 * var(--dp));
-  border-radius: var(--radius-pill);
-  background: var(--badge-bg);
-  color: var(--badge-fg);
+  color: var(--muted);
   font-size: var(--font-size-2xs);
-  line-height: 1.5;
   white-space: nowrap;
 }
 
