@@ -265,9 +265,13 @@
 }
 
 .ws-section-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--description);
   font-size: var(--font-size-xs);
-  white-space: nowrap;
 }
 
 .ws-section-meta {

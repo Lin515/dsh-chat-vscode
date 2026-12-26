@@ -11,7 +11,9 @@
  * 运行：npm test。
  */
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DirectoryOption, WorkspaceView } from "../src/shared/chat";
@@ -23,6 +25,10 @@ import type {
   WorkspaceResult,
 } from "../src/shared/workspaceManagement";
 import { WorkspacePanel } from "../src/webview/components/WorkspacePanel";
+import {
+  canCompleteWorkspaceFolders,
+  isBlockingWorkspaceProblem,
+} from "../src/webview/components/workspacePanelState";
 import { dispatchEscape } from "../src/webview/escapeOwner";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 import {
@@ -477,6 +483,80 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   const create = createWorkspaceDraft({ path: ALPHA });
   assert.deepStrictEqual(create, { title: "", folders: [ALPHA] });
   assert.deepStrictEqual(createWorkspaceDraft(), { title: "", folders: [] });
+}
+
+// ---------- 3b. 阻断态与缺环境补全判据 ----------
+
+{
+  assert.ok(isBlockingWorkspaceProblem("conflict"));
+  assert.ok(isBlockingWorkspaceProblem("removed"));
+  assert.ok(isBlockingWorkspaceProblem("stale"));
+  for (const ordinary of ["partial", "unavailable", "invalid", "denied", "failed", "exists", null, undefined] as const) {
+    assert.ok(!isBlockingWorkspaceProblem(ordinary), `${String(ordinary)} 不是阻断态`);
+  }
+
+  const missingEnvironment = item({ folders: undefined, environmentId: undefined });
+  const arrived = item({ environmentId: "env-alpha", folders: [ALPHA, SHARED] });
+  assert.ok(
+    canCompleteWorkspaceFolders(missingEnvironment, arrived),
+    "原来缺环境、身份兼容且服务端标题未变时可以补全",
+  );
+  assert.ok(
+    !canCompleteWorkspaceFolders(missingEnvironment, { ...arrived, title: "Server Changed" }),
+    "服务端标题已变是真实并发，不补全",
+  );
+  assert.ok(
+    !canCompleteWorkspaceFolders(missingEnvironment, { ...arrived, path: BETA }),
+    "目录身份不兼容，不补全",
+  );
+  assert.ok(
+    !canCompleteWorkspaceFolders(missingEnvironment, { ...arrived, folders: undefined }),
+    "环境仍未到齐，不补全",
+  );
+  assert.ok(
+    !canCompleteWorkspaceFolders(item({ environmentId: "env-1" }), item({ environmentId: "env-2" })),
+    "已有环境换 ID 不补全",
+  );
+  const envWithoutFolders = item({ environmentId: "env-1", folders: undefined });
+  const envArrived = item({ environmentId: "env-1", folders: [ALPHA, SHARED] });
+  assert.ok(
+    canCompleteWorkspaceFolders(envWithoutFolders, envArrived),
+    "原基线有 environmentId 但缺 folders，同 ID 的环境增量可以补全",
+  );
+  assert.ok(
+    !canCompleteWorkspaceFolders(envWithoutFolders, { ...envArrived, environmentId: "env-2" }),
+    "原基线有 environmentId 但缺 folders，换 ID 不补全",
+  );
+  assert.ok(
+    canCompleteWorkspaceFolders(missingEnvironment, { ...arrived, path: `${ALPHA}/` }),
+    "主目录允许同一目录的不同规范化拼写",
+  );
+  assert.ok(
+    !canCompleteWorkspaceFolders(item(), arrived),
+    "完整基线不因环境增量重置",
+  );
+}
+
+// ---------- 3c. 目录分区标题在窄栏省略 ----------
+
+{
+  const css = readFileSync(
+    join(process.cwd(), "src", "webview", "styles", "workspacePanel.css"),
+    "utf8",
+  );
+  const title = /^[ \t]*\.ws-section-title[ \t]*\{([\s\S]*?)\}/mu.exec(css);
+  assert.ok(title, "workspacePanel.css 里找不到 .ws-section-title");
+  for (const declaration of [
+    "flex: 0 1 auto",
+    "min-width: 0",
+    "overflow: hidden",
+    "text-overflow: ellipsis",
+    "white-space: nowrap",
+  ]) {
+    assert.ok(title[1]!.includes(declaration), `.ws-section-title 必须有 ${declaration}`);
+  }
+  const head = /^[ \t]*\.ws-section-head[ \t]*\{([\s\S]*?)\}/mu.exec(css);
+  assert.ok(head && /min-width:\s*0/.test(head[1]!), ".ws-section-head 必须允许子项收缩");
 }
 
 // ---------- 4. jsdom：真实 React DOM ----------
@@ -1771,6 +1851,458 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.ok((mounted.container.textContent ?? "").includes("工作区管理"));
     assert.ok((mounted.container.textContent ?? "").includes("Beta Renamed"));
     assert.strictEqual(mounted.container.querySelector(".ws-input"), null);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4o. 无根列表的 ＋ 打开空草稿，目录由管理页选择器确认；有根仍预填 ----------
+
+{
+  frames.length = 0;
+  const props = freshProps({ workspace: workspaceView(management(), { roots: [] }) });
+  const mounted = mountPanel(props);
+  try {
+    click(buttonByTitle(mounted.container, "新建工作区"));
+    const nameInput = mounted.container.querySelector<HTMLInputElement>(".ws-input");
+    assert.ok(nameInput, "无根新建进入编辑视图");
+    assert.strictEqual(nameInput.value, "", "无根新建不预填聊天 cwd 作为标题");
+    assert.strictEqual(mounted.container.querySelector(".ws-folder"), null, "无根新建不预填聊天 cwd 作为目录");
+    assert.ok((mounted.container.textContent ?? "").includes("还没有目录，请添加文件夹。"));
+    assert.ok(!(mounted.container.textContent ?? "").includes(ALPHA), "草稿里不出现聊天 cwd");
+    assert.strictEqual(requests().length, 0, "空草稿不发 check，也不自动保存");
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+
+    click(buttonByText(mounted.container, "添加文件夹"));
+    const pick = lastRequest();
+    assert.deepStrictEqual(pick.operation, { kind: "pick" });
+    const picked = "/work/picked";
+    mounted.rerender({ ...props, result: resultFor(pick, { path: picked }) });
+    assert.ok((mounted.container.textContent ?? "").includes(picked));
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [picked] });
+    mounted.rerender({
+      ...props,
+      result: resultFor(lastRequest(), { unavailable: [] }),
+    });
+
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Brand New");
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, false);
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    assert.deepStrictEqual(save.operation, {
+      kind: "save",
+      title: "Brand New",
+      folders: [picked],
+    });
+    assert.ok(!("base" in save.operation), "无根新建不带基线");
+    assert.strictEqual(
+      requests().filter((request) => request.operation.kind === "save").length,
+      1,
+      "只有用户点保存才发 save",
+    );
+  } finally {
+    mounted.unmount();
+  }
+}
+
+{
+  frames.length = 0;
+  const mounted = mountPanel(freshProps());
+  try {
+    click(buttonByTitle(mounted.container, "新建工作区"));
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "alpha",
+      "有根时仍按当前根预填标题",
+    );
+    assert.ok((mounted.container.querySelector(".ws-folder")?.textContent ?? "").includes(ALPHA));
+    assert.deepStrictEqual(lastRequest().operation, { kind: "check", folders: [ALPHA] });
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4p. 缺环境只改名称时环境增量到达：补全基线与目录并保留输入标题 ----------
+
+{
+  frames.length = 0;
+  const missing = item({ folders: undefined, environmentId: undefined });
+  const missingMg = management({
+    items: management().items.map((entry) =>
+      entry.workspaceId === "ws-alpha" ? missing : entry,
+    ),
+  });
+  const props = freshProps({ workspace: workspaceView(missingMg, { roots: SINGLE_ROOT }) });
+  const mounted = mountPanel(props);
+  try {
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Alpha One",
+    );
+    assert.ok((mounted.container.textContent ?? "").includes("正在读取工作区的目录信息"));
+    const initialCheck = lastRequest();
+    assert.deepStrictEqual(initialCheck.operation, { kind: "check", folders: [ALPHA] });
+    mounted.rerender({ ...props, result: resultFor(initialCheck, { unavailable: [] }) });
+
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Local Rename");
+    // 用户改完名称后，一次 check 失败留下普通错误；随后环境增量到达应清掉它。
+    act(() => {
+      dom.window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    const failedCheck = lastRequest();
+    assert.strictEqual(failedCheck.operation.kind, "check");
+    mounted.rerender({ ...props, result: resultFor(failedCheck, { error: "denied" }) });
+    assert.ok(
+      (mounted.container.textContent ?? "").includes("没有权限执行此操作"),
+      "缺环境期间旧 check 的普通错误先显示",
+    );
+    const arrived = item({ environmentId: "env-alpha", folders: [ALPHA, SHARED] });
+    const arrivedMg = management({
+      items: management().items.map((entry) =>
+        entry.workspaceId === "ws-alpha" ? arrived : entry,
+      ),
+    });
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(arrivedMg, { roots: SINGLE_ROOT }),
+    });
+
+    assert.ok(
+      !(mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"),
+      "缺环境的身份兼容增量不应误判冲突",
+    );
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Local Rename",
+      "补全基线后保留用户输入标题",
+    );
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-folder").length, 2, "补全完整目录");
+    assert.ok((mounted.container.textContent ?? "").includes(SHARED));
+    assert.ok(!(mounted.container.textContent ?? "").includes("正在读取工作区的目录信息"));
+    assert.ok(
+      !(mounted.container.textContent ?? "").includes("没有权限执行此操作"),
+      "环境补齐后清掉过时的非阻断 check 错误",
+    );
+    const completionCheck = lastRequest();
+    assert.deepStrictEqual(completionCheck.operation, {
+      kind: "check",
+      folders: [ALPHA, SHARED],
+    });
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(arrivedMg, { roots: SINGLE_ROOT }),
+      result: resultFor(completionCheck, { unavailable: [] }),
+    });
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, false);
+    assert.ok(
+      !requests().some((request) => request.operation.kind === "save"),
+      "环境增量到达不自动提交保存",
+    );
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    assert.deepStrictEqual(save.operation, {
+      kind: "save",
+      base: arrived,
+      title: "Local Rename",
+      folders: [ALPHA, SHARED],
+    });
+  } finally {
+    mounted.unmount();
+  }
+}
+
+{
+  // 真实并发（服务端标题已变）不补全，有草稿时仍拦。
+  frames.length = 0;
+  const missing = item({ folders: undefined, environmentId: undefined });
+  const missingMg = management({
+    items: management().items.map((entry) =>
+      entry.workspaceId === "ws-alpha" ? missing : entry,
+    ),
+  });
+  const props = freshProps({ workspace: workspaceView(missingMg, { roots: SINGLE_ROOT }) });
+  const mounted = mountPanel(props);
+  try {
+    mounted.rerender({
+      ...props,
+      result: resultFor(lastRequest(), { unavailable: [] }),
+    });
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Local Rename");
+    const concurrent = item({
+      title: "Server Changed",
+      environmentId: "env-alpha",
+      folders: [ALPHA, SHARED],
+    });
+    const concurrentMg = management({
+      items: management().items.map((entry) =>
+        entry.workspaceId === "ws-alpha" ? concurrent : entry,
+      ),
+    });
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(concurrentMg, { roots: SINGLE_ROOT }),
+    });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Local Rename",
+    );
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+{
+  // 环境换 ID 不补全，有草稿时仍拦。
+  frames.length = 0;
+  const firstEnv = item({ environmentId: "env-1", folders: [ALPHA, SHARED] });
+  const firstMg = management({
+    items: management().items.map((entry) =>
+      entry.workspaceId === "ws-alpha" ? firstEnv : entry,
+    ),
+  });
+  const props = freshProps({ workspace: workspaceView(firstMg, { roots: SINGLE_ROOT }) });
+  const mounted = mountPanel(props);
+  try {
+    mounted.rerender({
+      ...props,
+      result: resultFor(lastRequest(), { unavailable: [] }),
+    });
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Local Rename");
+    const secondEnv = item({ environmentId: "env-2", folders: [ALPHA, SHARED] });
+    const secondMg = management({
+      items: management().items.map((entry) =>
+        entry.workspaceId === "ws-alpha" ? secondEnv : entry,
+      ),
+    });
+    mounted.rerender({
+      ...props,
+      workspace: workspaceView(secondMg, { roots: SINGLE_ROOT }),
+    });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Local Rename",
+    );
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4q. stale + saved：更新基线、保留草稿并保持冲突阻断；非保存错误不能覆盖 ----------
+
+{
+  frames.length = 0;
+  const envItem = item({ environmentId: "env-1" });
+  const startMg = management({
+    items: management().items.map((entry) =>
+      entry.workspaceId === "ws-alpha" ? envItem : entry,
+    ),
+  });
+  const props: PanelProps = { workspace: workspaceView(startMg), onClose: () => {} };
+  const mounted = mountPanel(props);
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Alpha Renamed");
+    const sharedMenuButton = mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="目录操作：${SHARED}"]`,
+    )!;
+    click(sharedMenuButton);
+    const menu = mounted.container.querySelector<HTMLDivElement>(".ws-folder-menu")!;
+    click(buttonByText(menu, "设为主目录"));
+    const folderCheck = lastRequest();
+    assert.deepStrictEqual(folderCheck.operation, { kind: "check", folders: [SHARED, ALPHA] });
+    mounted.rerender({ ...opened.props, result: resultFor(folderCheck, { unavailable: [] }) });
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    assert.strictEqual(save.operation.kind, "save");
+    assert.deepStrictEqual(save.operation.kind === "save" ? save.operation.folders : undefined, [
+      SHARED,
+      ALPHA,
+    ]);
+
+    // 改名已成功写入，但目录尚未保存时被其他窗口并发修改：saved 是最新可信行。
+    const saved = item({ title: "Alpha Renamed", environmentId: "env-1" });
+    assert.deepStrictEqual(saved.folders, [ALPHA, SHARED]);
+    mounted.rerender({ ...opened.props, result: resultFor(save, { error: "stale", saved }) });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Alpha Renamed",
+      "保留用户标题",
+    );
+    assert.ok(
+      [...mounted.container.querySelectorAll(".ws-folder")][0]?.textContent?.includes(SHARED),
+      "保留用户未保存的目录顺序草稿",
+    );
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true, "禁止直接覆盖他人修改");
+    assert.strictEqual(
+      requests().filter((request) => request.operation.kind === "save").length,
+      1,
+      "stale + saved 不自动提交",
+    );
+
+    // stale + saved 后的目录校验失败不能把冲突提示覆盖成可保存状态。
+    const afterStaleCheck = lastRequest();
+    assert.strictEqual(afterStaleCheck.operation.kind, "check");
+    mounted.rerender({
+      ...opened.props,
+      result: resultFor(afterStaleCheck, { error: "failed" }),
+    });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+
+    // 窗口重新聚焦触发 check，其错误同样不能覆盖阻断态。
+    act(() => {
+      dom.window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    const focusCheck = lastRequest();
+    assert.strictEqual(focusCheck.operation.kind, "check");
+    assert.notStrictEqual(focusCheck.requestId, afterStaleCheck.requestId);
+    mounted.rerender({
+      ...opened.props,
+      result: resultFor(focusCheck, { error: "unavailable" }),
+    });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+
+    // pick 失败不能覆盖阻断态。
+    click(buttonByText(mounted.container, "添加文件夹"));
+    const pick = lastRequest();
+    assert.strictEqual(pick.operation.kind, "pick");
+    mounted.rerender({ ...opened.props, result: resultFor(pick, { error: "denied" }) });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.ok(!(mounted.container.textContent ?? "").includes("没有权限执行此操作"));
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+
+    // reveal 失败不能覆盖阻断态。
+    const sharedMenuAgain = mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="目录操作：${SHARED}"]`,
+    )!;
+    click(sharedMenuAgain);
+    const menuAgain = mounted.container.querySelector<HTMLDivElement>(".ws-folder-menu")!;
+    click(buttonByText(menuAgain, "在资源管理器显示"));
+    const reveal = lastRequest();
+    assert.strictEqual(reveal.operation.kind, "reveal");
+    mounted.rerender({ ...opened.props, result: resultFor(reveal, { error: "failed" }) });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+
+    // 服务端快照到达 saved：恰等于重置后的基线，也不能自动清除冲突保护或吞掉草稿。
+    const savedMg = management({
+      items: management().items.map((entry) =>
+        entry.workspaceId === "ws-alpha" ? saved : entry,
+      ),
+    });
+    mounted.rerender({ ...opened.props, workspace: workspaceView(savedMg) });
+    assert.ok(
+      (mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"),
+      "基线已重置也不能因快照等于基线而自动恢复保存",
+    );
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+    assert.ok(
+      [...mounted.container.querySelectorAll(".ws-folder")][0]?.textContent?.includes(SHARED),
+      "快照到达后仍保留未保存的目录草稿",
+    );
+
+    // 只有用户显式重新加载才解除阻断，并取当前快照作为新基线。
+    click(buttonByText(mounted.container, "重新加载"));
+    const confirm = mounted.container.querySelector<HTMLDivElement>(".ws-confirm-card")!;
+    assert.ok(confirm);
+    click(buttonByText(confirm, "放弃更改"));
+    assert.ok(!(mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Alpha Renamed",
+    );
+    assert.ok(
+      [...mounted.container.querySelectorAll(".ws-folder")][0]?.textContent?.includes(ALPHA),
+      "重新加载取服务端当前目录顺序",
+    );
+    const reloadCheck = lastRequest();
+    assert.deepStrictEqual(reloadCheck.operation, {
+      kind: "check",
+      folders: [ALPHA, SHARED],
+    });
+    mounted.rerender({
+      ...opened.props,
+      workspace: workspaceView(savedMg),
+      result: resultFor(reloadCheck, { unavailable: [] }),
+    });
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Alpha Again");
+    click(buttonByText(mounted.container, "保存"));
+    const retry = lastRequest();
+    assert.strictEqual(retry.operation.kind, "save");
+    assert.deepStrictEqual(
+      retry.operation.kind === "save" ? retry.operation.base : undefined,
+      saved,
+      "stale + saved 的 saved 已成为后续保存基线",
+    );
+  } finally {
+    mounted.unmount();
+  }
+}
+
+{
+  // 仅改名成功、草稿与 saved 一致：基线确实已更新（取消不再弹未保存确认）。
+  frames.length = 0;
+  const props = freshProps();
+  const mounted = mountPanel(props);
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Alpha Renamed");
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    const saved = item({ title: "Alpha Renamed" });
+    mounted.rerender({ ...opened.props, result: resultFor(save, { error: "stale", saved }) });
+    assert.ok((mounted.container.textContent ?? "").includes("此工作区已被其他窗口修改"));
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Alpha Renamed",
+    );
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+    click(buttonByText(mounted.container, "取消"));
+    assert.strictEqual(
+      mounted.container.querySelector(".ws-confirm-card"),
+      null,
+      "草稿与 saved 基线一致，不再提示未保存",
+    );
+    assert.ok((mounted.container.textContent ?? "").includes("工作区管理"));
+    assert.strictEqual(mounted.container.querySelector(".ws-input"), null);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+{
+  // 仅 stale（无权限 / 换线 / 删除）：仍阻断保存，且不能被后续 check 错误覆盖。
+  frames.length = 0;
+  const props = freshProps();
+  const mounted = mountPanel(props);
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Draft");
+    click(buttonByText(mounted.container, "保存"));
+    const save = lastRequest();
+    mounted.rerender({ ...opened.props, result: resultFor(save, { error: "stale" }) });
+    const staleText = dictionaryFor("zh").workspaceErrStale;
+    assert.ok((mounted.container.textContent ?? "").includes(staleText));
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+    assert.strictEqual(
+      mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
+      "Draft",
+    );
+    act(() => {
+      dom.window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    const check = lastRequest();
+    assert.strictEqual(check.operation.kind, "check");
+    mounted.rerender({ ...opened.props, result: resultFor(check, { error: "denied" }) });
+    assert.ok((mounted.container.textContent ?? "").includes(staleText));
+    assert.ok(!(mounted.container.textContent ?? "").includes("没有权限执行此操作"));
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
   } finally {
     mounted.unmount();
   }

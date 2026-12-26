@@ -110,7 +110,7 @@ console.log("copyFeedback: copy 帧只有一个发射点 ✓");
     ["WriteBody.tsx", /<CopyButton\b/g, 1],
     ["Panels.tsx", /<CopyButton\b/g, 1],
     ["History.tsx", /<CopyButton\b/g, 1],
-    ["WorkspacePanel.tsx", /<CopyButton\b/g, 1],
+    ["WorkspaceEditorView.tsx", /<CopyButton\b/g, 1],
     ["TrajectoryPre.tsx", /<CopyButton\b/g, 1],
     ["CodeBlock.tsx", /<CopyButton\b/g, 2],
     ["Message.tsx", /<CopyButton\b/g, 2],
