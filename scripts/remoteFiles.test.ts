@@ -81,19 +81,20 @@ const stat = (absolutePath: string, bytes?: number) => ({
   assert.strictEqual(isExecutionWorldAbsolute("C:foo"), false, "盘符相对不是绝对");
   assert.strictEqual(isExecutionWorldAbsolute(""), false);
 
-  const transport = new FakeTransport(() => stat("C:\\work\\a.ts", 12));
+  const target = "C:\\work\\src\\a.ts";
+  const transport = new FakeTransport(() => stat(target, 12));
   const access = new HostFileAccess(transport);
-  const value = await access.stat("s1", "src/a.ts");
-  assert.deepStrictEqual(value, { absolutePath: "C:\\work\\a.ts", version: "v1", bytes: 12 });
+  const value = await access.stat("s1", target);
+  assert.deepStrictEqual(value, { absolutePath: target, version: "v1", bytes: 12 });
   assert.strictEqual(transport.calls[0]?.method, "workspaceFiles/stat");
   assert.deepStrictEqual(transport.calls[0]?.args, {
     workspaceFileScopeId: "s1",
-    location: { path: "src/a.ts" },
+    location: { path: target },
   });
 
   const bad = new HostFileAccess(new FakeTransport(() => stat("relative/path")));
   await assert.rejects(
-    () => bad.stat("s1", "a"),
+    () => bad.stat("s1", "/w/a"),
     (error: unknown) => error instanceof HostFileError && error.reason === "unknown",
     "Host 返回非绝对路径必须整份拒绝，不能拿去拼 /api/file",
   );
@@ -140,7 +141,7 @@ console.log("remote-files: 相对路径只按创建目录拼接、缺目录不�
       throw { code: "workspace-file/not-found" };
     }),
   );
-  assert.strictEqual(await notFound.classify("s1", "gone.ts"), "absent");
+  assert.strictEqual(await notFound.classify("s1", "/w/gone.ts"), "absent");
   for (const code of [
     "workspace-file/not-regular-file",
     "workspace-file/too-large",
@@ -155,14 +156,14 @@ console.log("remote-files: 相对路径只按创建目录拼接、缺目录不�
         throw { code };
       }),
     );
-    assert.notStrictEqual(await access.classify("s1", "a.ts"), "absent", `${code} 不能等于删除`);
+    assert.notStrictEqual(await access.classify("s1", "/w/a.ts"), "absent", `${code} 不能等于删除`);
   }
   const denied = new HostFileAccess(
     new FakeTransport(() => {
       throw Object.assign(new Error("EACCES"), { code: "EACCES" });
     }),
   );
-  assert.strictEqual(await denied.classify("s1", "a.ts"), "unknown", "本机/传输类权限错误是 unknown");
+  assert.strictEqual(await denied.classify("s1", "/w/a.ts"), "unknown", "本机/传输类权限错误是 unknown");
 }
 console.log("remote-files: not-found 与权限/未知严格分开 ✓");
 
@@ -190,7 +191,7 @@ console.log("remote-files: not-found 与权限/未知严格分开 ✓");
     return pages[range.offset];
   });
   const access = new HostFileAccess(transport);
-  const read = await access.readText("s1", "a.txt");
+  const read = await access.readText("s1", "/work/a.txt");
   assert.deepStrictEqual(read.stat, { absolutePath: "/work/a.txt", version: "v1", bytes: 9 });
   assert.strictEqual(read.text, "a\r\nb\nc😀", "页内 CRLF 保留、页间用 \\n 接；不推测原文件末尾换行");
 
@@ -198,13 +199,13 @@ console.log("remote-files: not-found 与权限/未知严格分开 ✓");
   const badOffset = new HostFileAccess(
     new FakeTransport(() => ({ ...stat("/w/a.txt"), offset: 2, text: "x", lines: 1, eof: true })),
   );
-  await assert.rejects(() => badOffset.readText("s1", "a.txt"), /offset/u);
+  await assert.rejects(() => badOffset.readText("s1", "/w/a.txt"), /offset/u);
 
   // lines 与 text 自相矛盾：拒绝
   const badLines = new HostFileAccess(
     new FakeTransport(() => ({ ...stat("/w/a.txt"), offset: 1, text: "x\ny", lines: 1, eof: true })),
   );
-  await assert.rejects(() => badLines.readText("s1", "a.txt"), /lines/u);
+  await assert.rejects(() => badLines.readText("s1", "/w/a.txt"), /lines/u);
 
   // 两页之间 version 变了：拒绝拼接两版
   let page = 0;
@@ -221,7 +222,7 @@ console.log("remote-files: not-found 与权限/未知严格分开 ✓");
       };
     }),
   );
-  await assert.rejects(() => changed.readText("s1", "a.txt"), /changed/u);
+  await assert.rejects(() => changed.readText("s1", "/w/a.txt"), /changed/u);
 }
 console.log("remote-files: 分页自洽 / 版本一致 / 不推测末尾换行 ✓");
 
@@ -366,6 +367,77 @@ console.log("remote-files: 分页自洽 / 版本一致 / 不推测末尾换行 �
 }
 console.log("remote-files: args 形状协商（location 优先 / flat 回退 / 升级回滚 / 非参数错误不重试）✓");
 
+// ---------- 1d. 无绝对基准的相对输入：发 RPC 前统一拒绝，不能交给 Host 猜默认根 ----------
+{
+  const transport = new FakeTransport(() => stat("/w/a.ts"));
+  const access = new HostFileAccess(transport);
+  const assertRefused = async (label: string, run: () => Promise<unknown>): Promise<void> => {
+    await assert.rejects(
+      run,
+      (error: unknown) =>
+        error instanceof HostFileError &&
+        error.reason === "unknown" &&
+        error.existence === "unknown",
+      `${label}: 必须按 unknown 拒绝，不能当 absent`,
+    );
+    assert.strictEqual(transport.calls.length, 0, `${label}: 不得发出 workspaceFiles 一元请求`);
+    assert.strictEqual(transport.watchCalls.length, 0, `${label}: 不得订阅 changes`);
+    assert.strictEqual(transport.bytesCalls.length, 0, `${label}: 不得读取 /api/file`);
+  };
+
+  await assertRefused("stat", () => access.stat("s1", "src/a.ts"));
+  await assertRefused("readText", () => access.readText("s1", "a.txt"));
+  await assertRefused("readBytes", () => access.readBytes("s1", "a.bin"));
+  await assertRefused("readBytes 盘符相对", () => access.readBytes("s1", "C:a.bin"));
+  // baseFile 是 readBytes 相对目标的唯一合法基准：它自己必须绝对，且目标必须相对。
+  await assertRefused("readBytes 空 baseFile", () => access.readBytes("s1", "a.bin", { baseFile: "" }));
+  await assertRefused("readBytes 相对 baseFile", () =>
+    access.readBytes("s1", "a.bin", { baseFile: "src/a.bin" }),
+  );
+  await assertRefused("readBytes baseFile + 绝对目标", () =>
+    access.readBytes("s1", "/w/a.bin", { baseFile: "/w/base.bin" }),
+  );
+  await assertRefused("readBytes baseFile + 盘符相对目标", () =>
+    access.readBytes("s1", "C:a.bin", { baseFile: "/w/base.bin" }),
+  );
+
+  assert.strictEqual(
+    access.watch("s1", "src/a.ts", "/w/src/a.ts", () => {}),
+    undefined,
+    "相对目标不得建立 watch 流",
+  );
+  assert.strictEqual(transport.watchCalls.length, 0, "watch 必须在发流请求前拒绝相对路径");
+  assert.strictEqual(await access.classify("s1", "src/a.ts"), "unknown", "相对目标分类是 unknown，不能等于删除");
+  assert.strictEqual(transport.calls.length, 0, "classify 不得绕过守卫发 stat");
+
+  const relativeStat = { absolutePath: "src/a.png", version: "v1" };
+  await assert.rejects(
+    () => access.readBytesAt(relativeStat, "src/a.png"),
+    (error: unknown) => error instanceof HostFileError && error.reason === "unknown",
+    "非绝对 stat 坐标不得进入媒体路由",
+  );
+  assert.strictEqual(transport.bytesCalls.length, 0, "媒体路由只能用 Host 返回的绝对坐标");
+}
+console.log("remote-files: 无绝对基准的相对输入在发 RPC 前按 unknown 拒绝 ✓");
+
+// ---------- 1e. readBytes 的官方例外：绝对 baseFile + 相对目标 ----------
+{
+  const transport = new FakeTransport((method, args) => {
+    assert.strictEqual(method, "workspaceFiles/readBytes");
+    assert.deepStrictEqual(args, {
+      workspaceFileScopeId: "s1",
+      location: { path: "assets/a.bin" },
+      options: { baseFile: "/w/src/index.ts" },
+    });
+    return { ...stat("/w/src/assets/a.bin", 1), offset: 0, data: new Uint8Array([9]), eof: true };
+  });
+  const access = new HostFileAccess(transport);
+  const bytes = await access.readBytes("s1", "assets/a.bin", { baseFile: "/w/src/index.ts" });
+  assert.deepStrictEqual([...bytes.data], [9]);
+  assert.strictEqual(transport.calls.length, 1, "绝对 baseFile + 相对目标是官方允许的唯一例外");
+}
+console.log("remote-files: readBytes 绝对 baseFile + 相对目标按官方契约保留 ✓");
+
 // ---------- 4. 媒体字节走 /api/file，预算必须拦住 stat 未报大小的响应 ----------
 {
   const transport = new FakeTransport(() => ({ absolutePath: "/w/p.png", version: "v1" }));
@@ -420,22 +492,22 @@ console.log("remote-files: 媒体字节走 api/file 且预算生效 ✓");
   });
   const access = new HostFileAccess(transport);
 
-  const complete = await access.readBytes("s1", "a.bin");
+  const complete = await access.readBytes("s1", "/w/a.bin");
   assert.deepStrictEqual([...complete.data], [1, 2, 3]);
   assert.strictEqual(complete.offset, 0);
   assert.strictEqual(complete.eof, true);
   assert.deepStrictEqual(rpcCalls[0], {
     workspaceFileScopeId: "s1",
-    location: { path: "a.bin" },
+    location: { path: "/w/a.bin" },
     options: {},
   });
   assert.strictEqual(transport.bytesCalls.length, 0, "普通文件不经过 /api/file");
 
-  const window = await access.readBytes("s1", "a.bin", { range: { offset: 2, length: 5 } });
+  const window = await access.readBytes("s1", "/w/a.bin", { range: { offset: 2, length: 5 } });
   assert.deepStrictEqual([...window.data], [3, 4, 5]);
   assert.deepStrictEqual(rpcCalls[1], {
     workspaceFileScopeId: "s1",
-    location: { path: "a.bin" },
+    location: { path: "/w/a.bin" },
     options: { range: { offset: 2, length: 5 } },
   });
 
@@ -447,7 +519,7 @@ console.log("remote-files: 媒体字节走 api/file 且预算生效 ✓");
   ): Promise<void> => {
     const bad = new HostFileAccess(new FakeTransport(resolver));
     await assert.rejects(
-      () => bad.readBytes("s1", "a.bin", options),
+      () => bad.readBytes("s1", "/w/a.bin", options),
       (error: unknown) => error instanceof HostFileError && error.reason === "unknown" && pattern.test(error.message),
       why,
     );
@@ -497,7 +569,7 @@ console.log("remote-files: 普通文件 RPC 字节、range 与 eof 逐字段核�
   const access = new HostFileAccess(new FakeTransport(() => stat("/w/a.ts")));
   access.close();
   await assert.rejects(
-    () => access.stat("s1", "a.ts"),
+    () => access.stat("s1", "/w/a.ts"),
     (error: unknown) => error instanceof HostFileError && error.reason === "closed",
   );
 }
@@ -510,7 +582,11 @@ console.log("remote-files: 关闭连接后拒绝迟到请求 ✓");
   assert.strictEqual(unsupportedMediaPath("C:foo/a.png"), "drive-relative path");
   assert.strictEqual(unsupportedMediaPath("out/a\u0000.png"), "control character");
   assert.strictEqual(unsupportedMediaPath("/home/u/.ssh/id_rsa"), undefined, "根外绝对路径不由客户端按目录拒绝");
-  assert.strictEqual(unsupportedMediaPath("../outside.png"), undefined, "相对路径交给 Host 的会话基准");
+  assert.strictEqual(
+    unsupportedMediaPath("../outside.png"),
+    undefined,
+    "相对形态不是这个 helper 的拒绝条件；无绝对基准的输入由 HostFileAccess 在发 RPC 前统一拒绝",
+  );
   assert.strictEqual(unsupportedMediaPath("notes.txt"), undefined, "扩展名不是媒体授权条件");
 }
 console.log("remote-files: UNC / 控制字符 / 盘符相对拒绝，扩展名与目录不设白名单 ✓");
@@ -530,10 +606,10 @@ console.log("remote-files: 路径判据只做形态归一，不猜大小写/不�
   const transport = new FakeTransport(() => stat("/w/a.ts"));
   const access = new HostFileAccess(transport);
   const events: string[] = [];
-  const handle = access.watch("s1", "a.ts", "/w/a.ts", (event) => events.push(event.kind));
+  const handle = access.watch("s1", "/w/a.ts", "/w/a.ts", (event) => events.push(event.kind));
   const call = transport.watchCalls[0];
   assert.ok(call, "应建立 changes 订阅");
-  assert.deepStrictEqual(call.args, { workspaceFileScopeId: "s1", location: { path: "a.ts" } });
+  assert.deepStrictEqual(call.args, { workspaceFileScopeId: "s1", location: { path: "/w/a.ts" } });
   const handlers = call.handlers;
   handlers.onFrame({ kind: "ready" });
   handlers.onFrame({ kind: "change", change: { absolutePath: "/other/a.ts", version: "v2" } });

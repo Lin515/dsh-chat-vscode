@@ -11,6 +11,8 @@
  *   目标位置是 `location: { path }`，且 `path` 必须是执行世界绝对路径（POSIX `/...`、
  *   Windows 盘符或 UNC）。相对输入由调用方按会话执行目录（缺投影时回退创建目录）先解析
  *   成绝对路径；客户端不做本机 realpath / 目录拼接，读取不受工作区包含性限制。
+ *   `HostFileAccess` 在发请求前再校验目标必须是执行世界绝对路径：没有绝对基准的
+ *   输入直接按 `unknown` 拒绝，不把相对拼写交给任何版本的 Host 猜默认根。
  * - 0.4.0-alpha.1 及更早把 `path` 平铺在参数里，且 Host 允许按会话根解析相对输入。
  *   兼容分支只在 `gateway/arguments-invalid` 上切换形状并记住成功的一侧；新服务端拒绝
  *   平铺形状、旧服务端拒绝 `location`。兼容层的移除期限为 2027-02-27（起算日 2026-12-27，
@@ -162,6 +164,9 @@ export interface HostBytesOptions {
   /**
    * 相对 `path` 从另一个文件所在目录解析（官方 `baseFile` 契约）。
    *
+   * `baseFile` 自身必须是执行世界绝对路径；此时 `path` 必须是相对拼写，绝对目标与
+   * `baseFile` 互斥（官方服务端拒绝，客户端在发 RPC 前也拒绝）。
+   *
    * 目前没有界面消费它，但端口保留：普通文件字节不再走 `/api/file`，这条能力
    * 只能由二进制 RPC 承载。
    */
@@ -200,6 +205,18 @@ function isCount(value: unknown): value is number {
  */
 export function isExecutionWorldAbsolute(path: string): boolean {
   return path.length > 0 && isAbsoluteWorkspacePath(path);
+}
+
+/**
+ * `readBytes` 带绝对 `baseFile` 时，目标必须是相对于 baseFile 所在目录的拼写。
+ *
+ * 判据对齐官方 rc1 `relativePath`：空串、`/` 或 `\` 开头的根/UNC 形态、盘符相对
+ * 与任何 scheme 形态、NUL 都拒绝。`..` 由 Host 解析，客户端不消点。
+ */
+function isRelativeTargetForBaseFile(path: string): boolean {
+  if (path.length === 0 || path.includes("\0")) return false;
+  const relative = path.replace(/\\/gu, "/");
+  return !relative.startsWith("/") && !/^[a-z][a-z\d+.-]*:/iu.test(relative);
 }
 
 /**
@@ -492,6 +509,50 @@ export class HostFileAccess {
     }
   }
 
+  /**
+   * 发请求前的目标守卫：绝不把没有执行世界绝对基准的路径交给 Host 去猜根。
+   *
+   * 常规 `workspaceFiles/*` 的 `path` 必须是执行世界绝对路径（0.4.0-rc.1 服务端拒绝
+   * 相对输入；旧版会按会话默认根解析，客户端不能依赖那个隐式回退）。唯一例外是
+   * `readBytes` 携带**执行世界绝对**的 `options.baseFile`：此时官方契约允许相对
+   * `location.path` 从 baseFile 所在目录解析，而服务端拒绝 baseFile 加绝对目标。
+   * 因此这里按契约分开校验：没有绝对基准的相对输入在发出任何 RPC 之前按 `unknown`
+   * 拒绝（不能声称不存在），baseFile 自身为空/相对同样拒绝。
+   */
+  private assertGroundedTarget(method: string, path: string, extra: Record<string, unknown>): void {
+    if (method === "workspaceFiles/readBytes") {
+      const options = extra.options;
+      const baseFile =
+        typeof options === "object" && options !== null && !Array.isArray(options)
+          ? (options as { baseFile?: unknown }).baseFile
+          : undefined;
+      if (baseFile !== undefined) {
+        if (typeof baseFile !== "string" || !isExecutionWorldAbsolute(baseFile)) {
+          throw new HostFileError(
+            "unknown",
+            `refusing to send ${method} for a relative baseFile: an execution-world absolute baseFile is required`,
+            "client/path-not-absolute",
+          );
+        }
+        if (isExecutionWorldAbsolute(path) || !isRelativeTargetForBaseFile(path)) {
+          throw new HostFileError(
+            "unknown",
+            `refusing to send ${method} with options.baseFile: the target must be relative to baseFile's directory`,
+            "client/path-not-relative",
+          );
+        }
+        return;
+      }
+    }
+    if (!isExecutionWorldAbsolute(path)) {
+      throw new HostFileError(
+        "unknown",
+        `refusing to send ${method} for relative path "${path}": no execution-world absolute target was resolved`,
+        "client/path-not-absolute",
+      );
+    }
+  }
+
   /** 按形状拼 `workspaceFiles/*` 的 args；`hostId` 是 P1，这里不发送。 */
   private workspaceFileArgs(
     shape: WorkspaceFileArgumentShape,
@@ -519,6 +580,7 @@ export class HostFileAccess {
     extra: Record<string, unknown>,
     timeoutMs: number,
   ): Promise<T> {
+    this.assertGroundedTarget(method, path, extra);
     const preferred = this.workspaceFileShape;
     try {
       const value = await this.transport.request<T>(
@@ -547,9 +609,10 @@ export class HostFileAccess {
   /**
    * 读取一个文件的身份、版本与大小。
    *
-   * `path` 应是执行世界绝对路径：调用方先按会话执行目录（缺投影时回退创建目录）解析
-   * 相对输入，再交给这里。客户端不拼目录、不检查包含性；形状协商见
-   * {@link HostFileAccess.requestWorkspaceFile}。
+   * `path` 必须是执行世界绝对路径：调用方先按会话执行目录（缺投影时回退创建目录）解析
+   * 相对输入，再交给这里；没有绝对基准的输入在发 RPC 前由
+   * {@link HostFileAccess.assertGroundedTarget} 按 `unknown` 拒绝。客户端不拼目录、
+   * 不检查包含性；形状协商见 {@link HostFileAccess.requestWorkspaceFile}。
    */
   async stat(sessionId: string, path: string): Promise<HostFileStat> {
     this.assertOpen();
@@ -628,9 +691,12 @@ export class HostFileAccess {
    * 读取完整文件或原始字节（**普通文件**：`workspaceFiles/readBytes` 二进制 RPC）。
    *
    * 这条通道承载任意普通文件，不经过媒体路由的 MIME / 图片限额；`data` 是原始
-   * 字节，`stat` 与窗口字段逐项校验。`path` 与 `baseFile` 都是执行世界绝对路径：
-   * 调用方先按会话执行目录（缺投影时回退创建目录）解析相对输入，`baseFile` 的
-   * 相对目标仍由 Host 按官方契约从该文件所在目录解释。
+   * 字节，`stat` 与窗口字段逐项校验。`path` 必须是执行世界绝对路径：调用方先按
+   * 会话执行目录（缺投影时回退创建目录）解析相对输入；没有绝对基准的输入在发 RPC
+   * 前按 `unknown` 拒绝，不交给任何版本的 Host 猜默认根。唯一例外是官方 rc1 的
+   * `options.baseFile`：它本身必须是执行世界绝对路径，此时相对目标的 `path` 由
+   * Host 从该文件所在目录解释；服务端拒绝 baseFile 加绝对目标，客户端也提前拒绝
+   * （见 {@link HostFileAccess.assertGroundedTarget}）。
    *
    * 需要 `/api/file` 的消费方（正文图片、媒体预览）走 {@link readBytesAt}：那条
    * 路由的部署限额由 Host 裁决，不能拿这个 RPC 冒充，也不能反过来把媒体路由当
@@ -738,6 +804,8 @@ export class HostFileAccess {
 
   /**
    * 观察一个文件在 Host 里的变化（有界：只订阅一个 target，dispose 即取消）。
+   * 请求目标 `path` 与期望的 `absolutePath` 都必须是执行世界绝对路径；否则在发出
+   * 任何流请求之前返回 undefined，不把相对拼写交给 Host 或拿相对坐标做匹配。
    *
    * 帧形状来自官方 `changes.ts`：`ready` 之后是
    * `{kind:'change', change:{absolutePath, version}}` 或
@@ -756,6 +824,7 @@ export class HostFileAccess {
     onEvent: (event: HostFileWatchEvent) => void,
   ): HostFileWatch | undefined {
     if (this.closed || !this.transport.watchWorkspaceFile) return undefined;
+    if (!isExecutionWorldAbsolute(path) || !isExecutionWorldAbsolute(absolutePath)) return undefined;
     const transport = this.transport;
     let disposed = false;
     let stream: { cancel(): void } | undefined;

@@ -154,10 +154,7 @@ const emptyMemento = () => {
   };
 };
 
-/** 真控制器 + 假客户端：只记 `openHostPath` 与 RPC，用来证明解析基准。 */
-function revealHarness(options: { workingDirectory?: string; creationCwd?: string | null }) {
-  const opened: { path: string; action?: string }[] = [];
-  const requests: string[] = [];
+function fileController() {
   const server = {
     externalUrl: undefined,
     commandConfigured: true,
@@ -168,13 +165,20 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
     dispose() {},
     snapshot: () => ({ status: { state: "stopped" } }),
   };
-  const controller = new ChatController(
+  return new ChatController(
     server as never,
     () => undefined,
     emptyMemento() as never,
     emptyMemento() as never,
     { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
   );
+}
+
+/** 真控制器 + 假客户端：只记 `openHostPath` 与 RPC，用来证明解析基准。 */
+function revealHarness(options: { workingDirectory?: string; creationCwd?: string | null }) {
+  const opened: { path: string; action?: string }[] = [];
+  const requests: string[] = [];
+  const controller = fileController();
   const client = {
     async canOpenHostPath() {
       return true;
@@ -290,23 +294,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     creationCwd?: string | null;
     missing?: readonly string[];
   }): PathHarness {
-    const server = {
-      externalUrl: undefined,
-      commandConfigured: true,
-      desktopConfigured: false,
-      activeBaseUrl: undefined,
-      onHeartbeat() {},
-      freshToken: () => undefined,
-      dispose() {},
-      snapshot: () => ({ status: { state: "stopped" } }),
-    };
-    const controller = new ChatController(
-      server as never,
-      () => undefined,
-      emptyMemento() as never,
-      emptyMemento() as never,
-      { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
-    );
+    const controller = fileController();
     const requests: { method: string; args: Record<string, unknown> }[] = [];
     const client = {
       async request(method: string, args: Record<string, unknown>) {
@@ -432,7 +420,39 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     await openAttachment(absolute);
     assert.strictEqual(lastStatPath(h), absolute, "附件回退的绝对输入不被改写");
   }
+
+  // (d) 执行目录与创建目录都缺失：不猜默认根，打开/附件不可用，分类为 unknown（无删除标记）。
+  {
+    const h = pathHarness({ creationCwd: null });
+    const statCount = () => h.requests.filter((entry) => entry.method === "workspaceFiles/stat").length;
+    const openedBefore = executedCommands.filter((command) => command === "vscode.open").length;
+    const notifiedBefore = h.notifications.pendingCount();
+    await h.controller.handle({ type: "openFile", path: CHIP } as never, "v1");
+    assert.strictEqual(statCount(), 0, "缺执行目录与创建目录时不发 workspaceFiles/stat 猜默认根");
+    assert.strictEqual(
+      executedCommands.filter((command) => command === "vscode.open").length,
+      openedBefore,
+      "无绝对目标的打开不能真的打开同名相对路径",
+    );
+    assert.strictEqual(h.notifications.pendingCount(), notifiedBefore + 1, "打开不可用给出中性提示");
+
+    h.openFollow();
+    const classify = h.scope.adapter?.classifyFiles;
+    assert.ok(classify, "openScopeFollow 应把 classifyFiles 接到适配器");
+    assert.deepStrictEqual(await classify([CHIP]), {}, "相对目标分类为 unknown，不标删除线");
+    assert.strictEqual(statCount(), 0, "分类同样不把相对路径交给 Host");
+
+    await h.controller.handle(
+      { type: "openAttachment", name: "a.ts", kind: "file", path: join("src", "att.ts") } as never,
+      "v1",
+    );
+    assert.strictEqual(statCount(), 0, "附件回退也不猜默认根");
+    assert.strictEqual(h.notifications.pendingCount(), notifiedBefore + 2, "附件不可用给出中性提示");
+    const absolute = join(EXEC, "known.ts");
+    await h.controller.handle({ type: "openFile", path: absolute } as never, "v1");
+    assert.strictEqual(lastStatPath(h), absolute, "无根时仍接受绝对路径");
+  }
 }
-console.log("fileChange: 非链接 openFile / 芯片分类 / 附件回退在 RPC 前解析绝对路径（执行目录优先，缺投影回退创建目录，绝对不改写）✓");
+console.log("fileChange: 非链接 openFile / 芯片分类 / 附件回退在 RPC 前解析绝对路径（执行目录优先，缺投影回退创建目录，绝对不改写，无基准不发 RPC）✓");
 
 console.log("\nfileChange: all assertions passed");
