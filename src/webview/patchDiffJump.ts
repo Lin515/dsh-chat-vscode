@@ -8,21 +8,31 @@
  * 直接打开行为，由同一个端口按策略回退。
  *
  * 目标路径是补丁参数里的原样拼写，hunk.path 来自执行世界（本机 provider 是解析后的
- * 绝对 realpath）。匹配按三层肯定证据，不按 basename 全局猜：
- * 1. 原样身份键（Windows 形态统一分隔符与大小写）；
- * 2. 按执行目录补全后的身份键（`resolveWorkspacePath` + 折叠 `.` / `..`）；
- * 3. 相对目标在无目录或历史目录变化时，只接受**唯一**的路径后缀认领。
+ * 绝对 realpath）。历史目标只在 `Message` 拿到可信的本轮改动清单时，用
+ * `changesTurnRoot` 取该轮记录根（旧 Host 清单缺 `cwd` 时回退会话创建目录）补全，
+ * 且只沿 `ToolRow` 链传递，绝不拿最新 `workingDirectory` 猜：会话切目录后，旧轮次
+ * 的相对目标仍属于旧根；没有可信根时只用整行目标的集体精确与唯一后缀证据，含 `..`
+ * 不猜。匹配分两层：
+ * 1. 精确身份键（Windows 形态统一分隔符与大小写，UNC 保留 Windows 家族；POSIX
+ *    文件名里的反斜杠原样保留）；
+ * 2. 没有精确命中的 hunk 由所有目标的两侧候选后缀集体认领：只在后缀唯一指向一条
+ *    hunk 路径时成立，多个目标竞争同一 hunk 时只让更具体的路径后缀认领，同长度
+ *    冲突不猜；已定案目标的两侧命中都归它占用，根同名文件不能抢走源侧 hunk。
+ *    删除目标的路径只在 `label`、没有 `filePath`：它只参与占用，永远不产出可跳结果。
  *
+ * 移动目标在每一层都先试目标路径，再回退源路径；同一文件的多个 hunk 取第一条。
+ * 精确索引一次建好，后缀索引只在仍有未定案可点击目标需要后缀证据时才建；非补丁行
+ * 或空目标不建索引。
  * 一条交互链只有一个端口对象：`usePatchDiffPort` 同时持有 diff 分区 ref 与跳转动作，
  * 由 `ToolRow` 交给 `PatchTargets` 和 `DiffView`，两边不各自查 DOM 或重算匹配。
  */
 import { useMemo, useRef, type RefObject } from "react";
 import type { DiffHunkView, ToolFileTargetView } from "../shared/chat";
+import { resolveChangePath } from "../shared/changesSummary";
 import {
   isAbsoluteWorkspacePath,
   isWindowsStylePath,
   normalizeWorkspaceSegments,
-  resolveWorkspacePath,
   workspacePathKey,
 } from "../shared/workspacePath";
 
@@ -46,26 +56,40 @@ function collapsePosixSegments(path: string): string {
   return `${rooted ? "/" : ""}${kept.join("/")}`;
 }
 
-/** 路径身份键：Windows 形态不区分大小写；POSIX 保留大小写，不按本机平台猜。 */
-function pathKey(path: string): string {
-  const normalized = isWindowsStylePath(path)
-    ? normalizeWorkspaceSegments(path)
-    : collapsePosixSegments(path);
-  const key = workspacePathKey(normalized);
-  return isWindowsStylePath(key) ? key.toLowerCase() : key;
+/**
+ * 一个路径的规范化身份。Windows 家族必须在 `workspacePathKey` 转换分隔符之前认出来：
+ * UNC 的 `\\server\share` 转成 `//server/share` 后不再是 Windows 形态，若按结果再判
+ * 家族就会丢大小写不敏感，也无法和 POSIX 的 `//server/share` 区分。
+ */
+interface PathIdentity {
+  readonly key: string;
+  /** 带家族的索引键；POSIX 的 `//server/...` 与 UNC 不混。 */
+  readonly familyKey: string;
+  readonly windows: boolean;
 }
 
-/** 一个路径的候选身份：原样拼写，以及按执行目录补全后的绝对拼写。 */
-function pathKeys(path: string, cwd: string | undefined): string[] {
-  const keys = [pathKey(path)];
-  if (cwd !== undefined && cwd !== "" && !isAbsoluteWorkspacePath(path)) {
-    const resolved = pathKey(resolveWorkspacePath(cwd, path));
-    if (!keys.includes(resolved)) keys.push(resolved);
+function pathIdentity(path: string): PathIdentity {
+  const windows = isWindowsStylePath(path);
+  const normalized = windows ? normalizeWorkspaceSegments(path) : collapsePosixSegments(path);
+  const rawKey = workspacePathKey(normalized);
+  const key = windows ? rawKey.toLowerCase() : rawKey;
+  return { key, familyKey: `${windows ? "w" : "p"}:${key}`, windows };
+}
+
+/** 一个路径的候选身份：原样拼写，以及有可靠历史根时补全后的绝对拼写。 */
+function pathIdentities(path: string, root: string | undefined): PathIdentity[] {
+  const identities = [pathIdentity(path)];
+  if (root !== undefined && root !== "" && isAbsoluteWorkspacePath(root) && !isAbsoluteWorkspacePath(path)) {
+    const resolvedPath = resolveChangePath(root, path);
+    if (resolvedPath !== undefined) {
+      const resolved = pathIdentity(resolvedPath);
+      if (!identities.some((identity) => identity.familyKey === resolved.familyKey)) identities.push(resolved);
+    }
   }
-  return keys;
+  return identities;
 }
 
-/** 相对目标的无目录后缀（只在无法用执行目录直接匹配时作为唯一认领证据）。 */
+/** 相对目标的无目录后缀（只在精确身份无法匹配时作为唯一认领证据）。 */
 function relativeSuffix(path: string): string | undefined {
   if (path === "" || isAbsoluteWorkspacePath(path)) return undefined;
   const normalized = path.replace(/^(?:\.\/)+/, "");
@@ -79,60 +103,234 @@ function relativeSuffix(path: string): string | undefined {
   return normalized;
 }
 
-function hunkMatchesSuffix(hunkKey: string, suffix: string): boolean {
-  // Windows 路径的分隔符与大小写不参与身份；POSIX 上反斜杠是文件名的一部分，不能改写。
-  const wanted = (isWindowsStylePath(hunkKey)
-    ? suffix.replace(/\\/g, "/").toLowerCase()
-    : suffix).replace(/^(?:\.\/)+/, "");
-  return hunkKey === wanted || hunkKey.endsWith(`/${wanted}`);
+interface IndexedHunk {
+  readonly index: number;
+  /** 原始路径身份，用于后缀认领。 */
+  readonly identity: PathIdentity;
+  /** 所有可精确命中的身份（原始路径与可补全的相对路径）。 */
+  readonly identities: readonly PathIdentity[];
 }
 
-function indexForPath(
-  path: string,
-  hunks: readonly DiffHunkView[],
-  cwd: string | undefined,
-): number {
-  const targetKeys = pathKeys(path, cwd);
-  for (let index = 0; index < hunks.length; index++) {
-    const hunkPath = hunks[index]?.path;
-    if (hunkPath === undefined || hunkPath === "") continue;
-    const hunkKeys = pathKeys(hunkPath, cwd);
-    if (targetKeys.some((key) => hunkKeys.includes(key))) return index;
-  }
+/** 同一 hunk 上多个目标竞争时，只有更长的路径后缀可以认领；同长度仍视为冲突。 */
+function suffixSpecificity(suffix: string, windows: boolean): number {
+  return (windows ? suffix.replace(/\\/g, "/").toLowerCase() : suffix).length;
+}
 
-  const suffix = relativeSuffix(path);
-  if (suffix === undefined) return -1;
-  const matches: number[] = [];
-  for (let index = 0; index < hunks.length; index++) {
-    const hunkPath = hunks[index]?.path;
-    if (hunkPath === undefined || hunkPath === "") continue;
-    if (hunkMatchesSuffix(pathKey(hunkPath), suffix)) matches.push(index);
+/** 后缀查询键：Windows 不区分大小写且统一分隔符，POSIX 保留反斜杠与大小写。 */
+function suffixLookupKey(suffix: string, windows: boolean): string {
+  return (windows ? suffix.replace(/\\/g, "/").toLowerCase() : suffix).replace(/^(?:\.\/)+/, "");
+}
+
+type SuffixIndex = Map<string, Map<string, IndexedHunk>>;
+
+/** 一条 hunk 路径的全部路径段后缀，供所有目标一次查询，避免每个目标重扫 hunk。 */
+function addSuffixes(index: SuffixIndex, hunk: IndexedHunk): void {
+  const segments = hunk.identity.key.split("/").filter(Boolean);
+  for (let start = 0; start < segments.length; start++) {
+    const suffix = segments.slice(start).join("/");
+    let bucket = index.get(suffix);
+    if (bucket === undefined) {
+      bucket = new Map();
+      index.set(suffix, bucket);
+    }
+    if (!bucket.has(hunk.identity.familyKey)) bucket.set(hunk.identity.familyKey, hunk);
   }
-  if (matches.length === 0) return -1;
-  // 同一文件的多个 hunk 是同一条目标的多个片段，取第一条；命中不同路径说明后缀有歧义。
-  const firstPath = pathKey(hunks[matches[0]!]!.path as string);
-  return matches.every((index) => pathKey(hunks[index]!.path as string) === firstPath)
-    ? matches[0]!
-    : -1;
+}
+
+/** 一个文件目标在匹配时用到的路径候选：目标路径优先，移动源路径随后。 */
+interface TargetCandidates {
+  readonly clickable: boolean;
+  readonly identities: readonly (readonly PathIdentity[])[];
+  readonly suffixes: readonly (string | undefined)[];
+}
+
+type PatchTarget = Pick<ToolFileTargetView, "filePath" | "from" | "label">;
+
+function targetCandidates(
+  target: PatchTarget,
+  root: string | undefined,
+): TargetCandidates {
+  const clickable = target.filePath !== undefined;
+  const paths = [clickable ? target.filePath : target.label, target.from].filter(
+    (path): path is string => path !== undefined && path !== "",
+  );
+  return {
+    clickable,
+    identities: paths.map((path) => pathIdentities(path, root)),
+    suffixes: paths.map(relativeSuffix),
+  };
 }
 
 /**
- * 一个补丁文件目标对应的第一条 diff hunk 下标；没有对应 hunk 时返回 -1。
+ * 解析整行目标对应的第一条 hunk 下标（与传入目标同序；没有对应 hunk 为 -1）。
  *
- * 移动目标先看目标路径，目标没有 diff（例如目标是新建、没有旧侧）时再看源路径，
- * 因为移动的源删除块同样属于这次文件操作。
+ * `root` 是该轮可信改动清单的记录根（`changesTurnRoot`）；没有可信清单时由调用方
+ * 省略，不得传当前会话目录。
+ * 索引只建一次：精确阶段先为所有目标定案并占用命中的 hunk 路径；只有仍有未定案且
+ * 可点击的目标带后缀候选时才建后缀索引。后缀只接受唯一命中，多个目标竞争同一 hunk
+ * 时只让更具体的路径后缀认领，同长度冲突不猜；静态目标只占用、不产出结果。
+ */
+export function patchTargetHunkIndexes(
+  targets: readonly PatchTarget[],
+  hunks: readonly DiffHunkView[],
+  root?: string,
+): number[] {
+  if (targets.length === 0) return [];
+  const candidates = targets.map((target) => targetCandidates(target, root));
+  if (candidates.every((candidate) => candidate.identities.length === 0)) {
+    return new Array<number>(targets.length).fill(-1);
+  }
+
+  const exact = new Map<string, IndexedHunk>();
+  const entries: IndexedHunk[] = [];
+  for (let index = 0; index < hunks.length; index++) {
+    const path = hunks[index]?.path;
+    if (path === undefined || path === "") continue;
+    const entry: IndexedHunk = {
+      index,
+      identity: pathIdentity(path),
+      identities: pathIdentities(path, root),
+    };
+    entries.push(entry);
+    for (const identity of entry.identities) {
+      if (!exact.has(identity.familyKey)) exact.set(identity.familyKey, entry);
+    }
+  }
+
+  const results = new Array<number>(targets.length).fill(-1);
+  const claimed = new Set<string>();
+  const claim = (hunk: IndexedHunk): void => {
+    for (const identity of hunk.identities) claimed.add(identity.familyKey);
+  };
+
+  // 第一层：精确命中。移动目标先试目标路径，没有精确命中再回退源路径。
+  for (let index = 0; index < targets.length; index++) {
+    const candidate = candidates[index]!;
+    let found: IndexedHunk | undefined;
+    for (const identities of candidate.identities) {
+      for (const identity of identities) {
+        found = exact.get(identity.familyKey);
+        if (found !== undefined) break;
+      }
+      if (found !== undefined) break;
+    }
+    if (found !== undefined && candidate.clickable) results[index] = found.index;
+  }
+  // 所有目标的两侧候选路径在精确索引里命中的 hunk 都归它占用：移动目标的另一侧
+  // 不能被无 hunk 目标的后缀认领抢走；删除目标的 label 也在这里占住自己的删除 hunk。
+  for (let index = 0; index < targets.length; index++) {
+    for (const identities of candidates[index]!.identities) {
+      for (const identity of identities) {
+        const found = exact.get(identity.familyKey);
+        if (found !== undefined) claim(found);
+      }
+    }
+  }
+
+  const needsSuffix = candidates.some(
+    (candidate, index) =>
+      candidate.clickable &&
+      results[index]! < 0 &&
+      candidate.suffixes.some((suffix) => suffix !== undefined),
+  );
+  if (entries.length === 0 || !needsSuffix) return results;
+
+  const suffixIndexes: { windows: SuffixIndex; posix: SuffixIndex } = {
+    windows: new Map(),
+    posix: new Map(),
+  };
+  for (const entry of entries) {
+    addSuffixes(entry.identity.windows ? suffixIndexes.windows : suffixIndexes.posix, entry);
+  }
+
+  const uniqueSuffixMatch = (suffix: string): IndexedHunk | undefined => {
+    const posix = suffixIndexes.posix.get(suffixLookupKey(suffix, false));
+    const windows = suffixIndexes.windows.get(suffixLookupKey(suffix, true));
+    if (posix !== undefined && windows !== undefined) return undefined;
+    const bucket = posix ?? windows;
+    return bucket !== undefined && bucket.size === 1 ? bucket.values().next().value : undefined;
+  };
+
+  // 第二层：所有目标（含已精确定案目标的另一侧）的后缀只在唯一指向一条未占用 hunk
+  // 时构成证据；同一 hunk 上的多个目标按后缀具体程度定归属，同长度冲突不猜。
+  const claimsByHunk = new Map<IndexedHunk, Map<number, string>>();
+  for (let targetIndex = 0; targetIndex < targets.length; targetIndex++) {
+    for (const suffix of candidates[targetIndex]!.suffixes) {
+      if (suffix === undefined) continue;
+      const match = uniqueSuffixMatch(suffix);
+      if (match === undefined) continue;
+      if (claimed.has(match.identity.familyKey)) continue;
+      let claims = claimsByHunk.get(match);
+      if (claims === undefined) {
+        claims = new Map();
+        claimsByHunk.set(match, claims);
+      }
+      const previous = claims.get(targetIndex);
+      if (
+        previous === undefined ||
+        suffixSpecificity(suffix, match.identity.windows) >
+          suffixSpecificity(previous, match.identity.windows)
+      ) {
+        claims.set(targetIndex, suffix);
+      }
+    }
+  }
+
+  const ownedByTarget = new Map<number, Set<IndexedHunk>>();
+  for (const [hunk, claims] of claimsByHunk) {
+    let winner: number | undefined;
+    let best = -1;
+    let tied = false;
+    for (const [targetIndex, suffix] of claims) {
+      const specificity = suffixSpecificity(suffix, hunk.identity.windows);
+      if (specificity > best) {
+        best = specificity;
+        winner = targetIndex;
+        tied = false;
+      } else if (specificity === best) {
+        tied = true;
+      }
+    }
+    if (tied || winner === undefined) continue;
+    let owned = ownedByTarget.get(winner);
+    if (owned === undefined) {
+      owned = new Set();
+      ownedByTarget.set(winner, owned);
+    }
+    owned.add(hunk);
+  }
+
+  // 移动目标仍先目标路径、后源路径；已经精确定案的目标保留自己的结果，其它唯一
+  // 后缀命中的 hunk 只作为它占用的另一侧，不再让给别的目标。
+  for (let targetIndex = 0; targetIndex < targets.length; targetIndex++) {
+    if (!candidates[targetIndex]!.clickable) continue;
+    if (results[targetIndex]! >= 0) continue;
+    const owned = ownedByTarget.get(targetIndex);
+    if (owned === undefined) continue;
+    for (const suffix of candidates[targetIndex]!.suffixes) {
+      if (suffix === undefined) continue;
+      const match = uniqueSuffixMatch(suffix);
+      if (match !== undefined && owned.has(match)) {
+        results[targetIndex] = match.index;
+        break;
+      }
+    }
+  }
+  return results;
+}
+
+/**
+ * 单个目标对应的第一条 diff hunk 下标；没有对应 hunk 时返回 -1。
+ *
+ * 组件必须用 {@link patchTargetHunkIndexes} 把同一行的全部目标一起匹配；这个单目标
+ * 入口只供调用方确实只有一个目标时使用。`root` 是历史执行根，不是当前会话目录。
  */
 export function patchTargetHunkIndex(
-  target: Pick<ToolFileTargetView, "filePath" | "from">,
+  target: PatchTarget,
   hunks: readonly DiffHunkView[],
-  cwd?: string,
+  root?: string,
 ): number {
-  for (const path of [target.filePath, target.from]) {
-    if (path === undefined || path === "") continue;
-    const index = indexForPath(path, hunks, cwd);
-    if (index >= 0) return index;
-  }
-  return -1;
+  return patchTargetHunkIndexes([target], hunks, root)[0] ?? -1;
 }
 
 /**
@@ -163,15 +361,23 @@ export interface PatchDiffJumpPort {
   jump(target: ToolFileTargetView): boolean;
 }
 
-/** 由同一份 hunks / cwd 构造端口；`hunks` 必须与传给 `DiffView` 的数组是同一份。 */
+/**
+ * 由同一份 hunks / targets 与调用发生时的执行根构造端口；`hunks`、`targets` 必须与
+ * 传给 `DiffView` / `PatchTargets` 的数组是同一份。当前会话目录不参与。
+ */
 export function usePatchDiffPort(
   hunks: readonly DiffHunkView[] | undefined,
-  cwd?: string,
+  targets: readonly ToolFileTargetView[] | undefined,
+  root?: string,
 ): PatchDiffJumpPort {
   const sectionRef = useRef<HTMLDivElement>(null);
+  const matches = useMemo(() => {
+    const list = targets ?? [];
+    const indexes = patchTargetHunkIndexes(list, hunks ?? [], root);
+    return new Map(list.map((target, index) => [target.id, indexes[index] ?? -1] as const));
+  }, [hunks, targets, root]);
   return useMemo(() => {
-    const list = hunks ?? [];
-    const indexOf = (target: ToolFileTargetView): number => patchTargetHunkIndex(target, list, cwd);
+    const indexOf = (target: ToolFileTargetView): number => matches.get(target.id) ?? -1;
     return {
       sectionRef,
       canJump: (target) => indexOf(target) >= 0,
@@ -180,5 +386,5 @@ export function usePatchDiffPort(
         return index >= 0 && revealDiffHunk(sectionRef.current, index);
       },
     };
-  }, [hunks, cwd]);
+  }, [matches]);
 }

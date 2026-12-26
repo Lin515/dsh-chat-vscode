@@ -1208,7 +1208,7 @@ export function App() {
                         collapseTiming={state.collapseTiming}
                         foldedReplies={state.foldedReplies}
                         deferCollapse={deferredCollapseIds.has(row.message.id)}
-                        // 正文引用消费最新执行目录；历史工具与改动卡片保留创建目录坐标。
+                        // 正文引用消费最新执行目录；历史补丁目标与改动卡片用该轮可信改动清单的记录根（旧 Host 用创建目录）。
                         cwd={state.session?.cwd}
                         workingDirectory={state.workingDirectory}
                         // 技能节点的 SKILL.md 路径只认服务端 `skills/list` 提供的那份

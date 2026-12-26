@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { MessageView, ToolCallView } from "../src/shared/chat";
+import type { ChangesSummaryView, MessageView, ToolCallView } from "../src/shared/chat";
 import type { FileOpenChoice, FileOpenPrompt } from "../src/shared/fileOpen";
 import { ChangesCard } from "../src/webview/components/ChangesCard";
 import { FileOpenPromptLayer } from "../src/webview/components/FileOpenDialog";
@@ -317,8 +317,54 @@ export async function run(): Promise<{ checks: number }> {
     click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true }), "工具结果 Office 链接 Alt+单击本机原件");
 
     const openNode = { open: true, openedWhileActive: false, setOpen: () => {} };
-    const renderTool = (policy: FileOpenPolicy, tool: ToolCallView, cwd?: string): void => {
-      show(withPolicy(policy, <ToolRow tool={tool} node={openNode} cwd={cwd} />));
+    const renderTool = (policy: FileOpenPolicy, tool: ToolCallView, patchRoot?: string): void => {
+      show(withPolicy(policy, <ToolRow tool={tool} node={openNode} patchRoot={patchRoot} />));
+    };
+    const messageWithTool = (id: string, tool: ToolCallView): MessageView => ({
+      id,
+      role: "assistant",
+      ts: 1,
+      segments: [{ kind: "tool", id: `tool:${id}`, tool }],
+    });
+    const openPatchMessage = (
+      message: MessageView,
+      options: { summary?: ChangesSummaryView; cwd?: string; workingDirectory?: string } = {},
+    ): void => {
+      show(withPolicy(
+        fileOpenPolicy(true),
+        <Message
+          message={message}
+          cwd={options.cwd ?? "/repo"}
+          workingDirectory={options.workingDirectory ?? "/repo/sub"}
+          changesSummary={options.summary}
+          transcriptView="verbose"
+        />,
+      ));
+      const head = find("button.row-head");
+      flushSync(() => {
+        head.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+    };
+    const diffGeometry = (contentTops: readonly number[]): { body: HTMLElement; hunks: HTMLElement[] } => {
+      const body = find(".diff-body");
+      const hunks = [...host.querySelectorAll<HTMLElement>(".diff-hunk")];
+      const rect = (top: number): DOMRect => ({
+        x: 0, y: top, top, left: 0, right: 0, bottom: top + 10, width: 0, height: 10,
+        toJSON: () => ({}),
+      });
+      body.getBoundingClientRect = () => rect(100);
+      hunks.forEach((hunk, index) => {
+        hunk.getBoundingClientRect = () => rect(contentTops[index]! - body.scrollTop);
+      });
+      return { body, hunks };
+    };
+    const clickPatchJump = (element: HTMLElement, body: HTMLElement, expectedTop: number, why: string): void => {
+      frames.length = 0;
+      flushSync(() => {
+        element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      check(frames.length === 0, `${why}：普通单击不发打开帧`);
+      check(body.scrollTop === expectedTop, `${why}：期望 scrollTop ${expectedTop}，实际 ${body.scrollTop}`);
     };
 
     // 所有直接入口必须明确不请求对比，包括配置关闭、没有改动清单的情况。
@@ -369,7 +415,7 @@ export async function run(): Promise<{ checks: number }> {
 
     // 有对应 diff 的多文件补丁目标：普通单击只把 diff 正文滚到该文件第一条 hunk，
     // 不发打开帧；Ctrl/Cmd/Shift 只读、Alt 本机原件，配置不改变任一档。目标路径是
-    // 相对拼写，hunk.path 是执行世界的绝对路径，按 ToolRow 收到的执行目录匹配。
+    // 相对拼写，hunk.path 是执行世界的绝对路径，按该轮可信改动清单记录的历史根匹配。
     const patchDiffTool: ToolCallView = {
       ...patchTool,
       id: "call-patch-diff",
@@ -464,6 +510,212 @@ export async function run(): Promise<{ checks: number }> {
       ] as const) {
         click(target, modifiers, expected, `${policyLabel} 可跳目标 ${label}+单击`);
       }
+    }
+
+    // 真实 Message 通过 changesSummary 接入历史根：同一行里根 README.md 没有 hunk，
+    // docs/README.md 精确认领唯一 hunk；foo.ts 与 sub/foo.ts 各自落到自己的绝对路径。
+    const scopedPatchTool: ToolCallView = {
+      ...patchTool,
+      id: "call-patch-scoped",
+      fileTargets: [
+        { id: 1, label: "foo.ts", filePath: "foo.ts" },
+        { id: 2, label: "sub/foo.ts", filePath: "sub/foo.ts" },
+        { id: 3, label: "README.md", filePath: "README.md" },
+        { id: 4, label: "docs/README.md", filePath: "docs/README.md" },
+      ],
+      diff: [
+        { path: "/repo/foo.ts", lines: [{ kind: "add", text: "root foo" }], added: 1, removed: 0 },
+        { path: "/repo/sub/foo.ts", lines: [{ kind: "add", text: "nested foo" }], added: 1, removed: 0 },
+        { path: "/repo/docs/README.md", lines: [{ kind: "add", text: "docs" }], added: 1, removed: 0 },
+      ],
+    };
+    const scopedMessage = messageWithTool("a:scoped", scopedPatchTool);
+    const scopedSummary: ChangesSummaryView = {
+      turn: 1,
+      cwd: "/repo",
+      files: [{ path: "foo.ts", display: "foo.ts", added: 1, deleted: 0 }],
+      total: 1,
+      added: 1,
+      deleted: 0,
+    };
+    const checkScopedJump = (label: string): void => {
+      const { body } = diffGeometry([110, 410, 610]);
+      const rootFoo = findText("button.tool-patch-link", "foo.ts");
+      const nestedFoo = findText("button.tool-patch-link", "sub/foo.ts");
+      const rootReadme = findText("button.tool-patch-link", "README.md");
+      const docsReadme = findText("button.tool-patch-link", "docs/README.md");
+      check(
+        rootFoo.querySelector('svg[data-icon="jump-to-diff"]') !== null &&
+          nestedFoo.querySelector('svg[data-icon="jump-to-diff"]') !== null,
+        `${label}：foo.ts 与 sub/foo.ts 都有各自可跳的 hunk`,
+      );
+      check(
+        rootReadme.querySelector('svg[data-icon="open-file"]') !== null &&
+          rootReadme.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        `${label}：新增的根 README.md 没有 hunk，保持直接打开图标，不抢 docs/README.md 的 hunk`,
+      );
+      check(
+        docsReadme.querySelector('svg[data-icon="jump-to-diff"]') !== null,
+        `${label}：docs/README.md 精确认领自己的 hunk`,
+      );
+      clickPatchJump(rootFoo, body, 10, `${label} foo.ts 跳到 /repo/foo.ts，不是最新目录下的第二个 hunk`);
+      clickPatchJump(nestedFoo, body, 310, `${label} sub/foo.ts 跳到 /repo/sub/foo.ts`);
+      clickPatchJump(docsReadme, body, 510, `${label} docs/README.md 跳到 /repo/docs/README.md`);
+    };
+
+    openPatchMessage(scopedMessage, { summary: scopedSummary });
+    checkScopedJump("可信 changesSummary 的 cwd=/repo");
+
+    // 旧 Host 有清单但没有 cwd：回退会话创建目录 /repo，同样不能用最新 workingDirectory。
+    const oldHostSummary: ChangesSummaryView = {
+      turn: scopedSummary.turn,
+      files: scopedSummary.files,
+      total: scopedSummary.total,
+      added: scopedSummary.added,
+      deleted: scopedSummary.deleted,
+    };
+    openPatchMessage(scopedMessage, { summary: oldHostSummary });
+    checkScopedJump("旧 Host 清单缺 cwd 时回退创建目录");
+
+    // 没有可信清单：不拿最新 workingDirectory=/repo/sub 倒推；foo.ts 后缀歧义不跳，
+    // sub/foo.ts 与 docs/README.md 按唯一后缀认领，根 README.md 不抢。
+    openPatchMessage(scopedMessage);
+    {
+      const { body } = diffGeometry([110, 410, 610]);
+      const rootFoo = findText("button.tool-patch-link", "foo.ts");
+      const nestedFoo = findText("button.tool-patch-link", "sub/foo.ts");
+      const rootReadme = findText("button.tool-patch-link", "README.md");
+      const docsReadme = findText("button.tool-patch-link", "docs/README.md");
+      check(
+        rootFoo.querySelector('svg[data-icon="open-file"]') !== null &&
+          rootFoo.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        "没有可信清单时 foo.ts 不能按最新 workingDirectory=/repo/sub 误跳到 /repo/sub/foo.ts",
+      );
+      check(
+        rootReadme.querySelector('svg[data-icon="open-file"]') !== null &&
+          rootReadme.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        "没有可信清单时根 README.md 仍不抢 docs/README.md 的 hunk",
+      );
+      check(
+        nestedFoo.querySelector('svg[data-icon="jump-to-diff"]') !== null &&
+          docsReadme.querySelector('svg[data-icon="jump-to-diff"]') !== null,
+        "没有可信清单时 sub/foo.ts 与 docs/README.md 仍按唯一后缀认领",
+      );
+      clickPatchJump(nestedFoo, body, 310, "无根 sub/foo.ts 的唯一后缀认领");
+      clickPatchJump(docsReadme, body, 510, "无根 docs/README.md 的唯一后缀认领");
+    }
+
+    // 原 /repo/apps/web 的 ../shared/a.ts 用该轮清单记录根解析到 /repo/apps/shared/a.ts；
+    // 即使最新 workingDirectory 已切到 /repo/sub 也不漂到 /repo/shared/a.ts。
+    const historicalTool: ToolCallView = {
+      ...patchTool,
+      id: "call-patch-history",
+      fileTargets: [{ id: 1, label: "../shared/a.ts", filePath: "../shared/a.ts" }],
+      diff: [
+        { path: "/repo/apps/shared/a.ts", lines: [{ kind: "add", text: "right" }], added: 1, removed: 0 },
+        { path: "/repo/shared/a.ts", lines: [{ kind: "add", text: "drift" }], added: 1, removed: 0 },
+      ],
+    };
+    const historicalMessage = messageWithTool("a:history", historicalTool);
+    const historicalSummary: ChangesSummaryView = {
+      turn: 1,
+      cwd: "/repo/apps/web",
+      files: [],
+      total: 0,
+      added: 0,
+      deleted: 0,
+    };
+    openPatchMessage(historicalMessage, { summary: historicalSummary, cwd: "/repo", workingDirectory: "/repo/sub" });
+    {
+      const { body } = diffGeometry([110, 410]);
+      const target = findText("button.tool-patch-link", "../shared/a.ts");
+      check(
+        target.querySelector('svg[data-icon="jump-to-diff"]') !== null,
+        "Message + changesSummary 按历史根 /repo/apps/web 解析父目录相对目标",
+      );
+      clickPatchJump(
+        target,
+        body,
+        10,
+        "最新 workingDirectory 切到 /repo/sub 后仍跳到 /repo/apps/shared/a.ts 首条 hunk",
+      );
+    }
+    // 没有可信清单时，即使 workingDirectory 恰好是旧根，含 .. 的相对目标也不靠后缀猜。
+    openPatchMessage(historicalMessage, { cwd: "/repo", workingDirectory: "/repo/apps/web" });
+    {
+      const target = findText("button.tool-patch-link", "../shared/a.ts");
+      check(
+        target.querySelector('svg[data-icon="open-file"]') !== null &&
+          target.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        "没有可信清单时含 .. 的相对目标不靠后缀猜，也不读最新 workingDirectory",
+      );
+    }
+
+    // 移动目标两侧都有 hunk：目标路径先定案后，源侧 hunk 也归它占用，根 README.md 不能抢。
+    const movePatchTool: ToolCallView = {
+      ...patchTool,
+      id: "call-patch-move",
+      fileTargets: [
+        { id: 1, label: "README.md", filePath: "README.md" },
+        { id: 2, from: "docs/README.md", label: "docs/b.md", filePath: "docs/b.md" },
+      ],
+      diff: [
+        { path: "/repo/docs/README.md", lines: [{ kind: "del", text: "old readme" }], added: 0, removed: 1 },
+        { path: "/repo/docs/b.md", lines: [{ kind: "add", text: "new b" }], added: 1, removed: 0 },
+      ],
+    };
+    for (const [label, summary] of [
+      ["可信清单根", scopedSummary],
+      ["无历史根", undefined],
+    ] as const) {
+      openPatchMessage(messageWithTool(`a:move-${label}`, movePatchTool), { summary });
+      const { body } = diffGeometry([110, 410]);
+      const rootReadme = findText("button.tool-patch-link", "README.md");
+      const moveTarget = findText("button.tool-patch-link", "docs/b.md");
+      check(
+        rootReadme.querySelector('svg[data-icon="open-file"]') !== null &&
+          rootReadme.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        `${label}：移动目标已匹配 docs/b.md 后，根 README.md 不能靠后缀抢走源侧 docs/README.md`,
+      );
+      check(
+        moveTarget.querySelector('svg[data-icon="jump-to-diff"]') !== null,
+        `${label}：移动目标跳到目标路径 docs/b.md`,
+      );
+      clickPatchJump(moveTarget, body, 310, `${label}：移动目标 docs/README.md -> docs/b.md 跳到目标侧 hunk`);
+    }
+
+    // 删除目标没有 filePath，只以 label 占住删除 hunk；新增的根 README.md 与删除目标
+    // 都不能跳，ToolFileViews 只给有 filePath 的目标按钮，删除目标保持静态文本。
+    const deletePatchTool: ToolCallView = {
+      ...patchTool,
+      id: "call-patch-delete",
+      fileTargets: [
+        { id: 1, label: "README.md", filePath: "README.md" },
+        { id: 2, label: "docs/README.md" },
+      ],
+      diff: [
+        { path: "/repo/docs/README.md", lines: [{ kind: "del", text: "deleted" }], added: 0, removed: 1 },
+      ],
+    };
+    for (const [label, summary] of [
+      ["可信清单根", scopedSummary],
+      ["无历史根", undefined],
+    ] as const) {
+      openPatchMessage(messageWithTool(`a:delete-${label}`, deletePatchTool), { summary });
+      const rootReadme = findText("button.tool-patch-link", "README.md");
+      check(
+        rootReadme.querySelector('svg[data-icon="open-file"]') !== null &&
+          rootReadme.querySelector('svg[data-icon="jump-to-diff"]') === null,
+        `${label}：删除目标占住 docs/README.md 的删除 hunk，根 README.md 不能靠后缀抢跳`,
+      );
+      const staticTarget = findText("span.tool-patch-target", "docs/README.md");
+      check(
+        staticTarget.querySelector("button") === null &&
+          ![...host.querySelectorAll<HTMLElement>("button.tool-patch-link")].some(
+            (button) => button.textContent === "docs/README.md",
+          ),
+        `${label}：删除目标没有 filePath，只渲染静态占位，不能做成可点击按钮`,
+      );
     }
 
     // 工具行摘要文件链接：普通单击直接打开文件（含键盘 Enter），跟随单击配置。

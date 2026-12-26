@@ -208,7 +208,7 @@ export function modifierTargetOf(
 export function ToolRow({
   tool,
   diffLayout,
-  cwd,
+  patchRoot,
   node,
   forceOpen = false,
   skillPath,
@@ -217,10 +217,11 @@ export function ToolRow({
   tool: ToolCallView;
   diffLayout?: DiffLayout;
   /**
-   * 当前执行目录：把 `apply_patch` 目标里的相对拼写对到 diff 的绝对 hunk 路径。
-   * 缺省时只按原样路径与唯一后缀匹配。
+   * 该轮改动清单记录的解析根（`Message` 的 `changesTurnRoot`；旧 Host 清单缺 `cwd`
+   * 时回退会话创建目录）。只用于把 `apply_patch` 相对目标对到历史 hunk 路径；缺省
+   * 时只用整行目标的精确与唯一后缀证据，不读最新 `workingDirectory`。
    */
-  cwd?: string;
+  patchRoot?: string;
   /**
    * 强制展开且不能收起（官方「完全展开」档的程序调用行：`run_code`、`cua_run_code`）。
    * 只影响显示，不改写节点自己的开合状态；离开该档后恢复用户原来的选择。
@@ -270,9 +271,12 @@ export function ToolRow({
   const heading = extraHead ?? detailsHeading(tool, texts, open) ?? (programTitle ? { title: programTitle, detail: undefined } : undefined);
   const specialized = Boolean(extra || details);
   // 编辑类工具：结构化 diff（结果里的 hunk，或结果未回时参数推导的预览）
-  const diff = specialized ? undefined : tool.diff?.filter((hunk) => hunk.lines.length > 0);
+  const diff = useMemo(
+    () => (specialized ? undefined : tool.diff?.filter((hunk) => hunk.lines.length > 0)),
+    [specialized, tool.diff],
+  );
   const hasDiff = Boolean(diff?.length);
-  const patchDiff = usePatchDiffPort(diff, cwd);
+  const patchDiff = usePatchDiffPort(diff, tool.fileTargets, patchRoot);
   const writeReader = useRef<WritePreviewReader | null>(null);
   writeReader.current ??= new WritePreviewReader();
   const writePreview = writeReader.current.update(tool.id, tool.name, tool.input);

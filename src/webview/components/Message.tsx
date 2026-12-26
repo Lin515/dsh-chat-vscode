@@ -440,6 +440,12 @@ export const Message = memo(function Message({
    * 仍相对它自己的记录根。没有清单的轮次（没改动 / 清单还没到）就是原口径。
    */
   const changesRoot = changesTurnRoot(changesSummary, cwd);
+  /**
+   * 补丁历史目标只在本轮改动清单确实到手时采信 `changesTurnRoot`：清单记录了该轮
+   * 开始目录（旧 Host 缺 `cwd` 时回退会话创建目录）。清单未到或 Host 没有清单时
+   * 不给根，匹配退回整行后缀证据；绝不使用可能在轮次之后已切走的 `workingDirectory`。
+   */
+  const patchRoot = changesSummary ? changesRoot : undefined;
 
   useLayoutEffect(() => {
     if (message.role !== "user") return;
@@ -659,7 +665,7 @@ export const Message = memo(function Message({
             node={node}
             tool={segment.tool}
             diffLayout={diffLayout}
-            cwd={workingDirectory ?? cwd}
+            {...(patchRoot === undefined ? {} : { patchRoot })}
             forceOpen={policy.programCallsOpen && isProgramCall(segment.tool.name)}
             {...(skillPath === undefined ? {} : { skillPath })}
             {...(onInspectCall === undefined ? {} : { onInspectCall })}

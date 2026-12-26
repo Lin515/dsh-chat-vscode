@@ -90,7 +90,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [fileLinks.ts](<fileLinks.ts>) — Markdown 路径锚点与本轮文件 token；行内代码按「精确 / 唯一 basename / 产物参数别名」并入同一集合，只有唯一目标才可点。
 - [fileOpenPort.ts](<fileOpenPort.ts>) — 文件打开入口的纯构造与发帧：`fileOpenPorts` 产出 `body` / `auxiliary` / `direct` / `changes` / `patchTarget` 端口，点击动作、悬停标题、策略、词典与平台标签统一在此；`fileOpenFrame` 构造正文打开帧。完整矩阵见[文件路径设计](<../../docs/design-paths.md#文件打开入口的点击与悬停>)。
 - [fileOpenPolicyContext.ts](<fileOpenPolicyContext.ts>) — 文件打开端口的 React 组合：`useFileOpenPorts()` 根据当前类型清单、单击开关、词典与平台标签生成五个端口供组件共用；开关缺省关闭、普通单击只读副本，正文清单内特殊类型不受开关影响。
-- [patchDiffJump.ts](<patchDiffJump.ts>) — 多文件 `apply_patch` 目标到下方 diff 的节点内导航：`patchTargetHunkIndex` 按原样 / 执行目录 / 唯一后缀匹配 hunk，`revealDiffHunk` 滚动 `.diff-body`，`usePatchDiffPort` 把分区 ref 与跳转动作合成一个端口；目标单击与悬停规则仍走 `patchTarget` 端口。
+- [patchDiffJump.ts](<patchDiffJump.ts>) — 多文件 `apply_patch` 目标到下方 diff 的节点内导航：有可信本轮改动清单时按 `changesTurnRoot` 的记录根补全历史目标（旧 Host 缺 `cwd` 回退创建目录），只沿 `ToolRow` 链传根、不读最新 `workingDirectory`；无可靠根时只用整行目标的集体精确与唯一后缀证据，含 `..` 不猜。`patchTargetHunkIndexes` 一次建精确索引，仅在仍有未定案可点击目标需要后缀证据时建后缀索引，非补丁行或空目标不建；精确身份先为全部目标定案并占用两侧命中路径，删除目标以 `label` 参与占用但不产出结果，剩余目标只在后缀唯一且未被占用时认领，竞争同一 hunk 只让更具体后缀认领、同长度不猜，根同名文件不能抢走已定案移动目标源侧或删除 hunk。移动目标先目标后源路径，同路径多 hunk 取首条；Windows / UNC 大小写与分隔符等价，POSIX 保留大小写与反斜杠（根下 `\a.ts` 不等于 `a.ts`）。`revealDiffHunk` 滚动 `.diff-body`，`usePatchDiffPort` 把 hunks / targets / 历史根与分区 ref、跳转动作合成一个端口；目标单击与悬停规则仍走 `patchTarget` 端口。
 - [linkHovers.ts](<linkHovers.ts>) — 链接悬停的共用基础：按执行目录归一目标路径、外链完整地址，以及作者 title 与提示的合并。
 - [modifierLabel.ts](<modifierLabel.ts>) — 悬停文案的平台修饰键标签（Mac→Cmd，Win/Linux→Ctrl）；点击判据仍只看 ctrlKey / metaKey。
 - [localImages.ts](<localImages.ts>) — 正文图片交宿主读取，缓存按连接、会话与有效执行目录隔离；图片叶节点自持 pending / ready / failed。
