@@ -127,7 +127,8 @@ console.log("notificationsView: 镜像整体覆盖 / 空列表与 null 清空 �
   const unknown = reducer(opened, { type: "ui/openPanel", panel: "nope" });
   assert.strictEqual(unknown.panel, "notifications", "未知 panel 忽略，不靠强转落进状态");
 
-  assert.deepStrictEqual([...PANEL_KINDS], ["none", "history", "jobs", "trajectory", "notifications"]);
+  assert.deepStrictEqual([...PANEL_KINDS], ["none", "history", "jobs", "trajectory", "notifications", "workspaces"]);
+  assert.strictEqual(isConversationForeground("workspaces"), false);
   assert.ok(isPanelKind("notifications"), "notifications 是登记过的抽屉");
   assert.ok(!isPanelKind("nope"), "没登记的名字不是抽屉");
 

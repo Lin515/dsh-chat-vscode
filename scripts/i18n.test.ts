@@ -86,6 +86,7 @@ const HOST_MARKERS: string[] = [
   "uploadNoSession",
   "attachBackendOffline",
   "attachNeedsWorkspace",
+  "workspaceChooseIdentity",
   "attachSessionUnavailable",
   "imageFilesUploaded",
   // 乐观回显（发送失败那一行上的原因，见 controller 的 failEcho）；

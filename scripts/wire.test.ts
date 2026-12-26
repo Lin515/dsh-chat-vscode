@@ -125,7 +125,7 @@ console.log("wire: 切会话的粘性值清除全部过线 ✓");
 
   const state = readFileSync(join(process.cwd(), "src", "webview", "state.ts"), "utf8");
   assert.ok(
-    /case "patch":\s*\n\s*return mergeWirePatch\(state, action\.patch\)/.test(state),
+    /case "patch":\s*\{\s*const merged = mergeWirePatch\(state, action\.patch\);/.test(state),
     "webview 的 patch 分支必须走 mergeWirePatch（否则 null 会被当成真值写进状态）",
   );
   assert.ok(

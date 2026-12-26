@@ -402,7 +402,7 @@
 .ws-folder-menu {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--dp);
   margin: 0 calc(4 * var(--dp)) calc(4 * var(--dp)) calc(8 * var(--dp));
   padding: calc(3 * var(--dp));
   border: 1px solid var(--border);
@@ -557,7 +557,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--dp);
 }
 
 .ws-root-name {

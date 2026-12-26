@@ -293,6 +293,10 @@ export const MESSAGES = {
   // 空态页的两行元信息（新会话落在哪个目录、用哪套 agent 组装）
   workspaceChange: { zh: "更改工作目录", en: "Change working directory" },
   workspaceChoose: { zh: "选择工作目录", en: "Choose a working directory" },
+  workspaceChooseIdentity: {
+    zh: "多个工作区使用此目录，请在目录菜单中选择工作区。",
+    en: "Multiple workspaces use this folder. Choose a workspace from the folder menu.",
+  },
   /**
    * 没有打开文件夹、也还没选目录时的占位。
    *

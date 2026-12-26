@@ -7,13 +7,12 @@ import type {
   WorkspaceResult,
 } from "../../shared/workspaceManagement";
 import { post } from "../bridge";
-import { copyText, flashCopied } from "../copyFeedback";
-import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
+import { CopyButton } from "./CopyButton";
+import { consumeEscape, ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import {
   IconAlert,
   IconChevronLeft,
   IconClose,
-  IconCopy,
   IconExternal,
   IconFolder,
   IconMore,
@@ -423,12 +422,6 @@ export function WorkspacePanel({
     );
   };
 
-  const copyPath = (path: string): void => {
-    copyText(path);
-    flashCopied();
-    setOpenMenuKey(null);
-  };
-
   const revealPath = (path: string): void => {
     if (!local) return;
     if (send({ kind: "reveal", path })) setOpenMenuKey(null);
@@ -445,8 +438,8 @@ export function WorkspacePanel({
 
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.nativeEvent.isComposing) return;
+      consumeEscape(event);
       setOpenMenuKey(null);
       return;
     }
@@ -823,6 +816,11 @@ export function WorkspacePanel({
                           <span className="ws-row-path" title={row.workspace.path}>
                             {row.workspace.path}
                           </span>
+                          {row.showId ? (
+                            <span className="ws-row-path" title={row.workspace.workspaceId}>
+                              {row.workspace.workspaceId}
+                            </span>
+                          ) : null}
                           <span className="ws-row-meta">
                             <span>{texts.workspaceFolderCount(workspaceFolderCount(row.workspace))}</span>
                             <span aria-hidden="true">{" · "}</span>
@@ -957,6 +955,7 @@ export function WorkspacePanel({
                                 {path}
                               </span>
                             </div>
+                            <CopyButton text={path} title={texts.workspaceCopyPath} />
                             <button
                               ref={(node) => {
                                 const map = menuTriggers.current;
@@ -995,15 +994,6 @@ export function WorkspacePanel({
                               >
                                 <IconFolder size={12} />
                                 <span>{texts.workspaceSetMain}</span>
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="ws-menu-item"
-                                onClick={() => copyPath(path)}
-                              >
-                                <IconCopy size={12} />
-                                <span>{texts.workspaceCopyPath}</span>
                               </button>
                               <button
                                 type="button"

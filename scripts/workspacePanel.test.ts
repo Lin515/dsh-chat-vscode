@@ -6,9 +6,9 @@
  * 2. 真实 React DOM（jsdom）：列表默认范围、范围切换与搜索、进入编辑自动 check、
  *    不可用标记、目录菜单键盘、移除保留一个、设为主目录、未保存确认、保存失败 /
  *    partial 基线校正、local=false 的禁用面与远端说明；
- * 3. 词典：入口代理需要的六个键与中英两份文案。
+ * 3. 词典：工作区入口与管理抽屉的中英文文案。
  *
- * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记，由主代理接线）。
+ * 运行：npm test。
  */
 import assert from "node:assert";
 import { createRequire } from "node:module";
@@ -101,7 +101,7 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   return rows.map((row) => (row.kind === "workspace" ? row.workspace.workspaceId : `root:${row.path}`));
 }
 
-// ---------- 1. 词典：入口代理需要的键与中英两份文案 ----------
+// ---------- 1. 词典：入口与抽屉的中英文文案 ----------
 
 {
   const zh = dictionaryFor("zh");
@@ -144,8 +144,9 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   assert.strictEqual(normalizeWorkspacePath("C:\\Work\\Alpha\\"), "c:/work/alpha");
   assert.ok(sameWorkspacePath("C:\\Work\\Alpha\\", "c:/work/alpha"));
   assert.ok(sameWorkspacePath("\\\\Server\\Share\\Dir\\", "//server/share/dir"));
-  assert.ok(!sameWorkspacePath("/Home/Alpha", "/home/alpha"), "POSIX 路径保持大小写敏感");
+  assert.ok(!sameWorkspacePath("/work/Alpha", "/work/alpha"), "POSIX 路径保持大小写敏感");
   assert.ok(sameWorkspacePath("/work//alpha/", "/work/alpha"));
+  assert.ok(!sameWorkspacePath("/work/a\\b", "/work/a/b"));
   assert.ok(!sameWorkspacePath("/work/alpha", "/work/alpha2"));
 
   const mg = management();
@@ -469,6 +470,13 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 1);
     assert.ok((mounted.container.textContent ?? "").includes("尚未注册"));
     typeInto(search, "");
+    assert.ok(!mounted.container.textContent?.includes("ws-alpha-two"), "标题不同不额外展示 ID");
+    const identical = management({ items: [item(), item({ workspaceId: "ws-alpha-two" })] });
+    mounted.rerender({ ...props, workspace: workspaceView(identical) });
+    assert.ok(mounted.container.textContent?.includes("ws-alpha-two"), "同名同路径按 ID 区分");
+    typeInto(search, "ws-alpha-two");
+    assert.strictEqual(mounted.container.querySelectorAll(".ws-row").length, 1);
+    assert.ok(mounted.container.textContent?.includes("ws-alpha-two"), "筛选后仍展示 ID");
     assert.strictEqual(requests().length, 0);
   } finally {
     mounted.unmount();
@@ -510,7 +518,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.strictEqual(buttonByText(menu, "设为主目录").disabled, true);
     assert.strictEqual(buttonByText(menu, "在资源管理器显示").disabled, false);
     assert.strictEqual(buttonByText(menu, "移除").disabled, false);
-    assert.strictEqual(dom.window.document.activeElement, buttonByText(menu, "复制路径"), "菜单聚焦第一项可用项");
+    assert.strictEqual(dom.window.document.activeElement, buttonByText(menu, "在资源管理器显示"), "菜单聚焦第一项可用项");
 
     // 菜单内 ESC 只收菜单并回到触发钮（由元素层 stopPropagation，不走抽屉）。
     act(() => {
@@ -522,9 +530,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.strictEqual(dom.window.document.activeElement, sharedMenuButton, "关闭菜单后焦点回到触发钮");
 
     // 复制路径走宿主剪贴板帧，不修改草稿。
-    click(sharedMenuButton);
-    menu = mounted.container.querySelector<HTMLDivElement>(".ws-folder-menu")!;
-    click(buttonByText(menu, "复制路径"));
+    click(sharedMenuButton.closest(".ws-folder")!.querySelector<HTMLButtonElement>('button[aria-label="复制路径"]')!);
     assert.ok(
       frames.some((frame) => (frame as { type?: string; text?: string }).type === "copy" && (frame as { text?: string }).text === SHARED),
       "复制路径发送 copy 帧",

@@ -62,6 +62,7 @@ export interface Texts {
   workspaceChange: string;
   /** 空态页：还没选过目录时的 title（点了弹系统目录选择器）。 */
   workspaceChoose: string;
+  workspaceChooseIdentity: string;
   /** 空态页：没打开文件夹也没选目录时的占位文案。 */
   workspaceNone: string;
   /** 空态页：目录那一行不可改时的 title（跟随 VS Code 打开的文件夹）。 */

@@ -109,8 +109,8 @@ function WorkspaceChip({
         {chosen ? <PathText path={chosen} /> : <span className="meta-name">{texts.workspaceNone}</span>}
       </span>
       {additionalCount > 0 ? (
-        <span className="workspace-extra-count" title={texts.workspaceOtherFolders}>
-          {texts.workspaceAdditionalCount(additionalCount)}
+        <span className="workspace-extra-count" title={texts.workspaceAdditionalCount(additionalCount)}>
+          +{additionalCount}
         </span>
       ) : null}
     </>
@@ -224,8 +224,8 @@ export function WorkspaceMenu({
           </span>
           <span className="popover-item-main">{choice.label}</span>
           {choice.additionalCount > 0 ? (
-            <span className="workspace-extra-count" title={texts.workspaceOtherFolders}>
-              {texts.workspaceAdditionalCount(choice.additionalCount)}
+            <span className="workspace-extra-count" title={texts.workspaceAdditionalCount(choice.additionalCount)}>
+              +{choice.additionalCount}
             </span>
           ) : null}
           <span className="popover-item-sub">{choice.subtitle}</span>

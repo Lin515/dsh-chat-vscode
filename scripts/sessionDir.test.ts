@@ -73,7 +73,7 @@ assert.equal(sessionDirBadge({ workingDirectoryHost: { id: "build", cwd: "" } })
 
 const read = (...parts: string[]): string => readFileSync(join(process.cwd(), ...parts), "utf8");
 const app = read("src", "webview", "App.tsx");
-const dirAt = app.indexOf("<HeaderDir state={state} />");
+const dirAt = app.search(/<HeaderDir\s+state=\{state\}/);
 const titleAt = app.indexOf("<SessionTitle state={state} agentsBusy={agentsBusy} />");
 const spacerAt = app.indexOf('<span className="header-spacer" />');
 assert.ok(titleAt > 0 && dirAt > titleAt && spacerAt > dirAt, "目录标签在会话标题及计数后、工具栏前");
@@ -81,7 +81,10 @@ const headerDir = app.slice(app.indexOf("function HeaderDir("), app.indexOf("exp
 assert.match(headerDir, /<span className="header-dir" title=\{title\}>/);
 assert.match(headerDir, /<IconFolder size=\{12\} \/>/);
 assert.match(headerDir, /className="header-dir-name">\{badge\.name\}/);
-assert.doesNotMatch(headerDir, /<button|onClick|header-dir-parent/, "只读标签不是动作，不能带行内父路径");
+assert.match(headerDir, /if \(!attribution \|\| !onManageWorkspace\) \{\s*return\s*\(\s*<span className="header-dir"/, "没有明确归属时保持静态标签");
+assert.match(headerDir, /<WorkspaceDirDetails[\s\S]*onManageWorkspace\(workspaceId\)/, "目录详情转交所选工作区 ID");
+assert.match(read("src", "webview", "components", "EmptyMeta.tsx"), /onManage\(attribution\.workspace\.workspaceId\)/, "按会话归属直达管理");
+assert.doesNotMatch(headerDir, /switchRoot|pickOtherRoot|pickWorkspace|header-dir-parent/, "已有对话不提供换根动作或行内父路径");
 const css = read("src", "webview", "styles", "app.css");
 assert.match(css, /\.header-dir\s*\{[^}]*flex:\s*0 0\.35 auto[^}]*max-width:/, "标签不吃满余宽，也可收缩");
 assert.match(css, /\.header-dir-name\s*\{[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/, "长名称单行省略");

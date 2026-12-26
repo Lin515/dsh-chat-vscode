@@ -6,6 +6,7 @@
  * 对应多个 `workspaceId`，列表必须全部保留。
  */
 import type { DirectoryOption, WorkspaceView } from "../shared/chat";
+import { directoryPathKey } from "../shared/workspacePath";
 import type {
   ManagedWorkspace,
   WorkspaceFailure,
@@ -24,7 +25,7 @@ export interface WorkspaceDraft {
 
 /** 列表的一行：已注册工作区，或一个尚未注册的 VS Code 根目录。 */
 export type WorkspaceListRow =
-  | { kind: "workspace"; workspace: ManagedWorkspace }
+  | { kind: "workspace"; workspace: ManagedWorkspace; showId: boolean }
   | { kind: "root"; path: string; name: string };
 
 /** 组件显示的失败态：宿主的错误码，加上本地识别出的并发修改 / 已删除。 */
@@ -49,15 +50,8 @@ export type WorkspaceProblemTextKey =
  * 路径大小写不敏感（POSIX 路径保持大小写敏感）。不解析 `..`，也不访问文件系统。
  */
 export function normalizeWorkspacePath(value: string): string {
-  if (!value) return "";
-  const unc = value.startsWith("\\\\") || value.startsWith("//");
-  let path = value.replace(/\\/g, "/").replace(/\/+/g, "/");
-  if (unc) path = `/${path}`;
-  if (path.length > 1 && path.endsWith("/") && !/^[A-Za-z]:\/$/.test(path)) {
-    path = path.replace(/\/+$/, "");
-  }
-  if (unc || /^[A-Za-z]:\//.test(path)) path = path.toLowerCase();
-  return path;
+  // 保留 UNC 的双斜杠和 POSIX 文件名中的反斜杠。
+  return directoryPathKey(value).replace(/([^/])\/{2,}/g, "$1/");
 }
 
 /** 两个目录路径是否指向同一位置（只做字符串规范化，不做文件系统解析）。 */
@@ -230,10 +224,16 @@ export function workspaceListRows(
   const inScope = (item: ManagedWorkspace): boolean =>
     scope === "all" || roots.some((root) => sameWorkspacePath(root.path, item.path));
 
+  const labelKey = (item: ManagedWorkspace) => `${normalizeWorkspacePath(item.path)}\0${item.title.trim()}`;
+  const counts = new Map<string, number>();
+  for (const item of management.items) {
+    const key = labelKey(item);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   const rows: WorkspaceListRow[] = management.items
     .filter((item) => inScope(item))
-    .filter((item) => matches(item.title, item.path, ...(item.folders ?? [])))
-    .map((workspace) => ({ kind: "workspace", workspace }));
+    .filter((item) => matches(item.title, item.path, item.workspaceId, ...(item.folders ?? [])))
+    .map((workspace) => ({ kind: "workspace", workspace, showId: counts.get(labelKey(workspace))! > 1 }));
 
   if (scope === "current") {
     const registered = new Set(
