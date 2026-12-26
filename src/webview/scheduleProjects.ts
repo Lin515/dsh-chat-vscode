@@ -26,11 +26,14 @@ export interface ScheduleProjectsSnapshot {
   version: number;
   /** `undefined` = 没有权威注册表；`[]` = 注册表明确为空。 */
   projects: ScheduleProjectView[] | undefined;
+  /** 当前连接是否已由新版 workspace baseline 确认支持 `workspaceId` 目标。 */
+  workspaceTargets: boolean;
 }
 
 let version = 0;
 let projects: ScheduleProjectView[] | undefined;
-let snapshot: ScheduleProjectsSnapshot = { version, projects };
+let workspaceTargets = false;
+let snapshot: ScheduleProjectsSnapshot = { version, projects, workspaceTargets };
 
 /** 执行世界连接号；`undefined` = 还没收到 `images/scope`。 */
 let connectionId: string | null | undefined;
@@ -42,15 +45,21 @@ function sameProjects(left: ScheduleProjectView[] | undefined, right: SchedulePr
   if (left === undefined || right === undefined || left.length !== right.length) return false;
   return left.every((project, index) => {
     const other = right[index];
-    return other !== undefined && project.path === other.path && project.title === other.title;
+    return (
+      other !== undefined &&
+      project.workspaceId === other.workspaceId &&
+      project.path === other.path &&
+      project.title === other.title
+    );
   });
 }
 
-function apply(next: ScheduleProjectView[] | undefined): void {
-  if (sameProjects(projects, next)) return;
+function apply(next: ScheduleProjectView[] | undefined, nextWorkspaceTargets: boolean = workspaceTargets): void {
+  if (sameProjects(projects, next) && workspaceTargets === nextWorkspaceTargets) return;
   projects = next;
+  workspaceTargets = nextWorkspaceTargets;
   version += 1;
-  snapshot = { version, projects };
+  snapshot = { version, projects, workspaceTargets };
   for (const listener of listeners) listener();
 }
 
@@ -67,31 +76,34 @@ export function subscribeScheduleProjects(listener: () => void): () => void {
 }
 
 /**
- * 注册 Workspace 候选：`undefined` = 还没有权威注册表（旧服务端 / 刚清理连接）。
- *
- * 调用方（`SchedulesSection`）把它原样交给编辑器，与会话 `cwd` 的合并规则在
- * `shared/scheduleProjects.ts` 里，界面不自己判「空表是不是没有」。
+ * 一次订阅同一连接的候选与目标能力；换连接时两者一起重置。
+ * `projects` 为 `undefined` 表示还没有权威注册表，不能当成已知空表。
  */
-export function useScheduleProjects(): ScheduleProjectView[] | undefined {
+export function useScheduleProjects(): ScheduleProjectsSnapshot {
   return useSyncExternalStore(
     subscribeScheduleProjects,
     scheduleProjectsSnapshot,
     scheduleProjectsSnapshot,
-  ).projects;
+  );
 }
 
 subscribe((message) => {
   if (message.type === "state") {
     // 整份快照是权威：旧宿主没有这个键 = 还没有注册表，不能沿用上一页的值。
-    const state = message.state as { scheduleProjects?: unknown } | undefined;
-    apply(scheduleProjectsFromWire(state?.scheduleProjects));
+    const state = message.state as { scheduleProjects?: unknown; scheduleWorkspaceTargets?: unknown } | undefined;
+    apply(scheduleProjectsFromWire(state?.scheduleProjects), state?.scheduleWorkspaceTargets === true);
     return;
   }
   if (message.type === "patch") {
     const patch = message.patch as Record<string, unknown> | undefined;
     if (patch === undefined || patch === null || typeof patch !== "object") return;
-    if (!Object.prototype.hasOwnProperty.call(patch, "scheduleProjects")) return;
-    apply(scheduleProjectsFromWire(patch.scheduleProjects));
+    const hasProjects = Object.prototype.hasOwnProperty.call(patch, "scheduleProjects");
+    const hasTargets = Object.prototype.hasOwnProperty.call(patch, "scheduleWorkspaceTargets");
+    if (!hasProjects && !hasTargets) return;
+    apply(
+      hasProjects ? scheduleProjectsFromWire(patch.scheduleProjects) : projects,
+      hasTargets ? patch.scheduleWorkspaceTargets === true : workspaceTargets,
+    );
     return;
   }
   if (message.type === "images/scope") {
@@ -105,6 +117,6 @@ subscribe((message) => {
     connectionId = next;
     // 执行世界换代：旧连接的注册表候选不再可信。宿主清理连接时也会发 null，
     // 这里再兜一道，避免界面在新连接 baseline 到达前继续显示旧目录。
-    apply(undefined);
+    apply(undefined, false);
   }
 });

@@ -43,7 +43,12 @@ import {
   schedulePatchFromWire,
   scheduleTargetView,
 } from "../src/dsh/scheduleView";
-import { scheduleProjectChoices, scheduleProjectsFromWire } from "../src/shared/scheduleProjects";
+import {
+  scheduleProjectChoices,
+  scheduleProjectsFromWire,
+  scheduleWorkspaceChoices,
+  scheduleWorkspaceOptionLabels,
+} from "../src/shared/scheduleProjects";
 import { scheduleNextOpId, scheduleResetOpIds, scheduleResultSettles } from "../src/webview/scheduleOps";
 import { initialState, reducer } from "../src/webview/state";
 
@@ -858,7 +863,7 @@ console.log("scheduleManage: 文案 ✓");
     "旧连接世代的迟到注册表帧整帧丢弃（取消句柄挡不住已排队的回调）",
   );
   assert.ok(
-    /private emitScheduleProjects\(\): void \{\s*this\.emitAll\(\{ type: "patch", patch: \{ scheduleProjects: this\.scheduleProjectsView\(\) \} \}\);/.test(
+    /private emitScheduleProjects\(\): void \{\s*this\.emitAll\(\{\s*type: "patch",\s*patch: \{\s*scheduleProjects: this\.scheduleProjectsView\(\),\s*scheduleWorkspaceTargets: this\.scheduleWorkspaceTargets,/.test(
       controller,
     ),
     "候选按全局 patch 广播（正在编辑的表单实时刷新）",
@@ -870,7 +875,7 @@ console.log("scheduleManage: 文案 ✓");
     "baseline / upsert / remove / order 都重推候选（顺序跟注册表）",
   );
   assert.ok(
-    /this\.workspaceRegistryKnown = false;\s*this\.emitScheduleProjects\(\);/.test(controller),
+    /this\.workspaceRegistryKnown = false;\s*this\.scheduleWorkspaceTargets = false;\s*this\.emitScheduleProjects\(\);/.test(controller),
     "连接清理时清空注册表并让界面退回会话 cwd 回退",
   );
 
@@ -899,5 +904,110 @@ console.log("scheduleManage: 文案 ✓");
 }
 console.log("scheduleManage: 创建目录候选 ✓");
 
+
+// ---------- 17. workspaceId 目标：往返、互斥、迁移保留、未分组目录、同名同目录候选 ----------
+{
+  // 读取：workspaceId / cwd 都收窄，编辑器草稿保留迁移后的目标且初始不脏。
+  const migratedWire = modernEntry({
+    target: { kind: "new_once", sessionId: "reserved", create: { workspaceId: "ws-a", agentPreset: "p1" } },
+  });
+  const migrated = scheduleEntriesFromCatalog([migratedWire])[0].item;
+  assert.deepEqual(migrated.target, { kind: "new_once", sessionId: "reserved", workspaceId: "ws-a", agentPreset: "p1" });
+  let draft = scheduleEditorDraft(migrated);
+  assert.equal(draft.workspaceId, "ws-a");
+  assert.equal(draft.cwd, "");
+  assert.equal(scheduleEditorDirty(draft, migrated), false, "迁移来的目标回显后不算修改");
+  assert.deepEqual(schedulePatchOf({ ...draft, title: "只改名" }, migrated), { patch: { title: "只改名" } });
+  // 只改目标里的工作区 id：只发 workspaceId，不带 cwd，且换工作区不沿用旧预设。
+  const retarget = scheduleTargetRequest({ ...draft, target: "new", workspaceId: "ws-b" }, migrated);
+  assert.deepEqual(retarget, { kind: "new", create: { workspaceId: "ws-b" } });
+  assert.ok(!("cwd" in ((retarget as { create?: Record<string, unknown> }).create ?? {})), "workspaceId 与 cwd 互斥");
+  // 工作区未变时保留 agentPreset。
+  assert.deepEqual(
+    scheduleTargetRequest({ ...draft, target: "new" }, migrated),
+    { kind: "new", create: { workspaceId: "ws-a", agentPreset: "p1" } },
+  );
+  // 冲突重放：用户改过目标就保留目标（含 workspaceId），没改就换最新值。
+  const latest = { ...migrated, title: "别人改的", updatedAt: "rev-2", target: { ...migrated.target, workspaceId: "ws-new" } };
+  const reapplied = scheduleReapplyDraft({ ...draft, title: "我的", workspaceId: "ws-b" }, migrated, latest);
+  assert.equal(reapplied.workspaceId, "ws-b", "冲突重放保留用户选的工作区");
+  assert.equal(reapplied.title, "我的");
+  const untouchedTarget = scheduleReapplyDraft({ ...draft, title: "我的" }, migrated, latest);
+  assert.equal(untouchedTarget.workspaceId, "ws-new", "用户没改目标时跟随最新工作区");
+  assert.equal(untouchedTarget.title, "我的");
+  // 未分组目录（新版 cwd 但无 workspaceId）保留原 cwd，且不会因为选了工作区而误发 cwd。
+  const ungrouped = item({
+    api: "edit",
+    updatedAt: "rev-1",
+    target: { kind: "new", cwd: "D:/plain", agentPreset: "p2" },
+  });
+  const ungroupedDraft = scheduleEditorDraft(ungrouped);
+  assert.equal(ungroupedDraft.workspaceId, "");
+  assert.equal(ungroupedDraft.cwd, "D:/plain");
+  assert.equal(scheduleEditorDirty(ungroupedDraft, ungrouped), false);
+  assert.deepEqual(
+    scheduleTargetRequest({ ...ungroupedDraft, title: "x" }, ungrouped),
+    { kind: "new", create: { cwd: "D:/plain", agentPreset: "p2" } },
+    "未分组目录保留",
+  );
+  assert.deepEqual(
+    scheduleTargetRequest({ ...ungroupedDraft, workspaceId: "ws-a" }, ungrouped),
+    { kind: "new", create: { workspaceId: "ws-a" } },
+    "改选工作区后只发 workspaceId",
+  );
+  // 新代请求体：workspaceId 合法，与 cwd 同时出现被拒绝。
+  assert.deepEqual(
+    scheduleCreateRequestFromWire({
+      title: "t", prompt: "p", timing: { kind: "every", every_seconds: 300 },
+      target: { kind: "new_once", create: { workspaceId: "ws-a", agentPreset: "p1" } },
+    }),
+    {
+      request: {
+        title: "t", prompt: "p", timing: { kind: "every", every_seconds: 300 },
+        target: { kind: "new_once", create: { workspaceId: "ws-a", agentPreset: "p1" } },
+      },
+    },
+  );
+  assert.deepEqual(
+    scheduleCreateRequestFromWire({
+      title: "t", prompt: "p", timing: { kind: "every", every_seconds: 300 },
+      target: { kind: "new", create: { workspaceId: "ws-a", cwd: "D:/x" } },
+    }),
+    { error: "invalid_target" },
+    "宿主拒绝同时带 workspaceId 与 cwd 的目标",
+  );
+  assert.deepEqual(scheduleTargetView({ kind: "new", create: { workspaceId: "ws-a" } }), { kind: "new", workspaceId: "ws-a" });
+  // 同名同目录的两个工作区都保留，值用 workspaceId；可见文本在重名同路径时追加完整 ID。
+  const registered = [
+    { workspaceId: "ws-a", path: "D:/same", title: "同名" },
+    { workspaceId: "ws-b", path: "D:/same", title: "同名" },
+    { workspaceId: "ws-c", path: "D:/other", title: "同名" },
+    { workspaceId: "ws-d", path: "D:/same", title: "default-workspace" },
+  ];
+  assert.equal(scheduleProjectsFromWire(registered)?.length, 4, "按 workspaceId 判重，不吞同路径同名");
+  const workspaceChoices = scheduleWorkspaceChoices(registered, "默认工作区");
+  assert.deepEqual(workspaceChoices.items.map((choice) => choice.value), ["ws-a", "ws-b", "ws-c", "ws-d"]);
+  assert.equal(workspaceChoices.defaultWorkspaceId, "ws-d", "默认工作区按标题选，不按路径");
+  const labels = scheduleWorkspaceOptionLabels(workspaceChoices.items);
+  assert.notEqual(labels.get("ws-a"), labels.get("ws-b"), "同标题同路径的两个候选可见文本不同");
+  assert.ok(labels.get("ws-a")?.includes("ws-a") && labels.get("ws-b")?.includes("ws-b"), "重名同路径追加完整 ID");
+  assert.notEqual(labels.get("ws-a"), labels.get("ws-c"), "同标题不同路径由路径区分");
+  // 旧代 cwd 候选仍按路径：同一份注册表在旧代不暴露 workspaceId。
+  assert.equal(scheduleProjectChoices(registered, []).items.some((choice) => choice.value === "ws-a"), false);
+  // 旧版服务端请求体仍只收 cwd。
+  assert.deepEqual(
+    scheduleCreateRequestFromWire({
+      title: "t", prompt: "p", timing: { kind: "every", every_seconds: 300 },
+      target: { kind: "new", create: { cwd: "D:/w" } },
+    }),
+    { request: { title: "t", prompt: "p", timing: { kind: "every", every_seconds: 300 }, target: { kind: "new", create: { cwd: "D:/w" } } } },
+  );
+  // 新文案中英登记。
+  const messages = read("src", "webview", "messages.ts");
+  for (const key of ["scheduleFieldWorkspace", "scheduleTargetUngrouped", "scheduleTargetWorkspaceMissing", "scheduleTargetWorkspacePending"]) {
+    assert.ok(new RegExp(`\\n  ${key}: \\{`).test(messages), `消息表缺 ${key}`);
+  }
+}
+console.log("scheduleManage: workspaceId 目标与同名同目录候选 ✓");
 
 console.log("\nscheduleManage: all assertions passed");

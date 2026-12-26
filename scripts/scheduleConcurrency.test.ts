@@ -333,4 +333,54 @@ console.log("scheduleConcurrency: 冲突后重读再结算 ✓");
 }
 console.log("scheduleConcurrency: 删除后重读目录 ✓");
 
+// ---------- 8. workspaceId 目标能力未确认（未收到 baseline / 断线）时不向服务端误发 ----------
+{
+  const scope = makeScope("s1", [wireEntry()]);
+  const client = new FakeClient();
+  let creates = 0;
+  let edits = 0;
+  client.create = async () => {
+    creates += 1;
+    return wireEntry({ target: { kind: "new_once", sessionId: "reserved", create: { workspaceId: "ws-a" } } });
+  };
+  client.edit = async () => {
+    edits += 1;
+    return wireEntry({ title: "B", updatedAt: "rev-2" });
+  };
+  client.catalog = async () => [wireEntry({ title: "B", updatedAt: "rev-2" })];
+  const { controller, frames } = harness({ scopes: [scope], client });
+  const capability = controller as unknown as { scheduleWorkspaceTargets: boolean };
+  capability.scheduleWorkspaceTargets = false;
+  const createMessage = {
+    type: "createSchedule",
+    request: {
+      title: "t", prompt: "p", timing: { kind: "every", every_seconds: 300 },
+      target: { kind: "new_once", create: { workspaceId: "ws-a" } },
+    },
+    opId: 20,
+  } as WebviewToHost;
+  await controller.handle(createMessage, "v1");
+  assert.equal(creates, 0, "未确认能力时创建不发往服务端");
+  assert.equal(lastResult(frames).code, "invalid_target");
+  await controller.handle({
+    type: "editSchedule", id: "task-1", expectedUpdatedAt: "rev-1", opId: 21,
+    patch: { target: { kind: "new", create: { workspaceId: "ws-a" } } },
+  } as WebviewToHost, "v1");
+  assert.equal(edits, 0, "未确认能力时编辑目标不发往服务端");
+  // 只改名称（目标没变）仍可发：没有 workspaceId 需要服务端理解。
+  await controller.handle(editMessage(22), "v1");
+  assert.equal(edits, 1, "未触碰目标的编辑不被阻断");
+  capability.scheduleWorkspaceTargets = true;
+  await controller.handle(createMessage, "v1");
+  assert.equal(creates, 1, "能力确认后同一创建请求正常发送");
+  assert.equal(lastResult(frames).ok, true);
+  capability.scheduleWorkspaceTargets = false;
+  await controller.handle({
+    type: "editSchedule", id: "task-1", expectedUpdatedAt: "rev-1", opId: 23,
+    patch: { target: { kind: "new", create: { workspaceId: "ws-a" } } },
+  } as WebviewToHost, "v1");
+  assert.equal(edits, 1, "断线后能力清零，再次拒绝发送 workspaceId");
+}
+console.log("scheduleConcurrency: workspaceId 未确认不误发 ✓");
+
 console.log("\nscheduleConcurrency: all assertions passed");

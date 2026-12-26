@@ -23,7 +23,11 @@ import {
   type ScheduleTargetDraft,
   type ScheduleTimingDraft,
 } from "../../shared/schedule";
-import { scheduleProjectChoices } from "../../shared/scheduleProjects";
+import {
+  scheduleProjectChoices,
+  scheduleWorkspaceChoices,
+  scheduleWorkspaceOptionLabels,
+} from "../../shared/scheduleProjects";
 import { useLocale, type Texts } from "../texts";
 
 /** 运行时间草稿里 cron 表达式坏在哪一段（本地判定，与服务端同一套方言）。 */
@@ -116,6 +120,7 @@ export function ScheduleEditor({
   basicDisabled,
   allowRrule,
   projects,
+  workspaceTargets,
   sessions,
   currentSessionId,
   storedTargetSessionId,
@@ -136,6 +141,13 @@ export function ScheduleEditor({
    * `undefined` = 还没有权威注册表：候选退回会话 `cwd`（旧服务端 / 断线清理后）。
    */
   projects?: readonly ScheduleProjectView[];
+  /**
+   * 当前连接是否已确认支持 `workspaceId` 目标（宿主 `scheduleWorkspaceTargets`）。
+   *
+   * 未确认时继续用旧代目录下拉；若草稿里已有工作区 id（断线前读到的），目标选择只读，
+   * 等新 baseline 到达后再恢复，避免把 `workspaceId` 误发给旧服务端。
+   */
+  workspaceTargets?: boolean;
   sessions: readonly SessionSummaryView[];
   currentSessionId: string | undefined;
   storedTargetSessionId: string | undefined;
@@ -157,6 +169,16 @@ export function ScheduleEditor({
     () => scheduleProjectChoices(projects, sessions.map((session) => session.cwd), texts.scheduleDefaultWorkspace),
     [projects, sessions, texts.scheduleDefaultWorkspace],
   );
+  const workspaceChoices = useMemo(
+    () => scheduleWorkspaceChoices(projects, texts.scheduleDefaultWorkspace),
+    [projects, texts.scheduleDefaultWorkspace],
+  );
+  const workspaceOptionLabels = useMemo(
+    () => scheduleWorkspaceOptionLabels(workspaceChoices.items),
+    [workspaceChoices],
+  );
+  const workspaceMode = workspaceTargets === true || draft.workspaceId !== "";
+  const workspaceLocked = workspaceTargets !== true && draft.workspaceId !== "";
   const change = (values: Partial<ScheduleEditorDraft>): void => {
     if (basicDisabled) return;
     onChange({ ...draft, ...values });
@@ -204,7 +226,7 @@ export function ScheduleEditor({
         <select
           id={`${idPrefix}-target`}
           value={draft.target}
-          disabled={disabled || basicDisabled}
+          disabled={disabled || basicDisabled || workspaceLocked}
           onChange={(event) => {
             const target = event.target.value as ScheduleTargetDraft;
             change({
@@ -218,7 +240,18 @@ export function ScheduleEditor({
               // 与官方 `TaskEditorFields` 同口径：从「发往会话」切到新建目标时，目录落到
               // 注册表的默认 Workspace（没有注册表就是空串 = 服务端默认），不是沿用
               // 会话目标清空后的空值。
-              cwd: target === "session" ? "" : draft.target === "session" ? directories.defaultCwd : draft.cwd,
+              ...(workspaceTargets === true
+                ? {
+                    workspaceId:
+                      target === "session"
+                        ? ""
+                        : draft.target === "session"
+                          ? workspaceChoices.defaultWorkspaceId
+                          : draft.workspaceId,
+                  }
+                : {
+                    cwd: target === "session" ? "" : draft.target === "session" ? directories.defaultCwd : draft.cwd,
+                  }),
             });
           }}
         >
@@ -254,6 +287,39 @@ export function ScheduleEditor({
           {draft.sessionId === "" ? (
             <div className="job-notice is-error">{texts.scheduleErrInvalidTarget}</div>
           ) : null}
+        </div>
+      ) : workspaceMode ? (
+        <div className="schedule-field">
+          <label htmlFor={`${idPrefix}-workspace`}>{texts.scheduleFieldWorkspace}</label>
+          <select
+            id={`${idPrefix}-workspace`}
+            value={draft.workspaceId}
+            title={workspaceOptionLabels.get(draft.workspaceId) ?? (draft.workspaceId || draft.cwd || undefined)}
+            disabled={disabled || basicDisabled || workspaceLocked}
+            onChange={(event) => change({ workspaceId: event.target.value })}
+          >
+            <option value="">
+              {draft.cwd === ""
+                ? texts.scheduleTargetUngrouped
+                : `${texts.scheduleTargetUngrouped} · ${draft.cwd}`}
+            </option>
+            {workspaceChoices.items.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {workspaceOptionLabels.get(choice.value) ?? choice.label}
+              </option>
+            ))}
+            {draft.workspaceId !== "" &&
+            !workspaceChoices.items.some((choice) => choice.value === draft.workspaceId) ? (
+              <option value={draft.workspaceId}>
+                {workspaceLocked
+                  ? texts.scheduleTargetWorkspacePending
+                  : projects === undefined
+                    ? draft.workspaceId
+                    : texts.scheduleTargetWorkspaceMissing}
+              </option>
+            ) : null}
+          </select>
+          {workspaceLocked ? <div className="job-notice">{texts.scheduleTargetWorkspacePending}</div> : null}
         </div>
       ) : (
         <div className="schedule-field">

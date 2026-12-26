@@ -855,7 +855,18 @@ export interface ScheduleEditorDraft {
   target: ScheduleTargetDraft;
   /** `target === 'session'` 时的目标会话。 */
   sessionId: string;
-  /** `new` / `new_once` 的创建目录；空串 = 用宿主默认。 */
+  /**
+   * `new` / `new_once` 的创建工作区（0.4.0-alpha.1 的 `target.create.workspaceId`）。
+   *
+   * 空串 = 不指定工作区；此时 `cwd` 若非空表示未分组目录，两者都空则用宿主默认目录。
+   * 旧代没有这一位，目录选择仍只写在 `cwd`。
+   */
+  workspaceId: string;
+  /**
+   * 旧代的创建目录（`target.create.cwd`），或新版未分组目录。
+   *
+   * 新版选择工作区时提交只带 `workspaceId`，这里的残留值不会过线。
+   */
   cwd: string;
   timing: ScheduleTimingDraft;
 }
@@ -876,6 +887,7 @@ export function scheduleEditorDraft(item: ScheduleItemView): ScheduleEditorDraft
     prompt: item.prompt,
     target: targetDraft,
     sessionId: targetDraft === "session" ? (target?.sessionId ?? item.sessionId) : (target?.sessionId ?? ""),
+    workspaceId: targetDraft === "session" ? "" : (target?.workspaceId ?? ""),
     cwd: targetDraft === "session" ? "" : (target?.cwd ?? ""),
     timing: scheduleDraft(item),
   };
@@ -889,7 +901,9 @@ export function scheduleEditorDraft(item: ScheduleItemView): ScheduleEditorDraft
  * 而不是 `20:07:43`。秒位保留原值会让一次「打开就保存」的任务落在一个没法解释的
  * 尖秒上，也让同一分钟内两次打开的默认值不稳定。
  */
-export function scheduleCreateDraft(overrides: Partial<Pick<ScheduleEditorDraft, "target" | "sessionId">> = {}): ScheduleEditorDraft {
+export function scheduleCreateDraft(
+  overrides: Partial<Pick<ScheduleEditorDraft, "target" | "sessionId" | "workspaceId" | "cwd">> = {},
+): ScheduleEditorDraft {
   const inAnHour = new Date(Date.now() + 60 * 60_000);
   const local = new Date(inAnHour.getTime() - inAnHour.getTimezoneOffset() * 60_000);
   const stamp = local.toISOString();
@@ -898,7 +912,8 @@ export function scheduleCreateDraft(overrides: Partial<Pick<ScheduleEditorDraft,
     prompt: "",
     target: overrides.target ?? "new_once",
     sessionId: overrides.sessionId ?? "",
-    cwd: "",
+    workspaceId: overrides.workspaceId ?? "",
+    cwd: overrides.cwd ?? "",
     timing: {
       repeat: "once",
       date: stamp.slice(0, 10),
@@ -915,8 +930,7 @@ export function scheduleCreateDraft(overrides: Partial<Pick<ScheduleEditorDraft,
 /**
  * 草稿的投递目标 → 线上 `ScheduleTargetRequest`。
  *
- * `cwd` 未改时把原 `agentPreset` 带回去（官方 `draftTarget` 的同一取舍）：只改名称
- * 的用户不该因为一次编辑丢掉他选的预设。
+ * 工作区（无 ID 时为目录）未改时保留 `agentPreset`，不把预设带到其他工作区。
  */
 export function scheduleTargetRequest(
   draft: ScheduleEditorDraft,
@@ -925,8 +939,14 @@ export function scheduleTargetRequest(
   if (draft.target === "session") return { kind: "session", sessionId: draft.sessionId };
   const previous = original?.target !== undefined && original.target.kind !== "session" ? original.target : undefined;
   const create: Record<string, unknown> = {};
-  if (draft.cwd !== "") create.cwd = draft.cwd;
-  if ((previous?.cwd ?? "") === draft.cwd && previous?.agentPreset !== undefined) {
+  // 新版只发工作区 id；旧代没有 workspaceId，才由 cwd 表达目录。两者绝不并发送。
+  if (draft.workspaceId !== "") create.workspaceId = draft.workspaceId;
+  else if (draft.cwd !== "") create.cwd = draft.cwd;
+  // 工作区没变（旧代则是目录没变）才保留原预设；官方 `draftTarget` 同口径。
+  const unchanged =
+    (previous?.workspaceId ?? "") === draft.workspaceId &&
+    (draft.workspaceId !== "" || (previous?.cwd ?? "") === draft.cwd);
+  if (unchanged && previous?.agentPreset !== undefined) {
     create.agentPreset = previous.agentPreset;
   }
   return Object.keys(create).length === 0 ? { kind: draft.target } : { kind: draft.target, create };
@@ -938,7 +958,9 @@ export function scheduleTargetDiffers(draft: ScheduleEditorDraft, item: Schedule
   const storedKind: ScheduleTargetDraft = target === undefined ? "session" : targetDraftOf(target.kind);
   if (draft.target !== storedKind) return true;
   if (draft.target === "session") return draft.sessionId !== (target?.sessionId ?? item.sessionId);
-  return draft.cwd !== (target?.cwd ?? "");
+  if (draft.workspaceId !== (target?.workspaceId ?? "")) return true;
+  // 选了工作区时 cwd 不参与提交（也不该让一份「切过工作区又切回」的草稿凭空变脏）。
+  return draft.workspaceId === "" && draft.cwd !== (target?.cwd ?? "");
 }
 
 /**
@@ -1041,6 +1063,7 @@ export function scheduleReapplyDraft(
     prompt: promptChanged ? draft.prompt : seeded.prompt,
     target: targetChanged ? draft.target : seeded.target,
     sessionId: targetChanged ? draft.sessionId : seeded.sessionId,
+    workspaceId: targetChanged ? draft.workspaceId : seeded.workspaceId,
     cwd: targetChanged ? draft.cwd : seeded.cwd,
     timing: timingChanged ? draft.timing : seeded.timing,
   };

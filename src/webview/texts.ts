@@ -550,6 +550,10 @@ export interface Texts {
   scheduleTargetNew: string;
   scheduleTargetNewHelp: string;
   scheduleFieldCwd: string;
+  scheduleFieldWorkspace: string;
+  scheduleTargetUngrouped: string;
+  scheduleTargetWorkspaceMissing: string;
+  scheduleTargetWorkspacePending: string;
   /** 投递目标为会话、但还没选中任何会话时的占位项。 */
   scheduleChooseSession: string;
   scheduleCwdDefault: string;

@@ -104,9 +104,14 @@ export function scheduleTargetView(
   if (!isRecord(value)) return undefined;
   const kind = nonEmptyString(value.kind);
   const create = isRecord(value.create) ? value.create : undefined;
+  const workspaceId = nonEmptyString(create?.workspaceId);
   const cwd = nonEmptyString(create?.cwd);
   const agentPreset = nonEmptyString(create?.agentPreset);
-  const createFields = { ...(cwd === undefined ? {} : { cwd }), ...(agentPreset === undefined ? {} : { agentPreset }) };
+  const createFields = {
+    ...(workspaceId === undefined ? {} : { workspaceId }),
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(agentPreset === undefined ? {} : { agentPreset }),
+  };
   if (kind === "session") {
     const sessionId = nonEmptyString(value.sessionId);
     return sessionId === undefined ? undefined : { kind, sessionId };
@@ -515,17 +520,37 @@ function targetFromWire(value: unknown): Record<string, unknown> | undefined {
   if (value.create === undefined) return { kind };
   if (!isRecord(value.create)) return undefined;
   const create: Record<string, unknown> = {};
+  if (value.create.workspaceId !== undefined) {
+    const workspaceId = nonEmptyString(value.create.workspaceId);
+    if (workspaceId === undefined) return undefined;
+    create.workspaceId = workspaceId;
+  }
   if (value.create.cwd !== undefined) {
     const cwd = nonEmptyString(value.create.cwd);
     if (cwd === undefined) return undefined;
     create.cwd = cwd;
   }
+  // 新版契约：一个目标最多有 workspaceId 与 cwd 之一；两个都发会被服务端拒绝。
+  if (create.workspaceId !== undefined && create.cwd !== undefined) return undefined;
   if (value.create.agentPreset !== undefined) {
     const preset = nonEmptyString(value.create.agentPreset);
     if (preset === undefined) return undefined;
     create.agentPreset = preset;
   }
   return Object.keys(create).length === 0 ? { kind } : { kind, create };
+}
+
+/**
+ * 这次创建请求 / 编辑 patch 是否要求按 `workspaceId` 指定目标。
+ *
+ * 宿主只在当前连接收到新代 workspace baseline（`scheduleWorkspaceTargets`）后才允许把它
+ * 发给服务端；否则旧服务端会静默丢掉未知字段，把任务悄悄变成宿主默认目录。
+ */
+export function scheduleRequestUsesWorkspaceId(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const target = value.target;
+  if (!isRecord(target) || !isRecord(target.create)) return false;
+  return nonEmptyString(target.create.workspaceId) !== undefined;
 }
 
 /**

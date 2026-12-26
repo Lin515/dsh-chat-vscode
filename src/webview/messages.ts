@@ -1164,6 +1164,13 @@ export const MESSAGES = {
     en: "Creates a fresh conversation for every delivery",
   },
   scheduleFieldCwd: { zh: "项目目录", en: "Project directory" },
+  scheduleFieldWorkspace: { zh: "项目", en: "Project" },
+  scheduleTargetUngrouped: { zh: "未分组", en: "Ungrouped" },
+  scheduleTargetWorkspaceMissing: { zh: "工作区已删除", en: "Deleted workspace" },
+  scheduleTargetWorkspacePending: {
+    zh: "正在确认服务端的工作区支持，暂时不能修改目标",
+    en: "Confirming workspace support from the host; the target cannot be changed yet",
+  },
   scheduleChooseSession: { zh: "选择会话", en: "Choose a conversation" },
   scheduleCwdDefault: { zh: "使用宿主默认目录", en: "Host default directory" },
   scheduleNewSessionInterval: {

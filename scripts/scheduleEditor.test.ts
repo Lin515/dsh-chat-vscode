@@ -771,6 +771,7 @@ console.log("scheduleEditor: 选中会话渲染 ✓");
       locale?: "zh" | "en";
       timingBase?: ScheduleItemView;
       projects?: readonly ScheduleProjectView[];
+      workspaceTargets?: boolean;
       sessions?: readonly SessionSummaryView[];
     } = {},
   ): string =>
@@ -783,6 +784,7 @@ console.log("scheduleEditor: 选中会话渲染 ✓");
         basicDisabled: false,
         allowRrule: true,
         projects: options.projects,
+        workspaceTargets: options.workspaceTargets,
         sessions: options.sessions ?? [],
         currentSessionId: undefined,
         storedTargetSessionId: undefined,
@@ -897,6 +899,19 @@ console.log("scheduleEditor: 选中会话渲染 ✓");
     assert.ok(html.includes(`>${texts.scheduleDefaultWorkspace}</option>`), `${locale}：默认标题已本地化`);
     assert.ok(html.includes(">Other</option>"), `${locale}：普通标题原样显示`);
     assert.ok(!html.includes(">default-workspace</"), `${locale}：不把官方内部标题直接呈现给用户`);
+
+    const draft = scheduleCreateDraft({ workspaceId: "workspace-b" });
+    const projects = ["workspace-a", "workspace-b"].map(workspaceId => ({ workspaceId, title: "Demo", path: "/project" }));
+    const modern = renderEditor(draft, texts, { locale, projects, workspaceTargets: true });
+    assert.ok(modern.includes(`>${texts.scheduleFieldWorkspace}</label>`));
+    assert.ok(modern.includes(`>${texts.scheduleTargetUngrouped}</option>`));
+    assert.match(modern, /<option value="workspace-b" selected="">Demo · \/project · workspace-b<\/option>/);
+    assert.ok(modern.includes('title="Demo · /project · workspace-b"'), `${locale}：窄栏可查看完整工作区标识`);
+    const pending = renderEditor(draft, texts, { locale });
+    assert.ok(pending.includes(texts.scheduleTargetWorkspacePending));
+    assert.ok(!pending.includes(texts.scheduleTargetWorkspaceMissing), `${locale}：未收到注册表不判删除`);
+    const missing = renderEditor(draft, texts, { locale, projects: [], workspaceTargets: true });
+    assert.ok(missing.includes(texts.scheduleTargetWorkspaceMissing));
   }
 }
 console.log("scheduleEditor: 规则提示与注册目录候选的真实渲染 ✓");

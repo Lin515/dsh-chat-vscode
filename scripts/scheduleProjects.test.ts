@@ -209,16 +209,16 @@ function settle(): Promise<void> {
   assert.deepEqual(
     latestProjects(frames),
     [
-      { path: DIR_A, title: "工作区 A" },
-      { path: DIR_B },
+      { workspaceId: "ws-a", path: DIR_A, title: "工作区 A" },
+      { workspaceId: "ws-b", path: DIR_B },
     ],
     "已注册但零会话的 Workspace 也是候选；空标题退回路径",
   );
   assert.deepEqual(
     snapshotWire(c).scheduleProjects,
     [
-      { path: DIR_A, title: "工作区 A" },
-      { path: DIR_B },
+      { workspaceId: "ws-a", path: DIR_A, title: "工作区 A" },
+      { workspaceId: "ws-b", path: DIR_B },
     ],
     "首帧快照与增量 patch 带同一份候选",
   );
@@ -228,14 +228,14 @@ function settle(): Promise<void> {
     type: "upsert",
     workspace: { workspaceId: "ws-b", path: DIR_B, title: "改名后", sessionIds: [] },
   });
-  assert.deepEqual(latestProjectList(frames)?.[1], { path: DIR_B, title: "改名后" }, "upsert 更新标题");
+  assert.deepEqual(latestProjectList(frames)?.[1], { workspaceId: "ws-b", path: DIR_B, title: "改名后" }, "upsert 更新标题");
 
   // 标题清空：缺 title 必须清掉旧值（否则界面一直显示别人刚改掉的旧名）
   client.streams[0].callbacks.onItem({
     type: "upsert",
     workspace: { workspaceId: "ws-b", path: DIR_B, sessionIds: [] },
   });
-  assert.deepEqual(latestProjectList(frames)?.[1], { path: DIR_B }, "upsert 缺 title 时清空标题、退回路径");
+  assert.deepEqual(latestProjectList(frames)?.[1], { workspaceId: "ws-b", path: DIR_B }, "upsert 缺 title 时清空标题、退回路径");
 
   // order：候选顺序跟注册表（官方 Workspace 列表口径）
   client.streams[0].callbacks.onItem({ type: "order", workspaceIds: ["ws-b", "ws-a"] });
@@ -247,7 +247,7 @@ function settle(): Promise<void> {
 
   // remove：整条消失
   client.streams[0].callbacks.onItem({ type: "remove", workspaceId: "ws-a" });
-  assert.deepEqual(latestProjects(frames), [{ path: DIR_B }], "remove 去掉候选");
+  assert.deepEqual(latestProjects(frames), [{ workspaceId: "ws-b", path: DIR_B }], "remove 去掉候选");
 }
 
 // ---------- 2. 未支持端点 / 注册表为空 / 连接清理：null 与 [] 分开 ----------
@@ -288,7 +288,7 @@ function settle(): Promise<void> {
     type: "baseline",
     value: { items: [{ workspaceId: "ws-a", path: DIR_A, title: "A", sessionIds: [] }], archivedSessionIds: [] },
   });
-  assert.deepEqual(latestProjects(frames), [{ path: DIR_A, title: "A" }]);
+  assert.deepEqual(latestProjects(frames), [{ workspaceId: "ws-a", path: DIR_A, title: "A" }]);
 
   // 新开一条流（reconnect / 新连接）：旧流的回调即使已经排队，也必须被世代号丢掉。
   c.openWorkspaceStream();
@@ -299,19 +299,19 @@ function settle(): Promise<void> {
     value: { items: [{ workspaceId: "ws-old", path: "C:\\work\\old", title: "旧", sessionIds: [] }], archivedSessionIds: [] },
   });
   assert.equal(lastSchedulePatch(frames), undefined, "旧世代 baseline 不发 patch");
-  assert.deepEqual(snapshotWire(c).scheduleProjects, [{ path: DIR_A, title: "A" }], "旧世代 baseline 不写快照");
+  assert.deepEqual(snapshotWire(c).scheduleProjects, [{ workspaceId: "ws-a", path: DIR_A, title: "A" }], "旧世代 baseline 不写快照");
 
   // 新世代正常落地：之后的旧世代仍然无效。
   second.callbacks.onItem({
     type: "baseline",
     value: { items: [{ workspaceId: "ws-b", path: DIR_B, title: "B", sessionIds: [] }], archivedSessionIds: [] },
   });
-  assert.deepEqual(latestProjects(frames), [{ path: DIR_B, title: "B" }]);
+  assert.deepEqual(latestProjects(frames), [{ workspaceId: "ws-b", path: DIR_B, title: "B" }]);
   first.callbacks.onItem({
     type: "baseline",
     value: { items: [{ workspaceId: "ws-old", path: "C:\\work\\old", title: "旧", sessionIds: [] }], archivedSessionIds: [] },
   });
-  assert.deepEqual(latestProjects(frames), [{ path: DIR_B, title: "B" }], "新世代落地后旧世代仍不得复活");
+  assert.deepEqual(latestProjects(frames), [{ workspaceId: "ws-b", path: DIR_B, title: "B" }], "新世代落地后旧世代仍不得复活");
 
   // 换连接（teardown）再开一条：teardown 之后旧连接任何回调都不许写回。
   c.teardownStreams();
@@ -332,14 +332,71 @@ function settle(): Promise<void> {
     type: "baseline",
     value: { items: [{ workspaceId: "ws-c", path: "C:\\work\\gamma", title: "C", sessionIds: [] }], archivedSessionIds: [] },
   });
-  assert.deepEqual(latestProjects(frames), [{ path: "C:\\work\\gamma", title: "C" }]);
+  assert.deepEqual(latestProjects(frames), [{ workspaceId: "ws-c", path: "C:\\work\\gamma", title: "C" }]);
   first.callbacks.onItem({ type: "baseline", value: { items: [{ workspaceId: "x", path: "C:\\work\\x", sessionIds: [] }] } });
   second.callbacks.onItem({ type: "baseline", value: { items: [{ workspaceId: "y", path: "C:\\work\\y", sessionIds: [] }] } });
   assert.deepEqual(
     latestProjects(frames),
-    [{ path: "C:\\work\\gamma", title: "C" }],
+    [{ workspaceId: "ws-c", path: "C:\\work\\gamma", title: "C" }],
     "换连接后旧候选不得复活",
   );
+}
+
+// ---------- 4b. workspaceId 目标能力：只认当前连接的新代 baseline，断线 / 新流即清零 ----------
+{
+  const { c, client, frames } = makeHarness();
+  c.openWorkspaceStream();
+  assert.equal(snapshotWire(c).scheduleWorkspaceTargets, false, "未收到 baseline 时不允许 workspaceId");
+  // 新版 baseline：environments + defaultEnvironmentId；同目录两个工作区都保留。
+  client.streams[0].callbacks.onItem({
+    type: "baseline",
+    value: {
+      items: [
+        { workspaceId: "ws-a", path: DIR_A, title: "同名", sessionIds: [], defaultEnvironmentId: "env-a" },
+        { workspaceId: "ws-b", path: DIR_A, title: "同名", sessionIds: [], defaultEnvironmentId: "env-b" },
+      ],
+      environments: [],
+      archivedSessionIds: [],
+    },
+  });
+  await settle();
+  assert.equal(snapshotWire(c).scheduleWorkspaceTargets, true, "新版 baseline 确认 workspaceId 能力");
+  assert.equal(latestProjects(frames)?.length, 2, "同目录同名工作区都保留");
+  const patch = frames.filter((frame) => frame.frame.type === "patch").at(-1)?.frame as { patch?: Record<string, unknown> };
+  assert.equal(patch?.patch?.scheduleWorkspaceTargets, true, "能力与候选同一 patch 下发");
+  client.streams[0].callbacks.onItem({ type: "upsert", workspace: { workspaceId: "ws-a", path: DIR_B, title: "A", sessionIds: [], defaultEnvironmentId: "env-a" } });
+  client.streams[0].callbacks.onItem({ type: "order", workspaceIds: ["ws-b", "ws-a"] });
+  client.streams[0].callbacks.onItem({ type: "remove", workspaceId: "ws-a" });
+  assert.equal(snapshotWire(c).scheduleWorkspaceTargets, true, "增量帧不清能力");
+  c.openWorkspaceStream();
+  assert.equal(snapshotWire(c).scheduleWorkspaceTargets, false, "新流未收到 baseline 前清零");
+  assert.equal(
+    (jsonSafeFrame(frames.at(-1)?.frame as never) as unknown as { patch?: Record<string, unknown> }).patch?.scheduleWorkspaceTargets,
+    false,
+    "新流清零以 patch 下发",
+  );
+  client.streams[1].callbacks.onItem({
+    type: "baseline",
+    value: { items: [], environments: [], archivedSessionIds: [] },
+  });
+  assert.equal(snapshotWire(c).scheduleWorkspaceTargets, true, "空工作区的新版 baseline 仍是肯定证据");
+  c.teardownStreams();
+  assert.equal(snapshotWire(c).scheduleWorkspaceTargets, false, "连接清理清零能力");
+  // 旧版 baseline（无 environments / defaultEnvironmentId）不得开启。
+  c.openWorkspaceStream();
+  client.streams[2].callbacks.onItem({
+    type: "baseline",
+    value: { items: [{ workspaceId: "old", path: DIR_A, title: "旧", sessionIds: [] }], archivedSessionIds: [] },
+  });
+  assert.equal(snapshotWire(c).scheduleWorkspaceTargets, false, "旧版 baseline 保持 cwd 目标");
+  const workspace = { workspaceId: "a", path: DIR_A, sessionIds: [] };
+  for (const [defaultEnvironmentId, supported] of [["   ", false], ["env-a", true]] as const) {
+    client.streams[2].callbacks.onItem({
+      type: "replace",
+      value: { items: [{ ...workspace, defaultEnvironmentId }], archivedSessionIds: [] },
+    });
+    assert.equal(snapshotWire(c).scheduleWorkspaceTargets, supported, "无环境列表时只认有效的默认环境 ID");
+  }
 }
 
 // ---------- 5. 切会话不丢部署级候选（快照按窗口现算，候选与会话无关） ----------
@@ -362,8 +419,8 @@ function settle(): Promise<void> {
   const second = snapshotWire(c, "v2").scheduleProjects;
   assert.deepEqual(first, second, "两个不同会话的窗口拿到同一份部署级候选");
   assert.deepEqual(first, [
-    { path: DIR_A, title: "A" },
-    { path: DIR_B, title: "B" },
+    { workspaceId: "ws-a", path: DIR_A, title: "A" },
+    { workspaceId: "ws-b", path: DIR_B, title: "B" },
   ]);
 }
 
@@ -401,6 +458,19 @@ function settle(): Promise<void> {
   deliver({ type: "patch", patch: { scheduleProjects: [{ path: DIR_A, title: "A" }] } });
   deliver({ type: "state", state: {} });
   assert.equal(snapshot().projects, undefined, "旧宿主 state 没有该键时按未知清空，不沿用上一页");
+  assert.equal(snapshot().workspaceTargets, false, "旧宿主 state 没有能力位时按不支持处理");
+  deliver({
+    type: "state",
+    state: { scheduleProjects: [{ workspaceId: "ws-a", path: DIR_A, title: "A" }], scheduleWorkspaceTargets: true },
+  });
+  assert.equal(snapshot().workspaceTargets, true, "state 快照落地能力位");
+  deliver({ type: "patch", patch: { scheduleWorkspaceTargets: false } });
+  assert.equal(snapshot().workspaceTargets, false, "只带能力位的 patch 也生效");
+  assert.deepEqual(snapshot().projects, [{ workspaceId: "ws-a", path: DIR_A, title: "A" }], "能力位 patch 不清候选");
+  deliver({ type: "patch", patch: { scheduleWorkspaceTargets: true } });
+  deliver({ type: "images/scope", connectionId: "c3" });
+  assert.equal(snapshot().workspaceTargets, false, "换连接清空能力位");
+  assert.equal(snapshot().projects, undefined, "换连接清空候选");
 }
 
 console.log("scheduleProjects: 宿主 baseline / upsert / remove / order ✓");

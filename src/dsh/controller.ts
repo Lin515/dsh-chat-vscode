@@ -184,6 +184,7 @@ import {
   scheduleLimitsFromWire,
   scheduleMutationOutcome,
   schedulePatchFromWire,
+  scheduleRequestUsesWorkspaceId,
   scheduleUpdateOutcome,
 } from "./scheduleView";
 import {
@@ -508,7 +509,15 @@ function readAgentPreset(): string | undefined {
 interface WorkspaceFollowFrameWire {
   type?: string;
   value?: {
-    items?: { workspaceId?: unknown; path?: unknown; title?: unknown; sessionIds?: unknown }[];
+    items?: {
+      workspaceId?: unknown;
+      path?: unknown;
+      title?: unknown;
+      sessionIds?: unknown;
+      defaultEnvironmentId?: unknown;
+    }[];
+    /** 0.4.0-alpha.1 起每个 baseline 带工作区默认环境；旧版没有这个字段。 */
+    environments?: unknown;
     archivedSessionIds?: string[];
   };
   workspace?: { workspaceId?: unknown; path?: unknown; title?: unknown; sessionIds?: unknown };
@@ -547,6 +556,23 @@ function workspaceRows(
     if (row) rows.push(row);
   }
   return rows;
+}
+
+/**
+ * 这份 workspace baseline 是否来自支持 `workspaceId` 调度目标的新代服务端。
+ *
+ * 只认**完整 baseline / replace** 的形状，不从 upsert 猜、也不看任何请求成败：
+ * 0.4.0-alpha.1 的 `WorkspaceBaseline` 带 `environments`，其中每条 WorkspaceView
+ * 带 `defaultEnvironmentId`；旧版两者都没有。新版也可能工作区为空，所以 `environments`
+ * 数组本身就是肯定证据；非空 items 全部带 `defaultEnvironmentId` 时也同样算肯定证据。
+ */
+function workspaceTargetsSupported(value: WorkspaceFollowFrameWire["value"]): boolean {
+  if (value === undefined || value === null || typeof value !== "object") return false;
+  if (!Array.isArray(value.items)) return false;
+  if (Array.isArray(value.environments)) return true;
+  return value.items.length > 0 && value.items.every((item) =>
+    typeof item?.defaultEnvironmentId === "string" && item.defaultEnvironmentId.trim() !== "",
+  );
 }
 
 /**
@@ -1399,6 +1425,14 @@ export class ChatController implements vscode.Disposable {
    * 或连接刚被清理）。自动化任务的目录候选据此决定要不要保留会话 cwd 回退。
    */
   private workspaceRegistryKnown = false;
+  /**
+   * 当前连接是否确认调度目标可用 `workspaceId`（0.4.0-alpha.1 起）。
+   *
+   * 只由本代 `workspace/follow` 的完整 baseline / replace 形状建立；断线、连接清理、
+   * 新开工作区流时立即清零，在下一份 baseline 到达前界面只能继续用旧 `cwd` 目标。
+   * 这样旧服务端不会静默丢掉未知 `workspaceId`，新版断线期间也不会误发。
+   */
+  private scheduleWorkspaceTargets = false;
   /** 已归档会话的权威集合（来自 workspace/follow 流）。 */
   private archivedSessionIds = new Set<string>();
   /**
@@ -2869,6 +2903,9 @@ export class ChatController implements vscode.Disposable {
       // 换掉候选；但首帧必须带上，否则编辑表单在收到下一次注册表变化前会少掉
       // 「已登记但还没有会话」的目录。`undefined` 过线成 `null`（见字段注释）。
       scheduleProjects: this.scheduleProjectsView(),
+      // 与 `scheduleProjects` 同一份部署级投影：当前连接是否已由新版 workspace baseline
+      // 确认调度目标可用 `workspaceId`。未确认时界面继续走旧 `cwd` 目标。
+      scheduleWorkspaceTargets: this.scheduleWorkspaceTargets,
       // 窗口级事实（不属于会话片段，也不属于部署设置）：本窗口是不是编辑区标签组里
       // 的会话，见 `ChatState.inEditorTab`
       inEditorTab: this.viewKinds.get(viewId ?? "") === "panel",
@@ -4964,6 +5001,9 @@ export class ChatController implements vscode.Disposable {
       this.followGenerations.clear();
       for (const scope of this.scopes.values()) this.resetFollowPreset(scope);
       this.invalidateSubagentCatalogs();
+      // 断线后旧 baseline 证明的 `workspaceId` 能力不再属于当前连接；重连收到新 baseline
+      // 前界面继续用旧 `cwd` 目标，不能把新版目标发给可能换回的旧服务端。
+      this.resetScheduleWorkspaceTargets();
     }
     this.connection = state;
     this.connectionDetail = detail;
@@ -8337,6 +8377,7 @@ export class ChatController implements vscode.Disposable {
     this.workspaces = [];
     this.workspaceTitles.clear();
     this.workspaceRegistryKnown = false;
+    this.scheduleWorkspaceTargets = false;
     this.emitScheduleProjects();
     // 同一份原始行上的预设账本一并作废（`adoptBlankShell` 照它报预设：另一台服务端上
     // 那个 id 的含义不再保证，宁可退回部署默认也不要递一个别处的预设过去）
@@ -8364,6 +8405,8 @@ export class ChatController implements vscode.Disposable {
   private openWorkspaceStream(): void {
     if (!this.client) return;
     this.workspaceHandle?.cancel();
+    // 新流是新的 generation：baseline 到达前不保留上一条连接的调度目标能力。
+    this.resetScheduleWorkspaceTargets();
     // 新开一条流就是一个新世代：旧流已排队的回调拿旧号，落地时被下一条判据丢掉。
     const generation = (this.workspaceGeneration += 1);
     this.workspaceHandle = this.client.openStream(
@@ -8381,18 +8424,22 @@ export class ChatController implements vscode.Disposable {
   /**
    * 注册表 → 自动化任务「创建目录」候选（官方 `projectChoices` 的目录来源）。
    *
-   * 同一份 `workspaces` 既回答历史分组，也是创建目录的候选：路径非空才成候选，同一
-   * 路径（按 `workspacePathKey`，Windows 两种分隔符等价）只留一条；标题缺失时界面
-   * 回退路径。`undefined` **只在还没有权威注册表时**出现（旧服务端没有这条流，或
+   * 同一份 `workspaces` 既回答历史分组，也是新建会话的候选。按工作区 ID 保留同路径
+   * 的不同项目，只有旧版目录下拉才按路径去重；标题缺失时界面回退路径。
+   * `undefined` **只在还没有权威注册表时**出现（旧服务端没有这条流，或
    * 连接刚被清理），与「注册表明确为空」的 `[]` 不是一回事。
    */
   private scheduleProjectsView(): ScheduleProjectView[] | undefined {
     if (!this.workspaceRegistryKnown) return undefined;
     const rows: ScheduleProjectView[] = this.workspaces.map((row) => {
       const title = this.workspaceTitles.get(row.workspaceId) ?? "";
-      return title === "" ? { path: row.path } : { path: row.path, title };
+      return {
+        workspaceId: row.workspaceId,
+        path: row.path,
+        ...(title === "" ? {} : { title }),
+      };
     });
-    // 过滤空路径 / 去重 / 空标题回退与会话那一侧的收窄共用同一份纯函数。
+    // 过滤空路径 / 按 workspaceId 去重 / 空标题回退与会话那一侧的收窄共用同一份纯函数。
     return scheduleProjectsFromWire(rows);
   }
 
@@ -8404,7 +8451,24 @@ export class ChatController implements vscode.Disposable {
    * `shared/wire.ts`），界面据此退回「只有会话 cwd」的旧口径。
    */
   private emitScheduleProjects(): void {
-    this.emitAll({ type: "patch", patch: { scheduleProjects: this.scheduleProjectsView() } });
+    this.emitAll({
+      type: "patch",
+      patch: {
+        scheduleProjects: this.scheduleProjectsView(),
+        scheduleWorkspaceTargets: this.scheduleWorkspaceTargets,
+      },
+    });
+  }
+
+  /**
+   * 作废当前连接的 `workspaceId` 目标能力（断线 / 新流 / 连接清理）。
+   *
+   * 只在值真的变化时发 patch；下一份完整 baseline 到达后再由 `onWorkspaceFrame` 恢复。
+   */
+  private resetScheduleWorkspaceTargets(): void {
+    if (!this.scheduleWorkspaceTargets) return;
+    this.scheduleWorkspaceTargets = false;
+    this.emitScheduleProjects();
   }
 
   /**
@@ -8433,6 +8497,8 @@ export class ChatController implements vscode.Disposable {
     /** 注册表内容 / 顺序变了：要重推创建目录候选（与会话分组刷新分开）。 */
     let registryChanged = false;
     if (appliesFullValue) {
+      const supportsWorkspaceTargets = workspaceTargetsSupported(frame?.value);
+      this.scheduleWorkspaceTargets = supportsWorkspaceTargets;
       this.workspaces = workspaceRows(frame?.value?.items);
       this.workspaceTitles.clear();
       for (const [workspaceId, title] of workspaceTitleEntries(frame?.value?.items)) {
@@ -11694,6 +11760,19 @@ export class ChatController implements vscode.Disposable {
           });
           break;
         }
+        if (scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) {
+          // 还没收到新代 workspace baseline（或连接已断）：不能把 workspaceId 发给可能
+          // 是旧代的服务端——旧代对未知 create 字段是静默剥离，会把任务悄悄变成默认目录。
+          this.log(`[schedule] 编辑未发送：当前连接尚未确认支持 workspaceId（id=${message.id}）`);
+          this.emitScheduleResult(viewId, scope, client, {
+            op: "update",
+            id: message.id,
+            opId: message.opId,
+            ok: false,
+            code: "invalid_target",
+          });
+          break;
+        }
         try {
           const value = await client.scheduleEditPatch(message.id, validation.request, message.expectedUpdatedAt);
           const outcome = scheduleMutationOutcome(value, message.id);
@@ -11815,6 +11894,18 @@ export class ChatController implements vscode.Disposable {
             opId: message.opId,
             ok: false,
             code: validation.error,
+          });
+          break;
+        }
+        if (scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) {
+          // 旧代 `schedule/create` 只取 cwd / agentPreset，未知 workspaceId 会被静默丢掉；
+          // 新代尚未给 baseline 或已断线时同样不能猜，先拒绝这次创建。
+          this.log(`[schedule] 创建未发送：当前连接尚未确认支持 workspaceId`);
+          this.emitScheduleResult(viewId, scope, client, {
+            op: "create",
+            opId: message.opId,
+            ok: false,
+            code: "invalid_target",
           });
           break;
         }

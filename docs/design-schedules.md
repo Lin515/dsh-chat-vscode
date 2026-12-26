@@ -52,6 +52,36 @@
 旧代目录不暴露创建、立即运行、暂停恢复与目标编辑；既有「改时间 / 删除 / 执行记录」保留。
 这条规则由 `scheduleCapability` 与每条的 `api === 'edit'` 双重把关。
 
+## 目标代际：旧 `cwd` 与新版 `workspaceId`
+
+0.4.0-alpha.1 起，`new` / `new_once` 的 `target.create` 用 `workspaceId` 指定工作区；
+`create.cwd` 改表示「不属于任何工作区的目录」，一个目标两者最多有其一。旧服务端只取
+`cwd` / `agentPreset`，未知的 `workspaceId` 会被静默剥离。因此宿主按连接记录
+`scheduleWorkspaceTargets`，随 `scheduleProjects` 同一 patch 下发：
+
+- 只有当前连接 `workspace/follow` 的完整 `baseline` / `replace` 带新版形状
+  （`environments` 数组，或非空 items 全部带 `defaultEnvironmentId`）才为真；
+  不从 upsert 猜，也不看请求成败。
+- 连接清理、断线离开 connected、新开 workspace 流时立即清零并广播，直到下一份完整
+  baseline 到达。未确认时界面继续用旧目录下拉（`cwd` 值）；已读到 `workspaceId` 的
+  草稿在断线期间目标选择只读，避免把新版字段发给可能换回的旧服务端。宿主在
+  `schedule/create` / `schedule/edit` 转发前再拦一道：未确认能力的请求带
+  `workspaceId` 时回 `invalid_target`，不调用服务端。
+- 新版候选与默认值来自 `scheduleWorkspaceChoices`，值必须是 `workspaceId`；
+  同名或同目录的工作区按 id 全部保留，不再按路径去重。下拉显示标题与主目录；标题和
+  路径都相同的候选再追加**完整** `workspaceId`（`scheduleWorkspaceOptionLabels`），
+  截断前缀会撞，不能拿来区分。旧代仍用 `scheduleProjectChoices` 的路径候选。
+- `ScheduleEditorDraft` 同时保存 `workspaceId` 与 `cwd`。`scheduleTargetRequest`
+  只发其中之一：有 `workspaceId` 时不发 `cwd`，没有时才用 `cwd`；宿主
+  `targetFromWire` 也拒绝同时带两者的请求。只改名称时目标组不算变化，不重写已迁移的
+  `workspaceId`；改选工作区只发 `workspaceId`，换工作区不沿用旧 `agentPreset`，
+  工作区没变（旧代是目录没变）才保留。未分组目录（新版只有 `cwd`）在草稿里原样保留，
+  只改名称 / 指令仍不发 `target`。
+- 冲突重放把目标组当成一组：用户改过目标就保留草稿的目标（含 `workspaceId`），没改过
+  才跟随最新目录。新建卡在用户未触碰目标时补迟到默认值：默认取标题为
+  `default-workspace` 的工作区，否则首项；用户选过「未分组」（含 `workspaceId` 为空）
+  后不再被迟到的注册表覆盖。
+
 ## 编辑：基线与并发
 
 新代的比较基准是**用户开始编辑那一刻**看到的 `updatedAt`（`base`），不是宿主现读的值：
@@ -227,12 +257,13 @@ RRULE 与一次性时刻的有效性**直接用官方 parser**，不写第二套
 - 新建任务的默认时刻是「一小时后的**整分**」（`…:00`，官方 `defaultTiming` 口径），不是打开
   表单那一刻的秒位。本次创建的成功结算回帧到达后自动收起新建卡；失败则保留草稿和错误提示，
   迟到或不匹配的回帧不关闭卡片。
-- `new` / `new_once` 的目录候选先取 Workspace 注册表，再合并会话 `cwd` 回退，按路径身份
-  去重并保持注册顺序；已注册但还没有会话的目录同样可选。默认目录优先取标题为
-  `default-workspace` 的注册项，否则取首个注册项，没有注册表时保留空值交给服务端默认。
-  内部默认标题按中英文显示；注册表基线、增删改序与连接清理经 `scheduleProjects` 专用桥传递，
-  缺键不改、`null` 清空、`[]` 表示已知空表，旧连接迟到帧不回填。新建草稿只在用户尚未选择
-  目录且当前值为空时补入迟到的默认项，不覆盖用户选择。
+- `new` / `new_once` 的目标选择分两代：新版用 `workspaceId` 候选（同名 / 同目录都保留，
+  重名同路径追加完整 ID 供辨别；缺失的工作区显示「工作区已删除」，未选为「未分组」），
+  默认取 `default-workspace` 标题项否则首项；旧代才显示目录候选，先取 Workspace 注册表，
+  再合并会话 `cwd` 回退，按路径去重并保持注册顺序。注册表基线、增删改序、能力位与连接
+  清理经 `scheduleProjects` / `scheduleWorkspaceTargets` 专用桥传递，缺键不改、`null`
+  清空、`[]` 表示已知空表，旧连接迟到帧不回填。新建草稿只在用户尚未选择目标时补入迟到
+  的默认项，用户已选的「未分组」不被覆盖。
 
 样式类在 `src/webview/styles/app.css` 的自动化任务段（`.schedule-toolbar`、`.schedule-tab`、
 `.schedule-chip`、`.schedule-confirm` 等），按 flex 布局容纳英文，不按字数定宽。窄侧栏用
@@ -290,7 +321,8 @@ RRULE 原文，官方 advanced 框在不以 `DTSTART` 开头时还会把输入�
 离线回归在 `scripts/schedule.test.ts`（线格式、频率、时间编辑、cron 规范式与 dirty、
 RRULE 官方接受/拒绝集与 TZID / UNTIL / 密度、一次性真实日历与 DST 缺口、旧代兼容）、
 `scripts/scheduleManage.test.ts`（目录字段、归属过滤、请求体校验、客户端载荷、宿主接线、
-界面接线与文案）与 `scripts/scheduleEditor.test.ts`（编辑状态机、变更入口策略、结算账本、
+界面接线与文案；`workspaceId` 往返、互斥、迁移目标保留、未分组目录、同名同目录候选）
+与 `scripts/scheduleEditor.test.ts`（编辑状态机、变更入口策略、结算账本、
 执行记录的读取终点与重展开、时区口径、未触碰坏规则短路、RRULE 行空白噪声、目标会话候选
 与空壳会话、选中会话的渲染、归档目标提示）以及 `scripts/scheduleConcurrency.test.ts`
 （驱真控制器 + 假客户端：成功结算前先读回目录、迟到上下文不写当前域 / 不降级 / 不换客户端

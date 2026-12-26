@@ -35,7 +35,7 @@ import {
   scheduleEditorStateDirty,
 } from "../scheduleEditorState";
 import { ScheduleEditor } from "./ScheduleEditor";
-import { scheduleProjectChoices } from "../../shared/scheduleProjects";
+import { scheduleProjectChoices, scheduleWorkspaceChoices } from "../../shared/scheduleProjects";
 import { useScheduleProjects } from "../scheduleProjects";
 
 /**
@@ -130,7 +130,7 @@ export function SchedulesSection({
   dispatch: (action: ScheduleAction) => void;
 }) {
   const texts = useTexts();
-  const projects = useScheduleProjects();
+  const { projects, workspaceTargets } = useScheduleProjects();
   const [scopeView, setScopeView] = useState<ScheduleScopeView>("session");
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
   // 展开的那一行（同一时刻只看一条详情，与后台任务的输出区同口径）
@@ -255,6 +255,7 @@ export function SchedulesSection({
           sessionId={sessionId}
           sessions={sessions}
           projects={projects}
+          workspaceTargets={workspaceTargets}
           newSessionIntervalSeconds={newSessionIntervalSeconds}
           limits={limits}
           result={result}
@@ -286,6 +287,7 @@ export function SchedulesSection({
               sessionId={sessionId}
               sessions={sessions}
               projects={projects}
+              workspaceTargets={workspaceTargets}
               history={history?.[item.id]}
               result={result}
               dispatch={dispatch}
@@ -354,6 +356,7 @@ function ScheduleCreateCard({
   sessionId,
   sessions,
   projects,
+  workspaceTargets,
   newSessionIntervalSeconds,
   limits,
   result,
@@ -363,6 +366,8 @@ function ScheduleCreateCard({
   sessions: readonly SessionSummaryView[];
   /** 注册 Workspace 的创建目录候选；`undefined` = 还没有权威注册表（退回会话 cwd）。 */
   projects?: readonly ScheduleProjectView[];
+  /** 当前连接是否已确认调度目标支持 `workspaceId`。 */
+  workspaceTargets?: boolean;
   newSessionIntervalSeconds?: number;
   limits?: AppState["scheduleLimits"];
   result?: AppState["scheduleResult"];
@@ -370,17 +375,27 @@ function ScheduleCreateCard({
 }) {
   const texts = useTexts();
   const projectDefaultCwd = scheduleProjectChoices(projects, [], texts.scheduleDefaultWorkspace).defaultCwd;
-  const cwdChosen = useRef(false);
+  const workspaceDefaultId = scheduleWorkspaceChoices(projects, texts.scheduleDefaultWorkspace).defaultWorkspaceId;
+  const targetChosen = useRef(false);
   const [draft, setDraft] = useState<ScheduleEditorDraft>(() => ({
     ...scheduleCreateDraft({ target: "new_once", sessionId: sessionId ?? "" }),
-    cwd: projectDefaultCwd,
+    workspaceId: workspaceTargets === true ? workspaceDefaultId : "",
+    cwd: workspaceTargets === true ? "" : projectDefaultCwd,
   }));
-  // 注册表可能晚于表单到达；只初始化尚未选择过的目录，不覆盖用户显式选择的默认值。
+  // 注册表 / 连接代际可能晚于表单到达；只在用户还没动过目标时补默认值。用户明确选的
+  // 「未分组」（workspaceId 为空）也算已选择，迟到的注册表不能把它换回默认工作区。
   useEffect(() => {
-    if (cwdChosen.current || !projectDefaultCwd) return;
-    setDraft((current) => current.cwd || current.target === "session"
-      ? current : { ...current, cwd: projectDefaultCwd });
-  }, [projectDefaultCwd]);
+    if (targetChosen.current) return;
+    setDraft((current) => {
+      if (current.target === "session") return current;
+      if (workspaceTargets === true) {
+        if (current.workspaceId === workspaceDefaultId && current.cwd === "") return current;
+        return { ...current, workspaceId: workspaceDefaultId, cwd: "" };
+      }
+      if (current.workspaceId !== "" || current.cwd !== "" || !projectDefaultCwd) return current;
+      return { ...current, cwd: projectDefaultCwd };
+    });
+  }, [workspaceTargets, workspaceDefaultId, projectDefaultCwd]);
   const [pending, setPending] = useState<SchedulePendingOp>();
   const [failure, setFailure] = useState<string>();
   const [created, setCreated] = useState(false);
@@ -419,6 +434,7 @@ function ScheduleCreateCard({
 
   const saving = pending !== undefined;
   const interval = newSessionIntervalSeconds ?? limits?.newSessionIntervalSeconds;
+  const workspaceLocked = workspaceTargets !== true && draft.workspaceId !== "";
 
   return (
     <div className="schedule-card is-create">
@@ -428,7 +444,14 @@ function ScheduleCreateCard({
         idPrefix="schedule-create"
         draft={draft}
         onChange={(next) => {
-          if (next.cwd !== draft.cwd) cwdChosen.current = true;
+          if (
+            next.target !== draft.target ||
+            next.sessionId !== draft.sessionId ||
+            next.workspaceId !== draft.workspaceId ||
+            next.cwd !== draft.cwd
+          ) {
+            targetChosen.current = true;
+          }
           setDraft(next);
           setFailure(undefined);
         }}
@@ -436,6 +459,7 @@ function ScheduleCreateCard({
         basicDisabled={false}
         allowRrule
         projects={projects}
+        workspaceTargets={workspaceTargets}
         sessions={sessions}
         currentSessionId={sessionId}
         storedTargetSessionId={undefined}
@@ -455,7 +479,15 @@ function ScheduleCreateCard({
         <button
           type="button"
           className="schedule-btn is-primary"
-          disabled={saving || created || timingIssue !== undefined || missingTarget || !draft.title.trim() || !draft.prompt.trim()}
+          disabled={
+            saving ||
+            created ||
+            workspaceLocked ||
+            timingIssue !== undefined ||
+            missingTarget ||
+            !draft.title.trim() ||
+            !draft.prompt.trim()
+          }
           onClick={submit}
         >
           {saving ? texts.scheduleCreating : texts.scheduleCreate}
@@ -486,6 +518,7 @@ export function ScheduleRow({
   sessionId,
   sessions,
   projects,
+  workspaceTargets,
   history,
   result,
   dispatch,
@@ -510,6 +543,8 @@ export function ScheduleRow({
   sessions: readonly SessionSummaryView[];
   /** 注册 Workspace 的创建目录候选；`undefined` = 还没有权威注册表（退回会话 cwd）。 */
   projects?: readonly ScheduleProjectView[];
+  /** 当前连接是否已确认调度目标支持 `workspaceId`。 */
+  workspaceTargets?: boolean;
   history?: HistoryEntry;
   result?: AppState["scheduleResult"];
   dispatch: (action: ScheduleAction) => void;
@@ -857,6 +892,7 @@ export function ScheduleRow({
             basicDisabled={controls.basicDisabled}
             allowRrule={item.api === "edit"}
             projects={projects}
+            workspaceTargets={workspaceTargets}
             sessions={sessions}
             currentSessionId={sessionId}
             storedTargetSessionId={scheduleTargetSessionId(item)}

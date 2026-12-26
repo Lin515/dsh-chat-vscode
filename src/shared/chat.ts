@@ -1314,6 +1314,13 @@ export interface ScheduleTargetView {
   kind: "session" | "new_once" | "new" | (string & {});
   /** 这条任务的投递落点（官方 `taskSessionId` 口径；没有时为 `undefined`）。 */
   sessionId?: string;
+  /**
+   * `new` / `new_once` 的创建工作区（`target.create.workspaceId`，0.4.0-alpha.1 起）。
+   *
+   * 与 `cwd` 互斥：有它时会话归入该工作区；`cwd` 在新版只表示不属于任何工作区的目录。
+   * 旧服务端没有这个字段，旧任务仍只有 `cwd`。
+   */
+  workspaceId?: string;
   /** `new` / `new_once` 的创建目录（`target.create.cwd`）；用来判断「目录改过没有」。 */
   cwd?: string;
   /**
@@ -1333,6 +1340,8 @@ export interface ScheduleTargetView {
  * Workspace 从会话列表里根本看不到；注册表才是官方 `projectChoices` 的来源。
  */
 export interface ScheduleProjectView {
+  /** 注册 Workspace 的稳定身份（`WorkspaceView.workspaceId`）；新版目标以它为准。 */
+  workspaceId?: string;
   /** 注册 Workspace 的规范路径（`WorkspaceView.path`）。 */
   path: string;
   /**
@@ -1931,6 +1940,14 @@ export interface ChatState {
    * 不会把它清掉（`sessionView` 不含这个键）。
    */
   scheduleProjects?: ScheduleProjectView[];
+  /**
+   * 当前连接是否确认支持自动化任务目标的 `workspaceId`（0.4.0-alpha.1 起）。
+   *
+   * 只有 `workspace/follow` 的完整 baseline / replace 给出新版环境字段时才为真；
+   * 连接清理、断线或新流还没收到 baseline 时一律为假，界面继续用旧 `cwd` 目标，
+   * 避免旧服务端静默丢掉 `workspaceId`。它不是部署级持久事实，不写进会话片段。
+   */
+  scheduleWorkspaceTargets?: boolean;
   /** 历史是否还有更早的内容可加载。 */
   hasMoreHistory?: boolean;
   /**
