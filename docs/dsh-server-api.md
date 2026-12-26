@@ -46,6 +46,16 @@
 本扩展当前对齐到哪一版、以及每条兼容代码的登记与退役期限，见 `docs/dsh-compat.md`。
 读下面任何一节时先扫一眼这张清单。
 
+- **唤醒待发队列**（0.4.0-alpha.1）：`session/resumeQueue` 接收 `{request:{sessionId}}`，
+  `{accepted:true}` 只表示受理。普通会话及有权续发的子代理可用；停止后须先以 `session/wait`
+  确认 `reason: 'idle'`，不能把等待输入当成空闲。见[队列续发](<design-draft.md#esc-后队列续发>)。
+- **响应诊断**（0.4.0-alpha.1）：持久化的 `finish` 块及提供方失败对象可带 `requestId`、
+  `traceId`；`max-tokens` 结束原因可带因上下文限制而调低的 `maxTokens`。均为可选字段，
+  不是提交回执或请求配置，见[请求诊断](<design-trajectory.md#请求诊断>)。
+- **指定分支位置**（0.4.0-alpha.1）：`session/fork` 的 `atSeq` 指定子会话继承到的最后一条
+  **已存储**事件，不再按旧版规则寻找其后的轮次边界；省略才选择最近的已完成轮次。
+  冷读补出的中断轮结束事件可能没有对应记录。扩展按所选轮次的 `turn/end` 提交一次，遇到
+  `session/fork-unavailable` 时提示用户另选已完成轮次，不能省略或替换 `atSeq` 重试。
 - **工作区与自动化任务按 ID 关联**（0.4.0-alpha.1）：`workspace/follow` 的基线新增
   `environments`，工作区的 `defaultEnvironmentId` 指向默认环境。`path` 是该环境的主目录，
   可以变化，多个工作区也可以同名、同路径。环境增量 `environment` / `environmentRemoved`
@@ -837,7 +847,7 @@ export type SessionControlFrame =
 → {"ok":true,"value":{"sessionId":"01K..."}}
 ```
 
-`SessionForkRequest = {sessionId, atSeq?}`；切点规则：`atSeq` 之后**第一个 `turn/end`** 为边界；落在开放轮次内部的锚点直接判定不可用（不会向前裁切）。失败码 `session/fork-unavailable`（details `{sessionId}`）。客户端封装里另有 `increaseTitle` 选项（`⟨P⟩\dsh-api-session-controller\lib\types\client\contract\sessions.d.ts`），但**线上端点没有这个字段**。
+`SessionForkRequest = {sessionId, atSeq?}`；0.4.0-alpha.1 起以已存储的 `atSeq` 为精确切点，见「后续版本的契约变更」。下述为旧版切点规则：`atSeq` 之后**第一个 `turn/end`** 为边界；落在开放轮次内部的锚点直接判定不可用（不会向前裁切）。失败码 `session/fork-unavailable`（details `{sessionId}`）。客户端封装里另有 `increaseTitle` 选项（`⟨P⟩\dsh-api-session-controller\lib\types\client\contract\sessions.d.ts`），但**线上端点没有这个字段**。
 
 归档（不是删除会话，而是从工作区分组里移出）：
 
