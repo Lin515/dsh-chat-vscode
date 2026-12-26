@@ -583,6 +583,12 @@ export const SILENT_EVENT_TYPES: ReadonlySet<string> = new Set([
   // 为已知只为不把它当成「内核冒出新词汇」。官方经 worktree 等工具移动工作区时每次
   // 都会写一条。
   "workspace-root/change",
+  // 会话跟随的已保存环境（0.4.0-alpha.1 起，`@deepseek-ai/dsh-session-environment` 声明）：
+  // 每轮第一步为日志里尚未记录环境的会话写一条 `{id}`（工作区默认环境；子 Agent 跟随
+  // 创建者已记录的环境）。官方把它折叠成仅 Host 可见的 `environment` 投影；事件只记
+  // 环境 id，目录留在工作区注册表，本身不授予权限，也不进入模型对话或聊天节点，因此
+  // 登记为知情静默。
+  "environment/change",
   // 行动卡片决策（0.2.3-alpha.1 起，`dsh-action-cards`）：用户在官方界面接受 / 关闭
   // 推荐卡片时记一条。官方聊天流靠 `action-cards` 投影渲染卡片本身，事件只是决策账；
   // 本客户端不出卡片，登记为已知以免每次点卡片都弹「不认识的事件」。

@@ -162,6 +162,9 @@ console.log("unknownEvent: 已知词汇被「渲染 ∪ 静默 ∪ 消费」完�
     // 0.2.3-alpha.1：工作区根变更（`{cwd, environment?}`）。与 `working-directory/change`
     // 同源，本客户端不跟随目录变更。
     "workspace-root/change",
+    // 0.4.0-alpha.1：会话跟随的已保存环境（载荷仅 `{id}`）。官方折叠为仅 Host 可见的
+    // `environment` 投影，不进入模型对话或聊天流，本客户端登记为知情静默。
+    "environment/change",
     // 0.2.3-alpha.1：行动卡片决策。官方靠投影渲染卡片，本客户端不出卡片，只登记以免误报。
     "action-cards/decision",
   ];
@@ -174,7 +177,7 @@ console.log("unknownEvent: 已知词汇被「渲染 ∪ 静默 ∪ 消费」完�
   for (const type of ADDED_KNOWN) adapter.applyEvent(wire(type) as never);
   assert.deepStrictEqual(toasts.filter((t) => t.startsWith("@unknownEvent:")), []);
 }
-console.log("unknownEvent: 升级新增的类型已登记（workspace/changes、image/offload、developer/message、working-directory/change、job/registered、job/settled、team/mode、workspace-root/change、action-cards/decision） ✓");
+console.log("unknownEvent: 升级新增的类型已登记（workspace/changes、image/offload、developer/message、working-directory/change、job/registered、job/settled、team/mode、workspace-root/change、environment/change、action-cards/decision） ✓");
 
 // ---------- 3. 真正没见过的类型：告警保留 ----------
 
@@ -239,6 +242,21 @@ console.log("unknownEvent: 未知事件记进宿主日志，含 seq 与 data ✓
   assert.deepStrictEqual(lines, [], "已知类型不记「未知事件」日志");
 }
 console.log("unknownEvent: workspace/changes 不再告警也不进未知事件日志 ✓");
+
+{
+  // 回归点：`environment/change` 是 0.4.0-alpha.1 新增的模块增强事件，dsh:check 的
+  // 契约快照看不见它。工作区会话的第一轮会写入一条，只带环境 id；官方折叠为仅 Host
+  // 可见的 `environment` 投影，不是聊天节点。本客户端必须知情静默，既不告警也不把
+  // 它当成未知词汇记日志。
+  const { adapter, toasts, lines } = harness();
+  adapter.applyEvent(wire("environment/change", { data: { id: "env-1" } }) as never);
+  assert.strictEqual(SILENT_EVENT_TYPES.has("environment/change"), true, "environment/change 要登记为知情静默");
+  assert.strictEqual(RENDERED_EVENT_TYPES.has("environment/change"), false, "environment/change 不是聊天节点");
+  assert.strictEqual(CONSUMED_EVENT_TYPES.has("environment/change"), false, "environment/change 不要求本客户端消费");
+  assert.deepStrictEqual(toasts, [], "environment/change 不该弹「不认识的事件」");
+  assert.deepStrictEqual(lines, [], "已知类型不记「未知事件」日志");
+}
+console.log("unknownEvent: environment/change 知情静默，不告警也不进未知事件日志 ✓");
 
 {
   // 重放/重连会把同一类型重折很多遍：日志长度只跟「新词汇的种类数」有关
