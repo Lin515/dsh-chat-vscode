@@ -14,7 +14,7 @@ export interface WorkspaceManagement {
   generation: number;
   items: ManagedWorkspace[];
   currentId?: string;
-  /** 同一文件系统的肯定证据；否则不提供本地选择、导入和定位。 */
+  /** 当前页是否允许选择、导入和定位本机目录，不代表服务端已验证目录可用。 */
   local: boolean;
 }
 

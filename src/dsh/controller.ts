@@ -2820,10 +2820,21 @@ export class ChatController implements vscode.Disposable {
     }));
   }
 
-  /** 只让已知的本机部署接收新选的本地目录；不凭外部 URL 或同名目录推断执行世界。 */
+  /** 仅工作区管理将 127.0.0.1 视作本机连接；这不证明文件同源，也不授予内部服务控制权。 */
   private canManageLocalFolders(viewId?: string): boolean {
-    return (this.target?.kind === "internal" || this.target?.kind === "desktop") &&
-      vscode.workspace.isTrusted && this.canPickOtherRoot() && !this.scopeOfView(viewId)?.workingDirectoryHost;
+    if (!vscode.workspace.isTrusted || !this.canPickOtherRoot() || this.scopeOfView(viewId)?.workingDirectoryHost) {
+      return false;
+    }
+    const kind = this.target?.kind;
+    if (kind === "internal" || kind === "desktop") return true;
+    if (kind !== "external" || !this.client?.baseUrl) return false;
+    // 只看当前客户端，不读取用户可能已经改过的下一次连接配置。
+    try {
+      const { protocol, hostname } = new URL(this.client.baseUrl);
+      return (protocol === "http:" || protocol === "https:") && hostname === "127.0.0.1";
+    } catch {
+      return false;
+    }
   }
 
   private async manageWorkspace(request: WorkspaceRequest, viewId: string): Promise<void> {

@@ -113,7 +113,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 - 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
 - 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，打开「更多操作 → 工作区管理」。VS Code 只打开一个文件夹时直接编辑对应工作区；打开多个文件夹时只列出这些文件夹对应的工作区；未打开文件夹时列出全部 DSH 工作区。
-- **保存只更新 DSH，不修改 VS Code 的文件夹列表**；移除目录不会删除文件。导入和定位本机目录仅在受信任的本机窗口连接内部 DSH 或桌面端时可用。
+- **保存只更新 DSH，不修改 VS Code 的文件夹列表**；移除目录不会删除文件。
+- 在受信任的本机 VS Code 窗口中，连接内部 DSH、桌面端或地址为 `127.0.0.1` 的外部 DSH 时，可以选择、导入和定位本机目录。会话使用远端执行主机时不可用。若端口转发到另一台机器，请先确认两端的目录路径一致。
 - 新会话目录旁的 `+N` 表示附加目录数。同一主目录对应多个工作区时，在目录菜单中明确选择。更改主目录决定新会话的起点，不迁移已有对话的执行目录；目录列表的修改会影响该工作区其他会话的后续轮次。
 - 历史对话默认按当前会话的创建目录或新会话选定的目录筛选。多根工作区会自动选中对应的目录名，也可以查看其他根或全部根。VS Code 未打开文件夹且新会话未选目录时，历史对话显示所有可恢复的会话，归档会话仍单独列出。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
@@ -312,7 +313,8 @@ Toolbar retention priority and file opening methods are not settings; manage the
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
 - The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
 - With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open **More Actions → Workspace management**. With one folder open in VS Code, you go straight to its workspace editor. With multiple folders, the list shows only matching workspaces. With no folders open, it shows all DSH workspaces.
-- **Saving updates only DSH**, not the folders open in VS Code. Removing a folder does not delete files. To import or reveal local folders, use a trusted local window connected to internal DSH or the desktop app.
+- **Saving updates only DSH**, not the folders open in VS Code. Removing a folder does not delete files.
+- In a trusted local VS Code window, you can select, import and reveal local folders when connected to internal DSH, the desktop app or an external DSH at `127.0.0.1`. These actions are unavailable when the session uses a remote execution host. If the port forwards to another machine, verify that the paths refer to the same folders on both machines.
 - `+N` next to a new chat’s folder counts additional folders. If several workspaces share a main folder, choose one in the folder menu. Changing the main folder sets the starting point for new sessions without moving existing conversations. Changes to the folder list apply to subsequent turns in other sessions of that workspace too.
 - History defaults to the folder where the session was created or the folder selected for a new chat. In a multi-root workspace, the matching folder is selected by name. You can also browse another root or all roots. If VS Code has no folders open and you haven’t selected a folder for a new chat, history shows all resumable sessions, with archived sessions listed separately.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.

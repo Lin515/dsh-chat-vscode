@@ -27,8 +27,10 @@ const frames: { target: string; frame: HostToWebview }[] = [];
 controller.subscribe((target, frame) => frames.push({ target, frame }));
 const streams: { onItem(value: unknown): void; onEnd(): void; onError(error: { code: string; message: string }): void }[] = [];
 const calls: string[] = [];
+const expectedChecks = [[root, extra, candidate], [root, extra], [root, extra, candidate]];
 let failUpdate = true;
 const client = {
+  baseUrl: "",
   workspaceCheckResources: DshClient.prototype.workspaceCheckResources,
   workspaceRename: DshClient.prototype.workspaceRename,
   workspaceUpdateEnvironment: DshClient.prototype.workspaceUpdateEnvironment,
@@ -51,13 +53,14 @@ const client = {
       return { environment: { ...environment, resources } };
     }
     assert.equal(method, "workspace/checkResources");
-    assert.deepEqual(args, { request: { resources: [root, extra, candidate].map(path => ({ kind: "dir", path })) } });
+    assert.deepEqual(args, { request: { resources: expectedChecks.shift()!.map(path => ({ kind: "dir", path })) } });
     return { unavailable: [] };
   },
 };
 const state = controller as unknown as {
   client: typeof client; target: { kind: string }; connection: string;
   openWorkspaceStream(): void; viewSessions: Map<string, string>;
+  scopes: Map<string, { workingDirectoryHost: { id: string; cwd: string } }>;
 };
 Object.assign(state, { client, connection: "connected", target: { kind: "internal" } });
 controller.bindView("a");
@@ -131,9 +134,56 @@ assert.equal(management()!.local, false);
 assert.equal((await action({ kind: "pick" })).error, "stale");
 assert.equal((await action({ kind: "pick" }, "a", management()!.generation)).error, "denied");
 assert.equal((await action({ kind: "check", folders: [other] }, "a", management()!.generation)).error, "denied");
+
+// 仅放宽当前客户端的 127.0.0.1，不按地址前缀、路径、用户名或 DNS 名判断。
+const epoch = management()!.generation;
+const pick = () => action({ kind: "pick" }, "a", epoch);
+for (const url of [
+  "invalid", "ftp://127.0.0.1", "http://localhost", "http://127.0.0.2", "http://127.0.0.1.example.org",
+  "http://127.0.0.1@example.org", "https://example.org/127.0.0.1",
+]) {
+  client.baseUrl = url;
+  assert.equal(management()!.local, false, url);
+  assert.equal((await pick()).error, "denied", url);
+}
+client.baseUrl = "https://127.0.0.1:3080/dsh";
+assert.equal(management()!.local, true, "HTTPS 回环地址允许本机目录操作");
+client.baseUrl = "http://127.0.0.1:3080";
+Object.assign(vscode.workspace, { isTrusted: false });
+assert.equal((await pick()).error, "denied", "未受信任窗口");
+Object.assign(vscode.workspace, { isTrusted: true });
+Object.assign(vscode.env, { remoteName: "ssh-remote" });
+assert.equal((await pick()).error, "denied", "远程窗口");
+Object.assign(vscode.env, { remoteName: undefined });
+state.viewSessions.set("a", "session");
+state.scopes.set("session", { workingDirectoryHost: { id: "remote", cwd: root } });
+assert.equal((await pick()).error, "denied", "远端执行主机");
+state.scopes.delete("session");
+state.viewSessions.delete("a");
+
+// 单根下，新增目录既不在现有环境内也不是根，必须由该页重新选择。
+Object.assign(vscode.workspace, { workspaceFolders: roots.slice(0, 1) });
+const loopback = workspace();
+assert.equal(loopback.management!.local, true);
+const initialCheck = await action({ kind: "check", folders: [root, extra] }, "a", epoch);
+assert.deepEqual(initialCheck.unavailable, []);
+const folders = [root, extra, candidate];
+assert.equal((await action({ kind: "check", folders: [other] }, "a", epoch)).error, "denied", "旧连接授权失效");
+assert.equal((await action({ kind: "check", folders }, "a", epoch)).error, "denied");
+Object.assign(vscode.window, { showOpenDialog: async () => [vscode.Uri.file(candidate)] });
+const picked = await pick();
+assert.equal(picked.path, candidate);
+assert.equal((await action({ kind: "check", folders }, "b", epoch)).error, "denied", "选择只对本页有效");
+const rechecked = await action({ kind: "check", folders }, "a", epoch);
+assert.deepEqual(rechecked.unavailable, []);
+assert.equal((await action({ kind: "reveal", path: candidate }, "a", epoch)).error, undefined);
+const updated = await action({ kind: "save", base: items[0], title: row.title, folders }, "a", epoch);
+assert.deepEqual(updated.saved?.folders, folders);
+Object.assign(vscode.workspace, { workspaceFolders: roots });
+client.baseUrl = "";
 streams[1].onEnd();
 assert.equal(management(), undefined, "丢失工作区流后不能继续编辑旧清单");
-assert.deepEqual(calls, ["workspace/checkResources"]);
+assert.deepEqual(calls, ["workspace/checkResources", "workspace/checkResources", "workspace/checkResources", "workspace/updateEnvironment"]);
 
 // 会话列表早于工作区基线返回，不能先按旧代选择同路径的第一条空壳或抢先注册。
 state.target = { kind: "internal" };
@@ -214,5 +264,8 @@ if (process.argv.includes("--preview")) {
   await controller.handle({ type: "historyScope", scope: { kind: "roots" } }, "a");
   const allRoots = snapshot(roots);
   state.viewSessions.delete("a");
-  console.log(JSON.stringify({ workspace: before, checked, renamed, partial, saved, after, single, multi, empty, allRoots }));
+  console.log(JSON.stringify({
+    workspace: before, checked, renamed, partial, saved, after, single, multi, empty, allRoots,
+    loopback, initialCheck, picked, rechecked, updated,
+  }));
 }
