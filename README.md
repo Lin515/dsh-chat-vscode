@@ -112,9 +112,10 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
 - 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
-- 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，从「更多操作 → 工作区管理」查看或编辑工作区。例如，将前端设为主目录，再从 VS Code 的其他根中添加后端。**保存只更新 DSH，不修改 VS Code 的文件夹列表**；移除目录不会删除文件。导入和定位本机目录仅在受信任的本机窗口连接内部 DSH 或桌面端时可用。
+- 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，打开「更多操作 → 工作区管理」。VS Code 只打开一个文件夹时直接编辑对应工作区；打开多个文件夹时只列出这些文件夹对应的工作区；未打开文件夹时列出全部 DSH 工作区。
+- **保存只更新 DSH，不修改 VS Code 的文件夹列表**；移除目录不会删除文件。导入和定位本机目录仅在受信任的本机窗口连接内部 DSH 或桌面端时可用。
 - 新会话目录旁的 `+N` 表示附加目录数。同一主目录对应多个工作区时，在目录菜单中明确选择。更改主目录决定新会话的起点，不迁移已有对话的执行目录；目录列表的修改会影响该工作区其他会话的后续轮次。
-- 历史列表只显示当前工作区的会话，支持新建、归档、删除。
+- 历史对话默认按当前会话的创建目录或新会话选定的目录筛选。多根工作区会自动选中对应的目录名，也可以查看其他根或全部根。VS Code 未打开文件夹且新会话未选目录时，历史对话显示所有可恢复的会话，归档会话仍单独列出。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
 - 后台任务抽屉分两个分区：**自动化任务**（显示频率、下次运行与当前状态，可展开看执行记录）与**后台任务**（bash / pwsh 等，可展开看实时输出）。自动化任务支持手动创建（名称、指令、运行时间、投递目标）、修改名称 / 指令 / 目标 / 运行时间、暂停与恢复、立即运行（需确认：会向目标会话投递一次，可能消耗模型 token，且不改变原计划时刻）与删除，并可切换「本会话 / 全部任务」两种视图查看所有会话的任务。抽屉里有后台任务在跑、或还有待执行的自动化任务时，顶栏那颗入口按钮会亮起（有任务真的在跑时还会呼吸；只是排着时不闪）。
@@ -310,9 +311,10 @@ Toolbar retention priority and file opening methods are not settings; manage the
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
 - The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
-- With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open **More Actions → Workspace management**. For example, set the frontend as the main folder and add the backend from your other VS Code roots. **Saving updates only DSH**, not the folders open in VS Code. Removing a folder does not delete files. To import or reveal local folders, use a trusted local window connected to internal DSH or the desktop app.
+- With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open **More Actions → Workspace management**. With one folder open in VS Code, you go straight to its workspace editor. With multiple folders, the list shows only matching workspaces. With no folders open, it shows all DSH workspaces.
+- **Saving updates only DSH**, not the folders open in VS Code. Removing a folder does not delete files. To import or reveal local folders, use a trusted local window connected to internal DSH or the desktop app.
 - `+N` next to a new chat’s folder counts additional folders. If several workspaces share a main folder, choose one in the folder menu. Changing the main folder sets the starting point for new sessions without moving existing conversations. Changes to the folder list apply to subsequent turns in other sessions of that workspace too.
-- History is scoped to the current workspace and supports new, archive and delete.
+- History defaults to the folder where the session was created or the folder selected for a new chat. In a multi-root workspace, the matching folder is selected by name. You can also browse another root or all roots. If VS Code has no folders open and you haven’t selected a folder for a new chat, history shows all resumable sessions, with archived sessions listed separately.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.
 - The jobs drawer has two sections: **Scheduled tasks** (frequency, next run and current state, with expandable execution records) and **Background jobs** (bash / pwsh and similar jobs, with expandable live output). Scheduled tasks can be created manually (name, instruction, run time, delivery target), renamed, re-instructed, retargeted or rescheduled, paused and resumed, run once now (with a confirmation: it delivers to the target conversation immediately, may consume model tokens, and does not change the scheduled occurrence) and deleted; a "This session / All tasks" switch shows tasks across sessions. The header button lights up while a background job is running or a scheduled task is pending; it pulses only while something is actually running, not just scheduled.
