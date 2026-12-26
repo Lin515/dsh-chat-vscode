@@ -14,6 +14,12 @@ import {
 } from "./protocol";
 import type { GoalRefView } from "../shared/chat";
 
+/** `workspace/updateEnvironment` / `workspace/checkResources` 的目录资源（`EnvironmentResource` 目前唯一的 kind）。 */
+export interface WorkspaceDirectoryResource {
+  readonly kind: "dir";
+  readonly path: string;
+}
+
 /** 业务错误（HTTP 200 里带回的 ok:false）。 */
 export class DshApiError extends Error {
   constructor(
@@ -637,6 +643,38 @@ export class DshClient {
    */
   createWorkspace(path: string): Promise<{ workspace?: { workspaceId?: string }; created?: boolean }> {
     return this.request("workspace/create", { request: { path } });
+  }
+
+  /**
+   * `workspace/rename`：修改工作区标题（服务端要求非空，存储前会 trim）。
+   * 回包是 `WorkspaceValue`（`{workspace}`），由调用方逐字段校验。
+   */
+  workspaceRename(workspaceId: string, title: string): Promise<unknown> {
+    return this.request("workspace/rename", { request: { workspaceId, title } });
+  }
+
+  /**
+   * `workspace/updateEnvironment`：用完整的新目录列表替换一个已保存环境的资源，
+   * 主目录排第一。回包是 `EnvironmentValue`（`{environment}`）。
+   *
+   * 只用于 DSH 0.4.0-alpha.1 起带 `environments` 的 `workspace/follow` 基线；
+   * 旧版没有这个端点，调用方须先以 `workspace/follow` 的完整基线确认代际。
+   */
+  workspaceUpdateEnvironment(
+    environmentId: string,
+    resources: readonly WorkspaceDirectoryResource[],
+  ): Promise<unknown> {
+    return this.request("workspace/updateEnvironment", { request: { environmentId, resources } });
+  }
+
+  /**
+   * `workspace/checkResources`：问 Host 这些目录资源此刻哪些不可用（按给出顺序）。
+   * 列表不必属于任何已保存环境；回包是 `EnvironmentResourcesCheckValue`（`{unavailable}`）。
+   */
+  workspaceCheckResources(
+    resources: readonly WorkspaceDirectoryResource[],
+  ): Promise<unknown> {
+    return this.request("workspace/checkResources", { request: { resources } });
   }
 
   /**
