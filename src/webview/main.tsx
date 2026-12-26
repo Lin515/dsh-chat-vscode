@@ -11,6 +11,7 @@ import "./styles/extraTools.css";
 import "./styles/todoChanges.css";
 import "./styles/tool-files.css";
 import "./styles/moreActions.css";
+import "./styles/workspacePanel.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("dsh-chat: #root missing");

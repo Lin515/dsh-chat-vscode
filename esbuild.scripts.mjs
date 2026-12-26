@@ -424,6 +424,11 @@ const entries = {
   // 必须登记，否则 npm test 静默不跑
   "build/blank-session-noop.test.mjs": "scripts/blankSessionNoop.test.ts",
   "build/workspace-dir-repick.test.mjs": "scripts/workspaceDirRepick.test.ts",
+  "build/workspace-access.test.mjs": "scripts/workspaceAccess.test.ts",
+  "build/workspace-manager.test.mjs": "scripts/workspaceManager.test.ts",
+  "build/workspace-identity.test.mjs": "scripts/workspaceIdentity.test.ts",
+  "build/workspace-panel.test.mjs": "scripts/workspacePanel.test.ts",
+  "build/workspace-entry.test.mjs": "scripts/workspaceEntry.test.ts",
   // 通知队列（合并 / 确认 / 重发水位 / 容量）与宿主接线（多视图镜像、执行目录 live-only）：
   // 驱真 ChatController + stub，必须登记，否则 npm test 静默不跑
   "build/notification-queue.test.mjs": "scripts/notificationQueue.test.ts",

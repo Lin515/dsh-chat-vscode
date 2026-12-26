@@ -59,7 +59,9 @@
 - **工作区与自动化任务按 ID 关联**（0.4.0-alpha.1）：`workspace/follow` 的基线新增
   `environments`，工作区的 `defaultEnvironmentId` 指向默认环境。`path` 是该环境的主目录，
   可以变化，多个工作区也可以同名、同路径。环境增量 `environment` / `environmentRemoved`
-  不替代工作区记录；主目录变化仍由工作区 `upsert` 更新。
+  不替代工作区记录；环境清单的 `resources` 是有序的 `{kind:"dir",path}` 数组，首项为主目录，
+  工作区管理与新会话选址优先取该值，不等后续工作区 `upsert`。保存只传变化项，资源列表整体替换，
+  不是追加。`workspace/create` 回 `created:false` 表示复用，不能据此覆盖已有配置。
   `new_once` / `new` 的公开 `target.create` 用 `workspaceId` 指定工作区；与之互斥的 `cwd`
   只指定未分组目录，两者均省略时使用宿主项目目录。旧版按 `cwd` 关联工作区且会忽略未知的
   `workspaceId`。迁移由宿主负责，扩展不得自行从路径猜测 ID，见[自动化任务](<design-schedules.md>)。
@@ -1218,6 +1220,8 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `desktopFiles/open` | `{request:{path, action?:'reveal'}}` | `{opened:true}`（旧名 `session/openWorkspacePath`） |
 | `workspace/create` | `{request:{path}}` | `{workspace: WorkspaceView, created: boolean}` |
 | `workspace/rename` | `{request:{workspaceId, title}}` | `{workspace}` |
+| `workspace/checkResources` | `{request:{resources}}` | `{unavailable}`，按提交顺序返回不可用资源 |
+| `workspace/updateEnvironment` | `{request:{environmentId, resources}}` | `{environment}`，包含规范化后的有序资源列表 |
 | `workspace/delete` | `{request:{workspaceId}}` | `{deleted:true}` |
 | `workspace/insertBefore` | `{request:{workspaceId, beforeWorkspaceId?}}` | `{workspaceIds}` |
 | `workspace/insertSessionBefore` | `{request:{workspaceId, sessionId, beforeSessionId?}}` | `{workspace}` |
@@ -2236,7 +2240,7 @@ export interface TokenUsageProjection {
 | `goals/get`/`pause`/`resume`/`complete`/`clear` | `agentId` (+ `ref`) |
 | `subagents/prompt` | `request` |
 | `subagents/interruptByParent` | `childSessionId`, `parentSessionId`, `mode` |
-| `workspace/create`/`rename`/`delete`/`insertBefore`/`insertSessionBefore`/`archiveSession` | `request` |
+| `workspace/create`/`rename`/`checkResources`/`updateEnvironment`/`delete`/`insertBefore`/`insertSessionBefore`/`archiveSession` | `request` |
 | `workspace/follow` | *（无）*（**stream**） |
 | `workspaceFiles/list`/`stat`/`readAll`/`readBytes`/`readRelated` | `workspaceFileScopeId`, `path` (+ …) |
 | `workspaceFiles/read` | `workspaceFileScopeId`, `path`, `range` |

@@ -159,6 +159,9 @@ import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
 import { DshTlsError } from "./transport";
 import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, endpointRemoved, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
+import { WorkspaceAccess } from "./workspaceAccess";
+import { WorkspaceManager } from "./workspaceManager";
+import type { WorkspaceRequest, WorkspaceResult } from "../shared/workspaceManagement";
 import {
   PlaintextHttpConsent,
   plaintextHttpRisk,
@@ -1210,6 +1213,8 @@ export class ChatController implements vscode.Disposable {
    * 捕获当时的号，回调用它比对——不一致就整帧丢弃。
    */
   private workspaceGeneration = 0;
+  private readonly workspaceManager = new WorkspaceManager();
+  private readonly workspaceAccess = new Map<string, WorkspaceAccess>();
   /**
    * 服务端**工作区注册表**里各目录的记录 id（`workspace/create` 幂等返回）。
    *
@@ -2778,6 +2783,47 @@ export class ChatController implements vscode.Disposable {
     }));
   }
 
+  /** 只让已知的本机部署接收新选的本地目录；不凭外部 URL 或同名目录推断执行世界。 */
+  private canManageLocalFolders(viewId?: string): boolean {
+    return (this.target?.kind === "internal" || this.target?.kind === "desktop") &&
+      vscode.workspace.isTrusted && this.canPickOtherRoot() && !this.scopeOfView(viewId)?.workingDirectoryHost;
+  }
+
+  private async manageWorkspace(request: WorkspaceRequest, viewId: string): Promise<void> {
+    const { requestId, generation } = request;
+    if (typeof requestId !== "string" || !requestId || requestId.length > 256 || !this.viewOrder.includes(viewId)) return;
+    const reply = (result: WorkspaceResult) => this.emitToView(viewId, result);
+    const stale: WorkspaceResult = { type: "workspace/result", requestId, error: "stale" };
+    const client = this.client;
+    if (!client || this.connection !== "connected" || generation !== this.workspaceGeneration || !this.managedWorkspaces()) {
+      return reply(stale);
+    }
+    const access = this.workspaceAccess.get(viewId) ?? new WorkspaceAccess();
+    this.workspaceAccess.set(viewId, access);
+    const local = this.canManageLocalFolders(viewId);
+    const samePage = () => this.workspaceAccess.get(viewId) === access;
+    const current = () => !this.disposed && samePage() && this.client === client && this.connection === "connected" &&
+      generation === this.workspaceGeneration && local === this.canManageLocalFolders(viewId);
+    let result: WorkspaceResult;
+    try {
+      result = await access.run(request, this.workspaceManager, client, local, current);
+    } catch {
+      result = { type: "workspace/result", requestId, error: "failed" };
+    }
+    if (current() && result.saved) {
+      this.realignWorkspaceBlanks();
+      this.emitWorkspaceViews();
+    }
+    if (samePage()) reply(current() ? result : stale);
+  }
+
+  private resetWorkspaceManagement(): void {
+    const visible = this.workspaceManager?.items !== undefined;
+    this.workspaceManager?.reset();
+    this.workspaceAccess?.clear();
+    if (visible) this.emitWorkspaceViews();
+  }
+
   /**
    * 空态页 / 输入栏那一行工作目录（`locked` = 目录跟随 VS Code 的文件夹集合，见
    * `WorkspaceView`）。
@@ -2789,10 +2835,16 @@ export class ChatController implements vscode.Disposable {
    */
   private workspaceView(viewId?: string): NonNullable<ChatState["workspace"]> {
     const folders = vscode.workspace.workspaceFolders ?? [];
+    const items = this.managedWorkspaces();
+    const extra = items ? { management: {
+      generation: this.workspaceGeneration, items, currentId: this.selectedWorkspaceId(viewId),
+      local: this.canManageLocalFolders(viewId),
+    } } : {};
     if (folders.length) {
       const choice = this.rootChoice(viewId);
       const roots = this.directoryOptions(folders.map((folder) => folder.uri.fsPath));
       return {
+        ...extra,
         path: upperDriveLetter(choice?.path ?? folders[0].uri.fsPath),
         // 打开着文件夹时目录集合跟随 VS Code；单个根时可换的只有「工作区外目录」那一档，
         // 多个根时还能在根之间切（界面按 roots 是否存在决定入口，见 `WorkspaceView`）。
@@ -2805,6 +2857,7 @@ export class ChatController implements vscode.Disposable {
     // 「未选择工作区」。
     const path = (viewId ? this.viewCwd(viewId) : undefined) ?? this.newSessionCwd;
     return {
+      ...extra,
       path: path ? upperDriveLetter(path) : "",
       locked: false,
       // 没有工作区根可列；旧路径 `pickWorkspace` 负责选目录（见 `ipc.ts`）。
@@ -3542,6 +3595,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 窗口下线：解绑，若它是该会话最后一个窗口则回收整个域。 */
   unbindView(viewId: string): void {
+    this.workspaceAccess?.delete(viewId);
     const sessionId = this.viewSessions.get(viewId);
     this.selection.viewClosed(viewId);
     if (viewId === this.restoredActiveView) this.restoredActiveView = undefined;
@@ -5040,6 +5094,8 @@ export class ChatController implements vscode.Disposable {
       // 前界面继续用旧 `cwd` 目标，不能把新版目标发给可能换回的旧服务端。
       this.resetScheduleWorkspaceTargets();
       this.resetResumeQueueCapability();
+      this.workspaceGeneration += 1;
+      this.resetWorkspaceManagement();
     }
     this.connection = state;
     this.connectionDetail = detail;
@@ -5186,6 +5242,7 @@ export class ChatController implements vscode.Disposable {
    */
   private adoptClient(client: DshClient | undefined): void {
     if (this.client === client) return;
+    this.resetWorkspaceManagement();
     this.cancelAllFileOpenPrompts(true);
     // 初次本地后台连接不是执行世界切换；已建立过连接后，不以 cwd 字符串相同当作同一世界。
     const firstInternalConnection = this.connectionGeneration === 0 && client !== undefined && this.target?.kind === "internal";
@@ -8404,6 +8461,7 @@ export class ChatController implements vscode.Disposable {
     // 号判据丢掉，不能再把上一条连接的注册表写回来。
     this.workspaceGeneration += 1;
     this.controlHandle = undefined;
+    this.resetWorkspaceManagement();
     this.eventsHandle = undefined;
     this.workspaceHandle = undefined;
     this.eventsClientId = undefined;
@@ -8447,16 +8505,24 @@ export class ChatController implements vscode.Disposable {
   private openWorkspaceStream(): void {
     if (!this.client) return;
     this.workspaceHandle?.cancel();
+    this.resetWorkspaceManagement();
     // 新流是新的 generation：baseline 到达前不保留上一条连接的调度目标能力。
     this.resetScheduleWorkspaceTargets();
     // 同一连接内重开工作区流：等下一份完整 baseline 再确认队列续发代际（缺路由记忆保留）。
     this.resetResumeQueueGeneration();
     // 新开一条流就是一个新世代：旧流已排队的回调拿旧号，落地时被下一条判据丢掉。
     const generation = (this.workspaceGeneration += 1);
+    const end = () => {
+      if (generation !== this.workspaceGeneration) return;
+      this.workspaceGeneration += 1;
+      this.resetWorkspaceManagement();
+    };
     this.workspaceHandle = this.client.openStream(
       "workspace/follow",
       {},
       {
+        onEnd: end,
+        onError: end,
         onItem: (value) => {
           if (generation !== this.workspaceGeneration) return;
           this.onWorkspaceFrame(value as WorkspaceFollowFrameWire);
@@ -8561,6 +8627,8 @@ export class ChatController implements vscode.Disposable {
    * （官方客户端 `acceptIncrement` 的 `case 'replace'` 直接走 `replaceBaseline`）。
    */
   private onWorkspaceFrame(frame: WorkspaceFollowFrameWire): void {
+    const wasManaged = this.workspaceManager?.items !== undefined;
+    this.workspaceManager?.accept(frame);
     // 完整值帧：`baseline` 与 `replace` 共用这条应用路径（缺 `value` 的 `replace` 按既有
     // 边界当作坏帧忽略，不误清空）。
     const appliesFullValue = frame?.type === "baseline" || (frame?.type === "replace" && !!frame.value);
@@ -8644,6 +8712,15 @@ export class ChatController implements vscode.Disposable {
     // 注册表（含顺序）变了：先推创建目录候选，再决定要不要重算历史列表。顺序帧只
     // 影响候选先后，不必整份重拉会话（`workspacesChanged` 仍为假）。
     if (registryChanged) this.emitScheduleProjects();
+
+    // 环境增量可以早于 upsert：主目录变化立即生效，不必为此再拉一次会话列表。
+    if (wasManaged || this.managedWorkspaces()) {
+      if (!this.managedWorkspaces()) this.workspaceAccess.clear();
+      if (registryChanged || archivedChanged || frame?.type === "environment" || frame?.type === "environmentRemoved") {
+        this.realignWorkspaceBlanks();
+        this.emitWorkspaceViews();
+      }
+    }
 
     if (!workspacesChanged && !archivedChanged) return;
     // 注册表变了**整份重算**：新会话被记进工作区（或工作区被删）会直接改变
@@ -8853,6 +8930,7 @@ export class ChatController implements vscode.Disposable {
     if (previous?.id === next?.id && previous?.cwd === next?.cwd) return;
     scope.workingDirectoryHost = next;
     this.invalidateExecutionContext(scope, true);
+    if (this.managedWorkspaces()) this.emitWorkspaceViews();
     this.deliver(scope.sessionId, {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["workingDirectoryHost"]),
@@ -10969,7 +11047,10 @@ export class ChatController implements vscode.Disposable {
    */
   async handle(message: WebviewToHost, viewId: string): Promise<void> {
     switch (message.type) {
+      case "workspace/manage":
+        return this.manageWorkspace(message, viewId);
       case "ready":
+        this.workspaceAccess?.delete(viewId);
         // 新页面的 watchId 从头计数；旧页面未卸载干净也不能占住结果观察。
         this.trajectoryResults.close(viewId);
         // 记下「这个窗口的页面已经就绪」：认领可能比 `ready` 更晚才落下，那一刻要回来

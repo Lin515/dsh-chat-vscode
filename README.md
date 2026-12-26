@@ -112,6 +112,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
 - 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
+- 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，从「更多操作 → 工作区管理」查看或编辑工作区。例如，将前端设为主目录，再从 VS Code 的其他根中添加后端。**保存只更新 DSH，不修改 VS Code 的文件夹列表**；移除目录不会删除文件。导入和定位本机目录仅在受信任的本机窗口连接内部 DSH 或桌面端时可用。
+- 新会话目录旁的 `+N` 表示附加目录数。同一主目录对应多个工作区时，在目录菜单中明确选择。更改主目录决定新会话的起点，不迁移已有对话的执行目录；目录列表的修改会影响该工作区其他会话的后续轮次。
 - 历史列表只显示当前工作区的会话，支持新建、归档、删除。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
@@ -308,6 +310,8 @@ Toolbar retention priority and file opening methods are not settings; manage the
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
 - The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
+- With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open workspace management from **More Actions**. For example, set the frontend as the main folder and add the backend from your other VS Code roots. **Saving changes DSH only**, not the folders open in VS Code. Removing a folder does not delete files. Importing and revealing local folders requires a trusted local window connected to internal DSH or the desktop app.
+- `+N` next to a new chat’s folder counts additional folders. If several workspaces share a main folder, choose one in the folder menu. Changing the main folder sets the starting point for new sessions without moving existing conversations. Changes to the folder list apply to subsequent turns in other sessions of that workspace too.
 - History is scoped to the current workspace and supports new, archive and delete.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.
