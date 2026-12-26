@@ -231,4 +231,50 @@ console.log("local-image-resolve: 回帧只认本次问过的键 ✓");
   assert.equal(sent.length, count + 1, "有效目录未变，不重复读取失败缓存");
 }
 
+// 执行主机身份也是范围的一部分：同 cwd 换主机同样清缓存、结算在途请求并拒收旧帧。
+{
+  const before = localImageScopeVersion();
+  push({
+    type: "state",
+    state: {
+      session: { id: "s1", cwd: "/creation" },
+      workingDirectory: "/local",
+      workingDirectoryHost: { id: "host-a", cwd: "/srv" },
+    },
+  });
+  assert.ok(localImageScopeVersion() > before, "进入执行主机是新范围");
+  const first = resolveLocalImage("host.png");
+  const stale = lastRequest();
+  const baseline = localImageScopeVersion();
+  push({ type: "patch", patch: { workingDirectory: "/local2" } });
+  assert.equal(localImageScopeVersion(), baseline, "远端主机下本地 workingDirectory 变化不改变有效范围");
+  const sentBeforeSwitch = sent.length;
+  push({ type: "patch", patch: { workingDirectoryHost: { id: "host-b", cwd: "/srv" } } });
+  assert.equal(localImageScopeVersion(), baseline + 1, "仅换执行主机（cwd 相同）也要换代");
+  assert.equal(await first, undefined, "旧主机在途请求必须结算为空");
+  const second = resolveLocalImage("host.png");
+  const current = lastRequest();
+  assert.equal(sent.length, sentBeforeSwitch + 1, "同名 cwd 的新主机仍须重新请求");
+  push({ ...stale, type: "images/resolved", urls: { "host.png": PNG2 } });
+  push({ ...current, type: "images/resolved", urls: { "host.png": PNG } });
+  assert.equal(await second, PNG, "旧主机迟到帧不污染同 cwd 的新主机");
+  const cached = sent.length;
+  assert.equal(await resolveLocalImage("host.png"), PNG);
+  assert.equal(sent.length, cached, "新主机同范围仍命中缓存");
+  push({ type: "patch", patch: { workingDirectoryHost: { id: "host-b", cwd: "/other" } } });
+  assert.equal(localImageScopeVersion(), baseline + 2, "同一主机换 cwd 也换代");
+  const third = resolveLocalImage("host.png");
+  assert.equal(sent.length, cached + 1, "换 cwd 清缓存重取");
+  push({ ...lastRequest(), type: "images/resolved", urls: { "host.png": PNG } });
+  assert.equal(await third, PNG);
+  const beforeClear = localImageScopeVersion();
+  push({ type: "patch", patch: { workingDirectoryHost: null } });
+  assert.equal(localImageScopeVersion(), beforeClear + 1, "清空执行主机回到本机是新范围");
+  const local = resolveLocalImage("host.png");
+  assert.equal(sent.length, cached + 2, "回本机清缓存重取");
+  push({ ...lastRequest(), type: "images/resolved", urls: { "host.png": PNG2 } });
+  assert.equal(await local, PNG2);
+}
+console.log("local-image-resolve: 执行主机 hostId 同 cwd 换代、清缓存与迟到帧拒收 ✓");
+
 console.log("\nlocal-image-resolve: all assertions passed");

@@ -173,7 +173,7 @@ function makeController(cwd: string) {
   const client = fakeClient(SERVER_ITEMS);
   c.client = client as never;
   c.connection = "connected";
-  return { c, frames, client };
+  return { controller, c, frames, client };
 }
 
 /** 某次查询的那条 `files/list` 帧（取最后一条：同一 query 可能被查过多次）。 */
@@ -503,6 +503,102 @@ console.log("mentionResolve: 盘符裸写是浏览入口且不查对话候选 �
   assert.equal(reducer(current, { type: "files/sessions", query: "", sessions: [], cwd: root, sessionId: existingSessionId }), current, "界面拒绝旧目录对话帧");
 }
 console.log("mentionResolve: 执行目录投影、补列、抑制、ABA 迟到丢弃与清空回退 ✓");
+
+// ---------- 执行主机：远端查询门、同 cwd 换主机与界面 hostId ----------
+{
+  const remote = makeController(root);
+  const { c: h, frames: seen, client: remoteClient } = remote;
+  h.bindView("v1");
+  await h.newSession("v1");
+  const inner = h as unknown as {
+    scopes: Map<string, SessionScope>;
+    applyWorkingDirectoryProjection(scope: { sessionId: string }, value: string, present: boolean, source: "snapshot"): void;
+    applyWorkingDirectoryHostProjection(
+      scope: { sessionId: string },
+      value: { id: string; cwd: string } | undefined,
+      present: boolean,
+      source: "snapshot",
+    ): void;
+  };
+  const sessionId = remoteClient.rows[0]?.sessionId ?? "";
+  const scope = inner.scopes.get(sessionId);
+  assert.ok(scope);
+  inner.applyWorkingDirectoryProjection(scope, join(root, "sub"), true, "snapshot");
+  inner.applyWorkingDirectoryHostProjection(scope, { id: "build", cwd: root }, true, "snapshot");
+
+  seen.length = 0;
+  remoteClient.calls.length = 0;
+  await h.handle({ type: "queryFiles", query: "" }, "v1");
+  const remoteList = frameOf(seen, "");
+  assert.ok(remoteList);
+  assert.equal(remoteList.cwd, root, "有效执行目录取 host.cwd，不取本地 workingDirectory");
+  assert.equal(remoteList.hostId, "build");
+  assert.deepStrictEqual(remoteList.items, SERVER_ITEMS, "远端执行主机不补本机候选或上一层行");
+  assert.ok(remoteClient.calls.some((call) => call.method === "fileReferences/list"), "服务器候选仍是权威来源");
+
+  const statBefore = statCalls;
+  seen.length = 0;
+  await h.handle({ type: "queryFiles", query: "alpha.ts" }, "v1");
+  const remoteFile = frameOf(seen, "alpha.ts");
+  assert.equal(remoteFile?.resolved, false, "远端主机下，同名本机文件不能抑制候选");
+  assert.equal(remoteFile?.hostId, "build");
+  assert.equal(statCalls, statBefore, "远端查询不做本机存在性 stat");
+
+  // 同 cwd 换主机：在途查询必须作废，不能把旧主机的结果回给新主机。
+  const request = remoteClient.request.bind(remoteClient);
+  let release!: (items: FileRefEntry[]) => void;
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => { started = resolve; });
+  const held = new Promise<FileRefEntry[]>((resolve) => { release = resolve; });
+  remoteClient.request = async (method, params) => {
+    if (method === "fileReferences/list") { started(); return held; }
+    return request(method, params);
+  };
+  seen.length = 0;
+  const pending = h.handle({ type: "queryFiles", query: "" }, "v1");
+  await waiting;
+  inner.applyWorkingDirectoryHostProjection(scope, { id: "other", cwd: root }, true, "snapshot");
+  release([{ path: "stale.txt", kind: "file" }]);
+  await pending;
+  assert.ok(!seen.some(({ frame }) => frame.type === "files/list" || frame.type === "files/sessions"),
+    "仅换执行主机（cwd 相同）也作废旧查询的两路迟到结果");
+  remoteClient.request = request;
+  seen.length = 0;
+  await h.handle({ type: "queryFiles", query: "" }, "v1");
+  const switched = frameOf(seen, "");
+  assert.equal(switched?.hostId, "other");
+  assert.equal(switched?.cwd, root);
+  assert.deepStrictEqual(switched?.items, SERVER_ITEMS);
+
+  inner.applyWorkingDirectoryHostProjection(scope, undefined, false, "snapshot");
+  seen.length = 0;
+  await h.handle({ type: "queryFiles", query: "" }, "v1");
+  const localAgain = frameOf(seen, "");
+  assert.equal(localAgain?.hostId, undefined, "清空执行主机后回到本机查询");
+  assert.equal(localAgain?.cwd, join(root, "sub"), "回到本机后重新使用本地执行目录");
+  assert.ok((localAgain?.items as FileRefEntry[]).some((item) => item.path === "beta.ts"), "回到本机后恢复本地补列");
+
+  // 界面按会话、有效目录与主机身份验回帧；同 cwd 的另一主机同样不新鲜。
+  const base = {
+    ...initialState,
+    session: { id: sessionId, title: "", updatedAt: 0, running: false, cwd: root },
+    workingDirectory: join(root, "sub"),
+    workingDirectoryHost: { id: "build", cwd: root },
+  };
+  const remoteFrame = { type: "files/list" as const, query: "", items: SERVER_ITEMS, cwd: root, sessionId, hostId: "build" };
+  assert.equal(reducer(base, { ...remoteFrame, hostId: "other" }), base, "界面拒绝同 cwd 另一主机的文件帧");
+  assert.equal(reducer(base, { ...remoteFrame, hostId: undefined }), base, "界面拒绝缺少 hostId 的旧主机文件帧");
+  assert.equal(reducer(base, { ...remoteFrame, cwd: join(root, "sub") }), base, "主机帧 cwd 必须是有效执行目录");
+  const accepted = reducer(base, remoteFrame);
+  assert.equal(accepted.fileRefs.hostId, "build");
+  assert.equal(accepted.fileRefs.cwd, root);
+  assert.deepStrictEqual(accepted.fileRefs.items, SERVER_ITEMS);
+  const sessionFrame = { type: "files/sessions" as const, query: "", sessions: [], cwd: root, sessionId, hostId: "build" };
+  assert.notEqual(reducer(accepted, sessionFrame), accepted, "同主机当前帧的对话候选可收下");
+  assert.equal(reducer(accepted, { ...sessionFrame, hostId: "other" }), accepted, "界面拒绝同 cwd 另一主机的对话帧");
+  assert.equal(reducer(accepted, { ...sessionFrame, hostId: undefined }), accepted, "界面拒绝缺少 hostId 的旧主机对话帧");
+}
+console.log("mentionResolve: 远端执行主机查询门、同 cwd 换主机作废与界面 hostId ✓");
 
 await rm(root, { recursive: true, force: true });
 

@@ -27,7 +27,11 @@ interface Harness {
   pendingPanelOpens: Map<string, string>;
   sessionCwds: Map<string, string>;
   sessions: [];
-  scopeOfView(viewId: string): { sessionId: string; workingDirectory?: string };
+  scopeOfView(viewId: string): {
+    sessionId: string;
+    workingDirectory?: string;
+    workingDirectoryHost?: { readonly id: string; readonly cwd: string };
+  };
   log(message: string): void;
   snapshotFor(viewId: string): object;
   resumeRestoreHint(viewId: string): Promise<void>;
@@ -138,6 +142,36 @@ assert.equal(response.requestId, 4);
 assert.equal(response.connectionId, pendingId);
 assert.deepEqual(response.urls, {}, "迟到结果只结算原请求，不能泄漏旧图片字节");
 console.log("image-scope-host: 在途换代后原请求结算但不回旧字节 ✓");
+
+// 远端执行主机：同名 cwd 也拒绝读取；在途读取期间切到远端主机，迟到字节同样丢弃。
+{
+  const remoteClient = fakeClient();
+  c.adoptClient(remoteClient);
+  const remoteAccess = c.hostFiles!;
+  const before = frames.length;
+  scope.workingDirectoryHost = { id: "build", cwd: scope.workingDirectory! };
+  await c.handle({ ...request, requestId: 5, connectionId: remoteAccess.connectionId }, "v1");
+  let response = frames.at(-1) as ImageFrame;
+  assert.equal(response.requestId, 5);
+  assert.deepEqual(response.urls, {}, "远端执行主机不返回本机图片字节");
+  assert.equal(remoteClient.reads, 0, "远端执行主机不调用本机后端 stat 或读取");
+  assert.equal(frames.slice(before).some((frame) => frame.type === "images/scope"), false, "拒绝读取不额外换代");
+
+  const gate = { entered: deferred(), released: deferred() };
+  c.adoptClient(fakeClient(gate));
+  const gatedAccess = c.hostFiles!;
+  scope.workingDirectoryHost = undefined;
+  const pending = c.handle({ ...request, requestId: 6, connectionId: gatedAccess.connectionId }, "v1");
+  await gate.entered.promise;
+  scope.workingDirectoryHost = { id: "build", cwd: scope.workingDirectory! };
+  gate.released.resolve();
+  await pending;
+  response = frames.at(-1) as ImageFrame;
+  assert.equal(response.requestId, 6);
+  assert.deepEqual(response.urls, {}, "读取期间切到远端主机，迟到结果只结算原请求且不回字节");
+  scope.workingDirectoryHost = undefined;
+}
+console.log("image-scope-host: 远端执行主机同名 cwd 拒绝读取，在途切换丢弃迟到字节 ✓");
 
 // 该夹具绕过构造器；补齐 ready 使用的偏好初值和真实结果观察器。
 const emptyPreferenceStorage = { get: () => undefined, update: async () => undefined };
