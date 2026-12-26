@@ -139,6 +139,20 @@ export interface TrajectoryRequest {
   error?: string;
   /** 稳定的提供方错误码（官方按它把 `AUTH` 归成「API 密钥无效」）。 */
   errorCode?: string;
+  /**
+   * 提供方为这次请求的最近一次响应分配的请求标识（`finish` 块顶层或 `LlmFailure`
+   * 的 `requestId`）。它与客户端提交的 `requestId`（`user/message.source.rpcId`）
+   * 不是同一个东西；缺席 = 响应没有携带，或写入记录的版本还没有该字段。
+   */
+  providerRequestId?: string;
+  /** 提供方为响应分配的追踪标识（`traceId`）；可以没有请求标识。 */
+  providerTraceId?: string;
+  /**
+   * 输出被截断时适配器实际收到的输出上限：只来自 `max-tokens` 结束原因的
+   * `maxTokens`，表示运行时为适配上下文窗口把它调低到了这个值。
+   * 请求自己的上限仍在 `options.maxTokens`，两者不互相覆盖。
+   */
+  loweredMaxTokens?: number;
   /** 重试进度：第几次、最多几次。 */
   retry?: { attempt: number; max?: number };
   /** 下一次重试的延迟（毫秒）。 */

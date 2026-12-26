@@ -98,6 +98,10 @@ export interface TrajectoryTexts {
   detailsProvider: string;
   detailsModel: string;
   detailsError: string;
+  /** 提供方响应诊断：响应标识（非客户端提交的 requestId）与截断时实际输出上限。 */
+  detailsProviderRequestId: string;
+  detailsProviderTraceId: string;
+  detailsLoweredMaxTokens: string;
   detailsRetry: string;
   detailsSource: string;
   detailsCompacted: string;
@@ -363,6 +367,9 @@ const zh: TrajectoryTexts = {
   detailsProvider: "提供方",
   detailsModel: "模型",
   detailsError: "错误",
+  detailsProviderRequestId: "提供方请求 ID",
+  detailsProviderTraceId: "提供方追踪 ID",
+  detailsLoweredMaxTokens: "截断时输出上限",
   detailsRetry: "重试",
   detailsSource: "来源",
   detailsCompacted: "已压缩",
@@ -547,6 +554,9 @@ const en: TrajectoryTexts = {
   detailsProvider: "Provider",
   detailsModel: "Model",
   detailsError: "Error",
+  detailsProviderRequestId: "Provider request ID",
+  detailsProviderTraceId: "Provider trace ID",
+  detailsLoweredMaxTokens: "Output cap at truncation",
   detailsRetry: "Retry",
   detailsSource: "Source",
   detailsCompacted: "Compacted",

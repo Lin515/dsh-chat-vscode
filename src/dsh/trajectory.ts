@@ -632,6 +632,74 @@ function displayFailure(failure: unknown): { message: string; code?: string } {
 }
 
 /**
+ * 一条提供方响应的诊断标识（`finish` 块顶层或 `LlmFailure` 上的可选字段）。
+ * 只认非空字符串：空串 / 非字符串是「没有记录」，不是可以拿去展示的标识。
+ */
+interface ResponseDiagnostics {
+  readonly requestId?: string;
+  readonly traceId?: string;
+  readonly loweredMaxTokens?: number;
+}
+
+/** finish 块或 LlmFailure 上的提供方标识；AUTH 只清失败文案。 */
+function responseIds(value: unknown): ResponseDiagnostics {
+  if (value === null || typeof value !== "object") return {};
+  const record = value as { requestId?: unknown; traceId?: unknown };
+  const requestId = typeof record.requestId === "string" && record.requestId.trim() ? record.requestId : undefined;
+  const traceId = typeof record.traceId === "string" && record.traceId.trim() ? record.traceId : undefined;
+  return {
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(traceId === undefined ? {} : { traceId }),
+  };
+}
+
+/**
+ * `assistant/message` / `assistant/attempt` 的 `data.stream` → 该响应的诊断事实。
+ *
+ * 官方把 `finish` 块原样存进 durable 的 `stream`（`AssistantStreamAccumulator` 的
+ * `chunk` 记录）：成功响应在块顶层的 `requestId` / `traceId`，失败响应在
+ * `reason.failure` 的同名字段；`max-tokens` 结束时 `reason.maxTokens` 是
+ * `LlmRuntime` 把上限调低后实际交给适配器的值。这里只读这几个明确字段，不读
+ * headers / 响应体，也不从文案反推。返回 `undefined` = 这份 stream 没有 `finish`
+ * 块（不是「响应没有标识」），调用方不应拿它清掉上一份证据。
+ */
+function streamResponseDiagnostics(stream: unknown): ResponseDiagnostics | undefined {
+  if (!Array.isArray(stream)) return undefined;
+  // finish 通常在末尾。长流不必为了取响应标识再遍历整段输出。
+  for (let i = stream.length - 1; i >= 0; --i) {
+    const record = stream[i];
+    if (typeof record !== "object" || record === null || Array.isArray(record)) continue;
+    const entry = record as { type?: unknown; chunk?: unknown };
+    if (entry.type !== "chunk" || entry.chunk === null || typeof entry.chunk !== "object" || Array.isArray(entry.chunk)) continue;
+    const chunk = entry.chunk as { type?: unknown; requestId?: unknown; traceId?: unknown; reason?: unknown };
+    if (chunk.type !== "finish") continue;
+    const reason = chunk.reason !== null && typeof chunk.reason === "object" && !Array.isArray(chunk.reason)
+      ? chunk.reason as { kind?: unknown; failure?: unknown; maxTokens?: unknown }
+      : undefined;
+    const loweredMaxTokens = reason?.kind === "max-tokens"
+      && typeof reason.maxTokens === "number"
+      && Number.isSafeInteger(reason.maxTokens)
+      && reason.maxTokens > 0
+      ? reason.maxTokens
+      : undefined;
+    return {
+      ...(reason?.kind === "error" || reason?.kind === "aborted" ? responseIds(reason.failure) : {}),
+      ...responseIds(chunk),
+      loweredMaxTokens,
+    };
+  }
+  return undefined;
+}
+
+/** 用一份新的响应证据整组替换请求上的三个诊断字段（缺席即清除旧值）。 */
+function applyResponseDiagnostics(request: TrajectoryRequest, diagnostics: ResponseDiagnostics | undefined): void {
+  if (diagnostics === undefined) return;
+  request.providerRequestId = diagnostics.requestId;
+  request.providerTraceId = diagnostics.traceId;
+  request.loweredMaxTokens = diagnostics.loweredMaxTokens;
+}
+
+/**
  * `EpochHeader.tools` → 详情面板用的工具目录。
  *
  * 两个消费点：折叠时读窗口里的 `request/header`；回补时把窗口外那几页的表头也抽成
@@ -817,7 +885,7 @@ function headerConfig(header: unknown): EffectiveHeaderConfig {
  * 容错：也认**字符串** reason（既有容错口径与手写夹具的回退），口径与从前一致。
  * 这一支只是回退，**不声称对应某个官方版本或某个历史信封**。
  */
-function turnEndFailure(reason: unknown): { message: string; code?: string } | undefined {
+function turnEndFailure(reason: unknown): { message: string; code?: string; requestId?: string; traceId?: string } | undefined {
   if (typeof reason === "string") {
     if (reason === "success" || reason === "completed" || reason === "end" || reason === "max-tokens") {
       return undefined;
@@ -829,7 +897,7 @@ function turnEndFailure(reason: unknown): { message: string; code?: string } | u
   if (record.kind !== "error") return undefined;
   // `error` 在契约里必填；真出现缺失也照样算失败证据（状态判 error），只是没有文案。
   if (record.error === undefined || record.error === null) return { message: "" };
-  return displayFailure(record.error);
+  return { ...displayFailure(record.error), ...responseIds(record.error) };
 }
 
 /**
@@ -938,7 +1006,14 @@ export function deriveTrajectoryModel(
    * （官方在 `assistantRequest()` 的边界分支与 `applyTurnErrors()` 里各用一次）；
    * 后处理那一段读到的 `ending` 就是这个累积结果。
    */
-  const turnEndings = new Map<number, { time: number; failed: boolean; error?: string; errorCode?: string }>();
+  const turnEndings = new Map<number, {
+    time: number;
+    failed: boolean;
+    error?: string;
+    errorCode?: string;
+    providerRequestId?: string;
+    providerTraceId?: string;
+  }>();
   /** 系统提示词：当前生效的正文与上一次的正文（差异页签要两者）。 */
   let systemText = "";
   let systemCellWritten = false;
@@ -1531,10 +1606,9 @@ export function deriveTrajectoryModel(
              * `failed` / `error` / `errorCode` 原样带过来。
              */
             turnEndings.set(turn, {
+              ...previous,
               time: at,
               failed: previous?.failed === true,
-              ...(previous?.error === undefined ? {} : { error: previous.error }),
-              ...(previous?.errorCode === undefined ? {} : { errorCode: previous.errorCode }),
             });
           } else {
             /**
@@ -1542,7 +1616,12 @@ export function deriveTrajectoryModel(
              * 规范化为**缺席**（键不写，不留空串），于是这一条照样把前一份文案顶掉，
              * 与官方 `error: ending.error` 的整份覆盖同形。错误码反过来：官方只在
              * `ending.errorCode !== undefined` 时才写，所以缺席时**保留**此前那一个。
+             *
+             * 终态失败只有自带提供方标识时才覆盖标识（成对替换，缺席的一边同样清掉
+             * 旧值）；一个都没有就保留此前那次响应留下的标识——终态失败不一定是
+             * 提供方响应（可能是工具 / 插件错误），不能拿它抹掉已有诊断证据。
              */
+            const carriesIds = failure.requestId !== undefined || failure.traceId !== undefined;
             turnEndings.set(turn, {
               time: at,
               failed: true,
@@ -1550,6 +1629,8 @@ export function deriveTrajectoryModel(
               ...(failure.code !== undefined
                 ? { errorCode: failure.code }
                 : previous?.errorCode === undefined ? {} : { errorCode: previous.errorCode }),
+              providerRequestId: carriesIds ? failure.requestId : previous?.providerRequestId,
+              providerTraceId: carriesIds ? failure.traceId : previous?.providerTraceId,
             });
           }
         }
@@ -1805,6 +1886,12 @@ export function deriveTrajectoryModel(
             ? undefined
             : { attempt, ...(data.mode === "normal" && max !== undefined ? { max } : {}) };
           request.retryDelayMs = typeof data.delayMs === "number" ? data.delayMs : undefined;
+          /**
+           * 提供方诊断随这次重试整组换成该 `failure` 的：`llm/retry` 的 failure 就是
+           * 失败响应的事实（与 `assistant/attempt` 的 `finish.reason.failure` 同源）。
+           * 标识缺席即清掉上一份；截断上限属于已经结束的那次响应，不带到新尝试上。
+           */
+          applyResponseDiagnostics(request, responseIds(data.failure));
           /**
            * 身份随 final 一起消失：清掉旧 final 写下的 `provider` / `model` 与「已由结算帧
            * 给出过」的标记，再把**这一请求自己**最后一次生效的 header 配置重新挂上——
@@ -2155,6 +2242,15 @@ export function deriveTrajectoryModel(
          */
         const attemptState = streamStateOf(attemptTurn, attemptStep, event.seq);
         const streamTime = streamFirstTokenTime(data.stream);
+        const attemptRequest = (attemptKey === undefined ? undefined : assistantRequests.get(attemptKey))
+          ?? (explicitIdentity ? undefined : lastAssistantRequest);
+        /**
+         * 失败 attempt 的 `stream` 里只有 `finish` 块（`reason.failure` 带提供方标识），
+         * 没有 token 片段，所以诊断必须在这里读，不能只在下面首 token 的分支里读。
+         */
+        if (attemptRequest !== undefined) {
+          applyResponseDiagnostics(attemptRequest, streamResponseDiagnostics(data.stream));
+        }
         /**
          * 官方 `settleTiming()`：`state.firstTokenTime = state.firstTokenTime ?? stream 首 token`。
          * attempt 不置也不清块证据——只有 attempt 的步骤不是在跑的流。
@@ -2163,8 +2259,7 @@ export function deriveTrajectoryModel(
           attemptState.firstTokenTime = streamTime;
         }
         if (streamTime !== null) {
-          const byIdentity = attemptKey === undefined ? undefined : assistantRequests.get(attemptKey);
-          const request = byIdentity ?? (explicitIdentity ? undefined : lastAssistantRequest);
+          const request = attemptRequest;
           if (request !== undefined) {
             if ((request.assistantFirstTokenTime ?? null) === null) {
               const firstToken = attemptState.firstTokenTime ?? streamTime;
@@ -2433,6 +2528,12 @@ export function deriveTrajectoryModel(
          * （界面显示的「被中断」那一行），与请求级状态是两件事，都按官方保留。
          */
         if (stepRequest !== undefined) {
+          /**
+           * 这次结算的 `stream` 里带 `finish` 块时，用它整组替换提供方标识与调低后的
+           * 输出上限（缺席即清掉上一份）；没有 `finish` 块就不动，别拿旧版 / 截断的
+           * 流去抹掉已有证据。
+           */
+          applyResponseDiagnostics(stepRequest, streamResponseDiagnostics(data.stream));
           settleUsage(stepRequest, usage);
           // 官方取 `node?.time ?? boundary?.time`：结算帧的时刻优先于 `step/end`
           if (typeof time === "number") stepRequest.completedAt = time;
@@ -2851,6 +2952,15 @@ export function deriveTrajectoryModel(
         // 3. 终态诊断覆盖前诊断：空文案写成缺席（`undefined` 的键不进 JSON），不留空串
         lastAssistant.error = ending.error;
         if (ending.errorCode !== undefined) lastAssistant.errorCode = ending.errorCode;
+        /**
+         * 终态失败自带的提供方标识（只在 `turn/end` 的 `reason.error` 真有标识时
+         * 覆盖）；`loweredMaxTokens` 是响应的输出事实，不因轮次失败被抹掉。
+         */
+        if (ending.providerRequestId !== undefined || ending.providerTraceId !== undefined) {
+          // 成对替换：失败只带一边时，另一边若上一份有值也必须清掉（不能拼两个响应）。
+          lastAssistant.providerRequestId = ending.providerRequestId;
+          lastAssistant.providerTraceId = ending.providerTraceId;
+        }
         if (lastAssistant.completedAt === null) lastAssistant.completedAt = ending.time;
       }
       for (let index = cells.length - 1; index >= 0; index -= 1) {

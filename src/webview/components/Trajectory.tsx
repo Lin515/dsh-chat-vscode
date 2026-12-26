@@ -1175,6 +1175,13 @@ function RequestInspector({
             {row(texts.detailsToolCalls, String(callCounts.toolCalls))}
             {callCounts.subtoolCalls > 0 ? row(texts.detailsSubtoolCalls, String(callCounts.subtoolCalls)) : null}
             {row(texts.detailsError, error)}
+            {/* 提供方响应诊断：标识由提供方分配，和客户端提交的 requestId 不是一回事；
+                只在记录的 finish 块 / 失败对象真带了这个字段时才出行。 */}
+            {row(texts.detailsProviderRequestId, request.providerRequestId)}
+            {row(texts.detailsProviderTraceId, request.providerTraceId)}
+            {request.loweredMaxTokens === undefined
+              ? null
+              : row(texts.detailsLoweredMaxTokens, texts.unitTokens(request.loweredMaxTokens))}
             {request.retry
               ? row(
                   texts.detailsRetry,

@@ -1184,6 +1184,16 @@ console.log("trajectoryDisplay: 请求概述两行计数（工具 / 子工具分
     const count = (dict.match(new RegExp(`\\n  ${member}: "`, "g")) ?? []).length;
     assert.strictEqual(count, 2, `${member} 必须在 zh / en 两本词典里各有一条（现在 ${count} 条）`);
   }
+  assert.ok(
+    /texts\.detailsProviderRequestId/.test(view)
+      && /texts\.detailsProviderTraceId/.test(view)
+      && /texts\.detailsLoweredMaxTokens/.test(view),
+    "请求概述要展示提供方请求 / 追踪标识与截断时输出上限",
+  );
+  for (const member of ["detailsProviderRequestId", "detailsProviderTraceId", "detailsLoweredMaxTokens"]) {
+    const count = (dict.match(new RegExp(`\\n  ${member}: "`, "g")) ?? []).length;
+    assert.strictEqual(count, 2, `${member} 必须在 zh / en 两本词典里各有一条（现在 ${count} 条）`);
+  }
   assert.ok(!/requestAnchor/.test(dict), "`requestAnchor` 已从词典删除（避免死键）");
   // 请求 → 结果必须按 `resultSeq` 精确落点，不是只把字段透传到界面
   assert.ok(

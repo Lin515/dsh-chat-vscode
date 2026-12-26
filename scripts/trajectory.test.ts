@@ -1549,6 +1549,201 @@ console.log("trajectory: 顶条选中 → 账本跳转 ✓");
 }
 console.log("trajectory: 请求表（选项 / 用量 / 计时 / 重试）✓");
 
+// ---------- 13b. 请求诊断：提供方响应标识与调低后的输出上限 ----------
+//
+// DSH 0.4.0-alpha.1 把提供方响应的 `requestId` / `traceId` 写进 `finish` 块（成功在
+// 顶层、失败在 `reason.failure`）与 `LlmFailure`；`max-tokens` 结束原因上的 `maxTokens`
+// 是运行时把输出上限调低后实际交给适配器的值。请求表只从这些明确字段抄出三项诊断，
+// 不把客户端提交的 requestId（`user/message.source.rpcId`）混进来，也不把配置里的
+// `options.maxTokens` 当成截断上限。
+{
+  seq = 0;
+  const events: SessionWireEvent[] = [
+    event("turn/start", { turn: 0 }, 0),
+    event("step/start", { turn: 0, step: 1 }, 0),
+    event("user/message", { id: "u1", role: "user", content: block("问"), source: { kind: "user", rpcId: "client-submit-1" } }, 0),
+    event("request/header", { header: { config: { provider: "p", model: "m", maxTokens: 4096 } }, reason: "initial" }, 0),
+    event("assistant/message", {
+      turn: 0,
+      step: 1,
+      message: { id: "a1", role: "assistant", content: block("答"), source: { provider: "p", model: "m" } },
+      stream: [
+        {
+          type: "chunk",
+          time: at(0.5),
+          chunk: {
+            type: "finish",
+            reason: { kind: "max-tokens", maxTokens: 2048 },
+            requestId: "provider-req-1",
+            traceId: "provider-trace-1",
+          },
+        },
+      ],
+    }, 1),
+    event("turn/end", { turn: 0, reason: { kind: "max-tokens" } }, 1),
+  ];
+  const model = deriveTrajectoryModel(events, false);
+  const request = model.requests[0];
+  assert.strictEqual(request?.providerRequestId, "provider-req-1", "提供方请求标识取 finish 块顶层的 requestId");
+  assert.strictEqual(request?.providerTraceId, "provider-trace-1", "提供方追踪标识取 finish 块顶层的 traceId");
+  assert.strictEqual(request?.loweredMaxTokens, 2048, "截断时上限取 max-tokens 结束原因上的 maxTokens");
+  assert.strictEqual(request?.options?.maxTokens, 4096, "请求自己的 maxTokens 留在 options，不被调低后的上限覆盖");
+  assert.ok(!Object.hasOwn(request ?? {}, "requestId"), "视图模型不另设容易与客户端 requestId 混淆的 requestId 字段");
+  assert.ok(!JSON.stringify(request).includes("client-submit-1"), "请求表不回填客户端提交标识");
+  assert.ok(JSON.stringify(model).includes("client-submit-1"), "客户端标识只留在原消息来源里");
+}
+
+// 新响应没有携带标识 / 上限时整组清除，不把上一次失败 attempt 的标识冒充成功响应；
+// 重试失败留下的 error / errorCode 仍按官方口径保留。
+{
+  seq = 0;
+  const failure = { message: "503 upstream", code: "SERVER", requestId: "failed-req", traceId: "failed-trace" };
+  const events: SessionWireEvent[] = [
+    event("turn/start", { turn: 0 }, 0),
+    event("step/start", { turn: 0, step: 1 }, 0),
+    event("assistant/attempt", {
+      turn: 0,
+      step: 1,
+      stream: [{ type: "chunk", time: at(0.5), chunk: { type: "finish", reason: { kind: "error", failure } } }],
+    }, 1),
+    event("llm/retry", { turn: 0, step: 1, retry: 1, maxRetries: 2, delayMs: 100, mode: "normal", failure }, 2),
+    event("assistant/message", {
+      turn: 0,
+      step: 1,
+      message: { id: "a1", role: "assistant", content: block("答"), source: { provider: "p", model: "m" } },
+      stream: [{ type: "chunk", time: at(3), chunk: { type: "finish", reason: { kind: "stop" } } }],
+    }, 3),
+    event("turn/end", { turn: 0, reason: { kind: "completed" } }, 3),
+  ];
+  const request = deriveTrajectoryModel(events, false).requests[0];
+  assert.strictEqual(request?.status, "complete");
+  assert.strictEqual(request?.errorCode, "SERVER", "重试失败的文案 / 错误码仍按官方留在请求上");
+  assert.strictEqual(request?.providerRequestId, undefined, "新响应没有携带标识时清掉上一份");
+  assert.strictEqual(request?.providerTraceId, undefined, "追踪标识同样随新响应清掉");
+  assert.strictEqual(request?.loweredMaxTokens, undefined, "普通 stop 响应没有截断上限");
+}
+
+// 失败 attempt 的 finish.reason.failure 是标识来源；llm/retry 的 failure 也能单独带标识。
+// 空串 / 非字符串 / 非数字的畸形值不是「肯定证据」，一律不抄进请求表。
+{
+  seq = 0;
+  const failure = { message: "502 upstream", code: "SERVER", requestId: "attempt-req", traceId: "attempt-trace" };
+  const events: SessionWireEvent[] = [
+    event("turn/start", { turn: 0 }, 0),
+    event("step/start", { turn: 0, step: 1 }, 0),
+    event("assistant/attempt", {
+      turn: 0,
+      step: 1,
+      stream: [{ type: "chunk", time: at(0.5), chunk: { type: "finish", reason: { kind: "error", failure } } }],
+    }, 1),
+    event("step/end", { turn: 0, step: 1 }, 1),
+    // 收尾不重复携带标识，确保测试确实覆盖 attempt，而不是被 turn/end 补齐。
+    event("turn/end", { turn: 0, reason: { kind: "error", error: { code: "SERVER", message: "502" } } }, 1),
+  ];
+  const request = deriveTrajectoryModel(events, false).requests[0];
+  assert.strictEqual(request?.providerRequestId, "attempt-req", "失败响应的 requestId 取 finish.reason.failure");
+  assert.strictEqual(request?.providerTraceId, "attempt-trace", "失败响应的 traceId 取 finish.reason.failure");
+}
+{
+  seq = 0;
+  const failure = { message: "429 busy", code: "RATE_LIMIT", traceId: "only-trace" };
+  const events: SessionWireEvent[] = [
+    event("turn/start", { turn: 0 }, 0),
+    event("step/start", { turn: 0, step: 1 }, 0),
+    event("llm/retry", { turn: 0, step: 1, retry: 1, maxRetries: 3, delayMs: 100, mode: "normal", failure }, 1),
+    event("step/end", { turn: 0, step: 1 }, 1),
+  ];
+  const request = deriveTrajectoryModel(events, false).requests[0];
+  assert.strictEqual(request?.providerRequestId, undefined, "响应只有 traceId 时请求标识保持缺席");
+  assert.strictEqual(request?.providerTraceId, "only-trace", "llm/retry 的 failure 同样带提供方追踪标识");
+  assert.strictEqual(request?.loweredMaxTokens, undefined);
+}
+{
+  seq = 0;
+  const events: SessionWireEvent[] = [
+    event("turn/start", { turn: 0 }, 0),
+    event("step/start", { turn: 0, step: 1 }, 0),
+    event("assistant/message", {
+      turn: 0,
+      step: 1,
+      message: { id: "a1", role: "assistant", content: block("答"), source: { provider: "p", model: "m" } },
+      stream: [
+        {
+          type: "chunk",
+          time: at(0.5),
+          chunk: {
+            type: "finish",
+            reason: { kind: "max-tokens", maxTokens: "4096" },
+            requestId: "",
+            traceId: 7,
+          },
+        },
+      ],
+    }, 1),
+    event("turn/end", { turn: 0, reason: { kind: "max-tokens" } }, 1),
+  ];
+  const request = deriveTrajectoryModel(events, false).requests[0];
+  assert.strictEqual(request?.providerRequestId, undefined, "空串 / 非字符串 requestId 不算记录");
+  assert.strictEqual(request?.providerTraceId, undefined, "非字符串 traceId 不算记录");
+  assert.strictEqual(request?.loweredMaxTokens, undefined, "非数字 maxTokens 不算记录");
+}
+
+// 终态 turn/end 失败只覆盖该轮最后一条助手请求，并成对替换它自带的标识；
+// 不带标识的终态失败（工具 / 插件错误）不抹掉上一份响应标识与截断上限。
+{
+  seq = 0;
+  const events: SessionWireEvent[] = [
+    event("turn/start", { turn: 0 }, 0),
+    event("step/start", { turn: 0, step: 1 }, 0),
+    event("assistant/message", {
+      turn: 0,
+      step: 1,
+      message: { id: "a1", role: "assistant", content: block("一"), source: { provider: "p", model: "m" } },
+      stream: [{ type: "chunk", time: at(0.5), chunk: { type: "finish", reason: { kind: "max-tokens", maxTokens: 1000 }, requestId: "resp-1", traceId: "trace-1" } }],
+    }, 1),
+    event("step/start", { turn: 0, step: 2 }, 2),
+    event("assistant/message", {
+      turn: 0,
+      step: 2,
+      message: { id: "a2", role: "assistant", content: block("二"), source: { provider: "p", model: "m" } },
+      stream: [{ type: "chunk", time: at(2.5), chunk: { type: "finish", reason: { kind: "stop" }, requestId: "resp-2", traceId: "trace-2" } }],
+    }, 2),
+    event("turn/end", {
+      turn: 0,
+      reason: { kind: "error", error: { message: "terminal", code: "SERVER", requestId: "terminal-req", traceId: "terminal-trace" } },
+    }, 3),
+  ];
+  const requests = deriveTrajectoryModel(events, false).requests;
+  assert.strictEqual(requests[0]?.providerRequestId, "resp-1", "更早的请求不被该轮终态失败覆盖");
+  assert.strictEqual(requests[0]?.loweredMaxTokens, 1000, "更早请求的截断上限保持不变");
+  assert.strictEqual(requests[1]?.providerRequestId, "terminal-req", "该轮最后一条助手请求换成终态失败的标识");
+  assert.strictEqual(requests[1]?.providerTraceId, "terminal-trace", "追踪标识一起换成终态失败那一份");
+  assert.strictEqual(requests[1]?.errorCode, "SERVER");
+}
+{
+  seq = 0;
+  const events: SessionWireEvent[] = [
+    event("turn/start", { turn: 0 }, 0),
+    event("step/start", { turn: 0, step: 1 }, 0),
+    event("assistant/message", {
+      turn: 0,
+      step: 1,
+      message: { id: "a1", role: "assistant", content: block("答"), source: { provider: "p", model: "m" } },
+      stream: [{ type: "chunk", time: at(0.5), chunk: { type: "finish", reason: { kind: "max-tokens", maxTokens: 1000 }, requestId: "resp-keep", traceId: "trace-keep" } }],
+    }, 1),
+    event("turn/end", {
+      turn: 0,
+      reason: { kind: "error", error: { message: "tool failed", code: "UNKNOWN" } },
+    }, 2),
+  ];
+  const request = deriveTrajectoryModel(events, false).requests[0];
+  assert.strictEqual(request?.providerRequestId, "resp-keep", "不带标识的终态失败不抹掉上一份提供方标识");
+  assert.strictEqual(request?.providerTraceId, "trace-keep", "追踪标识同样保留");
+  assert.strictEqual(request?.loweredMaxTokens, 1000, "响应自己的截断上限不因轮次失败被抹掉");
+  assert.strictEqual(request?.errorCode, "UNKNOWN", "终态失败仍按官方覆盖错误码");
+}
+console.log("trajectory: 请求诊断（提供方标识 / 调低后的输出上限）✓");
+
 // ---------- 14. 压缩请求也进请求表（占号 + 用量 + 收尾） ----------
 {
   seq = 0;

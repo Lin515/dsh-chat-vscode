@@ -31,7 +31,7 @@
 - [queueView.ts](<queueView.ts>) — `inbox` 投影的排队与插话、附件还原计划与肯定身份去重；不可还原时禁止摘队列。
 - [jobView.ts](<jobView.ts>) — `job/list` 任务名册（展示说明与原标签分离）与 `job/follow` 单任务输出、状态。
 - [scheduleView.ts](<scheduleView.ts>) — 自动化任务的目录 / 执行记录 / 变更结果读取，编辑基准（`expected`）的字段投影，工作区 ID 与目录目标解析、管理能力判定与外来请求体（创建 / patch）校验。
-- [trajectory.ts](<trajectory.ts>) — 同份 durable 的账本 / 请求表折叠；身份、时序与验收边界见[轨迹设计](<../../docs/design-trajectory.md>)。
+- [trajectory.ts](<trajectory.ts>) — 同份 durable 的账本 / 请求表折叠；身份、响应诊断、时序与验收边界见[轨迹设计](<../../docs/design-trajectory.md>)。
 - [trajectoryBackfill.ts](<trajectoryBackfill.ts>) — 窗口没带进 `request/header` 时按需回补更早事件（判据 + 循环）。
 - [trajectoryResultWatch.ts](<trajectoryResultWatch.ts>) — 结果页按 `resultSeq` 观察 live-only 结果；每视图唯一、换行取消、断线清值、同连接恢复，不缓存历史。
 - [readRange.ts](<readRange.ts>) — read 工具的整文件 / 片段行号区间。

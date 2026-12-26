@@ -40,6 +40,14 @@ effectiveHeader 是最近生效的整份配置，新 start 继承；本步 heade
 
 header 与结算身份分开：message.source 逐字段优先；后到 header 不覆写已结算身份、用量、状态或时刻。没有 header 不从身份倒推选项。prompt / promptChange 接线与截断窗口不因配置回归通过而自动等价。
 
+### 请求诊断
+
+请求检查器只展示提供方响应自带的两类诊断事实，不新增 RPC，也不从文案反推。`providerRequestId` / `providerTraceId` 取自 `assistant/message` 与 `assistant/attempt` 的 `stream` 里 `finish` 块（成功在块顶层的 `requestId` / `traceId`，失败在 `reason.failure` 的同名字段），以及 `llm/retry` 的 `failure`、`turn/end` 的 `reason.error`；只接受非空字符串。它们是提供方为响应分配的标识，**不是**客户端提交的 `session/prompt.requestId`（持久化为 `user/message.source.rpcId`），不得互相回填。
+
+`loweredMaxTokens` 只取 `finish.reason.kind === "max-tokens"` 时 `reason.maxTokens` 的正数：这是 `LlmRuntime` 为适配上下文窗口把上限调低后实际交给适配器的输出上限；请求自己的 `maxTokens` 仍只在 `options` 里，不从它复制或反推。字段缺席表示响应没有携带，或写入记录的版本还没有该字段；不补默认值。
+
+带 `finish` 块的新响应证据整组替换三个字段（缺席即清除旧值）；`llm/retry` 整组换成该失败携带的标识并清掉截断上限；终态 `turn/end` 失败只在失败自带标识时成对覆盖，不清掉已记录的响应上限（终态失败不一定是提供方响应）。原始事件里的 `stream` / `failure` 不复制进轨迹模型，界面只显示这两个不透明标识与调低后的上限；`AUTH` 仍只清失败文案，不输出请求头、响应体或凭据。
+
 ### 状态与重试
 
 非中断助手结算 → complete；中断助手结算 → error；没有最终节点时步骤 / 轮次边界 → error，否则 running。**retry 只带诊断、不参与状态**（官方 `assistantRequest()` 的状态分支不看 `state.retry`）；中断消息的账本行另有 `isError` / `@interrupted`。关闭边界补 completedAt，不覆写已有结算 / step 结束时刻。
@@ -87,7 +95,7 @@ vendor 提供 sequence / duration / time / actual：duration 去空闲、保并�
 
 ### 检查器与文案
 
-记录 / 请求双向跳转；工具→助手按 callIds，认不到不链接。请求计时有助手记录复用，否则读请求起点 / 时长 / 来源，不跨请求兜底；计时标题直达页签，边界回概述。请求选项不入搜索。工具行与请求的 `resultSeq` 随折叠 / 适配层透传，请求结果链接只按结果 seq 精确定位，缺席才退助手记录。Result 页通过 `useTrajectoryResult` → IPC → controller 每视图观察者 → `toolResults/watch` 订阅当前结果；仅在结果页且 seq 已知时开流。`available:true` 的 null / false / 0 / 空串都原样展示；不可用则回退已提交结果，不补读历史缓存。换行、离开页签、切会话、断线和销毁清值并取消旧流；执行世界换代（`images/scope`）同一刻清值、释放旧流并复位选中项，等新轨迹与用户重新选中才订阅，不把旧 session/seq 发到新服务器；同 client 重连由宿主恢复，换 client 不沿用旧服务器的 session/seq。
+记录 / 请求双向跳转；工具→助手按 callIds，认不到不链接。请求计时有助手记录复用，否则读请求起点 / 时长 / 来源，不跨请求兜底；计时标题直达页签，边界回概述。请求选项不入搜索。请求概述在错误旁展示提供方请求 ID、提供方追踪 ID 与截断时输出上限，只在记录里有时出行；前两者是提供方响应标识，不是客户端提交的 requestId。工具行与请求的 `resultSeq` 随折叠 / 适配层透传，请求结果链接只按结果 seq 精确定位，缺席才退助手记录。Result 页通过 `useTrajectoryResult` → IPC → controller 每视图观察者 → `toolResults/watch` 订阅当前结果；仅在结果页且 seq 已知时开流。`available:true` 的 null / false / 0 / 空串都原样展示；不可用则回退已提交结果，不补读历史缓存。换行、离开页签、切会话、断线和销毁清值并取消旧流；执行世界换代（`images/scope`）同一刻清值、释放旧流并复位选中项，等新轨迹与用户重新选中才订阅，不把旧 session/seq 发到新服务器；同 client 重连由宿主恢复，换 client 不沿用旧服务器的 session/seq。
 
 system diff 用 structuredPatch(context=3)，system / tools 分开比前后同类快照，相同或缺一份不显示。Schema 用调用时版本。窗口没带进「调用之前那一帧 request/header」时（跟随分页按消息对齐切，而表头不属于任何消息），宿主按需往前补页、只取其中的表头交给折叠：判据是「这条工具行之前有没有表头」，有表头即视为真缺席（那一帧目录里本来就没有这个工具名）不再往回翻；账本一行都不变（回补不进账本，否则往用户正看着的视图上方插行），聊天流的消息、分页锚点与 hasMore 同样不动。「结果在窗口里、调用在窗口外」的结果行没有工具名，仍不可用（官方同口径）。PTC code-program 行显描述、参数叫代码、有程序即使空输出也给结果页签；TypeScript / Python 只按 Schema，不猜源码。PTC 真实零样本，不把契约回归当安装验证。
 

@@ -225,7 +225,7 @@
 - [extraTools.test.ts](<extraTools.test.ts>) — Office、桌面操作与时间线任务的识别、展示和回退。
 - [todoChanges.test.ts](<todoChanges.test.ts>) — 待办快照的基线、差异与重放。
 - [toolQuestion.test.ts](<toolQuestion.test.ts>) — `ask_user_question` 问卷事实解析（参数 + 工具结果两份 durable 材料）。
-- [trajectory.test.ts](<trajectory.test.ts>) — 轨迹宿主侧折叠断言（配对、压缩生命周期、轮次分组、请求编号、**请求表**——选项 / 用量含会话累计 / 请求计时 / 重试与认证失败口径、时间线接线与官方语义）。
+- [trajectory.test.ts](<trajectory.test.ts>) — 轨迹宿主侧折叠断言（配对、压缩生命周期、轮次分组、请求编号、**请求表**——选项 / 用量含会话累计 / 请求计时 / 重试与认证失败口径 / 响应标识与截断上限、时间线接线与官方语义）。
 - [trajectoryDisplay.test.ts](<trajectoryDisplay.test.ts>) — 轨迹「一行显示什么」的逐条判据（官方 `recordDisplayText` / `isToolCallOnly` 的等价物）。
 - [trajectoryVendor.test.ts](<trajectoryVendor.test.ts>) — `src/vendor/` 里那几份官方纯决策模块的判据（预览投影语法、`recordId` 回退链、搜索分词 AND、时间线并发区间与模式语义、PTC 代码程序）。
 - [trajectoryVirtual.test.ts](<trajectoryVirtual.test.ts>) — 账本虚拟化的窗口算术（阈值 100 / overscan 12 / 行高估计、首帧与坏输入、垫行守恒、记录下标 → 行位置的换算）。
