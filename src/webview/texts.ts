@@ -1537,6 +1537,7 @@ export interface Texts {
   workspaceOtherFolders: string;
   workspaceName: string;
   workspaceMainFolder: string;
+  workspaceVscodePending: string;
   workspaceAdditionalCount: (count: number) => string;
   workspaceEditTitle: string;
   workspaceCreateTitle: string;

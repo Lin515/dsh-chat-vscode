@@ -474,6 +474,18 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   const created = workspaceSaveOperation(undefined, { title: " New ", folders: [ALPHA] });
   assert.deepStrictEqual(created, { kind: "save", title: "New", folders: [ALPHA] });
   assert.ok(!("base" in created), "新建不带 base");
+  const withVscodeRoots = workspaceSaveOperation(
+    base,
+    { title: "New Name", folders: [SHARED, ALPHA] },
+    [ALPHA, "/work/removed"],
+  );
+  assert.deepStrictEqual(withVscodeRoots.vscodeRoots, [ALPHA], "只回传仍在草稿里的已确认目录");
+  const withoutVscodeRoots = workspaceSaveOperation(
+    base,
+    { title: "New Name", folders: [SHARED, ALPHA] },
+    ["/work/removed"],
+  );
+  assert.ok(!("vscodeRoots" in withoutVscodeRoots), "没有确认目录时不发送该字段");
 
   const ids = new Set<string>();
   for (let index = 0; index < 200; index += 1) ids.add(nextWorkspaceRequestId(7));
@@ -1054,6 +1066,43 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     // 同一回执对象重复到达：不重复追加目录。
     mounted.rerender({ ...opened.props, result: resultFor(pick, { path: picked }) });
     assert.strictEqual(mounted.container.querySelectorAll(".ws-folder").length, 3);
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4e2. 同时加入 VS Code：仅标记待追加，保存时一并回传 ----------
+
+{
+  frames.length = 0;
+  const props = freshProps();
+  const mounted = mountPanel(props);
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    click(buttonByText(mounted.container, "添加文件夹"));
+    const pick = lastRequest();
+    const picked = "/work/picked-vscode";
+    mounted.rerender({
+      ...opened.props,
+      result: resultFor(pick, { path: picked, vscodeRoot: true }),
+    });
+    assert.ok(
+      (mounted.container.textContent ?? "").includes("保存后加入 VS Code"),
+      "已确认待追加的目录显示保存后加入 VS Code 标记",
+    );
+    const check = lastRequest();
+    assert.strictEqual(check.operation.kind, "check");
+    mounted.rerender({ ...opened.props, result: resultFor(check, { unavailable: [] }) });
+    const saveButton = buttonByText(mounted.container, "保存");
+    assert.strictEqual(saveButton.disabled, false);
+    click(saveButton);
+    assert.deepStrictEqual(lastRequest().operation, {
+      kind: "save",
+      base: item(),
+      title: "Alpha One",
+      folders: [ALPHA, SHARED, picked],
+      vscodeRoots: [picked],
+    });
   } finally {
     mounted.unmount();
   }

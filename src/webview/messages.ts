@@ -2410,6 +2410,10 @@ export const MESSAGES = {
   workspaceOtherFolders: { zh: "附加目录", en: "Additional folders" },
   workspaceName: { zh: "工作区名称", en: "Workspace name" },
   workspaceMainFolder: { zh: "主目录", en: "Main folder" },
+  workspaceVscodePending: {
+    zh: "保存后加入 VS Code",
+    en: "Add to VS Code on save",
+  },
   workspaceAdditionalCount: {
     zh: (count: number) => `${messageCount(count)} 个附加目录`,
     en: (count: number) => {

@@ -3,6 +3,7 @@ import { ChatViewProvider } from "./chatView";
 import { ChatController, SPECIAL_PREFERENCE_KEYS } from "./dsh/controller";
 import { AGENT_DIFF_SCHEME, AgentDiffDocuments } from "./dsh/agentDiffDocuments";
 import { REMOTE_FILE_SCHEME, RemoteFileSystemProvider } from "./dsh/remoteFileSystem";
+import { WorkspaceFolderDecorations } from "./dsh/workspaceDecorations";
 import { resolveForVsCode } from "./dsh/hostText";
 import { selectionLines, selectionPreview } from "./dsh/selection";
 import { editorReferenceSource } from "./dsh/editorReference";
@@ -172,6 +173,14 @@ interface Contributions {
  */
 function registerContributions(context: vscode.ExtensionContext, host: Contributions): void {
   const { controller, provider, secondaryProvider, server } = host;
+  const workspaceDecorations = new WorkspaceFolderDecorations({
+    snapshot: () => controller.workspaceMembershipSnapshot(),
+    subscribe: (listener) => controller.onDidChangeWorkspaceMembership(listener),
+  });
+  context.subscriptions.push(
+    workspaceDecorations,
+    vscode.window.registerFileDecorationProvider(workspaceDecorations),
+  );
 
   // 命令面板的内部 DSH 命令只按**一个**上下文键互斥展示：disabled（未配置）全隐；
   // start（未发现守护进程）只给启动；connect（守护进程在、本窗口无控制连接）只给连接；

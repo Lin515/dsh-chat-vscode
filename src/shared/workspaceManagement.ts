@@ -22,7 +22,17 @@ export type WorkspaceOperation =
   | { kind: "pick" }
   | { kind: "check"; folders: string[] }
   | { kind: "reveal"; path: string }
-  | { kind: "save"; base?: ManagedWorkspace; title: string; folders: string[] };
+  | {
+      kind: "save";
+      base?: ManagedWorkspace;
+      title: string;
+      folders: string[];
+      /**
+       * 本次保存成功后要追加为 VS Code 工作区根的已确认目录。只来自本页系统选择器
+       * 询问后的明确同意；未保存、移除目录或保存失败时都不写入 VS Code。
+       */
+      vscodeRoots?: string[];
+    };
 
 export interface WorkspaceRequest {
   type: "workspace/manage";
@@ -48,4 +58,6 @@ export interface WorkspaceResult {
   unavailable?: string[];
   /** 保存成功、并发冲突（`stale`），或创建 / 重命名成功但后续保存失败（`partial`）时，用于校正草稿基线。 */
   saved?: ManagedWorkspace;
+  /** 仅 `pick` 回执：用户在原生询问中同意保存后把所选目录同时追加为 VS Code 根目录。 */
+  vscodeRoot?: boolean;
 }

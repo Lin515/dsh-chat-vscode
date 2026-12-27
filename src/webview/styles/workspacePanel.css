@@ -161,6 +161,12 @@
   border: 1px solid var(--border);
 }
 
+.ws-tag.is-vscode {
+  background: var(--active);
+  color: var(--link);
+  border: 1px solid var(--border);
+}
+
 .ws-tag.is-warning {
   background: transparent;
   color: var(--warning);

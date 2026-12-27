@@ -430,6 +430,10 @@ await test("run：非法请求一律 invalid 且不触达 client；pick / reveal
     { type: "workspace/manage", generation: 1, requestId: "r", operation: { kind: "save", title: "A", folders: ["/a", "/a"] } },
     { type: "workspace/manage", generation: 1, requestId: "r", operation: { kind: "save", title: "A", folders: ["/a"], base: { workspaceId: "w1" } } },
     { type: "workspace/manage", generation: 1, requestId: "r", operation: { kind: "save", title: "A", folders: ["/a"], base: { ...existingWorld().item, folders: [] } } },
+    { type: "workspace/manage", generation: 1, requestId: "r", operation: { kind: "save", title: "A", folders: ["/a"], vscodeRoots: "/a" } },
+    { type: "workspace/manage", generation: 1, requestId: "r", operation: { kind: "save", title: "A", folders: ["/a"], vscodeRoots: [7] } },
+    { type: "workspace/manage", generation: 1, requestId: "r", operation: { kind: "save", title: "A", folders: ["/a"], vscodeRoots: ["/b"] } },
+    { type: "workspace/manage", generation: 1, requestId: "r", operation: { kind: "save", title: "A", folders: ["/a"], vscodeRoots: ["/a", "/a"] } },
   ];
   for (const value of bad) {
     const result = await m.run(client, value as WorkspaceRequest, () => true);

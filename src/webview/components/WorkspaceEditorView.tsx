@@ -123,6 +123,9 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
                 const main = index === 0;
                 const pathKey = normalizeWorkspacePath(path);
                 const isUnavailable = isWorkspaceFolderUnavailable(state.unavailableNow, path);
+                const addsVscodeRoot = state.vscodeRoots.some(
+                  (root) => normalizeWorkspacePath(root) === pathKey,
+                );
                 const menuOpen = state.openMenuKey === pathKey;
                 return (
                   <li
@@ -134,6 +137,9 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
                         <div className="ws-folder-tags">
                           {main ? (
                             <span className="ws-tag is-main">{texts.workspaceMainFolder}</span>
+                          ) : null}
+                          {addsVscodeRoot ? (
+                            <span className="ws-tag is-vscode">{texts.workspaceVscodePending}</span>
                           ) : null}
                           {isUnavailable ? (
                             <span

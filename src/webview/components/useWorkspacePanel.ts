@@ -92,6 +92,8 @@ export function useWorkspacePanel({
   const [draft, setDraft] = useState<WorkspaceDraft>(landing.draft);
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [unavailable, setUnavailable] = useState<string[]>([]);
+  /** 本页系统选择器询问中同意“保存后同时加入 VS Code”的目录；取消、移除即失效。 */
+  const [vscodeRoots, setVscodeRoots] = useState<string[]>([]);
   const [problem, setProblem] = useState<WorkspaceProblem | null>(null);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [discardIntent, setDiscardIntent] = useState<DiscardIntent | null>(null);
@@ -205,6 +207,13 @@ export function useWorkspacePanel({
 
   const replaceFolders = (next: string[]): void => {
     changeDraft((previous) => ({ ...previous, folders: next }));
+    setVscodeRoots((previous) => {
+      if (previous.length === 0) return previous;
+      const kept = previous.filter((root) =>
+        next.some((folder) => sameWorkspacePath(folder, root)),
+      );
+      return kept.length === previous.length ? previous : kept;
+    });
     setUnavailable((previous) => {
       if (previous.length === 0) return previous;
       const kept = previous.filter((entry) =>
@@ -214,11 +223,11 @@ export function useWorkspacePanel({
     });
   };
 
-  const addFoldersFromPaths = (paths: readonly string[]): void => {
-    if (!foldersReady) return;
+  const addFoldersFromPaths = (paths: readonly string[]): boolean => {
+    if (!foldersReady) return false;
     const previous = draft.folders;
     const next = addWorkspaceFolders(previous, paths);
-    if (next.length === previous.length) return;
+    if (next.length === previous.length) return false;
     replaceFolders(next);
     const before = new Set(previous.map(normalizeWorkspacePath));
     const firstAdded = paths.find(
@@ -229,6 +238,7 @@ export function useWorkspacePanel({
     if (firstAdded) {
       requestFocus({ kind: "folder", pathKey: normalizeWorkspacePath(firstAdded) });
     }
+    return true;
   };
 
   /** 应用一个落点：清掉旧草稿、在途请求与临时状态，再进入目标视图。 */
@@ -237,6 +247,7 @@ export function useWorkspacePanel({
     setPending(null);
     setOpenMenuKey(null);
     setUnavailable([]);
+    setVscodeRoots([]);
     setProblem(null);
     setDiscardIntent(null);
     setOrigin(next.origin);
@@ -310,6 +321,7 @@ export function useWorkspacePanel({
     setBase(item);
     setDraft(draftFromWorkspace(item));
     setUnavailable([]);
+    setVscodeRoots([]);
     setProblem(null);
     setOpenMenuKey(null);
     lastCheckTokenRef.current = "";
@@ -442,7 +454,7 @@ export function useWorkspacePanel({
     if (!management || pendingRef.current) return;
     if (!dirty || !titleValid || draft.folders.length === 0 || !foldersReady) return;
     if (blocked) return;
-    const operation = workspaceSaveOperation(base, draft);
+    const operation = workspaceSaveOperation(base, draft, vscodeRoots);
     setProblem(null);
     send(operation);
   };
@@ -478,7 +490,13 @@ export function useWorkspacePanel({
         reportOperationError(result.error);
         return;
       }
-      if (result.path) addFoldersFromPaths([result.path]);
+      if (result.path) {
+        const picked = result.path;
+        const added = addFoldersFromPaths([picked]);
+        if (added && result.vscodeRoot) {
+          setVscodeRoots((previous) => addWorkspaceFolders(previous, [picked]));
+        }
+      }
       return;
     }
     if (operation.kind === "reveal") {
@@ -686,6 +704,7 @@ export function useWorkspacePanel({
       foldersReady,
       titleValid,
       unavailableNow,
+      vscodeRoots,
       remainingRoots,
       rows,
       emptyText,

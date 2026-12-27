@@ -8,7 +8,12 @@ import { ChatController } from "../src/dsh/controller";
 import type { HostToWebview } from "../src/shared/ipc";
 import type { WorkspaceOperation, WorkspaceResult } from "../src/shared/workspaceManagement";
 import { upperDriveLetter } from "../src/shared/workspacePath";
-import { executedCommands } from "./vscodeTestStub";
+import {
+  executedCommands,
+  informationCalls,
+  setInformationResponder,
+  workspaceUpdateCalls,
+} from "./vscodeTestStub";
 
 const root = upperDriveLetter(process.cwd());
 const extra = join(root, "src");
@@ -25,6 +30,10 @@ const secrets = { delete: async () => {}, get: async () => undefined, store: asy
 const controller = new ChatController(server as never, () => undefined, memento as never, memento as never, secrets as never);
 const frames: { target: string; frame: HostToWebview }[] = [];
 controller.subscribe((target, frame) => frames.push({ target, frame }));
+let membershipNotifications = 0;
+const stopMembership = controller.onDidChangeWorkspaceMembership(() => {
+  membershipNotifications += 1;
+});
 const streams: { onItem(value: unknown): void; onEnd(): void; onError(error: { code: string; message: string }): void }[] = [];
 const calls: string[] = [];
 const expectedChecks = [[root, extra, candidate], [root, extra], [root, extra, candidate]];
@@ -81,6 +90,12 @@ assert.equal(currentId, row.workspaceId);
 assert.deepEqual(items[0].folders, [root, extra]);
 assert.equal(items[0].sessionCount, 1);
 assert.deepEqual(calls, [], "收到目录清单不注册、不查盘、不写入");
+assert.deepEqual(
+  controller.workspaceMembershipSnapshot(),
+  [{ path: root, folders: [root, extra] }],
+  "根目录装饰读取 DSH 工作区的有序目录列表",
+);
+assert.ok(membershipNotifications > 0, "工作区基线到达时通知根目录装饰刷新");
 
 let seq = 0;
 async function action(operation: WorkspaceOperation, viewId = "a", epoch = generation) {
@@ -99,7 +114,12 @@ assert.ok((await action({ kind: "save", folders: [other], title: "Unauthorized" 
 assert.ok((await action({ kind: "reveal", path: other })).error);
 assert.deepEqual(executedCommands, []);
 Object.assign(vscode.window, { showOpenDialog: async () => [vscode.Uri.file(other)] });
-assert.equal((await action({ kind: "pick" })).path, other);
+const declinedPick = await action({ kind: "pick" });
+assert.equal(declinedPick.path, other);
+assert.equal(declinedPick.vscodeRoot, undefined, "关闭原生询问不等于同意加入 VS Code");
+assert.equal(informationCalls.length, 1, "选择目录后询问一次是否同时加入 VS Code");
+assert.equal(informationCalls[0]!.options?.modal, true);
+assert.equal(workspaceUpdateCalls.length, 0, "未确认时不能修改 VS Code 工作区根");
 assert.equal((await action({ kind: "check", folders: [other] }, "b")).error, "denied");
 assert.equal((await action({ kind: "reveal", path: other })).error, undefined);
 assert.deepEqual(executedCommands, ["revealFileInOS"]);
@@ -119,10 +139,13 @@ assert.deepEqual(calls.splice(1), ["workspace/rename", "workspace/updateEnvironm
 const after = workspace();
 assert.equal(state.viewSessions.size, 0, "管理操作不绑定会话");
 
+const beforeEnvironmentNotify = membershipNotifications;
 streams[0].onItem({ type: "environment", environment: {
   ...environment, resources: [{ kind: "dir", path: extra }], updatedAt: "2026-12-24T00:00:00.000Z",
 } });
 assert.equal(management()!.items[0].path, extra, "先收到环境增量就应刷新主目录");
+assert.ok(membershipNotifications > beforeEnvironmentNotify, "环境增量要通知根目录装饰刷新");
+assert.deepEqual(controller.workspaceMembershipSnapshot(), [{ path: extra, folders: [extra] }]);
 assert.equal((await action({ kind: "save", base: items[0], folders: [root, extra], title: "old" })).error, "stale");
 state.openWorkspaceStream();
 assert.equal(management(), undefined);
@@ -175,18 +198,41 @@ const folders = [root, extra, candidate];
 assert.equal((await action({ kind: "check", folders: [other] }, "a", epoch)).error, "denied", "旧连接授权失效");
 assert.equal((await action({ kind: "check", folders }, "a", epoch)).error, "denied");
 Object.assign(vscode.window, { showOpenDialog: async () => [vscode.Uri.file(candidate)] });
+setInformationResponder((call) => call.items[0]);
 const picked = await pick();
+setInformationResponder(() => undefined);
 assert.equal(picked.path, candidate);
+assert.equal(picked.vscodeRoot, true, "原生询问确认后只记下待追加，不立即改根目录");
+assert.equal(workspaceUpdateCalls.length, 0, "pick 本身不修改 VS Code 工作区根");
 assert.equal((await action({ kind: "check", folders }, "b", epoch)).error, "denied", "选择只对本页有效");
 const rechecked = await action({ kind: "check", folders }, "a", epoch);
 assert.deepEqual(rechecked.unavailable, []);
 assert.equal((await action({ kind: "reveal", path: candidate }, "a", epoch)).error, undefined);
-const updated = await action({ kind: "save", base: items[0], title: row.title, folders }, "a", epoch);
+const updated = await action(
+  { kind: "save", base: items[0], title: row.title, folders, vscodeRoots: [candidate] },
+  "a",
+  epoch,
+);
 assert.deepEqual(updated.saved?.folders, folders);
+assert.deepEqual(
+  controller.workspaceMembershipSnapshot(),
+  [{ path: root, folders }],
+  "保存成功后的完整目录列表立即成为根目录装饰依据",
+);
+assert.equal(workspaceUpdateCalls.length, 1, "DSH 保存成功后才追加 VS Code 根目录");
+assert.equal(workspaceUpdateCalls[0]!.start, 1);
+assert.equal(workspaceUpdateCalls[0]!.deleteCount, 0);
+assert.deepEqual(workspaceUpdateCalls[0]!.additions.map((entry) => entry.uri.fsPath), [candidate]);
 Object.assign(vscode.workspace, { workspaceFolders: roots });
+const promptsBefore = informationCalls.length;
+const alreadyRoot = await pick();
+assert.equal(alreadyRoot.path, candidate);
+assert.equal(alreadyRoot.vscodeRoot, undefined);
+assert.equal(informationCalls.length, promptsBefore, "已是 VS Code 根目录的文件夹不再询问");
 client.baseUrl = "";
 streams[1].onEnd();
 assert.equal(management(), undefined, "丢失工作区流后不能继续编辑旧清单");
+assert.equal(controller.workspaceMembershipSnapshot(), undefined, "失去工作区流后清空 DSH 归属装饰");
 assert.deepEqual(calls, ["workspace/checkResources", "workspace/checkResources", "workspace/checkResources", "workspace/updateEnvironment"]);
 
 // 会话列表早于工作区基线返回，不能先按旧代选择同路径的第一条空壳或抢先注册。
@@ -273,3 +319,4 @@ if (process.argv.includes("--preview")) {
     loopback, initialCheck, picked, rechecked, updated,
   }));
 }
+stopMembership.dispose();

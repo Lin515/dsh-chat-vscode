@@ -164,6 +164,26 @@ export const nativeErrors: string[] = [];
 /** `showInformationMessage` 的原生提示记录（打开方式记住提示等）。 */
 export const informationMessages: string[] = [];
 
+export interface InformationCallRecord {
+  message: string;
+  options: { modal?: boolean; detail?: string } | undefined;
+  items: unknown[];
+}
+
+/** `showInformationMessage` 的完整调用记录（含模态选项与按钮）。 */
+export const informationCalls: InformationCallRecord[] = [];
+export type InformationResponder = (call: InformationCallRecord) => unknown;
+let informationResponder: InformationResponder = () => undefined;
+
+export function setInformationResponder(responder: InformationResponder): void {
+  informationResponder = responder;
+}
+
+export function resetInformation(): void {
+  informationCalls.length = 0;
+  informationResponder = () => undefined;
+}
+
 /**
  * `window.createWebviewPanel` 的调用记录（编辑区面板落点断言用）。
  *
@@ -226,9 +246,20 @@ export const window = {
     nativeErrors.push(String(message));
     return undefined;
   },
-  showInformationMessage: async (message: unknown) => {
+  showInformationMessage: async (message: unknown, ...args: unknown[]) => {
     informationMessages.push(String(message));
-    return undefined;
+    let options: InformationCallRecord["options"];
+    let items: unknown[];
+    const first = args[0];
+    if (typeof first === "object" && first !== null && !("title" in first)) {
+      options = first as InformationCallRecord["options"];
+      items = args.slice(1);
+    } else {
+      items = args;
+    }
+    const record: InformationCallRecord = { message: String(message), options, items };
+    informationCalls.push(record);
+    return informationResponder(record);
   },
   showWarningMessage: async (message: string, ...args: unknown[]) => {
     let options: WarningCallRecord["options"];
@@ -259,6 +290,7 @@ export const window = {
     editorCalls.shown.push(document?.uri?.fsPath ?? "");
     return undefined;
   },
+  registerFileDecorationProvider: () => new DisposableLike(),
 };
 
 /** 只用得到这两个符号值；其余档位这条链路碰不到。 */
@@ -267,6 +299,25 @@ export const workspace = {
   workspaceFolders: [],
   getConfiguration: () => config,
   fs: { stat: async () => { throw new Error("stub: fs.stat"); } },
+  updateWorkspaceFolders: (
+    start: number,
+    deleteCount: number,
+    ...foldersToAdd: { uri: { fsPath: string }; name?: string }[]
+  ) => {
+    workspaceUpdateCalls.push({ start, deleteCount, additions: foldersToAdd });
+    const current = Array.isArray(workspace.workspaceFolders) ? [...workspace.workspaceFolders] : [];
+    current.splice(
+      start,
+      deleteCount,
+      ...foldersToAdd.map((folder, index) => ({
+        uri: folder.uri,
+        name: folder.name ?? folder.uri.fsPath.split(/[/\\]/u).filter(Boolean).pop() ?? folder.uri.fsPath,
+        index: start + index,
+      })),
+    );
+    workspace.workspaceFolders = current;
+    return true;
+  },
   openTextDocument: async (uri: { fsPath?: string }) => {
     // 真机上二进制（图片、压缩包……）在这里就抛：「文件似乎是二进制文件，不能作为文本
     // 打开」。桩里按扩展名复刻这一条，好让「二进制要改走 `vscode.open`」成为可断言的行为
@@ -282,10 +333,22 @@ export const workspace = {
   onDidChangeConfiguration: () => new DisposableLike(),
   applyEdit: async () => true,
 };
+/** `workspace.updateWorkspaceFolders` 的调用记录（离线断言用）。 */
+export const workspaceUpdateCalls: Array<{
+  start: number;
+  deleteCount: number;
+  additions: { uri: { fsPath: string }; name?: string }[];
+}> = [];
 export const Uri = Object.assign(
-  (v: string) => ({ fsPath: v }),
+  (v: string) => ({ fsPath: v, scheme: "file", authority: "", path: v, toString: () => `file://${v}` }),
   {
-    file: (v: string) => ({ fsPath: v, scheme: "file" }),
+    file: (v: string) => ({
+      fsPath: v,
+      scheme: "file",
+      authority: "",
+      path: v.replace(/\\/g, "/"),
+      toString: () => `file://${v.replace(/\\/g, "/")}`,
+    }),
     parse: (v: string) => ({ fsPath: v }),
     joinPath: (...parts: { fsPath: string }[]) => parts[0],
     // `Uri.from({scheme, path, query})`：自定义 scheme 的展示 URI 用它构造
@@ -320,6 +383,14 @@ export function Range(start: unknown, end: unknown) {
  */
 export const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
 export const FileChangeType = { Changed: 1, Created: 2, Deleted: 3 };
+
+export class FileDecoration {
+  constructor(
+    public badge?: string,
+    public tooltip?: string,
+    public color?: unknown,
+  ) {}
+}
 
 export class FileSystemError extends Error {
   constructor(

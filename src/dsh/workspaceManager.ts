@@ -205,6 +205,14 @@ function readRequest(value: unknown): (WorkspaceRequest & { operation: CheckOper
     // 完全相同路径的重复列表必然被 DSH 拒绝；在发出任何写请求前就判无效，
     // 免得新建工作区后才发现列表非法而留下半成品。物理路径重复仍由 DSH 裁决。
     if (folders === undefined || new Set(folders).size !== folders.length) return undefined;
+    let vscodeRoots: string[] | undefined;
+    if (operation.vscodeRoots !== undefined) {
+      vscodeRoots = readFolders(operation.vscodeRoots, true);
+      // 只有本次保存目录列表里的已选目录才有资格同时追加为 VS Code 根目录；
+      // 显式形状错误整条拒绝，避免把未确认路径或坏数据带给宿主侧的动作。
+      if (vscodeRoots === undefined || vscodeRoots.some((path) => !folders.includes(path))) return undefined;
+      if (new Set(vscodeRoots).size !== vscodeRoots.length) return undefined;
+    }
     let base: ManagedWorkspace | undefined;
     if (operation.base !== undefined) {
       base = readManagedBase(operation.base);
@@ -214,7 +222,13 @@ function readRequest(value: unknown): (WorkspaceRequest & { operation: CheckOper
       type: "workspace/manage",
       requestId,
       generation,
-      operation: { kind: "save", ...(base === undefined ? {} : { base }), title: operation.title, folders },
+      operation: {
+        kind: "save",
+        ...(base === undefined ? {} : { base }),
+        title: operation.title,
+        folders,
+        ...(vscodeRoots === undefined ? {} : { vscodeRoots }),
+      },
     };
   }
 

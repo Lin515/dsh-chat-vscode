@@ -93,5 +93,13 @@
   "Remembered how to open {0}. To change or clear it, open Special Settings.": "已记住如何打开 {0}。要更改或清除，请打开「特殊配置」。",
   "Open with system default app": "用系统默认程序打开",
   "Open {0} with the system default app? Files of this type may run programs when opened.": "用系统默认程序打开 {0} 吗？此类文件在打开时可能会运行程序。",
-  "Failed to save file opening preferences.": "保存文件打开偏好失败。"
+  "Failed to save file opening preferences.": "保存文件打开偏好失败。",
+  "Add to VS Code Workspace": "添加到 VS Code 工作区",
+  "Also add “{0}” to the VS Code workspace?": "是否同时将“{0}”添加到 VS Code 工作区？",
+  "The folder is appended as a workspace root after you save this DSH workspace.": "保存此 DSH 工作区后，该文件夹会追加为 VS Code 工作区的根文件夹。",
+  "Could not add to the VS Code workspace: {0}": "无法添加到 VS Code 工作区：{0}",
+  "R": "根",
+  "C": "子",
+  "Root workspace": "根工作区",
+  "Child workspace": "子工作区"
 }

@@ -373,16 +373,25 @@ export function workspaceListRows(
   return rows;
 }
 
-/** 保存操作：新建不带 `base`，编辑带上打开时的基线，供宿主做并发冲突判定。 */
+/**
+ * 保存操作：新建不带 `base`，编辑带上打开时的基线，供宿主做并发冲突判定。
+ * `vscodeRoots` 是本次保存成功后要同时追加为 VS Code 根目录的已确认目录，只保留
+ * 当前草稿里仍存在的项；用草稿的原始拼写回传，空列表不发送该字段。
+ */
 export function workspaceSaveOperation(
   base: ManagedWorkspace | undefined,
   draft: WorkspaceDraft,
+  vscodeRoots: readonly string[] = [],
 ): WorkspaceOperation {
+  const confirmed = draft.folders.filter((folder) =>
+    vscodeRoots.some((root) => sameWorkspacePath(root, folder)),
+  );
   return {
     kind: "save",
     ...(base ? { base } : {}),
     title: draft.title.trim(),
     folders: [...draft.folders],
+    ...(confirmed.length > 0 ? { vscodeRoots: [...confirmed] } : {}),
   };
 }
 

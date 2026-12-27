@@ -1,6 +1,10 @@
 import * as vscode from "vscode";
 import type { WorkspaceRequest, WorkspaceResult } from "../shared/workspaceManagement";
-import { upperDriveLetter } from "../shared/workspacePath";
+import {
+  basenameWorkspacePath,
+  directoryPathKey,
+  upperDriveLetter,
+} from "../shared/workspacePath";
 import type { DshClient } from "./client";
 import { isLocalDirectory } from "./localAccess";
 import type { WorkspaceManager } from "./workspaceManager";
@@ -8,10 +12,31 @@ import type { WorkspaceManager } from "./workspaceManager";
 /** 工作区管理不借用聊天的换根动作。选择器只授予本页向本次连接提交该路径的资格。 */
 export class WorkspaceAccess {
   private readonly chosen = new Set<string>();
+  /** 本页在当前选择器询问中明确同意“保存后同时加入 VS Code”的目录。 */
+  private readonly vscodeRoots = new Set<string>();
 
   private localCandidate(path: string): boolean {
     return this.chosen.has(path) || (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
       uri.scheme === "file" && upperDriveLetter(uri.fsPath) === path);
+  }
+
+  private isVscodeRoot(path: string): boolean {
+    const key = directoryPathKey(path);
+    return (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
+      uri.scheme === "file" && directoryPathKey(upperDriveLetter(uri.fsPath)) === key);
+  }
+
+  /**
+   * 取走本次保存可写入 VS Code 的已确认目录。只认本页询问中同意过的路径，界面
+   * 回传的列表不能单独授权；每个确认只消费一次。
+   */
+  takeVscodeRoots(paths: readonly string[] | undefined): string[] {
+    if (!paths) return [];
+    const taken: string[] = [];
+    for (const path of paths) {
+      if (this.vscodeRoots.delete(path)) taken.push(path);
+    }
+    return taken;
   }
 
   async run(
@@ -40,7 +65,32 @@ export class WorkspaceAccess {
         if (!current()) return stale;
         const path = upperDriveLetter(uri.fsPath);
         this.chosen.add(path);
-        return { ...reply, path };
+        let vscodeRoot = false;
+        // 添加到 DSH 工作区与追加为 VS Code 根目录是两件独立的写入。这里只询问并
+        // 记下同意，等 DSH 保存成功后再追加根目录：单根转多根可能重启扩展宿主，
+        // 不能在返回选择结果前改 VS Code 工作区，否则未保存的草稿会随界面重载丢失。
+        if (!this.isVscodeRoot(path)) {
+          const addLabel = vscode.l10n.t("Add to VS Code Workspace");
+          const picked = await vscode.window.showInformationMessage(
+            vscode.l10n.t(
+              "Also add “{0}” to the VS Code workspace?",
+              basenameWorkspacePath(path) || path,
+            ),
+            {
+              modal: true,
+              detail: vscode.l10n.t(
+                "The folder is appended as a workspace root after you save this DSH workspace.",
+              ),
+            },
+            addLabel,
+          );
+          if (!current()) return stale;
+          if (picked === addLabel) {
+            vscodeRoot = true;
+            this.vscodeRoots.add(path);
+          }
+        }
+        return { ...reply, path, ...(vscodeRoot ? { vscodeRoot: true } : {}) };
       }
       case "reveal": {
         const { path } = operation;

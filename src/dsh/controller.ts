@@ -112,7 +112,12 @@ import {
   probeExistence,
   unsupportedLocalPathForm,
 } from "./localAccess";
-import { basenameWorkspacePath, normalizeLinkTargetPath, resolveWorkspacePath } from "../shared/workspacePath";
+import {
+  basenameWorkspacePath,
+  directoryPathKey,
+  normalizeLinkTargetPath,
+  resolveWorkspacePath,
+} from "../shared/workspacePath";
 import { scheduleProjectsFromWire } from "../shared/scheduleProjects";
 import { readHostImages } from "./localImages";
 import {
@@ -160,6 +165,7 @@ import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpoin
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
 import { WorkspaceAccess } from "./workspaceAccess";
 import { WorkspaceManager } from "./workspaceManager";
+import type { WorkspaceMembership } from "./workspaceDecorations";
 import type { WorkspaceRequest, WorkspaceResult } from "../shared/workspaceManagement";
 import {
   PlaintextHttpConsent,
@@ -1254,6 +1260,8 @@ export class ChatController implements vscode.Disposable {
   private workspaceGeneration = 0;
   private readonly workspaceManager = new WorkspaceManager();
   private readonly workspaceAccess = new Map<string, WorkspaceAccess>();
+  /** 资源管理器根目录装饰的刷新监听；DSH 工作区目录归属变化时通知。 */
+  private workspaceMembershipListeners: Set<() => void> | undefined = new Set();
   /**
    * 服务端**工作区注册表**里各目录的记录 id（`workspace/create` 幂等返回）。
    *
@@ -2872,6 +2880,8 @@ export class ChatController implements vscode.Disposable {
     } catch {
       result = { type: "workspace/result", requestId, error: "failed" };
     }
+    // 保存 / 冲突回执可能已改写工作区镜像；根目录装饰按 DSH 工作区目录归属刷新。
+    this.notifyWorkspaceMembership();
     if (current() && result.saved) {
       this.realignWorkspaceBlanks();
       this.emitWorkspaceViews();
@@ -2879,7 +2889,51 @@ export class ChatController implements vscode.Disposable {
       // 失效的显式范围恢复跟随，目录没变的窗口保留原范围（`historyView` 按锚点判断）。
       this.emitHistoryViews();
     }
-    if (samePage()) reply(current() ? result : stale);
+    const accepted = current() ? result : stale;
+    if (samePage()) reply(accepted);
+    // VS Code 根目录只在 DSH 保存成功且回执已发给界面之后追加：单根转多根可能重启
+    // 扩展宿主，必须先送达保存结果；保存失败、部分成功或目录已被移除时不改 VS Code。
+    if (
+      accepted === result &&
+      !result.error &&
+      result.saved &&
+      request.operation.kind === "save" &&
+      request.operation.vscodeRoots?.length
+    ) {
+      const roots = access.takeVscodeRoots(request.operation.vscodeRoots);
+      if (roots.length > 0) this.addVscodeWorkspaceRoots(roots);
+    }
+  }
+
+  /** 把已确认目录追加为当前窗口的 VS Code 根目录；不重排或删除已有根目录。 */
+  private addVscodeWorkspaceRoots(paths: readonly string[]): void {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const existing = new Set(
+      folders
+        .filter((folder) => folder.uri.scheme === "file")
+        .map((folder) => directoryPathKey(upperDriveLetter(folder.uri.fsPath))),
+    );
+    const additions = paths.filter(
+      (path) => !existing.has(directoryPathKey(upperDriveLetter(path))),
+    );
+    if (additions.length === 0) return;
+    let added = false;
+    try {
+      added = vscode.workspace.updateWorkspaceFolders(
+        folders.length,
+        0,
+        ...additions.map((path) => ({ uri: vscode.Uri.file(path) })),
+      );
+    } catch {
+      added = false;
+    }
+    if (added) return;
+    void vscode.window.showWarningMessage(
+      vscode.l10n.t(
+        "Could not add to the VS Code workspace: {0}",
+        additions.map((path) => basenameWorkspacePath(path) || path).join(", "),
+      ),
+    );
   }
 
   private resetWorkspaceManagement(): void {
@@ -2895,6 +2949,7 @@ export class ChatController implements vscode.Disposable {
     this.workspaceRegistryUpdatedAt?.clear();
     this.workspaceManager?.reset();
     this.workspaceAccess?.clear();
+    this.notifyWorkspaceMembership();
     if (visible) this.emitWorkspaceViews();
   }
 
@@ -6666,6 +6721,31 @@ export class ChatController implements vscode.Disposable {
     return this.workspaceManager?.items;
   }
 
+  /** 资源管理器根目录装饰消费的 DSH 工作区目录归属快照（只读，不含会话成员）。 */
+  workspaceMembershipSnapshot(): readonly WorkspaceMembership[] | undefined {
+    return this.managedWorkspaces()?.map(({ path, folders }) => ({
+      path,
+      ...(folders === undefined ? {} : { folders: [...folders] }),
+    }));
+  }
+
+  /** 订阅 DSH 工作区目录归属变化；换连接清理、工作区流与保存回执都会触发。 */
+  onDidChangeWorkspaceMembership(listener: () => void): vscode.Disposable {
+    const listeners = this.workspaceMembershipListeners ??= new Set();
+    listeners.add(listener);
+    return new vscode.Disposable(() => listeners.delete(listener));
+  }
+
+  private notifyWorkspaceMembership(): void {
+    for (const listener of [...(this.workspaceMembershipListeners ?? [])]) {
+      try {
+        listener();
+      } catch (error) {
+        this.log(`[workspace] 根目录装饰刷新失败：${String(error)}`);
+      }
+    }
+  }
+
   /** 新版根目录有多个工作区、又没有显式选择时，不能按路径猜，也不能退回 cwd。 */
   private workspaceTargetIsAmbiguous(target: SessionTarget | undefined): boolean {
     if (!target?.registered || target.workspaceId !== undefined) return false;
@@ -9164,6 +9244,16 @@ export class ChatController implements vscode.Disposable {
   private onWorkspaceFrame(frame: WorkspaceFollowFrameWire): void {
     const wasManaged = this.workspaceManager?.items !== undefined;
     this.workspaceManager?.accept(frame);
+    if (
+      frame?.type === "baseline" ||
+      frame?.type === "replace" ||
+      frame?.type === "environment" ||
+      frame?.type === "environmentRemoved" ||
+      frame?.type === "upsert" ||
+      frame?.type === "remove"
+    ) {
+      this.notifyWorkspaceMembership();
+    }
     // 完整值帧：`baseline` 与 `replace` 共用这条应用路径（缺 `value` 的 `replace` 按既有
     // 边界当作坏帧忽略，不误清空）。
     const appliesFullValue = frame?.type === "baseline" || (frame?.type === "replace" && !!frame.value);
@@ -17281,6 +17371,7 @@ export class ChatController implements vscode.Disposable {
     // 「下次打开工作区」要用的那份，等不到防抖到点
     this.windowState.dispose();
     this.internalActionListeners.clear();
+    this.workspaceMembershipListeners?.clear();
   }
 }
 
