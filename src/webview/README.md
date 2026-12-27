@@ -8,7 +8,8 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [App.tsx](<App.tsx>) — 布局、路由与宿主帧分发；根节点只为可信指针 / 键盘交互及可信的键盘式点击报告视图活动，不监听聚焦作为活动信号。
 - [state.ts](<state.ts>) — ChatState reducer、patch 与派生状态。
 - [bridge.ts](<bridge.ts>) — acquireVsCodeApi 单例、IPC、状态持久化与可见页面的扩展宿主探测。
-- [mediaContext.ts](<mediaContext.ts>) — 本视图的已确认能力 / 会话及媒体 IPC 请求序号。
+- [mediaContext.ts](<mediaContext.ts>) — 本视图的已确认媒体能力 / 会话，绑定同一份媒体 IPC 到现有桥接。
+- [mediaIpc.ts](<mediaIpc.ts>) — 跨能力分配请求号，先订阅后发送，按号与回复类型关联；终态或取消立即解绑，忽略迟到帧。
 - [voiceInput.tsx](<voiceInput.tsx>) — 录音工具栏和转写选区；选区不能安全写回时保留转写供手动插入。官方波形绘制从宿主 PCM 振厅读数。
 - [readAloud.tsx](<readAloud.tsx>) — 绑定官方 Reader 和 PCM 播放器，处理朗读按钮与会话离开。
 - [readingIpc.ts](<readingIpc.ts>) — 将宿主朗读计划、PCM 帧与错误适配为 Reader 的 Promise / AsyncIterable，不参与调度或重试。

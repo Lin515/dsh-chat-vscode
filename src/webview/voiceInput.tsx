@@ -1,17 +1,15 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame } from "../shared/mediaFeatures";
 import { Waveform } from "../vendor/media/voice-waveform";
-import { post, subscribe } from "./bridge";
 import type { ComposerInsertionPort } from "./composerCompletion";
-import type { DraftInsertion } from "./composerSessionDraft";
 import { ESC_LAYER, useEscapeLayer } from "./escapeOwner";
 import { IconClose, IconMicrophone, IconStop } from "./icons";
-import { MediaContext, nextMediaRequestId } from "./mediaContext";
+import { MediaContext, mediaIpc } from "./mediaContext";
 import { useTexts } from "./texts";
 
 type VoiceStage = "starting" | "recording" | "transcribing";
 type VoiceResult = Exclude<Extract<MediaFrame, { type: "media/recorded" }>["result"], "ok">;
-type VoiceRun = { id: number; stage: VoiceStage; levels: number[]; anchor: DraftInsertion; cloud: boolean };
+type VoiceRun = { abort: AbortController; stop?: () => void; stage: VoiceStage; levels: number[]; cloud: boolean };
 
 /** 在输入条只挂一份请求生命周期；测量层可以复用无状态按钮。 */
 export function useVoiceInput(enabled: boolean, insertion: ComposerInsertionPort) {
@@ -38,10 +36,11 @@ export function useVoiceInput(enabled: boolean, insertion: ComposerInsertionPort
     }
   }, [insertion]);
   const cancel = useCallback(() => {
-    if (active.current) post({ type: "media/cancel", id: active.current.id });
+    const run = active.current;
     restoreFocus();
     active.current = undefined;
     setStage(undefined);
+    run?.abort.abort();
   }, [restoreFocus]);
   useEscapeLayer(ESC_LAYER.voice, enabled && stage !== undefined, cancel);
   const moveFocusFromStop = useCallback(() => {
@@ -51,37 +50,12 @@ export function useVoiceInput(enabled: boolean, insertion: ComposerInsertionPort
     setStage(undefined);
     setResult(undefined);
     setPending(undefined);
-    const unsubscribe = subscribe((frame) => {
-      const run = active.current;
-      if ((frame.type !== "media/voiceStage" && frame.type !== "media/voiceLevels"
-        && frame.type !== "media/recorded" && frame.type !== "media/cancelled") || !run || frame.id !== run.id) return;
-      if (frame.type === "media/voiceLevels") {
-        if (run.stage !== "recording") return;
-        run.levels = run.levels.concat(frame.levels).slice(-VOICE_LEVEL_BATCH_LIMIT);
-        return;
-      }
-      if (frame.type === "media/voiceStage") {
-        if (run.stage === "transcribing" && frame.stage === "recording") return;
-        if (frame.stage === "transcribing") moveFocusFromStop();
-        run.stage = frame.stage;
-        setStage(frame.stage);
-        return;
-      }
-      restoreFocus();
-      active.current = undefined;
-      setStage(undefined);
-      if (frame.type === "media/recorded" && frame.result === "ok") {
-        if (!insertion.insert(frame.text, run.anchor)) setPending(frame.text);
-      } else {
-        setResult(frame.type === "media/recorded" ? frame.result : undefined);
-      }
-    });
     return () => {
-      unsubscribe();
-      if (active.current) post({ type: "media/cancel", id: active.current.id });
+      const run = active.current;
       active.current = undefined;
+      run?.abort.abort();
     };
-  }, [enabled, sessionId, insertion, restoreFocus, moveFocusFromStop]);
+  }, [enabled, sessionId, insertion]);
   useEffect(() => {
     if (!present && active.current) cancel();
   }, [present, cancel]);
@@ -90,11 +64,40 @@ export function useVoiceInput(enabled: boolean, insertion: ComposerInsertionPort
     if (active.current || !selection) return;
     const anchor = insertion.capture();
     if (!anchor) return;
-    active.current = { id: nextMediaRequestId(), stage: "starting", levels: [], anchor, cloud: selection.location === "cloud" };
+    const run: VoiceRun = { abort: new AbortController(), stage: "starting", levels: [], cloud: selection.location === "cloud" };
+    active.current = run;
     setResult(undefined);
     setPending(undefined);
     setStage("starting");
-    post({ type: "media/record", id: active.current.id, selection });
+    try {
+      const request = mediaIpc.start({ type: "media/record", selection }, (frame) => {
+        if (frame.type === "media/voiceLevels") {
+          if (run.stage === "recording") run.levels = run.levels.concat(frame.levels).slice(-VOICE_LEVEL_BATCH_LIMIT);
+          return;
+        }
+        if (frame.type === "media/voiceStage") {
+          if (run.stage === "transcribing" && frame.stage === "recording") return;
+          if (frame.stage === "transcribing") moveFocusFromStop();
+          run.stage = frame.stage;
+          setStage(frame.stage);
+          return;
+        }
+        restoreFocus();
+        active.current = undefined;
+        setStage(undefined);
+        if (frame.type === "media/recorded" && frame.result === "ok") {
+          if (!insertion.insert(frame.text, anchor)) setPending(frame.text);
+        } else {
+          setResult(frame.type === "media/recorded" ? frame.result : undefined);
+        }
+      }, { signal: run.abort.signal });
+      run.stop = request.stopRecording;
+    } catch (error) {
+      if (active.current !== run) throw error;
+      active.current = undefined;
+      setStage(undefined);
+      setResult("failed");
+    }
   };
   const title = !selection ? texts.voiceUnavailable : selection.location === "cloud" ? texts.voiceInputCloud : texts.voiceInput;
   const feedback = pending ? texts.voiceDraftConflict : result === "empty" ? texts.voiceEmpty
@@ -131,7 +134,7 @@ export function useVoiceInput(enabled: boolean, insertion: ComposerInsertionPort
               moveFocusFromStop();
               run.stage = "transcribing";
               setStage("transcribing");
-              post({ type: "media/stopRecording", id: run.id });
+              run.stop?.();
             }}>
             <IconStop size={12} />
           </button>

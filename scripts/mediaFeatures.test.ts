@@ -1,13 +1,15 @@
 /** 官方可选能力的离线回归；录音用合成 PCM，不打开麦克风，不连接 DSH 或模型。 */
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { SessionAdapter } from "../src/dsh/adapter";
 import { DshApiError, type DshClient } from "../src/dsh/client";
 import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog, translationLimits } from "../src/dsh/mediaFeatures";
 import { captureMicrophoneProcess, createVoiceLevelMeter, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
-import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame } from "../src/shared/mediaFeatures";
+import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame, type MediaRequest } from "../src/shared/mediaFeatures";
 import { readingTarget } from "../src/shared/readingTarget";
 import { Reader, type ReaderState } from "../src/vendor/media/reader";
 import { reasoningFragments, ReasoningTranslation, type TranslationState } from "../src/vendor/media/reasoning-translation";
+import { createMediaIpc } from "../src/webview/mediaIpc";
 import { readingIpc } from "../src/webview/readingIpc";
 
 const speech = {
@@ -239,17 +241,14 @@ assert.ok(!hits.slice(callsBeforeRemote).some(({ endpoint }) => endpoint.startsW
 assert.equal(recordings.length, 3);
 
 // 真正的 Reader 经 Webview IPC 适配向宿主取计划和片段；测试只代替 PCM 设备和 DSH。
-let ipcId = 100;
 const readers = new Set<(frame: MediaFrame) => void>();
 observedMediaFrame = (frame) => { for (const notify of readers) notify(frame); };
 const players: { seconds: number; closed: boolean; queued: number }[] = [];
 const reader: Reader = new Reader({
-  ...readingIpc({
-    nextId: () => ++ipcId,
+  ...readingIpc(createMediaIpc({
     send: (request) => media.handle("view", request),
     listen: (notify) => { readers.add(notify); return () => { readers.delete(notify); }; },
-    cancelled: () => reader.leave(target.sessionId),
-  }),
+  }), () => reader.leave(target.sessionId)),
   sample: () => { throw new Error("unexpected sample"); },
   createPlayer: () => {
     const player = { seconds: 0, closed: false, queued: 0 };
@@ -357,6 +356,21 @@ for (const breakCarrier of [false, true]) {
   await waitReader((state) => state.reading === null);
 }
 
+reader.toggle(target);
+await settle();
+const revoked = streams.at(-1)!;
+revoked.callbacks.onItem({ pcm: "AAA=" });
+await settle();
+const revokedPlayer = players.at(-1)!;
+assert.equal(revokedPlayer.queued, 1);
+media.release("view", true);
+assert.equal(revoked.cancelled, true);
+assert.equal(readers.size, 0);
+assert.equal(revokedPlayer.closed, true, "明确撤销与暂时断流不同，不继续播放缓冲");
+revoked.callbacks.onItem({ pcm: "AAA=" });
+assert.equal(revokedPlayer.queued, 1, "授权撤销后的迟到音频不能入队");
+assert.equal(reader.state.getSnapshot().reading, null);
+
 media.suspend();
 media.connect(client, false);
 streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
@@ -380,6 +394,65 @@ assert.equal(synthCalls().length, beforeChangedPlan);
 assert.deepEqual(frames.at(-1), { type: "media/readFailed", id: 92, error: { code: "readAloud/stale-plan" } });
 await settle();
 observedMediaFrame = undefined;
+
+// 计划和合成接收不同的帧；同号异类、异号同类和重复终态都不能污染请求。
+{
+  const receivers = new Set<(frame: MediaFrame) => void>();
+  const issued: MediaRequest[] = [];
+  let reply: (request: MediaRequest) => void;
+  const deliver = (frame: MediaFrame) => { for (const receive of receivers) receive(frame); };
+  const ipc = readingIpc(createMediaIpc({
+    send: (request) => { issued.push(request); reply(request); },
+    listen: (receive) => { receivers.add(receive); return () => { receivers.delete(receive); }; },
+  }), () => assert.fail("迟到的取消帧不能撤销已完成的朗读"));
+  const signal = new AbortController().signal;
+  reply = ({ id }) => {
+    deliver({ type: "media/readPlan", id: id + 1, plan: { ...plan, seq: 99 } });
+    deliver({ type: "media/readEnd", id });
+    deliver({ type: "media/readPlan", id, plan });
+    deliver({ type: "media/readFailed", id });
+    deliver({ type: "media/cancelled", id });
+    assert.equal(receivers.size, 0, "同步终态在后续帧到达前解除订阅");
+  };
+  assert.deepEqual(await ipc.plan(target, signal), plan);
+  reply = ({ id }) => {
+    deliver({ type: "media/audio", id: id + 1, pcm: "AAAA" });
+    deliver({ type: "media/audio", id, pcm: "AAA=" });
+    deliver({ type: "media/readPlan", id, plan });
+    deliver({ type: "media/audio", id, pcm: "AgA=" });
+    deliver({ type: "media/readEnd", id });
+    deliver({ type: "media/audio", id, pcm: "AwA=" });
+    deliver({ type: "media/cancelled", id });
+  };
+  const audio: string[] = [];
+  for await (const frame of ipc.synthesize(segment, signal)) audio.push(frame.pcm);
+  assert.deepEqual(audio, ["AAA=", "AgA="], "已接收的音频按序消费，终态后的音频丢弃");
+  assert.equal(receivers.size, 0);
+  assert.deepEqual(issued.map(({ type }) => type), ["media/readPlan", "media/readSynthesize"]);
+
+  const abort = new AbortController();
+  reply = (request) => {
+    if (request.type !== "media/cancel") return;
+    assert.equal(receivers.size, 0, "本地取消先解绑，再发 IPC");
+    deliver({ type: "media/audio", id: request.id, pcm: "AAA=" });
+    deliver({ type: "media/cancelled", id: request.id });
+  };
+  const stream = ipc.synthesize(segment, abort.signal)[Symbol.asyncIterator]();
+  const pendingFrame = stream.next();
+  abort.abort();
+  assert.equal((await pendingFrame).done, true, "等待中的合成被立即唤醒");
+  assert.deepEqual(issued.slice(-2).map(({ type, id }) => [type, id]), [["media/readSynthesize", 3], ["media/cancel", 3]]);
+  await assert.rejects(ipc.plan(target, abort.signal), { name: "AbortError" });
+  assert.equal(issued.length, 4, "已取消的请求不发起，也不重复通知宿主");
+
+  const failure = new Error("offline transport send failed");
+  reply = () => { throw failure; };
+  const afterFailure = new AbortController();
+  await assert.rejects(ipc.plan(target, afterFailure.signal), (error) => error === failure);
+  assert.equal(receivers.size, 0, "发送同步抛错时不能留下请求订阅");
+  afterFailure.abort();
+  assert.deepEqual(issued.slice(4).map(({ type }) => type), ["media/readPlan"], "发送失败后取消不能再次发帧");
+}
 
 const noLimits = () => { throw new Error("HTTP 503"); };
 const googleLimits = { ...limits, preferences: { provider: "google", targetLanguage: "en" } };
@@ -453,6 +526,120 @@ translation.retry();
 await settle();
 assert.equal(translated.at(-1)?.text, "译:first\r\n\r\n译:second");
 translation.dispose();
+
+// 生产录音与翻译 hook 共用真实 bridge；jsdom 只代替设备、VS Code IPC 和草稿落点。
+{
+  const { JSDOM } = createRequire(import.meta.url)("jsdom") as typeof import("jsdom");
+  const dom = new JSDOM("<!doctype html><div id='media'></div>");
+  const requests: MediaRequest[] = [];
+  const inserted: string[] = [];
+  const emit = (frame: MediaFrame) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data: frame }));
+  const channels: MessageChannel[] = [];
+  const overrides = {
+    window: dom.window, document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    // ESM 产物中的 React act 用 MessageChannel 调度；收回夹具创建的端口，避免保持 Node 进程存活。
+    MessageChannel: class extends MessageChannel {
+      constructor() { super(); channels.push(this); }
+    },
+    acquireVsCodeApi: () => ({
+      postMessage(request: MediaRequest) {
+        requests.push(request);
+        const { id } = request;
+        if (request.type === "media/record") emit({ type: "media/voiceStage", id, stage: "recording" });
+        if (request.type === "media/stopRecording") {
+          emit({ type: "media/voiceStage", id, stage: "recording" }); // 迟到的开录确认不能把界面拉回录音。
+          emit({ type: "media/recorded", id, result: "ok", text: "transcript" });
+          emit({ type: "media/recorded", id, result: "ok", text: "duplicate" });
+        }
+        if (request.type === "media/cancel") {
+          emit({ type: "media/recorded", id, result: "ok", text: "lost cancellation race" });
+          emit({ type: "media/translated", id, text: "old translation" });
+          emit({ type: "media/cancelled", id });
+        }
+      },
+    }),
+  };
+  const globals = globalThis as unknown as Record<string, unknown>;
+  const previous = Object.keys(overrides).map((key) => [key, Object.getOwnPropertyDescriptor(globals, key)] as const);
+  Object.assign(globals, overrides);
+  const { act, createElement, Fragment } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { onHostFrame } = await import("../src/webview/bridge");
+  const { ComposerSessionDraft } = await import("../src/webview/composerSessionDraft");
+  const { MediaContext } = await import("../src/webview/mediaContext");
+  const { useReasoningTranslation } = await import("../src/webview/reasoningTranslation");
+  const { useVoiceInput } = await import("../src/webview/voiceInput");
+  const container = dom.window.document.querySelector("#media")!;
+  const root = createRoot(container);
+  const anchor = new ComposerSessionDraft().captureInsertion(0, 0);
+  const insertion = { capture: () => anchor, focus() {}, insert(text: string, actual: unknown) {
+    assert.equal(actual, anchor);
+    inserted.push(text);
+    return true;
+  } };
+  const features = { voice: { status: "ready", selection: local }, translation: { ...limits.preferences, maxTextChars: 100 } } as const;
+  let renders = 0;
+  let contentFrames = 0;
+  const unobserve = onHostFrame(() => { contentFrames++; });
+  function MediaFixture({ open }: { open: boolean }) {
+    renders++;
+    const voice = useVoiceInput(true, insertion);
+    const translated = useReasoningTranslation("original", false, open);
+    return createElement(Fragment, {}, voice.button, voice.controls, voice.feedback, translated.text);
+  }
+  const mount = (open: boolean) => act(() => root.render(createElement(MediaContext.Provider,
+    { value: { features, sessionId: "session" } }, createElement(MediaFixture, { open }))));
+  const click = (label: string) => act(() => {
+    const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    assert.ok(button, label);
+    button.click();
+  });
+  try {
+    mount(true);
+    const translate = requests.find(({ type }) => type === "media/translate")!;
+    assert.ok(translate);
+    click("Start recording");
+    const record = requests.at(-1)!;
+    assert.equal(record.type, "media/record");
+    assert.notEqual(record.id, translate.id, "同视图的录音和翻译不能共用请求号");
+    const beforeLevel = [renders, contentFrames];
+    act(() => { emit({ type: "media/voiceLevels", id: record.id, levels: [0.5] }); });
+    assert.deepEqual([renders, contentFrames], beforeLevel, "音量只进波形，不触发全局帧或 React 渲染");
+    await act(async () => {
+      emit({ type: "media/translated", id: record.id, text: "foreign" });
+      emit({ type: "media/recorded", id: translate.id, result: "ok", text: "foreign" });
+      emit({ type: "media/translated", id: translate.id, text: "translation" });
+      emit({ type: "media/cancelled", id: translate.id });
+    });
+    assert.equal(container.textContent, "translation");
+    click("Stop and transcribe");
+    assert.deepEqual(requests.at(-1), { type: "media/stopRecording", id: record.id });
+    assert.deepEqual(inserted, ["transcript"], "停录保留原请求，转写回填恰好一次");
+    click("Start recording");
+    const cancelledRecord = requests.at(-1)!;
+    click("Cancel voice input");
+    assert.deepEqual(requests.at(-1), { type: "media/cancel", id: cancelledRecord.id });
+    assert.deepEqual(inserted, ["transcript"], "主动取消须先停止接收，即使桥接同步送来转写");
+    mount(false);
+    mount(true);
+    const cancelledTranslation = requests.at(-1)!;
+    assert.equal(cancelledTranslation.type, "media/translate");
+    mount(false);
+    assert.deepEqual(requests.at(-1), { type: "media/cancel", id: cancelledTranslation.id });
+    assert.equal(container.textContent, "original");
+  } finally {
+    act(() => root.unmount());
+    unobserve();
+    dom.window.close();
+    for (const { port1, port2 } of channels) { port1.close(); port2.close(); }
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globals, key, descriptor);
+      else delete globals[key];
+    }
+  }
+}
 
 // 真实无窗口子进程用合成 PCM 验证收尾、强制取消、上限和无设备错误。
 assert.equal(wave.toString("ascii", 0, 4), "RIFF");

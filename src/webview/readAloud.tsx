@@ -1,17 +1,13 @@
 import { useContext, useState, useSyncExternalStore } from "react";
 import { createPcmPlayer } from "../vendor/media/pcm-player";
 import { Reader, type ReadingTarget } from "../vendor/media/reader";
-import { post, subscribe } from "./bridge";
 import { IconSpeaker, IconStop } from "./icons";
-import { MediaContext, nextMediaRequestId } from "./mediaContext";
+import { MediaContext, mediaIpc } from "./mediaContext";
 import { readingIpc } from "./readingIpc";
 import { useTexts } from "./texts";
 
 const reader: Reader = new Reader({
-  ...readingIpc({
-    nextId: nextMediaRequestId, send: post, listen: subscribe,
-    cancelled: () => leaveReading(reader.state.getSnapshot().reading?.sessionId),
-  }),
+  ...readingIpc(mediaIpc, () => leaveReading(reader.state.getSnapshot().reading?.sessionId)),
   createPlayer: () => createPcmPlayer(),
   sample: () => { throw new Error("Voice audition is not available in this view"); },
 });

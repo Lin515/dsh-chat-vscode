@@ -1,28 +1,15 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import type { TranslationPreferences } from "../shared/mediaFeatures";
 import { ReasoningTranslation, type TranslationState } from "../vendor/media/reasoning-translation";
-import { post, subscribe } from "./bridge";
-import { MediaContext, nextMediaRequestId } from "./mediaContext";
+import { MediaContext, mediaIpc } from "./mediaContext";
 import { textsLocale, useTexts } from "./texts";
 
 function translateText(text: string, sessionId: string, locale: "zh" | "en", preferences: TranslationPreferences, signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const id = nextMediaRequestId();
-    const unsubscribe = subscribe((frame) => {
-      if ((frame.type !== "media/translated" && frame.type !== "media/cancelled") || frame.id !== id) return;
-      unsubscribe();
-      signal.removeEventListener("abort", cancel);
+    mediaIpc.start({ type: "media/translate", sessionId, text, locale, preferences }, (frame) => {
       if (frame.type === "media/translated" && frame.text !== null) resolve(frame.text);
       else reject(new Error("Reasoning translation failed"));
-    });
-    const cancel = () => {
-      unsubscribe();
-      post({ type: "media/cancel", id });
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    post({ type: "media/translate", id, sessionId, text, locale, preferences });
+    }, { signal, onCancel: () => reject(signal.reason) });
   });
 }
 
