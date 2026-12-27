@@ -18,6 +18,7 @@
 - [sessionStatus.ts](<sessionStatus.ts>) — api-session/status 的解码与采纳。
 - [sessionActivity.ts](<sessionActivity.ts>) — api-session/activity 的解码（子代理目录排序里「用户消息」的实时来路）。
 - [historyPaging.ts](<historyPaging.ts>) — 单页 loadOlder 与到目标 loadThrough。
+- [historySearch.ts](<historySearch.ts>) — 历史全文搜索的宿主管理器：`session/searchStream` 严格解码、`seen` 累积续页、按窗口权威范围 / 归档过滤、无进展上限、降级与代际取消。
 - [inboxClaim.ts](<inboxClaim.ts>) — next-step 领取账本，提问 / steering 的共同判据。
 - [submissionReceipts.ts](<submissionReceipts.ts>) — 提交在服务端收件箱里的回执：判定「受理了却没落盘」。
 - [pendingInteractions.ts](<pendingInteractions.ts>) — 非 durable 审批 / 提问的托管、去重、重投与收场。

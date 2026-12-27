@@ -1660,6 +1660,31 @@ export const MESSAGES = {
   sharedRestarted: { zh: "共享后台已由本窗口接管并重启，其它窗口会自动重新接入。", en: "This window took over the shared server and restarted it; the other windows reconnect automatically." },
 
   searchSessions: { zh: "搜索历史对话", en: "Search past sessions" },
+  searchLoading: { zh: "正在搜索全文…", en: "Searching full text…" },
+  searchMore: { zh: "加载更多搜索结果", en: "Load more search results" },
+  searchLoadingMore: { zh: "正在加载更多结果…", en: "Loading more results…" },
+  searchTitleOnlyUnavailable: {
+    zh: "此连接不支持全文搜索，仅显示标题匹配。",
+    en: "Full-text search is not available on this connection; showing title matches only.",
+  },
+  searchTitleOnlyError: {
+    zh: "全文搜索暂时失败，已显示的结果可能不完整。",
+    en: "Full-text search failed temporarily; shown results may be incomplete.",
+  },
+  searchRetry: { zh: "重试", en: "Retry" },
+  searchIncompleteIndexing: {
+    zh: "会话索引仍在建立，结果可能不完整。",
+    en: "Session history is still being indexed; results may be incomplete.",
+  },
+  searchIncomplete: {
+    zh: "部分历史尚未索引，结果可能不完整。",
+    en: "Some history is not indexed yet; results may be incomplete.",
+  },
+  searchNoMatches: { zh: "没有匹配的会话", en: "No matching sessions" },
+  searchMoreHint: {
+    zh: "当前范围内暂无匹配，可继续加载更多结果。",
+    en: "No matches in this scope yet; load more results to continue.",
+  },
   // 历史抽屉的独立范围选择器：与归档切换正交，切归档不清范围
   historyScope: { zh: "范围", en: "Scope" },
   historyScopeRoots: { zh: "全部工作区根目录", en: "All workspace roots" },

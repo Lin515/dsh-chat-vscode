@@ -1377,6 +1377,7 @@ export function App() {
             archivedSessions={state.archivedSessions}
             history={state.history}
             currentId={state.session?.id}
+            connected={state.connection === "ready"}
             onClose={closePanel}
           />
         ) : null}

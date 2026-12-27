@@ -5736,6 +5736,56 @@ textarea.composer-input {
   text-overflow: ellipsis;
 }
 
+/* 历史全文搜索：状态 / 降级提示、重试按钮与正文摘录（窄侧栏用 flex + 可换行，不按字数定宽）。 */
+.drawer-search-notice {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  min-width: 0;
+  margin: 0 calc(6 * var(--dp)) calc(4 * var(--dp));
+  padding: calc(4 * var(--dp)) calc(6 * var(--dp));
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--description);
+  font-size: var(--font-size-2xs);
+  line-height: 1.45;
+}
+
+.drawer-search-notice > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.drawer-search-retry {
+  flex: 0 0 auto;
+  height: auto;
+  padding: calc(2 * var(--dp)) calc(6 * var(--dp));
+  color: var(--info);
+}
+
+/* 正文命中摘录：最多两行，超窄宽度下在任意位置换行，不撑破抽屉。 */
+.session-item-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--description);
+  font-size: var(--font-size-2xs);
+  line-height: 1.45;
+}
+
+.session-item-mark {
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--warning);
+  text-underline-offset: calc(2 * var(--dp));
+}
+
 .drawer-body {
   flex: 1 1 auto;
   min-height: 0;

@@ -14,6 +14,7 @@ import type {
   FileOpenPrompt,
   OpenWith,
 } from "./fileOpen";
+import type { SessionSearchArchived, SessionSearchResultFrame } from "./sessionSearch";
 
 /**
  * 宿主 ↔ webview 消息协议。
@@ -310,7 +311,12 @@ export type HostToWebview =
    */
   | { type: "fileOpen/preference"; preference: FileOpenPreference }
   /** 让界面打开某个右侧抽屉（命令面板入口用，如「DSH: 历史对话」）。 */
-  | { type: "ui/openPanel"; panel: string };
+  | { type: "ui/openPanel"; panel: string }
+  /**
+   * 历史抽屉的全文搜索结果（专用帧，不进 `ChatState`）。
+   * 宿主已按窗口当前权威范围与归档筛选；`searchId` 只认当前那一条。
+   */
+  | SessionSearchResultFrame;
 
 /**
  * 一帧选中的工具结果。
@@ -458,6 +464,15 @@ export type WebviewToHost =
    * 也不影响其他窗口。宿主逐字段校验；无效或目标已经不可用的范围整条拒绝。
    */
   | { type: "historyScope"; scope: HistoryScope }
+  /**
+   * 开始一次历史全文搜索（`session/searchStream`）。`searchId` 由界面单调铸造，
+   * 新号会取消本窗口上一条；宿主按窗口的 `history` 权威范围 / 归档过滤后才回帧。
+   */
+  | { type: "searchSessions"; searchId: number; query: string; archived: SessionSearchArchived }
+  /** 续下一页（`expanded` + `seen` + `continuation` 由宿主累积与拼装）。 */
+  | { type: "moreSearchSessions"; searchId: number }
+  /** 取消本窗口那条搜索（换词 / 关抽屉）；旧号不能取消新搜索。 */
+  | { type: "cancelSearch"; searchId: number }
   /** 选择只作用于打开菜单时的会话；null 表示尚未绑定会话。 */
   | { type: "setAgentPreset"; id: string; sessionId: string | null }
   /** 切换到某个会话。 */

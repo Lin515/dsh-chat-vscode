@@ -882,6 +882,16 @@ export interface Texts {
   sharedRestarted: string;
 
   searchSessions: string;
+  searchLoading: string;
+  searchMore: string;
+  searchLoadingMore: string;
+  searchTitleOnlyUnavailable: string;
+  searchTitleOnlyError: string;
+  searchRetry: string;
+  searchIncompleteIndexing: string;
+  searchIncomplete: string;
+  searchNoMatches: string;
+  searchMoreHint: string;
   /** 历史抽屉的范围选择器（独立于归档切换）。 */
   historyScope: string;
   historyScopeRoots: string;

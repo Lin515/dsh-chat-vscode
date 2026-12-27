@@ -265,9 +265,11 @@
 - [workspaceEntry.test.ts](<workspaceEntry.test.ts>) — 聊天工作区入口、根菜单与目录展示。
 - [workspacePanel.test.ts](<workspacePanel.test.ts>) — 工作区列表、草稿操作、目录检查和保存。
 - [composerDir.test.ts](<composerDir.test.ts>) — 空态的目录菜单、系统选择器与禁用态、同名根的区分，以及已有会话只读。
-- [historyDirectory.test.ts](<historyDirectory.test.ts>) — 宿主的每窗口根、工作区外目录、工作区注册缓存、连续切根和发送等待期间的绑定竞态（含选目录后被换绑）、历史根范围的精确匹配与跨范围删除，以及首帧和恢复快照。
+- [historyDirectory.test.ts](<historyDirectory.test.ts>) — 宿主的每窗口根、工作区外目录、工作区注册缓存、连续切根和发送等待期间的绑定竞态（含选目录后被换绑）、历史根范围的精确匹配与跨范围删除、首帧和恢复快照，以及全文搜索流的窗口隔离、在途切范围与释放。
 - [historyDirectoryView.test.ts](<historyDirectoryView.test.ts>) — 历史抽屉的范围选项、当前范围显示，以及新 `history` 帧与旧列表帧的界面兼容。
 - [historyViewPreference.test.ts](<historyViewPreference.test.ts>) — 历史抽屉普通 / 归档视图的偏好默认值、存储降级、重新渲染恢复与切换接线。
+- [sessionSearch.test.ts](<sessionSearch.test.ts>) — `session/searchStream` 线契约的纯回归：查询规范化（trim / 拒 NUL / 500 UTF-16）、严格解码与高亮边界、端点缺失判据；界面搜索控制器的 150ms 去抖、searchId / 查询 / 归档代际隔离、加载更多 / 重试 / 断线重发；本地标题与正文命中的合并去重及摘录安全文本 / 高亮。
+- [historySearch.test.ts](<historySearch.test.ts>) — 宿主搜索管理器的行为级回归（离线假流）：请求形状、按权威范围 / 归档过滤、`seen` 累积续页、首窗全范围外自动续页与无进展上限、`available:false` / 端点缺失 / 网络错误三档降级、取消与迟到回调隔离、范围变化 refresh、索引不完整状态透传。
 - [directoryPathKey.test.ts](<directoryPathKey.test.ts>) — 目录身份键：保留 POSIX `/` 与盘符根 `C:/`、Windows 形态忽略大小写、POSIX 保留大小写且不把反斜杠当分隔符。
 - [imageScopeHost.test.ts](<imageScopeHost.test.ts>) — 宿主按连接、会话和执行主机核对正文图片请求；远端主机图片带同一 `hostId` 走 `readBytes`、不调用 `/api/file`，跨范围及 A→B→A 迟到结果被拒。
 - [localImageResolve.test.ts](<localImageResolve.test.ts>) — 本地图片 loader 的范围隔离（含同目录换主机、A→B→A 回切的范围世代）/ 回帧 / 去重 / 迟到帧，以及回帧前浏览器失败不触发最终降级；组件 DOM 时序由受控浏览器回放。

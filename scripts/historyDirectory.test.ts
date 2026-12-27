@@ -389,6 +389,71 @@ console.log("historyDirectory: 根选择 / 注册缓存 / 竞态 / 历史范围�
   assert.deepStrictEqual(historyIds(h.frames, "v1"), ["used-B"], "名册延迟时仍使用新空壳的创建目录");
 }
 
+// 全文搜索与历史共用同一份窗口范围；只替换流传输，保留控制器的真实投影和 IPC。
+{
+  const h = makeHarness([
+    { sessionId: "used-A1", cwd: DIR_A },
+    { sessionId: "used-A2", cwd: DIR_A },
+    { sessionId: "used-B", cwd: DIR_B },
+    { sessionId: "arch-A", cwd: DIR_A },
+    { sessionId: "child", cwd: DIR_A, origin: "subagent", parentSessionId: "used-A1" },
+  ], { folders: [DIR_A, DIR_B] });
+  h.c.archivedSessionIds.add("arch-A");
+  await bindAndRefresh(h, "v1");
+  await bindAndRefresh(h, "v2");
+  const streams: { onItem(value: unknown): void; cancelled: boolean }[] = [];
+  Object.assign(h.client, {
+    openStream(endpoint: string, _args: unknown, callbacks: { onItem(value: unknown): void }) {
+      assert.equal(endpoint, "session/searchStream");
+      const stream = { onItem: callbacks.onItem, cancelled: false };
+      streams.push(stream);
+      return { cancel() { stream.cancelled = true; } };
+    },
+  });
+  const search = (searchId: number, archived = "exclude") =>
+    h.c.handle({ type: "searchSessions", query: "needle", searchId, archived }, "v1");
+  const results = () => h.frames.filter(({ frame }) => frame.type === "search/result");
+  const ids = () => (results().at(-1)!.frame.items as { sessionId: string }[]).map(hit => hit.sessionId);
+  const matches = {
+    type: "matches",
+    items: ["used-A1", "used-B", "child", "arch-A", "used-A2"].map(sessionId => ({
+      sessionId, field: "response", snippet: `Find needle in ${sessionId}`, highlights: [{ start: 5, end: 11 }],
+    })),
+  };
+  await search(1);
+  streams[0]!.onItem(matches);
+  assert.deepEqual(ids(), ["used-A1", "used-A2"], "普通结果排除其他目录、归档和子会话");
+  await h.c.handle({ type: "historyScope", scope: { kind: "directory", path: DIR_B } }, "v1");
+  assert.deepEqual(ids(), ["used-B"], "流尚未结束，切目录立即重滤已到结果");
+  await h.c.handle({ type: "historyScope", scope: { kind: "current" } }, "v1");
+  streams[0]!.onItem({ type: "done", hasMore: true, available: true, complete: false, progress: { state: "indexing" } });
+  assert.deepEqual(ids(), ["used-A1", "used-A2"]);
+  assert.equal(results().at(-1)!.frame.progress, "indexing");
+  await h.c.handle({ type: "moreSearchSessions", searchId: 1 }, "v1");
+  await search(2, "only");
+  assert.ok(streams[1]!.cancelled, "切归档取消在途续页");
+  streams[2]!.onItem(matches);
+  assert.deepEqual(ids(), ["arch-A"]);
+  assert.ok(results().every(({ target }) => target === "v1"), "搜索不能广播或发给其他窗口");
+  await h.c.handle({ type: "cancelSearch", searchId: 2 }, "v1");
+  assert.ok(streams[2]!.cancelled);
+  h.c.connection = "disconnected";
+  await search(3);
+  assert.equal(streams.length, 3, "断线期间的迟到查询不能触发连接");
+  h.c.connection = "connected";
+  await search(4);
+  await h.c.handle({ type: "ready" }, "v1");
+  assert.ok(streams[3]!.cancelled, "页面重载取消旧号，允许新页面从头编号");
+  await search(1);
+  h.c.unbindView("v1");
+  assert.ok(streams[4]!.cancelled);
+  const count = results().length;
+  streams[4]!.onItem(matches);
+  await search(2);
+  assert.equal(results().length, count, "释放后的窗口不接收迟到帧或重新搜索");
+  assert.equal(streams.length, 5);
+}
+
 // ---------- 二、历史默认跟随本窗口当前会话；指定目录只影响本窗口 ----------
 {
   const h = makeHarness(

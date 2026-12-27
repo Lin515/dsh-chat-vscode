@@ -43,6 +43,7 @@ import {
 } from "../shared/toolbarPreference";
 import { SessionAdapter, type ImageRef } from "./adapter";
 import { createTrajectoryResultWatchManager } from "./trajectoryResultWatch";
+import { HistorySearchManager } from "./historySearch";
 import type { SubmissionReceipt } from "./submissionReceipts";
 import { decodeChangesSummary } from "./changes";
 import { buildAgentDiffTexts, decodeChangesDiff, type AgentDiff } from "./changesDiff";
@@ -1191,6 +1192,20 @@ export class ChatController implements vscode.Disposable {
   private readonly jobWatches = new Map<string, JobWatch>();
   /** Result 页每视图唯一的实时观察；值不进 ChatState，也不作历史缓存。 */
   private readonly trajectoryResults = createTrajectoryResultWatchManager();
+  /**
+   * 每窗口至多一条历史全文搜索流（`session/searchStream`）：解码、`seen` 累积、按权威
+   * 范围与归档过滤、续页与取消都在 `HistorySearchManager`。结果不进 ChatState，只定向发本窗口。
+   */
+  private readonly historySearches = new HistorySearchManager({
+    scopeIds: (viewId, archived) => {
+      const view = this.historyView(viewId);
+      const rows = archived === "only" ? view.archivedSessions : view.sessions;
+      return new Set(rows.map((row) => row.id));
+    },
+    emit: (viewId, frame) => this.emitToView(viewId, frame),
+    log: (line) => this.log(line),
+    client: () => this.client,
+  });
   private controlHandle: { cancel(): void } | undefined;
   private eventsHandle: { cancel(): void } | undefined;
   private eventsClientId: string | undefined;
@@ -3703,6 +3718,7 @@ export class ChatController implements vscode.Disposable {
     // 窗口关掉时它那条后台任务观察流必须一起收（否则流会跟着扩展宿主一直活着）
     this.closeJobWatch(viewId);
     this.trajectoryResults.close(viewId);
+    this.historySearches?.release(viewId);
     this.viewSessions.delete(viewId);
     // 这个窗口不再看着那条空壳：界面上那一行的占用锁按当下绑定现算
     // （`groupSessionLists` 的 `occupied`），别的窗口得收到一份新列表才会解开
@@ -5199,6 +5215,8 @@ export class ChatController implements vscode.Disposable {
       this.resetResumeQueueCapability();
       this.workspaceGeneration += 1;
       this.resetWorkspaceManagement();
+      // 搜索流不属于下一条连接：断线即收，界面在重连后按当前查询重新发起（新号）。
+      this.historySearches?.cancelAll();
     }
     this.connection = state;
     this.connectionDetail = detail;
@@ -5351,6 +5369,7 @@ export class ChatController implements vscode.Disposable {
     }
     this.resetWorkspaceManagement();
     this.cancelAllFileOpenPrompts(true);
+    this.historySearches?.clientChanged();
     // 首次本机连接保留已有选区；换线后即使 cwd 相同也要重置。
     const firstLocalConnection = this.connectionGeneration === 0 && client && isLocalDsh(this.target?.kind, client.baseUrl);
     if (!firstLocalConnection) this.selection.executionWorldChanged();
@@ -6392,6 +6411,7 @@ export class ChatController implements vscode.Disposable {
       this.viewHistoryScopes.set(viewId, { scope, anchor: currentKey });
     }
     this.emitToView(viewId, { type: "patch", patch: { history: this.historyView(viewId) } });
+    this.historySearches?.refresh(viewId);
   }
 
   /** 按窗口推 `history`（与旧列表帧同一刻发；首帧快照另由 `snapshotFor` 带）。 */
@@ -6399,6 +6419,7 @@ export class ChatController implements vscode.Disposable {
     for (const viewId of this.liveViewIds()) {
       this.emitToView(viewId, { type: "patch", patch: { history: this.historyView(viewId) } });
     }
+    this.historySearches?.refreshAll();
   }
 
   /**
@@ -7416,6 +7437,7 @@ export class ChatController implements vscode.Disposable {
     // 旧任务的输出（帧里只有 jobId，界面认不出这是别人的）
     this.closeJobWatch(viewId);
     this.trajectoryResults.close(viewId);
+    this.historySearches?.release(viewId);
     this.viewSessions.delete(viewId);
     // 草稿与附件只在这两种意义上才搬：
     // - moveDraft：退回空态 / 换会话（与 `bindViewToSession` 严格对称，输入框跟着窗口走）；
@@ -11608,8 +11630,9 @@ export class ChatController implements vscode.Disposable {
         return this.manageWorkspace(message, viewId);
       case "ready":
         this.workspaceAccess?.delete(viewId);
-        // 新页面的 watchId 从头计数；旧页面未卸载干净也不能占住结果观察。
+        // 新页面的 watchId / searchId 从头计数，旧页面未卸载干净也不能占住流。
         this.trajectoryResults.close(viewId);
+        this.historySearches?.release(viewId);
         // 记下「这个窗口的页面已经就绪」：认领可能比 `ready` 更晚才落下，那一刻要回来
         // 叫醒它（见 `flushRestoreClaims`）
         this.readyViews.add(viewId);
@@ -11851,6 +11874,21 @@ export class ChatController implements vscode.Disposable {
 
       case "historyScope":
         this.setHistoryScope(viewId, message.scope);
+        break;
+
+      case "searchSessions":
+        // openStream 在断线时会尝试连接；迟到的搜索意图不得发起连接或复活已关闭的窗口。
+        if (this.connection === "connected" && this.liveViewIds().includes(viewId)) {
+          this.historySearches.start(viewId, message);
+        }
+        break;
+
+      case "moreSearchSessions":
+        this.historySearches?.more(viewId, message.searchId);
+        break;
+
+      case "cancelSearch":
+        this.historySearches?.cancel(viewId, message.searchId);
         break;
 
       case "setAgentPreset":
@@ -17216,6 +17254,7 @@ export class ChatController implements vscode.Disposable {
     this.loginRetry = undefined;
     this.selection.dispose();
     this.trajectoryResults.closeAll();
+    this.historySearches?.cancelAll();
     // 已打开的执行世界资源随连接一起失效：关闭后 provider 明确报不可用。
     this.hostFileConnections.clear();
     this.hostFiles?.close();

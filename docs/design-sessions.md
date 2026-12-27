@@ -61,6 +61,18 @@ VS Code 的根是候选目录，不是 DSH 的环境清单。打开、移除或�
 - 归档切换是浏览器级界面偏好，落在 webview 的 `localStorage`（`dsh.history.view`）：只有用户切换时写入，关闭抽屉、切换会话或重载界面后再打开历史仍保持上次选中的普通 / 归档视图，方便连续切换归档会话。范围仍以宿主投影为准，不随视图另存一份。
 - 子代理会话仍不进历史；`@` 对话候选仍用官方 resolver 与既有跨目录检索，不套用历史范围。
 
+## 历史抽屉的全文搜索
+
+历史抽屉的全文搜索走 `session/searchStream` 流（DSH `0.4.0-alpha.2` 起；消费面与暂缓项以[版本兼容](<dsh-compat.md>)和[服务端契约](<dsh-server-api.md>)为准）。本地标题筛选保持即时，全文命中补充正文（prompt / response / thinking / tool-call / tool-result）与索引标题命中。实现分两层：
+
+- **宿主**（`dsh/historySearch.ts` 的 `HistorySearchManager`）：每个窗口至多一条流，`searchSessions` 消息交给它。它严格解码 `matches`（`sessionId`、可选 `title`、`field` 闭集、`snippet`、升序不重叠且不越界的 UTF-16 `highlights`）与 `done`（`hasMore`、`available`、`complete`、可选 `progress.state`）；形状不对的帧整帧丢弃（`shared/sessionSearch.ts`）。查询先 trim，拒绝 NUL 与超过 500 个 UTF-16 码元的串；`archived` 只接受 `exclude` / `only`。
+- **先过滤再发 UI**：`scopeIds` 只取 `historyView(viewId)` 的 `sessions` / `archivedSessions`，所以范围切换、归档 / 恢复、列表刷新后旧命中不会漏出来；`emitHistoryViews` 先推新的 `history`，再让搜索管理器重滤已到命中。界面侧 `mergeHistorySearchRows` 再按当前可见列表兜一层，宿主的迟到帧也进不了别的范围。
+- **续页**：原始命中按到达顺序保存；`seen` 记**全部**服务端命中（含当前范围外的），续页固定带 `expanded: true`、`seen: [...]`、`continuation: true`，首窗只带 `query` / `archived`。当前范围内一条都没有且服务端 `hasMore` 时自动续页；连续 `SESSION_SEARCH_NO_PROGRESS_LIMIT` 整页没有范围内进展就停下，但**保留 `hasMore` 与「加载更多」**，不把首窗全在范围外误报为无结果；手动加载更多会重置无进展预算。范围变化使范围内命中变空时同样可继续。
+- **降级与错误**：`done.available === false` 或网关明确说没有这条流（`gateway/invocation-unavailable` 等，`sessionSearchEndpointGone`）时状态为 `unavailable`，只保留本地标题筛选并在上方提示；端点缺失只在当前连接记住（换客户端时清掉）。断线、流没有 `done` 就结束、业务错误只把当前搜索置 `error`（保留已有命中并给「重试」），重连或换词后照常再试，不永久降级。`complete === false` 时给出索引未完成提示（`progress.state === "indexing"` 说「仍在建立」，其余说「部分历史尚未索引」）；不自动轮询，用户可用「重试」重新查询。
+- **界面**（`webview/historySearch.ts` 控制器 + `History.tsx`）：输入按官方口径去 NUL 并截到 500 个 UTF-16 码元（不劈代理对），最后一次按键后 150ms 才发 `searchSessions`。每次发请求（含重试）铸新的 `searchId`；换词 / 换归档 / 断线 / 卸载先发 `cancelSearch`，只收 `searchId`、查询与归档都匹配的回帧。断线（`state.connection !== "ready"`）不搜索，重连后按当前查询重新发起新号。宿主侧同样在关窗 / 切会话 / 断线 / 换客户端 / 新号时取消句柄，并用 `pageToken` 与搜索身份拒绝迟到回调。搜索结果走专用 `search/result` 帧，不进 `ChatState`。
+- **渲染**：本地标题命中在前、即时显示；宿主的正文命中按服务端顺序接在其后并按 `sessionId` 去重；标题命中不重复显示摘录。摘录经 `highlightedSnippetParts` 把连续空白折一、还原 `tool-call` 的 JSON 转义并按偏移映射高亮；只渲染纯文本与 `<mark>` 子节点（不拼 HTML）。多选的可选集仍取当前渲染出的 `today` / `earlier` 行（含搜索命中），由既有 `pruneSelection` 跟随，批量动作只遍历可见且可选的项。
+- **回归入口**：`sessionSearch.test.ts` 覆盖查询、解码、去抖、结果合并与摘录；`historySearch.test.ts` 覆盖请求形状、续页上限、降级、取消、重连与索引状态；`historyDirectory.test.ts` 驱动控制器验证在途切目录、归档、窗口隔离、页面重载与释放。离线回归不覆盖真实索引构建和跨宿主时序；窄侧栏布局按仓库预览流程验证。
+
 ## 生成完毕未读
 
 未读是扩展自己的客户端状态，官方 `SessionSummary` 没有这个概念。只有离开时会话正在生成，且本宿主内没有任何会话视图仍打开它，才留下离开标记；该实例生成完成时，再确认没有会话视图正在查看它，才结算为未读。用户回来查看后清除未读。

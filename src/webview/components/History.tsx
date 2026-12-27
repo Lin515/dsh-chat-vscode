@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HistoryDirectoryView, SessionSummaryView } from "../../shared/chat";
+import { clampSessionSearchQuery, normalizeSessionSearchQuery } from "../../shared/sessionSearch";
 import { post } from "../bridge";
 import { dirKey } from "../composerDir";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
+import {
+  highlightedSnippetParts,
+  mergeHistorySearchRows,
+  useHistorySearch,
+  type HistorySearchRow,
+} from "../historySearch";
 import {
   activeHistoryScopeOption,
   historyDirectoryLabels,
@@ -53,6 +60,7 @@ export function HistoryPanel({
   archivedSessions,
   history,
   currentId,
+  connected,
   onClose,
 }: {
   /** 旧宿主（没有 `history` 投影）的宽列表；有投影时只作回退，不参与渲染。 */
@@ -64,6 +72,8 @@ export function HistoryPanel({
    */
   history?: HistoryDirectoryView;
   currentId?: string;
+  /** 当前 DSH 连接是否就绪：断线时不发起搜索，重连后按当前查询重新发起（新号）。 */
+  connected: boolean;
   onClose: () => void;
 }) {
   // 视图是浏览器级偏好：上次停在归档列表时，打开归档会话后再次打开历史仍回到这里，
@@ -111,6 +121,32 @@ export function HistoryPanel({
     [history, sessions, archivedSessions],
   );
 
+  // 全文搜索：与本地标题筛选并行。归档切换同时换请求（exclude ↔ only）并换搜索号；
+  // 换词 / 断线 / 卸载由 `useHistorySearch` 内部先取消旧号再换新号，迟到旧帧进不来。
+  const searchArchived: "exclude" | "only" = archived ? "only" : "exclude";
+  const normalizedQuery = normalizeSessionSearchQuery(query);
+  const historySearch = useHistorySearch({ query, archived: searchArchived, connected });
+  const searchSnapshot = historySearch.snapshot;
+  const searchView =
+    connected &&
+    normalizedQuery !== undefined &&
+    searchSnapshot.query === normalizedQuery &&
+    searchSnapshot.archived === searchArchived
+      ? searchSnapshot.view
+      : undefined;
+  const awaitingSearch =
+    normalizedQuery !== undefined &&
+    connected &&
+    (searchView === undefined || searchView.status === "loading");
+  const sourceLength = (archived ? data.archivedSessions : data.sessions).length;
+  const loadMoreVisible =
+    normalizedQuery !== undefined &&
+    searchView !== undefined &&
+    searchView.hasMore &&
+    (searchView.status === "ready" || (searchView.status === "loading" && searchView.loadingMore))
+      ? searchView
+      : undefined;
+
   /**
    * 抽屉的范围。它以**宿主投影**为准（一份状态，普通与归档共用）：范围只是一次读取，
    * 列表与选中范围必须来自同一帧，界面不自己筛一份平行的列表。用户点选只发意图，
@@ -145,18 +181,28 @@ export function HistoryPanel({
 
   const { today, earlier } = useMemo(() => {
     const source = archived ? data.archivedSessions : data.sessions;
-    const filtered = query.trim()
-      ? source.filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase()))
+    const trimmed = normalizedQuery;
+    const localMatches = trimmed
+      ? source.filter((s) => s.title.toLowerCase().includes(trimmed.toLowerCase()))
       : source;
+    // 本地标题命中即刻可见；宿主的正文命中按服务端排序接在后面并按 sessionId 去重。
+    // 宿主已按权威范围与归档过滤，界面再按本帧的可见列表兜一层，旧的迟到结果也不会出现。
+    const rows: HistorySearchRow[] = trimmed
+      ? mergeHistorySearchRows(
+          source,
+          localMatches,
+          searchView?.status === "unavailable" ? [] : (searchView?.items ?? []),
+        )
+      : source.map((session) => ({ session }));
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const todayList: SessionSummaryView[] = [];
-    const earlierList: SessionSummaryView[] = [];
-    for (const session of filtered) {
-      (session.updatedAt >= startOfToday.getTime() ? todayList : earlierList).push(session);
+    const todayList: HistorySearchRow[] = [];
+    const earlierList: HistorySearchRow[] = [];
+    for (const row of rows) {
+      (row.session.updatedAt >= startOfToday.getTime() ? todayList : earlierList).push(row);
     }
     return { today: todayList, earlier: earlierList };
-  }, [archived, data, query]);
+  }, [archived, data, normalizedQuery, searchView]);
 
   /**
    * 混合目录时每行的创建目录短名。按**两份投影的并集**算去重：普通与归档里同名的
@@ -178,7 +224,11 @@ export function HistoryPanel({
    * `../sessionSelection.ts`）。
    */
   const selectableIds = useMemo(
-    () => selectableSessionIds([...today, ...earlier], currentId),
+    () =>
+      selectableSessionIds(
+        [...today, ...earlier].map((row) => row.session),
+        currentId,
+      ),
     [today, earlier, currentId],
   );
   useEffect(() => {
@@ -277,18 +327,26 @@ export function HistoryPanel({
     disarmRowDelete();
   };
 
-  const renderGroup = (label: string, items: SessionSummaryView[]) =>
+  const renderGroup = (label: string, items: HistorySearchRow[]) =>
     items.length ? (
       <>
         <div className="session-group">{label}</div>
-        {items.map((session) => {
+        {items.map((row) => {
+          const session = row.session;
+          const hit = row.hit;
           // 已被占用（运行中）或当前正在查看的会话：**不显示归档 / 恢复 / 删除按钮**，
           // 复选框也禁用（宿主对这两种情况一律拒，见 controller 的 `deleteSession`）
           const locked = sessionLocked(session, currentId);
           // 分支（fork）会话：**和普通会话同级**（用户 2026-09-19 口径，不再缩进）——
           // 它继承源会话的标题，所以靠标题前缀「分支: 」区分，不靠缩进。
           const forked = session.parentSessionId !== undefined;
-          const title = session.title || texts.untitled;
+          // 会话列表还没读到标题时，可用索引带回的标题补上（官方同口径）。
+          const title = session.title || hit?.title?.trim() || texts.untitled;
+          // 正文摘录只以纯文本片段 + 高亮 mark 渲染，不拼 HTML；标题命中不重复展示摘录。
+          const excerpt =
+            hit && hit.field !== "title"
+              ? highlightedSnippetParts(hit.snippet, hit.highlights, hit.field)
+              : undefined;
           // 混合目录的投影才显示创建目录；单一目录列表里每行重复同一个名字是噪音。
           // `cwd` 是创建事实（执行目录切换不改它），完整路径挂在子标题的 title 上。
           const dirLabel = session.cwd ? dirLabels?.get(dirKey(session.cwd)) : undefined;
@@ -360,6 +418,19 @@ export function HistoryPanel({
                     </>
                   )}
                 </span>
+                {excerpt ? (
+                  <span className="session-item-snippet">
+                    {excerpt.map((part, index) =>
+                      part.mark ? (
+                        <mark key={index} className="session-item-mark">
+                          {part.text}
+                        </mark>
+                      ) : (
+                        part.text
+                      ),
+                    )}
+                  </span>
+                ) : null}
               </button>
               <span className="session-item-actions">
                 {/* 复制会话 ID：**与 locked 无关**，当前会话与运行中的会话同样要有
@@ -448,7 +519,7 @@ export function HistoryPanel({
             className="drawer-search"
             placeholder={texts.searchSessions}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => setQuery(clampSessionSearchQuery(event.target.value))}
           />
         </label>
         {/* 范围选择器**独立于归档切换**：普通列表与归档列表共用这一份范围，切归档不重置。
@@ -470,26 +541,49 @@ export function HistoryPanel({
             </select>
           </div>
         ) : null}
+        {normalizedQuery !== undefined ? (
+          searchView?.status === "unavailable" ? (
+            <div className="drawer-search-notice" role="status">
+              {texts.searchTitleOnlyUnavailable}
+            </div>
+          ) : searchView?.status === "error" || (searchView?.status === "ready" && !searchView.complete) ? (
+            <div className="drawer-search-notice" role={searchView.status === "error" ? "alert" : "status"}>
+              <span>{searchView.status === "error" ? texts.searchTitleOnlyError
+                : searchView.progress === "indexing" ? texts.searchIncompleteIndexing : texts.searchIncomplete}</span>
+              <button className="btn btn-ghost drawer-search-retry" onClick={historySearch.retry}>
+                {texts.searchRetry}
+              </button>
+            </div>
+          ) : awaitingSearch && !searchView?.loadingMore ? (
+            <div className="drawer-search-notice" role="status">
+              {texts.searchLoading}
+            </div>
+          ) : null
+        ) : null}
         <div className="drawer-body">
-          {view === "sessions"
-            ? data.sessions.length === 0 ? (
-                <div className="popover-empty">
-                  {data.projected ? texts.noScopedSessions : texts.noSessions}
-                </div>
-              ) : (
-                <>
-                  {renderGroup(texts.today, today)}
-                  {renderGroup(texts.earlier, earlier)}
-                </>
-              )
-            : data.archivedSessions.length === 0 ? (
-                <div className="popover-empty">{texts.noArchivedSessions}</div>
-              ) : (
-                <>
-                  {renderGroup(texts.today, today)}
-                  {renderGroup(texts.earlier, earlier)}
-                </>
-              )}
+          {today.length > 0 || earlier.length > 0 ? (
+            <>
+              {renderGroup(texts.today, today)}
+              {renderGroup(texts.earlier, earlier)}
+            </>
+          ) : awaitingSearch || searchView?.status === "error" ? null : (
+            <div className="popover-empty">
+              {sourceLength > 0 && normalizedQuery !== undefined
+                ? loadMoreVisible ? texts.searchMoreHint : texts.searchNoMatches
+                : view === "sessions"
+                  ? data.projected ? texts.noScopedSessions : texts.noSessions
+                  : texts.noArchivedSessions}
+            </div>
+          )}
+          {loadMoreVisible ? (
+            <button
+              className="history-more drawer-search-more"
+              disabled={loadMoreVisible.loadingMore}
+              onClick={historySearch.more}
+            >
+              {loadMoreVisible.loadingMore ? texts.searchLoadingMore : texts.searchMore}
+            </button>
+          ) : null}
         </div>
         {/* 批量工具条：**只在多选形态里出现**（平时抽屉就是一张干净的历史列表）。
             没有选中项时两颗动作按钮禁用；归档视图里那一颗是**恢复**，删除两边一致
