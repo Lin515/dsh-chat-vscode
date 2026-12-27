@@ -481,7 +481,6 @@ export interface Texts {
   scheduleFieldExpression: string;
   scheduleZoneSystem: (label: string) => string;
   scheduleSave: string;
-  scheduleSaving: string;
   scheduleCancel: string;
   scheduleUnsaved: string;
   scheduleInactiveReadonly: string;
@@ -508,7 +507,6 @@ export interface Texts {
   scheduleDeleteTitle: (title: string) => string;
   scheduleDeleteConfirm: string;
   scheduleDeleteConfirmAction: string;
-  scheduleDeleting: string;
   scheduleDeleteFailed: string;
   scheduleDeleteNote: string;
   scheduleRecords: string;
@@ -538,7 +536,6 @@ export interface Texts {
   scheduleNew: string;
   scheduleCreateTitle: string;
   scheduleCreate: string;
-  scheduleCreating: string;
   scheduleCreated: string;
   scheduleFieldTitle: string;
   scheduleFieldTitlePlaceholder: string;
@@ -568,7 +565,6 @@ export interface Texts {
   scheduleRunConfirmTitle: string;
   scheduleRunConfirmNote: string;
   scheduleRunConfirmAction: string;
-  scheduleRunning: string;
   scheduleRunQueued: string;
   scheduleRunPending: string;
   /** 运行状态与间隔限制。 */
@@ -882,7 +878,6 @@ export interface Texts {
   sharedRestarted: string;
 
   searchSessions: string;
-  searchLoading: string;
   searchMore: string;
   searchLoadingMore: string;
   searchTitleOnlyUnavailable: string;
@@ -1569,12 +1564,8 @@ export interface Texts {
   workspaceRootsToAdd: string;
   workspaceRemoteNote: string;
   workspaceLocalDisabled: string;
-  workspaceFoldersPending: string;
   workspaceEffectNote: string;
   workspaceSave: string;
-  workspaceSaving: string;
-  workspaceChecking: string;
-  workspaceWorking: string;
   workspaceNoFolders: string;
   workspaceDiscardTitle: string;
   workspaceDiscardBody: string;

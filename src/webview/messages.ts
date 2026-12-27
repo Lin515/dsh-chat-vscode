@@ -1064,7 +1064,6 @@ export const MESSAGES = {
     en: (label: string) => `${label} (system zone)`,
   },
   scheduleSave: { zh: "保存修改", en: "Save changes" },
-  scheduleSaving: { zh: "正在保存…", en: "Saving…" },
   scheduleCancel: { zh: "取消", en: "Cancel" },
   scheduleUnsaved: { zh: "有未保存的修改", en: "Unsaved changes" },
   scheduleInactiveReadonly: {
@@ -1116,7 +1115,6 @@ export const MESSAGES = {
   },
   scheduleDeleteConfirm: { zh: "再次点击确认删除", en: "Click again to confirm" },
   scheduleDeleteConfirmAction: { zh: "确认删除", en: "Confirm delete" },
-  scheduleDeleting: { zh: "正在删除…", en: "Deleting…" },
   scheduleDeleteFailed: { zh: "删除失败", en: "Delete failed" },
   scheduleDeleteNote: {
     zh: "删除后任务不再触发，已保存的执行记录也会一起删除",
@@ -1175,7 +1173,6 @@ export const MESSAGES = {
   scheduleNew: { zh: "新建任务", en: "New task" },
   scheduleCreateTitle: { zh: "新建自动化任务", en: "New automation task" },
   scheduleCreate: { zh: "创建", en: "Create" },
-  scheduleCreating: { zh: "正在创建…", en: "Creating…" },
   scheduleCreated: { zh: "任务已创建", en: "Task created" },
   scheduleFieldTitle: { zh: "名称", en: "Name" },
   scheduleFieldTitlePlaceholder: { zh: "给这个任务起个名字", en: "Name this task" },
@@ -1227,7 +1224,6 @@ export const MESSAGES = {
     en: "This delivers the instruction to the target conversation now; it may run the model and consume tokens. The scheduled occurrence is neither consumed nor moved.",
   },
   scheduleRunConfirmAction: { zh: "确认投递", en: "Deliver now" },
-  scheduleRunning: { zh: "正在投递…", en: "Delivering…" },
   scheduleRunQueued: { zh: "已投递，等待目标会话执行", en: "Delivered; waiting for the target conversation" },
   scheduleRunPending: {
     zh: "这个任务还有一次投递在进行，稍后再试",
@@ -1660,7 +1656,6 @@ export const MESSAGES = {
   sharedRestarted: { zh: "共享后台已由本窗口接管并重启，其它窗口会自动重新接入。", en: "This window took over the shared server and restarted it; the other windows reconnect automatically." },
 
   searchSessions: { zh: "搜索历史对话", en: "Search past sessions" },
-  searchLoading: { zh: "正在搜索全文…", en: "Searching full text…" },
   searchMore: { zh: "加载更多搜索结果", en: "Load more search results" },
   searchLoadingMore: { zh: "正在加载更多结果…", en: "Loading more results…" },
   searchTitleOnlyUnavailable: {
@@ -2490,18 +2485,11 @@ export const MESSAGES = {
     zh: "远端连接不能选择、定位或导入本机目录",
     en: "Remote connections cannot pick, reveal, or import local folders",
   },
-  workspaceFoldersPending: {
-    zh: "正在读取工作区的目录信息，暂时不能修改目录或保存。",
-    en: "The workspace folder list is still loading; folders cannot be edited or saved yet.",
-  },
   workspaceEffectNote: {
     zh: "目录的修改对该工作区的全部会话生效，已有会话从下一轮开始使用新的目录。",
     en: "Folder changes apply to every session in this workspace. Existing sessions use the new folders from their next turn.",
   },
   workspaceSave: { zh: "保存", en: "Save" },
-  workspaceSaving: { zh: "正在保存…", en: "Saving…" },
-  workspaceChecking: { zh: "正在检查目录…", en: "Checking folders…" },
-  workspaceWorking: { zh: "正在处理…", en: "Working…" },
   workspaceNoFolders: { zh: "还没有目录，请添加文件夹。", en: "No folders yet. Add a folder." },
   workspaceDiscardTitle: { zh: "放弃未保存的更改？", en: "Discard unsaved changes?" },
   workspaceDiscardBody: { zh: "未保存的更改将丢失。", en: "Your unsaved changes will be lost." },

@@ -255,18 +255,6 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
               })}
             </ul>
           )}
-          {!foldersReady ? (
-            <p className="ws-note" role="status">
-              {texts.workspaceFoldersPending}
-            </p>
-          ) : null}
-          {busy && !saving ? (
-            <p className="ws-note" role="status">
-              {state.pendingKind === "check"
-                ? texts.workspaceChecking
-                : texts.workspaceWorking}
-            </p>
-          ) : null}
           <button
             ref={refs.addRef}
             type="button"
@@ -345,7 +333,7 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
             disabled={!state.canSave}
             onClick={actions.save}
           >
-            {saving ? texts.workspaceSaving : texts.workspaceSave}
+            {texts.workspaceSave}
           </button>
         </div>
       </div>

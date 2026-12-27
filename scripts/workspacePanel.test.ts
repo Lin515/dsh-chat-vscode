@@ -833,6 +833,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.strictEqual(opened.request.generation, 7);
     assert.deepStrictEqual(opened.request.operation, { kind: "check", folders: [ALPHA, SHARED] });
     assert.strictEqual(requests().length, 1, "进入编辑只发 check，不切会话");
+    assert.ok(!(mounted.container.textContent ?? "").includes("正在检查目录"), "目录校验期间不显示检查提示");
     assert.ok(!frames.some((frame) => (frame as { type?: string }).type === "openSession"));
     const nameInput = mounted.container.querySelector<HTMLInputElement>(".ws-input")!;
     assert.strictEqual(nameInput.value, "Alpha One");
@@ -1068,6 +1069,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     assert.deepStrictEqual(pick.operation, { kind: "pick" });
     assert.strictEqual(buttonByText(mounted.container, "添加文件夹").disabled, true, "pick 在途时不允许并发");
     assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+    assert.ok(!(mounted.container.textContent ?? "").includes("正在处理"), "pick 在途时不显示处理提示");
 
     const picked = "/work/picked";
     mounted.rerender({ ...opened.props, result: resultFor(pick, { path: picked }) });
@@ -2153,7 +2155,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
       mounted.container.querySelector<HTMLInputElement>(".ws-input")!.value,
       "Alpha One",
     );
-    assert.ok((mounted.container.textContent ?? "").includes("正在读取工作区的目录信息"));
+    assert.ok(!(mounted.container.textContent ?? "").includes("正在读取工作区的目录信息"));
     const initialCheck = lastRequest();
     assert.deepStrictEqual(initialCheck.operation, { kind: "check", folders: [ALPHA] });
     mounted.rerender({ ...props, result: resultFor(initialCheck, { unavailable: [] }) });
@@ -2192,7 +2194,6 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     );
     assert.strictEqual(mounted.container.querySelectorAll(".ws-folder").length, 2, "补全完整目录");
     assert.ok((mounted.container.textContent ?? "").includes(SHARED));
-    assert.ok(!(mounted.container.textContent ?? "").includes("正在读取工作区的目录信息"));
     assert.ok(
       !(mounted.container.textContent ?? "").includes("没有权限执行此操作"),
       "环境补齐后清掉过时的非阻断 check 错误",
@@ -2220,6 +2221,8 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
       title: "Local Rename",
       folders: [ALPHA, SHARED],
     });
+    assert.strictEqual(buttonByText(mounted.container, "保存").disabled, true);
+    assert.ok(!(mounted.container.textContent ?? "").includes("正在保存"), "保存在途时按钮不切换文案");
   } finally {
     mounted.unmount();
   }

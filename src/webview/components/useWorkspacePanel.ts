@@ -770,7 +770,6 @@ export function useWorkspacePanel({
       canSave,
       saving,
       busy,
-      pendingKind: pending?.operation.kind ?? null,
       foldersReady,
       titleValid,
       unavailableNow,

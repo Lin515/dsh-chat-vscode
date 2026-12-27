@@ -490,7 +490,7 @@ function ScheduleCreateCard({
           }
           onClick={submit}
         >
-          {saving ? texts.scheduleCreating : texts.scheduleCreate}
+          {texts.scheduleCreate}
         </button>
       </div>
     </div>
@@ -800,7 +800,7 @@ export function ScheduleRow({
             onClick={() => setRunConfirm(true)}
           >
             <IconPlay size={12} />
-            {pending?.op === "run" ? texts.scheduleRunning : texts.scheduleRunNow}
+            {texts.scheduleRunNow}
           </button>
         ) : null}
         {controls.pauseVisible ? (
@@ -836,11 +836,9 @@ export function ScheduleRow({
           <IconTrash size={12} />
           {deletePhase?.state === "armed"
             ? texts.scheduleDeleteConfirmAction
-            : deletePhase?.state === "pending"
-              ? texts.scheduleDeleting
-              : deletePhase?.state === "failed"
-                ? texts.scheduleDeleteFailed
-                : texts.scheduleDelete}
+            : deletePhase?.state === "failed"
+              ? texts.scheduleDeleteFailed
+              : texts.scheduleDelete}
         </button>
       </div>
       {modern && runConfirm ? (
@@ -934,7 +932,7 @@ export function ScheduleRow({
                 disabled={!controls.canSave}
                 onClick={save}
               >
-                {pending?.op === "update" ? texts.scheduleSaving : texts.scheduleSave}
+                {texts.scheduleSave}
               </button>
             </div>
           ) : null}

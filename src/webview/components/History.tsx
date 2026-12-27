@@ -554,10 +554,6 @@ export function HistoryPanel({
                 {texts.searchRetry}
               </button>
             </div>
-          ) : awaitingSearch && !searchView?.loadingMore ? (
-            <div className="drawer-search-notice" role="status">
-              {texts.searchLoading}
-            </div>
           ) : null
         ) : null}
         <div className="drawer-body">
