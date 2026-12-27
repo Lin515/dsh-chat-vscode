@@ -3,6 +3,40 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.20.0（2026-12-27）
+
+### 中文
+
+- 新增：对齐 DSH `0.4.0-rc.1`，可从「更多操作 → 工作区管理」新建或编辑多目录工作区，设置主目录并管理附加目录。
+- 新增：保存工作区时可将选定目录同时加入当前 VS Code 窗口，资源管理器以「根」「子」角标区分主目录和附加目录。
+- 新增：历史对话支持全文搜索，按所选目录和归档状态展示命中摘录，服务端不支持全文搜索时仍可筛选标题。
+- 新增：会话标题栏显示远端执行主机，可从该主机打开只读文件和加载图片，主机不可用时不会改读本机同名文件。
+- 新增：macOS 可用 `.app` 应用包路径或标准应用程序目录中的应用名指定 DSH 桌面端。
+- 改进：新建会话和设置定时任务时可区分共用同一主目录的不同工作区。
+- 改进：多根工作区的历史对话范围自动跟随当前目录，空窗口未选目录时列出所有可恢复的会话。
+- 改进：停止当前回复后，待发消息会在会话空闲后按原顺序继续发送，也可手动选择「继续发送队列」。
+- 改进：正文、工具详情、文件列表和草稿引用统一使用文件打开偏好与快捷键，悬停提示随目标和操作变化。
+- 改进：单击目录链接时，工作区内的目录在 VS Code 资源管理器中定位，工作区外的目录由系统文件管理器打开；按住 Ctrl/Cmd 或 Alt/Option 单击可直接使用系统文件管理器。
+- 修复：桌面端启动期间暂时无法验证凭据或服务尚未就绪时，扩展会等待重试，避免误报凭据被拒或重复启动应用。
+- 修复：前台命令超时转入后台后，终端卡不再误报命令已成功完成。
+- 修复：服务端未保存分支起点时，扩展会提示选择更早的已完成轮次，不再自动改用其他位置。
+
+### English
+
+- Added: With support for DSH `0.4.0-rc.1`, open **More Actions → Workspace management** to create or edit multi-folder workspaces, set the main folder, and manage additional folders.
+- Added: When saving a workspace, you can also add selected folders to the current VS Code window, where Explorer marks main and additional folders with **R** and **C** badges.
+- Added: Full-text search in chat history shows matching excerpts within the selected folder and archive scope, with title filtering still available on servers without full-text search.
+- Added: The chat header identifies the remote execution host, and you can open read-only files and view images from that host without falling back to local files of the same name.
+- Added: On macOS, you can specify the DSH desktop app by its `.app` bundle path or by name if installed in a standard Applications folder.
+- Improved: New chats and scheduled tasks now distinguish between workspaces that share the same main folder.
+- Improved: Chat history follows the current folder in multi-root workspaces and lists all recoverable chats when no folder is selected in an empty window.
+- Improved: After you stop a reply, queued messages resume in order once the session is idle, or you can select **Resume queue** manually.
+- Improved: Messages, tool details, file lists, and draft mentions now use consistent file opening preferences and shortcuts, with hover hints tailored to the target and available actions.
+- Improved: Folder links reveal workspace folders in VS Code Explorer and open other folders in the system file manager; Ctrl/Cmd-click or Alt/Option-click opens either in the system file manager.
+- Fixed: The extension retries while the desktop app is starting, avoiding false credential errors and duplicate launches when the service is not yet ready.
+- Fixed: Terminal cards no longer report success when a foreground command times out and continues in the background.
+- Fixed: If the server has not saved a branch point, the extension asks you to choose an earlier completed turn instead of silently switching to another point.
+
 ## 0.19.0（2026-12-26）
 
 ### 中文
