@@ -34,7 +34,7 @@
 
 `workingDirectory` 是 `string | null`，从 `header.cwd ?? null` 初始化。0.2.3-alpha.1 起 Host 折叠 `workspace-root/change`，不再由旧 `working-directory/change` 更新；本扩展不自行折叠这两种事件。通过同一投影登记表消费 follow 开帧、控制流 baseline 与增量；按水位拒绝旧值，baseline 缺键与 null 清空后退回创建目录，不自行从工具参数推断。
 
-`workingDirectoryHost` 是独立的会话投影，不在列表摘要中。有效的 `{id, cwd}` 表示已选择远端执行主机，只用该主机的 `cwd`；缺键、`null` 或坏值退回本地 `workingDirectory` 规则。两项按各自水位更新、随会话片段清空。切换主机即使路径相同也要撤销旧查询、选区和文件打开请求，并递增 scope 的 `executionHostGeneration`：文件打开、图片解析、附件与芯片分类以该单调世代（含 A→B→A）和 scope、连接、视图绑定一起拒收迟到结果。远端主机的只读文件资源、图片与芯片 stat 都显式带该投影的 `hostId` 走 `workspaceFiles`，不访问本机同名文件；`changes` 快照、本机原件、外部程序与 reveal 仍限 Host 本机并明确提示。图片缓存以连接、会话、有效目录、主机和范围世代为键。
+`workingDirectoryHost` 是独立的会话投影，不在列表摘要中。有效的 `{id, cwd}` 表示已选择远端执行主机，只用该主机的 `cwd`；缺键、`null` 或坏值退回本地 `workingDirectory` 规则。两项按各自水位更新、随会话片段清空。切换主机即使路径相同也要撤销旧查询、选区和文件打开请求，并递增 scope 的 `executionHostGeneration`：文件打开、图片解析、附件与芯片分类以该单调世代（含 A→B→A）和 scope、连接、视图绑定一起拒收迟到结果。已发布的芯片分类立即清空并通知界面，不等新工具事件，按新主机重分已有芯片。远端主机的只读文件资源、图片与芯片 stat 都显式带该投影的 `hostId` 走 `workspaceFiles`，不访问本机同名文件；`changes` 快照、本机原件、外部程序与 reveal 仍限 Host 本机并明确提示。图片缓存以连接、会话、有效目录、主机和范围世代为键。
 
 执行目录用于当前 `@` 查询、标题和正文相对引用，不改创建 / 认领目录、工作区归属、空壳复用、历史过滤、权限或既有进程。**历史记录目标不重算**：工具文件与终端目录分别采信 `meta.path` / `meta.cwd`，清单按 Host 坐标及固定根定位。各消费者的回退口径见[文件路径](<design-paths.md>)。
 

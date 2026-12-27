@@ -1248,8 +1248,9 @@ export class SessionAdapter {
    */
   private seedEndSeq = -1;
 
-  /** 文件分类的去抖计时器（见 `scheduleFileKinds`）。 */
+  /** 防抖计时器和发布世代；后者防止分类 Promise 已结算、尚未发布时切换主机。 */
   private fileKindsTimer: ReturnType<typeof setTimeout> | undefined;
+  private fileKindsGeneration = 0;
 
   /**
    * 最近一次下发的分类表。**要进首帧快照**（`fileKindsState()`）：
@@ -1265,6 +1266,14 @@ export class SessionAdapter {
   /** 首帧快照要带的分类表（没分类过时 undefined → 界面不标记号）。 */
   fileKindsState(): Record<string, FileChangeKind> | undefined {
     return this.fileKindsTable;
+  }
+
+  /** 已展示的记号属于旧主机；同步清表，再用当前主机复查已有芯片。 */
+  invalidateFileKinds(): void {
+    this.fileKindsGeneration += 1;
+    // 即使是刚替换的适配器，界面也可能还留着上一个适配器发布的表。
+    this.publishFileKinds({});
+    this.scheduleFileKinds();
   }
 
   /**
@@ -1287,6 +1296,7 @@ export class SessionAdapter {
   private async deliverFileKinds(): Promise<void> {
     const classify = this.classifyFiles;
     if (!classify) return;
+    const generation = this.fileKindsGeneration;
     const paths: string[] = [];
     const seen = new Set<string>();
     for (const message of this.messages) {
@@ -1311,7 +1321,11 @@ export class SessionAdapter {
     } catch {
       return; // 分类失败不致命：芯片退化为无记号（现状）
     }
-    if (kinds === undefined) return;
+    if (kinds === undefined || generation !== this.fileKindsGeneration) return;
+    this.publishFileKinds(kinds);
+  }
+
+  private publishFileKinds(kinds: Record<string, FileChangeKind>): void {
     const json = JSON.stringify(kinds);
     if (json === this.lastFileKindsJson) return;
     this.lastFileKindsJson = json;
@@ -1515,8 +1529,7 @@ export class SessionAdapter {
           patch: { running: this.turnRunning, runStartedAt: this.turnRunning ? this.runStartedAt ?? null : null },
         });
       }
-      // 历史里可能有旧轮次的文件芯片：回放完安排一次分类（旧文件多已定型，
-      // 这一批通常一次 fs.stat + 一次 git 状态读取就出结果）
+      // 历史里可能有旧轮次的文件芯片：回放完安排一次执行世界分类。
       this.scheduleFileKinds();
       // 标题**不在这里读投影**：投影值统一由宿主侧的摄入层（`dsh/projectionStore.ts` +
       // `dsh/projectionIngest.ts`）接住，先按「higher seq wins」判新旧，再由控制器的

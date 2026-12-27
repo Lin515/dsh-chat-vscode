@@ -9617,7 +9617,7 @@ export class ChatController implements vscode.Disposable {
    * `workingDirectoryHost` 选定 / 更换 / 清空（null、缺键或坏值）时更新执行世界身份。
    *
    * 它不改变本地 `workingDirectory`、创建目录或工作区归属，也不发目录变化通知；
-   * 但执行世界换了就必须作废在途的 `@` 查询并让选区芯片按主机身份复核。
+   * 但执行世界换了就必须作废在途的 `@` 查询、撤下旧芯片分类并按新主机复查。
    */
   private applyWorkingDirectoryHostProjection(
     scope: SessionScope,
@@ -9630,6 +9630,7 @@ export class ChatController implements vscode.Disposable {
     scope.workingDirectoryHost = next;
     // A → B → A 的 hostId / cwd 会回到旧值，只有单调世代能证明在途结果跨过切换。
     scope.executionHostGeneration += 1;
+    scope.adapter?.invalidateFileKinds();
     this.invalidateExecutionContext(scope, true);
     if (this.managedWorkspaces()) this.emitWorkspaceViews();
     this.deliver(scope.sessionId, {

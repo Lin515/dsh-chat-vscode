@@ -8,6 +8,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { mock } from "node:test";
 import {
   fileChangeKind,
   isNotFoundError,
@@ -16,6 +17,7 @@ import {
   splitPathLineSuffix,
 } from "../src/dsh/fileChange";
 import { HostFileAccess, isExecutionWorldAbsolute, sameExecutionPath } from "../src/dsh/remoteFiles";
+import type { SessionControlFrame, SessionFollowFrame } from "../src/dsh/protocol";
 import { SessionScope } from "../src/dsh/scope";
 import { resolveWorkspacePath } from "../src/shared/workspacePath";
 import { executedCommands, workspace } from "./vscodeTestStub";
@@ -314,6 +316,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       visible(sessionId?: string): { text: string; level: string }[];
     };
     openFollow(): void;
+    projectHost(seq: number, hostId: string): void;
   }
 
   function pathHarness(options: {
@@ -328,7 +331,8 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     /** 非回环外部连接：连接本机可达但执行世界不在本机。 */
     external?: boolean;
     /** 在 stat 发起与收到结果之间控制时序。 */
-    onStat?: (path: string) => void | Promise<void>;
+    onStat?: (path: string, hostId: string | undefined) => void | Promise<void>;
+    followSnapshot?: SessionFollowFrame;
     headless?: boolean;
   }): PathHarness {
     const controller = fileController();
@@ -343,9 +347,9 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         requests.push({ method, args });
         if (method !== "workspaceFiles/stat") return undefined;
         assert.strictEqual("path" in args, false, "0.4.0-alpha.2 起不再发送平铺 path");
-        const path = (args.location as { path?: unknown } | undefined)?.path;
+        const { path, hostId } = args.location as { path?: unknown; hostId?: string };
         assert.ok(typeof path === "string", "workspaceFiles/stat 的目标在 location.path");
-        await options.onStat?.(path);
+        await options.onStat?.(path, hostId);
         if (options.missing?.includes(path)) throw { code: "workspace-file/not-found" };
         if (options.directories?.includes(path)) {
           throw {
@@ -374,7 +378,8 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       async getJson() {
         return undefined;
       },
-      followSession() {
+      followSession(_sessionId: string, handler: { onItem(frame: SessionFollowFrame): void }) {
+        if (options.followSnapshot) handler.onItem(options.followSnapshot);
         return { cancel() {} };
       },
       followJobs() {
@@ -394,6 +399,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       scopes: Map<string, SessionScope>;
       sessionCwds: Map<string, string>;
       openScopeFollow(scope: SessionScope): void;
+      onControlFrame(frame: SessionControlFrame): void;
     };
     internals.connection = "connected";
     internals.client = client;
@@ -429,6 +435,9 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       scope,
       notifications,
       openFollow: () => internals.openScopeFollow(scope),
+      projectHost: (seq, id) => internals.onControlFrame({
+        type: "projection", sessionId: SESSION, seq, changes: [{ key: "workingDirectoryHost", val: { id, cwd: EXEC } }],
+      }),
     };
   }
 
@@ -546,6 +555,100 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     missing.pop();
     await deliver();
     assert.deepStrictEqual(adapter.fileKindsState(), {}, "有效的空分类表仍清除旧记号");
+  }
+
+  // 从跟随开帧到真实控制流投影：同 cwd 换主机不能保留已经发给窗口的旧删除线。
+  {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const stale = Promise.withResolvers<void>();
+    try {
+      const path = join(EXEC, "published-missing.ts");
+      const otherPath = join(EXEC, "other-host-missing.ts");
+      let holdOld = false;
+      let missingOnA = true;
+      const h = pathHarness({
+        followSnapshot: {
+          type: "snapshot", cursor: 1, hasMore: false,
+          header: { id: SESSION, version: 3, createdAt: 1, cwd: CREATE },
+          records: [{ type: "event", event: {
+            type: "deliverables/presented", seq: 1, time: 1, data: { turn: 1, files: [{ path }, { path: otherPath }] },
+          } }],
+          projections: { asOfSeq: 1, values: { workingDirectoryHost: { id: "A", cwd: EXEC } } },
+        },
+        onStat: async (targetPath, hostId) => {
+          if (hostId === "B" && targetPath === otherPath) throw { code: "workspace-file/not-found" };
+          if (hostId !== "A" || targetPath !== path) return;
+          if (holdOld) {
+            await stale.promise;
+            throw { code: "workspace-file/not-found" };
+          }
+          if (missingOnA) throw { code: "workspace-file/not-found" };
+        },
+      });
+      const flush = () => new Promise<void>((done) => setImmediate(done));
+      const classifyAfterDebounce = async () => {
+        mock.timers.tick(250);
+        await flush();
+      };
+      const classifications = () => h.frames.flatMap((frame) => {
+        const patch = frame.patch as { fileKinds?: unknown } | undefined;
+        return frame.type === "patch" && patch?.fileKinds !== undefined ? [patch.fileKinds] : [];
+      });
+      const stats = () => h.requests.filter(({ method }) => method === "workspaceFiles/stat").map(({ args }) => args.location);
+
+      h.openFollow();
+      const adapter = h.scope.adapter;
+      assert.ok(adapter);
+      await classifyAfterDebounce();
+      assert.deepStrictEqual(classifications().at(-1), { [path]: "deleted" }, "跟随开帧按 A 发布删除线");
+      const statBatch = (hostId: string) => [{ hostId, path }, { hostId, path: otherPath }];
+      assert.deepStrictEqual(stats(), statBatch("A"));
+      holdOld = true;
+      adapter.scheduleFileKinds();
+      await classifyAfterDebounce();
+      assert.deepStrictEqual(stats(), [...statBatch("A"), ...statBatch("A")], "A 又有一批等待 Host");
+
+      h.projectHost(2, "B");
+      assert.equal(h.scope.workingDirectoryHost?.id, "B", "采用了同 cwd 的新主机投影");
+      assert.deepStrictEqual(adapter.fileKindsState(), {}, "切换主机立即清空已经发布的旧分类表");
+      assert.deepStrictEqual(classifications().at(-1), {}, "切换同步发空表，不等 B 的 stat 或其他事件");
+      await classifyAfterDebounce();
+      assert.deepStrictEqual(stats().slice(-2), statBatch("B"), "无需新工具事件也会自动按 B 重新分类");
+      assert.deepStrictEqual(classifications().at(-1), { [otherPath]: "deleted" }, "B 发布自己的非空分类表");
+
+      holdOld = false;
+      missingOnA = false;
+      h.projectHost(3, "A");
+      h.projectHost(2, "B");
+      await classifyAfterDebounce();
+      assert.deepStrictEqual(stats().slice(-2), statBatch("A"), "回切仍需重新分类，旧水位不使主机切回 B");
+      const published = classifications();
+      stale.resolve();
+      await flush();
+      assert.deepStrictEqual(adapter.fileKindsState(), {}, "同 cwd 同 ID 的旧 A 不得恢复删除线");
+      assert.deepStrictEqual(classifications(), published, "A→B→A 后丢弃旧 A 整张表，不发迟到 patch");
+
+      const classify = adapter.classifyFiles;
+      assert.ok(classify);
+      missingOnA = true;
+      adapter.classifyFiles = async (paths) => {
+        const kinds = await classify(paths);
+        assert.deepStrictEqual(kinds, { [path]: "deleted" }, "A 的结果已经过控制器复核");
+        h.projectHost(4, "B");
+        adapter.classifyFiles = classify;
+        return kinds;
+      };
+      adapter.scheduleFileKinds();
+      await classifyAfterDebounce();
+      assert.equal(h.scope.workingDirectoryHost?.id, "B", "在适配器发布前切换了主机");
+      assert.deepStrictEqual(classifications(), published, "控制器结算后、适配器发布前切换也拒发旧表");
+      await classifyAfterDebounce();
+      assert.deepStrictEqual(classifications().at(-1), { [otherPath]: "deleted" });
+    } finally {
+      stale.resolve();
+      mock.timers.reset();
+    }
+    console.log("fileChange: 真实主机投影切换立即清表、重分与 ABA 丢弃 ✓");
   }
 
   // (c) openAttachment 的 message.path 回退：同样按会话执行目录解析后再 stat。

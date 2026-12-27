@@ -210,7 +210,7 @@
 - [changesCard.test.ts](<changesCard.test.ts>) — 改动文件卡片三段链路（`workspace/changes` 事件 → `/api/changes.summary` → 渲染）。
 - [changesDiff.test.ts](<changesDiff.test.ts>) — 本轮快照对比（`/api/changes.diff`）的 hunk 校验、两侧文本拼装与「看改动」接线。
 - [produced.test.ts](<produced.test.ts>) — 「本轮产出文件」推导（`producedPath`，按成功的写类调用）。
-- [fileChange.test.ts](<fileChange.test.ts>) — 执行世界存在性三态、本机附件 source 边界、创建目录账本、悬停与打开共用的目录证据、旧 Host 本机补判及执行主机切换时的迟到结果隔离。
+- [fileChange.test.ts](<fileChange.test.ts>) — 执行世界存在性三态、本机附件 source 边界、创建目录账本、悬停与打开共用的目录证据、旧 Host 本机补判；真实主机投影切换立即清表并重分，隔离迟到结果。
 - [remoteFiles.test.ts](<remoteFiles.test.ts>) — 执行世界文件访问：fake transport 驱动 stat / 分页 / 普通文件二进制 `readBytes`（offset/eof/完整性与 range 核对）/ 媒体 `/api/file`、连接关闭、权限不等于 absent、change feed 目标校验、显式 `hostId` 路由（远端不重试平铺、watch 不发、授权/不可用不等于删除）与含主机的资源地址身份。
 - [hostFileRouting.test.ts](<hostFileRouting.test.ts>) — 显式 `hostId` 跨 stat / 分页 read / readBytes / classify / watch 的路由保真：字符串只作本机简写、坏主机不发送、远端不观察也不调用 `/api/file`，主机错误不伪装删除，资源地址区分主机。
 - [mediaRedirect.test.ts](<mediaRedirect.test.ts>) — `DshClient.getBytes` 对 Host 媒体路由的版本化 302：同源跟一次拿到字节、跨源与跳出 `/api/` 的目标整份拒绝且不泄露 cookie（本机 HTTP 对端驱动）。
