@@ -22,6 +22,7 @@ const local = { ...speech.selection, location: "host-local" } as const;
 const cloud = { ...cloudSpeech.selection, location: "cloud" } as const;
 const limits = { maxTextChars: 2000, preferences: { provider: "bing", targetLanguage: "auto" }, availableProviders: ["bing"] };
 const plan = { seq: 12, segments: [{ start: 0, end: 25 }, { start: 25, end: 50 }], dispatchBelowMs: 1500, sampleRate: 24000, voice: "voice" };
+let currentPlan = plan;
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 assert.deepEqual(speechCatalog(speech)?.voice, { status: "ready", selection: local });
@@ -80,7 +81,7 @@ const media = new OfficialMedia({
       options.started();
     });
   },
-}, [0, 0]);
+}, [0, 0], [0]);
 const client: Pick<DshClient, "openStream" | "request"> = {
   openStream(endpoint, args, callbacks) {
     const stream = { endpoint, callbacks, cancelled: false };
@@ -95,7 +96,7 @@ const client: Pick<DshClient, "openStream" | "request"> = {
       if (respond) return await respond() as T;
       if (supported) return limits as T;
     }
-    if (endpoint === "readAloud/plan") return plan as T;
+    if (endpoint === "readAloud/plan") return currentPlan as T;
     if (endpoint === "cotTranslation/translate") return await new Promise<string>((resolve) => { releasedTranslation = resolve; }) as T;
     if (endpoint === "speech/transcribe") return await new Promise<{ text: string }>((resolve) => {
       releaseTranscript = (text) => resolve({ text });
@@ -222,8 +223,9 @@ assert.equal(synthCalls().length, 3, "离开会话即使切回也不能继续使
 releasedTranslation?.("译文");
 await settle();
 assert.ok(!frames.some((frame) => frame.type === "media/translated" && frame.id === 5));
+const closingEpoch = media.snapshot().readAloudEpoch ?? 0;
 media.close();
-assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), {});
+assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), { readAloudEpoch: closingEpoch + 1 });
 const callsBeforeRemote = hits.length;
 media.connect(client, allowsVoiceInput("external", "https://example.org"));
 await settle();
@@ -315,6 +317,68 @@ assert.equal(readers.size, 0);
 pendingAudio.callbacks.onItem({ pcm: "AAA=" });
 assert.equal(reader.state.getSnapshot().reading, null);
 assert.equal(players.at(-1)?.queued, 0);
+
+// 暂时断流不能打断缓冲；恢复时先核验计划，只重试未完整接收的段。
+for (const breakCarrier of [false, true]) {
+  reader.toggle(target);
+  await settle();
+  const buffered = players.at(-1)!;
+  streams.at(-1)!.callbacks.onItem({ pcm: "AAA=" });
+  streams.at(-1)!.callbacks.onEnd?.();
+  await settle();
+  const interrupted = streams.at(-1)!;
+  assert.deepEqual(synthCalls().at(-1)?.args, { request: laterSegment });
+  const follow = streams.findLast((stream) => stream.endpoint === "readAloud/follow")!;
+  const epoch = media.snapshot().readAloudEpoch;
+  if (breakCarrier) media.suspend();
+  else follow.callbacks.onEnd?.();
+  await settle();
+  assert.equal(interrupted.cancelled, true, "断流须释放合成请求");
+  assert.equal(media.snapshot().readAloudEpoch, epoch, "暂时断线不等于撤销续读资格");
+  assert.equal(buffered.closed, false, "临时掉线应先播完缓冲，而不是退出会话");
+  const synthBefore = synthCalls().length;
+  buffered.seconds = 0;
+  await waitReader((state) => state.notice?.kind === "failed");
+
+  if (breakCarrier) media.connect(client, false);
+  const recovered = streams.findLast((stream) => stream.endpoint === "readAloud/follow")!;
+  assert.notEqual(recovered, follow);
+  recovered.callbacks.onItem({ state: "ready" });
+  assert.equal(synthCalls().length, synthBefore, "恢复连接不会自动合成");
+  const planBefore = callsTo("readAloud/plan").length;
+  reader.toggle(target);
+  await settle();
+  assert.equal(callsTo("readAloud/plan").length, planBefore + 1, "同一客户端恢复后必须重取权威计划");
+  assert.deepEqual(synthCalls().slice(synthBefore).map((hit) => hit.args), [{ request: laterSegment }]);
+  streams.at(-1)!.callbacks.onItem({ pcm: "AAA=" });
+  streams.at(-1)!.callbacks.onEnd?.();
+  await settle();
+  players.at(-1)!.seconds = 0;
+  await waitReader((state) => state.reading === null);
+}
+
+media.suspend();
+media.connect(client, false);
+streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
+currentPlan = { ...plan, sampleRate: 16000 };
+const beforeChangedPlan = synthCalls().length;
+media.handle("view", synth(90, laterSegment));
+await settle();
+assert.equal(synthCalls().length, beforeChangedPlan, "计划改变，不得把新 PCM 按旧计划播放");
+assert.deepEqual(frames.at(-1), { type: "media/readFailed", id: 90, error: { code: "readAloud/stale-plan" } });
+currentPlan = plan;
+
+media.handle("view", { type: "media/readPlan", id: 91, ...target });
+await settle();
+media.suspend();
+const previousOwner = media.snapshot().readAloudEpoch;
+media.connect({ ...client }, false); // 即使地址不变，不同客户端也不继承旧计划。
+streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
+assert.notEqual(media.snapshot().readAloudEpoch, previousOwner);
+media.handle("view", synth(92, laterSegment));
+assert.equal(synthCalls().length, beforeChangedPlan);
+assert.deepEqual(frames.at(-1), { type: "media/readFailed", id: 92, error: { code: "readAloud/stale-plan" } });
+await settle();
 observedMediaFrame = undefined;
 
 const noLimits = () => { throw new Error("HTTP 503"); };

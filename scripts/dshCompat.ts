@@ -95,6 +95,10 @@ const CONTRACT_PACKAGES = [
   // 0.1.7-rc.2 起才可管理，扩展自本版起消费它——包名不在清单里，那块契约就没有证据
   // （见 docs/dsh-compat.md 的「已知边界」）。
   "@deepseek-ai/dsh-schedule",
+  // 官方可选媒体端点：朗读、转写和推理翻译分别由这些包导出。
+  "@deepseek-ai/dsh-read-aloud",
+  "@deepseek-ai/dsh-experimental-api-speech-to-text",
+  "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
 ];
 
 // ---------------------------------------------------------------- 官方版本清单
@@ -222,8 +226,11 @@ function loadSnapshot(version: string): ContractSnapshot | undefined {
   const path = snapshotPath(version);
   if (!existsSync(path)) return undefined;
   const snapshot = JSON.parse(readFileSync(path, "utf8")) as ContractSnapshot;
-  // 抽取规则变过（格式版本不同）时当作没有：拿两套规则的结果做差会凭空多出一堆「变化」
-  return snapshot.formatVersion === SNAPSHOT_FORMAT_VERSION ? snapshot : undefined;
+  // 旧清单没采集的新包不同于「已经尝试，但该版本没有发布该包」。前者必须重抓，不能冒充缺失。
+  if (snapshot.formatVersion !== SNAPSHOT_FORMAT_VERSION || !CONTRACT_PACKAGES.every(
+    (pkg) => Object.hasOwn(snapshot.packages, pkg) || snapshot.missing.includes(pkg),
+  )) return undefined;
+  return snapshot;
 }
 
 async function ensureSnapshot(version: string): Promise<ContractSnapshot> {
@@ -410,7 +417,7 @@ async function commandDiff(from: string, to: string): Promise<void> {
   const before = loadSnapshot(from);
   const after = await ensureSnapshot(to);
   if (before === undefined) {
-    process.stderr.write(`缺 ${from} 的快照，先跑：npm run dsh:snapshot -- ${from}\n`);
+    process.stderr.write(`缺 ${from} 的当前契约快照，先跑：npm run dsh:snapshot -- ${from}\n`);
     process.exitCode = 1;
     return;
   }

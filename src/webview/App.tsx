@@ -1200,7 +1200,7 @@ export function App() {
   };
 
   const media = useMemo(() => ({ features: state.mediaFeatures, sessionId: state.session?.id }), [state.mediaFeatures, state.session?.id]);
-  useEffect(() => () => leaveReading(media.sessionId), [media.sessionId, media.features?.readAloud]);
+  useEffect(() => () => leaveReading(media.sessionId), [media.sessionId, media.features?.readAloudEpoch]);
 
   return (
     <FileOpenPolicyContext.Provider value={fileOpen}>

@@ -1504,7 +1504,7 @@ export const MESSAGES = {
   voiceWorkingCloud: { zh: "正在云端识别…", en: "Transcribing in the cloud…" },
   voiceEmpty: { zh: "未识别到语音。", en: "No speech was recognized." },
   voiceSelectionChanged: { zh: "语音识别设置已更改。请重新开始录音。", en: "Speech recognition settings changed. Start recording again." },
-  voiceDraftConflict: { zh: "草稿已更改，未自动插入。", en: "The draft changed. The transcript was not inserted." },
+  voiceDraftConflict: { zh: "未自动插入转写。请检查草稿和选区。", en: "The transcript was not inserted automatically. Check the draft and selection." },
   voiceInsertResult: { zh: "插入识别结果", en: "Insert transcript" },
   voiceDiscardResult: { zh: "丢弃识别结果", en: "Discard transcript" },
   voiceFailed: { zh: "识别失败。请检查 DSH 的语音输入设置。", en: "Could not transcribe audio. Check the voice input settings in DSH." },

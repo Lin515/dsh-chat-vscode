@@ -384,7 +384,7 @@ for (const [path, localOnly, upstreamOnly] of [
   const localOnly = new Set([
     "SessionId", "SynthesisFailureCode", "ReadingTarget", "ReadingSegment", "ReadingPlan",
     "SegmentRequest", "AudioFrame", "SampleRequest", "SnapshotStore", "createSnapshotStore",
-    "ReaderRemoteError", "SYNTHESIS_FAILURE_CODES", "readerRemoteError", "remoteErrorOf",
+    "ReaderRemoteError", "remoteErrorOf",
   ]);
   const declarations = (file: SourceFile) =>
     file.statements.filter((node) => !ts.isImportDeclaration(node));

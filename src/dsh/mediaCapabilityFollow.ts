@@ -1,4 +1,4 @@
-import { DshApiError, endpointRemoved, type DshClient, type StreamHandle } from "./client";
+import type { DshClient, StreamHandle } from "./client";
 
 type Generation = { handle?: StreamHandle };
 type Endpoint = "speech/follow" | "readAloud/follow";
@@ -15,7 +15,7 @@ export class MediaCapabilityFollow {
     private readonly client: Pick<DshClient, "openStream">,
     private readonly endpoint: Endpoint,
     private readonly accept: (value: unknown) => boolean,
-    private readonly down: () => void,
+    private readonly down: (temporary: boolean) => void,
     private readonly retryDelays: readonly number[] = [150, 300, 600, 1200, 2400],
   ) {}
 
@@ -38,14 +38,13 @@ export class MediaCapabilityFollow {
   private open(): void {
     const generation: Generation = {};
     this.generation = generation;
-    const ended = (error?: unknown) => {
+    const ended = (reason: "ended" | "transport" | "remote") => {
       if (this.generation !== generation) return;
       this.generation = undefined;
-      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-      if (code === "stream/socket-closed") {
+      if (reason === "transport") {
         // 等连接控制器在下一条 WebSocket 上重建观察；不抢开、不消费单流的重试次数。
         this.socketLost = true;
-      } else if (typeof code !== "string" || !endpointRemoved(new DshApiError(code, ""))) {
+      } else if (reason === "ended") {
         const backoff = this.retryDelays[this.attempts++];
         if (backoff !== undefined) {
           this.timer = setTimeout(() => {
@@ -54,20 +53,22 @@ export class MediaCapabilityFollow {
           }, backoff);
         }
       }
-      this.down();
+      this.down(reason !== "remote");
     };
     try {
       const handle = this.client.openStream(this.endpoint, {}, {
         onItem: (value) => {
           if (this.generation !== generation) return;
           if (this.accept(value) && this.generation === generation) this.attempts = 0;
-        }, onEnd: ended, onError: ended,
+        },
+        onEnd: () => ended("ended"),
+        onError: (_error, source) => ended(source === "transport" ? "transport" : "remote"),
       });
       // openStream 返回句柄前，同步事件也可能已经结束观察或触发上层 close。
       if (this.generation === generation) generation.handle = handle;
       else handle.cancel();
-    } catch (error) {
-      ended(error);
+    } catch {
+      ended("ended"); // openStream 同步抛出源于本地打开失败，不是远端错误帧。
     }
   }
 }

@@ -3,7 +3,7 @@ import { DshApiError, endpointRemoved, type DshClient } from "./client";
 import type { DshTarget } from "./connectTarget";
 import type { MediaFeatures, MediaFrame, MediaRequest, VoiceSelection } from "../shared/mediaFeatures";
 import { canRecord, selectedProvider } from "../vendor/media/guidance";
-import { readerRemoteError, type ReadingPlan, type ReadingTarget } from "../vendor/media/reader";
+import type { ReadingPlan, ReadingTarget, SynthesisFailureCode } from "../vendor/media/reader";
 import { MediaCapabilityFollow } from "./mediaCapabilityFollow";
 import { MICROPHONE_PCM } from "./microphonePcm";
 import { MicrophoneUnavailable, type NativeRecordingOptions } from "./nativeMicrophone";
@@ -11,6 +11,7 @@ import type { RpcError } from "./protocol";
 
 type Client = Pick<DshClient, "openStream" | "request">;
 type Job = { type: MediaRequest["type"]; abort: AbortController; stop?: AbortController };
+type AuthorizedPlan = { target: ReadingTarget; plan: ReadingPlan; needsValidation: boolean };
 type Capture = { selection: VoiceSelection; maxBytes: number; maxSeconds: number };
 type LimitsRefresh = { abort: AbortController; done: Promise<void>; status: "pending" | "ready" | "absent" | "failed" };
 type Port = {
@@ -88,12 +89,21 @@ export function readingPlan(value: unknown): ReadingPlan | undefined {
   return { seq, sampleRate, voice, dispatchBelowMs, segments: ranges };
 }
 
+const SYNTHESIS_FAILURE_CODES: ReadonlySet<unknown> = new Set<SynthesisFailureCode>([
+  "sign-in-required", "api-key-invalid", "rate-limited", "quota-exceeded",
+  "service-unavailable", "text-rejected", "timeout", "service-error",
+]);
+
 function readingFailure(id: number, failure?: RpcError): Extract<MediaFrame, { type: "media/readFailed" }> {
-  // socket-closed 是本地传输中止，不是官方 Remote 业务拒绝；不向页面发服务端原始错误文本。
-  if (!failure || !word(failure.code) || failure.code === "stream/socket-closed") return { type: "media/readFailed", id };
-  const { code, details } = readerRemoteError(failure.code, failure.details);
-  return { type: "media/readFailed", id, error: details.code === undefined ? { code } : { code, synthesisCode: details.code } };
+  // 不向页面发服务端原始错误文本；载体中断以无业务错误的失败帧表达。
+  if (!failure || !word(failure.code)) return { type: "media/readFailed", id };
+  const { code } = failure;
+  const synthesisCode = record(failure.details).code;
+  return { type: "media/readFailed", id, error: SYNTHESIS_FAILURE_CODES.has(synthesisCode)
+    ? { code, synthesisCode: synthesisCode as SynthesisFailureCode } : { code } };
 }
+
+const stalePlan = (id: number) => readingFailure(id, { code: "readAloud/stale-plan", message: "" });
 
 function isPcmFrame(pcm: unknown): pcm is string {
   if (typeof pcm !== "string" || !pcm.length || pcm.length > 256 * 1024 || pcm.length % 4 !== 0) return false;
@@ -109,6 +119,7 @@ function isReadingJob(job: Job): boolean {
 /** 复用当前认证连接；观察与请求都归属连接及发起视图，切换时集中撤回。 */
 export class OfficialMedia {
   private client?: Client;
+  private suspendedClient?: Client;
   private features: MediaFeatures = {};
   private capture?: Capture;
   private speech?: MediaCapabilityFollow;
@@ -117,7 +128,7 @@ export class OfficialMedia {
   private recording?: Job;
   private readonly jobs = new Map<string, Map<number, Job>>();
   // 每个视图只保留当前计划的授权；失败后可按官方 Reader 的游标重试同一段。
-  private readonly plans = new Map<string, { target: ReadingTarget; plan: ReadingPlan }>();
+  private readonly plans = new Map<string, AuthorizedPlan>();
 
   constructor(
     private readonly port: Port,
@@ -128,7 +139,8 @@ export class OfficialMedia {
   snapshot(): MediaFeatures { return this.features; }
 
   connect(client: Client, voiceAllowed: boolean): void {
-    this.close();
+    if (client !== this.suspendedClient) this.close();
+    this.suspendedClient = undefined;
     this.client = client;
     if (voiceAllowed) {
       this.speech = new MediaCapabilityFollow(client, "speech/follow", (value) => {
@@ -146,9 +158,9 @@ export class OfficialMedia {
     this.reading = new MediaCapabilityFollow(client, "readAloud/follow", (value) => {
       const { state } = record(value);
       const status = state === "ready" ? "ready" : state === "unavailable" || state === "sign-in-required" ? "unavailable" : undefined;
-      this.updateReading(status);
+      this.updateReading(status, status === undefined);
       return status !== undefined;
-    }, () => this.updateReading(undefined), this.followRetryDelays);
+    }, (temporary) => this.updateReading(undefined, temporary), this.followRetryDelays);
     this.refresh();
   }
 
@@ -201,7 +213,20 @@ export class OfficialMedia {
     }
   }
 
+  /** 仅供连接控制器确认同一个已认证客户端正在重连时调用。 */
+  suspend(): void {
+    if (!this.client) return;
+    this.suspendedClient = this.client;
+    this.resetConnection(true);
+  }
+
   close(): void {
+    this.resetConnection(false);
+    this.suspendedClient = undefined;
+  }
+
+  private resetConnection(temporary: boolean): void {
+    const retire = !temporary && (this.client !== undefined || this.suspendedClient !== undefined);
     this.client = undefined;
     this.speech?.close();
     this.reading?.close();
@@ -209,9 +234,10 @@ export class OfficialMedia {
     this.limits?.abort.abort();
     this.limits = undefined;
     this.capture = undefined;
-    for (const view of this.jobs.keys()) this.release(view);
-    this.plans.clear();
-    this.update({ voice: undefined, readAloud: undefined, translation: undefined });
+    this.updateReading(undefined, temporary, retire);
+    // updateReading 已处理朗读；其他媒体请求不跨物理连接重放。
+    for (const jobs of this.jobs.values()) for (const job of jobs.values()) job.abort.abort();
+    this.update({ voice: undefined, translation: undefined });
   }
 
   release(view: string, notify = false): void {
@@ -236,18 +262,24 @@ export class OfficialMedia {
     for (const view of this.jobs.keys()) this.cancelRecording(view);
   }
 
-  private updateReading(status: MediaFeatures["readAloud"]): void {
+  private updateReading(status: MediaFeatures["readAloud"], temporary = false, retire = false): void {
+    let epoch = this.features.readAloudEpoch;
     if (status !== "ready") {
-      this.plans.clear();
+      if (temporary) {
+        for (const authorized of this.plans.values()) authorized.needsValidation = true;
+      } else {
+        if (retire || this.plans.size || this.features.readAloud === "ready") epoch = (epoch ?? 0) + 1;
+        this.plans.clear();
+      }
       for (const [view, jobs] of this.jobs) {
         for (const [id, job] of jobs) {
           if (!isReadingJob(job)) continue;
           job.abort.abort();
-          this.port.emit(view, { type: "media/cancelled", id });
+          this.port.emit(view, temporary ? readingFailure(id) : { type: "media/cancelled", id });
         }
       }
     }
-    this.update({ readAloud: status });
+    this.update({ readAloud: status, readAloudEpoch: epoch });
   }
 
   private update(patch: Partial<MediaFeatures>): void {
@@ -366,52 +398,73 @@ export class OfficialMedia {
         const plan = readingPlan(await client.request("readAloud/plan", { target }, 30_000, signal));
         if (signal.aborted) return;
         if (!plan || this.port.session(view) !== session || !this.port.canRead(session, messageId)) { fail(); return; }
-        this.plans.set(view, { target, plan });
+        this.plans.set(view, { target, plan, needsValidation: false });
         emit({ type: "media/readPlan", id, plan });
       })().catch((error: unknown) => emit(readingFailure(id, error instanceof DshApiError ? error : undefined))).finally(remove);
     } else if (request.type === "media/readSynthesize") {
       const { sessionId, messageId, seq, voice, start, end } = record(request.request);
       const authorized = this.plans.get(view);
-      if (this.features.readAloud !== "ready" || !session || session !== sessionId || !word(messageId)
+      if (this.features.readAloud !== "ready") { fail(); remove(); return; }
+      if (!session || session !== sessionId || !word(messageId)
         || authorized?.target.sessionId !== session || authorized.target.messageId !== messageId
         || !this.port.canRead(session, messageId) || authorized.plan.seq !== seq || authorized.plan.voice !== voice
         || !integer(start, 0) || !integer(end, start + 1)
         || !authorized.plan.segments.some((segment) => segment.start === start && segment.end === end)) {
         // 丢失或过期的授权要让 Reader 丢弃旧计划；下一次点击才会重新计划。
-        emit(readingFailure(id, { code: "readAloud/stale-plan", message: "" }));
+        emit(stalePlan(id));
         remove();
         return;
       }
-      let bytes = 0;
-      let done = false;
-      let stream: ReturnType<Client["openStream"]> | undefined;
-      const finish = (cancel: boolean, frame?: MediaFrame) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timeout);
-        signal.removeEventListener("abort", abortStream);
-        if (cancel) stream?.cancel();
-        remove();
-        if (frame) emit(frame);
+      const startStream = () => {
+        let bytes = 0;
+        let done = false;
+        let stream: ReturnType<Client["openStream"]> | undefined;
+        const finish = (cancel: boolean, frame?: MediaFrame) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timeout);
+          signal.removeEventListener("abort", abortStream);
+          if (cancel) stream?.cancel();
+          remove();
+          if (frame) emit(frame);
+        };
+        const abortStream = () => finish(true);
+        const timeout = setTimeout(() => finish(true, readingFailure(id)), 180_000);
+        signal.addEventListener("abort", abortStream, { once: true });
+        try {
+          stream = client.openStream("readAloud/synthesize", { request: { sessionId, messageId, seq, voice, start, end } }, {
+            onItem: (value) => {
+              if (done) return;
+              const { pcm } = record(value);
+              if (!isPcmFrame(pcm) || (bytes += pcm.length) > 192 * 1024 * 1024) {
+                finish(true, readingFailure(id)); return;
+              }
+              emit({ type: "media/audio", id, pcm });
+            },
+            onEnd: () => finish(false, bytes ? { type: "media/readEnd", id } : readingFailure(id)),
+            onError: (error, source) => finish(false, readingFailure(id, source === "transport" ? undefined : error)),
+          });
+          if (done) stream.cancel(); // 也允许适配器在 openStream 返回前同步结束。
+        } catch { finish(true, readingFailure(id)); }
       };
-      const abortStream = () => finish(true);
-      const timeout = setTimeout(() => finish(true, readingFailure(id)), 180_000);
-      signal.addEventListener("abort", abortStream, { once: true });
-      try {
-        stream = client.openStream("readAloud/synthesize", { request: { sessionId, messageId, seq, voice, start, end } }, {
-          onItem: (value) => {
-            if (done) return;
-            const { pcm } = record(value);
-            if (!isPcmFrame(pcm) || (bytes += pcm.length) > 192 * 1024 * 1024) {
-              finish(true, readingFailure(id)); return;
-            }
-            emit({ type: "media/audio", id, pcm });
-          },
-          onEnd: () => finish(false, bytes ? { type: "media/readEnd", id } : readingFailure(id)),
-          onError: (error) => finish(false, readingFailure(id, error)),
-        });
-        if (done) stream.cancel(); // 也允许适配器在 openStream 返回前同步结束。
-      } catch { finish(true, readingFailure(id)); }
+      if (!authorized.needsValidation) { startStream(); return; }
+      // 同一连接恢复后也要重新验证：另一进程可能在同地址启动，或者服务端配置、消息已变。
+      void (async () => {
+        const fresh = readingPlan(await client.request("readAloud/plan", { target: authorized.target }, 30_000, signal));
+        if (signal.aborted) return;
+        if (this.client !== client || this.plans.get(view) !== authorized || this.port.session(view) !== session
+          || !this.port.canRead(session, messageId) || !fresh || JSON.stringify(fresh) !== JSON.stringify(authorized.plan)) {
+          if (this.plans.get(view) === authorized) this.plans.delete(view);
+          emit(stalePlan(id));
+          remove();
+          return;
+        }
+        authorized.needsValidation = false;
+        startStream();
+      })().catch((error: unknown) => {
+        emit(readingFailure(id, error instanceof DshApiError ? error : undefined));
+        remove();
+      });
     }
   }
 }

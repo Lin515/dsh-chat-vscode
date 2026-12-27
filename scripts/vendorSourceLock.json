@@ -369,12 +369,12 @@
         "sha256": "10518aa13aa27b11c2f51824273751492f7a7c0615af5178e2689893bec2f66a"
       },
       "upstreamNormalizedSha256": "a02902b1e242dec238bffbbaf05a1c8b8cdf7e19e81c646bdffc2d96eaaffb51",
-      "vendorNormalizedSha256": "f63ef035dd54c20f1defc744ec70a80bc5c9510e37f10fddf91b44a128fc34b5",
+      "vendorNormalizedSha256": "750577c35a04a7d440d097e68092740d2761521cc2be3794b44570890207a8e5",
       "relation": "verbatim",
       "declaredEdits": [
         "类型壳：将上游跨包的 ReadingTarget / ReadingPlan / ReadingSegment / SegmentRequest / AudioFrame / SampleRequest / SessionId / SynthesisFailureCode 换成本文件内的结构声明（品牌标识收为 string）",
         "依赖适配：将 @deepseek-ai/dsh-client-store 的 SnapshotStore / createSnapshotStore 换成本地最小同步快照存储（仅 getSnapshot / subscribe / set）",
-        "依赖适配：将 @deepseek-ai/dsh-typert-protocol 的 remoteErrorOf 换成本地同形结构识别，并导出 readerRemoteError 工厂供宿主转交线错误代码与窄化后的 details.code"
+        "依赖适配：将 @deepseek-ai/dsh-typert-protocol 的 remoteErrorOf 换成本地同形结构识别；错误载荷由扩展适配层转换"
       ]
     },
     "src/vendor/media/guidance.ts": {

@@ -64,7 +64,7 @@ read2.callbacks.onItem({ state: "ready" });
 assert.equal(media.snapshot().readAloud, "ready");
 assert.deepEqual(fake.requests, ["cotTranslation/limits"], "恢复单条流不会刷新其他能力");
 
-voice1.callbacks.onError?.({ code: "gateway/internal", message: "temporary" });
+voice1.callbacks.onEnd?.();
 assert.equal(recording?.aborted, true, "失去语音能力即撤回在途录音");
 assert.deepEqual(frames.at(-1), { type: "media/cancelled", id: 1 });
 assert.equal(media.snapshot().voice, undefined);
@@ -81,9 +81,21 @@ const voice3 = fake.streams.at(-1)!;
 assert.equal(voice3.endpoint, "speech/follow");
 assert.notEqual(voice3, voice2, "配置变化后可重新探测缺失端点");
 
-voice3.callbacks.onError?.({ code: "stream/socket-closed", message: "disconnected" });
+voice3.callbacks.onError?.({ code: "gateway/internal", message: "remote procedure failed" });
+await delay(0);
+assert.equal(fake.streams.at(-1), voice3, "服务端错误不会被当成本地载体故障重试");
 media.refresh();
-assert.equal(fake.streams.at(-1), voice3, "socket 断线不抢先重开");
+const voice4 = fake.streams.at(-1)!;
+assert.notEqual(voice4, voice3);
+voice4.callbacks.onError?.({ code: "stream/socket-closed", message: "同名远端错误仍属远端错误" });
+await delay(0);
+assert.equal(fake.streams.at(-1), voice4);
+media.refresh();
+const voice5 = fake.streams.at(-1)!;
+assert.notEqual(voice5, voice4, "服务端错误码不能把逻辑流锁在物理断线态");
+voice5.callbacks.onError?.({ code: "stream/socket-closed", message: "disconnected" }, "transport");
+media.refresh();
+assert.equal(fake.streams.at(-1), voice5, "socket 断线不抢先重开");
 read2.callbacks.onEnd?.(); // 留下一个应该被重连撤销的定时器。
 media.connect(fake.client, true);
 const reopenCount = fake.streams.length;

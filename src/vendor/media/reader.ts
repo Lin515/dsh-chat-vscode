@@ -3,7 +3,7 @@
  * Copyright (c) 2026 DeepSeek，MIT。
  * 上游文件：packages/experimental/client-ui-read-aloud/src/client/reader.ts。
  * 只做类型与最小依赖适配，来源锁逐条登记：跨包类型就地声明；SnapshotStore / createSnapshotStore
- * 换成本地最小同步实现；remoteErrorOf 换成本地同形识别并提供 readerRemoteError 工厂。
+ * 换成本地最小同步实现；remoteErrorOf 换成本地同形识别。
  * Reader 状态机与函数体保持官方原文。
  */
 
@@ -92,30 +92,11 @@ function createSnapshotStore<T>(init: T): SnapshotStore<T> {
   }
 }
 
-/** 宿主转交 DSH 线错误的结构化载体；remoteErrorOf 只认这个标记。 */
+/** Reader 消费的官方 RemoteError 结构。 */
 export interface ReaderRemoteError {
   readonly isDSHRemoteError: true
   readonly code: string
   readonly details: { readonly code?: SynthesisFailureCode }
-}
-
-const SYNTHESIS_FAILURE_CODES: ReadonlySet<string> = new Set<SynthesisFailureCode>([
-  'sign-in-required', 'api-key-invalid', 'rate-limited', 'quota-exceeded',
-  'service-unavailable', 'text-rejected', 'timeout', 'service-error',
-])
-
-/**
- * 宿主把 DshApiError 或流 RpcError 的 code 与 details 交给 Reader 的入口。
- * 只保留官方合成失败类，其余 details 字段不收。
- */
-export function readerRemoteError(code: string, details?: unknown): ReaderRemoteError {
-  const raw = typeof details === 'object' && details !== null
-    ? (details as { readonly code?: unknown }).code
-    : undefined
-  const synthesis = typeof raw === 'string' && SYNTHESIS_FAILURE_CODES.has(raw)
-    ? raw as SynthesisFailureCode
-    : undefined
-  return { isDSHRemoteError: true, code, details: synthesis === undefined ? {} : { code: synthesis } }
 }
 
 /** 官方 remoteErrorOf 的结构识别（跨 realm 不用 instanceof）。 */

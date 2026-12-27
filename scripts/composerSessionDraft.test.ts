@@ -228,6 +228,14 @@ for (const raw of ["@[未绑定](dsh-session:%%%%)", "@[普通](https://example.
 {
   const untouched = token("Keep", "keep");
   const draft = model(`${token("Replace", "remove")} ${untouched}`);
+  for (const [start, end] of [[1, 4], [1, 1], [0, 3], [3, 9], [8, 8]]) {
+    const anchor = draft.captureInsertion(start, end);
+    assert.equal(draft.insertionEdit(anchor, draft.text.slice(start, end) || "insert"), undefined,
+      "异步转写不能部分覆盖已绑定会话引用，即使替换文字相同");
+  }
+  assert.equal(draft.insertionEdit(draft.captureInsertion(0, 8), "\uFFFC"), undefined, "不可见结果不删除整颗引用");
+  assert.equal(draft.insertionEdit(draft.captureInsertion(8, 8), " insertion")?.value, "@Replace insertion @Keep");
+  assert.deepEqual(draft.targetAt(2), target("remove"));
   const edit = draft.insertionEdit(draft.captureInsertion(0, "@Replace".length), "dictation");
   assert.ok(edit);
   assert.equal(draft.write(edit.value, edit.caret, edit.range).raw, `dictation ${untouched}`, "只移除选区里的引用绑定");

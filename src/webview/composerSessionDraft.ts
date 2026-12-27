@@ -42,12 +42,17 @@ export class ComposerSessionDraft {
     return { draft: this, revision: this.revision, start, end };
   }
 
-  /** 与官方 `insertAsyncText` 一致：直接替换该区间，除掉编辑器的引用占位符，不补空格。 */
+  /** 与官方异步插入一样，清理引用占位符，不把已绑定的引用拆开替换。 */
   insertionEdit(anchor: DraftInsertion, text: string): { value: string; caret: number; range: DraftEditRange } | undefined {
     const { start, end } = anchor;
     if (anchor.draft !== this || anchor.revision !== this.revision || !Number.isInteger(start) || !Number.isInteger(end)
       || start < 0 || end < start || end > this.text.length) return undefined;
     const clean = text.replace(/[\uE100-\uE11D\uFFFC]/gu, "");
+    if (this.blocks.some((block) => block.token !== undefined && (
+      (end > block.start && start < block.end && (start > block.start || end < block.end))
+      || (start === block.end && clean !== "" && !/^\s/u.test(clean))
+    ))) return undefined;
+    if (!clean) return undefined; // 只有不可见占位符的结果不删除选中的正文或引用。
     return { value: this.text.slice(0, start) + clean + this.text.slice(end), caret: start + clean.length, range: { start, end } };
   }
 

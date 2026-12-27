@@ -16,6 +16,8 @@ export interface TranslationPreferences {
 export interface MediaFeatures {
   voice?: { status: "ready"; selection: VoiceSelection } | { status: "unavailable" };
   readAloud?: "ready" | "unavailable";
+  /** 只在授权永久撤回时变化；临时断流不清除 Reader 的续读落点。 */
+  readAloudEpoch?: number;
   translation?: TranslationPreferences & { maxTextChars: number };
 }
 

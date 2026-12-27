@@ -4340,7 +4340,7 @@ export class ChatController implements vscode.Disposable {
         // 用户叫停过就不复活（那时 client 也该已经 dispose，这里是第二道防线）。
         if (!this.attempts.autoReconnect) return;
         this.attempts.markRetry(true);
-        this.setConnection("connecting", state === "disconnected" ? "@connectionLost" : undefined);
+        this.setConnection("connecting", "@connectionLost", true);
       });
       // 接管这一轮建好的客户端。**接管失败 = 这一轮已经不作数**（换目标 / 用户叫停 /
       // 窗口释放）：客户端已被账本收掉，当前那条连接一个字都没动，这里立刻放弃。
@@ -5298,14 +5298,16 @@ export class ChatController implements vscode.Disposable {
     });
   }
 
-  private setConnection(state: "connecting" | "connected" | "disconnected" | "error" | "stopped", detail?: string): void {
+  private setConnection(state: "connecting" | "connected" | "disconnected" | "error" | "stopped", detail?: string, reconnectingSameClient = false): void {
     // 终态就是连接生命周期的终结：明文许可与挂起确认一并作废。即使状态早已是同一终态，
     // 也要让其间新启动的显式动作（如 setToken 等待输入 / 确认）的迟到应答失效。
     if (state === "error" || state === "stopped") this.resetPlaintextConsent();
     if (state === "disconnected" || state === "error" || state === "stopped") this.cancelAllFileOpenPrompts(true);
+    if (state === "error" || state === "stopped") this.media?.close();
     // 自动重连的断线窗口里，旧 HTTP 请求可能先于下一次 connected 回调返回。
     if (this.connection === "connected" && state !== "connected") {
-      this.media?.close();
+      if (reconnectingSameClient) this.media?.suspend();
+      else if (state !== "error" && state !== "stopped") this.media?.close();
       // 不能等到 onConnected 重开流：同一 client 的旧回执和重试定时器此刻就须失效。
       this.followGenerations.clear();
       for (const scope of this.scopes.values()) this.resetFollowPreset(scope);

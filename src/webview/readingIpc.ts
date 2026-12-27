@@ -1,6 +1,6 @@
 import type { HostToWebview } from "../shared/ipc";
 import type { MediaFrame, MediaRequest } from "../shared/mediaFeatures";
-import { readerRemoteError, type ReaderPorts } from "../vendor/media/reader";
+import type { ReaderPorts, ReaderRemoteError } from "../vendor/media/reader";
 
 type ReadRequest = Extract<MediaRequest, { type: "media/readPlan" | "media/readSynthesize" }>;
 type ReadFrame = Extract<MediaFrame, { type: "media/audio" | "media/readPlan" | "media/readEnd" | "media/readFailed" | "media/cancelled" }>;
@@ -51,7 +51,9 @@ export function readingIpc(port: ReadingIpc): Pick<ReaderPorts, "plan" | "synthe
           if (signal.aborted) return;
           if (frame.type === "media/readFailed") {
             if (!frame.error) throw new Error("Reading request failed");
-            throw readerRemoteError(frame.error.code, { code: frame.error.synthesisCode });
+            throw {
+              isDSHRemoteError: true, code: frame.error.code, details: { code: frame.error.synthesisCode },
+            } satisfies ReaderRemoteError;
           }
           if (frame.type !== "media/cancelled") yield frame;
         }

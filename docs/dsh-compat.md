@@ -221,10 +221,9 @@ npm run dsh:diff -- <旧版本> <新版本>   # 只求差
   「当时是怎么判的」。同一台机器上换会话接着核对时，先看这个目录里有没有目标版本的快照。
 - 消费面从仓库已有的唯一登记点推出来（`projectionIngest` 的投影键、`protocol.ts` 的三个事件表、
   源码里的端点字面量），**不另立清单**。
-- **新消费一个官方包时**：把包名补进 `scripts/dshCompat.ts` 的 `CONTRACT_PACKAGES`，**并重抓一次
-  基准快照**（`ensureSnapshot` 见到同名快照就直接复用，不重抓的话新包不会进那份快照，下一次
-  `dsh:check` 会报一条 `package-added`）。`0.2.1-alpha.2` 加入 `@deepseek-ai/dsh-schedule`
-  （自动化任务）时就是这么做的：删掉本地那份快照再 `npm run dsh:snapshot -- 0.2.1-alpha.2`。
+- **新消费一个官方包时**：把包名补进 `scripts/dshCompat.ts` 的 `CONTRACT_PACKAGES`，并用
+  `npm run dsh:snapshot -- <基准版本>` 刷新。旧快照未采集新增的包时会自动重抓，不必手工删除；
+  已采集但该版未发布的包仍记录为 `missing`。可选媒体的兼容检查覆盖 `readAloud/*`、`speech/*` 与 `cotTranslation/*`。
 - 执行目录适配消费 `@deepseek-ai/dsh-working-directory`，已加入包清单；投影值为 `string | null`，缺失回退会话创建目录。工作区归属与执行目录分离的消费规则见[投影设计的执行目录](<design-projections.md#执行目录>)。
 - 文件路径的目标消费规则见[文件路径](<design-paths.md>)：正文相对链接与图片用动作时的执行目录（缺失时回退创建目录），工具目标 / 终端目录用执行时记录值，改动清单用固定根；文件内容与存在性由执行世界裁决。推进基准时人工复核 `dsh-util-workspace-path` 的文件地址与媒体 URL、`dsh-client-ui-chat` 的 `sessionFilePath`、`dsh-client-ui-primitives` 的 `parseFileLink`、`dsh-client-ui-tool` 的 `recordedAbsolutePath` / `toolRowModel` / `terminalCardModel`、`dsh-client-ui-deliverables` 的 `mutationResultPath` / `producedFileMentions` / `handleChangesOpen`、`dsh-workspace-changes` 的 `durablePathOf` 与 recorder 根，以及工作区文件 API 和 `/api/file` 的执行世界读取权限。类型快照不能替代这些行为判据。
 - 报告里出现 `⚠ 有 N 个包没取到` 时必须人工确认：缺证据不等于没影响。

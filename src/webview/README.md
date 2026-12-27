@@ -9,9 +9,9 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [state.ts](<state.ts>) — ChatState reducer、patch 与派生状态。
 - [bridge.ts](<bridge.ts>) — acquireVsCodeApi 单例、IPC、状态持久化与可见页面的扩展宿主探测。
 - [mediaContext.ts](<mediaContext.ts>) — 本视图的已确认能力 / 会话及媒体 IPC 请求序号。
-- [voiceInput.tsx](<voiceInput.tsx>) — 录音工具栏和转写选区；官方波形绘制从宿主 PCM 振厅读数。
+- [voiceInput.tsx](<voiceInput.tsx>) — 录音工具栏和转写选区；选区不能安全写回时保留转写供手动插入。官方波形绘制从宿主 PCM 振厅读数。
 - [readAloud.tsx](<readAloud.tsx>) — 绑定官方 Reader 和 PCM 播放器，处理朗读按钮与会话离开。
-- [readingIpc.ts](<readingIpc.ts>) — 将宿主朗读计划和 PCM 帧适配为 Reader 的 Promise / AsyncIterable，不参与调度或重试。
+- [readingIpc.ts](<readingIpc.ts>) — 将宿主朗读计划、PCM 帧与错误适配为 Reader 的 Promise / AsyncIterable，不参与调度或重试。
 - [reasoningTranslation.tsx](<reasoningTranslation.tsx>) — 把官方分段翻译控制器接到宿主 IPC、已确认配置与展开控件。
 - [texts.ts](<texts.ts>) — 按宿主语言取词典与 Texts 上下文。
 - [messages.ts](<messages.ts>) — @key / 中英文案唯一登记，原生通知标 vscode:true。

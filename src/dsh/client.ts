@@ -102,7 +102,8 @@ export interface StreamHandle {
 interface StreamCallbacks {
   onItem: (value: unknown) => void;
   onEnd?: () => void;
-  onError?: (error: RpcError) => void;
+  /** 只有客户端观察到物理连接中断才标记 transport，服务端错误码不能代替它。 */
+  onError?: (error: RpcError, source?: "transport") => void;
 }
 
 /**
@@ -549,7 +550,7 @@ export class DshClient {
     const streams = [...this.streams.values()];
     this.streams.clear();
     for (const stream of streams) {
-      stream.onError?.({ code: "stream/socket-closed", message: "连接已断开" });
+      stream.onError?.({ code: "stream/socket-closed", message: "连接已断开" }, "transport");
     }
   }
 
