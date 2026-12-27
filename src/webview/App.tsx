@@ -75,7 +75,8 @@ import {
 } from "./workspaceEntry";
 import { SessionMark, sessionMarkKind } from "./sessionMark";
 import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
-import { MediaContext, stopReading } from "./mediaControls";
+import { MediaContext } from "./mediaContext";
+import { stopReading } from "./readAloud";
 import { CommandLinksContext, type CommandMenuRequest } from "./commandLinks";
 import type { SubagentTreeView, SubagentView } from "../shared/chat";
 

@@ -6,6 +6,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import { panelTabTitle } from "../shared/chat";
+import { readingTarget } from "../shared/readingTarget";
 import { attachmentUploadBlock } from "../shared/attachmentGate";
 import type {
   Attachment,
@@ -11760,7 +11761,7 @@ export class ChatController implements vscode.Disposable {
     emit: (viewId, frame) => this.emitToView(viewId, frame),
     session: (viewId) => this.viewSessions.get(viewId),
     canRead: (sessionId, messageId) => this.scopes.get(sessionId)?.adapter?.snapshotMessages().some(
-      (message) => !message.streaming && message.readingMessageId === messageId,
+      (message) => readingTarget(message) === messageId,
     ) === true,
     record: recordDesktopMicrophone,
   });

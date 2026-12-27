@@ -963,13 +963,13 @@ function useCompletion(
   const insertion = useMemo<ComposerInsertionPort>(() => ({
     capture() {
       const node = ref.current;
-      return node ? latest.current.sessionDraft?.captureInsertion(node.selectionEnd) : undefined;
+      return node ? latest.current.sessionDraft?.captureInsertion(node.selectionStart, node.selectionEnd) : undefined;
     },
     insert(text, anchor, focus = false) {
       const node = ref.current;
-      const at = anchor && latest.current.sessionDraft?.insertionOffset(anchor);
-      if (!node || at === undefined) return false;
-      const written = insertAt(text, at);
+      const edit = anchor && latest.current.sessionDraft?.insertionEdit(anchor, text);
+      if (!node || !edit) return false;
+      const written = writeDraft(edit.value, edit.caret, edit.range);
       // 与显式命令插入一样先同步文本域，避免下一帧回调覆盖后来移动的光标。
       node.value = written.text;
       node.setSelectionRange(written.caret, written.caret);
@@ -977,7 +977,7 @@ function useCompletion(
       return true;
     },
     focus() { ref.current?.focus(); },
-  }), [ref, insertAt]);
+  }), [ref, writeDraft]);
 
   // textarea 的 input 没有可靠的旧选区；在原生 beforeinput 中捕获，避免重复标题串绑。
   const beforeEdit = useRef<DraftEditRange | undefined>();

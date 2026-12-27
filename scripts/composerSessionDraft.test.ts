@@ -202,25 +202,35 @@ for (const raw of ["@[未绑定](dsh-session:%%%%)", "@[普通](https://example.
   assert.deepEqual(draft.targetAt(4), target("other"));
 }
 
-// 转写固定开录位置。改字后改回、同字串会话切换和只发附件都不能使锚点重新有效。
+// 转写替换开录选区，不加空格；改字后改回、切换会话和只发附件都使锚点失效。
 {
-  const draft = model("before after");
-  const recordedAt = draft.captureInsertion(6);
-  assert.equal(draft.captureInsertion(12).at, 12, "用户后来移动了光标");
+  const draft = model("before[replace]after");
+  const recorded = draft.captureInsertion(6, 15);
+  draft.captureInsertion(20, 20); // 后来移动光标并不更改之前捕获的选区。
   draft.sync(draft.raw, "owner");
-  assert.equal(draft.insertionOffset(recordedAt), 6, "草稿回声不影响开录位置");
-  draft.write("before edited after", 14);
-  draft.write("before after", 12);
-  assert.equal(draft.insertionOffset(recordedAt), undefined, "改回相同字符不是同一版草稿");
-  const fresh = draft.captureInsertion(12);
-  assert.equal(draft.insertionOffset(fresh), 12, "显式插入可以用新草稿的当前光标");
-  assert.equal(model(draft.raw).insertionOffset(fresh), undefined, "新会话不能接收旧会话的结果");
+  assert.deepEqual(draft.insertionEdit(recorded, "新\uFFFC字"), {
+    value: "before新字after", caret: 8, range: { start: 6, end: 15 },
+  }, "草稿回声不影响开录选区，编辑器占位符不写入");
+  draft.write("edited", 6);
+  draft.write("before[replace]after", 20);
+  assert.equal(draft.insertionEdit(recorded, "新字"), undefined, "改回相同字符不是同一版草稿");
+  const fresh = draft.captureInsertion(20, 20);
+  assert.equal(draft.insertionEdit(fresh, "！")?.value, "before[replace]after！", "手动恢复使用当前光标");
+  assert.equal(model(draft.raw).insertionEdit(fresh, "！"), undefined, "新会话不能接收旧会话的结果");
   draft.sync(draft.raw, "other");
-  assert.equal(draft.insertionOffset(fresh), undefined);
+  assert.equal(draft.insertionEdit(fresh, "！"), undefined);
   const empty = model("");
-  const beforeAttachmentSend = empty.captureInsertion(0);
+  const beforeAttachmentSend = empty.captureInsertion(0, 0);
   empty.markSubmitted();
-  assert.equal(empty.insertionOffset(beforeAttachmentSend), undefined, "正文仍然为空也必须检测到已发送");
+  assert.equal(empty.insertionEdit(beforeAttachmentSend, "！"), undefined, "正文仍然为空也必须检测到已发送");
+}
+
+{
+  const untouched = token("Keep", "keep");
+  const draft = model(`${token("Replace", "remove")} ${untouched}`);
+  const edit = draft.insertionEdit(draft.captureInsertion(0, "@Replace".length), "dictation");
+  assert.ok(edit);
+  assert.equal(draft.write(edit.value, edit.caret, edit.range).raw, `dictation ${untouched}`, "只移除选区里的引用绑定");
 }
 
 // 真 hook 的 Enter 选中和 onChange：写回、持久化仍发确定性 token，光标在显示域。

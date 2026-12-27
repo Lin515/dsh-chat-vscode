@@ -55,7 +55,7 @@ import { ApprovalCard, PlanReviewCard, QuestionCard, formatTps } from "./Rows";
 import { ApprovalQuestionCard } from "./ApprovalQuestionCard";
 import type { PendingInteraction } from "../pendingInteraction";
 import { useComposerCompletion } from "../composerCompletion";
-import { useVoiceInput } from "../mediaControls";
+import { useVoiceInput } from "../voiceInput";
 import { consumeEscape } from "../escapeOwner";
 import { clickGestureHandler, sendButtonView, watchModifierKeys } from "../composerSend";
 import {

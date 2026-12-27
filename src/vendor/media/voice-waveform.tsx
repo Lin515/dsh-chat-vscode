@@ -1,12 +1,14 @@
 /**
- * 同步自 DSH dsh-v0.4.0-rc.1 的 packages/experimental/client-ui-voice-input/src/client/Waveform.tsx。
- * Copyright (c) 2026 DeepSeek，MIT。仅将录音器类型缩到 amplitude()，样式接入扩展主题。
+ * 【vendor】@deepseek-ai/dsh-experimental-client-ui-voice-input，dsh-v0.4.0-rc.1。
+ * Copyright (c) 2026 DeepSeek，MIT。
+ * 上游文件：packages/experimental/client-ui-voice-input/src/client/Waveform.tsx。
+ * Recording 仅保留绘制器实际消费的 amplitude()；CSS module 类名换成扩展样式类。
  */
 import { useEffect, useRef } from 'react'
 
 type Recording = { amplitude(): number }
 
-/** 实时音量历史：静音显示为点线。 */
+/** Render recent measured microphone levels; silent audio remains a dotted baseline. */
 export function Waveform({ recording, label }: { readonly recording: Recording | undefined; readonly label: string }) {
   const svg = useRef<SVGSVGElement>(null)
   useEffect(() => {

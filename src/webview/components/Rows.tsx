@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { post } from "../bridge";
-import { useReasoningTranslation } from "../mediaControls";
+import { useReasoningTranslation } from "../reasoningTranslation";
 import { useCommandLinks } from "../commandLinks";
 import { consumeEscape } from "../escapeOwner";
 import type {

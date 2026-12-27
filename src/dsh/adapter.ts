@@ -42,6 +42,7 @@ import {
   questionKeyOf,
 } from "../shared/toolQuestion";
 import { approvalIntentOf } from "../shared/questionIntent";
+import { isRecord } from "../shared/jsonValue";
 import { isAbsoluteWorkspacePath } from "../shared/workspacePath";
 import { readRangeFromMeta, readRangeFromOutput } from "./readRange";
 import { applyNextStepSplice, claimedByNextStep, type InboxState } from "./inboxClaim";
@@ -644,9 +645,11 @@ function adoptDurableText(
   segment: Extract<Segment, { kind: "text" | "thinking" }>,
   text: string,
   step: number,
+  readingMessageId?: string,
 ): void {
   segment.step = step;
   segment.text = text;
+  if (segment.kind === "text" && readingMessageId !== undefined) segment.readingMessageId = readingMessageId;
   delete segment.streaming;
 }
 
@@ -2601,11 +2604,11 @@ export class SessionAdapter {
     let at = message.segments.findIndex((segment) => segment.kind === "tool" && segment.step === step);
     if (at < 0) at = message.segments.length;
 
-    const content = Array.isArray(wire?.content) ? (wire!.content as ContentBlock[]) : [];
-    if (content.some((block) => block.type === "text" && block.text.trim() !== "")) {
-      message.readingMessageId = typeof wire?.id === "string" && wire.id ? wire.id : undefined;
-    }
-    for (const block of content) {
+    const content: readonly unknown[] = Array.isArray(wire?.content) ? wire.content : [];
+    const readingMessageId = typeof wire?.id === "string" && wire.id.trim() ? wire.id : undefined;
+    for (const value of content) {
+      if (!isRecord(value)) continue;
+      const block = value;
       if (block.type === "text" || block.type === "reasoning") {
         /**
          * **空白的正文 / 思考块什么都不画**。
@@ -2624,15 +2627,16 @@ export class SessionAdapter {
          * 多出成百条「未知内容块 · reasoning」，而官方一条都不显示（实测 456 份日志里
          * 407 个空思考块 + 21 个空正文块；某个会话单是空思考块就 256 条，全部带非空签名）。
          */
-        if (!block.text.trim()) continue;
+        if (typeof block.text !== "string" || !block.text.trim()) continue;
         // 有叠加层就地接管（段 id 不动，界面组件不重挂）；没有（重放、没开流式）
         // 才另推一条 durable 段。内容取**原文**，不用判空用的 trim 结果。
         const live = block.type === "text" ? reclaimed.text.shift() : reclaimed.thinking.shift();
-        if (live) adoptDurableText(live, block.text, step);
+        if (live) adoptDurableText(live, block.text, step, readingMessageId);
         else if (block.type === "text") {
           this.pushSegment(
             message,
-            { kind: "text", id: `t${event.seq}:${this.sequence++}`, text: block.text },
+            { kind: "text", id: `t${event.seq}:${this.sequence++}`, text: block.text,
+              ...(readingMessageId === undefined ? {} : { readingMessageId }) },
             step,
             at++,
           );
@@ -2660,7 +2664,7 @@ export class SessionAdapter {
           {
             kind: "unknown",
             id: `u${event.seq}:${this.sequence++}`,
-            type: String(block.type ?? "unknown"),
+            type: typeof block.type === "string" ? block.type : "unknown",
             json: boundedJson(block),
           },
           step,

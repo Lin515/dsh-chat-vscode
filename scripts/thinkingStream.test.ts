@@ -18,6 +18,7 @@ import { SessionAdapter } from "../src/dsh/adapter";
 import { expandAssistantStream } from "../src/dsh/assistantStream";
 import type { MessageView, Segment } from "../src/shared/chat";
 import type { HostToWebview } from "../src/shared/ipc";
+import { readingTarget } from "../src/shared/readingTarget";
 
 /**
  * 收集帧并维护一份消息快照，模拟 webview 的状态归约。
@@ -1752,5 +1753,43 @@ console.log("thinkingStream: 中断不画成红色报错（与官方 tertiary �
   assert.strictEqual(tool?.tool.output, "文件内容", "结果文本要保住");
 }
 console.log("thinkingStream: 已结算的调用不被中断合成覆盖 ✓");
+
+// 朗读的是最后一条有可见正文的 durable 助手消息，不是轮内任一可朗读消息。
+for (const persisted of [false, true]) {
+  const { adapter, messages } = harness();
+  const t = Date.now();
+  const reply = () => {
+    const message = messages.find((m) => m.role === "assistant");
+    assert.ok(message);
+    return message;
+  };
+  adapter.applyEvent({ type: "turn/start", seq: 1, time: t, data: { turn: 1 } });
+  adapter.applyEvent({ type: "step/start", seq: 2, time: t, data: { turn: 1, step: 0 } });
+  adapter.applyEvent({
+    type: "assistant/message", seq: 3, time: t + 1, data: { turn: 1, step: 0,
+      message: { id: "durable-earlier", role: "assistant", content: [{ type: "text", text: "Earlier reply" }] } },
+  });
+  adapter.applyEvent({ type: "step/start", seq: 4, time: t + 2, data: { turn: 1, step: 1 } });
+  adapter.applyAssistantStream({
+    type: "chunk", attemptId: "tail", revision: 1, index: 0, time: t + 3,
+    chunk: { type: "text-delta", index: 0, text: "Final reply" },
+  });
+  const streamingId = reply().segments.at(-1)?.id;
+  assert.equal(readingTarget(reply()), undefined, "运行中无朗读目标");
+  if (persisted) adapter.applyEvent({
+    type: "assistant/message", seq: 5, time: t + 4, data: { turn: 1, step: 1,
+      message: { id: "durable-tail", role: "assistant", content: [
+        null, { type: "text" }, { type: "text", text: 42 }, { type: "reasoning", text: false },
+        { type: "text", text: "Final reply" }, { type: "text", text: " with another block" },
+      ] } },
+  } as never);
+  adapter.applyEvent({ type: "turn/end", seq: 6, time: t + 5, data: { turn: 1, reason: { kind: "aborted" } } });
+  const text = reply().segments.filter((segment) => segment.kind === "text");
+  assert.equal(text[1]?.id, streamingId, "持久化替换保留流式段的视图 ID");
+  assert.deepEqual(text.map((s) => s.text), persisted ? ["Earlier reply", "Final reply", " with another block"] : ["Earlier reply", "Final reply"]);
+  assert.deepEqual(text.map((s) => s.readingMessageId), persisted ? ["durable-earlier", "durable-tail", "durable-tail"] : ["durable-earlier", undefined]);
+  assert.equal(readingTarget(reply()), persisted ? "durable-tail" : undefined, "冻结的正文不允许回退朗读更早的正文");
+}
+console.log("thinkingStream: 仅朗读最后一条可见持久化正文，容忍畸形内容块 ✓");
 
 console.log("\nthinkingStream: all assertions passed");

@@ -570,7 +570,7 @@ function activeLayer(priority: number, label: string, log: string[]) {
     ["src/webview/components/Images.tsx", "useEscapeLayer(ESC_LAYER.imagePreview"],
     ["src/webview/components/primitives.tsx", "useEscapeLayer(ESC_LAYER.floating"],
     ["src/webview/components/FindBar.tsx", "useEscapeLayer(ESC_LAYER.floating"],
-    ["src/webview/mediaControls.tsx", "useEscapeLayer(ESC_LAYER.voice"],
+    ["src/webview/voiceInput.tsx", "useEscapeLayer(ESC_LAYER.voice"],
     ["src/webview/components/TrajectoryTimeline.tsx", "consumeEscape(event)"],
     ["src/webview/composerCompletion.tsx", "consumeEscape(event)"],
     ["src/webview/components/Composer.tsx", "consumeEscape(event)"],

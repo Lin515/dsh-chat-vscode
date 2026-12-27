@@ -2,12 +2,13 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, t
 import type { ChangesSummaryView, DiffLayout, FileChangeKind, MessageSessionRef, MessageView, Segment } from "../../shared/chat";
 import { changesTurnRoot } from "../../shared/changesSummary";
 import { localImageMediaType } from "../../shared/imageRef";
+import { readingTarget } from "../../shared/readingTarget";
 import { post } from "../bridge";
 import { fileLinkPort, type FileLinkPort } from "../fileLinks";
 import { READ_FILE_INTENT, type MarkdownFileOpenPort } from "../fileOpenPort";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { IconBranch } from "../icons";
-import { ReadAloudButton } from "../mediaControls";
+import { ReadAloudButton } from "../readAloud";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { ImageGallery, LocalImageGallery, type ImageSource } from "./Images";
@@ -608,6 +609,7 @@ export const Message = memo(function Message({
   // 不把工具前后的正文拼成「整条消息」：拼接会忽略工具内容、丢语义，而中间那些
   // 进度叙述也不该冒充回答（用户 2026-11-02 口径，官方轮尾同样只复制回答正文）。
   const replyText = lastTextSegment(message.segments)?.text ?? "";
+  const readingMessageId = readingTarget(message);
 
   // 整轮控件文案（官方 `message.turnProcess.*`）：停止 / 失败不显示用时；已完成有
   // 计时就显示「已完成，用时X」，没有计时数据（如历史窗口缺起点）只显示「已完成」。
@@ -870,7 +872,7 @@ export const Message = memo(function Message({
           {replyText.trim() !== "" ? (
             <CopyButton text={replyText} title={texts.copy} size={14} />
           ) : null}
-          {replyText.trim() !== "" && message.readingMessageId ? <ReadAloudButton messageId={message.readingMessageId} /> : null}
+          {readingMessageId ? <ReadAloudButton messageId={readingMessageId} /> : null}
           {/* 轮尾「用时 X」胶囊：官方把它挂在操作条的 usageAction 槽里（最新一轮常显、
               其余轮悬停出现），点开是「本轮总用时 / 输出速度 / 首 token 用时」明细。
               只在轮次结束后有数据（`turnStats` 由 turn/end 写入）。 */}

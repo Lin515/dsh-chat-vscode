@@ -20,7 +20,8 @@ export interface DraftEditRange { start: number; end: number }
 export interface DraftInsertion {
   readonly draft: ComposerSessionDraft;
   readonly revision: number;
-  readonly at: number;
+  readonly start: number;
+  readonly end: number;
 }
 export interface SessionDraftQuery {
   start: number;
@@ -36,11 +37,18 @@ export class ComposerSessionDraft {
   private owner?: string;
   private revision = 0;
 
-  /** 异步结果只写回捕获位置的那一版草稿；移动光标不算编辑。 */
-  captureInsertion(at: number): DraftInsertion { return { draft: this, revision: this.revision, at }; }
+  /** 记录开录时的选区；后来移动光标不改变它，编辑或换会话会使它失效。 */
+  captureInsertion(start: number, end: number): DraftInsertion {
+    return { draft: this, revision: this.revision, start, end };
+  }
 
-  insertionOffset(anchor: DraftInsertion): number | undefined {
-    return anchor.draft === this && anchor.revision === this.revision ? anchor.at : undefined;
+  /** 与官方 `insertAsyncText` 一致：直接替换该区间，除掉编辑器的引用占位符，不补空格。 */
+  insertionEdit(anchor: DraftInsertion, text: string): { value: string; caret: number; range: DraftEditRange } | undefined {
+    const { start, end } = anchor;
+    if (anchor.draft !== this || anchor.revision !== this.revision || !Number.isInteger(start) || !Number.isInteger(end)
+      || start < 0 || end < start || end > this.text.length) return undefined;
+    const clean = text.replace(/[\uE100-\uE11D\uFFFC]/gu, "");
+    return { value: this.text.slice(0, start) + clean + this.text.slice(end), caret: start + clean.length, range: { start, end } };
   }
 
   /** 仅发送附件也会开启新草稿，即使正文前后都是空。 */

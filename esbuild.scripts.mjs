@@ -72,6 +72,7 @@ const sourceWitnesses = {
 
 const entries = {
   "build/media-features.test.mjs": "scripts/mediaFeatures.test.ts",
+  "build/media-capability-follow.test.mjs": "scripts/mediaCapabilityFollow.test.ts",
   "build/more-actions.test.mjs": "scripts/moreActions.test.ts",
   "build/subagent-contract.test.mjs": "scripts/subagentContract.test.ts",
   "build/smoke.mjs": "scripts/smoke.ts",
@@ -191,6 +192,7 @@ const entries = {
   "build/tool-meta.test.mjs": "scripts/toolMeta.test.ts",
   // 预览夹具：文件打开偏好帧由真实宿主判据显式生成（改宿主判据后重跑再提交夹具）
   "build/preview-file-open-frames.mjs": "scripts/previewFileOpenFramesCli.ts",
+  "build/preview-media-frames.mjs": "scripts/previewMediaFramesCli.ts",
   "build/preview-fixture.test.mjs": "scripts/previewFixture.test.ts",
   "build/i18n.test.mjs": "scripts/i18n.test.ts",
   "build/occupancy.test.mjs": "scripts/occupancy.test.ts",

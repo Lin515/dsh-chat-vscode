@@ -33,11 +33,11 @@
  * 还报绿。走 AST 是**打印器负责排版、AST 负责语义**；`scripts/vendorSourceLock.test.ts`
  * 里对这几类陷阱各有一条正反断言。
  *
- * ## 上游那一侧的凭据（19/19 离线见证，不是签名认证）
+ * ## 上游那一侧的凭据（逐版本离线见证，不是签名认证）
  *
  * `npm test` **不联网、不读官方 checkout（也不用 HEAD）**。上游那一侧的唯一凭据是仓库内的
- * 固定见证素材：`<upstream.fixtureDir>/<upstream.tag>/<官方相对路径>`，逐字节等于固定 tag
- * 上的那一份，由 GitHub API 按固定提交导出。登记表逐份保存原文字节数与 SHA-256；
+ * 固定见证素材：`<upstream.fixtureDir>/<upstream.tag>/<官方相对路径>`，逐字节等于对应固定 tag
+ * 上的那一份，按固定提交导出。登记表逐份保存原文字节数与 SHA-256；
  * 不以当前 checkout 或本地副本替代官方原文。
  *
  * 判据在 `upstreamCoverage: "complete"` 下要求**每一条登记都有原文**：
@@ -89,6 +89,7 @@ export interface VendorNormalization {
 
 /** 官方那一侧的文件声明（固定 tag 内的仓库相对路径 + 原始字节 + 原始 sha256）。 */
 export interface VendorUpstreamFileRef {
+  readonly tag: string;
   readonly path: string;
   readonly bytes: number;
   readonly sha256: string;
@@ -111,7 +112,7 @@ export interface VendorLockEntry {
 
 /** 锁清单（`scripts/vendorSourceLock.json`）。 */
 export interface VendorSourceLock {
-  readonly upstream: {
+  readonly upstreams: readonly {
     readonly repo: string;
     readonly tag: string;
     readonly version: string;
@@ -126,7 +127,7 @@ export interface VendorSourceLock {
      * 它证明的是「这份字节从那时起没被改过」，不是「有人为它签过名」。
      */
     readonly fixtureDir: string;
-  };
+  }[];
   readonly normalization: VendorNormalization;
   readonly files: Readonly<Record<string, VendorLockEntry>>;
 }
@@ -135,6 +136,10 @@ export interface VendorSourceLock {
 export interface VendorSourceText {
   readonly path: string;
   readonly text: string;
+}
+
+export interface VendorUpstreamText extends VendorSourceText {
+  readonly tag: string;
 }
 
 /** 判据输入。 */
@@ -146,16 +151,16 @@ export interface VendorSourceCheckInput {
   readonly vendorReadme: string;
   /**
    * 上游原文（正式判据传 `collectUpstreamFixtures` 的全量素材；同步期也可额外补充）。
-   * 路径用**官方相对路径**（与登记里的 `upstream.path` 逐字对应）。
+   * 以 tag 和官方相对路径共同定位（与登记里的 `upstream.tag`、`upstream.path` 对应）。
    */
-  readonly upstreamFiles?: readonly VendorSourceText[];
+  readonly upstreamFiles?: readonly VendorUpstreamText[];
   /**
    * `complete`：每一条登记的上游路径都**必须**有原文，缺一条就红（正式判据用）；
    * `partial`：只核对提供了的那几份（同步期的增量对拍用）。
    */
   readonly upstreamCoverage?: "partial" | "complete";
   /** 任务固定的上游身份锚（tag / SHA）：锁清单必须与它一致。 */
-  readonly expectUpstream?: { readonly tag: string; readonly sha: string };
+  readonly expectUpstreams?: readonly { readonly tag: string; readonly sha: string }[];
 }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -165,21 +170,17 @@ const VENDOR_DIR = "src/vendor";
 const SOURCE_EXTENSIONS = [".ts", ".tsx"] as const;
 /** 一条登记路径的形状：`src/vendor/` 下的 `.ts` / `.tsx`。 */
 const VENDOR_SOURCE_PATH = /\.(?:ts|tsx)$/;
-/** 官方包的固定前缀：`@deepseek-ai/dsh-client-<目录名>` / `@deepseek-ai/dsh-util-<目录名>`（包名与仓库目录同名）。 */
-const PACKAGE_PREFIXES = ["dsh-client-", "dsh-util-"] as const;
-/** 官方 monorepo 里源码包的位置：`packages/client/<目录>/…` 或 `packages/util/<目录>/…`。 */
-const PACKAGE_PATH = /^packages\/(?:client|util)\/([^/]+)\//;
+/** 包名与目录的前缀差异；实验性包目录有时保留 client-ui-，不能一起去掉。 */
+const PACKAGE_PATH = /^packages\/(client|util|experimental)\/([^/]+)\//;
 
-/** `@deepseek-ai/dsh-client-ui-trajectory` → `ui-trajectory`；`@deepseek-ai/dsh-util-code-language` → `code-language`。 */
-function packageDirectory(packageName: string): string {
+function packageOwnsPath(packageName: string, path: string): boolean {
+  const match = PACKAGE_PATH.exec(path);
+  if (!match) return false;
+  const [, group, dir] = match;
   const tail = packageName.slice(packageName.lastIndexOf("/") + 1);
-  const prefix = PACKAGE_PREFIXES.find((candidate) => tail.startsWith(candidate));
-  return prefix === undefined ? tail : tail.slice(prefix.length);
-}
-
-/** `packages/client/ui-trajectory/src/…` 或 `packages/util/code-language/src/…` → 包目录名；形状不认识时不猜。 */
-function upstreamDirectory(upstreamPath: string): string | undefined {
-  return PACKAGE_PATH.exec(upstreamPath)?.[1];
+  return group === "experimental"
+    ? tail === `dsh-experimental-${dir}` || tail === `dsh-${dir}`
+    : tail === `dsh-${group}-${dir}`;
 }
 
 /** 打印器只建一次（确定性：去注释 + 固定 LF，避免平台换行差异）。 */
@@ -329,18 +330,18 @@ export function collectVendorSources(root: string): VendorSourceText[] {
  * 目录不存在会直接抛（带一句说明），不静默返回空表——素材整目录丢失必须是响亮的失败。
  *
  * @param root - 仓库根目录。
- * @param fixtureDir - 素材根目录（仓库相对，登记在锁清单的 `upstream.fixtureDir`）。
- * @param tag - 上游 tag（素材按 tag 分目录，与 `upstream.tag` 同一个值）。
- * @returns 按官方相对路径排序的原文列表。
+ * @param fixtureDir - 单个来源的素材根目录（仓库相对）。
+ * @param tag - 上游 tag（素材按 tag 分目录）。
+ * @returns 按官方相对路径排序、带 tag 的原文列表。
  */
 export function collectUpstreamFixtures(
   root: string,
   fixtureDir: string,
   tag: string,
-): VendorSourceText[] {
+): VendorUpstreamText[] {
   const versionDir = join(root, fixtureDir, tag);
   try {
-    return collectSourceFiles(versionDir, versionDir);
+    return collectSourceFiles(versionDir, versionDir).map((file) => ({ ...file, tag }));
   } catch (error) {
     throw new Error(
       `上游离线见证素材缺失：${fixtureDir}/${tag} 读不出来（${String(error)}）。` +
@@ -393,38 +394,38 @@ export function vendorSourceProblems(input: VendorSourceCheckInput): string[] {
   }
 
   // ---- ③ 来源声明自洽 ----
-  const upstream = lock.upstream;
-  if (upstream.tag.length === 0) problems.push("来源自洽：锁定 tag 为空");
-  if (!SHA1_HEX.test(upstream.sha)) {
-    problems.push(`来源自洽：锁定 SHA 不是 40 位小写十六进制（${upstream.sha}）`);
-  }
-  if (upstream.version.length === 0) problems.push("来源自洽：锁定版本号为空");
-  if (!/^https:\/\/[^\s]+$/.test(upstream.repo)) {
-    problems.push(`来源自洽：上游仓库不是 https 地址（${upstream.repo}）`);
-  }
-  if (upstream.packages.length === 0) problems.push("来源自洽：登记的上游包集合为空");
-  for (const name of upstream.packages) {
-    if (!name.startsWith("@deepseek-ai/")) {
-      problems.push(`来源自洽：登记的上游包名不是官方作用域（${name}）`);
+  const upstreams = new Map<string, VendorSourceLock["upstreams"][number]>();
+  for (const upstream of lock.upstreams) {
+    const { tag, sha, version, repo, packages, fixtureDir } = upstream;
+    if (!/^dsh-v[\w.-]+$/.test(tag)) problems.push(`来源自洽：锁定 tag 形状不合法（${tag}）`);
+    if (upstreams.has(tag)) problems.push(`来源自洽：重复登记上游 tag「${tag}」`);
+    upstreams.set(tag, upstream);
+    if (!SHA1_HEX.test(sha)) problems.push(`来源自洽：锁定 SHA 不是 40 位小写十六进制（${sha}）`);
+    if (`dsh-v${version}` !== tag) problems.push(`来源自洽：版本号「${version}」与 tag「${tag}」不一致`);
+    if (!/^https:\/\/[^\s]+$/.test(repo)) problems.push(`来源自洽：上游仓库不是 https 地址（${repo}）`);
+    if (packages.length === 0) problems.push(`来源自洽：${tag} 登记的上游包集合为空`);
+    if (new Set(packages).size !== packages.length) problems.push(`来源自洽：${tag} 重复登记上游包`);
+    for (const name of packages) {
+      if (!name.startsWith("@deepseek-ai/")) problems.push(`来源自洽：登记的上游包名不是官方作用域（${name}）`);
+    }
+    if (!isRepoRelative(fixtureDir) || fixtureDir.endsWith("/")) {
+      problems.push(`来源自洽：素材根目录必须为无尾斜杠的仓库相对路径（${fixtureDir}）`);
+    }
+    if (!vendorReadme.includes(tag) || !vendorReadme.includes(sha) || !vendorReadme.includes(repo)) {
+      problems.push(`来源自洽：src/vendor/README.md 缺少「${tag}」的 tag / SHA / 仓库说明`);
     }
   }
-  if (input.expectUpstream !== undefined) {
-    if (upstream.tag !== input.expectUpstream.tag) {
-      problems.push(
-        `来源自洽：锁定 tag「${upstream.tag}」与固定上游 tag「${input.expectUpstream.tag}」不一致`,
-      );
+  if (input.expectUpstreams) {
+    for (const { tag, sha } of input.expectUpstreams) {
+      if (upstreams.get(tag)?.sha !== sha) {
+        problems.push(`来源自洽：锁清单未按固定上游身份登记「${tag}」→「${sha}」`);
+      }
     }
-    if (upstream.sha !== input.expectUpstream.sha) {
-      problems.push(
-        `来源自洽：锁定 SHA「${upstream.sha}」与固定上游 SHA「${input.expectUpstream.sha}」不一致`,
-      );
+    for (const tag of upstreams.keys()) {
+      if (!input.expectUpstreams.some((expected) => expected.tag === tag)) {
+        problems.push(`来源自洽：锁清单登记了未确认的上游 tag「${tag}」`);
+      }
     }
-  }
-  if (!vendorReadme.includes(upstream.tag)) {
-    problems.push(`来源自洽：src/vendor/README.md 的来源表里没有锁定 tag「${upstream.tag}」`);
-  }
-  if (!vendorReadme.includes(upstream.repo)) {
-    problems.push(`来源自洽：src/vendor/README.md 的来源表里没有锁定仓库「${upstream.repo}」`);
   }
 
   const norm = lock.normalization;
@@ -437,58 +438,27 @@ export function vendorSourceProblems(input: VendorSourceCheckInput): string[] {
     }
   }
 
-  // 包集合 ↔ 文件头：双向，改多一个包或少一个包都要红
-  const packageMentioned = new Map<string, number>();
-  for (const name of upstream.packages) packageMentioned.set(name, 0);
-  for (const file of vendorFiles) {
-    const mentioned = upstream.packages.filter((name) => file.text.includes(name));
-    if (mentioned.length === 0) {
-      problems.push(`来源自洽：${file.path} 的头没有提到任何登记的上游包`);
-    }
-    for (const name of mentioned) packageMentioned.set(name, (packageMentioned.get(name) ?? 0) + 1);
-    if (!file.text.includes(upstream.tag)) {
-      problems.push(`来源自洽：${file.path} 的头没有提到锁定 tag「${upstream.tag}」`);
-    }
-  }
-  for (const [name, count] of packageMentioned) {
-    if (count === 0) problems.push(`来源自洽：登记的上游包「${name}」没有任何 vendor 文件提到`);
-  }
-
-  // 包集合 ↔ 登记条目的上游路径：双向。文件头会互相提到对方（`ui-primitives` 那几份的头里
-  // 也写了 `ui-trajectory`），所以只靠「头提到了某个登记包」抓不住「包集合少一个」——
-  // 这里再按**路径**钉一遍：每条登记所属的 `packages/client/<目录>` / `packages/util/<目录>`
-  // 都要有登记包认领，每个登记包也要真的有登记条目指向它的目录。
-  const registeredDirs = new Map(upstream.packages.map((name) => [packageDirectory(name), name]));
-  const usedDirs = new Set<string>();
-  for (const [vendorPath, entry] of Object.entries(lock.files)) {
-    const dir = upstreamDirectory(entry.upstream.path);
-    if (dir === undefined) continue;
-    usedDirs.add(dir);
-    if (!registeredDirs.has(dir)) {
-      problems.push(`来源自洽：${vendorPath} 的上游路径属于未登记的包目录「${dir}」`);
-    }
-  }
-  for (const [dir, name] of registeredDirs) {
-    if (!usedDirs.has(dir)) {
-      problems.push(`来源自洽：登记的上游包「${name}」没有任何登记条目指向它的目录「${dir}」`);
-    }
-  }
-
-  // ---- 上游原文集合（仓库内素材 + 显式补充）----
-  const upstreamTexts = new Map<string, string>();
+  // 不同 tag 可以各有同路径原文；不能靠单独的路径给见证对号。
+  const witnessKey = (tag: string, path: string) => JSON.stringify([tag, path]);
+  const upstreamTexts = new Map<string, VendorUpstreamText>();
   for (const file of input.upstreamFiles ?? []) {
-    upstreamTexts.set(file.path, file.text);
+    const key = witnessKey(file.tag, file.path);
+    if (upstreamTexts.has(key)) problems.push(`重复的上游原文：${file.tag}/${file.path}`);
+    upstreamTexts.set(key, file);
   }
-  if (!isRepoRelative(upstream.fixtureDir) || upstream.fixtureDir.length === 0) {
-    problems.push(`来源自洽：素材根目录不是仓库相对路径（${upstream.fixtureDir}）`);
-  }
-  if (upstream.fixtureDir.endsWith("/")) {
-    problems.push("来源自洽：素材根目录不该带尾斜杠");
-  }
+  const usedWitnesses = new Set<string>();
+  const ownedPackages = new Map(lock.upstreams.map(({ tag }) => [tag, new Set<string>()]));
 
   // ---- ②④⑤ 逐条登记 ----
   for (const path of locked) {
     const entry = lock.files[path];
+    const upstream = upstreams.get(entry.upstream.tag);
+    const key = witnessKey(entry.upstream.tag, entry.upstream.path);
+    usedWitnesses.add(key);
+    if (!upstream) problems.push(`来源自洽：${path} 指向未登记的上游 tag「${entry.upstream.tag}」`);
+    const owners = upstream?.packages.filter((name) => packageOwnsPath(name, entry.upstream.path)) ?? [];
+    if (owners.length !== 1) problems.push(`来源自洽：${path} 的上游路径没有唯一登记包认领（${entry.upstream.path}）`);
+    else ownedPackages.get(entry.upstream.tag)?.add(owners[0]);
     if (
       !isRepoRelative(path) ||
       !path.startsWith(`${VENDOR_DIR}/`) ||
@@ -534,18 +504,21 @@ export function vendorSourceProblems(input: VendorSourceCheckInput): string[] {
     // 内容锁：磁盘上的字节必须就是登记的那一份
     const file = vendorFiles.find((candidate) => candidate.path === path);
     if (file === undefined) continue; // 上面已经报过「多登记」
+    if (!file.text.includes(entry.upstream.tag) || (owners.length === 1 && !file.text.includes(owners[0]))) {
+      problems.push(`来源自洽：${path} 的文件头没有注明本条锁定 tag 与所属包`);
+    }
     const actual = vendorSourceDigest(file.text, norm, path);
     if (actual !== entry.vendorNormalizedSha256) {
       problems.push(`内容漂移：${path}（规范化摘要与登记不一致）`);
     }
 
     // 上游原文校验（正式判据会提供全部离线见证素材）
-    const upstreamText = upstreamTexts.get(entry.upstream.path);
+    const upstreamText = upstreamTexts.get(key)?.text;
     if (upstreamText === undefined) {
       if (input.upstreamCoverage === "complete") {
         problems.push(
           `缺上游见证：${path}（登记的上游路径「${entry.upstream.path}」没有对应原文；` +
-            `素材应当逐份出现在 ${upstream.fixtureDir}/${upstream.tag}/ 下）`,
+            `素材应当逐份出现在 ${upstream?.fixtureDir ?? "<未登记>"}/${entry.upstream.tag}/ 下）`,
         );
       }
       continue;
@@ -563,9 +536,14 @@ export function vendorSourceProblems(input: VendorSourceCheckInput): string[] {
   }
 
   // 提供的上游原文必须真的有人引用：素材目录里多出一份、或路径写错，都要红
-  for (const path of upstreamTexts.keys()) {
-    if (!locked.some((vendorPath) => lock.files[vendorPath].upstream.path === path)) {
-      problems.push(`无法归属的上游原文：${path}（没有任何登记条目的 upstream.path 指向它）`);
+  for (const [key, { tag, path }] of upstreamTexts) {
+    if (!usedWitnesses.has(key)) {
+      problems.push(`无法归属的上游原文：${path}（${tag} 下没有任何登记条目指向它）`);
+    }
+  }
+  for (const { tag, packages } of upstreams.values()) {
+    for (const name of packages) {
+      if (!ownedPackages.get(tag)?.has(name)) problems.push(`来源自洽：${tag} 的上游包「${name}」没有任何登记条目`);
     }
   }
 

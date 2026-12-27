@@ -22,6 +22,7 @@
 ### 会话主链路与协议适配
 
 - [mediaFeatures.test.ts](<mediaFeatures.test.ts>) — 官方语音与翻译端点、视图隔离、本机录音收尾、分段朗读和增量翻译；使用合成 PCM，不调用模型。
+- [mediaCapabilityFollow.test.ts](<mediaCapabilityFollow.test.ts>) — 逻辑流结束、暂时失败、缺端点与整条连接断开的恢复分流，以及重试上限、取消和迟到帧隔离。
 - [wire.test.ts](<wire.test.ts>) — 过线语义：宿主 → webview 的帧被 JSON 序列化会丢 `undefined` 键，清空字段必须发 `null`。
 - [subagentContract.test.ts](<subagentContract.test.ts>) — 子代理续发与停止的新旧契约协商、升级回滚及拒绝重试边界；仅本地 HTTP stub。
 - [sessionFollow.test.ts](<sessionFollow.test.ts>) — 跟随请求显式激活会话，与官方界面保持一致，同时兼容旧服务端忽略未知字段的行为。
@@ -32,7 +33,7 @@
 - [parseToolResult.test.ts](<parseToolResult.test.ts>) — `dsh/adapter.ts` 的 `parseToolResult`（read 信封等工具结果解析）。
 - [commandNode.test.ts](<commandNode.test.ts>) — 斜杠命令节点与「本轮文件改动」适配（`command/run`↔`done`、deliverables 呈现、write/edit 推导）。
 - [historyReplay.test.ts](<historyReplay.test.ts>) — 「加载更早的历史」：重放期间不发帧，避免旧轮次被实时渲染一遍。
-- [thinkingStream.test.ts](<thinkingStream.test.ts>) — 思考完毕鲸鱼仍发光、用户消息未置顶两个缺陷的宿主侧成因。
+- [thinkingStream.test.ts](<thinkingStream.test.ts>) — 流式与持久化消息的合并和结算；朗读不回落到只有流式正文之前的持久化消息。
 - [renderOrder.test.ts](<renderOrder.test.ts>) — 段顺序：活路径（真流式）与离线重放必须给出同一个顺序。
 - [steeringPlacement.test.ts](<steeringPlacement.test.ts>) — 用户消息落位：本轮提问（插到轮首）与生成中插话（追加 + 切段）的分界只看 next-step 的**本次领取**，子代理开轮的会话里插话不得被抬到本轮顶部。
 - [toolView.test.ts](<toolView.test.ts>) — 工具行打开目标的运行/结算/失败/嵌套矩阵：相对参数只在成功结算的根调用上可用，绝对记录值优先；技能名只从参数取，不构造本机路径。
@@ -369,12 +370,13 @@
 - [dshContract.ts](<dshContract.ts>) — DSH 契约快照与差异分析纯逻辑（官方契约面 × 本扩展消费面 = 影响面）。
 - [dshContract.test.ts](<dshContract.test.ts>) — 上述逻辑的离线断言（版本判读、差异分级规则）。
 - [dshCompat.ts](<dshCompat.ts>) — `watch`／`snapshot <版本>`／`check` 服务端契约追踪；**不覆盖官方 UI 语义**，远端版本／契约获取可能访问网络，不耗模型 token 不等于断网。
-- [vendorSourceLock.ts](<vendorSourceLock.ts>)、[登记表](<vendorSourceLock.json>)、[离线回归](<vendorSourceLock.test.ts>) — 21 份官方原文字节见证（覆盖 22 份 vendor 副本）与 vendor 文件集合双向锁；只归一化模块说明符，保留 literal／template／regex／ASI 语义。基准为固定官方提交，不用本地 HEAD；自洽摘要不能认证历史来源。原字节见证与授权边界见[夹具索引](<../test/fixtures/README.md>)。
+- [vendorSourceLock.ts](<vendorSourceLock.ts>)、[登记表](<vendorSourceLock.json>)、[离线回归](<vendorSourceLock.test.ts>) — vendor 文件集合双向锁；按版本记录官方原文字节，通过逐项声明的导入调整或源码摘录验证副本，保留 literal／template／regex／ASI 语义。基准为固定官方提交，不用本地 HEAD；自洽摘要不能认证历史来源。原字节见证与授权边界见[夹具索引](<../test/fixtures/README.md>)。
 
 ### 预览夹具工具（离线）
 
 - [previewFileOpenFrames.ts](<previewFileOpenFrames.ts>) — 文件打开偏好预览帧的纯生成逻辑：直接调用宿主 `fileOpenChoices` 与 `fileOpenPreferenceFromStored`，组装 win32 / darwin / linux 非远端与 Windows 远端四份 `fileOpen/preference` 帧。
 - [previewFileOpenFramesCli.ts](<previewFileOpenFramesCli.ts>) — 显式生成入口：`npm run build:scripts` 后 `node build/preview-file-open-frames.mjs`，把上述帧写到 `test/preview/file-open-preference-frames.json`；预览页与离线断言只读这份产物。
+- [previewMediaFrames.ts](<previewMediaFrames.ts>) / [previewMediaFramesCli.ts](<previewMediaFramesCli.ts>) — 用模拟后端驱动真实宿主适配器生成中英文媒体帧；用 `node build/preview-media-frames.mjs` 重录，不用真实麦克风或 DSH。
 
 ## 工具脚本（`*.mjs`）
 

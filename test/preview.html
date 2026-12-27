@@ -444,6 +444,7 @@
               return;
             }
             window.__sent.push(message);
+            if (window.__mediaPreviewRoute && window.__mediaPreviewRoute(message)) return;
             // 单视图预览：按宿主首次打开的路径定向回帧。
             if (message && message.type === "panel/open") {
               setTimeout(function () {
@@ -464,6 +465,10 @@
                 // 的回帧——它必须原样回带这里给的 connectionId 与请求里的 sessionId）
                 window.__push({ type: "images/scope", connectionId: "preview-connection-1" });
                 var snapshot = window.__buildState();
+                if (new URLSearchParams(location.search).get("media") === "1") {
+                  window.__mediaPreviewLoad(snapshot).then(() => window.__fileOpenPreferenceLoad());
+                  return;
+                }
                 // 通知队列的夹具从**同一份快照**起：之后确认 / 新发生的回帧都改这一份
                 // （宿主那边队列也只有一份，镜像按窗口过滤）
                 previewNotifications = (snapshot.notifications || []).slice();
@@ -842,6 +847,124 @@
         };
       })();
       // ==== file-open-preference-loader:end ====
+
+      // ==== media-preview-loader:start ====
+      // 媒体帧由真实宿主逻辑生成。这里仅选场景、按用户动作回放原帧并换请求号，不重写业务判据。
+      (function () {
+        let fixture;
+        let scenario;
+        const jobs = new Map();
+        const push = (frame, id) => window.__push({ ...frame, id });
+        function cancel(id) {
+          const job = jobs.get(id);
+          if (!job) return;
+          clearInterval(job.interval);
+          clearTimeout(job.timer);
+          jobs.delete(id);
+        }
+        function after(id, job, delay, send) {
+          job.timer = setTimeout(() => {
+            if (jobs.get(id) === job) send();
+          }, delay);
+        }
+
+        window.__mediaPreviewRoute = function (request) {
+          if (!fixture || !scenario || typeof request?.type !== "string" || !request.type.startsWith("media/")) return false;
+          const { id } = request;
+          const job = jobs.get(id);
+          switch (request.type) {
+            case "media/record": {
+              cancel(id);
+              const run = { kind: "voice", stage: "starting" };
+              jobs.set(id, run);
+              after(id, run, 180, () => {
+                run.stage = "recording";
+                fixture.voice.started.forEach((frame) => push(frame, id));
+                let sample = 0;
+                run.interval = setInterval(() => {
+                  push(fixture.voice.levels[sample++ % fixture.voice.levels.length], id);
+                }, 50);
+              });
+              break;
+            }
+            case "media/stopRecording":
+              if (job?.kind === "voice" && job.stage === "recording") {
+                clearInterval(job.interval);
+                job.stage = "transcribing";
+                const [working, ...result] = scenario.stopped;
+                push(working, id);
+                after(id, job, 700, () => {
+                  cancel(id);
+                  result.forEach((frame) => push(frame, id));
+                });
+              }
+              break;
+            case "media/read": {
+              if (request.messageId !== fixture.messageId || request.sessionId !== fixture.sessionId) break;
+              cancel(id);
+              const run = { kind: "read", next: false };
+              jobs.set(id, run);
+              after(id, run, 150, () => {
+                run.next = true;
+                fixture.reading.first.forEach((frame) => push(frame, id));
+              });
+              break;
+            }
+            case "media/readNext":
+              if (job?.kind === "read" && job.next) {
+                cancel(id);
+                fixture.reading.second.forEach((frame) => push(frame, id));
+              }
+              break;
+            case "media/translate": {
+              const translation = request.sessionId === fixture.sessionId &&
+                scenario.translations.find((entry) => entry.text === request.text);
+              if (!translation) break;
+              const run = { kind: "translation" };
+              cancel(id);
+              jobs.set(id, run);
+              after(id, run, 350, () => {
+                cancel(id);
+                translation.frames.forEach((frame) => push(frame, id));
+              });
+              break;
+            }
+            case "media/cancel":
+              cancel(id);
+              break;
+          }
+          return true;
+        };
+
+        window.__mediaPreviewLoad = async function (snapshot) {
+          for (const id of jobs.keys()) cancel(id);
+          fixture = scenario = undefined;
+          try {
+            const response = await fetch("preview/media-frames.json", { cache: "no-store" });
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const payload = await response.json();
+            const lang = snapshot.locale.toLowerCase().split("-")[0] === "en" ? "en" : "zh";
+            const selected = payload?.scenarios?.[lang];
+            if (!selected?.conversation?.messages?.length || payload?.capabilityFrame?.type !== "patch"
+              || !payload.voice?.levels?.length || !payload.reading?.first?.length) throw new Error("媒体录制帧不完整");
+            fixture = payload;
+            scenario = selected;
+            previewNotifications = [];
+            previewNotificationSession = payload.sessionId;
+            window.__push({ type: "state", state: { ...snapshot,
+              session: { id: payload.sessionId, title: selected.title, updatedAt: Date.now(), running: false },
+              messages: [], attachments: [], pendingMessages: [], turnOutline: [], notifications: [],
+              subagentEntries: [], subagentTree: null, goal: null, plan: null, panel: null, hasMoreHistory: false,
+              runStartedAt: null, running: false, draft: selected.draft,
+            } });
+            window.__push(selected.conversation);
+            window.__push(payload.capabilityFrame);
+          } catch (error) {
+            console.error("[preview] 媒体宿主帧不可用（不合成回退）", error);
+          }
+        };
+      })();
+      // ==== media-preview-loader:end ====
     </script>
 
     <script>

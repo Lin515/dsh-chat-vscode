@@ -1,7 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { endpointRemoved, type DshClient, type StreamHandle } from "./client";
+import { endpointRemoved, type DshClient } from "./client";
 import type { DshTarget } from "./connectTarget";
 import type { MediaFeatures, MediaFrame, MediaRequest, VoiceSelection } from "../shared/mediaFeatures";
+import { MediaCapabilityFollow } from "./mediaCapabilityFollow";
+import { MICROPHONE_PCM } from "./microphonePcm";
 import { MicrophoneUnavailable, type NativeRecordingOptions } from "./nativeMicrophone";
 
 type Client = Pick<DshClient, "openStream" | "request">;
@@ -35,7 +37,8 @@ export function allowsVoiceInput(target: DshTarget | undefined, baseUrl: string)
 
 export function speechCatalog(value: unknown): { voice: NonNullable<MediaFeatures["voice"]>; capture?: Capture } | undefined {
   const { providers, selection: selectedPreference, maxAudioBytes, maxDurationSeconds } = record(value);
-  if (!Array.isArray(providers) || !integer(maxAudioBytes, 46) || typeof maxDurationSeconds !== "number"
+  const { wavHeaderBytes, frameBytes, bytesPerSecond } = MICROPHONE_PCM;
+  if (!Array.isArray(providers) || !integer(maxAudioBytes, wavHeaderBytes + frameBytes) || typeof maxDurationSeconds !== "number"
     || !Number.isFinite(maxDurationSeconds) || maxDurationSeconds < 1) return;
   const { providerId, language: hint } = record(selectedPreference);
   if (!word(providerId) || !word(hint)) return;
@@ -47,7 +50,7 @@ export function speechCatalog(value: unknown): { voice: NonNullable<MediaFeature
   }
   // 对来路不可信的上限保留内存与帧大小保护；实际录音始终同时服从后端两项上限。
   const maxBytes = Math.min(maxAudioBytes, 16 * 1024 * 1024);
-  const maxSeconds = Math.min(maxDurationSeconds, (maxBytes - 44) / 32000);
+  const maxSeconds = Math.min(maxDurationSeconds, (maxBytes - wavHeaderBytes) / bytesPerSecond);
   const selection: VoiceSelection = { providerId, language: hint, location };
   return { voice: { status: "ready", selection }, capture: { selection, maxBytes, maxSeconds } };
 }
@@ -80,55 +83,51 @@ export function readingPlan(value: unknown) {
 export class OfficialMedia {
   private client?: Client;
   private features: MediaFeatures = {};
-  private voiceAllowed = false;
   private capture?: Capture;
-  private speech?: StreamHandle;
-  private reading?: StreamHandle;
+  private speech?: MediaCapabilityFollow;
+  private reading?: MediaCapabilityFollow;
   private limits?: LimitsRefresh;
   private recording?: Job;
   private readonly jobs = new Map<string, Map<number, Job>>();
 
-  constructor(private readonly port: Port, private readonly limitsRetryDelays: readonly number[] = [300, 1000]) {}
+  constructor(
+    private readonly port: Port,
+    private readonly limitsRetryDelays: readonly number[] = [300, 1000],
+    private readonly followRetryDelays?: readonly number[],
+  ) {}
 
   snapshot(): MediaFeatures { return this.features; }
 
   connect(client: Client, voiceAllowed: boolean): void {
     this.close();
     this.client = client;
-    this.voiceAllowed = voiceAllowed;
+    if (voiceAllowed) {
+      this.speech = new MediaCapabilityFollow(client, "speech/follow", (value) => {
+        const speech = speechCatalog(value);
+        this.capture = speech?.capture;
+        // 新目录只影响下一次开录；正在进行的录音仍使用开录时的选择和限额。
+        this.update({ voice: speech?.voice });
+        return speech !== undefined;
+      }, () => {
+        this.capture = undefined;
+        this.cancelRecordings();
+        this.update({ voice: undefined });
+      }, this.followRetryDelays);
+    }
+    this.reading = new MediaCapabilityFollow(client, "readAloud/follow", (value) => {
+      const { state } = record(value);
+      const status = state === "ready" ? "ready" : state === "unavailable" || state === "sign-in-required" ? "unavailable" : undefined;
+      this.update({ readAloud: status });
+      return status !== undefined;
+    }, () => this.update({ readAloud: undefined }), this.followRetryDelays);
     this.refresh();
   }
 
   refresh(): void {
     const client = this.client;
     if (!client) return;
-    if (this.voiceAllowed && !this.speech) {
-      const end = () => {
-        if (this.client !== client) return;
-        this.speech = undefined;
-        this.capture = undefined;
-        this.cancelRecordings();
-        this.update({ voice: undefined });
-      };
-      this.speech = client.openStream("speech/follow", {}, {
-        onItem: (value) => {
-          if (this.client !== client || !this.voiceAllowed) return;
-          const speech = speechCatalog(value);
-          this.capture = speech?.capture;
-          // 新目录只影响下一次开录；正在进行的录音仍使用开录时的选择和限额。
-          this.update({ voice: speech?.voice });
-        }, onEnd: end, onError: end,
-      });
-    }
-    if (!this.reading) {
-      const end = () => { this.reading = undefined; this.update({ readAloud: undefined }); };
-      this.reading = client.openStream("readAloud/follow", {}, {
-        onItem: (value) => {
-          const { state } = record(value);
-          this.update({ readAloud: state === "ready" ? "ready" : state === "unavailable" || state === "sign-in-required" ? "unavailable" : undefined });
-        }, onEnd: end, onError: end,
-      });
-    }
+    this.speech?.refresh();
+    this.reading?.refresh();
     this.refreshTranslationLimits(client);
   }
 
@@ -175,9 +174,8 @@ export class OfficialMedia {
 
   close(): void {
     this.client = undefined;
-    this.voiceAllowed = false;
-    this.speech?.cancel();
-    this.reading?.cancel();
+    this.speech?.close();
+    this.reading?.close();
     this.speech = this.reading = undefined;
     this.limits?.abort.abort();
     this.limits = undefined;

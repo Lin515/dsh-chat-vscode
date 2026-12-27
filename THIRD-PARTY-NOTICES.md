@@ -36,8 +36,6 @@ DSH Chat 自身以 **MIT** 许可发布（见 `LICENSE`）。
 
 `src/webview/assets/running-whale@2x.png` 是官方运行态鲸鱼尾动图（APNG，60 帧）的原样副本，用作「深度求索中」前的图标：像素未改动，仅以 CSS 遮罩取字形、由 `currentColor` 上色。
 
-`src/webview/voiceWaveform.tsx` 复用上游 `dsh-v0.4.0-rc.1` 的 `packages/experimental/client-ui-voice-input/src/client/Waveform.tsx`：SVG 几何与动画保持原样，录音器类型仅保留 `amplitude()`，样式接入扩展主题。
-
 工具行的结果识别、结构化详情、文件变更、待办差异、交付、Office、桌面操作与时间线任务的视图及样式，改编自上游提交 `9e7a0955611d0ce6ad198b8b750cbb90ee1d120b` 中的 `packages/client/ui-tool`、`packages/client/ui-primitives`、`packages/client/ui-deliverables`、`packages/computer-use/cua` 与 `packages/experimental/timeline`。扩展按宿主与 webview 分层，使用本地双语词典、主题变量、节点开合与文件访问机制，不依赖官方 Web 应用运行环境。
 
 `src/shared/toolPatch.ts` 将同一提交的 `packages/fs/fs-patch` 补丁解析器与类型合并为本地只读解析模块。上游由 OpenAI Codex `rust-v0.158.0` 的 `parser.rs` 与 `streaming_parser.rs` 改编为 TypeScript，保留原始输入位置诊断；本扩展仅用于识别文件目标，不执行补丁。DeepSeek 贡献按 MIT 许可；源自 Codex 的部分保留 Copyright 2025 OpenAI，按 Apache License 2.0 许可（全文见本文 jsbi 所附 Apache License）。
@@ -46,11 +44,13 @@ MIT 许可证全文见本文末「附录 A」。
 
 ### 1.1 `src/vendor/` 里的**源码逐字副本**（MIT）
 
-与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 22 份）：
+与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 25 份）：
 
 - 上游包：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-client-ui-primitives`、
   `@deepseek-ai/dsh-util-code-language`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-util-time`
-- 版本：`0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`）
+- 上述包版本：`0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`）。
+- 媒体来源包：`@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、
+  `@deepseek-ai/dsh-experimental-client-ui-voice-input`，来自上游 tag `dsh-v0.4.0-rc.1`（commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`）。
 - 版权：Copyright (c) 2026 DeepSeek
 - 许可：MIT
 
@@ -78,6 +78,9 @@ MIT 许可证全文见本文末「附录 A」。
 | `src/vendor/dsh-util-time/instant.ts` | `packages/util/time/src/instant.ts` | 完整时刻、日历、时区与 DST 解析；只补来源头 |
 | `src/vendor/dsh-util-time/recurrence.ts` | `packages/util/time/src/recurrence.ts` | 完整错误 / 结果与决策闭包；只去掉相对 import 的 `.ts` 后缀 |
 | `src/vendor/code-language/index.ts` | 同名（`packages/util/code-language`） | 逐字搬入扩展名 → 语法高亮语言表；仅文件头补来源说明 |
+| `src/vendor/media/reasoning-translation.ts` | `packages/experimental/client-ui-cot-translation/src/client/translation.ts` | 类型导入换成本地结构；分段、缓存和请求队列不变 |
+| `src/vendor/media/pcm-player.ts` | `packages/experimental/client-ui-read-aloud/src/client/player.ts` | 内联同包 `reader.ts` 的 `PcmPlayer` 接口；播放实现不变 |
+| `src/vendor/media/voice-waveform.tsx` | `packages/experimental/client-ui-voice-input/src/client/Waveform.tsx` | 录音器类型仅保留 `amplitude()`，类名接入扩展主题；SVG 几何与动画不变 |
 
 每个文件头部都注明来源、版本与「本仓库改了哪几处」；逐处改动的理由与同步流程见
 `src/vendor/README.md`。

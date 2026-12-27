@@ -5,7 +5,8 @@ import { DshApiError, type DshClient } from "../src/dsh/client";
 import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog, translationLimits } from "../src/dsh/mediaFeatures";
 import { captureMicrophoneProcess, createVoiceLevelMeter, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
 import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame } from "../src/shared/mediaFeatures";
-import { reasoningFragments, ReasoningTranslation, type TranslationState } from "../src/webview/reasoningTranslation";
+import { readingTarget } from "../src/shared/readingTarget";
+import { reasoningFragments, ReasoningTranslation, type TranslationState } from "../src/vendor/media/reasoning-translation";
 
 const speech = {
   maxAudioBytes: 4 * 1024 * 1024, maxDurationSeconds: 120,
@@ -43,9 +44,11 @@ adapter.applyEvent({ type: "assistant/message", data: { turn: 1, step: 1, messag
 adapter.applyEvent({ type: "assistant/message", data: { turn: 1, step: 2, message: {
   id: "no-reply", role: "assistant", content: [{ type: "reasoning", text: "Reasoning" }],
 } }, time: 3, seq: 3 });
+adapter.applyEvent({ type: "turn/end", data: { turn: 1, reason: { kind: "completed" } }, time: 4, seq: 4 });
 const reply = adapter.snapshotMessages().find((message) => message.role === "assistant");
-assert.equal(reply?.readingMessageId, "durable-message");
-assert.notEqual(reply?.id, reply?.readingMessageId);
+assert.ok(reply);
+assert.equal(readingTarget(reply), "durable-message", "只有推理的后一步不抢朗读目标");
+assert.notEqual(reply.id, readingTarget(reply));
 
 type Callbacks = Parameters<DshClient["openStream"]>[2];
 const frames: MediaFrame[] = [];
@@ -60,7 +63,7 @@ const wave = encodeMicrophoneWave(Buffer.from([1, 2, 3, 4, 255]));
 let releaseTranscript: ((text: string) => void) | undefined;
 const media = new OfficialMedia({
   publish: () => {}, emit: (_view, frame) => frames.push(frame), session: () => session,
-  canRead: (_session, id) => id === "durable-message",
+  canRead: (_session, id) => id === readingTarget(reply),
   record: (options) => {
     recordings.push(options);
     return new Promise((resolve, reject) => {
@@ -252,12 +255,13 @@ media.close();
 
 // 只把完整段落送翻译，保留分隔符与正在增长的末段；翻译失败时可显式重试。
 const parts = reasoningFragments("😀😀\n\n尾段", true, 2);
-assert.equal(parts.map(({ text, separator }) => text + separator).join(""), "😀😀\n\n尾段");
+assert.equal(parts.map(({ text, suffix }) => text + suffix).join(""), "😀😀\n\n尾段");
 assert.ok(parts.every(({ text }) => text.length <= 2 && !/[\uD800-\uDBFF]$/.test(text)));
 const translated: TranslationState[] = [];
 const calls: string[] = [];
 let shouldFail = false;
-const translation = new ReasoningTranslation(100, async (text) => {
+const translation = new ReasoningTranslation({ provider: "google", targetLanguage: "zh" }, 100, async ({ text, provider, targetLanguage }) => {
+  assert.deepEqual({ provider, targetLanguage }, { provider: "google", targetLanguage: "zh" });
   calls.push(text);
   if (shouldFail) throw new Error("offline fixture");
   return `译:${text}`;
@@ -274,7 +278,7 @@ shouldFail = false;
 translation.retry();
 await settle();
 assert.equal(translated.at(-1)?.text, "译:first\r\n\r\n译:second");
-translation.close();
+translation.dispose();
 
 // 真实无窗口子进程用合成 PCM 验证收尾、强制取消、上限和无设备错误。
 assert.equal(wave.toString("ascii", 0, 4), "RIFF");

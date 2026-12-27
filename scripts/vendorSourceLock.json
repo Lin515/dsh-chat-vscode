@@ -1,18 +1,32 @@
 {
-  "upstream": {
-    "repo": "https://github.com/deepseek-ai/deepseek-harness",
-    "tag": "dsh-v0.2.2-rc.1",
-    "version": "0.2.2-rc.1",
-    "sha": "66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db",
-    "packages": [
-      "@deepseek-ai/dsh-client-ui-trajectory",
-      "@deepseek-ai/dsh-client-ui-primitives",
-      "@deepseek-ai/dsh-util-code-language",
-      "@deepseek-ai/dsh-client-ui-tool",
-      "@deepseek-ai/dsh-util-time"
-    ],
-    "fixtureDir": "test/fixtures/vendor-sources"
-  },
+  "upstreams": [
+    {
+      "repo": "https://github.com/deepseek-ai/deepseek-harness",
+      "tag": "dsh-v0.2.2-rc.1",
+      "version": "0.2.2-rc.1",
+      "sha": "66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db",
+      "packages": [
+        "@deepseek-ai/dsh-client-ui-trajectory",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-util-code-language",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-util-time"
+      ],
+      "fixtureDir": "test/fixtures/vendor-sources"
+    },
+    {
+      "repo": "https://github.com/deepseek-ai/deepseek-harness",
+      "tag": "dsh-v0.4.0-rc.1",
+      "version": "0.4.0-rc.1",
+      "sha": "a27af8b2726eccfcbdbffc1c79b5100248bb81bc",
+      "packages": [
+        "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
+        "@deepseek-ai/dsh-client-ui-read-aloud",
+        "@deepseek-ai/dsh-experimental-client-ui-voice-input"
+      ],
+      "fixtureDir": "test/fixtures/vendor-sources"
+    }
+  ],
   "normalization": {
     "stripRelativeTsExtension": true,
     "specifierRewrites": [
@@ -33,6 +47,7 @@
   "files": {
     "src/vendor/ui-trajectory/trajectory-record.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-trajectory/src/client/trajectory-record.ts",
         "bytes": 6061,
         "sha256": "99be6143d7c18725a3d699c343beaeba7b4e06d7d8b468a2ebf91ceeddbeb1af"
@@ -48,6 +63,7 @@
     },
     "src/vendor/ui-trajectory/timeline.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-trajectory/src/client/timeline.ts",
         "bytes": 6565,
         "sha256": "ed2ebfd8b4233022115d9757d50d3af6cf399690ccc4fcf36f9f3edcf8e7b173"
@@ -59,6 +75,7 @@
     },
     "src/vendor/ui-trajectory/trajectory-search-index.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-trajectory/src/client/trajectory-search-index.ts",
         "bytes": 4333,
         "sha256": "081fdf9092da9fe24e23b255262f3bd0f0e020aa9f377e318722f956b6cd371a"
@@ -70,6 +87,7 @@
     },
     "src/vendor/ui-trajectory/trajectory-preview.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-trajectory/src/client/trajectory-preview.ts",
         "bytes": 859,
         "sha256": "e367a2fff648bb4383df672f3606d0b85bfd5f69efeee80541ead791785c0342"
@@ -81,6 +99,7 @@
     },
     "src/vendor/ui-trajectory/code-program.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-trajectory/src/client/code-program.ts",
         "bytes": 2983,
         "sha256": "312bb5cb761266a1c0dbda3774db40b2855ab1dbd1a4a273e75572e14aca85a1"
@@ -92,6 +111,7 @@
     },
     "src/vendor/ui-trajectory/inbox-state.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-trajectory/src/client/trajectory-message-definitions.ts",
         "bytes": 6494,
         "sha256": "1a4eeb432d55820c36c50975ee37b052d2148818705941a9315a2ac0a5b78ea6"
@@ -107,6 +127,7 @@
     },
     "src/vendor/ui-trajectory/trajectory-turn-model.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-trajectory/src/client/layout.ts",
         "bytes": 41034,
         "sha256": "59712c5a03f40498d84beb60a8f272a4d087c8094539809c146ad2491e8d9c3e"
@@ -121,6 +142,7 @@
     },
     "src/vendor/ui-primitives/markdown/plain-text.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/plain-text.ts",
         "bytes": 3543,
         "sha256": "98a63f70ea7d227712915c56de7e9f12fada855d03c2041fcabf9fdcdaf9f878"
@@ -132,6 +154,7 @@
     },
     "src/vendor/ui-primitives/markdown/parse.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/parse.ts",
         "bytes": 2078,
         "sha256": "b7135566b9054d12e77cdbd1ad20d39b0223466e239d4db0beaaf57482635555"
@@ -143,6 +166,7 @@
     },
     "src/vendor/ui-primitives/markdown/mathCompatibility.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/mathCompatibility.ts",
         "bytes": 11301,
         "sha256": "5f8cec86fd613fd2f67510e22b0a9d661f4173b3d49fb13fef71b25f4abb652b"
@@ -154,6 +178,7 @@
     },
     "src/vendor/ui-primitives/markdown/cjkFriendlyStrong.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/cjkFriendlyStrong.ts",
         "bytes": 2933,
         "sha256": "bc4adf3183f7d0feea17e3a176e7c4b1db5bdddc29e7fc87261f627ff8a39b53"
@@ -165,6 +190,7 @@
     },
     "src/vendor/ui-primitives/markdown/local-image-syntax.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/local-image-syntax.ts",
         "bytes": 1494,
         "sha256": "b5d99bb0ecfad38be19d37f51aa67e1a906b5e59040970e958afa76f4c4772cc"
@@ -178,6 +204,7 @@
     },
     "src/vendor/ui-primitives/markdown/katex.tsx": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/katex.tsx",
         "bytes": 3956,
         "sha256": "8227e04d29333d2568021ed012143237b457852bce25d82cf394d72b941e74a5"
@@ -189,6 +216,7 @@
     },
     "src/vendor/ui-primitives/markdown/highlight.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/highlight.ts",
         "bytes": 28571,
         "sha256": "8f641cddd716d1d96908784514e8e557a882d8547a2f2a60f6bb8e19855709b0"
@@ -200,6 +228,7 @@
     },
     "src/vendor/code-language/index.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/util/code-language/src/index.ts",
         "bytes": 8419,
         "sha256": "98edcfd8abd18ed277ba024a135a50b0d33c30e3a9786f88cceacbe523f48649"
@@ -211,6 +240,7 @@
     },
     "src/vendor/ui-primitives/markdown/windows-path-destinations.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-primitives/src/markdown/windows-path-destinations.ts",
         "bytes": 1668,
         "sha256": "28557fbc4ebcdf87f4ffaf3ddfcdd4439c941d299729daf154d34b8880069032"
@@ -222,6 +252,7 @@
     },
     "src/vendor/ui-tool/terminal-status.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/client/ui-tool/src/client/tool/models/terminal-card-model.ts",
         "bytes": 16150,
         "sha256": "24baaff342c95411d1b13deb6b40ff976d35c128a7d2cd2db1fb9c69058a6cfc"
@@ -237,6 +268,7 @@
     },
     "src/vendor/util-time/cron-fields.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/util/time/src/cron.ts",
         "bytes": 22767,
         "sha256": "09be93718d0117858e809678782ce894f9d6849b7777068a1ee2878db1efa63f"
@@ -252,6 +284,7 @@
     },
     "src/vendor/util-time/recurrence-error.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/util/time/src/recurrence.ts",
         "bytes": 2544,
         "sha256": "dd2091dbede8a01ff1bd5fe1b963a75dd56ff5903ae41eddceae6fd9e125bc93"
@@ -266,6 +299,7 @@
     },
     "src/vendor/dsh-util-time/rrule.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/util/time/src/rrule.ts",
         "bytes": 30176,
         "sha256": "e2ec78046deb7b4e2c3ebdefa3e101709460463764bf2e0e260d73f7a475649a"
@@ -279,6 +313,7 @@
     },
     "src/vendor/dsh-util-time/instant.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/util/time/src/instant.ts",
         "bytes": 14104,
         "sha256": "503f8c7c844a2512cf9543653cbcc3643a8996215c570f98ad745a34344c83fd"
@@ -290,6 +325,7 @@
     },
     "src/vendor/dsh-util-time/recurrence.ts": {
       "upstream": {
+        "tag": "dsh-v0.2.2-rc.1",
         "path": "packages/util/time/src/recurrence.ts",
         "bytes": 2544,
         "sha256": "dd2091dbede8a01ff1bd5fe1b963a75dd56ff5903ae41eddceae6fd9e125bc93"
@@ -298,6 +334,49 @@
       "vendorNormalizedSha256": "8c1ed4b504079bbb65cf45380fdaef55535d1612b4dffccdb284c49f573ceb0b",
       "relation": "verbatim",
       "declaredEdits": []
+    },
+    "src/vendor/media/reasoning-translation.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/experimental/client-ui-cot-translation/src/client/translation.ts",
+        "bytes": 4772,
+        "sha256": "8cec529394bd29f7306d0679abb8b405e3780b6c6a00f81e3b23393028d319c1"
+      },
+      "upstreamNormalizedSha256": "f44909961279de52741a17189de98642193de8f60931f13c17595761f071151b",
+      "vendorNormalizedSha256": "6bdade3a8a07a75ca65ebc1a12e6ab14cfef3a3891ab4b0c7dd43cef61096fc7",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "仅把上游 TranslationRequest 类型导入换成实际消费的本地结构；提供方标识由宿主校验"
+      ]
+    },
+    "src/vendor/media/pcm-player.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/experimental/client-ui-read-aloud/src/client/player.ts",
+        "bytes": 1720,
+        "sha256": "f7697792f74088487532f0e080ab0cd4b126bdbf31b2fc0e4d92dc0d9719eaba"
+      },
+      "upstreamNormalizedSha256": "ce10d2be0da2fbf48f5304cb2f2502115587febcf148879b048f73b5676cf8b2",
+      "vendorNormalizedSha256": "3f82a0727da51fd615362f8d7b6aecc34705d34041b52e4dd057c4650f9d4838",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "将 PcmPlayer 类型导入替换为同包 reader.ts 的同名接口"
+      ]
+    },
+    "src/vendor/media/voice-waveform.tsx": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/experimental/client-ui-voice-input/src/client/Waveform.tsx",
+        "bytes": 1663,
+        "sha256": "c4c6adfa8b60dd5193de92a325d2ba07d670e5021cd7607e3501f843e3b767d3"
+      },
+      "upstreamNormalizedSha256": "b86bd3a20fdc64990c847c5dcb1cd48b211b6ab7749beeb2d7c0f030c641bde9",
+      "vendorNormalizedSha256": "35425034f381079a46fb7e2aafd80ee2e6bbc63e803ccebfa59552425c2b1740",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "Recording 类型缩为 amplitude()",
+        "CSS module 类名替换为扩展主题类 voice-waveform"
+      ]
     }
   }
 }

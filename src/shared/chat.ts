@@ -567,9 +567,10 @@ export interface InjectedView {
  * 时序判断使用。**连续过程折叠不看 step**：一轮里只有**最后那段正文**留在流里，其余
  * 一切折进按钮（按最后那段正文切成前后两段、各判阈值），所以历史里缺 `step/start` 时
  * 同样折得对（见 `webview/turnProcess.ts`）。
+ * 正文的 `readingMessageId` 只来自 durable 助手消息；流式定格不合成这个 ID。
  */
 export type Segment = { step?: number } & (
-  | { kind: "text"; id: string; text: string; streaming?: boolean }
+  | { kind: "text"; id: string; text: string; streaming?: boolean; readingMessageId?: string }
   | { kind: "thinking"; id: string; text: string; streaming?: boolean; durationMs?: number; open?: boolean }
   | { kind: "tool"; id: string; tool: ToolCallView }
   | { kind: "approval"; id: string; approval: ApprovalView }
@@ -748,8 +749,6 @@ export interface MessageView {
   endedAt?: number;
   /** 用户消息正文（助手正文在 segments 里）。 */
   text?: string;
-  /** 最后一段已结算的正文所属的 DSH 消息标识，不是扩展合并后的轮次标识。 */
-  readingMessageId?: string;
   /**
    * 这条用户消息里**被服务端折成 `@标题`** 的对话引用（`MessageSessionRef`）。
    *

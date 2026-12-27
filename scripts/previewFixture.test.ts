@@ -20,6 +20,9 @@ import {
   renderPreviewFileOpenPreferenceFixture,
   type PreviewFileOpenPreferenceFixture,
 } from "./previewFileOpenFrames";
+import { buildPreviewMediaFixture, renderPreviewMediaFixture } from "./previewMediaFrames";
+import type { HostToWebview } from "../src/shared/ipc";
+import type { MediaRequest } from "../src/shared/mediaFeatures";
 
 const html = readFileSync("test/preview.html", "utf8");
 
@@ -1283,6 +1286,103 @@ for (const [label, check] of must) {
     console.error = savedError;
   }
   console.log("  ✓ 文件打开偏好预览：录制帧由真实宿主逻辑生成，realClick 只改单击档，平台可选，缺帧不回退");
+}
+
+// 官方媒体：录制走当前宿主的适配器，页面 loader 仅调度和换请求号。
+{
+  const path = "test/preview/media-frames.json";
+  const fixture = await buildPreviewMediaFixture();
+  assert.equal(readFileSync(path, "utf8").replace(/\r\n/g, "\n"), renderPreviewMediaFixture(fixture),
+    "媒体夹具与真实宿主重新生成的帧不一致，请重新运行生成器");
+  assert.match(html, /\.get\("media"\) === "1"\) \{\s*window\.__mediaPreviewLoad\(snapshot\)/u);
+  assert.match(html, /window\.__mediaPreviewRoute\(message\)/u);
+  const start = html.indexOf("// ==== media-preview-loader:start ====");
+  const end = html.indexOf("// ==== media-preview-loader:end ====");
+  assert.ok(start >= 0 && end > start, "媒体 loader 必须有可抽取的边界");
+
+  function replay(available = true) {
+    let sequence = 0;
+    const frames: HostToWebview[] = [];
+    const timers = new Map<number, { send: () => void; periodic: boolean }>();
+    const queue = (send: () => void, periodic: boolean) => (timers.set(++sequence, { send, periodic }), sequence);
+    const clear = (id: number) => { timers.delete(id); };
+    const host = { __push: (frame: HostToWebview) => { frames.push(frame); } };
+    const fetchFixture = async (url: string) => {
+      assert.equal(url, path.slice("test/".length));
+      return { ok: available, status: available ? 200 : 404, json: async () => fixture };
+    };
+    new Function("window", "fetch", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "console",
+      `let previewNotifications, previewNotificationSession;\n${html.slice(start, end)}`)(
+      host, fetchFixture, (send: () => void) => queue(send, false), clear,
+      (send: () => void) => queue(send, true), clear, { error: () => {} },
+    );
+    return {
+      ...host as typeof host & {
+        __mediaPreviewLoad: (snapshot: AppState) => Promise<void>;
+        __mediaPreviewRoute: (request: MediaRequest) => boolean;
+      },
+      drain: () => frames.splice(0),
+      tick: () => {
+        for (const [id, { send, periodic }] of [...timers]) {
+          if (!timers.has(id)) continue;
+          if (!periodic) timers.delete(id);
+          send();
+        }
+      },
+    };
+  }
+
+  for (const locale of ["en", "zh-cn"] as const) {
+    const driver = replay();
+    const lang = locale === "en" ? "en" : "zh";
+    const scenario = fixture.scenarios[lang];
+    await driver.__mediaPreviewLoad(buildStateWith(locale));
+    const [initial, conversation, capabilities] = driver.drain();
+    assert.ok(initial.type === "state");
+    assert.equal(initial.state.running, false);
+    assert.equal(initial.state.draft, scenario.draft);
+    assert.deepEqual(conversation, scenario.conversation);
+    assert.deepEqual(capabilities, fixture.capabilityFrame);
+    assert.ok(capabilities.type === "patch" && capabilities.patch.mediaFeatures?.voice?.status === "ready");
+    const selection = capabilities.patch.mediaFeatures.voice.selection;
+
+    driver.__mediaPreviewRoute({ type: "media/record", id: 12, selection });
+    driver.tick();
+    assert.deepEqual(driver.drain(), [{ type: "media/voiceStage", id: 12, stage: "recording" }]);
+    driver.tick();
+    assert.deepEqual(driver.drain(), [{ ...fixture.voice.levels[0], id: 12 }]);
+    driver.__mediaPreviewRoute({ type: "media/stopRecording", id: 12 });
+    assert.deepEqual(driver.drain(), [{ type: "media/voiceStage", id: 12, stage: "transcribing" }]);
+    driver.tick();
+    assert.deepEqual(driver.drain(), scenario.stopped.slice(1).map((frame) => ({ ...frame, id: 12 })));
+
+    driver.__mediaPreviewRoute({ type: "media/record", id: 13, selection });
+    driver.tick();
+    driver.drain();
+    driver.__mediaPreviewRoute({ type: "media/cancel", id: 13 });
+    driver.tick();
+    assert.deepEqual(driver.drain(), [], "取消后不再回放音量或文字");
+
+    driver.__mediaPreviewRoute({ type: "media/read", id: 14, sessionId: fixture.sessionId, messageId: "wrong-message" });
+    driver.tick();
+    assert.deepEqual(driver.drain(), [], "没有录到的朗读目标不冒用其他回复的声音");
+    driver.__mediaPreviewRoute({ type: "media/read", id: 14, sessionId: fixture.sessionId, messageId: fixture.messageId });
+    driver.tick();
+    assert.deepEqual(driver.drain(), fixture.reading.first.map((frame) => ({ ...frame, id: 14 })));
+    driver.__mediaPreviewRoute({ type: "media/readNext", id: 14 });
+    assert.deepEqual(driver.drain(), fixture.reading.second.map((frame) => ({ ...frame, id: 14 })));
+
+    const translation = scenario.translations[0];
+    const prefs = capabilities.patch.mediaFeatures.translation;
+    assert.ok(prefs);
+    driver.__mediaPreviewRoute({ type: "media/translate", id: 15, sessionId: fixture.sessionId, locale: lang, text: translation.text, preferences: prefs });
+    driver.tick();
+    assert.deepEqual(driver.drain(), translation.frames.map((frame) => ({ ...frame, id: 15 })));
+  }
+  const unavailable = replay(false);
+  await unavailable.__mediaPreviewLoad(buildStateWith("en"));
+  assert.deepEqual(unavailable.drain(), [], "媒体夹具缺失时不合成宿主帧");
+  console.log("  ✓ 媒体预览：中英场景与真实宿主输出一致，录音、取消、分段朗读和翻译可重复回放");
 }
 
 console.log(failed === 0 ? "\npreview: 夹具结构完整" : `\npreview: ${failed} 项不合规`);

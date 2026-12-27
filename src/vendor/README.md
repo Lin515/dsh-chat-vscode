@@ -3,7 +3,7 @@
 这个目录放的是**上游官方源码副本**（不是我们写的；改写约束见 [AGENTS.md](AGENTS.md)）。
 来源包括轨迹这一页「一行显示什么 / 时间线怎么摆 / 搜索怎么匹配」的**纯决策**，
 正文数学的 **KaTeX→React 适配器**、代码面的**语法高亮核心与路径语言表**，
-以及终端退出状态、任务 Cron 字段的纯解析摘录与 RRULE / 严格时区、日历、DST 的完整时间库。
+以及终端退出状态、Cron 与时间库，还有推理翻译、PCM 朗读播放与录音波形。
 纯决策从前是照着官方文档与源码**手工等价实现**的——手抄必然漂移
 （真踩过：`duration` 模式的轮次边界把原始 Unix 毫秒当域值，每一根边界都被渲染端丢掉）。
 搬进来之后这些口径只有一份实现，且那一份是官方原文；KaTeX 适配器让元素树与官方逐字一致，
@@ -14,15 +14,16 @@
 | 项 | 值 |
 |---|---|
 | 来源包 | `@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-client-ui-primitives` 、`@deepseek-ai/dsh-util-code-language` 、`@deepseek-ai/dsh-client-ui-tool` 与 `@deepseek-ai/dsh-util-time`（同属 DeepSeek Harness 官方仓库） |
-| 版本 | `0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`） |
+| 轨迹、渲染和实用工具版本 | `0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`，commit `66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db`） |
+| 媒体版本 | `0.4.0-rc.1`（上游 tag `dsh-v0.4.0-rc.1`，commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`） |
+| 媒体来源包 | `@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、`@deepseek-ai/dsh-experimental-client-ui-voice-input` |
 | 上游仓库 | https://github.com/deepseek-ai/deepseek-harness |
 | 许可 | MIT（Copyright (c) 2026 DeepSeek）——归属说明见[第三方声明](<../../THIRD-PARTY-NOTICES.md>) |
-| 固定 commit | `66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db` |
-| 离线来源见证 | [21 份官方原文（覆盖 22 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
+| 离线来源见证 | [24 份官方原文（覆盖 25 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
 | 自动来源锁 | [登记](<../../scripts/vendorSourceLock.json>)、[校验模块](<../../scripts/vendorSourceLock.ts>)、[正式回归](<../../scripts/vendorSourceLock.test.ts>) |
 
-选这个版本是因为它与[DSH 兼容基准](<../../docs/dsh-compat.md>)是同一个版本。
-来源锁校验双向文件集合、原文字节与允许适配后的摘要；枚举 `src/vendor/**/*.ts` 与 `*.tsx`，
+每份副本固定于实际核对过的上游版本。更新媒体来源时无需挪动其他版本的来源锚。
+来源锁按 tag 和官方路径定位原文，校验双向文件集合、原文字节与允许适配后的摘要；枚举 `src/vendor/**/*.ts` 与 `*.tsx`，
 `.tsx` 按 TSX（JSX AST）解析。规范化只处理 AST 模块说明符、注释与排版，保留字符串／模板／正则空白和 ASI 语义。锁与原文自洽不是外部签名认证。
 
 ## 子目录
@@ -33,6 +34,7 @@
 - [dsh-util-time](<dsh-util-time/README.md>) — 完整 RRULE、严格日历 / 时区 / DST 与 recurrence 结果。仅 `rrule` 的默认导入改为命名空间导入以兼容 esbuild 的 CJS / browser ESM；函数体和常量保持官方原文，差异显式登记。
 - [ui-tool](<ui-tool/README.md>) — 终端退出状态解析与失败判定的官方纯函数摘录。
 - [code-language](<code-language/README.md>) — 扩展名 → 语法高亮语言表与 read 卡片短 id 的官方实现。
+- [media](<media/README.md>) — 官方推理翻译状态机、PCM 朗读播放器与录音波形绘制器。
 
 常驻约束（不许手改、允许的偏差、消费方要求、升级先 diff）见 [AGENTS.md](AGENTS.md)，本页不重复。
 

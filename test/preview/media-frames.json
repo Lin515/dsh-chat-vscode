@@ -1,0 +1,319 @@
+{
+  "generatedBy": "scripts/previewMediaFramesCli.ts",
+  "sessionId": "preview-media-session",
+  "messageId": "preview-media-reply",
+  "capabilityFrame": {
+    "type": "patch",
+    "patch": {
+      "mediaFeatures": {
+        "voice": {
+          "status": "ready",
+          "selection": {
+            "providerId": "preview-local",
+            "language": "auto",
+            "location": "host-local"
+          }
+        },
+        "readAloud": "ready",
+        "translation": {
+          "maxTextChars": 2000,
+          "provider": "preview-translator",
+          "targetLanguage": "auto"
+        }
+      }
+    }
+  },
+  "voice": {
+    "started": [
+      {
+        "type": "media/voiceStage",
+        "id": 1,
+        "stage": "recording"
+      }
+    ],
+    "levels": [
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.048828125
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.09765625
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.18310546875
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.299072265625
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.1373291015625
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.0274658203125
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.042724609375
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.09765625
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.244140625
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.15869140625
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.079345703125
+        ]
+      },
+      {
+        "type": "media/voiceLevels",
+        "id": 1,
+        "levels": [
+          0.0213623046875
+        ]
+      }
+    ]
+  },
+  "reading": {
+    "first": [
+      {
+        "type": "media/audio",
+        "id": 2,
+        "pcm": "AAAcAFAAVQAAAHP/EP86/wAA/wCQATcBAACQ/tD9WP4AAOEB0AIZAgAArv2Q/HX9AADDAhAE/AIAAMz8UPuT/AAApQNQBd4DAADp+xD6sfsAAIgEkAbABAAAB/vQ+M/6AABqBdAHogUAACX6kPfs+QAATAYQCYUGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAACY+Rj30PkAAPcFSAi/BQAAevpY+LL6AAAVBQgH3QQAAFz7mPmV+wAAMwTIBfoDAAA+/Nj6d/wAAFEDiAQYAwAAIf0Y/Fn9AABuAkgDNgIAAAP+WP07/gAAjAEIAlMBAADl/pj+Hv8AAKoAyABxAAAAx//Y/wAA",
+        "sampleRate": 3000
+      },
+      {
+        "type": "media/readSegment",
+        "id": 2,
+        "more": true,
+        "dispatchBelowMs": 250
+      }
+    ],
+    "second": [
+      {
+        "type": "media/audio",
+        "id": 2,
+        "pcm": "AAAcAFAAVQAAAHP/EP86/wAA/wCQATcBAACQ/tD9WP4AAOEB0AIZAgAArv2Q/HX9AADDAhAE/AIAAMz8UPuT/AAApQNQBd4DAADp+xD6sfsAAIgEkAbABAAAB/vQ+M/6AABqBdAHogUAACX6kPfs+QAATAYQCYUGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAABf+aD2X/kAAKEGYAmhBgAAX/mg9l/5AAChBmAJoQYAAF/5oPZf+QAAoQZgCaEGAACY+Rj30PkAAPcFSAi/BQAAevpY+LL6AAAVBQgH3QQAAFz7mPmV+wAAMwTIBfoDAAA+/Nj6d/wAAFEDiAQYAwAAIf0Y/Fn9AABuAkgDNgIAAAP+WP07/gAAjAEIAlMBAADl/pj+Hv8AAKoAyABxAAAAx//Y/wAA",
+        "sampleRate": 3000
+      },
+      {
+        "type": "media/readSegment",
+        "id": 2,
+        "more": false,
+        "dispatchBelowMs": 250
+      }
+    ]
+  },
+  "scenarios": {
+    "en": {
+      "title": "Offline media preview",
+      "draft": "Start replace end",
+      "conversation": {
+        "type": "messages/reset",
+        "messages": [
+          {
+            "id": "u:2",
+            "role": "user",
+            "ts": 1790000000005,
+            "text": "Check the media controls in the sidebar.",
+            "segments": []
+          },
+          {
+            "id": "a:1",
+            "role": "assistant",
+            "ts": 1790000000000,
+            "segments": [
+              {
+                "kind": "thinking",
+                "id": "r3:0",
+                "text": "Primero compruebo las tres funciones.\n\nLuego verifico el ancho de 320 píxeles.",
+                "step": 1
+              },
+              {
+                "kind": "text",
+                "id": "t3:1",
+                "text": "This reply can be read aloud.",
+                "readingMessageId": "preview-media-reply",
+                "step": 1
+              },
+              {
+                "kind": "text",
+                "id": "t3:2",
+                "text": "The preview plays a test tone, not synthesized speech.",
+                "readingMessageId": "preview-media-reply",
+                "step": 1
+              }
+            ],
+            "streaming": false,
+            "endedAt": 1790000001300,
+            "turnStats": {
+              "ranForMs": 1300
+            }
+          }
+        ]
+      },
+      "stopped": [
+        {
+          "type": "media/voiceStage",
+          "id": 1,
+          "stage": "transcribing"
+        },
+        {
+          "type": "media/recorded",
+          "id": 1,
+          "result": "ok",
+          "text": "offline voice preview"
+        }
+      ],
+      "translations": [
+        {
+          "text": "Primero compruebo las tres funciones.",
+          "frames": [
+            {
+              "type": "media/translated",
+              "id": 3,
+              "text": "First I check the three features."
+            }
+          ]
+        },
+        {
+          "text": "Luego verifico el ancho de 320 píxeles.",
+          "frames": [
+            {
+              "type": "media/translated",
+              "id": 3,
+              "text": "Then I verify the 320-pixel width."
+            }
+          ]
+        }
+      ]
+    },
+    "zh": {
+      "title": "离线媒体预览",
+      "draft": "前缀 待替换 后缀",
+      "conversation": {
+        "type": "messages/reset",
+        "messages": [
+          {
+            "id": "u:2",
+            "role": "user",
+            "ts": 1790000000005,
+            "text": "检查侧栏里的媒体控件。",
+            "segments": []
+          },
+          {
+            "id": "a:1",
+            "role": "assistant",
+            "ts": 1790000000000,
+            "segments": [
+              {
+                "kind": "thinking",
+                "id": "r3:0",
+                "text": "Primero compruebo las tres funciones.\n\nLuego verifico el ancho de 320 píxeles.",
+                "step": 1
+              },
+              {
+                "kind": "text",
+                "id": "t3:1",
+                "text": "这条回复可以朗读。",
+                "readingMessageId": "preview-media-reply",
+                "step": 1
+              },
+              {
+                "kind": "text",
+                "id": "t3:2",
+                "text": "预览播放的是测试音，不是合成语音。",
+                "readingMessageId": "preview-media-reply",
+                "step": 1
+              }
+            ],
+            "streaming": false,
+            "endedAt": 1790000001300,
+            "turnStats": {
+              "ranForMs": 1300
+            }
+          }
+        ]
+      },
+      "stopped": [
+        {
+          "type": "media/voiceStage",
+          "id": 1,
+          "stage": "transcribing"
+        },
+        {
+          "type": "media/recorded",
+          "id": 1,
+          "result": "ok",
+          "text": "离线语音预览"
+        }
+      ],
+      "translations": [
+        {
+          "text": "Primero compruebo las tres funciones.",
+          "frames": [
+            {
+              "type": "media/translated",
+              "id": 3,
+              "text": "先检查三个功能。"
+            }
+          ]
+        },
+        {
+          "text": "Luego verifico el ancho de 320 píxeles.",
+          "frames": [
+            {
+              "type": "media/translated",
+              "id": 3,
+              "text": "再验证 320 像素的宽度。"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

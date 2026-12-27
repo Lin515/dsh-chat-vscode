@@ -2,16 +2,16 @@
  * M01：`src/vendor/**` 官方源码副本的**源锁**断言（零 token、不联网、不读用户目录）。
  *
  * 判据本体在 `scripts/vendorSourceLock.ts`，登记在 `scripts/vendorSourceLock.json`，
- * 上游那一侧的凭据是仓库内 21/21 份离线见证素材
- * （`test/fixtures/vendor-sources/dsh-v0.2.2-rc.1/**`，逐字节等于固定 tag 上的原文）。
+ * 上游那一侧的凭据是仓库内 24 份离线见证素材
+ * （`test/fixtures/vendor-sources/<tag>`，逐字节等于对应固定 tag 上的原文）。
  *
- * 这一份做三件事：①基线（真实磁盘副本 + 真实锁清单 + **全部 21 份素材**）必须无漂移；
+ * 这一份做三件事：①基线（真实磁盘副本 + 真实锁清单 + **全部素材**）必须无漂移；
  * ②**可证伪** —— 逐类构造突变，判据必须红（含「素材缺一份 / 多一份 / 改一个字节」与
  * 「规范化规则被改」）；③**允许的漂移**必须绿（登记的说明符改写、已登记的类型壳 /
  * 本地图片判据差异、以及有意的排版与注释漂移）。
  *
  * 突变全部在**内存**里做（`structuredClone` 一份夹具），不碰 `src/vendor/**` 的实际文件，
- * 也不碰素材目录里的那 21 份原文。
+ * 也不碰素材目录里的原文。
  *
  * 运行：npm test
  */
@@ -30,6 +30,7 @@ import {
   vendorSourceProblems,
   type VendorSourceLock,
   type VendorSourceText,
+  type VendorUpstreamText,
 } from "./vendorSourceLock";
 
 /** 任务固定的上游身份：锁清单必须与它一致，**不许**用 HEAD 或别的 tag 替代。 */
@@ -37,6 +38,11 @@ const FIXED_UPSTREAM = {
   tag: "dsh-v0.2.2-rc.1",
   sha: "66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db",
 } as const;
+const MEDIA_UPSTREAM = {
+  tag: "dsh-v0.4.0-rc.1",
+  sha: "a27af8b2726eccfcbdbffc1c79b5100248bb81bc",
+} as const;
+const EXPECTED_UPSTREAMS = [FIXED_UPSTREAM, MEDIA_UPSTREAM] as const;
 
 /** 夹具是 `structuredClone` 出来的**可变**副本（判据只读它，突变只发生在这里）。 */
 type Mutable<T> = T extends readonly (infer U)[]
@@ -52,8 +58,8 @@ const ROOT = process.cwd();
 const LOCK = lockJson as unknown as VendorSourceLock;
 const VENDOR_FILES = collectVendorSources(ROOT);
 const VENDOR_README = readFileSync(join(ROOT, "src", "vendor", "README.md"), "utf8");
-/** 上游那一侧的 21/21 离线见证（官方相对路径 → 原文）。 */
-const FIXTURES = collectUpstreamFixtures(ROOT, LOCK.upstream.fixtureDir, LOCK.upstream.tag);
+const ALL_FIXTURES = LOCK.upstreams.flatMap(({ fixtureDir, tag }) => collectUpstreamFixtures(ROOT, fixtureDir, tag));
+const FIXTURES = ALL_FIXTURES.filter(({ tag }) => tag === FIXED_UPSTREAM.tag);
 
 const TIMELINE = "src/vendor/ui-trajectory/timeline.ts";
 const RECORD = "src/vendor/ui-trajectory/trajectory-record.ts";
@@ -64,6 +70,9 @@ const TURN_MODEL = "src/vendor/ui-trajectory/trajectory-turn-model.ts";
 const KATEX = "src/vendor/ui-primitives/markdown/katex.tsx";
 const HIGHLIGHT = "src/vendor/ui-primitives/markdown/highlight.ts";
 const CODE_LANGUAGE = "src/vendor/code-language/index.ts";
+const REASONING_TRANSLATION = "src/vendor/media/reasoning-translation.ts";
+const PCM_PLAYER = "src/vendor/media/pcm-player.ts";
+const WAVEFORM = "src/vendor/media/voice-waveform.tsx";
 
 const TIMELINE_UPSTREAM = "packages/client/ui-trajectory/src/client/timeline.ts";
 const PREVIEW_UPSTREAM = "packages/client/ui-trajectory/src/client/trajectory-preview.ts";
@@ -74,7 +83,7 @@ const CODE_LANGUAGE_UPSTREAM = "packages/util/code-language/src/index.ts";
 interface Draft {
   lock: Mutable<VendorSourceLock>;
   vendorFiles: Mutable<VendorSourceText>[];
-  upstreamFiles: Mutable<VendorSourceText>[];
+  upstreamFiles: Mutable<VendorUpstreamText>[];
   upstreamCoverage: "partial" | "complete";
 }
 
@@ -88,7 +97,7 @@ function run(mutate: (draft: Draft) => void): string[] {
   const draft: Draft = {
     lock: structuredClone(LOCK) as Mutable<VendorSourceLock>,
     vendorFiles: structuredClone(VENDOR_FILES) as Mutable<VendorSourceText>[],
-    upstreamFiles: structuredClone(FIXTURES) as Mutable<VendorSourceText>[],
+    upstreamFiles: structuredClone(ALL_FIXTURES) as Mutable<VendorUpstreamText>[],
     upstreamCoverage: "complete",
   };
   mutate(draft);
@@ -98,7 +107,7 @@ function run(mutate: (draft: Draft) => void): string[] {
     vendorReadme: VENDOR_README,
     upstreamFiles: draft.upstreamFiles,
     upstreamCoverage: draft.upstreamCoverage,
-    expectUpstream: FIXED_UPSTREAM,
+    expectUpstreams: EXPECTED_UPSTREAMS,
   });
 }
 
@@ -142,23 +151,23 @@ function mutateFixture(draft: Draft, upstreamPath: string, from: string, to: str
   assert.ok(before.includes(from), `素材变异锚点找不到：${upstreamPath} 里没有 ${JSON.stringify(from)}`);
   const after = before.replace(from, to);
   assert.notStrictEqual(after, before, "素材变异必须真的改了字节");
-  draft.upstreamFiles[index] = { path: upstreamPath, text: after };
+  draft.upstreamFiles[index].text = after;
 }
 
-// ---------- 1. 基线：真实磁盘副本 + 真实锁清单 + 全部 21 份素材 ----------
+// ---------- 1. 基线：真实磁盘副本 + 真实锁清单 + 两个版本的全部素材 ----------
 {
   const problems = vendorSourceProblems({
     lock: LOCK,
     vendorFiles: VENDOR_FILES,
     vendorReadme: VENDOR_README,
-    upstreamFiles: FIXTURES,
+    upstreamFiles: ALL_FIXTURES,
     upstreamCoverage: "complete",
-    expectUpstream: FIXED_UPSTREAM,
+    expectUpstreams: EXPECTED_UPSTREAMS,
   });
   assert.deepStrictEqual(problems, [], `基线不该有漂移：\n${problems.join("\n")}`);
   console.log(
     `vendor-source-lock: ${VENDOR_FILES.length} 份副本 / ${Object.keys(LOCK.files).length} 条登记 / ` +
-      `${FIXTURES.length} 份上游见证，基线无漂移 ✓`,
+      `${ALL_FIXTURES.length} 份上游见证，基线无漂移 ✓`,
   );
 }
 
@@ -232,12 +241,15 @@ for (const name of ["rrule", "instant", "recurrence"]) {
   );
 }
 
-// ---------- 2. 登记与来源：形式、固定身份、21/21 覆盖、已登记差异 ----------
+// ---------- 2. 登记与来源：形式、固定身份、分版本覆盖、已登记差异 ----------
 {
   assert.strictEqual(
-    Object.keys(LOCK.files).length,
-    22,
-    "锁清单固定登记 22 份官方副本（新增或移除必须显式改这里与素材 / README / 声明）",
+    Object.keys(LOCK.files).length, 25,
+    "锁清单固定登记 25 份官方副本（新增或移除必须同步素材、说明和声明）",
+  );
+  assert.strictEqual(
+    Object.values(LOCK.files).filter(({ upstream }) => upstream.tag === FIXED_UPSTREAM.tag).length, 22,
+    "原有来源继续固定 22 份，不因接入媒体改变来源",
   );
   assert.strictEqual(
     Object.keys(LOCK.files).length,
@@ -269,32 +281,28 @@ for (const name of ["rrule", "instant", "recurrence"]) {
       FIXTURES.some((file) => file.path === CODE_LANGUAGE_UPSTREAM),
     `全量枚举必须覆盖官方路径语言表原文：${CODE_LANGUAGE}`,
   );
-  assert.strictEqual(LOCK.upstream.tag, FIXED_UPSTREAM.tag);
-  assert.strictEqual(LOCK.upstream.sha, FIXED_UPSTREAM.sha);
+  assert.deepStrictEqual(LOCK.upstreams.map(({ tag, sha }) => ({ tag, sha })), EXPECTED_UPSTREAMS);
 
-  // 上游那一侧：**21/21 逐字素材**，路径是官方相对路径，一条不多一条不少
-  const upstreamPaths = [
-    ...new Set(Object.values(LOCK.files).map((entry) => entry.upstream.path)),
-  ].sort();
-  assert.deepStrictEqual(
-    FIXTURES.map((file) => file.path),
-    upstreamPaths,
-    "素材目录里的原文要与登记的上游路径逐条对上（缺一 / 多一都红）",
-  );
-  // recurrence.ts 的完整副本与既有 recurrence-error.ts 摘录共用同一份官方原文。
-  assert.strictEqual(FIXTURES.length, upstreamPaths.length, "每个独立上游路径各有一份原文");
+  // 各 tag 下的上游相对路径都要对上，不允许借用另一份来源的见证。
+  for (const { tag } of EXPECTED_UPSTREAMS) {
+    const registered = new Set(Object.values(LOCK.files).filter(({ upstream }) => upstream.tag === tag)
+      .map(({ upstream }) => upstream.path));
+    assert.deepStrictEqual(ALL_FIXTURES.filter((file) => file.tag === tag).map((file) => file.path),
+      [...registered].sort(), `${tag} 的上游原文要与对应登记逐条对上`);
+  }
   assert.strictEqual(FIXTURES.length, 21, "22 份副本固定覆盖 21 份独立原文，不允许漏掉共享见证");
-  for (const file of FIXTURES) {
+  assert.strictEqual(ALL_FIXTURES.length, 24, "媒体另有三份独立原文");
+  for (const file of ALL_FIXTURES) {
     assert.ok(
-      !file.path.startsWith("src/") && /^packages\/(?:client|util)\/[^/]+\/src\//.test(file.path),
+      !file.path.startsWith("src/") && /^packages\/(?:client|util|experimental)\/[^/]+\/src\//.test(file.path),
       `素材路径要保持官方相对路径：${file.path}`,
     );
     assert.ok(!file.path.includes("\\") && !file.path.startsWith("/"), "素材路径不许带本机痕迹");
   }
-  // 素材字节与登记值逐份相符（原始字节数）；这一条是「21/21」的落点
+  // 素材字节与登记值逐份相符；同名路径不得跨 tag 取原文。
   for (const [vendorPath, entry] of Object.entries(LOCK.files)) {
     const file = required(
-      FIXTURES.find((candidate) => candidate.path === entry.upstream.path),
+      ALL_FIXTURES.find((candidate) => candidate.tag === entry.upstream.tag && candidate.path === entry.upstream.path),
       `${vendorPath} 的上游原文缺失`,
     );
     assert.strictEqual(
@@ -325,6 +333,29 @@ for (const name of ["rrule", "instant", "recurrence"]) {
     assert.strictEqual(entry.declaredEdits.length, 0, `${path} 与上游逐字等价`);
     assert.strictEqual(entry.vendorNormalizedSha256, entry.upstreamNormalizedSha256);
   }
+}
+
+// 媒体原文逐字对拍。仅剔除已明确声明的类型 / 样式接线；算法变更不能靠同步更新摘要掩盖。
+for (const [path, localOnly, upstreamOnly] of [
+  [REASONING_TRANSLATION,
+    "type TranslationRequest = { readonly text: string; readonly targetLanguage: string; readonly provider?: string }\n",
+    "import type { TranslationRequest } from '@deepseek-ai/dsh-experimental-translator/types'\n"],
+  [PCM_PLAYER,
+    /export interface PcmPlayer \{\n(?:  \/\*[^]*?\*\/\n)?  enqueue\(pcm: Uint8Array, sampleRate: number\): void\n  \/\*\*[^\n]*\*\/\n  bufferedSeconds\(\): number\n  \/\*\*[^\n]*\*\/\n  close\(\): void\n\}\n/,
+    "import type { PcmPlayer } from './reader.ts'\n"],
+  [WAVEFORM,
+    "type Recording = { amplitude(): number }\n",
+    "import type { Recording } from './audio.ts'\nimport css from './VoiceInput.module.css'\n"],
+] as const) {
+  const entry = required(LOCK.files[path], path);
+  assert.strictEqual(entry.upstream.tag, MEDIA_UPSTREAM.tag);
+  const source = required(VENDOR_FILES.find((file) => file.path === path), path).text;
+  const original = required(ALL_FIXTURES.find((file) => file.tag === MEDIA_UPSTREAM.tag && file.path === entry.upstream.path), entry.upstream.path).text;
+  const adapted = source.replace(localOnly, upstreamOnly);
+  assert.notStrictEqual(adapted, source, "必须包含已登记的类型适配");
+  const comparable = path === WAVEFORM ? adapted.replace('className="voice-waveform"', 'className={css.waveform}') : adapted;
+  assert.strictEqual(normalizeVendorSource(comparable, LOCK.normalization, path),
+    normalizeVendorSource(original, LOCK.normalization, entry.upstream.path), `${path} 的媒体逻辑须与官方原文一致`);
 }
 
 // ---------- 3. 红：本地逻辑突变（判据不许被排版规范化吞掉） ----------
@@ -429,30 +460,30 @@ for (const name of ["rrule", "instant", "recurrence"]) {
 // ---------- 6. 红：来源声明被篡改（tag / SHA / 包集合 / 仓库 / 路径 / 素材目录） ----------
 {
   expectRed("来源自洽", "锁定 tag 与固定上游 tag 不一致", (draft) => {
-    draft.lock.upstream.tag = "dsh-v0.2.0-rc.3";
+    draft.lock.upstreams[0].tag = "dsh-v0.2.0-rc.3";
   });
   expectRed("来源自洽", "锁定 SHA 与固定上游 SHA 不一致", (draft) => {
-    draft.lock.upstream.sha = "0".repeat(40);
+    draft.lock.upstreams[0].sha = "0".repeat(40);
   });
   expectRed("来源自洽", "SHA 形状不对", (draft) => {
-    draft.lock.upstream.sha = "639ED015";
+    draft.lock.upstreams[0].sha = "639ED015";
   });
   expectRed("来源自洽", "包集合少一个（那份文件的头就没人认领了）", (draft) => {
-    draft.lock.upstream.packages = draft.lock.upstream.packages.filter(
+    draft.lock.upstreams[0].packages = draft.lock.upstreams[0].packages.filter(
       (name) => name !== "@deepseek-ai/dsh-client-ui-primitives",
     );
   });
   expectRed("来源自洽", "包集合多一个（没有任何文件提到它）", (draft) => {
-    draft.lock.upstream.packages = [
-      ...draft.lock.upstream.packages,
+    draft.lock.upstreams[0].packages = [
+      ...draft.lock.upstreams[0].packages,
       "@deepseek-ai/dsh-client-ui-ghost",
     ];
   });
   expectRed("来源自洽", "上游仓库被改成带本机痕迹的路径", (draft) => {
-    draft.lock.upstream.repo = "D:\\somewhere\\deepseek-harness";
+    draft.lock.upstreams[0].repo = "D:\\somewhere\\deepseek-harness";
   });
   expectRed("来源自洽", "素材根目录被改成绝对路径", (draft) => {
-    draft.lock.upstream.fixtureDir = "D:/repo/test/fixtures/vendor-sources";
+    draft.lock.upstreams[0].fixtureDir = "D:/repo/test/fixtures/vendor-sources";
   });
   expectRed("登记自洽", "登记条目的上游路径写成绝对路径（不许带本机痕迹）", (draft) => {
     draft.lock.files[TIMELINE].upstream.path =
@@ -460,6 +491,12 @@ for (const name of ["rrule", "instant", "recurrence"]) {
   });
   expectRed("来源自洽", "vendor 文件头与锁定 tag 对不上", (draft) => {
     mutateVendorText(draft, TIMELINE, "dsh-v0.2.2-rc.1", "dsh-v0.2.0-rc.9");
+  });
+  expectRed("固定上游身份", "媒体 tag 不得换 SHA", (draft) => {
+    draft.lock.upstreams[1].sha = FIXED_UPSTREAM.sha;
+  });
+  expectRed("没有唯一登记包", "媒体包不得由另一版本认领", (draft) => {
+    draft.lock.files[WAVEFORM].upstream.tag = FIXED_UPSTREAM.tag;
   });
 }
 
@@ -495,6 +532,7 @@ for (const name of ["rrule", "instant", "recurrence"]) {
     "素材多一份（没人引用）",
     (draft) => {
       draft.upstreamFiles.push({
+        tag: FIXED_UPSTREAM.tag,
         path: "packages/client/ui-trajectory/src/client/ghost.ts",
         text: "export const ghost = 1\n",
       });
@@ -510,20 +548,24 @@ for (const name of ["rrule", "instant", "recurrence"]) {
   });
   expectRed("上游原文漂移：" + TIMELINE, "素材里多一行注释（注释不进规范化摘要，但原始字节必须逐字）", (draft) => {
     const index = fixtureIndex(draft, TIMELINE_UPSTREAM);
-    draft.upstreamFiles[index] = {
-      path: TIMELINE_UPSTREAM,
-      text: `${draft.upstreamFiles[index].text}\n/** 素材外被追加的一行注释 */\n`,
-    };
+    draft.upstreamFiles[index].text += "\n/** 素材外被追加的一行注释 */\n";
   });
   expectRed("上游原文漂移：" + PREVIEW, "素材少一行（字节数对不上）", (draft) => {
     const index = fixtureIndex(draft, PREVIEW_UPSTREAM);
     const lines = draft.upstreamFiles[index].text.split("\n");
     lines.splice(0, 1);
-    draft.upstreamFiles[index] = { path: PREVIEW_UPSTREAM, text: lines.join("\n") };
+    draft.upstreamFiles[index].text = lines.join("\n");
   });
   expectRed("上游原文漂移：" + TIMELINE, "把素材整个换成另一份（路径没变、内容变了）", (draft) => {
     const index = fixtureIndex(draft, TIMELINE_UPSTREAM);
-    draft.upstreamFiles[index] = { path: TIMELINE_UPSTREAM, text: "export const timeline = 1\n" };
+    draft.upstreamFiles[index].text = "export const timeline = 1\n";
+  });
+  expectRed("缺上游见证：" + WAVEFORM, "同样的路径与字节也不能取自别的 tag", (draft) => {
+    const index = fixtureIndex(draft, draft.lock.files[WAVEFORM].upstream.path);
+    draft.upstreamFiles[index].tag = FIXED_UPSTREAM.tag;
+  });
+  expectRed("重复的上游原文", "同 tag 同路径出现两份", (draft) => {
+    draft.upstreamFiles.push(draft.upstreamFiles[0]);
   });
 
   // partial 模式只核对给了的那几份：这是给「同步期增量对拍」留的口子，
@@ -706,4 +748,4 @@ for (const name of ["rrule", "instant", "recurrence"]) {
   );
 }
 
-console.log("\nvendor-source-lock: 内容锁 / 双向登记 / 21/21 上游见证 / 来源自洽（含突变自证） ✓");
+console.log("\nvendor-source-lock: 内容锁 / 双向登记 / 分版本上游见证 / 来源自洽（含突变自证） ✓");

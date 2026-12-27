@@ -4,11 +4,11 @@ import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { VOICE_LEVEL_BATCH_LIMIT } from "../shared/mediaFeatures";
+import { MICROPHONE_PCM } from "./microphonePcm";
 import { WINDOWS_MICROPHONE_SOURCE } from "./windowsMicrophone";
 
-const RATE = 16000;
-const FRAME_BYTES = 2;
-const WAV_HEADER = 44;
+const { formatTag, channels, sampleRate, frameBytes, bitsPerSample, bytesPerSecond, wavHeaderBytes, framesPerLevel } = MICROPHONE_PCM;
+const sampleRange = 2 ** (bitsPerSample - 1);
 
 export interface NativeRecordingOptions {
   maxBytes: number;
@@ -22,21 +22,21 @@ export interface NativeRecordingOptions {
 export class MicrophoneUnavailable extends Error {}
 
 export function encodeMicrophoneWave(pcm: Buffer): Buffer {
-  const bytes = pcm.length - pcm.length % FRAME_BYTES;
-  const wav = Buffer.allocUnsafe(WAV_HEADER + bytes);
+  const bytes = pcm.length - pcm.length % frameBytes;
+  const wav = Buffer.allocUnsafe(wavHeaderBytes + bytes);
   wav.write("RIFF", 0, "ascii");
   wav.writeUInt32LE(wav.length - 8, 4);
   wav.write("WAVEfmt ", 8, "ascii");
   wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(RATE, 24);
-  wav.writeUInt32LE(RATE * FRAME_BYTES, 28);
-  wav.writeUInt16LE(FRAME_BYTES, 32);
-  wav.writeUInt16LE(FRAME_BYTES * 8, 34);
+  wav.writeUInt16LE(formatTag, 20);
+  wav.writeUInt16LE(channels, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(bytesPerSecond, 28);
+  wav.writeUInt16LE(frameBytes, 32);
+  wav.writeUInt16LE(bitsPerSample, 34);
   wav.write("data", 36, "ascii");
   wav.writeUInt32LE(bytes, 40);
-  pcm.copy(wav, WAV_HEADER, 0, bytes);
+  pcm.copy(wav, wavHeaderBytes, 0, bytes);
   return wav;
 }
 
@@ -59,7 +59,7 @@ async function microphoneCommand(limit: number): Promise<{ file: string; args: s
       const file = join(directory, "ffmpeg");
       try { await access(file, constants.X_OK); } catch { continue; }
       return { file, args: ["-hide_banner", "-nostats", "-loglevel", "error", ...device,
-        "-vn", "-ac", "1", "-ar", String(RATE), "-c:a", "pcm_s16le", "-t", String(limit / (RATE * FRAME_BYTES)), "-f", "s16le", "pipe:1"] };
+        "-vn", "-ac", String(channels), "-ar", String(sampleRate), "-c:a", "pcm_s16le", "-t", String(limit / bytesPerSecond), "-f", "s16le", "pipe:1"] };
     }
   }
   throw new MicrophoneUnavailable();
@@ -74,8 +74,8 @@ export function createVoiceLevelMeter(): (bytes: Buffer) => number[] {
     const levels: number[] = [];
     const add = (sample: number) => {
       squares += sample * sample;
-      if (++count !== RATE / 20) return;
-      levels.push(Math.sqrt(squares / count) / 32768);
+      if (++count !== framesPerLevel) return;
+      levels.push(Math.sqrt(squares / count) / sampleRange);
       count = squares = 0;
     };
     let offset = 0;
@@ -84,7 +84,7 @@ export function createVoiceLevelMeter(): (bytes: Buffer) => number[] {
       lowByte = undefined;
       offset = 1;
     }
-    for (; offset + 1 < bytes.length; offset += FRAME_BYTES) add(bytes.readInt16LE(offset));
+    for (; offset + 1 < bytes.length; offset += frameBytes) add(bytes.readInt16LE(offset));
     if (offset < bytes.length) lowByte = bytes[offset];
     return levels.slice(-VOICE_LEVEL_BATCH_LIMIT);
   };
@@ -153,9 +153,9 @@ export function captureMicrophoneProcess(file: string, args: string[], limit: nu
 
 export async function recordDesktopMicrophone(options: NativeRecordingOptions): Promise<Buffer> {
   options.signal.throwIfAborted();
-  const limit = FRAME_BYTES * Math.floor(Math.min(options.maxBytes - WAV_HEADER, options.maxSeconds * RATE * FRAME_BYTES) / FRAME_BYTES);
-  if (!Number.isSafeInteger(limit) || limit < FRAME_BYTES || options.stop.aborted) return Buffer.alloc(0);
+  const limit = frameBytes * Math.floor(Math.min(options.maxBytes - wavHeaderBytes, options.maxSeconds * bytesPerSecond) / frameBytes);
+  if (!Number.isSafeInteger(limit) || limit < frameBytes || options.stop.aborted) return Buffer.alloc(0);
   const { file, args } = await microphoneCommand(limit);
   const pcm = await captureMicrophoneProcess(file, args, limit, options);
-  return pcm.length < FRAME_BYTES ? Buffer.alloc(0) : encodeMicrophoneWave(pcm);
+  return pcm.length < frameBytes ? Buffer.alloc(0) : encodeMicrophoneWave(pcm);
 }
