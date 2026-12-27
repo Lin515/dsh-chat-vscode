@@ -2,7 +2,7 @@
  * 工作区管理抽屉的离线回归。
  *
  * 1. 纯逻辑：路径规范化、根目录范围（单根 / 多根 / 无根，远端仍筛选）、落点解析、
- *    草稿运算、基线指纹与请求标识；
+ *    草稿运算、基线指纹与请求标识，以及通过编辑状态机驱动的宿主事件序列；
  * 2. 真实 React DOM（jsdom）：单根直达编辑与同根多 ID 选择、未注册根预填新建、
  *    多根 / 无根列表与搜索边界、远端只禁用本机操作、根集合变化不串草稿、冲突与
  *    越界 initialId、保存 / 取消 / 关闭 / ESC、目录菜单与失败回执；
@@ -27,7 +27,12 @@ import type {
 import { WorkspacePanel } from "../src/webview/components/WorkspacePanel";
 import {
   canCompleteWorkspaceFolders,
+  createWorkspacePanelState,
   isBlockingWorkspaceProblem,
+  readWorkspacePanel,
+  stepWorkspacePanel,
+  type WorkspacePanelEvent,
+  type WorkspaceRequestIntent,
 } from "../src/webview/components/workspacePanelState";
 import { dispatchEscape } from "../src/webview/escapeOwner";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
@@ -565,7 +570,168 @@ const zh = dictionaryFor("zh");
   );
 }
 
-// ---------- 3c. 目录分区标题在窄栏省略 ----------
+// ---------- 3c. 纯编辑状态机：用与 React 适配器相同的事件 / 状态接口驱动 ----------
+
+function editorMachine(snapshot = workspaceView(), initialId = "ws-alpha") {
+  let state = createWorkspacePanelState(snapshot, initialId);
+  let sequence = 0;
+  function step(event: WorkspacePanelEvent) {
+    const next = stepWorkspacePanel(state, event);
+    state = next.state;
+    return next;
+  }
+  function request(intent: WorkspaceRequestIntent) {
+    return step({ type: "request", intent, requestId: `request-${++sequence}` }).request;
+  }
+  function send(intent: WorkspaceRequestIntent) {
+    const sent = request(intent);
+    assert.ok(sent, `预期发送 ${intent.kind}`);
+    return sent;
+  }
+  return {
+    step, request, send,
+    read: () => readWorkspacePanel(state),
+    view: () => snapshot,
+    observe(next: WorkspaceView, result?: WorkspaceResult) {
+      snapshot = next;
+      return step({ type: "observe", snapshot, result });
+    },
+    settle(sent: WorkspaceRequest, fields?: Omit<WorkspaceResult, "type" | "requestId">) {
+      return step({ type: "observe", snapshot, result: resultFor(sent, fields) });
+    },
+  };
+}
+
+function viewWithItem(row: ManagedWorkspace): WorkspaceView {
+  return workspaceView(management({ items: [row] }));
+}
+
+{
+  const incomplete = viewWithItem(item({ folders: undefined }));
+  const m = editorMachine(incomplete);
+  const oldCheck = m.send({ kind: "check" });
+  m.step({ type: "rename", title: "未保存名称" });
+  assert.strictEqual(m.read().canSave, false);
+  assert.strictEqual(m.request({ kind: "save" }), undefined);
+
+  const hydrated = viewWithItem(item({ environmentId: "env-alpha" }));
+  // 同一轮镜像与旧回执都到达：先补齐目录而不是让旧 stale 变成阻断态。
+  m.observe(hydrated, resultFor(oldCheck, { error: "stale" }));
+  assert.deepStrictEqual(m.read().draft, { title: "未保存名称", folders: [ALPHA, SHARED] });
+  assert.strictEqual(m.read().problem, null);
+  const currentCheck = m.send({ kind: "check" });
+  assert.deepStrictEqual(currentCheck.operation, { kind: "check", folders: [ALPHA, SHARED] });
+  m.settle(oldCheck, { unavailable: [SHARED] });
+  assert.strictEqual(m.read().busy, true, "不匹配的回执不能释放当前请求槽");
+
+  m.observe(viewWithItem(item({ environmentId: "env-alpha", title: "另一窗口的名称" })));
+  m.settle(currentCheck, { error: "failed" });
+  assert.strictEqual(m.read().problem, "conflict", "旧 check 失败不能覆盖冲突");
+  assert.strictEqual(m.read().draft.title, "未保存名称");
+  assert.strictEqual(m.read().canSave, false);
+  assert.strictEqual(m.request({ kind: "save" }), undefined);
+  m.step({ type: "reload" });
+  assert.strictEqual(m.read().problem, null);
+  assert.strictEqual(m.read().draft.title, "另一窗口的名称");
+  assert.strictEqual(m.read().dirty, false);
+  m.send({ kind: "check" });
+}
+
+for (const error of ["partial", "stale"] as const) {
+  for (const order of ["mirror-first", "result-first", "together"] as const) {
+    const m = editorMachine();
+    m.settle(m.send({ kind: "check" }));
+    m.step({ type: "rename", title: "  修订名称  " });
+    m.step({ type: "setMain", path: SHARED });
+    m.settle(m.send({ kind: "check" }));
+    assert.strictEqual(m.read().canSave, true);
+    const send = m.send({ kind: "save" });
+    assert.strictEqual(m.read().canSave, false);
+    assert.strictEqual(m.request({ kind: "save" }), undefined, "发送同步占槽，不能重复发送");
+
+    const saved = item({ title: "修订名称", environmentId: "env-alpha" });
+    const mirror = viewWithItem(saved);
+    const result = resultFor(send, { error, saved });
+    if (order === "mirror-first") {
+      m.observe(mirror);
+      assert.strictEqual(m.read().saving, true);
+      assert.strictEqual(m.read().problem, null, "保存中不能把自己的镜像变化误判成冲突");
+      m.observe(mirror, result);
+    } else if (order === "result-first") {
+      m.observe(m.view(), result);
+      m.observe(mirror);
+    } else {
+      m.observe(mirror, result);
+    }
+    assert.deepStrictEqual(m.read().base, saved, `${error}: ${order} 校正保存基线`);
+    assert.deepStrictEqual(m.read().draft, { title: "  修订名称  ", folders: [SHARED, ALPHA] });
+    assert.strictEqual(m.read().problem, error === "partial" ? "partial" : "conflict");
+    m.settle(m.send({ kind: "check" }));
+    assert.strictEqual(m.read().canSave, error === "partial");
+    if (error === "partial") {
+      assert.deepStrictEqual(m.send({ kind: "save" }).operation, {
+        kind: "save", base: saved, title: "修订名称", folders: [SHARED, ALPHA],
+      });
+    } else {
+      assert.strictEqual(m.request({ kind: "save" }), undefined);
+    }
+  }
+}
+
+{
+  const m = editorMachine();
+  m.settle(m.send({ kind: "check" }));
+  m.step({ type: "rename", title: "草稿" });
+  m.step({ type: "setMain", path: SHARED });
+  m.settle(m.send({ kind: "check" }));
+  const save = m.send({ kind: "save" });
+  const saved = item({ title: "草稿" });
+  // 镜像确有独立修改时，不应被 partial 回执当成已观察的同一行而跳过。
+  m.observe(viewWithItem(item({ title: "外部编辑" })));
+  m.settle(save, { error: "partial", saved });
+  assert.deepStrictEqual(m.read().base, saved);
+  assert.strictEqual(m.read().problem, "conflict");
+  assert.strictEqual(m.request({ kind: "save" }), undefined);
+}
+
+{
+  const m = editorMachine();
+  m.settle(m.send({ kind: "check" }));
+  const cancelledPick = m.send({ kind: "pick" });
+  m.settle(cancelledPick);
+  assert.strictEqual(m.read().dirty, false);
+  assert.strictEqual(m.request({ kind: "check" }), undefined, "取消选择不触发新校验");
+  m.settle(m.send({ kind: "pick" }), { path: `${SHARED}/`, vscodeRoot: true });
+  assert.deepStrictEqual(m.read().draft.folders, [ALPHA, SHARED]);
+  assert.strictEqual(m.read().canSave, true, "重选已有目录时仅追加根标记也能保存");
+  const toggle = m.send({ kind: "toggleRoot", path: SHARED });
+  assert.ok(toggle.operation.kind === "setVscodeRootPending" && !toggle.operation.pending);
+  m.settle(toggle);
+  assert.strictEqual(m.read().dirty, false);
+  const mark = m.send({ kind: "toggleRoot", path: SHARED });
+  m.observe(workspaceView(management({ local: false })));
+  m.observe(workspaceView());
+  assert.strictEqual(m.read().busy, true, "已失效的请求在收到回执前仍占槽");
+  m.settle(mark, { vscodeRoot: true });
+  assert.deepStrictEqual(m.read().pendingVscodeRoots, [], "失权后迟到的确认不能随权限恢复复活");
+
+  m.settle(m.send({ kind: "toggleRoot", path: SHARED }), { vscodeRoot: true });
+  m.observe(workspaceView(management(), { roots: [...ROOTS, { path: SHARED, name: "shared" }] }));
+  m.observe(workspaceView());
+  assert.deepStrictEqual(m.read().pendingVscodeRoots, [], "目录已成为根时永久清掉待加入标记");
+  m.settle(m.send({ kind: "toggleRoot", path: SHARED }), { vscodeRoot: true });
+  m.step({ type: "remove", path: SHARED });
+  m.settle(m.send({ kind: "pick" }), { path: SHARED });
+  assert.deepStrictEqual(m.read().pendingVscodeRoots, [], "移除再选回目录也不恢复旧标记");
+
+  const pick = m.send({ kind: "pick" });
+  m.observe(workspaceView(management(), { roots: [ROOT_BETA] }), resultFor(pick, { path: SHARED, vscodeRoot: true }));
+  assert.strictEqual(m.read().base?.workspaceId, "ws-beta");
+  assert.deepStrictEqual(m.read().draft.folders, [BETA], "换根同批次的迟到回执不能串到新编辑页");
+  assert.deepStrictEqual(m.read().pendingVscodeRoots, []);
+}
+
+// ---------- 3d. 目录分区标题在窄栏省略 ----------
 
 {
   const css = readFileSync(
@@ -999,7 +1165,13 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     typeInto(nameInput, "Alpha Renamed");
     const saveButton = () => buttonByText(mounted.container, "保存");
     assert.strictEqual(saveButton().disabled, false);
-    click(saveButton());
+    const beforeSave = requests().length;
+    act(() => {
+      const button = saveButton();
+      button.click();
+      button.click();
+    });
+    assert.strictEqual(requests().length, beforeSave + 1, "同一渲染中的重复保存只发送一次");
     let request = lastRequest();
     assert.deepStrictEqual(request.operation, {
       kind: "save",

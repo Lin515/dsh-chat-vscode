@@ -102,9 +102,7 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
             placeholder={texts.workspaceNamePlaceholder}
             disabled={saving}
             aria-invalid={state.titleValid ? undefined : true}
-            onChange={(event) =>
-              actions.changeDraft((previous) => ({ ...previous, title: event.target.value }))
-            }
+            onChange={(event) => actions.changeTitle(event.target.value)}
           />
           {!state.titleValid ? (
             <div className="ws-field-error">{texts.workspaceNameRequired}</div>

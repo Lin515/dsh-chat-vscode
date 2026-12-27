@@ -8,8 +8,8 @@
 - [fileOpenOptionDescriptions.tsx](<fileOpenOptionDescriptions.tsx>) — 四种打开方式的唯一描述表（只读副本 / 本机原件 / 系统默认程序 / 其他程序）：同时登记特殊配置下拉的短标签、选择对话框的完整说明与图标；可用方式与顺序仍由宿主下发的 `available` / `prompt.choices` 决定，两个界面共用此表，不另立规则。
 - [MoreActions.tsx](<MoreActions.tsx>) — 顶栏更多操作菜单：扩展设置、特殊配置、工作区管理、消息通知、日志、诊断信息、在编辑器中打开（仅侧栏与辅助栏会话显示）及浏览器或桌面端入口。
 - [WorkspacePanel.tsx](<WorkspacePanel.tsx>) — 工作区管理抽屉外壳：连接状态机端口，在列表 / 编辑视图与不支持管理时的空态之间切换。
-- [useWorkspacePanel.ts](<useWorkspacePanel.ts>) — 工作区管理请求状态机：落点、草稿与基线、严格单在途的 `workspace/manage` 请求与回执消费、缺环境时的增量补全、冲突 / stale / partial 处理、焦点与根变化、保存后加入 VS Code 的标记与撤回。
-- [workspacePanelState.ts](<workspacePanelState.ts>) — 抽屉纯状态判据：阻断态（冲突 / 已移除 / stale）的保持，以及缺环境基线可安全补全的条件。
+- [useWorkspacePanel.ts](<useWorkspacePanel.ts>) — 工作区管理的唯一 React 交互端口：传递用户操作和宿主帧，同步应用编辑状态后发送 IPC，处理菜单、焦点、ESC 和放弃确认。
+- [workspacePanelState.ts](<workspacePanelState.ts>) — 纯 TypeScript 编辑状态机：统一管理落点、基线与草稿、目录和待加入 VS Code 根标记、单在途请求与回执、校验资格和冲突 / `partial` / `stale`；保存按钮与发送共用判定。
 - [WorkspaceListView.tsx](<WorkspaceListView.tsx>) — 列表视图：搜索、已注册工作区行与未注册根目录行。
 - [WorkspaceEditorView.tsx](<WorkspaceEditorView.tsx>) — 编辑视图：名称、目录列表与操作菜单、根目录导入、目录行标记加入 VS Code 与撤回、保存栏和放弃确认。
 - [FileOpenDialog.tsx](<FileOpenDialog.tsx>) — 单步选择打开方式（含 VS Code 只读副本 / 本机原件与适用外部程序）。独立订阅 `ui/fileOpenPrompt`，按请求号隔离勾选状态；选择程序时通过 `fileOpenDecision` 一并提交是否记住，Esc 或关闭只取消本次请求。
