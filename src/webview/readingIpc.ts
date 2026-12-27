@@ -12,8 +12,8 @@ export function readingIpc(media: MediaIpc, cancelled: () => void): Pick<ReaderP
     const pending: ReadFrame[] = [];
     let ended = false;
     let wake: (() => void) | undefined;
-    const run = media.start(request, (frame) => {
-      ended = frame.type !== "media/audio";
+    const run = media.start(request, (frame, terminal) => {
+      ended = terminal;
       pending.push(frame);
       if (frame.type === "media/cancelled") cancelled();
       wake?.();

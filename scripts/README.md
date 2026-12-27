@@ -21,7 +21,7 @@
 
 ### 会话主链路与协议适配
 
-- [mediaFeatures.test.ts](<mediaFeatures.test.ts>) — 官方语音与翻译端点、视图隔离、本机录音收尾、分段朗读和增量翻译；使用合成 PCM，不调用模型。
+- [mediaFeatures.test.ts](<mediaFeatures.test.ts>) — 官方语音与翻译端点、视图隔离、本机录音收尾、分段朗读和增量翻译；覆盖媒体 IPC 的同步终态、取消与缓冲队列，使用合成 PCM，不调用模型。
 - [mediaCapabilityFollow.test.ts](<mediaCapabilityFollow.test.ts>) — 逻辑流结束、暂时失败、缺端点与整条连接断开的恢复分流，以及重试上限、取消和迟到帧隔离。
 - [wire.test.ts](<wire.test.ts>) — 过线语义：宿主 → webview 的帧被 JSON 序列化会丢 `undefined` 键，清空字段必须发 `null`。
 - [subagentContract.test.ts](<subagentContract.test.ts>) — 子代理续发与停止的新旧契约协商、升级回滚及拒绝重试边界；仅本地 HTTP stub。

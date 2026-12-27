@@ -401,10 +401,11 @@ observedMediaFrame = undefined;
   const issued: MediaRequest[] = [];
   let reply: (request: MediaRequest) => void;
   const deliver = (frame: MediaFrame) => { for (const receive of receivers) receive(frame); };
-  const ipc = readingIpc(createMediaIpc({
+  const mediaIpc = createMediaIpc({
     send: (request) => { issued.push(request); reply(request); },
     listen: (receive) => { receivers.add(receive); return () => { receivers.delete(receive); }; },
-  }), () => assert.fail("迟到的取消帧不能撤销已完成的朗读"));
+  });
+  const ipc = readingIpc(mediaIpc, () => assert.fail("迟到的取消帧不能撤销已完成的朗读"));
   const signal = new AbortController().signal;
   reply = ({ id }) => {
     deliver({ type: "media/readPlan", id: id + 1, plan: { ...plan, seq: 99 } });
@@ -452,6 +453,41 @@ observedMediaFrame = undefined;
   assert.equal(receivers.size, 0, "发送同步抛错时不能留下请求订阅");
   afterFailure.abort();
   assert.deepEqual(issued.slice(4).map(({ type }) => type), ["media/readPlan"], "发送失败后取消不能再次发帧");
+
+  reply = ({ id }) => {
+    deliver({ type: "media/audio", id, pcm: "AAA=" });
+    deliver({ type: "media/readFailed", id, error: { code: "readAloud/synthesis-failed", synthesisCode: "timeout" } });
+    deliver({ type: "media/audio", id, pcm: "AgA=" });
+  };
+  const failedStream = ipc.synthesize(segment, signal)[Symbol.asyncIterator]();
+  assert.deepEqual((await failedStream.next()).value, { type: "media/audio", id: issued.at(-1)?.id, pcm: "AAA=" });
+  await assert.rejects(failedStream.next(), {
+    isDSHRemoteError: true, code: "readAloud/synthesis-failed", details: { code: "timeout" },
+  });
+  assert.equal(receivers.size, 0, "同步失败解绑且排在已接收音频之后");
+  assert.equal(issued.at(-1)?.type, "media/readSynthesize", "消费终态不额外发起取消");
+
+  const recordingFrames: [type: MediaFrame["type"], terminal: boolean, subscriptions: number][] = [];
+  reply = ({ type, id }) => {
+    if (type === "media/record") {
+      deliver({ type: "media/voiceStage", id, stage: "recording" });
+      deliver({ type: "media/voiceLevels", id, levels: [0.25] });
+    } else if (type === "media/stopRecording") {
+      deliver({ type: "media/voiceStage", id, stage: "transcribing" });
+      deliver({ type: "media/recorded", id, result: "ok", text: "test" });
+      deliver({ type: "media/cancelled", id });
+    }
+  };
+  const recording = mediaIpc.start({ type: "media/record", selection: local }, (frame, terminal) => {
+    recordingFrames.push([frame.type, terminal, receivers.size]);
+  }, { signal });
+  recording.stopRecording();
+  recording.cancel();
+  assert.deepEqual(recordingFrames, [
+    ["media/voiceStage", false, 1], ["media/voiceLevels", false, 1],
+    ["media/voiceStage", false, 1], ["media/recorded", true, 0],
+  ], "IPC 直报是否终态；中间帧保持订阅，终态在回调前解绑");
+  assert.deepEqual(issued.slice(-2).map(({ type }) => type), ["media/record", "media/stopRecording"]);
 }
 
 const noLimits = () => { throw new Error("HTTP 503"); };

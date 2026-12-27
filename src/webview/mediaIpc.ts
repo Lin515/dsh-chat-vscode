@@ -32,7 +32,7 @@ function isReply<K extends RequestType>(type: K, frame: HostToWebview): frame is
 export function createMediaIpc(port: Transport) {
   let sequence = 0;
   return {
-    start<R extends MediaStart>(request: R, receive: (frame: Reply<R["type"]>) => void, { signal, onCancel }: Lifetime) {
+    start<R extends MediaStart>(request: R, receive: (frame: Reply<R["type"]>, terminal: boolean) => void, { signal, onCancel }: Lifetime) {
       signal.throwIfAborted();
       const id = ++sequence;
       let live = true;
@@ -51,8 +51,9 @@ export function createMediaIpc(port: Transport) {
       };
       const unsubscribe = port.listen((frame) => {
         if (!live || !isReply<R["type"]>(request.type, frame) || frame.id !== id) return;
-        if (frame.type !== "media/voiceStage" && frame.type !== "media/voiceLevels" && frame.type !== "media/audio") finish();
-        receive(frame);
+        const terminal = frame.type !== "media/voiceStage" && frame.type !== "media/voiceLevels" && frame.type !== "media/audio";
+        if (terminal) finish();
+        receive(frame, terminal);
       });
       signal.addEventListener("abort", cancel, { once: true });
       try {
