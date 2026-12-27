@@ -75,6 +75,7 @@ import {
 } from "./workspaceEntry";
 import { SessionMark, sessionMarkKind } from "./sessionMark";
 import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
+import { MediaContext } from "./mediaControls";
 import { CommandLinksContext, type CommandMenuRequest } from "./commandLinks";
 import type { SubagentTreeView, SubagentView } from "../shared/chat";
 
@@ -1195,9 +1196,12 @@ export function App() {
     post({ type: "listTrajectory" });
   };
 
+  const media = useMemo(() => ({ features: state.mediaFeatures, sessionId: state.session?.id }), [state.mediaFeatures, state.session?.id]);
+
   return (
     <FileOpenPolicyContext.Provider value={fileOpen}>
     <TextsContext.Provider value={texts}>
+      <MediaContext.Provider value={media}>
       <CommandLinksContext.Provider value={commandLinks}>
       {/* 语言本身也下一层：服务端给的本地化文案（审批的 displayReason）要在渲染时按它挑 */}
       <LocaleContext.Provider value={state.locale}>
@@ -1471,6 +1475,7 @@ export function App() {
       </UiScaleContext.Provider>
       </LocaleContext.Provider>
       </CommandLinksContext.Provider>
+      </MediaContext.Provider>
     </TextsContext.Provider>
     </FileOpenPolicyContext.Provider>
   );

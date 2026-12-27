@@ -1493,6 +1493,18 @@ export const MESSAGES = {
   },
 
   copy: { zh: "复制", en: "Copy" },
+  voiceInput: { zh: "开始录音", en: "Start recording" },
+  voiceUnavailable: { zh: "语音识别尚未就绪。请检查 DSH 中的语音输入设置。", en: "Speech recognition is not ready. Check the voice input settings in DSH." },
+  voiceStop: { zh: "停止并识别", en: "Stop and transcribe" },
+  voiceCancel: { zh: "取消语音输入", en: "Cancel voice input" },
+  voiceStarting: { zh: "正在打开麦克风…", en: "Opening microphone…" },
+  voiceCapturing: { zh: "正在录音…", en: "Recording…" },
+  voiceWorking: { zh: "正在识别…", en: "Transcribing…" },
+  voiceEmpty: { zh: "未识别到语音。", en: "No speech was recognized." },
+  voiceFailed: { zh: "识别失败。请检查 DSH 的语音输入设置。", en: "Could not transcribe audio. Check the voice input settings in DSH." },
+  voiceCaptureFailed: { zh: "无法录音。请检查系统默认麦克风和访问权限。", en: "Could not record audio. Check the system default microphone and its permissions." },
+  voiceLocalUnavailable: { zh: "找不到本机录音组件。macOS 和 Linux 需要在 PATH 中提供 FFmpeg。", en: "The local recorder is unavailable. On macOS and Linux, FFmpeg must be on PATH." },
+  voiceBusy: { zh: "另一个聊天视图正在录音。", en: "Another chat view is recording." },
   copied: { zh: "已复制到剪贴板", en: "Copied to clipboard" },
   // 会话正文右键菜单的两条（自绘，见 `webview/contextMenu.ts`）
   quoteSelection: { zh: "引用", en: "Quote" },

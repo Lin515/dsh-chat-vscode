@@ -55,6 +55,7 @@ import { ApprovalCard, PlanReviewCard, QuestionCard, formatTps } from "./Rows";
 import { ApprovalQuestionCard } from "./ApprovalQuestionCard";
 import type { PendingInteraction } from "../pendingInteraction";
 import { useComposerCompletion } from "../composerCompletion";
+import { useVoiceInput } from "../mediaControls";
 import { consumeEscape } from "../escapeOwner";
 import { clickGestureHandler, sendButtonView, watchModifierKeys } from "../composerSend";
 import {
@@ -970,13 +971,14 @@ export function Composer({
     ) : (
       sendButton
     );
+  const voice = useVoiceInput(state.subagent?.mode !== "one-shot");
 
   const barNodes: Record<ToolbarVariantId, ReactNode> = {
     "permission:icon": permissionPill(false),
     "permission:label": permissionPill(true),
     "model:full": modelPill(false),
     "model:provider": modelPill(true),
-    "send:full": sendPill,
+    "send:full": voice.button ? <span className="composer-send-controls">{voice.button}{sendPill}</span> : sendPill,
     "effort:full": effortPill,
     "preset:full": presetLabel,
     "attach:full": attachPill,
@@ -1333,6 +1335,7 @@ export function Composer({
 
           {/* 底部工具栏：显示哪些由 useToolbarFit 按实测宽度 + 优先级决定，
               这里只按视觉顺序摆位（槽位 → 节点）。 */}
+          {voice.feedback}
           <div className="composer-bar" ref={attachBar}>
             {/* 权限：P0（始终显示）。窄时只有盾牌图标，宽裕时才补上权限名。
                 悬停始终有 title，点开弹层也能看到权限名。 */}

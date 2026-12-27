@@ -148,6 +148,8 @@ import {
 import { SelectionContext, type SelectionSubmission } from "./selectionContext";
 import { presetMatchNames } from "../webview/presetDisplay";
 import { resolveForVsCode } from "./hostText";
+import { allowsVoiceInput, OfficialMedia } from "./mediaFeatures";
+import { recordDesktopMicrophone } from "./nativeMicrophone";
 import {
   DEFAULT_COLLAPSE_TIMING,
   DEFAULT_FOLDED_REPLIES,
@@ -3142,6 +3144,7 @@ export class ChatController implements vscode.Disposable {
       // 键集合与取值由两个构造器决定，但帧的 JSON 形态（`JSON.stringify` 的顺序）
       // 不该因为这次收敛而变——对拍线上帧时那是最容易白费一轮的噪声。
       ...this.connectionPatch(),
+      mediaFeatures: this.media?.snapshot(),
       ...appearanceView(this.appearanceSource(viewId)),
       // 注册的 Workspace（自动化任务的创建目录候选）。它不是会话片段：切会话不该
       // 换掉候选；但首帧必须带上，否则编辑表单在收到下一次注册表变化前会少掉
@@ -3791,6 +3794,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 窗口下线：解绑，若它是该会话最后一个窗口则回收整个域。 */
   unbindView(viewId: string): void {
+    this.media?.release(viewId);
     this.releasePanels(viewId);
     const sessionId = this.viewSessions.get(viewId);
     this.selection.viewClosed(viewId);
@@ -5195,6 +5199,8 @@ export class ChatController implements vscode.Disposable {
   private async onConnected(): Promise<void> {
     this.invalidateSubagentCatalogs();
     if (this.client) {
+      this.media?.connect(this.client, !vscode.env.remoteName && ["win32", "darwin", "linux"].includes(process.platform)
+        && allowsVoiceInput(this.target?.kind, this.client.baseUrl));
       this.trajectoryResults.resume(this.client, (viewId) => this.viewSessions.get(viewId));
     }
     // socket 重建后长活流都要重开：每个打开的域重新跟随（适配器整个重建，
@@ -5298,6 +5304,7 @@ export class ChatController implements vscode.Disposable {
     if (state === "disconnected" || state === "error" || state === "stopped") this.cancelAllFileOpenPrompts(true);
     // 自动重连的断线窗口里，旧 HTTP 请求可能先于下一次 connected 回调返回。
     if (this.connection === "connected" && state !== "connected") {
+      this.media?.close();
       // 不能等到 onConnected 重开流：同一 client 的旧回执和重试定时器此刻就须失效。
       this.followGenerations.clear();
       for (const scope of this.scopes.values()) this.resetFollowPreset(scope);
@@ -5456,6 +5463,7 @@ export class ChatController implements vscode.Disposable {
    */
   private adoptClient(client: DshClient | undefined): void {
     if (this.client === client) return;
+    this.media?.close();
     this.workspaceGeneration += 1;
     for (const [viewId, choice] of this.viewRootChoices ?? []) {
       if (choice.workspaceId) this.viewRootChoices.set(viewId, { kind: choice.kind, path: choice.path });
@@ -6954,6 +6962,7 @@ export class ChatController implements vscode.Disposable {
   /** 记下一次会话或执行主机绑定变化；关窗由 `unbindView` 删除条目。 */
   private noteViewBindingChanged(viewId: string, host?: SessionScope["workingDirectoryHost"]): void {
     this.viewBindings.set(viewId, ++this.viewBindingSeq);
+    this.media?.release(viewId, true);
     if (host && this.workspacePanel?.viewId === viewId) this.workspacePanel.access.revokeVscodeRoots();
     this.cancelFileOpenPrompt(viewId, true);
   }
@@ -11301,6 +11310,7 @@ export class ChatController implements vscode.Disposable {
         }
         return;
       }
+      if (frame.event === "plugin-manager/changed" || frame.event === "settings/document-updated") this.media?.refresh();
       this.configChanges.handle(frame.event, frame.args ?? []);
       return;
     }
@@ -11744,15 +11754,32 @@ export class ChatController implements vscode.Disposable {
 
   // ---------- webview 指令 ----------
 
+  private readonly media = new OfficialMedia({
+    publish: (mediaFeatures) => this.emitAll({ type: "patch", patch: { mediaFeatures } }),
+    emit: (viewId, frame) => this.emitToView(viewId, frame),
+    session: (viewId) => this.viewSessions.get(viewId),
+    insert: (viewId, text) => this.emitToView(viewId, { type: "ui/insertText", text }),
+    record: recordDesktopMicrophone,
+  });
+
+  cancelViewRecording(viewId: string): void {
+    this.media.cancelRecording(viewId);
+  }
+
   /**
    * 一条窗口 → 宿主的指令。`viewId` 标识**发出这条指令的窗口**：会话级动作
    * （发送、停止、切会话……）都落在它绑定的那个会话域上，别的窗口不受影响。
    */
   async handle(message: WebviewToHost, viewId: string): Promise<void> {
     switch (message.type) {
+      case "media/record":
+      case "media/stopRecording":
+      case "media/cancel":
+        return this.media.handle(viewId, message);
       case "workspace/manage":
         return this.manageWorkspace(message, viewId);
       case "ready":
+        this.media?.release(viewId);
         this.releasePanels(viewId);
         // 新页面的 watchId / searchId 从头计数，旧页面未卸载干净也不能占住流。
         this.trajectoryResults.close(viewId);
@@ -17607,6 +17634,7 @@ export class ChatController implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    this.media?.close();
     // 窗口释放：挂起的明文 HTTP 确认应答一律作废（迟到的允许不得再放行）。
     this.resetPlaintextConsent();
     this.cancelAllFileOpenPrompts(false);

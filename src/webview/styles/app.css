@@ -5247,6 +5247,44 @@ textarea.composer-input {
   min-width: 0;
 }
 
+.composer-send-controls {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: calc(4 * var(--dp));
+}
+
+.composer-send-controls {
+  /* 麦克风与发送都不可压缩；窄栏先让模型胶囊的文字省略。 */
+  flex: 0 0 auto;
+}
+
+.media-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-status,
+.composer-media-feedback {
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--font-size-2xs);
+}
+
+.composer-media-feedback {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--dp));
+  min-width: 0;
+  padding-inline: calc(8 * var(--dp));
+}
+
+.composer-media-feedback .btn {
+  flex: 0 0 auto;
+}
+
 /* ============================ 工具栏的宽度测量层 ============================
    工具栏显示哪些元素，取决于每个候选档位的**实际宽度**（见 toolbarFit.ts）。
    做法是把所有候选档位都渲染到这里量一次 `getBoundingClientRect()`。

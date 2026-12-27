@@ -1720,6 +1720,7 @@ export interface AgentPresetsView {
 export const AUTO_REVIEW_PRESET = "auto";
 
 export interface ChatState {
+  mediaFeatures?: import("./mediaFeatures").MediaFeatures;
   connection: ConnectionState;
   /** 连接失败/服务器异常时的说明文本。 */
   connectionDetail?: string;

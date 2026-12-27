@@ -243,6 +243,13 @@ export const IconStop = (p: IconProps) => (
   </Icon>
 );
 
+export const IconMicrophone = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="9" y="3" width="6" height="12" rx="3" />
+    <path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6" />
+  </Icon>
+);
+
 export const IconSend = (p: IconProps) => (
   <Icon {...p}>
     <path d="M4 12h16" />

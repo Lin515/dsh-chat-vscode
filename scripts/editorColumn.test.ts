@@ -100,6 +100,7 @@ function fakePanel(viewColumn: number, active = false) {
 
 const boundViews: string[] = [];
 const activity: string[] = [];
+const cancelledRecordings: string[] = [];
 /** `noteRestoredActiveView` 的登记：恢复时初始 active 的面板，不算用户活动。 */
 const restoredActivity: string[] = [];
 const handled: { message: WebviewToHost; viewId: string }[] = [];
@@ -115,6 +116,7 @@ const controller = {
   hasPendingRestore: () => false,
   noteActiveView: (viewId: string) => activity.push(viewId),
   noteRestoredActiveView: (viewId: string) => restoredActivity.push(viewId),
+  cancelViewRecording: (viewId: string) => cancelledRecordings.push(viewId),
   handle: async (message: WebviewToHost, viewId: string) => { handled.push({ message, viewId }); },
   openSession: async () => {},
 };
@@ -308,6 +310,7 @@ const attachRestored = (panel: unknown): string =>
 {
   activity.length = 0;
   handled.length = 0;
+  cancelledRecordings.length = 0;
 
   const sidebar = fakePanel(1);
   provider.resolveWebviewView({
@@ -342,6 +345,7 @@ const attachRestored = (panel: unknown): string =>
   sidebar.setState(true, false);
   sidebar.message({ type: "ready" });
   assert.deepStrictEqual(activity, [], "侧栏可见、并排面板可见与后台帧都不算活动");
+  assert.deepStrictEqual(cancelledRecordings, [backgroundId, sidebarId], "面板或侧栏隐藏时只取消对应视图的录音");
   assert.deepStrictEqual(background.outbound, [{ type: "view/pong", id: 1 }], "宿主探测仍走视图层往返");
   assert.deepStrictEqual(handled, [
     { message: { type: "ready" }, viewId: restoredId },

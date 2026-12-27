@@ -33,6 +33,18 @@ export type Locale = "zh" | "en";
  * `dictionaryFor("zh").copied` 这类调用点编译期仍然受约束（缺键直接报错）。
  */
 export interface Texts {
+  voiceInput: string;
+  voiceUnavailable: string;
+  voiceStop: string;
+  voiceCancel: string;
+  voiceStarting: string;
+  voiceCapturing: string;
+  voiceWorking: string;
+  voiceEmpty: string;
+  voiceFailed: string;
+  voiceCaptureFailed: string;
+  voiceLocalUnavailable: string;
+  voiceBusy: string;
   commandGoalDescription: string;
   commandPlanDescription: string;
   commandFeedbackDescription: string;

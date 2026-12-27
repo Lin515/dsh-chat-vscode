@@ -1,0 +1,139 @@
+/** 官方可选能力的离线回归；录音用合成 PCM，不打开麦克风，不连接 DSH 或模型。 */
+import assert from "node:assert/strict";
+import type { DshClient } from "../src/dsh/client";
+import { allowsVoiceInput, OfficialMedia, speechCatalog } from "../src/dsh/mediaFeatures";
+import { captureMicrophoneProcess, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
+import type { MediaFrame } from "../src/shared/mediaFeatures";
+
+const speech = {
+  maxAudioBytes: 4 * 1024 * 1024, maxDurationSeconds: 120,
+  providers: [{ id: "local", preparation: { phase: "standby" } }], selection: { providerId: "local", language: "auto" },
+};
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+assert.equal(speechCatalog(speech)?.status, "ready");
+assert.equal(speechCatalog({ ...speech, providers: [] })?.status, "unavailable");
+assert.equal(speechCatalog({ ...speech, maxAudioBytes: -1 }), undefined);
+assert.equal(speechCatalog({ ...speech, maxAudioBytes: 32044 })?.capture?.maxSeconds, 1);
+assert.equal(allowsVoiceInput("internal", "http://127.0.0.1:6001"), true);
+assert.equal(allowsVoiceInput("desktop", "https://127.0.0.1:6001"), true);
+assert.equal(allowsVoiceInput("external", "https://127.0.0.1:6001"), true);
+for (const url of ["http://localhost:6001", "http://127.0.0.2", "https://[::1]", "https://127.0.0.1.example.org", "https://127.0.0.1@192.168.0.1", "broken"]) {
+  assert.equal(allowsVoiceInput("external", url), false, url);
+}
+
+type Callbacks = Parameters<DshClient["openStream"]>[2];
+const frames: MediaFrame[] = [];
+const hits: { endpoint: string; args: unknown; signal?: AbortSignal }[] = [];
+const streams: { endpoint: string; callbacks: Callbacks; cancelled: boolean }[] = [];
+const session = "session";
+const inserts: { view: string; text: string }[] = [];
+const recordings: NativeRecordingOptions[] = [];
+const wave = encodeMicrophoneWave(Buffer.from([1, 2, 3, 4, 255]));
+let releaseTranscript: ((text: string) => void) | undefined;
+const media = new OfficialMedia({
+  publish: () => {}, emit: (_view, frame) => frames.push(frame), session: () => session,
+  insert: (view, text) => { inserts.push({ view, text }); },
+  record: (options) => {
+    recordings.push(options);
+    return new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+      options.stop.addEventListener("abort", () => resolve(wave), { once: true });
+      options.started();
+    });
+  },
+});
+const client: Pick<DshClient, "openStream" | "request"> = {
+  openStream(endpoint, args, callbacks) {
+    const stream = { endpoint, callbacks, cancelled: false };
+    streams.push(stream);
+    hits.push({ endpoint, args });
+    return { cancel: () => { stream.cancelled = true; } };
+  },
+  async request<T>(endpoint: string, args: Record<string, unknown>, _timeout?: number, signal?: AbortSignal) {
+    hits.push({ endpoint, args, signal });
+    if (endpoint === "speech/transcribe") return await new Promise<{ text: string }>((resolve) => {
+      releaseTranscript = (text) => resolve({ text });
+    }) as T;
+    throw new Error("gateway/endpoint-not-found");
+  },
+};
+media.connect(client, true);
+await settle();
+for (const stream of streams) stream.callbacks.onError?.({ code: "gateway/endpoint-not-found", message: "absent" });
+assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), {});
+media.handle("view", { type: "media/record", id: 1 });
+await settle();
+assert.equal(recordings.length, 0);
+
+media.refresh();
+await settle();
+streams.findLast((stream) => stream.endpoint === "speech/follow")!.callbacks.onItem(speech);
+assert.equal(media.snapshot().voice, "ready");
+
+media.handle("view", { type: "media/record", id: 11 });
+assert.equal(recordings[0].maxBytes, speech.maxAudioBytes);
+assert.equal(recordings[0].maxSeconds, speech.maxDurationSeconds);
+assert.deepEqual(frames.at(-1), { type: "media/voiceStage", id: 11, stage: "recording" });
+assert.ok(!hits.some(({ endpoint }) => endpoint === "speech/transcribe"));
+media.handle("other-view", { type: "media/record", id: 12 });
+assert.deepEqual(frames.at(-1), { type: "media/recorded", id: 12, result: "busy" });
+media.handle("other-view", { type: "media/stopRecording", id: 11 });
+assert.equal(recordings[0].stop.aborted, false);
+// 录音中修改 DSH 偏好，识别请求仍由 DSH 解析当前提供方和语言。
+const speechStream = streams.findLast((stream) => stream.endpoint === "speech/follow")!;
+speechStream.callbacks.onItem({ ...speech, selection: { providerId: "local", language: "zh" } });
+media.handle("view", { type: "media/stopRecording", id: 11 });
+await settle();
+assert.deepEqual(frames.at(-1), { type: "media/voiceStage", id: 11, stage: "transcribing" });
+assert.deepEqual(hits.at(-1)?.args, { request: { audioBase64: wave.toString("base64") } });
+releaseTranscript?.(" draft only ");
+await settle();
+assert.deepEqual(inserts, [{ view: "view", text: "draft only" }]);
+
+media.handle("view", { type: "media/record", id: 13 });
+media.cancelRecording("view");
+await settle();
+assert.equal(recordings[1].signal.aborted, true);
+assert.equal(recordings[1].stop.aborted, false);
+assert.equal(hits.filter(({ endpoint }) => endpoint === "speech/transcribe").length, 1);
+assert.deepEqual(frames.at(-1), { type: "media/cancelled", id: 13 });
+
+media.handle("view", { type: "media/record", id: 14 });
+media.handle("view", { type: "media/stopRecording", id: 14 });
+await settle();
+media.handle("view", { type: "media/cancel", id: 14 });
+releaseTranscript?.("cancelled transcript");
+await settle();
+assert.equal(hits.at(-1)?.signal?.aborted, true);
+assert.equal(inserts.length, 1);
+
+media.close();
+assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), {});
+const callsBeforeRemote = hits.length;
+media.connect(client, allowsVoiceInput("external", "https://example.org"));
+await settle();
+assert.equal(media.snapshot().voice, undefined);
+media.handle("view", { type: "media/record", id: 15 });
+await settle();
+assert.ok(!hits.slice(callsBeforeRemote).some(({ endpoint }) => endpoint.startsWith("speech/")));
+assert.equal(recordings.length, 3);
+media.close();
+// 真实无窗口子进程用合成 PCM 验证收尾、强制取消、上限和无设备错误。
+assert.equal(wave.toString("ascii", 0, 4), "RIFF");
+assert.equal(wave.readUInt32LE(4), 40);
+assert.equal(wave.readUInt16LE(22), 1);
+assert.equal(wave.readUInt32LE(24), 16000);
+assert.equal(wave.readUInt16LE(34), 16);
+assert.equal(wave.readUInt32LE(40), 4);
+assert.deepEqual([...wave.subarray(44)], [1, 2, 3, 4]);
+const startChild = "process.stdout.write(Buffer.from([1,2])); process.stdin.once('data', b => { if (String(b) === 'q') process.stdout.write(Buffer.from([3,4])); });";
+const stop = new AbortController();
+const abort = new AbortController();
+const options = { maxBytes: 48, maxSeconds: 10, signal: abort.signal, stop: stop.signal, started: () => stop.abort() };
+assert.deepEqual([...await captureMicrophoneProcess(process.execPath, ["-e", startChild], 4, options)], [1, 2, 3, 4]);
+const live = { ...options, stop: new AbortController().signal, started: () => {} };
+assert.deepEqual([...await captureMicrophoneProcess(process.execPath, ["-e", "process.stdout.write(Buffer.alloc(32, 1));"], 4, live)], [1, 1, 1, 1]);
+await assert.rejects(captureMicrophoneProcess("dsh-chat-missing-microphone-fixture", [], 4, live), MicrophoneUnavailable);
+await assert.rejects(captureMicrophoneProcess(process.execPath, ["-e", startChild], 4, { ...live, started: () => abort.abort() }), { name: "AbortError" });
+console.log("官方语音输入：本机录音收尾、连接与视图隔离、后端选择通过");

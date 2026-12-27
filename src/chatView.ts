@@ -54,6 +54,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     // reveal 用 `view.show()`：侧栏视图的「带到前台」就是它（面板那侧是
     // `panel.reveal()`）。命令入口靠这个把焦点还给「你上次用的那个对话窗口」。
     const viewId = this.attach(view.webview, view.onDidDispose, () => view.show());
+    const visibility = view.onDidChangeVisibility(() => {
+      if (!view.visible) this.controller.cancelViewRecording(viewId);
+    });
+    this.disposables.push(visibility, view.onDidDispose(() => visibility.dispose()));
     const sidebar = this.kind === "secondary" ? "secondary" : "primary";
     this.controller.bindViewKind(viewId, sidebar);
     // 工作区打开时把**这个侧栏上次开的会话**认下来（真正接回要等页面 ready，
@@ -215,6 +219,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     let wasActive = panel.active;
     this.disposables.push(
       panel.onDidChangeViewState(({ webviewPanel }) => {
+        if (!webviewPanel.visible) this.controller.cancelViewRecording(viewId);
         rememberColumn();
         // 并排显示或拖动分组也会触发事件；只看真正从未激活切到激活。
         const active = webviewPanel.active;

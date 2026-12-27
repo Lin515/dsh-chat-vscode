@@ -74,6 +74,7 @@ export interface SelectionContextView {
 
 export type HostToWebview =
   | import("./workspaceManagement").WorkspaceResult
+  | import("./mediaFeatures").MediaFrame
   /** 只投递给发起打开的视图；null 撤回未完成的选择。 */
   | { type: "ui/fileOpenPrompt"; prompt: FileOpenPrompt | null }
   /** webview 通信探测的回执，不进入会话状态。 */
@@ -353,6 +354,7 @@ export type SharedPanel = "workspaces" | "toolbar-preferences";
 
 export type WebviewToHost =
   | import("./workspaceManagement").WorkspaceRequest
+  | import("./mediaFeatures").MediaRequest
   /** 只探测这张页面到扩展宿主的消息通道，不触发连接或会话动作。 */
   | { type: "view/ping"; id: number }
   /** 用户实际操作本窗口：仅视图宿主消费，不进入控制器的消息分派。 */
