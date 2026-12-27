@@ -20,6 +20,7 @@ const record = (value: unknown): Record<string, unknown> =>
 const integer = (n: unknown, min: number, max = Number.MAX_SAFE_INTEGER): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= min && n <= max;
 const word = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= 256;
+const language = (s: unknown): s is string => typeof s === "string" && /^[a-z]{2,8}(?:-[a-z\d]{1,8})*$/i.test(s);
 
 /** 外部模式仅允许明确指定 IPv4 本机回环的连接；不靠 DNS 或其它文件能力的判据放行。 */
 export function allowsVoiceInput(target: DshTarget | undefined, baseUrl: string): boolean {
@@ -46,6 +47,14 @@ export function speechCatalog(value: unknown): { status: NonNullable<MediaFeatur
   return { status: "ready", capture: { maxBytes, maxSeconds } };
 }
 
+export function translationLimits(value: unknown): MediaFeatures["translation"] {
+  const { maxTextChars, preferences } = record(value);
+  const { provider, targetLanguage } = record(preferences);
+  if (integer(maxTextChars, 2) && word(provider) && language(targetLanguage)) {
+    return { maxTextChars, provider, targetLanguage };
+  }
+}
+
 export function readingPlan(value: unknown) {
   const { seq, segments, dispatchBelowMs, sampleRate, voice } = record(value);
   if (!integer(seq, 0) || !integer(sampleRate, 3000, 192000) || !word(voice)
@@ -70,6 +79,7 @@ export class OfficialMedia {
   private capture?: Capture;
   private speech?: StreamHandle;
   private reading?: StreamHandle;
+  private limits?: AbortController;
   private recording?: Job;
   private readonly jobs = new Map<string, Map<number, Job>>();
 
@@ -117,6 +127,11 @@ export class OfficialMedia {
         }, onEnd: end, onError: end,
       });
     }
+    this.limits?.abort();
+    const limits = this.limits = new AbortController();
+    void client.request("cotTranslation/limits", {}, 10_000, limits.signal).then((value) => {
+      if (!limits.signal.aborted) this.update({ translation: translationLimits(value) });
+    }, () => { if (!limits.signal.aborted) this.update({ translation: undefined }); });
   }
 
   close(): void {
@@ -125,9 +140,11 @@ export class OfficialMedia {
     this.speech?.cancel();
     this.reading?.cancel();
     this.speech = this.reading = undefined;
+    this.limits?.abort();
+    this.limits = undefined;
     this.capture = undefined;
     for (const view of this.jobs.keys()) this.release(view);
-    this.update({ voice: undefined, readAloud: undefined });
+    this.update({ voice: undefined, readAloud: undefined, translation: undefined });
   }
 
   release(view: string, notify = false): void {
@@ -180,13 +197,16 @@ export class OfficialMedia {
     const fail = () => {
       if (request.type === "media/record") emit({ type: "media/recorded", id, result: "failed" });
       if (request.type === "media/read") emit({ type: "media/readFailed", id });
+      if (request.type === "media/translate") emit({ type: "media/translated", id, text: null });
     };
     if (!client || jobs.size >= 64) { fail(); return; }
     if (request.type === "media/record" && this.recording) {
       emit({ type: "media/recorded", id, result: "busy" });
       return;
     }
-    for (const previous of jobs.values()) if (previous.type === request.type) previous.abort.abort();
+    if (request.type !== "media/translate") {
+      for (const previous of jobs.values()) if (previous.type === request.type) previous.abort.abort();
+    }
     jobs.set(id, job);
     this.jobs.set(view, jobs);
     signal.addEventListener("abort", remove, { once: true });
@@ -221,6 +241,18 @@ export class OfficialMedia {
         if (transcript && !signal.aborted && this.port.session(view) === session) this.port.insert(view, transcript);
         emit({ type: "media/recorded", id, result: transcript ? "ok" : "empty" });
       })().catch(fail).finally(() => job.abort.abort());
+    } else if (request.type === "media/translate") {
+      const prefs = this.features.translation;
+      void (async () => {
+        if (!prefs || !session || session !== request.sessionId || typeof request.text !== "string"
+          || !request.text.trim() || request.text.length > prefs.maxTextChars
+          || (request.locale !== "zh" && request.locale !== "en")) { fail(); return; }
+        const text = await client.request<unknown>("cotTranslation/translate", { request: {
+          sessionId: session, text: request.text, provider: prefs.provider,
+          targetLanguage: prefs.targetLanguage === "auto" ? request.locale : prefs.targetLanguage,
+        } }, 120_000, signal);
+        emit({ type: "media/translated", id, text: typeof text === "string" ? text : null });
+      })().catch(fail).finally(remove);
     } else {
       const { messageId } = request;
       void (async () => {

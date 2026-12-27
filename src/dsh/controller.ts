@@ -11310,7 +11310,8 @@ export class ChatController implements vscode.Disposable {
         }
         return;
       }
-      if (frame.event === "plugin-manager/changed" || frame.event === "settings/document-updated") this.media?.refresh();
+      if (frame.event === "plugin-manager/changed" || frame.event === "settings/document-updated"
+        || frame.event === "llm/adapters-updated") this.media?.refresh();
       this.configChanges.handle(frame.event, frame.args ?? []);
       return;
     }
@@ -11779,6 +11780,7 @@ export class ChatController implements vscode.Disposable {
       case "media/stopRecording":
       case "media/read":
       case "media/readNext":
+      case "media/translate":
       case "media/cancel":
         return this.media.handle(viewId, message);
       case "workspace/manage":

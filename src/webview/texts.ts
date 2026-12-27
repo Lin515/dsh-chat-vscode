@@ -49,6 +49,11 @@ export interface Texts {
   readAloudUnavailable: string;
   readAloudStop: string;
   readAloudFailed: string;
+  reasoningOriginal: string;
+  reasoningTranslation: string;
+  reasoningTranslating: string;
+  reasoningTranslationFailed: string;
+  reasoningTranslationRetry: string;
   commandGoalDescription: string;
   commandPlanDescription: string;
   commandFeedbackDescription: string;

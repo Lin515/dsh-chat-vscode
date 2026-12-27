@@ -5247,7 +5247,8 @@ textarea.composer-input {
   min-width: 0;
 }
 
-.composer-send-controls {
+.composer-send-controls,
+.reasoning-translation-tools {
   display: inline-flex;
   align-items: center;
   min-width: 0;
@@ -5260,6 +5261,13 @@ textarea.composer-input {
   flex: 0 0 auto;
 }
 
+.reasoning-translation-tools {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: calc(4 * var(--dp));
+}
+
+.reasoning-translation-tools .btn,
 .media-status {
   min-width: 0;
   overflow: hidden;

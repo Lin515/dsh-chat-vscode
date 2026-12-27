@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { post } from "../bridge";
+import { useReasoningTranslation } from "../mediaControls";
 import { useCommandLinks } from "../commandLinks";
 import { consumeEscape } from "../escapeOwner";
 import type {
@@ -885,7 +886,8 @@ export function ThinkingRow({
   // 流完就不再动位置（见 useStickyBody 的文件头）
   useStickyBody(bodyRef, open, streaming === true, node.openedWhileActive);
   // 流式期间用户划选正文时冻结渲染，否则每来一个 token 选区就没了
-  const shownText = useSelectionFreeze(bodyRef, text);
+  const translation = useReasoningTranslation(text, streaming === true, open);
+  const shownText = useSelectionFreeze(bodyRef, translation.text);
   /**
    * 折叠摘要与官方逐字同口径（`ReasoningRow` 里的 `summary`）：
    * - **流式中取最后一行**（`latestLine`：先去尾部空白，再取最后一个换行之后）——
@@ -914,6 +916,7 @@ export function ThinkingRow({
       onToggle={() => node.setOpen(!open, streaming === true)}
     >
       <div ref={bodyRef} className="row-body">
+        {translation.controls}
         {/* 复制的是**当前显示的这份思考**（`shownText` 是划选冻结后的快照）：
             流式中途复制不会因为随后的 token 到达而变，与屏幕上看到的一致。
             空内容（还没吐出正文）不出按钮。 */}

@@ -2,14 +2,16 @@
 import assert from "node:assert/strict";
 import { SessionAdapter } from "../src/dsh/adapter";
 import type { DshClient } from "../src/dsh/client";
-import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog } from "../src/dsh/mediaFeatures";
+import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog, translationLimits } from "../src/dsh/mediaFeatures";
 import { captureMicrophoneProcess, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
 import type { MediaFrame } from "../src/shared/mediaFeatures";
+import { reasoningFragments, ReasoningTranslation, type TranslationState } from "../src/webview/reasoningTranslation";
 
 const speech = {
   maxAudioBytes: 4 * 1024 * 1024, maxDurationSeconds: 120,
   providers: [{ id: "local", preparation: { phase: "standby" } }], selection: { providerId: "local", language: "auto" },
 };
+const limits = { maxTextChars: 2000, preferences: { provider: "bing", targetLanguage: "auto" }, availableProviders: ["bing"] };
 const plan = { seq: 12, segments: [{ start: 0, end: 25 }, { start: 25, end: 50 }], dispatchBelowMs: 1500, sampleRate: 24000, voice: "voice" };
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -17,6 +19,7 @@ assert.equal(speechCatalog(speech)?.status, "ready");
 assert.equal(speechCatalog({ ...speech, providers: [] })?.status, "unavailable");
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: -1 }), undefined);
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: 32044 })?.capture?.maxSeconds, 1);
+assert.equal(translationLimits({ ...limits, maxTextChars: 0 }), undefined);
 assert.equal(readingPlan({ ...plan, segments: [{ start: 3, end: 4 }, { start: 2, end: 9 }] }), undefined);
 assert.equal(allowsVoiceInput("internal", "http://127.0.0.1:6001"), true);
 assert.equal(allowsVoiceInput("desktop", "https://127.0.0.1:6001"), true);
@@ -41,7 +44,9 @@ type Callbacks = Parameters<DshClient["openStream"]>[2];
 const frames: MediaFrame[] = [];
 const hits: { endpoint: string; args: unknown; signal?: AbortSignal }[] = [];
 const streams: { endpoint: string; callbacks: Callbacks; cancelled: boolean }[] = [];
+let releasedTranslation: ((text: string) => void) | undefined;
 let session: string | undefined = "session";
+let supported = false;
 const inserts: { view: string; text: string }[] = [];
 const recordings: NativeRecordingOptions[] = [];
 const wave = encodeMicrophoneWave(Buffer.from([1, 2, 3, 4, 255]));
@@ -67,7 +72,9 @@ const client: Pick<DshClient, "openStream" | "request"> = {
   },
   async request<T>(endpoint: string, args: Record<string, unknown>, _timeout?: number, signal?: AbortSignal) {
     hits.push({ endpoint, args, signal });
+    if (endpoint === "cotTranslation/limits" && supported) return limits as T;
     if (endpoint === "readAloud/plan") return plan as T;
+    if (endpoint === "cotTranslation/translate") return await new Promise<string>((resolve) => { releasedTranslation = resolve; }) as T;
     if (endpoint === "speech/transcribe") return await new Promise<{ text: string }>((resolve) => {
       releaseTranscript = (text) => resolve({ text });
     }) as T;
@@ -82,12 +89,14 @@ media.handle("view", { type: "media/record", id: 1 });
 await settle();
 assert.equal(recordings.length, 0);
 
+supported = true;
 media.refresh();
 await settle();
 streams.findLast((stream) => stream.endpoint === "speech/follow")!.callbacks.onItem(speech);
 streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
 assert.equal(media.snapshot().readAloud, "ready");
 assert.equal(media.snapshot().voice, "ready");
+assert.equal(media.snapshot().translation?.provider, "bing");
 
 media.handle("view", { type: "media/record", id: 11 });
 assert.equal(recordings[0].maxBytes, speech.maxAudioBytes);
@@ -142,9 +151,17 @@ media.handle("view", { type: "media/readNext", id: 3 });
 assert.equal(hits.filter(({ endpoint }) => endpoint === "readAloud/synthesize").length, 2);
 const second = streams.at(-1)!;
 
+media.handle("view", { type: "media/translate", id: 4, sessionId: "another", text: "original", locale: "zh" });
+assert.equal(hits.some(({ endpoint }) => endpoint === "cotTranslation/translate"), false);
+media.handle("view", { type: "media/translate", id: 5, sessionId: "session", text: "original", locale: "zh" });
+assert.deepEqual(hits.at(-1)?.args, { request: { sessionId: "session", text: "original", provider: "bing", targetLanguage: "zh" } });
 session = "another";
 media.release("view", true);
 assert.equal(second.cancelled, true);
+assert.equal(hits.at(-1)?.signal?.aborted, true);
+releasedTranslation?.("译文");
+await settle();
+assert.ok(!frames.some((frame) => frame.type === "media/translated" && frame.id === 5));
 media.close();
 assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), {});
 const callsBeforeRemote = hits.length;
@@ -153,11 +170,38 @@ await settle();
 streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
 assert.equal(media.snapshot().voice, undefined);
 assert.equal(media.snapshot().readAloud, "ready");
+assert.equal(media.snapshot().translation?.provider, "bing");
 media.handle("view", { type: "media/record", id: 15 });
 await settle();
 assert.ok(!hits.slice(callsBeforeRemote).some(({ endpoint }) => endpoint.startsWith("speech/")));
 assert.equal(recordings.length, 3);
 media.close();
+
+// 只把完整段落送翻译，保留分隔符与正在增长的末段；翻译失败时可显式重试。
+const parts = reasoningFragments("😀😀\n\n尾段", true, 2);
+assert.equal(parts.map(({ text, separator }) => text + separator).join(""), "😀😀\n\n尾段");
+assert.ok(parts.every(({ text }) => text.length <= 2 && !/[\uD800-\uDBFF]$/.test(text)));
+const translated: TranslationState[] = [];
+const calls: string[] = [];
+let shouldFail = false;
+const translation = new ReasoningTranslation(100, async (text) => {
+  calls.push(text);
+  if (shouldFail) throw new Error("offline fixture");
+  return `译:${text}`;
+}, (state) => translated.push(state));
+translation.update("first\r\n\r\nsecond", true);
+await settle();
+assert.deepEqual(calls, ["first"]);
+assert.equal(translated.at(-1)?.text, "译:first\r\n\r\nsecond");
+shouldFail = true;
+translation.update("first\r\n\r\nsecond", false);
+await settle();
+assert.equal(translated.at(-1)?.failed, true);
+shouldFail = false;
+translation.retry();
+await settle();
+assert.equal(translated.at(-1)?.text, "译:first\r\n\r\n译:second");
+translation.close();
 
 // 真实无窗口子进程用合成 PCM 验证收尾、强制取消、上限和无设备错误。
 assert.equal(wave.toString("ascii", 0, 4), "RIFF");
@@ -176,4 +220,4 @@ const live = { ...options, stop: new AbortController().signal, started: () => {}
 assert.deepEqual([...await captureMicrophoneProcess(process.execPath, ["-e", "process.stdout.write(Buffer.alloc(32, 1));"], 4, live)], [1, 1, 1, 1]);
 await assert.rejects(captureMicrophoneProcess("dsh-chat-missing-microphone-fixture", [], 4, live), MicrophoneUnavailable);
 await assert.rejects(captureMicrophoneProcess(process.execPath, ["-e", startChild], 4, { ...live, started: () => abort.abort() }), { name: "AbortError" });
-console.log("官方语音：本机录音收尾、连接与会话隔离、后端选择、分段朗读通过");
+console.log("官方语音与推理翻译：本机录音收尾、连接与会话隔离、后端选择、分段调度通过");

@@ -1509,6 +1509,11 @@ export const MESSAGES = {
   readAloudUnavailable: { zh: "朗读服务尚未就绪。请检查 DSH 中的朗读设置。", en: "Read-aloud is not ready. Check the read-aloud settings in DSH." },
   readAloudStop: { zh: "停止朗读", en: "Stop reading aloud" },
   readAloudFailed: { zh: "无法朗读这条回复。", en: "Could not read this reply aloud." },
+  reasoningOriginal: { zh: "查看原文", en: "Show original" },
+  reasoningTranslation: { zh: "查看译文", en: "Show translation" },
+  reasoningTranslating: { zh: "正在翻译…", en: "Translating…" },
+  reasoningTranslationFailed: { zh: "翻译失败，已显示原文。", en: "Translation failed. Showing the original." },
+  reasoningTranslationRetry: { zh: "重试翻译", en: "Retry translation" },
   copied: { zh: "已复制到剪贴板", en: "Copied to clipboard" },
   // 会话正文右键菜单的两条（自绘，见 `webview/contextMenu.ts`）
   quoteSelection: { zh: "引用", en: "Quote" },
