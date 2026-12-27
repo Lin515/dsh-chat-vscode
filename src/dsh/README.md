@@ -83,7 +83,7 @@
 - [plaintextHttpConsent.ts](<plaintextHttpConsent.ts>) — 明文 HTTP + 自定义 CA 时发送凭据前的确认判据、生命周期内许可缓存与过期应答作废；不 import vscode，不落盘。
 - [browserSession.ts](<browserSession.ts>) — 自铸浏览器会话凭据（名字推导、票构造、密钥扫描）。
 - [desktopSession.ts](<desktopSession.ts>) — 桌面端内置服务的认人（命令行签名）与找口（回环端口）。
-- [desktopAttach.ts](<desktopAttach.ts>) — 桌面端发现四步的编排、有效期阶梯、拉起并等就绪。
+- [desktopAttach.ts](<desktopAttach.ts>) — 桌面端发现、验票与有效期阶梯，新启动与已运行服务共用的就绪轮询。
 - [desktopTarget.ts](<desktopTarget.ts>) — 桌面端启动目标解析：macOS `.app` 应用包读 `Contents/Info.plist` 取包内可执行文件，应用名在 `/Applications`、`~/Applications` 查找；其它平台与可执行文件路径原样返回。
 
 ## 进程与杂项

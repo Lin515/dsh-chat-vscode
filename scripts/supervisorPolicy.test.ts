@@ -340,6 +340,26 @@ function probeLab(
 const background = await listen();
 const managers: SupervisorManager[] = [];
 
+/** 已运行但暂未就绪的桌面端夹具：共享 manager 配置与“绝不允许 launch”的桩。 */
+function notReadyDesktopLab(
+  group: string,
+  verifyCookie: DesktopDeps["verifyCookie"],
+  now: () => number = () => 1_700_000_000_000,
+) {
+  const state = { launches: 0 };
+  const manager = new SupervisorManager({
+    supervisorCommandLines: async () => undefined, group, url: "", command: "",
+    desktopExecutable: DESKTOP_EXE, autoConnect: false, log: () => undefined,
+    desktop: desktopDeps({ now, verifyCookie }),
+  });
+  managers.push(manager);
+  (manager as unknown as { launchDesktop(): Promise<never> }).launchDesktop = async () => {
+    state.launches += 1;
+    throw new DesktopStartError("UNEXPECTED_LAUNCH");
+  };
+  return { manager, launched: () => state.launches };
+}
+
 try {
   // PID 仍在但已经属于其他程序：旧状态不得挡住显式启动，也不能因旧端口可达而报运行中。
   {
@@ -1104,6 +1124,112 @@ try {
       "桌面端早期票被拒：等下一轮探测接上，而不是立刻报凭据错误",
       info.ownership === "desktop" && verifies === 3,
       `ownership=${info.ownership} verifies=${String(verifies)}`,
+    );
+    manager.dispose();
+  }
+
+  // ---------- 7k. 已运行的桌面端暂未就绪（HTTP 200 非 ok）：start:true 只轮询，不重新拉起 ----------
+  {
+    const clock = { at: 1_700_000_000_000 };
+    let verifies = 0;
+    const { manager, launched } = notReadyDesktopLab(
+      "policy-desktop-not-ready",
+      async () => (++verifies === 1 ? "not-ready" : "ok"),
+      () => clock.at,
+    );
+    const info = await manager.ensure({ target: "desktop", start: true });
+    check(
+      "已运行但暂未就绪：start:true 在原时限内轮询到就绪，不调用 launch",
+      info.ownership === "desktop" && verifies === 2 && launched() === 0,
+      `verifies=${String(verifies)} launches=${String(launched())}`,
+    );
+    const cached = await manager.probeDesktop(false);
+    check(
+      "暂未就绪之后连上的结论写入 10 秒缓存",
+      cached.kind === "attached" && cached.cookie === info.cookie,
+      cached.kind,
+    );
+    manager.dispose();
+  }
+
+  // ---------- 7l. 已运行的桌面端：短暂 401 → 200 非 ok → 成功，start:true 只轮询、不二次启动 ----------
+  {
+    const clock = { at: 1_700_000_000_000 };
+    let verifies = 0;
+    const seen: string[] = [];
+    const { manager, launched } = notReadyDesktopLab(
+      "policy-desktop-boot-401-not-ready",
+      async (_baseUrl, cookie) => {
+        verifies += 1;
+        seen.push(cookie);
+        // 第一轮两次签票都被拒（认证提供者还没挂上）；第二轮已发现但一元方法未就绪；
+        // 第三轮重验第二轮签到的那张票就绪。
+        if (verifies <= 2) return "rejected";
+        if (verifies === 3) return "not-ready";
+        return "ok";
+      },
+      () => clock.at,
+    );
+    const info = await manager.ensure({ target: "desktop", start: true });
+    check(
+      "已运行：短暂 401 → 200 非 ok → 成功，start:true 只轮询不二次启动",
+      info.ownership === "desktop" &&
+        verifies === 4 &&
+        launched() === 0 &&
+        seen.length === 4 &&
+        new Set(seen.slice(2)).size === 1,
+      `verifies=${String(verifies)} launches=${String(launched())}`,
+    );
+    manager.dispose();
+  }
+
+  // ---------- 7m. 已运行但持续暂未就绪：到上限按没可连服务处理，留给心跳重探，不拉起 ----------
+  {
+    const clock = { at: 1_700_000_000_000 };
+    let verifies = 0;
+    const { manager, launched } = notReadyDesktopLab(
+      "policy-desktop-not-ready-timeout",
+      async () => {
+        verifies += 1;
+        // 每次验票都跨过 30 秒等待上限：第一轮进入轮询，下一轮判定超时。
+        clock.at += 31_000;
+        return "not-ready";
+      },
+      () => clock.at,
+    );
+    const result = await manager.ensure({ target: "desktop", start: true }).catch((error: unknown) => error);
+    check(
+      "持续暂未就绪到上限：按没可连服务收场（不是启动类失败、不拉起），留给心跳重探",
+      result instanceof ServerNotRunningError && verifies === 2 && launched() === 0 && manager.getStatus().state !== "ready",
+      `${String(result)} verifies=${String(verifies)} launches=${String(launched())}`,
+    );
+    manager.dispose();
+  }
+
+  // ---------- 7n. 暂未就绪的轮询期间停止连接：以取消收场，不拉起也不再探测 ----------
+  {
+    let notReadySeen!: () => void;
+    const seenNotReady = new Promise<void>((resolve) => { notReadySeen = resolve; });
+    let verifies = 0;
+    const { manager, launched } = notReadyDesktopLab(
+      "policy-desktop-not-ready-cancel",
+      async () => {
+        verifies += 1;
+        notReadySeen();
+        return "not-ready";
+      },
+    );
+    const connecting = manager.ensure({ target: "desktop", start: true }).catch((error: unknown) => error);
+    await seenNotReady;
+    // 让第一轮结束并进入 1 秒轮询等待，再叫停。
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await manager.stop({ cancelWait: true });
+    await manager.stop({ release: true });
+    const result = await connecting;
+    check(
+      "暂未就绪的轮询期间停止连接：WaitCancelledError，不拉起也不再探测",
+      result instanceof WaitCancelledError && verifies === 1 && launched() === 0,
+      `${String(result)} verifies=${String(verifies)} launches=${String(launched())}`,
     );
     manager.dispose();
   }

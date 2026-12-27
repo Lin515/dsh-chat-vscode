@@ -17,12 +17,14 @@
  * （两次都拒才算"不可连接"）。
  *
  * **启动窗口里的「被拒」不立刻定性**：桌面端刚监听时，认证提供者或 `/api` 的一点一元方法
- * 可能还没挂上——前者让受保护路由回 401，后者回 HTTP 200 加非 ok 的 RPC 错误。单看一次
- * 回包分不出"票不对"还是"还没就绪"，所以验票只把 401/403 判为 rejected、把 200 的非 ok
- * 回包判为不可达；等待就绪的轮询把凭据类结论留到上限（持续如此才报具体原因）。
+ * 可能还没挂上——前者让受保护路由回 401，后者回 HTTP 200 加非 ok 的 RPC 错误（或其它非
+ * 401/403 的 HTTP 应答）。单看一次回包分不出"票不对"还是"还没就绪"，所以验票把 401/403 判为
+ * rejected、把已连上的服务给出的非 ok 应答判为 `not-ready`（已发现但暂未就绪），只有真正
+ * 连不上才判为 unreachable（按没找到服务处理）。等待就绪的共用轮询把 `not-ready` 与凭据类
+ * 结论留到上限（持续如此才报具体原因），且桌面端已跑（已发现）时只轮询、不重新拉起。
  *
  * **复用已签的票**：桌面端把每张新票记成一条设备绑定，满有效期才清。所以同一扩展宿主里
- * 只要端点与密钥没变、离过期还远，就复用上一张被接受的票，不在每次心跳探测时现签。
+ * 只要端点与密钥没变、离过期还远，就复用并重验上一张未被拒绝的票，不在每次心跳探测时现签。
  * 长期票只放内存；缓存失效时由持有者清空旧记录并换一个全新的缓存对象，在途旧调用
  * 只持有旧对象，写不回也清不掉新一代缓存。
  *
@@ -100,8 +102,13 @@ export class DesktopStartCancelledError extends Error {
 export type DesktopAttachResult =
   /** 发现 + 鉴权都通过：可以直接建客户端。 */
   | { kind: "attached"; baseUrl: string; authority: string; port: number; cookie: string }
-  /** 认人失败（没有匹配进程 / 端口不是 DSH）或服务在鉴权途中消失。 */
+  /** 认人失败（没有匹配进程 / 端口不是 DSH）或服务在鉴权途中真正不可达。 */
   | { kind: "not-running" }
+  /**
+   * 已发现宿主端点，但服务端暂未就绪（HTTP 200 但 `result.ok !== true`，或其它非 401/403 的
+   * HTTP 应答）。**不是"没在跑"**：接入等待只轮询，不重新拉起。
+   */
+  | { kind: "not-ready" }
   /** 凭据读不出来（记录缺失、格式非法）。 */
   | { kind: "no-credential" }
   /** 票被服务端拒（两次都拒）。 */
@@ -130,8 +137,8 @@ export interface DesktopDeps {
   credentialText(): string | undefined;
   /** 探一次"这个地址上是不是 DSH"（只发 `GET /`，不带凭据）。 */
   confirmDsh(baseUrl: string): Promise<ProbeResponse | undefined>;
-  /** 用票打一次只读一元调用：`ok` / 票被拒 / 地址不可达。 */
-  verifyCookie(baseUrl: string, cookie: string): Promise<"ok" | "rejected" | "unreachable">;
+  /** 用票打一次只读一元调用：`ok` / 票被拒 / 已发现但暂未就绪 / 地址真正不可达。 */
+  verifyCookie(baseUrl: string, cookie: string): Promise<"ok" | "rejected" | "not-ready" | "unreachable">;
   now(): number;
   log(line: string): void;
   /**
@@ -141,7 +148,10 @@ export interface DesktopDeps {
   cookieCache?: DesktopCookieCache;
 }
 
-/** 一张已被服务端接受过的票。只记密钥的摘要，不存密钥原文。 */
+/**
+ * 一张服务端没有拒绝的票：验票已通过，或服务暂未就绪、留待下一轮再确认。
+ * 只记密钥的摘要，不存密钥原文。
+ */
 export interface CachedDesktopCookie {
   authority: string;
   secretDigest: string;
@@ -224,6 +234,8 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
     ) {
       const verdict = await deps.verifyCookie(endpoint.baseUrl, cached.header);
       if (verdict === "ok") return { kind: "attached", ...endpoint, cookie: cached.header };
+      // 已发现端点但服务端还没就绪：不是票被拒，保留缓存等下一轮再验，不重签新票。
+      if (verdict === "not-ready") return { kind: "not-ready" };
       if (verdict === "unreachable") return { kind: "not-running" };
       // 真正被拒：缓存作废，下一次签票重读密钥（凭据文件是活文件）
       deps.log("[desktop] 复用的票被拒，改签新票");
@@ -240,7 +252,10 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
     const cookie = mintBrowserCookie({ authority: endpoint.authority, secret, issuedAt: deps.now(), lifetimeMs });
     if (!cookie) return { kind: "no-credential" };
     const verdict = await deps.verifyCookie(endpoint.baseUrl, cookie.header);
-    if (verdict === "ok") {
+    if (verdict === "ok" || verdict === "not-ready") {
+      // `not-ready` 只说明已发现服务且回包不是 401/403，**不代表票已被确认接受**；
+      // 但也不该在启动轮询里每轮重签新票（每张通过认证的新票都会新增设备绑定、重写凭据文件）。
+      // 先缓存这张未确认的票留待下一轮再验；若之后被拒，复用票被拒的路径会作废缓存并重签。
       if (cache) {
         cache.current = {
           authority: endpoint.authority,
@@ -249,7 +264,9 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
           expiresAt: cookie.expiresAt,
         };
       }
-      return { kind: "attached", ...endpoint, cookie: cookie.header };
+      return verdict === "ok"
+        ? { kind: "attached", ...endpoint, cookie: cookie.header }
+        : { kind: "not-ready" };
     }
     if (verdict === "unreachable") return { kind: "not-running" };
     deps.log(`[desktop] 票被拒（第 ${attempt + 1} 次，有效期 ${Math.round(lifetimeMs / 3_600_000)}h）`);
@@ -300,7 +317,8 @@ export interface DesktopLaunch {
   exited(): { code: number | null } | undefined;
 }
 
-export interface DesktopStartOptions {
+/** 等待桌面端就绪的共用轮询选项（`startDesktopAndWait` 与 `SupervisorManager.ensureDesktop` 共用）。 */
+export interface DesktopWaitOptions {
   deps: DesktopDeps;
   /**
    * 发现 + 鉴权入口（可选；省缺直接调用 `attachDesktopHost`）。
@@ -309,14 +327,7 @@ export interface DesktopStartOptions {
    * 10 秒结论与长期票缓存；轮询连上后结论也会更新，下一次普通探测不必等 TTL 过期。
    */
   probe?(deps: DesktopDeps): Promise<DesktopAttachResult>;
-  /**
-   * 拉起可执行文件（抛 `DesktopStartError` 表示起不来）。
-   *
-   * 给得出句柄就给：等就绪那一轮靠它把"进程已经没了"从 30 秒的静默等待变成一次明确的
-   * 失败（见 `startDesktopAndWait`）。
-   */
-  launch(executable: string): Promise<DesktopLaunch | void>;
-  /** 等就绪的上限（毫秒）。 */
+  /** 等就绪的上限（毫秒），从进入轮询时算起。 */
   timeoutMs: number;
   /** 轮询间隔（毫秒）。 */
   pollMs: number;
@@ -324,6 +335,57 @@ export interface DesktopStartOptions {
   stopped(): boolean;
   /** 一次等待（可被叫停：实现里用 abort signal 或短睡轮询）。 */
   sleep(ms: number): Promise<void>;
+}
+
+export interface DesktopStartOptions extends DesktopWaitOptions {
+  /**
+   * 拉起可执行文件（抛 `DesktopStartError` 表示起不来）。
+   *
+   * 给得出句柄就给：等就绪那一轮靠它把"进程已经没了"从 30 秒的静默等待变成一次明确的
+   * 失败（见 `startDesktopAndWait`）。
+   */
+  launch(executable: string): Promise<DesktopLaunch | void>;
+}
+
+/**
+ * 已运行的桌面端复用初次探测，端点消失就交回；刚拉起的进程可能还没监听，需继续等待。
+ * 两条路径都在取消时丢弃迟到结果，到上限原样交回最后一轮结论，保留凭据失败原因。
+ */
+export async function waitForDesktopReady(
+  options: DesktopWaitOptions,
+  source: { initial: DesktopAttachResult } | { launched: DesktopLaunch | void },
+): Promise<DesktopAttachResult> {
+  const { deps } = options;
+  const probe = options.probe ?? attachDesktopHost;
+  const checkStopped = () => {
+    if (options.stopped()) throw new DesktopStartCancelledError();
+  };
+  const deadline = deps.now() + options.timeoutMs;
+  let initial = "initial" in source ? source.initial : undefined;
+  /** 这个判据只算一次：算过之后照旧等超时，免得每一轮都去查一次进程表。 */
+  let exitJudged = false;
+  for (;;) {
+    checkStopped();
+    const result = initial ?? (await probe(deps));
+    initial = undefined;
+    checkStopped();
+    if (result.kind === "attached") return result;
+    if ("initial" in source && result.kind === "not-running") return result;
+    if ("launched" in source && !exitJudged) {
+      const exit = source.launched?.exited();
+      if (exit) {
+        exitJudged = true;
+        // 单实例：已经有一个桌面端在跑时，重复拉起只会聚焦已有窗口，拉起的那个进程随即
+        // 退出——而服务本来就在。所以"退出"本身不是失败判据，"退出且没有宿主进程在跑"才是。
+        const live = await hasLiveHost(deps);
+        checkStopped();
+        if (!live) throw new DesktopExitedError(exit.code);
+        deps.log("[desktop] 拉起的进程已退出，但仍认到桌面端宿主进程（多半是聚焦了已有窗口），继续等就绪");
+      }
+    }
+    if (deps.now() >= deadline) return result;
+    await options.sleep(options.pollMs);
+  }
 }
 
 /**
@@ -348,40 +410,15 @@ async function hasLiveHost(deps: Pick<DesktopDeps, "executable" | "commandLines"
  * 但立刻给结论，不等满上限）。
  */
 export async function startDesktopAndWait(options: DesktopStartOptions): Promise<DesktopAttachResult> {
-  const { deps } = options;
-  const checkStopped = () => {
-    if (options.stopped()) throw new DesktopStartCancelledError();
-  };
-  checkStopped();
-  const launched = await options.launch(deps.executable);
-  checkStopped();
-  const deadline = deps.now() + options.timeoutMs;
-  /** 这个判据只算一次：算过之后照旧等超时，免得每一轮都去查一次进程表。 */
-  let exitJudged = false;
-  const probe = options.probe ?? attachDesktopHost;
-  for (;;) {
-    checkStopped();
-    const result = await probe(deps);
-    checkStopped();
-    if (result.kind === "attached") return result;
-    const exit = launched?.exited();
-    if (exit && !exitJudged) {
-      exitJudged = true;
-      // 单实例：已经有一个桌面端在跑时，重复拉起只会聚焦已有窗口，拉起的那个进程随即
-      // 退出——而服务本来就在。所以"退出"本身不是失败判据，"退出且没有宿主进程在跑"才是。
-      const live = await hasLiveHost(deps);
-      checkStopped();
-      if (!live) throw new DesktopExitedError(exit.code);
-      deps.log("[desktop] 拉起的进程已退出，但仍认到桌面端宿主进程（多半是聚焦了已有窗口），继续等就绪");
-    }
-    if (deps.now() >= deadline) {
-      // 凭据类失败也等到上限才定性：刚监听时认证提供者/接口可能还没挂上，早期 401 会自愈。
-      // 等满仍被拒才把具体原因（缺凭据 / 票被拒）交回，不糊成"等不到就绪"。
-      if (result.kind === "no-credential" || result.kind === "rejected") return result;
-      throw new DesktopNotReadyError();
-    }
-    await options.sleep(options.pollMs);
+  if (options.stopped()) throw new DesktopStartCancelledError();
+  const launched = await options.launch(options.deps.executable);
+  const result = await waitForDesktopReady(options, { launched });
+  // 凭据类失败也等到上限才定性：刚监听时认证提供者/接口可能还没挂上，早期 401 会自愈。
+  // 等满仍被拒才把具体原因（缺凭据 / 票被拒）交回，不糊成"等不到就绪"。
+  if (result.kind === "attached" || result.kind === "no-credential" || result.kind === "rejected") {
+    return result;
   }
+  throw new DesktopNotReadyError();
 }
 
 /**
@@ -424,11 +461,13 @@ export function productionDesktopDeps(executable: string, log: (line: string) =>
           signal: AbortSignal.timeout(5_000),
         });
         if (response.status === 401 || response.status === 403) return "rejected";
-        if (!response.ok) return "unreachable";
+        // 服务端回了 HTTP 响应（非 401/403，如 503 或未挂上的接口）说明宿主已发现但暂未就绪，
+        // 不能按不可达当成"没在跑"，否则已运行的桌面端会被重新拉起。
+        if (!response.ok) return "not-ready";
         const body = (await response.json().catch(() => undefined)) as { result?: { ok?: unknown } } | undefined;
         // 200 但不是 ok 的 RPC 回包（gateway/method-unavailable、gateway/service-unavailable 等）
-        // 说明服务端还没就绪，不是票被拒：别让调用方据此定案，按不可达继续轮询。
-        return body?.result?.ok === true ? "ok" : "unreachable";
+        // 说明服务端还没就绪，不是票被拒，也不是"没在跑"。
+        return body?.result?.ok === true ? "ok" : "not-ready";
       } catch {
         return "unreachable";
       }

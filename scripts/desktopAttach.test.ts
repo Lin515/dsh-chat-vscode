@@ -10,9 +10,9 @@
  * 覆盖五层：
  * 1. **认人**（命令行匹配 + 可执行文件收窄）；
  * 2. **找口**（回环筛选、多端口、四个平台解析器）；
- * 3. **发现与鉴权**（`discoverDesktopEndpoint` / `attachDesktopHost` 的四种结论）；
+ * 3. **发现与鉴权**（`discoverDesktopEndpoint` / `attachDesktopHost` 的多种结论，含已发现但暂未就绪）；
  * 4. **拉起并等就绪**（`startDesktopAndWait` 的四档收场：就绪 / 超时 / 用户叫停 /
- *    刚起来就退出），以及给桌面端准备的**干净子进程环境**（`desktopLaunchEnv`）。
+ *    刚起来就退出；暂未就绪时继续轮询），以及给桌面端准备的**干净子进程环境**（`desktopLaunchEnv`）。
  *
  * 运行：npm test（已登记到 esbuild.scripts.mjs 的 entries）
  */
@@ -306,6 +306,19 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
     "验票时地址不可达 → not-running（不是「票被拒」）",
     (await attachDesktopHost(depsOf({ verifyCookie: async () => "unreachable" }))).kind === "not-running",
   );
+  // 已发现端点但服务端一元方法还没就绪（HTTP 200 非 ok）：既不是"没在跑"，也不是"票被拒"。
+  let notReadyVerifies = 0;
+  const notReady = await attachDesktopHost(depsOf({
+    verifyCookie: async () => {
+      notReadyVerifies += 1;
+      return "not-ready";
+    },
+  }));
+  check(
+    "验票暂未就绪 → not-ready（不当成 not-running，也不按被拒重签短票）",
+    notReady.kind === "not-ready" && notReadyVerifies === 1,
+    `${notReady.kind}/${String(notReadyVerifies)}`,
+  );
 
   // 有效期阶梯：30 天被拒 → 重读密钥、改用 1 天再签（两处都要钉住）
   let reads = 0;
@@ -439,11 +452,50 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
   check("没给缓存时每次现签", p1.kind === "attached" && p2.kind === "attached" && p1.cookie !== p2.cookie);
 }
 
+// 启动窗口里新签的票未被拒但**不代表已通过认证**（not-ready 只说明已发现服务且回包非 401/403）：
+// 先缓存留待下一轮重验，轮询期间不重复签票制造设备绑定；真正通过仍以重验的 ok 为准。
+{
+  const cache: DesktopCookieCache = {};
+  let verifies = 0;
+  const seen: string[] = [];
+  const base = depsOf({
+    cookieCache: cache,
+    verifyCookie: async (_baseUrl, cookie) => {
+      seen.push(cookie);
+      verifies += 1;
+      return verifies === 1 ? "not-ready" : "ok";
+    },
+  });
+  const booting = await attachDesktopHost(base);
+  check(
+    "首次验票暂未就绪：返回 not-ready，未确认的票先放进缓存留待重验",
+    booting.kind === "not-ready" && cache.current?.header === seen[0],
+    `${booting.kind}/${String(cache.current?.header === seen[0])}`,
+  );
+  const ready = await attachDesktopHost({ ...base, now: () => 1_700_000_000_000 + 1_000 });
+  check(
+    "下一轮重验复用同一张票并接上（不重复签票）",
+    ready.kind === "attached" &&
+      ready.cookie === seen[0] &&
+      seen.length === 2 &&
+      new Set(seen).size === 1,
+    `kind=${ready.kind} calls=${String(seen.length)} distinct=${String(new Set(seen).size)}`,
+  );
+  const kept = cache.current?.header;
+  const again = await attachDesktopHost({
+    ...base,
+    now: () => 1_700_000_000_000 + 2_000,
+    verifyCookie: async () => "not-ready",
+  });
+  check("复用票暂未就绪 → not-ready 且缓存保留", again.kind === "not-ready" && cache.current?.header === kept);
+}
+
 // ---------- 4c. 生产验票判据：启动中的服务端错误不是「票被拒」 ----------
 //
 // 桌面端刚监听时认证提供者或 /api 方法可能还没挂上：前者让受保护路由回 401，
 // 后者让一元调用回 HTTP 200 + result.ok === false（gateway/method-unavailable 等）。
-// 只有 HTTP 401/403 才是"票被拒"；HTTP 200 的非 ok 回包是"还没就绪"，调用方必须继续等。
+// 只有 HTTP 401/403 才是"票被拒"；HTTP 200 的非 ok 回包（以及其它非 401/403 的 HTTP 应答）
+// 是"已发现但还没就绪"，既不能当票被拒，也不能当"没在跑"；真正连不上才是 unreachable。
 {
   let reply = {
     status: 200,
@@ -464,6 +516,8 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
   const deps = productionDesktopDeps(EXE, () => {});
   try {
     const booting = await deps.verifyCookie(baseUrl, "dsh-auth-x=v1.a.b");
+    reply = { status: 503, body: "service unavailable" };
+    const unavailable = await deps.verifyCookie(baseUrl, "dsh-auth-x=v1.a.b");
     reply = { status: 401, body: "unauthorized" };
     const denied = await deps.verifyCookie(baseUrl, "dsh-auth-x=v1.a.b");
     reply = {
@@ -471,9 +525,22 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
       body: JSON.stringify({ type: "server-response", rpcId: "desktop-probe", result: { ok: true } }),
     };
     const ready = await deps.verifyCookie(baseUrl, "dsh-auth-x=v1.a.b");
-    check("验票：HTTP 200 的 gateway 错误按未就绪处理，不当成票被拒", booting === "unreachable", booting);
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const closedAddress = closed.address();
+    assert.ok(closedAddress !== null && typeof closedAddress === "object");
+    const deadUrl = `http://127.0.0.1:${String(closedAddress.port)}`;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const unreachable = await deps.verifyCookie(deadUrl, "dsh-auth-x=v1.a.b");
+    check(
+      "验票：HTTP 200 的 gateway 错误判为已发现但暂未就绪（不是票被拒，也不是没在跑）",
+      booting === "not-ready",
+      booting,
+    );
+    check("验票：服务端其它 HTTP 错误同样按暂未就绪处理", unavailable === "not-ready", unavailable);
     check("验票：HTTP 401 才是票被拒", denied === "rejected", denied);
     check("验票：HTTP 200 且 result.ok === true 才算通过", ready === "ok", ready);
+    check("验票：真正连不上才按不可达处理", unreachable === "unreachable", unreachable);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -528,6 +595,104 @@ function clockOf(): { now(): number; sleep(ms: number): Promise<void> } {
     "早期票被拒后继续轮询：下一轮验票通过即接上",
     recovered.kind === "attached" && verifies === 3,
     `${recovered.kind}/${String(verifies)}`,
+  );
+}
+
+// 启动后验票暂未就绪（HTTP 200 非 ok）：不是失败早退，继续轮询，并复用刚签的票。
+{
+  const clock = clockOf();
+  const tickets: string[] = [];
+  const started = clock.now();
+  const result = await startDesktopAndWait({
+    deps: depsOf({
+      now: clock.now,
+      cookieCache: {},
+      verifyCookie: async (_baseUrl, cookie) => {
+        tickets.push(cookie);
+        return tickets.length === 1 ? "not-ready" : "ok";
+      },
+    }),
+    launch: async () => {},
+    timeoutMs: 30_000,
+    pollMs: 1_000,
+    stopped: () => false,
+    sleep: clock.sleep,
+  });
+  check(
+    "启动后验票暂未就绪：继续轮询到就绪，并复用同一张票",
+    result.kind === "attached" &&
+      tickets.length === 2 &&
+      new Set(tickets).size === 1 &&
+      clock.now() === started + 1_000,
+    `${result.kind}/${String(tickets.length)}/${String(new Set(tickets).size)}`,
+  );
+}
+
+// 持续暂未就绪到等待上限：按启动类失败收场（不是立刻失败，也不是把未就绪当没在跑）。
+{
+  const clock = clockOf();
+  const started = clock.now();
+  const tickets: string[] = [];
+  let error: unknown;
+  try {
+    await startDesktopAndWait({
+    deps: depsOf({
+      now: clock.now,
+      cookieCache: {},
+      verifyCookie: async (_baseUrl, cookie) => {
+        tickets.push(cookie);
+        return "not-ready";
+        },
+      }),
+      launch: async () => {},
+      timeoutMs: 3_000,
+      pollMs: 1_000,
+      stopped: () => false,
+      sleep: clock.sleep,
+    });
+  } catch (caught) {
+    error = caught;
+  }
+  check(
+    "持续暂未就绪到上限 → DesktopNotReadyError，且每轮复用同一张票",
+    error instanceof DesktopNotReadyError &&
+      clock.now() === started + 3_000 &&
+      tickets.length === 4 &&
+      new Set(tickets).size === 1,
+    `${String(error)}/${String(tickets.length)}/${String(new Set(tickets).size)}`,
+  );
+}
+
+// 暂未就绪的轮询途中用户叫停：迟到/后续的成功不能越过取消。
+{
+  const clock = clockOf();
+  const started = clock.now();
+  let stopped = false;
+  let verifies = 0;
+  let error: unknown;
+  try {
+    await startDesktopAndWait({
+      deps: depsOf({
+        now: clock.now,
+        verifyCookie: async () => {
+          verifies += 1;
+          stopped = true;
+          return "not-ready";
+        },
+      }),
+      launch: async () => {},
+      timeoutMs: 30_000,
+      pollMs: 1_000,
+      stopped: () => stopped,
+      sleep: clock.sleep,
+    });
+  } catch (caught) {
+    error = caught;
+  }
+  check(
+    "暂未就绪轮询中用户叫停 → DesktopStartCancelledError（不进入下一轮）",
+    error instanceof DesktopStartCancelledError && verifies === 1 && clock.now() === started,
+    `${String(error)}/${String(verifies)}`,
   );
 }
 
@@ -786,7 +951,7 @@ if (failures > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    "\n✓ 桌面端发现与接入（认人 / 找口 / 四个解析器 / 四种结论 / 拉起等就绪四档 / 子进程环境）全通过",
+    "\n✓ 桌面端发现与接入（认人 / 找口 / 四个解析器 / 五种结论 / 拉起等就绪四档 / 暂未就绪轮询 / 子进程环境）全通过",
   );
   assert.ok(true);
 }

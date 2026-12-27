@@ -11,7 +11,7 @@
 | 认人（命令行 + 可执行文件收窄）、找口（回环筛选、权威构造） | `src/dsh/desktopSession.ts` |
 | 进程表 / 监听端口查询与四个平台解析器 | `src/dsh/processTable.ts` |
 | 票的名字推导、构造、签名、凭据文本扫描 | `src/dsh/browserSession.ts` |
-| 发现四步的编排、有效期阶梯、拉起并等就绪（含干净子进程环境与早退判据）、生产依赖 | `src/dsh/desktopAttach.ts` |
+| 发现四步的编排、有效期阶梯、共用就绪轮询（`waitForDesktopReady`）、拉起并等就绪（含干净子进程环境与早退判据）、生产依赖 | `src/dsh/desktopAttach.ts` |
 | 目标那一支（`ensure` 的桌面端分支、认人结论缓存、拉起与等就绪、`openDesktopApp`） | `src/dsh/supervisorManager.ts` |
 | 启动目标解析（可执行文件 / macOS `.app` 应用包 / 安装版应用名 → 包内可执行文件） | `src/dsh/desktopTarget.ts` |
 | 选路三轴与优先级链 | `src/dsh/connectTarget.ts` |
@@ -67,7 +67,7 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 1. **认人**：命令行含 `dsh-desktop-host` 的进程即 DSH 子进程（spawn 形态见 `host-process`）。Windows 复用扩展已有的命令行快照（`processTable.fetchCommandLines`，CIM 批量查询）；macOS / Linux 用 `ps -A -o pid=,args=`。
 2. **找口**：取该 pid 的 loopback LISTEN 端口（Windows `Get-NetTCPConnection`，macOS / Linux `lsof -F n`，Linux 无 lsof 时退到 `ss -ltnp` 并按 `pid=` 过滤）。同一个 pid 可能同时有别的端口，不能只取一个——候选按端口升序逐个确认。
 3. **确认**：仅向已识别宿主进程的回环监听端口发无票 `GET /`。要求返回 401；正文非空时，只认 Web Host 的 `unauthorized`（0.2.3-alpha.1 起）或旧版带 DSH 标记的认证提示。这一步只筛选候选，不能用来判定可连接。
-4. **鉴权**：按该端口算 authority 签票，打一次只读一元调用（`settings/describe`），成功才算可连接。**票的有效期走阶梯**：先按官方默认的 30 天签，被拒就重读密钥、改用 1 天（配置项 `cookieMaxAgeDays` 的下限就是 1 天）再签一次；两次都拒才算不可连接——那个配置值不在凭据文件里，扩展不猜它。验票只把 HTTP 401/403 判为 `rejected`；HTTP 200 但 `result.ok !== true` 的 RPC 错误（`gateway/method-unavailable`、`gateway/service-unavailable` 等）说明服务端还没就绪，按不可达继续轮询。桌面端刚监听时认证提供者可能还没注册，受保护路由会短暂回 401，因此启动轮询与已运行桌面端的接入等待都把 `rejected` / `no-credential` 留到等待上限才定性（见「失败与回落」）。
+4. **鉴权**：按该端口的 authority 签票，调用只读的 `settings/describe`，HTTP 成功且 `result.ok === true` 才算可连接。新票先按官方默认的 30 天签，遇到 401/403 就重读密钥、改用 1 天（`cookieMaxAgeDays` 的下限）再签一次。其他失败响应（包括 HTTP 200 的 RPC 错误和 503）是 `not-ready`，只有网络错误或无应答才是 `unreachable`。见「失败与回落」。
 
 `dshChat.desktopExecutable` 有三个用途：**收窄认人**（只认从该路径启动的进程，避免误认另一份安装；比较时路径分隔符归一、大小写不敏感）、**启动**（连接条上那两颗按钮）与**打开**（连上之后顶栏那颗「打开 DSH 桌面端」，见「浏览器访问」）。它为空时整条桌面端支路关闭（一次系统查询都不做）。
 
@@ -119,6 +119,8 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 
 早退的判据是**两个条件的合取**：进程已退出，**且**现在认不到任何桌面端宿主进程。少了后一半会把单实例情形误判成失败——已经有一个桌面端在跑时，重复拉起只会聚焦已有窗口，拉起的那个进程随即退出而服务本来就该在。拿不到进程表时按"还有宿主在跑"保守处理（宁可多等，也不要把已经在跑的那个报成失败）。两档失败各报各的：刚起来就退出是 `@desktopExited`（带退出码，被信号杀死时不带参数），等满上限仍没就绪才是 `@desktopNotReady`。
 
+`startDesktopAndWait` 与 `SupervisorManager.ensureDesktop` 共用 `waitForDesktopReady`。只有初次探测为 `not-running` 且允许启动时才拉起应用。新进程可能尚未监听，因此暂时探测不到时继续等待；已运行的端点消失时则交回心跳重探。每轮在探测前后及早退检查后复核取消状态，避免停止连接后又接入。
+
 ## 浏览器访问：更多操作中的桌面端入口
 
 桌面端的普通回环 URL 不包含认证信息。`openExternal` 不能附加认证请求头，扩展也不向外部浏览器转交桌面或浏览器凭据，见「桌面私有认证与扩展接入」。
@@ -134,13 +136,14 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 | 情形 | 处置 |
 |---|---|
 | 票被拒（401 / 403） | 重读密钥、按阶梯重签一次；启动窗口内继续轮询到等待上限，持续被拒才判不可连接、回按钮态并说明（见下文「启动窗口里的凭据类结论」）。桌面端没有可输入的令牌，**不弹输入令牌框** |
-| 读不到密钥（记录不存在，例如从未启动过任何 web / 桌面端服务） | 判不可连接、回按钮态并说明，不重试 |
+| 读不到密钥（记录不存在，例如从未启动过任何 web / 桌面端服务） | 等待期内重新读取；到上限仍无密钥，回按钮态并说明原因 |
+| 已发现端点但暂未就绪（HTTP 200 非 ok，或其它非 401/403 的 HTTP 应答） | 判 `not-ready`：**不按未运行处理、不重新拉起**；启动轮询与已运行桌面端的接入等待都在同一时限内只轮询，期间就绪即接上。启动路径等满仍暂未就绪才报 `@desktopNotReady`；已运行接入等满按没可连服务留给心跳重探 |
 | 启动类（可执行文件起不来、拉起后等不到就绪、**刚起来就退出**） | 判启动类失败，回按钮态 + 原因，**不自动重试**（避免 spawn 风暴），与内部那套的启动类口径一致。早退（`@desktopExited`）与等满上限（`@desktopNotReady`）分开报，前者不必白等满上限 |
 | 端口消失（桌面端退出）/ 无匹配进程 / 端口不是 DSH | **不是终结**：留在「正在连接…」，下个心跳重新发现（≤10 秒一次的探测），直到连上或用户点「停止连接」——与内部后台失踪时的口径一致 |
 | 更新重启宿主 | 已连接中途断线时，桌面端目标的重建**重新发现**（比对的端点是刚探到的那一份，不是上次 `ensure()` 留下的） |
 | 验票时地址已不可达 | 按"没找到服务"处理（不是"票被拒"）：可能是宿主刚被换掉 |
 
-**启动窗口里的凭据类结论**：桌面端刚监听时，认证提供者或 `/api` 的 RPC 方法可能还没挂上，验票会短暂得到 401 或 HTTP 200 的非 ok 回包；这与"两边 DSH 主目录不同、密钥对不上"的单次表现相同。所以「拉起并等就绪」（`startDesktopAndWait`）与已运行桌面端的接入等待（`SupervisorManager.ensureDesktop`）都不在第一次 `no-credential` / `rejected` 时定案：按轮询间隔继续重探到等待上限（`DESKTOP_READY_TIMEOUT_MS`），期间变成可接入就直接接上；等满仍停在凭据类结论才原样交回该结论（保留缺凭据 / 票被拒的具体原因，不糊成"等不到就绪"）。
+**启动窗口里的凭据类结论**：桌面端开始监听时，认证提供者或 RPC 方法可能尚未注册。`no-credential`、`rejected`、`not-ready` 共享 30 秒等待上限（`DESKTOP_READY_TIMEOUT_MS`），状态变化不重置期限。超时仍缺凭据或票被拒时保留具体原因。`not-ready` 不证明票已被接受；为避免重复创建设备绑定，下一轮复用并重验这张票，若被拒再作废重签。
 
 ## 安全与凭据处置
 
@@ -159,11 +162,11 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 
 - 离线（登记到 `esbuild.scripts.mjs`）：
   - `scripts/browserSession.test.ts`——票的名字（固定向量）、载荷字段与顺序、HMAC 口径（独立重算）、有效期、密钥扫描（块作用域、记录缺失、格式非法、别的记录里的 `secret` 不误取、引号与流式形态、注释不算命中）；
-  - `scripts/desktopAttach.test.ts`——认人（多进程、可执行文件收窄、大小写与分隔符）、找口（回环筛选、通配不算、多端口逐个确认）、四个平台解析器（CIM / `ps` / `lsof` / `ss`）、发现与鉴权的四种结论、有效期阶梯（被拒后重读密钥改短票）、复用已签的票（同端点同密钥不重签、换端口或换密钥重签、复用票被拒改签新票、临近过期重签；端口变化与临期未命中只读一次凭据、真正被拒才重读、不可达保留缓存）、生产验票判据（HTTP 200 的 gateway 错误算未就绪、HTTP 401 才是票被拒、`result.ok === true` 才通过）、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出，含"退出但认到宿主进程"不误报；早期凭据类失败继续轮询、直到上限仍被拒才保留原因交回）、给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等、只删不加）；
+  - `scripts/desktopAttach.test.ts`——进程与回环端口筛选、四种进程表解析器、有效期阶梯、缓存票重验和失效、HTTP 200 的 RPC 错误与 503 区别于拒绝和不可达、启动等待的成功 / 超时 / 取消 / 早退及子进程环境；
   - `scripts/desktopOpen.test.ts`——顶栏「打开 DSH 桌面端」的宿主接线（真控制器）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时一条共享通知、没配可执行文件时不 spawn；
   - `scripts/desktopTarget.test.ts`——桌面端启动目标解析：非 macOS 原样返回、`.app` 包路径按 `Contents/Info.plist` 的 `CFBundleExecutable` 解析与回退、应用名在 `/Applications` 与 `~/Applications` 的查找顺序及找不到时原样返回、`.app` 路径 / 包名 / 包内可执行文件路径下的认人收窄；
   - `scripts/connectSnapshot.test.ts`——管理器只读快照；其中一组钉住"收掉内部连接"只作废 `self` / `peer` 那一份，外部与桌面端的就绪信息留着（界面那颗按钮的判据）；
-  - [scripts/supervisorPolicy.test.ts](<../scripts/supervisorPolicy.test.ts>)——真 socket 假守护进程验证切桌面端立即交还内部占用；受控发现验证停止 / 释放后的迟到结果不启动应用、不发布就绪，已释放管理器不能复活；桌面端并发冷探测（普通 / 强制 / 混合）合并为一趟，强制重探绕过完成结论，连续跨过 10 秒 TTL 的心跳只呈现同一张长期票，`dropDesktopProbe` 同时作废结论与长期票，旧在途结果不回填也不覆盖新缓存（含发现未完成与验票被拒），启动轮询共用缓存并把结论更新为 `attached`，已运行桌面端的早期票被拒等待下一轮探测接上；
+  - [scripts/supervisorPolicy.test.ts](<../scripts/supervisorPolicy.test.ts>)——真 socket 假守护进程验证切桌面端立即交还内部占用；受控发现验证停止 / 释放后的迟到结果不启动应用、不发布就绪，已释放管理器不能复活；桌面端并发冷探测（普通 / 强制 / 混合）合并为一趟，强制重探绕过完成结论，连续跨过 10 秒 TTL 的心跳只呈现同一张长期票，`dropDesktopProbe` 同时作废结论与长期票，旧在途结果不回填也不覆盖新缓存（含发现未完成与验票被拒），启动轮询共用缓存并把结论更新为 `attached`，已运行桌面端的早期票被拒等待下一轮探测接上，已运行且暂未就绪（含短暂 401 → 200 非 ok → 成功）时 `start:true` 只轮询、零 `launch`，持续暂未就绪到上限按没可连服务收场，暂未就绪轮询中停止连接以取消收场；
   - [scripts/autoConnectOnce.test.ts](<../scripts/autoConnectOnce.test.ts>)——关闭自动连接后首次新建保存桌面端粘性目标，桌面端换端口后心跳只接上新端点（`start: false`）；
   - `scripts/connectTarget.test.ts`——选路组合（外部可达优先、外部 TLS 错误不回退 × 内部 TCP 可达与仅守护进程存活 × 桌面端可接入 / 未配置 × 各启动分支）与诊断串的三态；
   - `scripts/connectView.test.ts`——按钮矩阵（配置了才给那颗按钮、措辞按认人结论二分、连接中不给它、凭据失败不给输入令牌）。

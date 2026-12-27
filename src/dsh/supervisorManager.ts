@@ -55,9 +55,11 @@ import {
   desktopLaunchEnv,
   productionDesktopDeps,
   startDesktopAndWait,
+  waitForDesktopReady,
   type DesktopAttachResult,
   type DesktopDeps,
   type DesktopLaunch,
+  type DesktopWaitOptions,
 } from "./desktopAttach";
 import { resolveDesktopExecutable } from "./desktopTarget";
 import { caFileForTarget, type DshTarget } from "./connectTarget";
@@ -764,10 +766,11 @@ export class SupervisorManager {
   /**
    * 桌面端那一套此刻的状态：**认人 + 鉴权**（`attachDesktopHost`）。
    *
-   * 三种结论各有去处（见 `docs/design-desktop.md`「失败与回落」）：
+   * 探测结论（见 `docs/design-desktop.md`「失败与回落」）：
    * - `attached` = 可连接（选路那一支的判据，票一起带回来）；
-   * - `not-running` = 没找到进程 / 端口不是 DSH（**不等于失败**：桌面端可能正在启动）；
-   * - `no-credential` / `rejected` = 凭据不可用（要用户动作，不重试）。
+   * - `not-running` = 没找到进程 / 端口不是 DSH / 验票途中真正连不上（**不等于失败**：桌面端可能正在启动）；
+   * - `not-ready` = 已发现端点但服务还没就绪（**不是没在跑**，接入等待只轮询、不重新拉起）；
+   * - `no-credential` / `rejected` = 凭据不可用（等待就绪时留到上限，持续如此才报具体原因）。
    *
    * `force` 为假时复用 `DESKTOP_PROBE_TTL_MS` 之内的完成结论（见 `desktopProbe` 字段）；
    * `force` 为真时不命中这份完成结论，但已有在途探测时仍与它合并，并发冷探测只发现、
@@ -833,22 +836,18 @@ export class SupervisorManager {
       // 心跳允许复用缓存；用户显式动作强制重探，避免刚启动的桌面端被旧结论挡住。
       const probe = await this.probeDesktop(mayStart);
       if (stopped()) throw new WaitCancelledError();
-      let outcome: DesktopAttachResult = probe;
-      // 桌面端已在跑但可能还在启动：认证提供者或接口刚挂上前，验票会短暂得到 401 或服务端错误。
-      // 凭据类结论不立刻定案，按轮询间隔重探到等待上限；持续如此才按凭据失败报出去。
-      if (outcome.kind === "rejected" || outcome.kind === "no-credential") {
-        const deadline = this.desktop.now() + DESKTOP_READY_TIMEOUT_MS;
-        while (outcome.kind === "rejected" || outcome.kind === "no-credential") {
-          if (this.desktop.now() >= deadline) break;
-          await delay(DESKTOP_POLL_MS, undefined, { signal: wait.signal }).catch(() => undefined);
-          if (stopped()) throw new WaitCancelledError();
-          outcome = await this.probeDesktop(true);
-          if (stopped()) throw new WaitCancelledError();
-        }
-      }
-      if (outcome.kind === "not-running" && mayStart) {
-        outcome = await this.startDesktopService(wait.signal, stopped);
-      }
+      // 仅初次探测确认为未运行才可启动。已发现的端点即使还未就绪，也只重探、不重复启动。
+      const options: DesktopWaitOptions = {
+        deps: this.desktop,
+        probe: () => this.probeDesktop(true),
+        timeoutMs: DESKTOP_READY_TIMEOUT_MS,
+        pollMs: DESKTOP_POLL_MS,
+        stopped,
+        sleep: (ms) => delay(ms, undefined, { signal: wait.signal }).catch(() => undefined),
+      };
+      const outcome = probe.kind === "not-running" && mayStart
+        ? await this.startDesktopService(options)
+        : await waitForDesktopReady(options, { initial: probe });
       if (stopped()) throw new WaitCancelledError();
       if (outcome.kind === "attached") {
         this.options.log(`[desktop] 已接上桌面端内置服务：${outcome.baseUrl}`);
@@ -869,6 +868,9 @@ export class SupervisorManager {
       // 「此刻没有可连的桌面端」不是失败：控制器按 ServerNotRunningError 接着试（与内部同口径）
       this.setStatus({ state: "stopped", detail: "desktop service not running", cause: "gone" });
       throw new ServerNotRunningError();
+    } catch (error) {
+      if (error instanceof DesktopStartCancelledError) throw new WaitCancelledError();
+      throw error;
     } finally {
       this.endWait(wait);
     }
@@ -882,29 +884,17 @@ export class SupervisorManager {
    * 拉起的进程先退出了（且没有别的宿主进程在跑）同样归**启动类**，但立刻给结论
    * （`@desktopExited`）。
    */
-  private async startDesktopService(signal: AbortSignal, stopped: () => boolean): Promise<DesktopAttachResult> {
-    const executable = this.desktopExecutable;
-    if (!executable) return { kind: "not-running" };
+  private async startDesktopService(options: DesktopWaitOptions): Promise<DesktopAttachResult> {
+    if (!this.desktopExecutable) return { kind: "not-running" };
     this.options.log("[desktop] 拉起 DSH 桌面端并等它的服务就绪");
     try {
       return await startDesktopAndWait({
-        deps: this.desktop,
-        // 启动轮询与心跳 / 按钮共用同一份在途去重、10 秒结论与长期票缓存；
-        // 强制重探绕过旧的完成结论，轮询连上后把结论更新为 attached。
-        probe: () => this.probeDesktop(true),
+        ...options,
         launch: (target) => this.launchDesktop(target),
-        timeoutMs: DESKTOP_READY_TIMEOUT_MS,
-        pollMs: DESKTOP_POLL_MS,
-        stopped,
-        // 与初始发现共用中断器，不能在准备启动时重新登记一轮等待而遗失取消。
-        sleep: (ms) => delay(ms, undefined, { signal }).catch(() => undefined),
       });
     } catch (error) {
-      // 等就绪期间用户点了「停止连接」：这是**用户指令**的产物，不是失败（与内部那套同口径）
-      if (error instanceof DesktopStartCancelledError) throw new WaitCancelledError();
-      // 真的失败：把桌面端自己的输出尾巴附进日志。它就是"起不来"的第一手证据
-      // （同 supervisor 的 `logTail` 口径；票与令牌都进不了这里，`logDesktopTail` 会洗）
-      this.logDesktopTail();
+      // 仅启动失败时附上脱敏后的桌面端输出，用户取消不属于启动失败。
+      if (!(error instanceof DesktopStartCancelledError)) this.logDesktopTail();
       throw error;
     }
   }
