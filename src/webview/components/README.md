@@ -8,10 +8,10 @@
 - [fileOpenOptionDescriptions.tsx](<fileOpenOptionDescriptions.tsx>) — 四种打开方式的唯一描述表（只读副本 / 本机原件 / 系统默认程序 / 其他程序）：同时登记特殊配置下拉的短标签、选择对话框的完整说明与图标；可用方式与顺序仍由宿主下发的 `available` / `prompt.choices` 决定，两个界面共用此表，不另立规则。
 - [MoreActions.tsx](<MoreActions.tsx>) — 顶栏更多操作菜单：扩展设置、特殊配置、工作区管理、消息通知、日志、诊断信息、在编辑器中打开（仅侧栏与辅助栏会话显示）及浏览器或桌面端入口。
 - [WorkspacePanel.tsx](<WorkspacePanel.tsx>) — 工作区管理抽屉外壳：连接状态机端口，在列表 / 编辑视图与不支持管理时的空态之间切换。
-- [useWorkspacePanel.ts](<useWorkspacePanel.ts>) — 工作区管理请求状态机：落点、草稿与基线、严格单在途的 `workspace/manage` 请求与回执消费、缺环境时的增量补全、冲突 / stale / partial 处理、焦点与根变化。
+- [useWorkspacePanel.ts](<useWorkspacePanel.ts>) — 工作区管理请求状态机：落点、草稿与基线、严格单在途的 `workspace/manage` 请求与回执消费、缺环境时的增量补全、冲突 / stale / partial 处理、焦点与根变化、待加入 VS Code 目录的立即 / 保存后状态。
 - [workspacePanelState.ts](<workspacePanelState.ts>) — 抽屉纯状态判据：阻断态（冲突 / 已移除 / stale）的保持，以及缺环境基线可安全补全的条件。
 - [WorkspaceListView.tsx](<WorkspaceListView.tsx>) — 列表视图：搜索、已注册工作区行与未注册根目录行。
-- [WorkspaceEditorView.tsx](<WorkspaceEditorView.tsx>) — 编辑视图：名称、目录列表与操作菜单、根目录导入、保存栏和放弃确认。
+- [WorkspaceEditorView.tsx](<WorkspaceEditorView.tsx>) — 编辑视图：名称、目录列表与操作菜单、根目录导入、目录行快捷加入 VS Code、保存栏和放弃确认。
 - [FileOpenDialog.tsx](<FileOpenDialog.tsx>) — 单步选择打开方式（含 VS Code 只读副本 / 本机原件与适用外部程序）。独立订阅 `ui/fileOpenPrompt`，按请求号隔离勾选状态；选择程序时通过 `fileOpenDecision` 一并提交是否记住，Esc 或关闭只取消本次请求。
 - `Message.tsx` — 单条消息：按 `MessageView` 种类装配正文、图片、工具行、折叠过程、轮尾文件；整轮与过程组的手动开合选择优先，否则保留用户主动展开的节点。助手正文段本身不带复制入口，轮尾只保留时间 / 分支 / 复制 / 用时，复制载荷取本轮最后一段正文（`../turnProcess.ts` 的 `lastTextSegment`），与折叠时按步骤判定最终回答的 `finalAnswerSegmentIds` 分开。用户消息整条复制保留；正文在最前，其后是气泡内的附件区（文件芯片 `UserMedia`，再下面是图片缩略图），折叠只夹正文节点 `.bubble-text`（`UserBubble`）。已发出的 `@` 引用走共用文件打开端口，规则见[文件路径设计](<../../../docs/design-paths.md#文件打开入口的点击与悬停>)。
 - `Markdown.tsx` — 正文 Markdown 入口的薄包装：把文本、phase 与文件词表交给 `../markdown/` 的解析与 React 文档树；正文链接走 `body` 端口，辅助 Markdown 走 `auxiliary` 端口，点击与悬停由端口统一产出。

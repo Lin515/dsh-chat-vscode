@@ -12,7 +12,11 @@ import {
   IconTrash,
 } from "../icons";
 import { useTexts } from "../texts";
-import { isWorkspaceFolderUnavailable, normalizeWorkspacePath } from "../workspaceEditor";
+import {
+  isVscodeRootFolder,
+  isWorkspaceFolderUnavailable,
+  normalizeWorkspacePath,
+} from "../workspaceEditor";
 import { CopyButton } from "./CopyButton";
 import type { WorkspacePanelPort } from "./useWorkspacePanel";
 
@@ -126,6 +130,7 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
                 const addsVscodeRoot = state.vscodeRoots.some(
                   (root) => normalizeWorkspacePath(root) === pathKey,
                 );
+                const isVscodeRoot = isVscodeRootFolder(path, state.vscodeRootPaths);
                 const menuOpen = state.openMenuKey === pathKey;
                 return (
                   <li
@@ -155,6 +160,31 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
                           {path}
                         </span>
                       </div>
+                      {!isVscodeRoot && !addsVscodeRoot ? (
+                        <button
+                          type="button"
+                          className="icon-btn ws-folder-vscode-btn"
+                          title={
+                            !local
+                              ? texts.workspaceLocalDisabled
+                              : isUnavailable
+                                ? texts.workspaceFolderUnavailableHint
+                                : texts.workspaceAddVscodeRoot(path)
+                          }
+                          aria-label={texts.workspaceAddVscodeRoot(path)}
+                          disabled={
+                            !local ||
+                            busy ||
+                            saving ||
+                            !foldersReady ||
+                            isUnavailable ||
+                            state.vscodeRootUpdating
+                          }
+                          onClick={() => actions.addFolderToVscode(path)}
+                        >
+                          <IconPlus size={12} />
+                        </button>
+                      ) : null}
                       <CopyButton text={path} title={texts.workspaceCopyPath} />
                       <button
                         ref={(node) => {

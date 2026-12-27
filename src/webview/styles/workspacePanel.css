@@ -358,7 +358,8 @@
   word-break: break-word;
 }
 
-.ws-folder-menu-btn {
+.ws-folder-menu-btn,
+.ws-folder-vscode-btn {
   flex: 0 0 auto;
 }
 

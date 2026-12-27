@@ -1564,6 +1564,7 @@ export interface Texts {
   workspaceReveal: string;
   workspaceAddFolder: string;
   workspaceAddRoot: (path: string) => string;
+  workspaceAddVscodeRoot: (path: string) => string;
   workspaceAddAll: string;
   workspaceRootsToAdd: string;
   workspaceRemoteNote: string;

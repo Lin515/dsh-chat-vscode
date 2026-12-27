@@ -23,13 +23,24 @@ export type WorkspaceOperation =
   | { kind: "check"; folders: string[] }
   | { kind: "reveal"; path: string }
   | {
+      kind: "addVscodeRoot";
+      /** 目录所属的 DSH 工作区；新建草稿中尚未保存的目录没有该 ID。 */
+      workspaceId?: string;
+      path: string;
+      /**
+       * true：只记下本页的明确同意，等本次 DSH 保存成功后追加为 VS Code 根目录；
+       * 缺省：立即追加。立即追加只接受已保存 DSH 工作区目录列表中的本机目录。
+       */
+      defer?: boolean;
+    }
+  | {
       kind: "save";
       base?: ManagedWorkspace;
       title: string;
       folders: string[];
       /**
        * 本次保存成功后要追加为 VS Code 工作区根的已确认目录。只来自本页系统选择器
-       * 询问后的明确同意；未保存、移除目录或保存失败时都不写入 VS Code。
+       * 询问或目录行快捷添加的明确同意；未保存、移除目录或保存失败时都不写入 VS Code。
        */
       vscodeRoots?: string[];
     };
@@ -58,6 +69,10 @@ export interface WorkspaceResult {
   unavailable?: string[];
   /** 保存成功、并发冲突（`stale`），或创建 / 重命名成功但后续保存失败（`partial`）时，用于校正草稿基线。 */
   saved?: ManagedWorkspace;
-  /** 仅 `pick` 回执：用户在原生询问中同意保存后把所选目录同时追加为 VS Code 根目录。 */
+  /**
+   * `pick` 回执：用户在原生询问中同意保存后把所选目录同时追加为 VS Code 根目录。
+   * `addVscodeRoot` 回执：宿主已接受本次立即追加或保存后追加的请求；立即追加回执还带
+   * `path`，根目录在回执发出之后才写入，失败时由原生警告提示。
+   */
   vscodeRoot?: boolean;
 }

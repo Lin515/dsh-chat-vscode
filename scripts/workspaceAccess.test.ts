@@ -18,6 +18,8 @@ import {
 const root = upperDriveLetter(process.cwd());
 const extra = join(root, "src");
 const candidate = join(root, "scripts");
+const extra2 = join(root, "test");
+const unlisted = join(root, "docs");
 const other = upperDriveLetter(tmpdir());
 const roots = [root, candidate].map((path, index) => ({ uri: vscode.Uri.file(path), index, name: `root-${index}` }));
 Object.assign(vscode.workspace, { workspaceFolders: roots, isTrusted: true });
@@ -198,6 +200,12 @@ for (const url of ["https://127.0.0.1:3080/dsh", "http://localhost", "http://127
   assert.equal(management()!.local, true, url);
   assert.equal(workspace().canPickOther, true, url);
 }
+client.baseUrl = "invalid";
+assert.equal(
+  (await action({ kind: "addVscodeRoot", workspaceId: "ws", path: extra, defer: true }, "a", epoch)).error,
+  "denied",
+  "非本机连接不能快捷加入 VS Code",
+);
 client.baseUrl = "http://127.0.0.1:3080";
 Object.assign(vscode.workspace, { isTrusted: false });
 assert.equal((await pick()).error, "denied", "未受信任窗口");
@@ -227,6 +235,10 @@ setInformationResponder(() => undefined);
 assert.equal(picked.path, candidate);
 assert.equal(picked.vscodeRoot, true, "原生询问确认后只记下待追加，不立即改根目录");
 assert.equal(workspaceUpdateCalls.length, 0, "pick 本身不修改 VS Code 工作区根");
+const deferredPick = await action({ kind: "addVscodeRoot", path: candidate, defer: true }, "a", epoch);
+assert.equal(deferredPick.error, undefined, "本页选择器选出的目录可在目录行快捷标记保存后加入");
+assert.equal(deferredPick.vscodeRoot, true);
+assert.equal(workspaceUpdateCalls.length, 0, "延迟确认不立即修改 VS Code 根目录");
 assert.equal((await action({ kind: "check", folders }, "b", epoch)).error, "denied", "选择只对本页有效");
 const rechecked = await action({ kind: "check", folders }, "a", epoch);
 assert.deepEqual(rechecked.unavailable, []);
@@ -252,6 +264,85 @@ const alreadyRoot = await pick();
 assert.equal(alreadyRoot.path, candidate);
 assert.equal(alreadyRoot.vscodeRoot, undefined);
 assert.equal(informationCalls.length, promptsBefore, "已是 VS Code 根目录的文件夹不再询问");
+const alreadyQuickRoot = await action({ kind: "addVscodeRoot", workspaceId: "ws", path: candidate }, "a", epoch);
+assert.equal(alreadyQuickRoot.error, undefined);
+assert.equal(alreadyQuickRoot.vscodeRoot, undefined, "已是 VS Code 根目录时不重复追加");
+assert.equal(alreadyQuickRoot.path, undefined);
+
+// 快捷加入 VS Code：立即追加只认当前 DSH 工作区目录列表，延迟确认只认本页明确点击过的目录。
+const quickAddBefore = workspaceUpdateCalls.length;
+assert.equal(
+  (await action({ kind: "addVscodeRoot", workspaceId: "ws", path: other }, "a", epoch)).error,
+  "stale",
+  "目录已不在该 DSH 工作区时立即追加按失效拒绝",
+);
+assert.equal(
+  (await action({ kind: "addVscodeRoot", workspaceId: "missing", path: extra, defer: true }, "a", epoch)).error,
+  "stale",
+  "工作区已不存在时不能记下待加入",
+);
+assert.equal(
+  (await action({ kind: "addVscodeRoot", path: extra }, "a", epoch)).error,
+  "denied",
+  "立即追加必须指明所属工作区",
+);
+assert.equal(
+  (await action({ kind: "addVscodeRoot", workspaceId: "ws", path: unlisted, defer: true }, "a", epoch)).error,
+  "denied",
+  "非本页选出的新目录不能只凭界面回传获得同意",
+);
+assert.equal(
+  (await action({ kind: "addVscodeRoot", path: unlisted, defer: true }, "a", epoch)).error,
+  "denied",
+  "未选出的路径不能延迟加入",
+);
+assert.equal(workspaceUpdateCalls.length, quickAddBefore, "被拒绝的快捷添加不修改 VS Code 根目录");
+
+const addImmediate = await action({ kind: "addVscodeRoot", workspaceId: "ws", path: extra }, "a", epoch);
+assert.equal(addImmediate.error, undefined);
+assert.equal(addImmediate.vscodeRoot, true, "目录行快捷添加接受立即追加");
+assert.equal(addImmediate.path, extra);
+assert.equal(workspaceUpdateCalls.length, quickAddBefore + 1, "立即追加在回执之后修改 VS Code 根目录");
+assert.equal(workspaceUpdateCalls[quickAddBefore]!.start, 2);
+assert.equal(workspaceUpdateCalls[quickAddBefore]!.deleteCount, 0);
+assert.deepEqual(
+  workspaceUpdateCalls[quickAddBefore]!.additions.map((entry) => entry.uri.fsPath),
+  [extra],
+);
+
+// 当前镜像再加入一个未成为 VS Code 根的目录，验证延迟确认只在 DSH 保存成功后追加。
+streams[1].onItem({
+  type: "environment",
+  environment: {
+    ...environment,
+    resources: [root, extra, candidate, extra2].map((path) => ({ kind: "dir", path })),
+    updatedAt: "2026-12-24T00:00:02.000Z",
+  },
+});
+const rowForDefer = management()!.items[0]!;
+assert.deepEqual(rowForDefer.folders, [root, extra, candidate, extra2]);
+const updateBeforeDefer = workspaceUpdateCalls.length;
+const deferred = await action({ kind: "addVscodeRoot", workspaceId: "ws", path: extra2, defer: true }, "a", epoch);
+assert.equal(deferred.error, undefined);
+assert.equal(deferred.vscodeRoot, true);
+assert.equal(deferred.path, undefined, "延迟追加回执不触发立即写根目录");
+assert.equal(workspaceUpdateCalls.length, updateBeforeDefer, "延迟确认不立即修改 VS Code 根目录");
+const savedDeferred = await action({
+  kind: "save",
+  base: rowForDefer,
+  title: rowForDefer.title,
+  folders: rowForDefer.folders,
+  vscodeRoots: [extra2],
+}, "a", epoch);
+assert.equal(savedDeferred.error, undefined);
+assert.equal(workspaceUpdateCalls.length, updateBeforeDefer + 1, "保存成功后才追加延迟确认的根目录");
+assert.equal(workspaceUpdateCalls[updateBeforeDefer]!.start, 3);
+assert.equal(workspaceUpdateCalls[updateBeforeDefer]!.deleteCount, 0);
+assert.deepEqual(
+  workspaceUpdateCalls[updateBeforeDefer]!.additions.map((entry) => entry.uri.fsPath),
+  [extra2],
+);
+Object.assign(vscode.workspace, { workspaceFolders: roots });
 client.baseUrl = "";
 streams[1].onEnd();
 assert.equal(management(), undefined, "丢失工作区流后不能继续编辑旧清单");

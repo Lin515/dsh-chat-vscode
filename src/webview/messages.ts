@@ -2476,6 +2476,10 @@ export const MESSAGES = {
     zh: (path: string) => `添加目录 ${path}`,
     en: (path: string) => `Add folder ${path}`,
   },
+  workspaceAddVscodeRoot: {
+    zh: (path: string) => `将 ${path} 加入 VS Code 工作区`,
+    en: (path: string) => `Add ${path} to the VS Code workspace`,
+  },
   workspaceAddAll: { zh: "全部添加", en: "Add all" },
   workspaceRootsToAdd: { zh: "VS Code 根目录", en: "VS Code roots" },
   workspaceRemoteNote: {

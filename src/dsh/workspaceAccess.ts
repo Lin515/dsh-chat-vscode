@@ -12,29 +12,42 @@ import type { WorkspaceManager } from "./workspaceManager";
 /** 工作区管理不借用聊天的换根动作。选择器只授予本页向本次连接提交该路径的资格。 */
 export class WorkspaceAccess {
   private readonly chosen = new Set<string>();
-  /** 本页在当前选择器询问中明确同意“保存后同时加入 VS Code”的目录。 */
+  /** 本页明确同意“保存后同时加入 VS Code”的目录（选择器询问或目录行快捷添加），按目录身份键记录。 */
   private readonly vscodeRoots = new Set<string>();
 
+  private pathKey(path: string): string {
+    return directoryPathKey(upperDriveLetter(path));
+  }
+
+  private isChosen(path: string): boolean {
+    const key = this.pathKey(path);
+    for (const chosen of this.chosen) {
+      if (this.pathKey(chosen) === key) return true;
+    }
+    return false;
+  }
+
   private localCandidate(path: string): boolean {
-    return this.chosen.has(path) || (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
-      uri.scheme === "file" && upperDriveLetter(uri.fsPath) === path);
+    const key = this.pathKey(path);
+    return this.isChosen(path) || (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
+      uri.scheme === "file" && this.pathKey(uri.fsPath) === key);
   }
 
   private isVscodeRoot(path: string): boolean {
-    const key = directoryPathKey(path);
+    const key = this.pathKey(path);
     return (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
-      uri.scheme === "file" && directoryPathKey(upperDriveLetter(uri.fsPath)) === key);
+      uri.scheme === "file" && this.pathKey(uri.fsPath) === key);
   }
 
   /**
-   * 取走本次保存可写入 VS Code 的已确认目录。只认本页询问中同意过的路径，界面
-   * 回传的列表不能单独授权；每个确认只消费一次。
+   * 取走本次保存可写入 VS Code 的已确认目录。只认本页明确同意过的路径（原生询问
+   * 或目录行快捷添加），界面回传的列表不能单独授权；每个确认只消费一次。
    */
   takeVscodeRoots(paths: readonly string[] | undefined): string[] {
     if (!paths) return [];
     const taken: string[] = [];
     for (const path of paths) {
-      if (this.vscodeRoots.delete(path)) taken.push(path);
+      if (this.vscodeRoots.delete(this.pathKey(path))) taken.push(path);
     }
     return taken;
   }
@@ -87,10 +100,42 @@ export class WorkspaceAccess {
           if (!current()) return stale;
           if (picked === addLabel) {
             vscodeRoot = true;
-            this.vscodeRoots.add(path);
+            this.vscodeRoots.add(this.pathKey(path));
           }
         }
         return { ...reply, path, ...(vscodeRoot ? { vscodeRoot: true } : {}) };
+      }
+      case "addVscodeRoot": {
+        if (!local) return denied;
+        const { path, workspaceId, defer } = operation;
+        if (
+          typeof path !== "string" || !path || path.includes("\0") ||
+          (workspaceId !== undefined &&
+            (typeof workspaceId !== "string" || !workspaceId || workspaceId.length > 256)) ||
+          (defer !== undefined && typeof defer !== "boolean")
+        ) {
+          return { ...reply, error: "invalid" };
+        }
+        if (this.isVscodeRoot(path)) return reply;
+        const row = workspaceId === undefined
+          ? undefined
+          : items.find(item => item.workspaceId === workspaceId);
+        // 草稿指向的工作区已经不存在：不能确认任何写入，包括只记下同意。
+        if (workspaceId !== undefined && row === undefined) return stale;
+        const key = this.pathKey(path);
+        const listed = row !== undefined && (
+          this.pathKey(row.path) === key ||
+          (row.folders ?? []).some(folder => this.pathKey(folder) === key)
+        );
+        if (defer === true) {
+          // 延迟追加只来自本页目录行：目录必须已是该 DSH 工作区的目录，或由本页
+          // 系统选择器选出但仍未保存。保存成功后的取走仍只消费这里的同意。
+          if (!listed && !this.isChosen(path)) return denied;
+          this.vscodeRoots.add(key);
+          return { ...reply, vscodeRoot: true };
+        }
+        if (!listed) return workspaceId !== undefined ? stale : denied;
+        return { ...reply, path, vscodeRoot: true };
       }
       case "reveal": {
         const { path } = operation;

@@ -217,6 +217,16 @@ export function missingWorkspaceRoots(
   );
 }
 
+/** 目录是否已经是当前窗口的 VS Code 根目录（按目录身份比对，忽略分隔符与 Windows 大小写）。 */
+export function isVscodeRootFolder(
+  path: string,
+  roots: readonly (DirectoryOption | string)[] | undefined,
+): boolean {
+  return (roots ?? []).some((root) =>
+    sameWorkspacePath(typeof root === "string" ? root : root.path, path),
+  );
+}
+
 /** 某个目录是否在 check 回执的不可用列表里。 */
 export function isWorkspaceFolderUnavailable(
   unavailable: readonly string[],

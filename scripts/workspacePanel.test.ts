@@ -35,6 +35,7 @@ import {
   addWorkspaceFolders,
   createWorkspaceDraft,
   draftFromWorkspace,
+  isVscodeRootFolder,
   isWorkspaceFolderUnavailable,
   missingWorkspaceRoots,
   nextWorkspaceRequestId,
@@ -127,6 +128,10 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   assert.ok(zh.workspaceAdditionalCount(2).includes("2 个附加目录"));
   assert.ok(en.workspaceAdditionalCount(2).includes("2 additional folders"));
   assert.ok(en.workspaceAdditionalCount(1).includes("1 additional folder"));
+  assert.ok(zh.workspaceAddVscodeRoot(SHARED).includes(SHARED));
+  assert.ok(zh.workspaceAddVscodeRoot(SHARED).includes("VS Code"));
+  assert.ok(en.workspaceAddVscodeRoot(SHARED).includes(SHARED));
+  assert.ok(en.workspaceAddVscodeRoot(SHARED).includes("VS Code"));
   assert.ok(zh.workspaceFolderCount(1).includes("1 个目录"));
   assert.ok(en.workspaceSessionCount(2).includes("2 sessions"));
   assert.ok(zh.workspaceCurrentScopeEmpty.length > 0);
@@ -166,6 +171,7 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
   assert.ok(singleMarkup.includes("Alpha One"));
   assert.ok(!singleMarkup.includes("Back to workspaces"));
   assert.ok(!singleMarkup.includes("Workspace scope"));
+  assert.ok(singleMarkup.includes(`aria-label="Add ${SHARED} to the VS Code workspace"`));
 }
 
 // ---------- 2. 路径、根目录范围与列表行 ----------
@@ -263,6 +269,10 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
     [NEW_ROOT],
   );
   assert.deepStrictEqual(missingWorkspaceRoots([ALPHA, NEW_ROOT], ROOTS), []);
+  assert.ok(isVscodeRootFolder(ALPHA, ROOTS));
+  assert.ok(isVscodeRootFolder(`${ALPHA}/`, [ROOT_ALPHA]));
+  assert.ok(!isVscodeRootFolder(SHARED, ROOTS));
+  assert.ok(!isVscodeRootFolder(SHARED, undefined));
   assert.ok(isWorkspaceFolderUnavailable([`${SHARED}/`], SHARED));
   assert.ok(!isWorkspaceFolderUnavailable([ALPHA], SHARED));
 }
@@ -835,6 +845,12 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     const editText = mounted.container.textContent ?? "";
     assert.ok(editText.includes("不可用"));
     assert.strictEqual(mounted.container.querySelectorAll(".ws-tag.is-warning").length, 1);
+    const unavailableQuickAdd = mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="将 ${SHARED} 加入 VS Code 工作区"]`,
+    );
+    assert.ok(unavailableQuickAdd);
+    assert.strictEqual(unavailableQuickAdd.disabled, true, "不可用目录不能快捷加入 VS Code");
+    assert.strictEqual(unavailableQuickAdd.getAttribute("title"), "此目录不存在或不是文件夹");
 
     const sharedMenuButton = mounted.container.querySelector<HTMLButtonElement>(
       `button[aria-label="目录操作：${SHARED}"]`,
@@ -1108,6 +1124,149 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   }
 }
 
+// ---------- 4e3. 目录行快捷加入 VS Code：无改动立即追加，失败可重试，等根目录投影 ----------
+
+{
+  frames.length = 0;
+  const props = freshProps();
+  const mounted = mountPanel(props);
+  const addButton = (path: string): HTMLButtonElement | null =>
+    mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="将 ${path} 加入 VS Code 工作区"]`,
+    );
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    assert.strictEqual(addButton(ALPHA), null, "已是 VS Code 根目录的目录不显示快捷添加按钮");
+    const button = addButton(SHARED);
+    assert.ok(button, "未加入 VS Code 的目录显示快捷添加按钮");
+    assert.strictEqual(button.disabled, false);
+    assert.strictEqual(button.getAttribute("title"), `将 ${SHARED} 加入 VS Code 工作区`);
+    click(button);
+    let request = lastRequest();
+    assert.deepStrictEqual(request.operation, {
+      kind: "addVscodeRoot",
+      workspaceId: "ws-alpha",
+      path: SHARED,
+    });
+    assert.strictEqual(addButton(SHARED)?.disabled, true, "请求在途时禁用快捷添加");
+
+    // 失败：退出等待态并可重试，避免目录一直不可点。
+    mounted.rerender({ ...opened.props, result: resultFor(request, { error: "failed" }) });
+    assert.ok((mounted.container.textContent ?? "").includes("操作失败，请重试。"));
+    assert.strictEqual(addButton(SHARED)?.disabled, false, "失败后允许重试快捷添加");
+
+    click(addButton(SHARED)!);
+    request = lastRequest();
+    assert.strictEqual(request.operation.kind, "addVscodeRoot");
+    // 回执先到、根目录投影未到：继续等待，不同时再发一次追加。
+    mounted.rerender({
+      ...opened.props,
+      result: resultFor(request, { vscodeRoot: true, path: SHARED }),
+    });
+    assert.strictEqual(addButton(SHARED)?.disabled, true, "等待根目录投影期间禁用快捷添加");
+    assert.ok(!(mounted.container.textContent ?? "").includes("保存后加入 VS Code"));
+
+    // 根目录投影到达：按钮消失，不显示待加入标记。
+    mounted.rerender({
+      ...opened.props,
+      workspace: workspaceView(management(), {
+        roots: [...ROOTS, { path: SHARED, name: "shared" }],
+      }),
+    });
+    assert.strictEqual(addButton(SHARED), null, "已加入 VS Code 后不再显示快捷添加按钮");
+    assert.ok(!(mounted.container.textContent ?? "").includes("保存后加入 VS Code"));
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4e4. 有草稿改动时快捷添加只标记待加入；草稿恢复原样仍可保存追加 ----------
+
+{
+  frames.length = 0;
+  const props = freshProps();
+  const mounted = mountPanel(props);
+  const addButton = (path: string): HTMLButtonElement | null =>
+    mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="将 ${path} 加入 VS Code 工作区"]`,
+    );
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    const nameInput = mounted.container.querySelector<HTMLInputElement>(".ws-input")!;
+    typeInto(nameInput, "Alpha Renamed");
+    click(addButton(SHARED)!);
+    let request = lastRequest();
+    assert.deepStrictEqual(request.operation, {
+      kind: "addVscodeRoot",
+      workspaceId: "ws-alpha",
+      path: SHARED,
+      defer: true,
+    });
+    mounted.rerender({ ...opened.props, result: resultFor(request, { vscodeRoot: true }) });
+    assert.ok((mounted.container.textContent ?? "").includes("保存后加入 VS Code"));
+    assert.strictEqual(addButton(SHARED), null, "待加入标记替换快捷添加按钮");
+
+    // 草稿改回基线：待加入本身仍让保存可用，保存只追加根目录且不改写 DSH。
+    typeInto(mounted.container.querySelector<HTMLInputElement>(".ws-input")!, "Alpha One");
+    const saveButton = buttonByText(mounted.container, "保存");
+    assert.strictEqual(saveButton.disabled, false, "仅有待加入根目录时仍可保存");
+    click(saveButton);
+    request = lastRequest();
+    assert.deepStrictEqual(request.operation, {
+      kind: "save",
+      base: item(),
+      title: "Alpha One",
+      folders: [ALPHA, SHARED],
+      vscodeRoots: [SHARED],
+    });
+  } finally {
+    mounted.unmount();
+  }
+}
+
+// ---------- 4e5. 选择新目录时未确认加入 VS Code，仍可在目录行补点快捷添加 ----------
+
+{
+  frames.length = 0;
+  const props = freshProps();
+  const mounted = mountPanel(props);
+  try {
+    const opened = openEditor(mounted, props, "Alpha One");
+    click(buttonByText(mounted.container, "添加文件夹"));
+    const pick = lastRequest();
+    const picked = "/work/picked-declined";
+    mounted.rerender({ ...opened.props, result: resultFor(pick, { path: picked }) });
+    const check = lastRequest();
+    assert.strictEqual(check.operation.kind, "check");
+    mounted.rerender({ ...opened.props, result: resultFor(check, { unavailable: [] }) });
+    const addButton = mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="将 ${picked} 加入 VS Code 工作区"]`,
+    );
+    assert.ok(addButton, "新选入草稿、未确认加入 VS Code 的目录也显示快捷添加按钮");
+    click(addButton);
+    let request = lastRequest();
+    assert.deepStrictEqual(request.operation, {
+      kind: "addVscodeRoot",
+      workspaceId: "ws-alpha",
+      path: picked,
+      defer: true,
+    });
+    mounted.rerender({ ...opened.props, result: resultFor(request, { vscodeRoot: true }) });
+    assert.ok((mounted.container.textContent ?? "").includes("保存后加入 VS Code"));
+    click(buttonByText(mounted.container, "保存"));
+    request = lastRequest();
+    assert.deepStrictEqual(request.operation, {
+      kind: "save",
+      base: item(),
+      title: "Alpha One",
+      folders: [ALPHA, SHARED, picked],
+      vscodeRoots: [picked],
+    });
+  } finally {
+    mounted.unmount();
+  }
+}
+
 // ---------- 4f. local=false：仍按根筛选，只禁用本机导入 / 选择 / 定位 ----------
 
 {
@@ -1139,6 +1298,12 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     const opened = openEditor(mounted, props, "Alpha One");
     assert.deepStrictEqual(opened.request.operation, { kind: "check", folders: [ALPHA, SHARED] });
     assert.strictEqual(buttonByText(mounted.container, "添加文件夹").disabled, true);
+    const remoteQuickAdd = mounted.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="将 ${SHARED} 加入 VS Code 工作区"]`,
+    );
+    assert.ok(remoteQuickAdd);
+    assert.strictEqual(remoteQuickAdd.disabled, true, "远端连接不能快捷加入本机目录");
+    assert.strictEqual(remoteQuickAdd.getAttribute("title"), "远端连接不能选择、定位或导入本机目录");
     assert.ok(!(mounted.container.textContent ?? "").includes("VS Code 根目录"), "远端不导入本机根");
     assert.ok((mounted.container.textContent ?? "").includes("远端连接"));
 

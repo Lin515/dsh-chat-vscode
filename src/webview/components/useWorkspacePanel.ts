@@ -13,6 +13,7 @@ import {
   addWorkspaceFolders,
   createWorkspaceDraft,
   draftFromWorkspace,
+  isVscodeRootFolder,
   missingWorkspaceRoots,
   nextWorkspaceRequestId,
   normalizeWorkspacePath,
@@ -92,8 +93,10 @@ export function useWorkspacePanel({
   const [draft, setDraft] = useState<WorkspaceDraft>(landing.draft);
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [unavailable, setUnavailable] = useState<string[]>([]);
-  /** 本页系统选择器询问中同意“保存后同时加入 VS Code”的目录；取消、移除即失效。 */
+  /** 本页同意“保存后同时加入 VS Code”的目录（选择器询问或目录行快捷添加）；取消、移除即失效。 */
   const [vscodeRoots, setVscodeRoots] = useState<string[]>([]);
+  /** 立即追加请求已被宿主接受，但 VS Code 根目录投影还没回来：期间不并发再次追加。 */
+  const [vscodeRootUpdating, setVscodeRootUpdating] = useState(false);
   const [problem, setProblem] = useState<WorkspaceProblem | null>(null);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [discardIntent, setDiscardIntent] = useState<DiscardIntent | null>(null);
@@ -116,10 +119,23 @@ export function useWorkspacePanel({
   const previousMenuRef = useRef<string | null>(null);
   const skipMenuRestoreRef = useRef(false);
   const pendingFocusRef = useRef<FocusTarget | null>(null);
+  const workspaceSeenRef = useRef(workspace);
 
   const saving = pending?.operation.kind === "save";
   const busy = pending !== null;
-  const dirty = workspaceDraftDirty(base, draft);
+  const pendingVscodeRoots = useMemo(
+    () =>
+      vscodeRoots.filter(
+        (path) =>
+          draft.folders.some((folder) => sameWorkspacePath(folder, path)) &&
+          !isVscodeRootFolder(path, roots),
+      ),
+    [vscodeRoots, draft.folders, roots],
+  );
+  // 目录行快捷添加在草稿有改动时先记为“保存后加入”；即使草稿随后恢复原样，待加入
+  // 本身也让保存保持可用，用户点击保存即可只追加根目录。
+  const draftDirty = workspaceDraftDirty(base, draft);
+  const dirty = draftDirty || (base !== undefined && pendingVscodeRoots.length > 0);
   const foldersReady = base === undefined || base.folders !== undefined;
   const titleValid = draft.title.trim().length > 0;
   const foldersKey = workspaceFoldersSignature(draft.folders);
@@ -248,6 +264,7 @@ export function useWorkspacePanel({
     setOpenMenuKey(null);
     setUnavailable([]);
     setVscodeRoots([]);
+    setVscodeRootUpdating(false);
     setProblem(null);
     setDiscardIntent(null);
     setOrigin(next.origin);
@@ -322,6 +339,7 @@ export function useWorkspacePanel({
     setDraft(draftFromWorkspace(item));
     setUnavailable([]);
     setVscodeRoots([]);
+    setVscodeRootUpdating(false);
     setProblem(null);
     setOpenMenuKey(null);
     lastCheckTokenRef.current = "";
@@ -400,6 +418,28 @@ export function useWorkspacePanel({
   };
 
   /**
+   * 目录行的快捷添加：草稿没有未保存改动时立即追加为 VS Code 根目录；有草稿改动时
+   * 只标记“保存后加入”，避免单根转多根重启扩展宿主时丢失未保存的 DSH 草稿。
+   */
+  const addFolderToVscode = (path: string): void => {
+    if (!local || !foldersReady || pendingRef.current || vscodeRootUpdating) return;
+    if (isVscodeRootFolder(path, roots)) return;
+    if (pendingVscodeRoots.some((entry) => sameWorkspacePath(entry, path))) return;
+    const defer = dirty;
+    const operation: WorkspaceOperation = {
+      kind: "addVscodeRoot",
+      ...(base ? { workspaceId: base.workspaceId } : {}),
+      path,
+      ...(defer ? { defer: true } : {}),
+    };
+    setOpenMenuKey(null);
+    setProblem((previous) =>
+      previous && !isBlockingWorkspaceProblem(previous) ? null : previous,
+    );
+    if (send(operation) && !defer) setVscodeRootUpdating(true);
+  };
+
+  /**
    * 列表顶部的 ＋：有根目录时预填当前目录对应的根（否则第一个根）；无根时打开空草稿，
    * 由管理页的目录选择器确认目录后再加入，不沿用聊天 cwd。
    */
@@ -454,7 +494,7 @@ export function useWorkspacePanel({
     if (!management || pendingRef.current) return;
     if (!dirty || !titleValid || draft.folders.length === 0 || !foldersReady) return;
     if (blocked) return;
-    const operation = workspaceSaveOperation(base, draft, vscodeRoots);
+    const operation = workspaceSaveOperation(base, draft, pendingVscodeRoots);
     setProblem(null);
     send(operation);
   };
@@ -501,6 +541,29 @@ export function useWorkspacePanel({
     }
     if (operation.kind === "reveal") {
       if (result.error) reportOperationError(result.error);
+      return;
+    }
+    if (operation.kind === "addVscodeRoot") {
+      if (result.error) {
+        setVscodeRootUpdating(false);
+        reportOperationError(result.error);
+        return;
+      }
+      if (operation.defer === true) {
+        if (result.vscodeRoot) {
+          const addedPath = operation.path;
+          const draftFolders = draft.folders;
+          setVscodeRoots((previous) =>
+            draftFolders.some((folder) => sameWorkspacePath(folder, addedPath))
+              ? addWorkspaceFolders(previous, [addedPath])
+              : previous,
+          );
+        }
+        return;
+      }
+      // 立即追加的成功回执早于 VS Code 根目录投影；等投影（或失败时的补偿帧）回来
+      // 再放开按钮。没有带回已接受标记时直接退出等待态。
+      if (!(result.vscodeRoot && result.path)) setVscodeRootUpdating(false);
       return;
     }
     // save
@@ -662,6 +725,13 @@ export function useWorkspacePanel({
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [openMenuKey]);
 
+  // 工作区投影更新（VS Code 根目录变化，或宿主在追加失败后补发的帧）结束等待态。
+  useEffect(() => {
+    if (workspaceSeenRef.current === workspace) return;
+    workspaceSeenRef.current = workspace;
+    setVscodeRootUpdating(false);
+  }, [workspace]);
+
   // 根集合变化：当前编辑目标仍在新范围内就保留草稿（避免不必要的重置），否则丢弃
   // 旧草稿并按新范围重新落点，绝不让旧根的草稿串到新根的目标上。initialId 变化由
   // App 的 key 重挂抽屉处理，这里不重复跟踪。
@@ -704,7 +774,9 @@ export function useWorkspacePanel({
       foldersReady,
       titleValid,
       unavailableNow,
-      vscodeRoots,
+      vscodeRoots: pendingVscodeRoots,
+      vscodeRootPaths: roots.map((root) => root.path),
+      vscodeRootUpdating,
       remainingRoots,
       rows,
       emptyText,
@@ -722,6 +794,7 @@ export function useWorkspacePanel({
       setOpenMenuKey,
       changeDraft,
       addFoldersFromPaths,
+      addFolderToVscode,
       addAllRoots,
       pickFolder,
       revealPath,

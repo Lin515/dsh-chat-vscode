@@ -2903,10 +2903,27 @@ export class ChatController implements vscode.Disposable {
       const roots = access.takeVscodeRoots(request.operation.vscodeRoots);
       if (roots.length > 0) this.addVscodeWorkspaceRoots(roots);
     }
+    // 目录行的快捷添加同样先回执再改 VS Code：VS Code 根目录更新可能重启扩展宿主。
+    // 回执没有被界面消费（旧页面 / 连接失效）时不写；延迟确认已在上面按保存成功消费。
+    if (
+      accepted === result &&
+      !result.error &&
+      result.vscodeRoot &&
+      typeof result.path === "string" &&
+      request.operation.kind === "addVscodeRoot" &&
+      request.operation.defer !== true
+    ) {
+      const added = this.addVscodeWorkspaceRoots([result.path]);
+      // 没有真实追加时不会再有工作区文件夹变化事件，立即补一帧让界面退出等待态。
+      if (!added && current()) this.emitWorkspaceViews();
+    }
   }
 
-  /** 把已确认目录追加为当前窗口的 VS Code 根目录；不重排或删除已有根目录。 */
-  private addVscodeWorkspaceRoots(paths: readonly string[]): void {
+  /**
+   * 把已确认目录追加为当前窗口的 VS Code 根目录；不重排或删除已有根目录。
+   * 返回是否真的发起了追加；没有可追加项或 VS Code 拒绝时为 false。
+   */
+  private addVscodeWorkspaceRoots(paths: readonly string[]): boolean {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const existing = new Set(
       folders
@@ -2916,7 +2933,7 @@ export class ChatController implements vscode.Disposable {
     const additions = paths.filter(
       (path) => !existing.has(directoryPathKey(upperDriveLetter(path))),
     );
-    if (additions.length === 0) return;
+    if (additions.length === 0) return false;
     let added = false;
     try {
       added = vscode.workspace.updateWorkspaceFolders(
@@ -2927,13 +2944,14 @@ export class ChatController implements vscode.Disposable {
     } catch {
       added = false;
     }
-    if (added) return;
+    if (added) return true;
     void vscode.window.showWarningMessage(
       vscode.l10n.t(
         "Could not add to the VS Code workspace: {0}",
         additions.map((path) => basenameWorkspacePath(path) || path).join(", "),
       ),
     );
+    return false;
   }
 
   private resetWorkspaceManagement(): void {

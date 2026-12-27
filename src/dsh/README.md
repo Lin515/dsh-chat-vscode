@@ -5,7 +5,7 @@
 ## 会话主链路
 
 - [controller.ts](<controller.ts>) — 会话域生命周期、IPC 接线、状态合流、单流失败重开与回调身份守卫。
-- [workspaceAccess.ts](<workspaceAccess.ts>) — 单页目录选择、定位和环境写入的路径来源校验。
+- [workspaceAccess.ts](<workspaceAccess.ts>) — 单页目录选择、定位、环境写入和快捷加入 VS Code 根目录的路径来源校验。
 - [workspaceManager.ts](<workspaceManager.ts>) — 工作区和默认环境镜像、草稿基线校验、目录检查和分步保存。
 - [workspaceDecorations.ts](<workspaceDecorations.ts>) — 资源管理器根目录的「根工作区 / 子工作区」角标装饰（按 DSH 工作区目录归属判断，不改根结构）。
 - [adapter.ts](<adapter.ts>) — durable 事件折为聊天 MessageView；工具打开目标、本轮产物与终端目录按 `shared/toolPath` 的独立判据结算，并保留参数别名与事件坐标；交付申报按事件累积，同一路径的显示去重在界面侧完成。

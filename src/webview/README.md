@@ -56,7 +56,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [pathDisplay.ts](<pathDisplay.ts>) — 单行路径拆分与保文件名省略。
 - [sessionDir.ts](<sessionDir.ts>) — 标题栏执行目录标签：远端主机标识、短名、悬停路径与本地单根省略判据。
 - [workspaceEntry.ts](<workspaceEntry.ts>) — 根目录菜单按工作区身份展开，解析当前工作区与附加目录。
-- [workspaceEditor.ts](<workspaceEditor.ts>) — 管理抽屉的候选筛选、目录草稿和编辑基线比较。
+- [workspaceEditor.ts](<workspaceEditor.ts>) — 管理抽屉的候选筛选、目录草稿、编辑基线比较和目录是否已是 VS Code 根的判据。
 - [sessionMark.tsx](<sessionMark.tsx>) — 标题栏最左侧的会话类型标识：主会话保留单气泡星芒，子代理换为前后相叠的双气泡，两者同为中性色；类型只认窗口绑定的 `subagent` 上下文。
 - [sessionSelection.ts](<sessionSelection.ts>) — 历史列表多选：可选判据、选择集跟随列表、全选翻转。
 - [composerDir.ts](<composerDir.ts>) — 空态页工作目录行的形态判据：工作区根预设 / 系统目录选择器 / 老宿主只读，以及 `dirKey`（复用宿主 `directoryPathKey`）。
