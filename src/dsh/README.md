@@ -7,6 +7,7 @@
 - [controller.ts](<controller.ts>) — 会话域生命周期、IPC 接线、跨视图面板定位、状态合流、单流失败重开与回调身份守卫；`captureWorldFileRequest` 统一捕获执行世界文件请求的连接、会话域、主机世代及可选视图绑定，各入口决定过期后的回帧与附加条件。只读资源仍只按原 URI 的连接身份查找访问器。
 - [workspaceAccess.ts](<workspaceAccess.ts>) — 单页目录选择、定位、环境写入的路径校验，以及保存后追加 VS Code 根目录的授权与撤回。
 - [workspaceManager.ts](<workspaceManager.ts>) — 工作区和默认环境镜像、草稿基线校验、目录检查和分步保存。
+- [sessionWorkspaceMembership.ts](<sessionWorkspaceMembership.ts>) — 会话的权威成员优先，新建回执的临时归属、成员确认让位与移除、快照和换流失效。
 - [workspaceDecorations.ts](<workspaceDecorations.ts>) — 资源管理器根目录的「根工作区 / 子工作区」角标装饰（按 DSH 工作区目录归属判断，不改根结构）。
 - [adapter.ts](<adapter.ts>) — durable 事件折为聊天 MessageView；工具打开目标、本轮产物与终端目录按 `shared/toolPath` 的独立判据结算，并保留参数别名与事件坐标；交付申报按事件累积，同一路径的显示去重在界面侧完成。芯片分类发布有效空表以清除旧记号，不发布过期批次。
 - [client.ts](<client.ts>) — RPC / WebSocket 流；业务、认证与端点不存在的错误分类，WSS 证书错误终结连接并上报安全分类。

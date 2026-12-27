@@ -169,6 +169,7 @@ import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpoin
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
 import { WorkspaceAccess } from "./workspaceAccess";
 import { WorkspaceManager } from "./workspaceManager";
+import { SessionWorkspaceMembership } from "./sessionWorkspaceMembership";
 import { workspaceMembershipFingerprint, type WorkspaceMembership } from "./workspaceDecorations";
 import type { WorkspaceRequest, WorkspaceResult } from "../shared/workspaceManagement";
 import {
@@ -1281,15 +1282,10 @@ export class ChatController implements vscode.Disposable {
    * 整个作废（世代号参与键，旧条目自然淘汰）。
    */
   private readonly workspaceRegistrations = new Map<string, string>();
-  /** session/create 先于成员帧返回时的临时归属；覆盖该行的注册表帧到达后立即让位。 */
-  private readonly createdMemberships = new Map<string, string>();
-  /**
-   * 注册表「整份作废型」事件（完整快照 / 换流）的序号：在飞的 `session/create` 回执
-   * 落地前要比对它，期间发生过这类事件就不能把临时归属重新写回来。单个工作区的移除
-   * 不在这里记：按 `WorkspaceManager` 的移除账本只作废该目标自己的回执，删除无关工作区
-   * 不影响别的目标。
-   */
-  private workspaceRegistryEpoch = 0;
+  private readonly sessionMembership = new SessionWorkspaceMembership(
+    () => this.workspaces,
+    workspaceId => this.workspaceManager.isWorkspaceRemoved(workspaceId),
+  );
   /**
    * 控制器注册表镜像（`workspaces`）自己收到的行时间戳：只由 `workspace/follow` 的完整值
    * 与 upsert 写入。用于拒绝同流更旧的 upsert（与 `WorkspaceManager` 同口径：严格更旧才
@@ -2856,8 +2852,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   private sessionWorkspaceId(sessionId: string): string | undefined {
-    return (this.workspaces ?? []).find(row => row.sessionIds?.includes(sessionId))?.workspaceId ??
-      this.createdMemberships?.get(sessionId);
+    return this.sessionMembership.workspaceOf(sessionId);
   }
 
   /**
@@ -2979,12 +2974,11 @@ export class ChatController implements vscode.Disposable {
 
   private resetWorkspaceManagement(): void {
     const visible = this.workspaceManager?.items !== undefined;
-    this.workspaceRegistryEpoch += 1;
+    this.sessionMembership?.invalidate();
     this.workspaceBaseline?.finish(false);
     this.workspaceBaseline = undefined;
     this.workspaceStreamFailed = false;
     this.workspaceLegacyGeneration = -1;
-    this.createdMemberships?.clear();
     this.workspaceRegistrations?.clear();
     this.workspaceRegistrationPending?.clear();
     this.workspaceRegistryUpdatedAt?.clear();
@@ -6899,7 +6893,7 @@ export class ChatController implements vscode.Disposable {
     }
     const generation = this.connectionGeneration;
     const stream = this.workspaceGeneration;
-    const registryEpoch = this.workspaceRegistryEpoch;
+    const registryRevision = this.sessionMembership.snapshotRevision;
     const request = (async (): Promise<string | undefined> => {
       try {
         const value = await client.createWorkspace(target.path);
@@ -6911,7 +6905,7 @@ export class ChatController implements vscode.Disposable {
             this.log(`[workspace] 注册回执期间工作区 ${id} 已被移除：不采信`);
             return undefined;
           }
-          if (this.workspaceRegistryEpoch !== registryEpoch) {
+          if (this.sessionMembership.snapshotRevision !== registryRevision) {
             // 回执期间完整快照 / 换流落地：只认当前镜像里仍存在的身份，不把旧 ID 写回缓存。
             if (!this.managedWorkspaces()?.some((item) => item.workspaceId === id)) {
               this.log(`[workspace] 注册回执期间工作区 ${id} 已被替换：不采信`);
@@ -7462,20 +7456,15 @@ export class ChatController implements vscode.Disposable {
         if (action && !this.viewActionIsCurrent(action)) return undefined;
         const reusable = this.reusableBlank(resolvedTarget, preset);
         if (reusable !== undefined) this.log(`[new] 窗口=${viewId} 复用空壳 ${reusable}`);
-        // 完整快照 / 换流会作废在飞的临时归属；目标工作区的移除由 WorkspaceManager 的
-        // 移除账本单独判断，无关工作区的移除不影响这条回执。
-        const registryEpoch = this.workspaceRegistryEpoch;
+        const recordMembership = managed && workspaceId
+          ? this.sessionMembership.beginCreate(workspaceId, reusable)
+          : undefined;
         const result =
           reusable !== undefined
             ? await this.adoptBlankShell(reusable, resolvedTarget)
             : await this.createSessionInWorkspace(workspaceId, preset, resolvedTarget);
         if (!current()) return undefined;
-        // 只采信按 ID 真正新建的回执，不能用一次认领覆盖服务端已经撤销的成员关系。
-        // create 期间收到完整快照 / 换流，或目标工作区被移除时，迟到回执不能重新写回临时归属。
-        if (managed && workspaceId && result.sessionId !== reusable && !this.sessionWorkspaceId(result.sessionId) &&
-            this.workspaceRegistryEpoch === registryEpoch && !this.workspaceManager.isWorkspaceRemoved(workspaceId)) {
-          this.createdMemberships.set(result.sessionId, workspaceId);
-        }
+        recordMembership?.(result.sessionId);
         // 新壳要出现在 `this.sessions` 里才找得到（`reusableBlank` 扫的就是它），本地 blank
         // 位也在这里与服务端对齐一次。放在闸内：排队的那几个窗口要靠这份列表看到它
         await this.refreshSessions();
@@ -9309,13 +9298,12 @@ export class ChatController implements vscode.Disposable {
     /** 注册表内容 / 顺序变了：要重推创建目录候选（与会话分组刷新分开）。 */
     let registryChanged = false;
     if (appliesFullValue) {
-      this.workspaceRegistryEpoch += 1;
+      this.sessionMembership.invalidate();
       const generation = workspaceBaselineGeneration(frame?.value);
       if (generation === "legacy" || this.managedWorkspaces()) {
         this.workspaceBaseline?.finish(true);
         this.workspaceBaseline = undefined;
       }
-      this.createdMemberships?.clear();
       this.workspaceRegistrations?.clear();
       this.scheduleWorkspaceTargets = generation === "current";
       this.resumeQueueGeneration = generation ?? "unknown";
@@ -9349,11 +9337,7 @@ export class ChatController implements vscode.Disposable {
       const stale = updatedAt !== undefined && installedAt !== undefined &&
         Date.parse(updatedAt) < Date.parse(installedAt);
       if (row && !stale && !this.workspaceManager.isWorkspaceRemoved(row.workspaceId)) {
-        for (const sessionId of this.createdMemberships?.keys() ?? []) {
-          // 只有**真实成员行**（这条 upsert 列出了该会话）才让临时归属让位：同组的改名 /
-          // 环境 / 排序 upsert 尚未带上新会话时不能误清；另一组列出它时也要清掉旧临时归属。
-          if (row.sessionIds.includes(sessionId)) this.createdMemberships.delete(sessionId);
-        }
+        this.sessionMembership.acceptMembers(row.sessionIds);
         const index = this.workspaces.findIndex((item) => item.workspaceId === row.workspaceId);
         if (index >= 0) this.workspaces[index] = row;
         else this.workspaces.push(row);
@@ -9367,9 +9351,7 @@ export class ChatController implements vscode.Disposable {
       }
     } else if (frame?.type === "remove" && frame.workspaceId) {
       this.workspaceRegistryUpdatedAt.delete(frame.workspaceId);
-      for (const [sessionId, id] of this.createdMemberships ?? []) {
-        if (id === frame.workspaceId) this.createdMemberships.delete(sessionId);
-      }
+      this.sessionMembership.removeWorkspace(frame.workspaceId);
       for (const [key, id] of this.workspaceRegistrations ?? []) {
         if (id === frame.workspaceId) this.workspaceRegistrations.delete(key);
       }
