@@ -332,7 +332,7 @@ export interface Texts {
   deletedFileAria: (name: string) => string;
   /** 文件已删除且**内容确实找不回**时的通知（宿主 `@chipFileDeleted` 专用）。 */
   chipFileDeleted: string;
-  /** 相对路径但拿不到会话工作目录时的通知（宿主 `@chipPathUnresolved` 专用）。 */
+  /** 无法解析路径或确认目录时的通知（宿主 `@chipPathUnresolved` 专用）。 */
   chipPathUnresolved: string;
   /** 拖放里读不出字节的项（目录等）的通知（宿主 `@dropUnreadable:name`）。 */
   dropUnreadable: (name: string) => string;

@@ -773,8 +773,8 @@ export const MESSAGES = {
     en: (path: string) => `No such file: ${path}`,
   },
   chipPathUnresolved: {
-    zh: "暂时拿不到会话工作目录，无法定位这个文件；稍后再点一次试试",
-    en: "The session working directory is not available yet, so this file cannot be located; try again in a moment",
+    zh: "无法定位此目录，请检查路径、访问权限和连接状态",
+    en: "Cannot locate this directory. Check the path, access permissions, and connection.",
   },
   /**
    * 翻出一枚**本地已经没有**的附件（点了但没有原件，也换不回字节）。

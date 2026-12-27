@@ -58,6 +58,7 @@ function fakeClient() {
   const followers: { session?: (value: unknown) => void; control?: (value: unknown) => void } = {};
   const files = new Map<string, Set<string>>();
   const notFoundPaths = new Set<string>();
+  const directoryPaths = new Set<string>();
   const fileStats: { workspaceFileScopeId: string; location: { path: string; hostId?: string } }[] = [];
   return {
     calls,
@@ -67,6 +68,7 @@ function fakeClient() {
     rows,
     files,
     notFoundPaths,
+    directoryPaths,
     fileStats,
     async selectModel() {},
     async cancel() {
@@ -98,6 +100,12 @@ function fakeClient() {
           workspaceFileScopeId,
           location: { path, ...(typeof location?.hostId === "string" ? { hostId: location.hostId } : {}) },
         });
+        if (directoryPaths.has(path)) {
+          throw Object.assign(new Error("directory"), {
+            code: "workspace-file/not-regular-file",
+            details: { kind: "directory" },
+          });
+        }
         if (!files.get(workspaceFileScopeId)?.has(path)) {
           if (notFoundPaths.has(path)) {
             throw Object.assign(new Error("missing"), { code: "workspace-file/not-found" });
@@ -1481,6 +1489,7 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
     },
     async openHostPath() { opens++; },
   });
+  client.directoryPaths.add(`${CWD}\\src`);
   await c.handle({ type: "revealPath", path: "src" }, "v1");
   assert.equal(checks, 1);
   assert.equal(opens, 0, "等待桌面能力期间切换执行主机再切回也不展开旧目录");
@@ -1582,9 +1591,11 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
     assert.equal(openedUris().length, 2, "远端外部程序档只提示，不回退只读也不打开本机同名文件");
 
     const revealNotices = noticeCount("remoteRevealUnavailable");
+    const statsBeforeRemoteReveal = client.fileStats.length;
     await c.handle({ type: "revealPath", path: "src" }, "v1");
     assert.equal(checks, 1, "远端 reveal 不探测 Host 桌面能力");
     assert.equal(opens, 0, "远端 reveal 不调用本机 Host 打开");
+    assert.equal(client.fileStats.length, statsBeforeRemoteReveal, "显式远端 reveal 直接拒绝，不发出 stat");
     assert.equal(noticeCount("remoteRevealUnavailable"), revealNotices + 1);
 
     const beforeAttachment = client.fileStats.length;

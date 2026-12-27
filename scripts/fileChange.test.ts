@@ -17,6 +17,7 @@ import {
 } from "../src/dsh/fileChange";
 import { HostFileAccess, isExecutionWorldAbsolute, sameExecutionPath } from "../src/dsh/remoteFiles";
 import { SessionScope } from "../src/dsh/scope";
+import { resolveWorkspacePath } from "../src/shared/workspacePath";
 import { executedCommands, workspace } from "./vscodeTestStub";
 
 // ---------- 1. 只有明确 absent 才画删除线 ----------
@@ -129,8 +130,7 @@ console.log("fileChange: controller / provider 接线（无本机 stat / git 回
 //
 // 相对 `@目录/` 是用户**此刻**点开的动作，不是历史轮次的记录目标：基准取
 // `scope.workingDirectory` 投影（`executionCwdOf`），缺投影时按原规则回退会话创建
-// 目录。不用扩展进程 cwd 或本机 stat——目录与普通文件的打开是两条动作，宿主进程
-// 能复核的映射由 `openHostPath` 自己裁决。
+// 目录。动作先问执行世界 `workspaceFiles.stat`，只有目录证据才进入打开分派。
 
 // 动态 import：让 alias（esbuild 打包期）把 controller 依赖的 vscode 换成 stub。
 const { ChatController } = await import("../src/dsh/controller");
@@ -174,10 +174,14 @@ function fileController() {
   );
 }
 
-/** 真控制器 + 假客户端：只记 `openHostPath` 与 RPC，用来证明解析基准。 */
-function revealHarness(options: { workingDirectory?: string; creationCwd?: string | null }) {
+/** 真控制器 + 假客户端：只记 `openHostPath` 与 RPC，用来证明解析基准与目录证据。 */
+function revealHarness(options: {
+  workingDirectory?: string;
+  creationCwd?: string | null;
+  directories?: readonly string[];
+}) {
   const opened: { path: string; action?: string }[] = [];
-  const requests: string[] = [];
+  const requests: { method: string; args?: Record<string, unknown> }[] = [];
   const controller = fileController();
   const client = {
     async canOpenHostPath() {
@@ -187,9 +191,18 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
       opened.push({ path, ...(action === undefined ? {} : { action }) });
       return undefined;
     },
-    async request(method: string) {
-      requests.push(method);
-      return undefined;
+    async request(method: string, args?: Record<string, unknown>) {
+      requests.push({ method, ...(args === undefined ? {} : { args }) });
+      if (method !== "workspaceFiles/stat") return undefined;
+      const path = (args?.location as { path?: unknown } | undefined)?.path;
+      assert.strictEqual(typeof path, "string", "workspaceFiles/stat 的目标在 location.path");
+      if (options.directories?.includes(path as string)) {
+        throw {
+          code: "workspace-file/not-regular-file",
+          details: { path, kind: "directory" },
+        };
+      }
+      return { absolutePath: path, version: "v1", bytes: 1 };
     },
     async getJson() {
       return undefined;
@@ -201,9 +214,11 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
     viewSessions: Map<string, string>;
     scopes: Map<string, unknown>;
     sessionCwds: Map<string, string>;
+    hostFiles?: HostFileAccess;
   };
   internals.connection = "connected";
   internals.client = client;
+  internals.hostFiles = new HostFileAccess(client as never);
   internals.viewSessions.set("v1", REVEAL_SESSION);
   internals.scopes.set(REVEAL_SESSION, {
     sessionId: REVEAL_SESSION,
@@ -225,28 +240,35 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
 
 {
   // 已切到 B：相对目录按当前执行目录拼，不是创建目录
-  const h = revealHarness({ workingDirectory: REVEAL_EXECUTION });
+  const resolved = resolveWorkspacePath(REVEAL_EXECUTION, "sub/dir");
+  const h = revealHarness({ workingDirectory: REVEAL_EXECUTION, directories: [resolved] });
   await h.controller.handle({ type: "revealPath", path: "sub/dir" } as never, "v1");
   assert.strictEqual(h.opened.length, 1, "要请求一次 Host 原生展开");
   assert.strictEqual(h.opened[0]!.action, "open");
   assert.ok(
-    sameExecutionPath(h.opened[0]!.path, join(REVEAL_EXECUTION, "sub", "dir")),
+    sameExecutionPath(h.opened[0]!.path, resolved),
     `相对目录按当前执行目录解析，实际 ${h.opened[0]!.path}`,
   );
-  assert.deepStrictEqual(h.requests, [], "不拿 stat 文件接口去查目录");
+  assert.deepStrictEqual(h.requests.map((entry) => entry.method), ["workspaceFiles/stat"], "展开目录前先问执行世界目录证据");
+  assert.strictEqual(
+    (h.requests[0]!.args?.location as { path?: string } | undefined)?.path,
+    resolved,
+    "目录证据按当前执行目录解析后的绝对路径查询",
+  );
   assert.strictEqual(h.notifications.pendingCount(), 0, "成功不出提示");
 
   // 开头的 `./` 是可丢的语法前缀（与官方 resolveWorkspacePath 同口径）
   await h.controller.handle({ type: "revealPath", path: "./sub/dir" } as never, "v1");
-  assert.ok(sameExecutionPath(h.opened[1]!.path, join(REVEAL_EXECUTION, "sub", "dir")));
+  assert.ok(sameExecutionPath(h.opened[1]!.path, resolved));
 }
 
 {
   // 还没有执行目录投影：按原规则回退会话创建目录
-  const h = revealHarness({ workingDirectory: undefined });
+  const resolved = resolveWorkspacePath(REVEAL_CREATION, "sub/dir");
+  const h = revealHarness({ workingDirectory: undefined, directories: [resolved] });
   await h.controller.handle({ type: "revealPath", path: "sub/dir" } as never, "v1");
   assert.ok(
-    sameExecutionPath(h.opened[0]!.path, join(REVEAL_CREATION, "sub", "dir")),
+    sameExecutionPath(h.opened[0]!.path, resolved),
     `缺投影时回退创建目录，实际 ${h.opened[0]!.path}`,
   );
 }
@@ -254,7 +276,7 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
 {
   // 绝对目录不受根影响（原样交给 Host 复核）
   const absolute = join(tmpdir(), "reveal-absolute");
-  const h = revealHarness({ workingDirectory: REVEAL_EXECUTION });
+  const h = revealHarness({ workingDirectory: REVEAL_EXECUTION, directories: [absolute] });
   await h.controller.handle({ type: "revealPath", path: absolute } as never, "v1");
   assert.strictEqual(h.opened[0]!.path, absolute, "绝对路径原样交给 Host");
 }
@@ -268,7 +290,7 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
   assert.strictEqual(h.notifications.pendingCount(), 1);
   assert.strictEqual(h.notifications.visible(REVEAL_SESSION)[0]?.text, "@chipPathUnresolved");
 }
-console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退创建目录），不 stat 目录 ✓");
+console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退创建目录），动作时先取执行世界 stat 证据 ✓");
 
 // ---------- 7. 打开文件 / 芯片分类 / 附件回退：发 RPC 前先解析成执行世界绝对路径 ----------
 //
@@ -287,7 +309,10 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     opened: { path: string; action?: string }[];
     frames: Array<{ type?: unknown; [key: string]: unknown }>;
     scope: SessionScope;
-    notifications: { pendingCount(): number };
+    notifications: {
+      pendingCount(): number;
+      visible(sessionId?: string): { text: string; level: string }[];
+    };
     openFollow(): void;
   }
 
@@ -296,7 +321,14 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     creationCwd?: string | null;
     missing?: readonly string[];
     directories?: readonly string[];
+    /** 模拟非普通文件的详情，legacy 表示旧 Host 缺 kind。 */
+    nonRegular?: "legacy" | "symlink" | "other";
+    unavailable?: readonly string[];
     local?: boolean;
+    /** 非回环外部连接：连接本机可达但执行世界不在本机。 */
+    external?: boolean;
+    /** 在 stat 发起与收到结果之间切换执行主机世代。 */
+    onStat?: () => void;
   }): PathHarness {
     const controller = fileController();
     const requests: { method: string; args: Record<string, unknown> }[] = [];
@@ -312,12 +344,22 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         assert.strictEqual("path" in args, false, "0.4.0-alpha.2 起不再发送平铺 path");
         const path = (args.location as { path?: unknown } | undefined)?.path;
         assert.strictEqual(typeof path, "string", "workspaceFiles/stat 的目标在 location.path");
+        options.onStat?.();
         if (options.missing?.includes(path)) throw { code: "workspace-file/not-found" };
         if (options.directories?.includes(path)) {
           throw {
             code: "workspace-file/not-regular-file",
             details: { path, kind: "directory" },
           };
+        }
+        if (options.nonRegular) {
+          throw {
+            code: "workspace-file/not-regular-file",
+            details: options.nonRegular === "legacy" ? { path } : { path, kind: options.nonRegular },
+          };
+        }
+        if (options.unavailable?.includes(path)) {
+          throw { code: "workspace-file/host-not-authorized" };
         }
         return { absolutePath: path, version: "v1", bytes: 1 };
       },
@@ -356,6 +398,9 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     internals.client = client;
     if (options.local === true) {
       (internals as { target?: unknown }).target = { kind: "internal", mayStart: false };
+    } else if (options.external === true) {
+      (client as { baseUrl?: string }).baseUrl = "https://remote.example.invalid";
+      (internals as { target?: unknown }).target = { kind: "external", mayStart: false };
     }
     internals.hostFiles = new HostFileAccess(client as never);
     const scope = new SessionScope(SESSION);
@@ -366,7 +411,12 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     internals.viewBindings.set("v1", 1);
     internals.viewBindingSeq = 1;
     const notifications = (
-      controller as unknown as { notifications: { pendingCount(): number } }
+      controller as unknown as {
+        notifications: {
+          pendingCount(): number;
+          visible(sessionId?: string): { text: string; level: string }[];
+        };
+      }
     ).notifications;
     return {
       controller,
@@ -383,6 +433,25 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     const stat = h.requests.filter((entry) => entry.method === "workspaceFiles/stat").at(-1);
     assert.ok(stat, "应发出 workspaceFiles/stat");
     return (stat.args.location as { path: string }).path;
+  };
+  let resolveRequestId = 0;
+  const resolveLinks = async (
+    h: PathHarness,
+    paths: readonly string[],
+  ): Promise<Record<string, unknown>> => {
+    const access = (h.controller as unknown as { hostFiles?: HostFileAccess }).hostFiles;
+    assert.ok(access, "悬停请求需要可用的执行世界文件访问");
+    h.frames.length = 0;
+    await h.controller.handle({
+      type: "resolveFileLinks",
+      requestId: ++resolveRequestId,
+      connectionId: access.connectionId,
+      sessionId: SESSION,
+      paths: [...paths],
+    } as never, "v1");
+    const frame = h.frames.find((entry) => entry.type === "fileLinks/resolved");
+    assert.ok(frame, "应回传 fileLinks/resolved");
+    return frame.items as Record<string, unknown>;
   };
 
   // (a) 非链接 openFile（文件芯片路径）：执行目录优先 → 缺投影回退创建目录 → 绝对不改写。
@@ -549,20 +618,21 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
 
       // 已知 @目录：普通单击按工作区内外分派，带修饰键时直接系统打开。
       {
-        const h = pathHarness(folder);
+        const h = pathHarness({ ...folder, directories: [insideStatPath] });
         const before = executedCommands.length;
         await h.controller.handle({ type: "revealPath", path: "docs" } as never, "v1");
         assert.deepStrictEqual(h.opened, []);
         assert.ok(executedCommands.slice(before).includes("revealInExplorer"), "@目录在内应定位到 VS Code 资源管理器");
+        assert.strictEqual(lastStatPath(h), insideStatPath, "@目录先问执行世界 stat 证据");
       }
       {
-        const h = pathHarness(folder);
+        const h = pathHarness({ ...folder, directories: [outsideStatPath] });
         await h.controller.handle({ type: "revealPath", path: outsideDir } as never, "v1");
         assert.strictEqual(h.opened.length, 1);
         assert.strictEqual(h.opened[0]!.action, "open", "@目录在外应直接系统打开");
       }
       {
-        const h = pathHarness(folder);
+        const h = pathHarness({ ...folder, directories: [insideStatPath] });
         const before = executedCommands.length;
         await h.controller.handle(
           { type: "revealPath", path: "docs", openDirectoryInOS: true } as never,
@@ -571,6 +641,74 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         assert.strictEqual(h.opened.length, 1);
         assert.strictEqual(h.opened[0]!.action, "open", "@目录带修饰键应直接系统打开");
         assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+      }
+
+      // 普通文件、缺失、不可用都不能按目录展开：先问 stat，再拒绝并给不可定位提示。
+      {
+        // 同名目录在本机真实存在，旧实现会直接 isLocalDirectory 放行。
+        for (const scenario of [
+          { options: {}, label: "普通文件" },
+          { options: { missing: [insideStatPath] }, label: "缺失目录" },
+          { options: { unavailable: [insideStatPath] }, label: "不可用目录" },
+          { options: { nonRegular: "other" }, label: "其他非普通文件" },
+        ] as const) {
+          const h = pathHarness({ ...folder, ...scenario.options });
+          const before = executedCommands.length;
+          await h.controller.handle({ type: "revealPath", path: "docs" }, "v1");
+          assert.strictEqual(lastStatPath(h), insideStatPath, `${scenario.label}展开前必须取执行世界 stat 证据`);
+          assert.deepStrictEqual(h.opened, [], `${scenario.label}不能交给系统打开`);
+          assert.ok(
+            !executedCommands.slice(before).some((command) => command === "revealInExplorer" || command === "vscode.open"),
+            `${scenario.label}不能在 VS Code 中定位或打开`,
+          );
+          assert.strictEqual(h.notifications.pendingCount(), 1, `${scenario.label}给一次不可定位提示`);
+          assert.strictEqual(
+            h.notifications.visible(SESSION).at(-1)?.text,
+            "@chipPathUnresolved",
+            `${scenario.label}提示文案`,
+          );
+        }
+      }
+
+      // 旧 Host 缺 kind 与符号链接：仅本机允许补判，悬停、文件链接与目录引用一致。
+      const external = { ...folder, local: false, external: true };
+      for (const nonRegular of ["legacy", "symlink"] as const) {
+        for (const message of [
+          { type: "revealPath", path: "docs" },
+          { type: "openFile", path: "docs", link: true },
+        ] as const) {
+          const local = pathHarness({ ...folder, nonRegular });
+          const remote = pathHarness({ ...external, nonRegular });
+          assert.deepStrictEqual(await resolveLinks(local, ["docs"]), { docs: { kind: "directory", inWorkspace: true } });
+          assert.deepStrictEqual(await resolveLinks(remote, ["docs"]), { docs: { kind: "unavailable" } });
+          const before = executedCommands.length;
+          await local.controller.handle(message, "v1");
+          assert.ok(executedCommands.slice(before).includes("revealInExplorer"));
+          assert.deepStrictEqual(local.opened, []);
+          assert.strictEqual(local.notifications.pendingCount(), 0);
+          const after = executedCommands.length;
+          await remote.controller.handle(message, "v1");
+          assert.ok(!executedCommands.slice(after).includes("revealInExplorer"));
+          assert.deepStrictEqual(remote.opened, []);
+          assert.strictEqual(remote.notifications.visible(SESSION).at(-1)?.text,
+            message.type === "revealPath" ? "@chipPathUnresolved" : "@fileAccessUnavailable");
+        }
+      }
+
+      // 非回环外部连接：只凭 Host 的目录证据交 Host 打开，绝不查本机同名目录。
+      {
+        const h = pathHarness({ ...external, directories: [insideStatPath] });
+        assert.deepStrictEqual(await resolveLinks(h, ["docs"]), { docs: { kind: "directory", inWorkspace: false } });
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "revealPath", path: "docs" } as never, "v1");
+        assert.strictEqual(h.opened.length, 1, "有 Host 目录证据时交 Host 打开");
+        assert.strictEqual(h.opened[0]!.action, "open");
+        assert.ok(sameExecutionPath(h.opened[0]!.path, insideStatPath));
+        assert.ok(
+          !executedCommands.slice(before).includes("revealInExplorer"),
+          "非本机目录不归属本机工作区",
+        );
+        assert.strictEqual(h.notifications.pendingCount(), 0);
       }
 
       // 远端执行主机上的目录：stat 详情确认为目录后仍拒绝本机桌面动作，不猜同名路径。
@@ -582,6 +720,22 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         assert.deepStrictEqual(h.opened, [], "远端目录不交给 Host 桌面的系统资源管理器");
         assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
         assert.strictEqual(h.notifications.pendingCount(), 1);
+        assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteRevealUnavailable");
+        const stat = h.requests.find((entry) => entry.method === "workspaceFiles/stat");
+        assert.strictEqual((stat?.args.location as { hostId?: string } | undefined)?.hostId, "remote-host");
+      }
+
+      // 显式远端执行主机的 @目录：直接拒绝，不查本机，也不发 stat。
+      {
+        const h = pathHarness({ ...folder, directories: [insideStatPath] });
+        h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "revealPath", path: "docs" } as never, "v1");
+        assert.deepStrictEqual(h.requests, [], "显式远端主机拒绝目录展开且不查本地 / Host stat");
+        assert.deepStrictEqual(h.opened, []);
+        assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+        assert.strictEqual(h.notifications.pendingCount(), 1);
+        assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteRevealUnavailable");
       }
 
       // 悬停目标探测：一次批量 stat 返回文件 / 工作区内外目录 / 缺失，不打开任何目标。
@@ -593,20 +747,9 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
           directories: [insideStatPath, outsideStatPath],
           missing: [missingFile],
         });
-        const access = (h.controller as unknown as { hostFiles?: HostFileAccess }).hostFiles;
-        assert.ok(access);
-        h.frames.length = 0;
         const commandsBefore = executedCommands.length;
-        await h.controller.handle({
-          type: "resolveFileLinks",
-          requestId: 7,
-          connectionId: access.connectionId,
-          sessionId: SESSION,
-          paths: ["docs", outsideDir, regularFile, missingFile],
-        } as never, "v1");
-        const frame = h.frames.find((entry) => entry.type === "fileLinks/resolved");
-        assert.ok(frame, "应回传 fileLinks/resolved");
-        assert.deepStrictEqual(frame.items, {
+        const items = await resolveLinks(h, ["docs", outsideDir, regularFile, missingFile]);
+        assert.deepStrictEqual(items, {
           docs: { kind: "directory", inWorkspace: true },
           [outsideDir]: { kind: "directory", inWorkspace: false },
           [regularFile]: { kind: "file" },
@@ -621,19 +764,32 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       {
         const h = pathHarness({ workingDirectory: EXEC, directories: [insideStatPath] });
         h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
-        const access = (h.controller as unknown as { hostFiles?: HostFileAccess }).hostFiles;
-        assert.ok(access);
-        h.frames.length = 0;
-        await h.controller.handle({
-          type: "resolveFileLinks",
-          requestId: 8,
-          connectionId: access.connectionId,
-          sessionId: SESSION,
-          paths: ["docs"],
-        } as never, "v1");
-        const frame = h.frames.find((entry) => entry.type === "fileLinks/resolved");
-        assert.ok(frame);
-        assert.deepStrictEqual(frame.items, { docs: { kind: "directory", inWorkspace: false } });
+        assert.deepStrictEqual(
+          await resolveLinks(h, ["docs"]),
+          { docs: { kind: "directory", inWorkspace: false } },
+        );
+      }
+
+      // 目录展开的异步 stat 迟到：期间切走执行主机世代，结果作废，不打开也不提示。
+      const lateScenarios: Array<{ path: string; directories?: readonly string[]; label: string }> = [
+        { path: insideStatPath, directories: [insideStatPath], label: "目录" },
+        { path: join(EXEC, "inside.ts"), label: "普通文件" },
+      ];
+      for (const scenario of lateScenarios) {
+        const h: PathHarness = pathHarness({
+          ...folder,
+          directories: scenario.directories,
+          onStat: () => { h.scope.executionHostGeneration += 1; },
+        });
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "revealPath", path: scenario.path }, "v1");
+        assert.strictEqual(lastStatPath(h), scenario.path);
+        assert.deepStrictEqual(h.opened, [], `迟到的${scenario.label}结果不打开旧世代`);
+        assert.ok(
+          !executedCommands.slice(before).some((command) => command === "revealInExplorer" || command === "vscode.open"),
+          `迟到的${scenario.label}结果不在旧工作区定位`,
+        );
+        assert.strictEqual(h.notifications.pendingCount(), 0, `迟到的${scenario.label}结论不提示旧世代`);
       }
     } finally {
       workspace.workspaceFolders = previousFolders;

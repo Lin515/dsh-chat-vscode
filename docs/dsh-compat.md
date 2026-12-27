@@ -178,6 +178,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | 停止后按原序重投待发消息 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts` 的 `stopLegacy` | 2026-12-26 | 2027-02-26 | 旧端缺 `session/resumeQueue`，仅完整旧代工作区基线启用重投。新版及未知代际保留原队列，等服务端确认空闲再唤醒；失败不切换重投，见[队列续发](<design-draft.md#esc-后队列续发>) |
 | `workspaceFiles/*` 的旧参数形状（平铺 `path`） | ≤ 0.4.0-alpha.1 | `src/dsh/remoteFiles.ts` 的 `HostFileAccess`（`requestWorkspaceFile` / `watch`） | 2026-12-27 | 2027-02-27 | 本机执行的请求与 `changes` 流优先 `location`，仅 `gateway/arguments-invalid` 可切换形状并记住成功侧，流仅在首帧前协商。显式远端执行主机只发 `location`，不去掉 `hostId` 重试。见[文件路径](<design-paths.md>) |
 | 会话全文搜索缺少流端点时保留标题筛选 | ≤ 0.4.0-alpha.1 | `src/dsh/historySearch.ts`、`src/webview/components/History.tsx` | 2026-12-27 | 2027-02-27 | 旧端没有 `session/searchStream`，不回退已移除的一元搜索。停止支持旧版后仍需处理新版未部署全文索引的情况，见[会话列表](<design-sessions.md>) |
+| 旧 Host 的 `workspaceFiles/stat` 非普通文件详情缺少 `details.kind` | 缺 `workspace-file/not-regular-file` 的 `details.kind` 的旧 Host（版本未核实，按能力判定） | `src/dsh/controller.ts` 的 `directoryTargetOf`（悬停 `resolveFileLinks`、`openFile` 与 `revealPath` 共用） | 2026-12-27 | 2027-02-27 | 新 Host 直接以 `kind: "directory"` 证明目录；只有缺详情时在确认的本机连接上用宿主目录检查补判，非回环外部连接只凭 Host 目录证据交 Host，不探测本机同名路径。详情为 `symlink` 时在本机执行世界解析到目录是现行有意行为，不属于这条旧版兼容，到期不应删除 |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：

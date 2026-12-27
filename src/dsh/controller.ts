@@ -13114,16 +13114,9 @@ export class ChatController implements vscode.Disposable {
             return { kind: "file" };
           } catch (error) {
             if (error instanceof HostFileError && error.reason === "absent") return { kind: "missing" };
-            if (error instanceof HostFileError && error.reason === "not-file") {
-              const nonRegular = error.nonRegularKind;
-              const directory = nonRegular === "directory" ||
-                (hostId === undefined && nonRegular !== "other" && local && await isLocalDirectory(openPath));
-              if (directory) {
-                return {
-                  kind: "directory",
-                  inWorkspace: hostId === undefined && local && this.localWorkspaceFolder(openPath) !== undefined,
-                };
-              }
+            const directory = await this.directoryTargetOf(error, openPath, hostId, local);
+            if (directory) {
+              return { kind: "directory", inWorkspace: directory.workspaceFolder !== undefined };
             }
             return { kind: "unavailable" };
           }
@@ -15817,26 +15810,23 @@ export class ChatController implements vscode.Disposable {
       // `workspaceFiles.stat` 对目录报 not-file（不是删除），新 Host 的详情直接给出
       // `kind`；旧 Host 缺详情时只在本机执行世界用宿主目录检查补判。远端执行主机
       // 的目录仍拒绝本机桌面动作并明确提示，不做本机同名路径探测。
-      if (target.error instanceof HostFileError && target.error.reason === "not-file") {
-        const nonRegular = target.error.nonRegularKind;
-        const directory = nonRegular === "directory" ||
-          (hostId === undefined && nonRegular !== "other" && this.hasLocalDsh() &&
-            await isLocalDirectory(openPath));
-        if (directory) {
-          if (!stillCurrent()) return;
-          if (hostId !== undefined || scope?.workingDirectoryHost) {
-            this.log(`[open] 远端执行主机的目录不能在本地资源管理器打开：${openPath}`);
-            this.notify({
-              sessionId: notifySession ?? sessionId,
-              level: "warn",
-              kind: "remoteRevealUnavailable",
-              text: "@remoteRevealUnavailable",
-            });
-            return;
-          }
-          await this.openDirectoryTarget(viewId, sessionId, openPath, openDirectoryInOS, stillCurrent);
+      const directory = await this.directoryTargetOf(target.error, openPath, hostId, this.hasLocalDsh());
+      if (!stillCurrent()) return;
+      if (directory) {
+        if (hostId !== undefined || scope?.workingDirectoryHost) {
+          this.log(`[open] 远端执行主机的目录不能在本地资源管理器打开：${openPath}`);
+          this.notify({
+            sessionId: notifySession ?? sessionId,
+            level: "warn",
+            kind: "remoteRevealUnavailable",
+            text: "@remoteRevealUnavailable",
+          });
           return;
         }
+        await this.openDirectoryTarget(
+          viewId, sessionId, openPath, openDirectoryInOS, stillCurrent, directory.workspaceFolder,
+        );
+        return;
       }
       // 读不出来 ≠ 已删除：权限 / 离线 / 未知错误给中性提示，不能宣称内容丢失。
       this.log(`[open] 暂时读不到执行世界路径 ${openPath}：${describeHostFileError(target.error)}`);
@@ -16322,6 +16312,33 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
+   * 把 `workspaceFiles.stat` 的非普通文件失败归类为目录目标，并给出本机 VS Code 工作区归属。
+   *
+   * 新 Host 的 `workspace-file/not-regular-file` 详情 `kind: "directory"` 直接证明目录；
+   * 旧 Host 缺 `kind` 只在确认的本机连接上用宿主目录检查补判（旧版兼容回退），非回环
+   * 外部连接只凭 Host 的目录证据，不探测本机同名路径。详情为 `symlink` 时在本机执行
+   * 世界解析到目录属现行行为，不是旧版兼容。工作区归属只属于本机执行世界的目录；显式
+   * 远端执行主机与非本机连接不归属本机工作区。悬停探测与打开 / 展开目录共用这一判据。
+   */
+  private async directoryTargetOf(
+    error: unknown,
+    absolutePath: string,
+    hostId: string | undefined,
+    local: boolean,
+  ): Promise<{ workspaceFolder: vscode.WorkspaceFolder | undefined } | undefined> {
+    if (!(error instanceof HostFileError) || error.reason !== "not-file") return undefined;
+    const nonRegular = error.nonRegularKind;
+    const localExecution = hostId === undefined && local;
+    const directory = nonRegular === "directory" ||
+      (localExecution && (nonRegular === undefined || nonRegular === "symlink") &&
+        await isLocalDirectory(absolutePath));
+    if (!directory) return undefined;
+    return {
+      workspaceFolder: localExecution ? this.localWorkspaceFolder(absolutePath) : undefined,
+    };
+  }
+
+  /**
    * 本机 VS Code 工作区是否包含这个绝对目录。
    *
    * 只有本机执行世界的目录才用于 VS Code 资源管理器定位；执行世界身份与工作区是否
@@ -16356,6 +16373,7 @@ export class ChatController implements vscode.Disposable {
    * 普通单击且目录位于本机 VS Code 工作区内时，让资源管理器定位到该目录；工作区外
    * 直接以系统资源管理器打开目录。按住 Ctrl/Cmd 或 Alt（`openInOS`）时无论是否在
    * 工作区内，都直接以系统资源管理器打开目录。系统打开仍交给 Host 校验路径映射。
+   * 工作区归属与目录证据同源，由调用方判定后传入。
    */
   private async openDirectoryTarget(
     viewId: string | undefined,
@@ -16363,14 +16381,14 @@ export class ChatController implements vscode.Disposable {
     absolutePath: string,
     openInOS: boolean,
     stillCurrent: () => boolean,
+    workspaceFolder: vscode.WorkspaceFolder | undefined,
   ): Promise<void> {
     if (!stillCurrent()) return;
-    const folder = this.hasLocalDsh() ? this.localWorkspaceFolder(absolutePath) : undefined;
-    if (folder !== undefined && !openInOS) {
+    if (workspaceFolder !== undefined && !openInOS) {
       try {
         await vscode.commands.executeCommand(
           "revealInExplorer",
-          this.workspaceExplorerUri(folder, absolutePath),
+          this.workspaceExplorerUri(workspaceFolder, absolutePath),
         );
         if (!stillCurrent()) return;
         this.log(`[open] 已在 VS Code 资源管理器中定位目录：${absolutePath}`);
@@ -16400,49 +16418,53 @@ export class ChatController implements vscode.Disposable {
    * `workingDirectory` 投影（会话在这一轮里可能已经切过目录），缺投影时按原规则
    * 回退会话创建目录。目录引用是用户此刻点开的动作，不是历史轮次的记录目标，所以
    * 不按历史清单根解析。缺目录时明确报不可定位，不猜本机路径。
+   *
+   * 动作开始先按普通文件链接同一口径问执行世界 `workspaceFiles.stat`：只有目录证据
+   * 才进入打开分派，普通文件、缺失与不可用都不按目录打开。显式远端执行主机直接拒绝，
+   * 不查本机；旧 Host 缺详情时仅确认的本机连接可补本机目录检查。
    */
   private async revealPath(viewId: string, path: string, openInOS = false): Promise<void> {
     const scope = this.scopeOfView(viewId);
     const sessionId = scope?.sessionId;
     const client = this.client;
-    if (!sessionId || !client) {
-      this.log(`[reveal] 没有可用的会话/连接，放弃展开：${path}`);
+    const unresolved = (reason: string): void => {
+      this.log(`[reveal] ${reason}：${path}`);
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
-      return;
-    }
-    if (scope?.workingDirectoryHost) {
+    };
+    if (!scope || !sessionId || !client) return unresolved("没有可用的会话或连接");
+    if (scope.workingDirectoryHost) {
       this.log(`[reveal] 远端执行主机 ${scope.workingDirectoryHost.id} 的文件不能在 Host 桌面展开：${path}`);
       this.notify({ sessionId, level: "warn", kind: "remoteRevealUnavailable", text: "@remoteRevealUnavailable" });
       return;
     }
-    const cwd = scope ? this.executionCwdOf(scope) : undefined;
+    const cwd = this.executionCwdOf(scope);
     const absolute = resolveExecutionWorldPath(cwd, normalizeLinkTargetPath(cwd, path));
-    if (!absolute) {
-      this.log(`[reveal] 相对目录缺执行目录，无法得到绝对目标：${path}`);
-      this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
-      return;
-    }
+    if (!absolute) return unresolved("无法解析为执行世界绝对路径");
     const binding = this.viewBindingOf(viewId);
     const access = this.hostFiles;
+    if (!access || access.isClosed) return unresolved("执行世界文件访问不可用");
+    const hostGeneration = scope.executionHostGeneration;
     const stillCurrent = (): boolean =>
       this.client === client &&
-      this.hostFiles === access &&
+      this.hostFiles === access && !access.isClosed &&
       this.viewBindingOf(viewId) === binding &&
-      this.viewSessions.get(viewId) === sessionId;
-    if (this.hasLocalDsh()) {
-      if (!await isLocalDirectory(absolute)) {
-        if (!stillCurrent()) return;
-        this.log(`[reveal] 本机目录不存在或不是目录：${absolute}`);
-        this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
-        return;
-      }
+      this.viewSessions.get(viewId) === sessionId &&
+      this.scopeOfView(viewId) === scope &&
+      scope.executionHostGeneration === hostGeneration;
+    const local = this.hasLocalDsh();
+    try {
+      await access.stat(sessionId, absolute);
+    } catch (error) {
       if (!stillCurrent()) return;
-      await this.openDirectoryTarget(viewId, sessionId, absolute, openInOS, stillCurrent);
-      return;
+      const directory = await this.directoryTargetOf(error, absolute, undefined, local);
+      if (!stillCurrent()) return;
+      if (!directory) return unresolved(`无法确认目录 ${absolute}（${describeHostFileError(error)}）`);
+      return this.openDirectoryTarget(
+        viewId, sessionId, absolute, openInOS, stillCurrent, directory.workspaceFolder,
+      );
     }
-    // 非本机连接无法判断 VS Code 工作区是否对应它的执行世界：按工作区外处理，
-    // 由 Host 校验映射后直接以系统资源管理器打开。
-    await this.openDirectoryThroughHost(client, absolute, sessionId, viewId, stillCurrent);
+    // stat 成功只证明是普通文件；显式目录引用不能改为打开文件。
+    if (stillCurrent()) unresolved(`目标是普通文件，不能按目录展开 ${absolute}`);
   }
 
   /**
