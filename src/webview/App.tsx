@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatState, MessageView, PendingMessageView } from "../shared/chat";
 import { executionDirectory } from "../shared/chat";
-import { RELOAD_WINDOW_COMMAND, type HostToWebview } from "../shared/ipc";
+import { RELOAD_WINDOW_COMMAND } from "../shared/ipc";
 import { persistIdentity, post, postUserAction, subscribe, watchHostConnection } from "./bridge";
 import { installModifierHeld } from "./modifierHeld";
 import { useAutoScroll } from "./autoScroll";
@@ -1111,7 +1111,9 @@ export function App() {
   }, [state.toolbarPreferencesOpen]);
 
   useEffect(() => {
-    const unsubscribe = subscribe(dispatch as (message: HostToWebview) => void);
+    const unsubscribe = subscribe((message) => {
+      if (message.type !== "media/voiceLevels") dispatch(message);
+    });
     post({ type: "ready" });
     // ESC 归属链的**唯一**挂点：元素层（输入框 / 绘图区）已经消费的到不了这里；活跃
     // 浮层按层级消费（顶层模态 > 菜单 > 原图 > 其余）；都没有、会话页还在前景且生成中才停止生成

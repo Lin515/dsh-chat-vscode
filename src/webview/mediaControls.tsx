@@ -1,41 +1,70 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { MediaFeatures, MediaFrame } from "../shared/mediaFeatures";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { VOICE_LEVEL_BATCH_LIMIT, type MediaFeatures, type MediaFrame } from "../shared/mediaFeatures";
 import { post, subscribe } from "./bridge";
-import { IconMicrophone, IconSpeaker, IconStop } from "./icons";
+import { IconClose, IconMicrophone, IconSpeaker, IconStop } from "./icons";
 import { ReasoningTranslation, type TranslationState } from "./reasoningTranslation";
 import { textsLocale, useTexts } from "./texts";
+import { Waveform } from "./voiceWaveform";
 
 let sequence = 0;
 export const MediaContext = createContext<{ features?: MediaFeatures; sessionId?: string }>({});
 
 type VoiceStage = "starting" | "recording" | "transcribing";
 type VoiceResult = Extract<MediaFrame, { type: "media/recorded" }>["result"];
+type VoiceRun = { id: number; stage: VoiceStage; levels: number[] };
 
 /** 在输入条只挂一份请求生命周期；测量层可以复用无状态按钮。 */
-export function useVoiceInput(enabled: boolean) {
+export function useVoiceInput(enabled: boolean, textarea: RefObject<HTMLTextAreaElement>) {
   const { features, sessionId } = useContext(MediaContext);
   const voice = enabled ? features?.voice : undefined;
   const present = voice !== undefined;
   const texts = useTexts();
   const [stage, setStage] = useState<VoiceStage>();
   const [result, setResult] = useState<VoiceResult>();
-  const active = useRef<{ id: number; stage: VoiceStage }>();
+  const active = useRef<VoiceRun>();
+  // 官方绘制器轮询 amplitude()；宿主可能一次送来多个 50ms 样本，按顺序取出。
+  const waveformSource = useMemo(() => ({
+    amplitude() {
+      const run = active.current;
+      return run?.stage === "recording" ? run.levels.shift() ?? 0 : 0;
+    },
+  }), []);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useCallback(() => {
+    if (document.activeElement === cancelButton.current || document.activeElement === stopButton.current) {
+      textarea.current?.focus();
+    }
+  }, [textarea]);
   const cancel = () => {
     if (active.current) post({ type: "media/cancel", id: active.current.id });
+    restoreFocus();
     active.current = undefined;
     setStage(undefined);
   };
+  const moveFocusFromStop = useCallback(() => {
+    if (document.activeElement === stopButton.current) cancelButton.current?.focus();
+  }, []);
   useEffect(() => {
     setStage(undefined);
     setResult(undefined);
     const unsubscribe = subscribe((frame) => {
-      if ((frame.type !== "media/voiceStage" && frame.type !== "media/recorded" && frame.type !== "media/cancelled")
-        || !active.current || frame.id !== active.current.id) return;
+      const run = active.current;
+      if ((frame.type !== "media/voiceStage" && frame.type !== "media/voiceLevels"
+        && frame.type !== "media/recorded" && frame.type !== "media/cancelled") || !run || frame.id !== run.id) return;
+      if (frame.type === "media/voiceLevels") {
+        if (run.stage !== "recording") return;
+        run.levels = run.levels.concat(frame.levels).slice(-VOICE_LEVEL_BATCH_LIMIT);
+        return;
+      }
       if (frame.type === "media/voiceStage") {
-        active.current.stage = frame.stage;
+        if (run.stage === "transcribing" && frame.stage === "recording") return;
+        if (frame.stage === "transcribing") moveFocusFromStop();
+        run.stage = frame.stage;
         setStage(frame.stage);
         return;
       }
+      restoreFocus();
       active.current = undefined;
       setStage(undefined);
       setResult(frame.type === "media/recorded" ? frame.result : undefined);
@@ -45,39 +74,56 @@ export function useVoiceInput(enabled: boolean) {
       if (active.current) post({ type: "media/cancel", id: active.current.id });
       active.current = undefined;
     };
-  }, [present, sessionId]);
-  const title = stage === "recording" ? texts.voiceStop : stage ? texts.voiceCancel
-    : voice === "ready" ? texts.voiceInput : texts.voiceUnavailable;
-  const feedback = stage === "starting" ? texts.voiceStarting : stage === "recording" ? texts.voiceCapturing
-    : stage === "transcribing" ? texts.voiceWorking : result === "empty" ? texts.voiceEmpty
+  }, [present, sessionId, restoreFocus, moveFocusFromStop]);
+  const title = voice === "ready" ? texts.voiceInput : texts.voiceUnavailable;
+  const feedback = result === "empty" ? texts.voiceEmpty
     : result === "capture-failed" ? texts.voiceCaptureFailed : result === "local-unavailable" ? texts.voiceLocalUnavailable
     : result === "busy" ? texts.voiceBusy : result === "failed" ? texts.voiceFailed : "";
   return {
-    button: voice === undefined ? null : (
+    button: !present || stage ? null : (
       <span title={title}>
-        <button type="button" className={`icon-btn${stage ? " is-active" : ""}`} aria-label={title}
-          disabled={voice !== "ready" && !stage} onClick={() => {
-            if (active.current?.stage === "recording") {
-              active.current.stage = "transcribing";
-              setStage("transcribing");
-              post({ type: "media/stopRecording", id: active.current.id });
-            } else if (active.current) {
-              cancel();
-            } else if (voice === "ready") {
-              active.current = { id: ++sequence, stage: "starting" };
-              setResult(undefined);
-              setStage("starting");
-              post({ type: "media/record", id: active.current.id });
-            }
-          }}>
-          {stage ? <IconStop size={14} /> : <IconMicrophone size={14} />}
+        <button type="button" className="icon-btn" aria-label={title} disabled={voice !== "ready"} onClick={() => {
+          if (active.current || voice !== "ready") return;
+          active.current = { id: ++sequence, stage: "starting", levels: [] };
+          setResult(undefined);
+          setStage("starting");
+          post({ type: "media/record", id: active.current.id });
+        }}>
+          <IconMicrophone size={14} />
         </button>
       </span>
     ),
-    feedback: feedback ? (
+    controls: stage && present ? (
+      <>
+        <button ref={cancelButton} autoFocus type="button" className="icon-btn voice-action"
+          title={texts.voiceCancel} aria-label={texts.voiceCancel} onClick={cancel}>
+          <IconClose size={14} />
+        </button>
+        {stage === "recording" ? (
+          <Waveform recording={waveformSource} label={texts.voiceCapturing} />
+        ) : (
+          <span className="media-status voice-progress" role="status">
+            {stage === "starting" ? texts.voiceStarting : texts.voiceWorking}
+          </span>
+        )}
+        {stage === "recording" ? (
+          <button ref={stopButton} type="button" className="icon-btn voice-action"
+            title={texts.voiceStop} aria-label={texts.voiceStop} onClick={() => {
+              const run = active.current;
+              if (run?.stage !== "recording") return;
+              moveFocusFromStop();
+              run.stage = "transcribing";
+              setStage("transcribing");
+              post({ type: "media/stopRecording", id: run.id });
+            }}>
+            <IconStop size={12} />
+          </button>
+        ) : null}
+      </>
+    ) : null,
+    feedback: present && feedback ? (
       <div className="composer-media-feedback">
         <span className="media-status" role="status" title={feedback}>{feedback}</span>
-        {stage === "recording" ? <button type="button" className="btn btn-ghost" onClick={cancel} title={texts.voiceCancel}>{texts.cancel}</button> : null}
       </div>
     ) : null,
   };

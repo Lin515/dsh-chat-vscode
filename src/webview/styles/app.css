@@ -5261,6 +5261,34 @@ textarea.composer-input {
   flex: 0 0 auto;
 }
 
+.voice-progress {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.voice-waveform {
+  display: block;
+  flex: 1;
+  width: 0;
+  height: calc(24 * var(--dp));
+  min-width: calc(24 * var(--dp));
+  color: var(--description);
+}
+
+.icon-btn.voice-action {
+  border-radius: 50%;
+  background: var(--vscode-button-secondaryBackground);
+}
+
+.icon-btn.voice-action:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.composer-voice-bar .send-btn,
+.composer-voice-bar .send-disabled {
+  flex: none;
+}
+
 .reasoning-translation-tools {
   display: flex;
   flex-wrap: wrap;
@@ -5287,10 +5315,6 @@ textarea.composer-input {
   gap: calc(4 * var(--dp));
   min-width: 0;
   padding-inline: calc(8 * var(--dp));
-}
-
-.composer-media-feedback .btn {
-  flex: 0 0 auto;
 }
 
 /* ============================ 工具栏的宽度测量层 ============================

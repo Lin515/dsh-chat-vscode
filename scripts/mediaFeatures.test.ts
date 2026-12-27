@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { SessionAdapter } from "../src/dsh/adapter";
 import type { DshClient } from "../src/dsh/client";
 import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog, translationLimits } from "../src/dsh/mediaFeatures";
-import { captureMicrophoneProcess, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
-import type { MediaFrame } from "../src/shared/mediaFeatures";
+import { captureMicrophoneProcess, createVoiceLevelMeter, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
+import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame } from "../src/shared/mediaFeatures";
 import { reasoningFragments, ReasoningTranslation, type TranslationState } from "../src/webview/reasoningTranslation";
 
 const speech = {
@@ -102,6 +102,8 @@ media.handle("view", { type: "media/record", id: 11 });
 assert.equal(recordings[0].maxBytes, speech.maxAudioBytes);
 assert.equal(recordings[0].maxSeconds, speech.maxDurationSeconds);
 assert.deepEqual(frames.at(-1), { type: "media/voiceStage", id: 11, stage: "recording" });
+recordings[0].levels([0, 0.125]);
+assert.deepEqual(frames.at(-1), { type: "media/voiceLevels", id: 11, levels: [0, 0.125] });
 assert.ok(!hits.some(({ endpoint }) => endpoint === "speech/transcribe"));
 media.handle("other-view", { type: "media/record", id: 12 });
 assert.deepEqual(frames.at(-1), { type: "media/recorded", id: 12, result: "busy" });
@@ -110,7 +112,10 @@ assert.equal(recordings[0].stop.aborted, false);
 // 录音中修改 DSH 偏好，识别请求仍由 DSH 解析当前提供方和语言。
 const speechStream = streams.findLast((stream) => stream.endpoint === "speech/follow")!;
 speechStream.callbacks.onItem({ ...speech, selection: { providerId: "local", language: "zh" } });
+const beforeStop = frames.length;
 media.handle("view", { type: "media/stopRecording", id: 11 });
+recordings[0].levels([1]);
+assert.equal(frames.length, beforeStop, "手动停止后不再发送收尾数据的音量");
 await settle();
 assert.deepEqual(frames.at(-1), { type: "media/voiceStage", id: 11, stage: "transcribing" });
 assert.deepEqual(hits.at(-1)?.args, { request: { audioBase64: wave.toString("base64") } });
@@ -120,6 +125,7 @@ assert.deepEqual(inserts, [{ view: "view", text: "draft only" }]);
 
 media.handle("view", { type: "media/record", id: 13 });
 media.cancelRecording("view");
+recordings[1].levels([1]);
 await settle();
 assert.equal(recordings[1].signal.aborted, true);
 assert.equal(recordings[1].stop.aborted, false);
@@ -211,13 +217,27 @@ assert.equal(wave.readUInt32LE(24), 16000);
 assert.equal(wave.readUInt16LE(34), 16);
 assert.equal(wave.readUInt32LE(40), 4);
 assert.deepEqual([...wave.subarray(44)], [1, 2, 3, 4]);
+// 每秒 16k 样本、每点 800 个；分块恰好切开一笔带符号的 PCM16 样本。
+const pcm = Buffer.concat([Buffer.alloc(1600), Buffer.alloc(1600, Buffer.from([1, 0xe0])), Buffer.alloc(1600, Buffer.from([0, 0x80]))]);
+const measure = createVoiceLevelMeter();
+assert.deepEqual(measure(pcm.subarray(0, 1599)), []);
+assert.deepEqual(measure(pcm.subarray(1599, 1601)), [0]);
+assert.deepEqual(measure(pcm.subarray(1601, 3201)), [8191 / 32768]);
+assert.deepEqual(measure(pcm.subarray(3201)), [1]);
+assert.equal(measure(Buffer.alloc(1600 * (VOICE_LEVEL_BATCH_LIMIT + 2))).length, VOICE_LEVEL_BATCH_LIMIT);
 const startChild = "process.stdout.write(Buffer.from([1,2])); process.stdin.once('data', b => { if (String(b) === 'q') process.stdout.write(Buffer.from([3,4])); });";
 const stop = new AbortController();
 const abort = new AbortController();
-const options = { maxBytes: 48, maxSeconds: 10, signal: abort.signal, stop: stop.signal, started: () => stop.abort() };
+const options = { maxBytes: 48, maxSeconds: 10, signal: abort.signal, stop: stop.signal, started: () => stop.abort(), levels: () => {} };
 assert.deepEqual([...await captureMicrophoneProcess(process.execPath, ["-e", startChild], 4, options)], [1, 2, 3, 4]);
 const live = { ...options, stop: new AbortController().signal, started: () => {} };
 assert.deepEqual([...await captureMicrophoneProcess(process.execPath, ["-e", "process.stdout.write(Buffer.alloc(32, 1));"], 4, live)], [1, 1, 1, 1]);
+const emittedLevels: number[] = [];
+const fromProcess = await captureMicrophoneProcess(process.execPath, ["-e", "process.stdout.write(Buffer.alloc(3200, Buffer.from([0, 0x40])));"], 1600, {
+  ...live, levels: (levels) => emittedLevels.push(...levels),
+});
+assert.equal(fromProcess.length, 1600);
+assert.deepEqual(emittedLevels, [0.5], "波形只读取实际保留的 PCM，不越过录音上限");
 await assert.rejects(captureMicrophoneProcess("dsh-chat-missing-microphone-fixture", [], 4, live), MicrophoneUnavailable);
 await assert.rejects(captureMicrophoneProcess(process.execPath, ["-e", startChild], 4, { ...live, started: () => abort.abort() }), { name: "AbortError" });
 console.log("官方语音与推理翻译：本机录音收尾、连接与会话隔离、后端选择、分段调度通过");

@@ -151,7 +151,8 @@ if (typeof window !== "undefined") {
       for (const listener of pongListeners) listener(message.id);
       return;
     }
-    for (const listener of frameListeners) listener();
+    // 录音采样只重画波形，不触发布局、自动滚动或其它内容变更探测。
+    if (message.type !== "media/voiceLevels") for (const listener of frameListeners) listener();
     for (const listener of listeners) listener(message);
   });
 }

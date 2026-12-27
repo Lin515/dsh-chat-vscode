@@ -221,6 +221,9 @@ export class OfficialMedia {
         try {
           audio = await this.port.record({ maxBytes: capture.maxBytes, maxSeconds: capture.maxSeconds, signal, stop: stop.signal,
             started: () => { if (!stop.signal.aborted) emit({ type: "media/voiceStage", id, stage: "recording" }); },
+            levels: (levels) => {
+              if (job.stop === stop && !stop.signal.aborted) emit({ type: "media/voiceLevels", id, levels });
+            },
           });
         } catch (error) {
           emit({ type: "media/recorded", id, result: error instanceof MicrophoneUnavailable ? "local-unavailable" : "capture-failed" });

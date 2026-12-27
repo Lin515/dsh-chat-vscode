@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
+import { VOICE_LEVEL_BATCH_LIMIT } from "../shared/mediaFeatures";
 import { WINDOWS_MICROPHONE_SOURCE } from "./windowsMicrophone";
 
 const RATE = 16000;
@@ -15,6 +16,7 @@ export interface NativeRecordingOptions {
   signal: AbortSignal;
   stop: AbortSignal;
   started(): void;
+  levels(levels: readonly number[]): void;
 }
 
 export class MicrophoneUnavailable extends Error {}
@@ -63,6 +65,31 @@ async function microphoneCommand(limit: number): Promise<{ file: string; args: s
   throw new MicrophoneUnavailable();
 }
 
+/** 每 50ms 取一笔 RMS；stdout 可能把同一个 PCM16 样本切在两个数据块里。 */
+export function createVoiceLevelMeter(): (bytes: Buffer) => number[] {
+  let lowByte: number | undefined;
+  let count = 0;
+  let squares = 0;
+  return (bytes) => {
+    const levels: number[] = [];
+    const add = (sample: number) => {
+      squares += sample * sample;
+      if (++count !== RATE / 20) return;
+      levels.push(Math.sqrt(squares / count) / 32768);
+      count = squares = 0;
+    };
+    let offset = 0;
+    if (lowByte !== undefined && bytes.length > 0) {
+      add(lowByte + (bytes.readInt8(0) << 8));
+      lowByte = undefined;
+      offset = 1;
+    }
+    for (; offset + 1 < bytes.length; offset += FRAME_BYTES) add(bytes.readInt16LE(offset));
+    if (offset < bytes.length) lowByte = bytes[offset];
+    return levels.slice(-VOICE_LEVEL_BATCH_LIMIT);
+  };
+}
+
 /** 从子进程只读取 PCM；停止会收尾，取消只结束设备，不返回任何音频。 */
 export function captureMicrophoneProcess(file: string, args: string[], limit: number, options: NativeRecordingOptions): Promise<Buffer> {
   options.signal.throwIfAborted();
@@ -70,6 +97,7 @@ export function captureMicrophoneProcess(file: string, args: string[], limit: nu
   return new Promise((resolve, reject) => {
     const proc = spawn(file, args, { windowsHide: true, cwd: homedir(), stdio: ["pipe", "pipe", "ignore"] });
     const chunks: Buffer[] = [];
+    const measure = createVoiceLevelMeter();
     let received = 0;
     let error: unknown;
     let stopping = false;
@@ -102,6 +130,10 @@ export function captureMicrophoneProcess(file: string, args: string[], limit: nu
       const accepted = bytes.subarray(0, limit - received);
       chunks.push(accepted);
       received += accepted.length;
+      if (!stopping) {
+        const levels = measure(accepted);
+        if (levels.length) options.levels(levels);
+      }
       if (received === limit) finish();
     });
     proc.stdout.on("error", fail);

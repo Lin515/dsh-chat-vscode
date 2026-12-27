@@ -971,7 +971,15 @@ export function Composer({
     ) : (
       sendButton
     );
-  const voice = useVoiceInput(state.subagent?.mode !== "one-shot");
+  const voice = useVoiceInput(state.subagent?.mode !== "one-shot", textareaRef);
+  const voiceActive = !!voice.controls;
+  useEffect(() => {
+    if (!voiceActive) return;
+    setModeOpen(false);
+    setModelOpen(false);
+    setConfirmPermission(null);
+    setAcknowledged(false);
+  }, [voiceActive]);
 
   const barNodes: Record<ToolbarVariantId, ReactNode> = {
     "permission:icon": permissionPill(false),
@@ -1336,7 +1344,12 @@ export function Composer({
           {/* 底部工具栏：显示哪些由 useToolbarFit 按实测宽度 + 优先级决定，
               这里只按视觉顺序摆位（槽位 → 节点）。 */}
           {voice.feedback}
-          <div className="composer-bar" ref={attachBar}>
+          {voice.controls ? (
+            <div className="composer-bar composer-voice-bar" key="voice-bar">
+              {voice.controls}
+              {sendPill}
+            </div>
+          ) : <div className="composer-bar" ref={attachBar} key="tools-bar">
             {/* 权限：P0（始终显示）。窄时只有盾牌图标，宽裕时才补上权限名。
                 悬停始终有 title，点开弹层也能看到权限名。 */}
             <div className="anchor">
@@ -1613,7 +1626,7 @@ export function Composer({
                 ))}
               </div>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
       )}

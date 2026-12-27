@@ -9,6 +9,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [state.ts](<state.ts>) — ChatState reducer、patch 与派生状态。
 - [bridge.ts](<bridge.ts>) — acquireVsCodeApi 单例、IPC、状态持久化与可见页面的扩展宿主探测。
 - [mediaControls.tsx](<mediaControls.tsx>) — 录音入口、按缓冲进度消费官方朗读片段、展开推理的翻译切换控件。
+- [voiceWaveform.tsx](<voiceWaveform.tsx>) — 复用 DSH Web 的录音波形绘制，从本机录音适配器读取实时振幅。
 - [reasoningTranslation.ts](<reasoningTranslation.ts>) — 按段切分、增量缓存及取消翻译；未完成段落保留原文。
 - [texts.ts](<texts.ts>) — 按宿主语言取词典与 Texts 上下文。
 - [messages.ts](<messages.ts>) — @key / 中英文案唯一登记，原生通知标 vscode:true。
