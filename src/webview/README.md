@@ -39,7 +39,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [composerCompletion.tsx](<composerCompletion.tsx>) — @ / / 触发、完整块查询、已可引用抑制、完整命令 / 技能块不主动弹（半截前缀与显式请求例外）、外部清空草稿后旧触发词作废（发送后列表不按旧查询复活）、候选与键盘导航、命令链接请求 effect 的区间复核与筛选菜单打开（候选行的悬停标题是解析出来的完整绝对路径）；刷新期间上一份候选原地留屏、整个刷新只换一次内容，留屏期间键位与点击一并冻结；「上一层」行有宿主下发与界面合成两个来源，宿主已有条目保持原序且不重复合成，Enter / Tab 同为回上一层（`hasDrillableFolder` 仍不把它算作可下钻目录），见[引用设计](<../../docs/design-mentions.md>)。
 - [composerSend.ts](<composerSend.ts>) — 键盘 / 按钮同源手势与文案，界面不解析模式。
 - [composerSessionDraft.ts](<composerSessionDraft.ts>) — 可见会话标题与确定性 token 的区间绑定、编辑失效与重匹配；引用与斜杠命令的镜像分段和 Ctrl/Cmd 点击目标，绑定会话区间优先。
-- [composerMention.ts](<composerMention.ts>) — 草稿引用与斜杠命令的镜像分段、Ctrl/Cmd 命中与同排版几何，引用区间不被命令覆盖。
+- [composerMention.ts](<composerMention.ts>) — 草稿引用与斜杠命令的镜像分段、排版几何、鼠标命中与分目标悬停提示，引用区间不被命令覆盖。
 - [mentionLinks.ts](<mentionLinks.ts>) — 已发正文的文件 / 目录 / 会话目标，sessionRefs 恢复会话身份。
 - [mentionOpen.ts](<mentionOpen.ts>) — 已发链接与草稿点击的目标分派（文件 / 目录 / 会话 / 命令）；文件目标按调用方给出的文件链接意图发帧（草稿与已发消息都把文件目标交给共用打开端口），目录 reveal、会话新标签页、命令打开菜单。
 - [commandLinks.tsx](<commandLinks.tsx>) — 斜杠目录识别、扫描与补全共用的词法边界、官方内置命令双语描述与筛选菜单端口；技能只打开服务端提供的指令文件，无路径时仅高亮。

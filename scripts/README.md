@@ -64,7 +64,7 @@
 
 - [connectTarget.test.ts](<connectTarget.test.ts>) — 三目标激活选路的组合测试：可达外部优先，外部 TLS 错误不回退，可接入桌面端排在已就绪内部与仅存活的内部守护进程之间；另测启动许可、目标归属与 CA 映射。
 - [browserSession.test.ts](<browserSession.test.ts>) — 自铸浏览器会话凭据：票名（按 authority 算的固定向量）、v1 载荷与 HMAC 口径（独立重算）、有效期上限阶梯，以及从 `.credentials.yaml` 里扫签名密钥（块作用域、记录缺失、格式非法、别的记录里的 `secret` 不误取）。
-- [desktopAttach.test.ts](<desktopAttach.test.ts>) — DSH 桌面端内置服务的发现与接入：认人（命令行签名 + 可执行文件收窄）、找口（回环筛选 / 多端口逐个确认 / 四个平台解析器）、发现与鉴权的四种结论、有效期阶梯、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出）、启动前及发现中的取消优先于副作用和迟到成功，以及给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等换角色的变量）。
+- [desktopAttach.test.ts](<desktopAttach.test.ts>) — DSH 桌面端内置服务的发现与接入：进程与端口识别、鉴权与有效期阶梯、已发现但未就绪与不可达的区分、就绪等待、超时、取消、进程早退和干净的子进程环境。
 - [desktopOpen.test.ts](<desktopOpen.test.ts>) — 顶栏「打开 DSH 桌面端」的宿主接线（真 `ChatController`）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上，其余一律保持浏览器）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时给一条共享通知、没配可执行文件时不 spawn。
 - [connectSnapshot.test.ts](<connectSnapshot.test.ts>) — `SupervisorManager.snapshot()` 只读快照；其中一组钉住「收掉内部连接只作废内部那一份，外部与桌面端的就绪信息留着」（`status.info.ownership` 是界面那颗「打开」按钮的判据）。
 - [connectionStop.test.ts](<connectionStop.test.ts>) — 连接收场的**接线**：档位只在控制器账本拼（控制器不直接调管理器的停止入口）、回调身份判据走轮次、两道闸归账本；另一半是管理器侧的心跳兜底顺序与 `release` 同时断与挡，以及无活内部控制连接时不停止、不重启。
@@ -202,13 +202,13 @@
 - [occupancy.test.ts](<occupancy.test.ts>) — 上下文占用环：常驻显示、每轮刷新、口径唯一。
 - [cacheHit.test.ts](<cacheHit.test.ts>) — 会话累计缓存命中率、缺数据隐藏与工具栏 / 悬停读数同源。
 - [composerMention.test.ts](<composerMention.test.ts>) — 草稿引用镜像逐字还原、可解析目标上色与文本域排版一致。
-- [composerHeightBrowser.test.ts](<composerHeightBrowser.test.ts>) / [composerHeightBrowser.tsx](<composerHeightBrowser.tsx>) — 独立 jsdom realm 驱动生产输入框：窄布局中插入引用后宽度恢复，自适应高度按新宽度重算且不重复观察循环；不证明真实排版，真实浏览器复核见任务记录。
+- [composerHeightBrowser.test.ts](<composerHeightBrowser.test.ts>) / [composerHeightBrowser.tsx](<composerHeightBrowser.tsx>) — jsdom 驱动生产输入框：宽度变化后重算高度且不重复观察循环；模拟镜像字框，核对草稿中不同引用的悬停提示、修饰键点击与发帧，不证明真实排版。
 - [editorColumn.test.ts](<editorColumn.test.ts>) — 打开聊天与会话引用的标签组落点；标题栏普通 / `Alt` 打开、面板实际激活、侧栏活动帧、后台消息和恢复对活动窗口的影响。
 - [sessionDir.test.ts](<sessionDir.test.ts>) — 标题栏执行主机及目录标签、悬停区别执行和创建目录、窄栏收缩与迷你模式收起。
 - [changesCard.test.ts](<changesCard.test.ts>) — 改动文件卡片三段链路（`workspace/changes` 事件 → `/api/changes.summary` → 渲染）。
 - [changesDiff.test.ts](<changesDiff.test.ts>) — 本轮快照对比（`/api/changes.diff`）的 hunk 校验、两侧文本拼装与「看改动」接线。
 - [produced.test.ts](<produced.test.ts>) — 「本轮产出文件」推导（`producedPath`，按成功的写类调用）。
-- [fileChange.test.ts](<fileChange.test.ts>) — 执行世界存在性三态、本机附件 source 边界、创建目录权威账本优先，以及 controller / provider 不再走本机 stat / git 的接线。
+- [fileChange.test.ts](<fileChange.test.ts>) — 执行世界存在性三态、本机附件 source 边界、创建目录账本、悬停与打开共用的目录证据、旧 Host 本机补判及执行主机切换时的迟到结果隔离。
 - [remoteFiles.test.ts](<remoteFiles.test.ts>) — 执行世界文件访问：fake transport 驱动 stat / 分页 / 普通文件二进制 `readBytes`（offset/eof/完整性与 range 核对）/ 媒体 `/api/file`、连接关闭、权限不等于 absent、change feed 目标校验、显式 `hostId` 路由（远端不重试平铺、watch 不发、授权/不可用不等于删除）与含主机的资源地址身份。
 - [hostFileRouting.test.ts](<hostFileRouting.test.ts>) — 显式 `hostId` 跨 stat / 分页 read / readBytes / classify / watch 的路由保真：字符串只作本机简写、坏主机不发送、远端不观察也不调用 `/api/file`，主机错误不伪装删除，资源地址区分主机。
 - [mediaRedirect.test.ts](<mediaRedirect.test.ts>) — `DshClient.getBytes` 对 Host 媒体路由的版本化 302：同源跟一次拿到字节、跨源与跳出 `/api/` 的目标整份拒绝且不泄露 cookie（本机 HTTP 对端驱动）。
