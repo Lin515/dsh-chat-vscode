@@ -16,6 +16,11 @@
  * 而它不在凭据文件里。所以先按 30 天签，被拒就**重读密钥**、改用 1 天再签一次
  * （两次都拒才算"不可连接"）。
  *
+ * **启动窗口里的「被拒」不立刻定性**：桌面端刚监听时，认证提供者或 `/api` 的一点一元方法
+ * 可能还没挂上——前者让受保护路由回 401，后者回 HTTP 200 加非 ok 的 RPC 错误。单看一次
+ * 回包分不出"票不对"还是"还没就绪"，所以验票只把 401/403 判为 rejected、把 200 的非 ok
+ * 回包判为不可达；等待就绪的轮询把凭据类结论留到上限（持续如此才报具体原因）。
+ *
  * **复用已签的票**：桌面端把每张新票记成一条设备绑定，满有效期才清。所以同一扩展宿主里
  * 只要端点与密钥没变、离过期还远，就复用上一张被接受的票，不在每次心跳探测时现签。
  * 长期票只放内存；缓存失效时由持有者清空旧记录并换一个全新的缓存对象，在途旧调用
@@ -359,8 +364,6 @@ export async function startDesktopAndWait(options: DesktopStartOptions): Promise
     const result = await probe(deps);
     checkStopped();
     if (result.kind === "attached") return result;
-    // 凭据类失败重试也没用（与"还没起来"不同）：立刻如实报出去
-    if (result.kind === "no-credential" || result.kind === "rejected") return result;
     const exit = launched?.exited();
     if (exit && !exitJudged) {
       exitJudged = true;
@@ -371,7 +374,12 @@ export async function startDesktopAndWait(options: DesktopStartOptions): Promise
       if (!live) throw new DesktopExitedError(exit.code);
       deps.log("[desktop] 拉起的进程已退出，但仍认到桌面端宿主进程（多半是聚焦了已有窗口），继续等就绪");
     }
-    if (deps.now() >= deadline) throw new DesktopNotReadyError();
+    if (deps.now() >= deadline) {
+      // 凭据类失败也等到上限才定性：刚监听时认证提供者/接口可能还没挂上，早期 401 会自愈。
+      // 等满仍被拒才把具体原因（缺凭据 / 票被拒）交回，不糊成"等不到就绪"。
+      if (result.kind === "no-credential" || result.kind === "rejected") return result;
+      throw new DesktopNotReadyError();
+    }
     await options.sleep(options.pollMs);
   }
 }
@@ -418,7 +426,9 @@ export function productionDesktopDeps(executable: string, log: (line: string) =>
         if (response.status === 401 || response.status === 403) return "rejected";
         if (!response.ok) return "unreachable";
         const body = (await response.json().catch(() => undefined)) as { result?: { ok?: unknown } } | undefined;
-        return body?.result?.ok === true ? "ok" : "rejected";
+        // 200 但不是 ok 的 RPC 回包（gateway/method-unavailable、gateway/service-unavailable 等）
+        // 说明服务端还没就绪，不是票被拒：别让调用方据此定案，按不可达继续轮询。
+        return body?.result?.ok === true ? "ok" : "unreachable";
       } catch {
         return "unreachable";
       }

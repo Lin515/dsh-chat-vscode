@@ -17,6 +17,7 @@
  * 运行：npm test（已登记到 esbuild.scripts.mjs 的 entries）
  */
 import assert from "node:assert";
+import { createServer } from "node:http";
 import {
   DesktopExitedError,
   DesktopNotReadyError,
@@ -26,6 +27,7 @@ import {
   attachDesktopHost,
   desktopLaunchEnv,
   discoverDesktopEndpoint,
+  productionDesktopDeps,
   startDesktopAndWait,
   type DesktopCookieCache,
   type DesktopDeps,
@@ -437,6 +439,46 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
   check("没给缓存时每次现签", p1.kind === "attached" && p2.kind === "attached" && p1.cookie !== p2.cookie);
 }
 
+// ---------- 4c. 生产验票判据：启动中的服务端错误不是「票被拒」 ----------
+//
+// 桌面端刚监听时认证提供者或 /api 方法可能还没挂上：前者让受保护路由回 401，
+// 后者让一元调用回 HTTP 200 + result.ok === false（gateway/method-unavailable 等）。
+// 只有 HTTP 401/403 才是"票被拒"；HTTP 200 的非 ok 回包是"还没就绪"，调用方必须继续等。
+{
+  let reply = {
+    status: 200,
+    body: JSON.stringify({
+      type: "server-response",
+      rpcId: "desktop-probe",
+      result: { ok: false, error: { code: "gateway/method-unavailable", message: "not ready", details: {} } },
+    }),
+  };
+  const server = createServer((_request, response) => {
+    response.writeHead(reply.status, { "content-type": "application/json" });
+    response.end(reply.body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  const baseUrl = `http://127.0.0.1:${String(address.port)}`;
+  const deps = productionDesktopDeps(EXE, () => {});
+  try {
+    const booting = await deps.verifyCookie(baseUrl, "dsh-auth-x=v1.a.b");
+    reply = { status: 401, body: "unauthorized" };
+    const denied = await deps.verifyCookie(baseUrl, "dsh-auth-x=v1.a.b");
+    reply = {
+      status: 200,
+      body: JSON.stringify({ type: "server-response", rpcId: "desktop-probe", result: { ok: true } }),
+    };
+    const ready = await deps.verifyCookie(baseUrl, "dsh-auth-x=v1.a.b");
+    check("验票：HTTP 200 的 gateway 错误按未就绪处理，不当成票被拒", booting === "unreachable", booting);
+    check("验票：HTTP 401 才是票被拒", denied === "rejected", denied);
+    check("验票：HTTP 200 且 result.ok === true 才算通过", ready === "ok", ready);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
 // ---------- 5. 拉起并等就绪 ----------
 
 /** 一个会走的假时钟：`sleep` 推进它，`now` 读它。 */
@@ -465,6 +507,54 @@ function clockOf(): { now(): number; sleep(ms: number): Promise<void> } {
     sleep: clock.sleep,
   });
   check("拉起后轮询到就绪（不是等固定时长）", late.kind === "attached" && launches === 1 && calls === 2, `${late.kind}/${String(launches)}/${String(calls)}`);
+}
+
+// 启动中的桌面端先回 401（认证提供者还没注册）随后就绪：轮询不能在第一轮就以 rejected 收场。
+{
+  const clock = clockOf();
+  let verifies = 0;
+  const recovered = await startDesktopAndWait({
+    deps: depsOf({
+      now: clock.now,
+      verifyCookie: async () => (++verifies <= 2 ? "rejected" : "ok"),
+    }),
+    launch: async () => {},
+    timeoutMs: 30_000,
+    pollMs: 1_000,
+    stopped: () => false,
+    sleep: clock.sleep,
+  });
+  check(
+    "早期票被拒后继续轮询：下一轮验票通过即接上",
+    recovered.kind === "attached" && verifies === 3,
+    `${recovered.kind}/${String(verifies)}`,
+  );
+}
+
+// 持续被拒到等待上限才定性：保留"票被拒"这份具体原因，不糊成"等不到就绪"；且确实等过。
+{
+  const clock = clockOf();
+  const started = clock.now();
+  let verifies = 0;
+  const outcome = await startDesktopAndWait({
+    deps: depsOf({
+      now: clock.now,
+      verifyCookie: async () => {
+        verifies += 1;
+        return "rejected";
+      },
+    }),
+    launch: async () => {},
+    timeoutMs: 3_000,
+    pollMs: 1_000,
+    stopped: () => false,
+    sleep: clock.sleep,
+  });
+  check(
+    "持续被拒到上限才定性为 rejected（保留原因）",
+    outcome.kind === "rejected" && clock.now() >= started + 3_000 && verifies === 8,
+    `${outcome.kind}/${String(clock.now() - started)}/${String(verifies)}`,
+  );
 }
 
 {

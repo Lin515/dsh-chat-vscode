@@ -833,9 +833,22 @@ export class SupervisorManager {
       // 心跳允许复用缓存；用户显式动作强制重探，避免刚启动的桌面端被旧结论挡住。
       const probe = await this.probeDesktop(mayStart);
       if (stopped()) throw new WaitCancelledError();
-      const outcome = probe.kind === "not-running" && mayStart
-        ? await this.startDesktopService(wait.signal, stopped)
-        : probe;
+      let outcome: DesktopAttachResult = probe;
+      // 桌面端已在跑但可能还在启动：认证提供者或接口刚挂上前，验票会短暂得到 401 或服务端错误。
+      // 凭据类结论不立刻定案，按轮询间隔重探到等待上限；持续如此才按凭据失败报出去。
+      if (outcome.kind === "rejected" || outcome.kind === "no-credential") {
+        const deadline = this.desktop.now() + DESKTOP_READY_TIMEOUT_MS;
+        while (outcome.kind === "rejected" || outcome.kind === "no-credential") {
+          if (this.desktop.now() >= deadline) break;
+          await delay(DESKTOP_POLL_MS, undefined, { signal: wait.signal }).catch(() => undefined);
+          if (stopped()) throw new WaitCancelledError();
+          outcome = await this.probeDesktop(true);
+          if (stopped()) throw new WaitCancelledError();
+        }
+      }
+      if (outcome.kind === "not-running" && mayStart) {
+        outcome = await this.startDesktopService(wait.signal, stopped);
+      }
       if (stopped()) throw new WaitCancelledError();
       if (outcome.kind === "attached") {
         this.options.log(`[desktop] 已接上桌面端内置服务：${outcome.baseUrl}`);

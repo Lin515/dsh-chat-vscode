@@ -1084,6 +1084,29 @@ try {
       lab.headers[1] === info.cookie && new Set(lab.headers).size === 1, `headers=${lab.headers.length} distinct=${new Set(lab.headers).size}`);
     lab.manager.dispose();
   }
+
+  // ---------- 7j. 已运行的桌面端仍在启动：早期票被拒不立刻报凭据错误，下一轮探测再定性 ----------
+  {
+    const clock = { at: 1_700_000_000_000 };
+    let verifies = 0;
+    const manager = new SupervisorManager({
+      supervisorCommandLines: async () => undefined, group: "policy-desktop-booting", url: "", command: "",
+      desktopExecutable: DESKTOP_EXE, autoConnect: false, log: () => undefined,
+      desktop: desktopDeps({
+        now: () => clock.at,
+        // 第一次完整探测两签都被拒（认证提供者还没挂上），下一轮探测就通过。
+        verifyCookie: async () => (++verifies <= 2 ? "rejected" : "ok"),
+      }),
+    });
+    managers.push(manager);
+    const info = await manager.ensure({ target: "desktop", start: false });
+    check(
+      "桌面端早期票被拒：等下一轮探测接上，而不是立刻报凭据错误",
+      info.ownership === "desktop" && verifies === 3,
+      `ownership=${info.ownership} verifies=${String(verifies)}`,
+    );
+    manager.dispose();
+  }
   // ---------- 8. 用户点「停止连接」：彻底交还占用，且**心跳不许接回来**（2026-09-19） ----------
   //
   // 用户口径：不连就不占用。只"断"不"挡"是不够的——心跳 5 秒后会看到"会合文件里那套还活着"
