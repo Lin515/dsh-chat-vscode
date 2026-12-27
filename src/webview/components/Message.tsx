@@ -379,7 +379,11 @@ export const Message = memo(function Message({
    * 会话创建目录：用于改动卡片与历史产物坐标。正文引用使用 workingDirectory。
    */
   cwd?: string;
-  /** 正文引用的当前执行目录，缺失时回退创建目录。 */
+  /**
+   * 当前有效执行目录（App 传 `executionDirectory`：显式远端执行主机缺失目录时不回退
+   * 创建目录）。正文引用缺失时回退创建目录；无坐标文件芯片只用它展示，探测与发帧仍用
+   * 原始 `file.path`，不用展示归一后的路径当身份。
+   */
   workingDirectory?: string;
   /**
    * 当前会话的技能名 → 服务端 `skills/list` 给出的 `SKILL.md` 路径。
@@ -796,6 +800,7 @@ export const Message = memo(function Message({
             paths={producedFiles.map((path) => ({ path }))}
             kinds={fileKinds}
             root={changesRoot}
+            executionCwd={workingDirectory}
             changes={
               message.changes && changesSummary
                 ? {
@@ -813,6 +818,7 @@ export const Message = memo(function Message({
             paths={deliverables}
             kinds={fileKinds}
             root={changesRoot}
+            executionCwd={workingDirectory}
             changes={
               message.changes && changesSummary
                 ? {

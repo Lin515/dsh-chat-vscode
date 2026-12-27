@@ -884,7 +884,6 @@ export async function run(): Promise<{ checks: number }> {
     show(<FileChips label="文件" paths={[{ path: code }]} changes={changes} kinds={{ [code]: "deleted" }} />);
     check(find("button.file-chip").getAttribute("aria-label") === texts.deletedFileAria(code), "删除提示优先于改动坐标");
 
-    // 轮尾改动文件卡片：普通单击固定看本轮快照对比；修饰键档按文件链接分派打开文件。
     const summary = {
       turn: 2,
       files: [{ path: "src/a.ts", display: "src/a.ts", added: 1, deleted: 0 }],
@@ -892,6 +891,51 @@ export async function run(): Promise<{ checks: number }> {
       added: 1,
       deleted: 0,
     };
+    // 创建目录、当前执行目录与清单根故意不同。沿用上面的手势矩阵，只补目标身份回归。
+    {
+      const creation = "/create/repo";
+      const execution = "/exec/repo";
+      const recorded = { ...summary, cwd: "/turn/repo" };
+      const policy = fileOpenPolicy(false);
+      const path = "src/relative.ts";
+      const chip = (file: string, workingDirectory?: string, listed?: ChangesSummaryView, deleted = false) => {
+        const message: MessageView = {
+          id: "a:chip", role: "assistant", ts: 1, segments: [], produced: [{ path: file, seq: 1 }],
+          ...(listed && { changes: { seq: 5, turn: 2 } }),
+        };
+        render(withPolicy(policy, <Message message={message} cwd={creation} workingDirectory={workingDirectory}
+          changesSummary={listed} fileKinds={deleted ? { [file]: "deleted" } : undefined} />));
+        return find("button.file-chip");
+      };
+      const push = (data: unknown) => flushSync(() => window.dispatchEvent(new MessageEvent("message", { data })));
+      render(null);
+      frames.length = 0;
+      push({ type: "images/scope", connectionId: "chips-scope" });
+      push({ type: "state", state: { session: { id: "chips-session", cwd: creation }, workingDirectory: execution } });
+      const current = chip(path, execution);
+      check(current.title === directTitle(`${execution}/${path}`, policy), "无清单时按执行目录展示");
+      await Promise.resolve(); // pathInfo 在微任务中批量发出探测。
+      const request = frames.find((frame) => frame.type === "resolveFileLinks");
+      check(canonical(request?.["paths"]) === canonical([path]), "探测使用原始相对路径");
+      push({
+        type: "fileLinks/resolved", requestId: request?.["requestId"], connectionId: "chips-scope",
+        sessionId: "chips-session", items: { [path]: { kind: "directory", inWorkspace: true } },
+      });
+      check(current.title === `${execution}/${path}\n${texts.folderSystemHint(modifier, alt)}`, "按原始路径命中回帧");
+      click(current, {}, directFrame(path, policy, plainCombo), "点击使用原始相对路径");
+      push({ type: "patch", patch: { workingDirectory: "/next" } });
+      check(chip(path, "/next", recorded).title === directTitle(`/next/${path}`, policy), "未列入清单的芯片随执行目录更新");
+      push({ type: "state", state: { session: null } });
+      const listed = chip("src/a.ts", execution, recorded);
+      check(listed.title.startsWith("/turn/repo/src/a.ts\n"), "有坐标时仍按该轮清单根展示");
+      click(listed, {}, { type: "openFile", path: "src/a.ts", link: true, diff: true,
+        changes: { seq: 5, turn: 2, index: 0 } }, "有坐标时保留快照对比");
+      check(chip("/abs.ts", execution).title === directTitle("/abs.ts", policy), "绝对路径不换根");
+      check(chip(path, execution, undefined, true).title === `${execution}/${path}\n${texts.fileDeletedHint}`, "删除说明保留");
+      check(chip(path).title === directTitle(path, policy), "远端缺执行目录时不补创建目录");
+    }
+
+    // 轮尾改动文件卡片：普通单击固定看本轮快照对比；修饰键档按文件链接分派打开文件。
     for (const [policyLabel, policy] of [["配置关闭", fileOpenPolicy(false)], ["配置打开", fileOpenPolicy(true)]] as const) {
       show(withPolicy(
         policy,

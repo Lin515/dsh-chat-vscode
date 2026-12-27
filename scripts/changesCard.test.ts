@@ -365,9 +365,12 @@ console.log("changesCard: 宿主按需读取（认证路由 + 按连接作废）
     "清单坐标关联按该轮记录根（创建目录只作旧摘要回退）",
   );
   assert.ok(
-    card.includes("resolveChangePath(root, file.path)") && rows.includes("resolveChangePath(root, listed.path)") &&
-      rows.includes("resolvedFilePath(root, file.path)"),
-    "有坐标的卡片和产物悬停均按清单记录补绝对路径；无坐标时沿用普通引用规则",
+    card.includes("resolveChangePath(root, file.path)") && rows.includes("resolveChangePath(root, listed.path)"),
+    "有坐标的卡片和产物悬停均按清单记录补绝对路径",
+  );
+  assert.ok(
+    (message.match(/executionCwd=\{workingDirectory\}/g) ?? []).length === 2,
+    "两条产物行（生成 / 交付）都拿当前有效执行目录展示无坐标芯片，且不回退创建目录",
   );
 
   const app = readFileSync(join(SRC, "webview", "App.tsx"), "utf8");

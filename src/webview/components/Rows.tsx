@@ -2465,6 +2465,7 @@ export function FileChips({
   paths,
   kinds,
   root,
+  executionCwd,
   changes,
 }: {
   label: string;
@@ -2472,13 +2473,20 @@ export function FileChips({
   /** 芯片路径 → 删除标记（Host 明确 not-found 才有）；查不到 = 还没分类完/不确定，不标记号。 */
   kinds?: Record<string, FileChangeKind>;
   /**
-   * 本行路径的**解析根**：该轮开始的目录（Host 清单的 `cwd`），没有清单的轮次是
-   * 会话创建目录（见 `shared/changesSummary.ts` 的 `changesTurnRoot`）。
+   * 本行路径在改动清单里的**解析根**：该轮开始的目录（Host 清单的 `cwd`），没有清单的
+   * 轮次是会话创建目录（见 `shared/changesSummary.ts` 的 `changesTurnRoot`）。
    *
-   * 悬停标题据此把相对拼写补成完整路径，也用来对上清单里的路径；历史轮次不能用
-   * 当前执行目录回填。
+   * 只用于对上清单里的路径，以及有坐标时按清单行展示完整路径；历史轮次不能用
+   * 当前执行目录回填。无坐标芯片的展示与宿主解析同口径，见 `executionCwd`。
    */
   root?: string;
+  /**
+   * 当前有效执行目录（宿主按它解析普通文件引用）：无坐标芯片的相对路径据此展示，
+   * 探测与点击仍只传原始 `file.path`，不用归一后的展示路径当身份。
+   *
+   * 缺省（含显式远端执行主机没有目录）不回退创建目录，与宿主的当前执行目录一致。
+   */
+  executionCwd?: string;
   /**
    * 本轮改动清单（`message.changes` 的坐标 + 已取到的 `files`）。
    *
@@ -2504,11 +2512,11 @@ export function FileChips({
         const kind = kinds?.[file.path];
         const deleted = kind === "deleted";
         const coordinates = changeCoordinates(changes, root, file.path);
-        // 有坐标时悬停与点击认同一条清单记录；普通引用仍沿用原展示口径。
         const listed = coordinates && changes?.files[coordinates.index];
+        // 清单行按历史根展示；其余芯片沿用普通引用规则，不拿展示路径探测或发帧。
         const fullPath = listed
           ? resolveChangePath(root, listed.path) ?? listed.path
-          : resolvedFilePath(root, file.path);
+          : resolvedFilePath(executionCwd, file.path);
         const details = file.description ? [file.description] : [];
         return (
           <button
@@ -2519,7 +2527,7 @@ export function FileChips({
                 ? // 已删除的文件没有「只读副本」可开（磁盘上已经没有了），只说明事实
                   `${fullPath}\n${texts.fileDeletedHint}`
                 : coordinates === undefined
-                  ? ports.body.title(undefined, fullPath, details)
+                  ? ports.body.title(executionCwd, file.path, details)
                   : ports.changes.title(fullPath, details, listed?.path ?? file.path)
             }
             aria-label={
