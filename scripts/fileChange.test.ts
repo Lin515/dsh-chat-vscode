@@ -327,8 +327,9 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     local?: boolean;
     /** 非回环外部连接：连接本机可达但执行世界不在本机。 */
     external?: boolean;
-    /** 在 stat 发起与收到结果之间切换执行主机世代。 */
-    onStat?: () => void;
+    /** 在 stat 发起与收到结果之间控制时序。 */
+    onStat?: (path: string) => void | Promise<void>;
+    headless?: boolean;
   }): PathHarness {
     const controller = fileController();
     const requests: { method: string; args: Record<string, unknown> }[] = [];
@@ -343,8 +344,8 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         if (method !== "workspaceFiles/stat") return undefined;
         assert.strictEqual("path" in args, false, "0.4.0-alpha.2 起不再发送平铺 path");
         const path = (args.location as { path?: unknown } | undefined)?.path;
-        assert.strictEqual(typeof path, "string", "workspaceFiles/stat 的目标在 location.path");
-        options.onStat?.();
+        assert.ok(typeof path === "string", "workspaceFiles/stat 的目标在 location.path");
+        await options.onStat?.(path);
         if (options.missing?.includes(path)) throw { code: "workspace-file/not-found" };
         if (options.directories?.includes(path)) {
           throw {
@@ -407,9 +408,11 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     scope.workingDirectory = options.workingDirectory;
     internals.scopes.set(SESSION, scope);
     if (options.creationCwd !== null) internals.sessionCwds.set(SESSION, options.creationCwd ?? CREATE);
-    internals.viewSessions.set("v1", SESSION);
-    internals.viewBindings.set("v1", 1);
-    internals.viewBindingSeq = 1;
+    if (!options.headless) {
+      internals.viewSessions.set("v1", SESSION);
+      internals.viewBindings.set("v1", 1);
+      internals.viewBindingSeq = 1;
+    }
     const notifications = (
       controller as unknown as {
         notifications: {
@@ -482,11 +485,12 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       workingDirectory: EXEC,
       creationCwd: CREATE,
       missing: [join(EXEC, CHIP), join(CREATE, CHIP)],
+      headless: true,
     });
     h.openFollow();
     const classify = h.scope.adapter?.classifyFiles;
     assert.ok(classify, "openScopeFollow 应把 classifyFiles 接到适配器");
-    assert.deepStrictEqual(await classify([CHIP]), { [CHIP]: "deleted" }, "结果表的键保持芯片上的原始路径");
+    assert.deepStrictEqual(await classify([CHIP]), { [CHIP]: "deleted" }, "不依赖视图绑定，结果表的键保持芯片上的原始路径");
     assert.strictEqual(lastStatPath(h), join(EXEC, CHIP), "芯片分类按当前执行目录解析");
     assert.strictEqual(isExecutionWorldAbsolute(lastStatPath(h)), true);
 
@@ -497,6 +501,51 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     const absolute = join(EXEC, "elsewhere", "chip.ts");
     await classify([absolute]);
     assert.strictEqual(lastStatPath(h), absolute, "芯片分类的绝对输入不被改写");
+  }
+
+  // 第一项明确缺失并已完成，第二项仍等待 Host。两项属于同一批，不能跨主机世代提交半张表。
+  {
+    const first = join(EXEC, "early-missing.ts");
+    const second = join(EXEC, "late-missing.ts");
+    let release!: () => void;
+    const pendingStat = new Promise<void>((done) => { release = done; });
+    const missing = [first, second];
+    let hold = true;
+    const h = pathHarness({
+      workingDirectory: EXEC,
+      missing,
+      headless: true,
+      onStat: (path) => hold && path === second ? pendingStat : undefined,
+    });
+    h.scope.workingDirectoryHost = { id: "build", cwd: EXEC };
+    h.openFollow();
+    const adapter = h.scope.adapter;
+    assert.ok(adapter);
+    // 直接控制批次的起止，不等待生产环境的防抖定时器。分类、折叠和发布仍走真实实现。
+    adapter.scheduleFileKinds = () => {};
+    const deliver = () => (adapter as unknown as { deliverFileKinds(): Promise<void> }).deliverFileKinds();
+    adapter.applyEvent({
+      type: "deliverables/presented", seq: 1, time: 1, data: { turn: 1, files: [{ path: first }, { path: second }] },
+    });
+    const result = deliver();
+    // 第一项没有闸门；等待本轮微任务串联完成，只有第二项仍在等待。
+    await new Promise<void>((done) => setImmediate(done));
+    assert.deepStrictEqual(h.requests.filter(({ method }) => method === "workspaceFiles/stat").map(({ args }) => args.location), [
+      { hostId: "build", path: first }, { hostId: "build", path: second },
+    ]);
+    h.scope.workingDirectoryHost = { id: "other", cwd: EXEC };
+    h.scope.executionHostGeneration += 1;
+    hold = false;
+    missing.shift();
+    await deliver();
+    assert.deepStrictEqual(adapter.fileKindsState(), { [second]: "deleted" }, "新主机已发布当前结果");
+    release();
+    await result;
+    assert.deepStrictEqual(adapter.fileKindsState(), { [second]: "deleted" },
+      "整批芯片分类过期，既不发布先完成的旧删除结论，也不以空表擦掉新的结论");
+    missing.pop();
+    await deliver();
+    assert.deepStrictEqual(adapter.fileKindsState(), {}, "有效的空分类表仍清除旧记号");
   }
 
   // (c) openAttachment 的 message.path 回退：同样按会话执行目录解析后再 stat。

@@ -1123,9 +1123,9 @@ export class SessionAdapter {
    * 执行世界是否已明确不存在」由控制器按其文件访问边界判定。注入为空（比如子代理
    * 转录的适配器）就跳过分类，界面维持无记号的现状。
    *
-   * 键 = 芯片上的原样路径，值 = 种类；判定细节见 `dsh/fileChange.ts`。
+   * 键 = 芯片上的原样路径，值 = 种类；空表清除记号，`undefined` 表示整批过期、不发布。
    */
-  classifyFiles: ((paths: string[]) => Promise<Record<string, FileChangeKind>>) | undefined;
+  classifyFiles: ((paths: string[]) => Promise<Record<string, FileChangeKind> | undefined>) | undefined;
 
   /**
    * 会话的**创建目录**（`header.cwd`，由控制器注入）。
@@ -1303,7 +1303,7 @@ export class SessionAdapter {
         }
       }
     }
-    let kinds: Record<string, FileChangeKind>;
+    let kinds: Record<string, FileChangeKind> | undefined;
     try {
       // 没有芯片了也要走一趟：整表替换的语义要求「空表」也是一次下发，
       // 否则界面会一直留着上一次的表（芯片没了、记号却还在查表）
@@ -1311,6 +1311,7 @@ export class SessionAdapter {
     } catch {
       return; // 分类失败不致命：芯片退化为无记号（现状）
     }
+    if (kinds === undefined) return;
     const json = JSON.stringify(kinds);
     if (json === this.lastFileKindsJson) return;
     this.lastFileKindsJson = json;
