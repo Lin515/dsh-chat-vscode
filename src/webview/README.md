@@ -91,8 +91,9 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 ## 内容、附件、任务与队列
 
 - [fileLinks.ts](<fileLinks.ts>) — Markdown 路径锚点与本轮文件 token；行内代码按「精确 / 唯一 basename / 产物参数别名」并入同一集合，只有唯一目标才可点。
-- [fileOpenPort.ts](<fileOpenPort.ts>) — 所有按路径打开文件入口的纯构造与发帧：`fileOpenPorts` 产出 `body` / `changes` / `patchTarget` 端口，所有入口共用同一份特殊类型与修饰键分派，点击动作、悬停标题、策略、词典与平台标签统一在此；`fileOpenFrame` 构造所有打开帧（含直接入口的 `diff: false` 与改动坐标）。完整矩阵见[文件路径设计](<../../docs/design-paths.md#文件打开入口的点击与悬停>)。
+- [fileOpenPort.ts](<fileOpenPort.ts>) — 所有按路径打开文件入口的纯构造与发帧：`fileOpenPorts` 产出 `body` / `changes` / `patchTarget` 端口，所有入口共用同一份特殊类型与修饰键分派，点击动作、悬停标题、策略、词典与平台标签统一在此；`openDirectoryInOS` 随 Ctrl/Cmd 或 Alt 标记目录的直接系统打开，`fileOpenFrame` 构造所有打开帧（含直接入口的 `diff: false` 与改动坐标）。完整矩阵见[文件路径设计](<../../docs/design-paths.md#文件打开入口的点击与悬停>)。
 - [fileOpenPolicyContext.ts](<fileOpenPolicyContext.ts>) — 文件打开端口的 React 组合：`useFileOpenPorts()` 根据当前类型清单、单击开关、词典与平台标签生成三个端口供组件共用；开关缺省关闭、普通单击只读副本，所有入口清单内特殊类型不受开关影响。
+- [pathInfo.ts](<pathInfo.ts>) — 文件链接悬停目标的异步信息：按执行世界范围批量请求宿主只读 stat，缓存文件 / 目录 / 缺失 / 不可用与目录工作区归属，并在范围或结果变化时通知 `useFileOpenPorts()` 重算标题。
 - [patchDiffJump.ts](<patchDiffJump.ts>) — 多文件 `apply_patch` 目标到下方 diff 的节点内导航：有可信本轮改动清单时按 `changesTurnRoot` 的记录根补全历史目标（旧 Host 缺 `cwd` 回退创建目录），只沿 `ToolRow` 链传根、不读最新 `workingDirectory`；无可靠根时只用整行目标的集体精确与唯一后缀证据，含 `..` 不猜。`patchTargetHunkIndexes` 一次建精确索引，仅在仍有未定案可点击目标需要后缀证据时建后缀索引，非补丁行或空目标不建；精确身份先为全部目标定案并占用两侧命中路径，删除目标以 `label` 参与占用但不产出结果，剩余目标只在后缀唯一且未被占用时认领，竞争同一 hunk 只让更具体后缀认领、同长度不猜，根同名文件不能抢走已定案移动目标源侧或删除 hunk。移动目标先目标后源路径，同路径多 hunk 取首条；Windows / UNC 大小写与分隔符等价，POSIX 保留大小写与反斜杠（根下 `\a.ts` 不等于 `a.ts`）。`revealDiffHunk` 滚动 `.diff-body`，`usePatchDiffPort` 把 hunks / targets / 历史根与分区 ref、跳转动作合成一个端口；目标单击与悬停规则仍走 `patchTarget` 端口。
 - [linkHovers.ts](<linkHovers.ts>) — 链接悬停的共用基础：按执行目录归一目标路径、外链完整地址，以及作者 title 与提示的合并。
 - [modifierLabel.ts](<modifierLabel.ts>) — 悬停文案的平台修饰键标签（Mac→Cmd，Win/Linux→Ctrl）；点击判据仍只看 ctrlKey / metaKey。

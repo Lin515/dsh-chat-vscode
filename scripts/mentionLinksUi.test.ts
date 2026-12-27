@@ -132,7 +132,7 @@ const sessionToken = (label: string, id: string): string =>
   console.log("mentionLinksUi: 文件引用渲染成行内链接 ✓");
 }
 
-// ---------- 2. 目录引用：同样可点，但提示是「展开目录」 ----------
+// ---------- 2. 目录引用：同样可点，提示说明工作区定位与 Ctrl/Cmd、Alt 直接打开 ----------
 {
   const html = render("整个 @src/ 目录都看一遍");
   assert.ok(
@@ -140,10 +140,17 @@ const sessionToken = (label: string, id: string): string =>
     `@src/ 必须渲染成可点链接（目录与文件是两种目标）：${html}`,
   );
   assert.ok(
-    html.includes(`title="src/\n${zh.mentionRevealFolder}"`),
-    "目录引用的悬停说明要先给完整路径，再用「展开目录」，不能与「打开文件」混用",
+    html.includes(`title="src/"`),
+    "目录引用等待宿主探测前只显示完整路径，不先混入普通文件或目录快捷键提示",
   );
-  console.log("mentionLinksUi: 目录引用用「展开目录」那一档提示 ✓");
+  posted.length = 0;
+  openMentionTarget({ kind: "directory", path: "src/" });
+  assert.deepEqual(posted, [{ type: "revealPath", path: "src/" }]);
+  posted.length = 0;
+  openMentionTarget({ kind: "directory", path: "src/" }, undefined, { openDirectoryInOS: true });
+  assert.deepEqual(posted, [{ type: "revealPath", path: "src/", openDirectoryInOS: true }]);
+  posted.length = 0;
+  console.log("mentionLinksUi: 目录引用用统一的目录打开提示 ✓");
 }
 
 // ---------- 2b. 清单内文件引用：完整路径 + 两行快捷键提示，以及两轴发帧 ----------

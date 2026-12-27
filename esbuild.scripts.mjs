@@ -233,6 +233,8 @@ const entries = {
   // 改动清单坐标关联（根内相对 / 根外绝对 / 规范化根只做确定关联）：必须登记
   "build/changes-path.test.mjs": "scripts/changesPath.test.ts",
   "build/file-links.test.mjs": "scripts/fileLinks.test.ts",
+  // 文件链接悬停目标信息（范围隔离 / 批量去重 / 迟到帧 / 坏回帧负缓存）：必须登记
+  "build/path-info.test.mjs": "scripts/pathInfo.test.ts",
   // 多文件补丁目标 → diff hunk 的路径匹配（相对 / Windows / POSIX / 移动 / 唯一后缀）
   "build/patch-diff-jump.test.mjs": "scripts/patchDiffJump.test.ts",
   // 正文文件链接普通单击的 plainClick 发帧（真组件 + 真点击事件链，离线 jsdom）

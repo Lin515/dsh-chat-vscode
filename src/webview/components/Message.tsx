@@ -6,7 +6,6 @@ import { post } from "../bridge";
 import { fileLinkPort, type FileLinkPort } from "../fileLinks";
 import { READ_FILE_INTENT, type MarkdownFileOpenPort } from "../fileOpenPort";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
-import { resolvedFilePath } from "../linkHovers";
 import { IconBranch } from "../icons";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
@@ -89,8 +88,9 @@ const USER_COLLAPSE_LINES = 5;
 
 /**
  * 一条引用链接的悬停说明：先给**完整路径**，再给正文文件打开端口产出的点击提示
- * （与正文锚点 / 行内代码链接同源）。目录与会话的去向见 `../texts` 的
- * `mentionRevealFolder` / `mentionOpenSession`。
+ * （与正文锚点 / 行内代码链接同源）。目录使用同一个端口的目录标题（含工作区内定位与
+ * Ctrl/Cmd、Alt 直接打开系统资源管理器的提示），会话的去向见 `../texts` 的
+ * `mentionOpenSession`。
  *
  * 文件引用只给路径与修饰键提示，**不写「打开这个文件」**：链接外观（蓝色、悬停
  * 下划线）已经说明单击能打开，再复述动作是噪音。
@@ -105,7 +105,7 @@ function mentionTitle(
     return fileOpen.title(cwd, target.path);
   }
   if (target.kind === "directory") {
-    return `${resolvedFilePath(cwd, target.path)}\n${texts.mentionRevealFolder}`;
+    return fileOpen.directoryTitle(cwd, target.path);
   }
   if (target.kind === "command") return texts.commandOpenMenu;
   return texts.mentionOpenSession;
@@ -157,10 +157,11 @@ function renderMentionText(
           className="mention-link"
           title={mentionTitle(texts, target, fileOpen, cwd)}
           onClick={(event) => {
-            // 已发出的 @文件 与正文锚点 / 行内代码共用同一个文件打开端口：
+            // 已发出的 @文件 / @目录 与正文锚点 / 行内代码共用同一个文件打开端口：
             // 清单内普通单击进入打开方式选择、Alt 只请求本机原件、Ctrl/Cmd 走系统默认程序；
-            // 清单外普通单击跟随普通单击偏好，Ctrl/Cmd 只读，Alt 只请求本机原件。
-            const action = target.kind === "file"
+            // 清单外普通单击跟随普通单击偏好，Ctrl/Cmd 只读，Alt 只请求本机原件；目录目标
+            // 由宿主按工作区内外分派，并在带上修饰键时直接打开系统资源管理器。
+            const action = target.kind === "file" || target.kind === "directory"
               ? fileOpen.action(event, target.path)
               : READ_FILE_INTENT;
             openMentionTarget(target, commandLinks.openMenu, action);

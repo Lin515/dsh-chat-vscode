@@ -693,7 +693,7 @@ export const MESSAGES = {
   // Host 原生打开 / reveal 没能完成，或执行世界读不到目标。两者都是中性措辞：
   // 路由层决定确切原因（桌面能力不可用、映射复核失败、权限或连接问题），
   // 这里不替它断言「文件被删除」。
-  hostOpenUnavailable: { zh: "Host 无法在桌面端打开此文件", en: "The Host could not open this file on the desktop" },
+  hostOpenUnavailable: { zh: "Host 无法在桌面端打开此路径", en: "The Host could not open this path on the desktop" },
   fileAccessUnavailable: { zh: "无法访问此文件，请检查权限及连接状态", en: "Cannot access this file. Check permissions and the connection." },
   remoteChangesUnavailable: {
     zh: "本轮改动快照只记录在 Host 本机，无法用于当前远端执行主机的文件对比",
@@ -1382,7 +1382,12 @@ export const MESSAGES = {
    * 一遍动作是噪音。目录与会话保留说明——它们的去向（资源管理器 / 新标签页）
    * 不是从链接外观能猜到的，点之前必须说清。
    */
-  mentionRevealFolder: { zh: "在资源管理器中展开这个目录", en: "Reveal this folder in the Explorer" },
+  folderSystemHint: {
+    zh: (modifier: string, alt: string) =>
+      `按住 ${modifier} 或 ${alt} 单击在系统资源管理器中打开`,
+    en: (modifier: string, alt: string) =>
+      `Hold ${modifier} or ${alt} and click to open in the system file manager`,
+  },
   mentionOpenSession: { zh: "在新标签页中打开这个会话", en: "Open this session in a new tab" },
   /**
    * 文件链接的本机原件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。

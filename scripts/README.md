@@ -128,6 +128,7 @@
 - [selectionRange.test.ts](<selectionRange.test.ts>) — 选区相交判据：折叠 / 跨边界 / 多 Range / 无 `intersectsNode` 回退 / detach，以及脱树 Range 不导航；不替代真实 DOM 验收。
 - [footnotes.test.ts](<footnotes.test.ts>) — GFM / mdast 脚注：首次与重复引用、缺定义、重复定义 last-wins、代码与转义、嵌套、仅有定义。
 - [fileLinks.test.ts](<fileLinks.test.ts>) — 正文文件链接三段链路（判定 / DOM 落地 / 样式）。
+- [pathInfo.test.ts](<pathInfo.test.ts>) — 文件链接悬停目标信息的离线范围与回帧：未就绪不发请求、在途去重、缓存命中、只认本次路径、换执行目录 / 工作区 / 连接 / 会话清缓存与迟到帧拒收、坏回帧负缓存。
 - [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
 - [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口与发帧：点击动作、悬停标题、策略、词典、平台标签，覆盖所有入口共用的文件链接分派（特殊类型普通单击固定 choose、Alt 只发 real:true、Ctrl/Cmd 交付 default、恒显示两档提示）、改动与补丁目标的跳转 / 看改动普通单击及修饰键打开、switch 关闭 / 开启下的悬停提示。
 - [patchDiffJump.test.ts](<patchDiffJump.test.ts>) — 多文件补丁目标到 diff hunk 的定位：绝对 / 相对、Windows / POSIX 路径、同一文件多 hunk、移动目标、无对应改动与唯一后缀认领。

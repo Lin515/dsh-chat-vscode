@@ -24,7 +24,11 @@ interface Frame {
   [key: string]: unknown;
 }
 
-type OpenExtra = { readonly real?: true; readonly openWith?: "choose" | "default" };
+type OpenExtra = {
+  readonly real?: true;
+  readonly openWith?: "choose" | "default";
+  readonly openDirectoryInOS?: true;
+};
 
 export async function run(): Promise<{ checks: number }> {
   let checks = 0;
@@ -43,6 +47,8 @@ export async function run(): Promise<{ checks: number }> {
   document.body.append(host);
   const root = createRoot(host);
   const texts = dictionaryFor("zh");
+  const alt = altLabel();
+  const modifier = modifierLabel();
   const render = (node: ReactNode, dictionary = texts): void => {
     flushSync(() => root.render(<TextsContext.Provider value={dictionary}>{node}</TextsContext.Provider>));
   };
@@ -121,13 +127,17 @@ export async function run(): Promise<{ checks: number }> {
    * 同样只请求本机原件。
    */
   const expectedBody = (list: boolean, policy: boolean, combo: Combo): OpenExtra => {
+    let intent: OpenExtra;
     if (combo.ctrl) {
-      if (list) return { openWith: "default" };
-      return combo.alt ? { real: true } : {};
+      intent = list ? { openWith: "default" } : combo.alt ? { real: true } : {};
+    } else if (combo.alt) {
+      intent = { real: true };
+    } else if (list) {
+      intent = { openWith: "choose" };
+    } else {
+      intent = policy ? { openWith: "choose", real: true } : { openWith: "choose" };
     }
-    if (combo.alt) return { real: true };
-    if (list) return { openWith: "choose" };
-    return policy ? { openWith: "choose", real: true } : { openWith: "choose" };
+    return combo.ctrl || combo.alt ? { ...intent, openDirectoryInOS: true } : intent;
   };
   const plainCombo = combos[0]!;
 
@@ -206,7 +216,7 @@ export async function run(): Promise<{ checks: number }> {
             [pdf, ...(policy ? [texts.readonlyCopyHint(modifierLabel())] : [texts.openRealFileHint(altLabel())])].join("\n"),
           `${policyLabel} 移除 PDF 后悬停按普通单击偏好只留一档：${manual.title}`,
         );
-        click(manual, { ctrlKey: true }, open(pdf, undefined), `${policyLabel} 移除 PDF 后 Ctrl 只读`);
+        click(manual, { ctrlKey: true }, open(pdf, undefined, { openDirectoryInOS: true }), `${policyLabel} 移除 PDF 后 Ctrl 只读`);
         click(
           manual,
           {},
@@ -232,8 +242,8 @@ export async function run(): Promise<{ checks: number }> {
             `${policyLabel} 清空清单后悬停按普通单击偏好只留一档：${source.title}`,
           );
         }
-        click(source, { metaKey: true }, open(code, undefined, enabled ? { openWith: "default" } : {}), `${policyLabel} 自定义类型 Cmd 随清单更新`);
-        click(source, { altKey: true }, open(code, undefined, { real: true }), `${policyLabel} 自定义类型 Alt 只请求本机原件`);
+        click(source, { metaKey: true }, open(code, undefined, enabled ? { openWith: "default", openDirectoryInOS: true } : { openDirectoryInOS: true }), `${policyLabel} 自定义类型 Cmd 随清单更新`);
+        click(source, { altKey: true }, open(code, undefined, { real: true, openDirectoryInOS: true }), `${policyLabel} 自定义类型 Alt 只请求本机原件`);
       }
     }
 
@@ -277,8 +287,6 @@ export async function run(): Promise<{ checks: number }> {
       }
     }
 
-    const alt = altLabel();
-    const modifier = modifierLabel();
     const directTitle = (path: string, policy: FileOpenPolicy) => [
       path,
       ...(offersOpenChoice(path, policy.extensions)
@@ -335,8 +343,8 @@ export async function run(): Promise<{ checks: number }> {
       <ToolCardBody card={{ kind: "web_search", answer: `[工具结果](${office})`, sources: [], truncated: false }} />,
     ));
     click(find(`a[href="${office}"]`), {}, open(office, undefined, { openWith: "choose" }), "工具结果 Office 链接普通单击进入打开方式选择");
-    click(find(`a[href="${office}"]`), { ctrlKey: true }, open(office, undefined, { openWith: "default" }), "工具结果 Office 链接 Ctrl+单击系统默认程序");
-    click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true }), "工具结果 Office 链接 Alt+单击本机原件");
+    click(find(`a[href="${office}"]`), { ctrlKey: true }, open(office, undefined, { openWith: "default", openDirectoryInOS: true }), "工具结果 Office 链接 Ctrl+单击系统默认程序");
+    click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true, openDirectoryInOS: true }), "工具结果 Office 链接 Alt+单击本机原件");
 
     const openNode = { open: true, openedWhileActive: false, setOpen: () => {} };
     const renderTool = (policy: FileOpenPolicy, tool: ToolCallView, patchRoot?: string): void => {

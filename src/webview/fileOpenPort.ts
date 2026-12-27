@@ -23,6 +23,7 @@
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
  */
 import { offersOpenChoice, type OpenWith } from "../shared/fileOpen";
+import type { FileLinkInfo } from "../shared/fileLinkInfo";
 import type { WebviewToHost } from "../shared/ipc";
 import { resolvedFilePath } from "./linkHovers";
 import { altLabel, modifierLabel } from "./modifierLabel";
@@ -41,10 +42,13 @@ export interface FileOpenModifiers {
  * - `real`：在 VS Code 中打开可编辑的本机原件（缺省 = 只读虚拟资源）；
  * - `openWith`：向宿主请求打开方式选择（`"choose"`），或直接用系统默认程序打开
  *   （`"default"`）。
+ * - `openDirectoryInOS`：目标最终被宿主识别为目录时，直接以系统资源管理器打开
+ *   （按住 Ctrl/Cmd 或 Alt）。对普通文件没有作用。
  */
 export interface FileOpenIntent {
   readonly real?: true;
   readonly openWith?: OpenWith;
+  readonly openDirectoryInOS?: true;
 }
 
 /** 只读虚拟资源（正文以外的入口与草稿）。 */
@@ -103,6 +107,8 @@ export interface FileOpenTexts {
   readonly openChangesHint: (alt: string) => string;
   /** 多文件补丁目标：普通单击跳转到下方对应改动。 */
   readonly patchTargetJumpHint: string;
+  /** 工作区内目录的悬停说明：按住 Ctrl/Cmd 或 Alt 直接打开系统资源管理器。 */
+  readonly folderSystemHint: (modifier: string, alt: string) => string;
 }
 
 interface FileOpenOptions {
@@ -111,6 +117,8 @@ interface FileOpenOptions {
   /** 缺省按当前 webview 的平台计算。 */
   readonly alt?: string;
   readonly modifier?: string;
+  /** 当前范围已解析出的链接目标信息；缺省时按未解析处理（普通文件提示）。 */
+  readonly linkInfo?: (path: string) => FileLinkInfo | undefined;
 }
 
 /** 按目标路径打开文件的端口：正文、辅助 Markdown 与所有直接打开按钮共用。 */
@@ -119,6 +127,8 @@ export interface MarkdownFileOpenPort {
   action(event: FileOpenModifiers | undefined, path: string): FileOpenIntent;
   /** 悬停标题：完整路径、附加说明与快捷键提示。 */
   title(cwd: string | undefined, path: string, details?: readonly string[]): string;
+  /** 已确认的目录目标：完整路径与目录打开提示。 */
+  directoryTitle(cwd: string | undefined, path: string): string;
   /**
    * 只挂修饰键动作的入口（行头、草稿等）使用的两行提示：不含展示路径。
    * `altHint` 可替换 Alt 一档的文案（例如技能节点的 `SKILL.md`）。
@@ -188,15 +198,19 @@ function fileOpenIntent(
 ): FileOpenIntent {
   const modifier = event.ctrlKey === true || event.metaKey === true;
   const special = offersOpenChoice(path, policy.extensions);
+  let intent: FileOpenIntent;
   if (modifier) {
-    if (special) return { openWith: "default" };
-    return event.altKey ? REAL_FILE_INTENT : READ_FILE_INTENT;
+    intent = special ? { openWith: "default" } : event.altKey ? REAL_FILE_INTENT : READ_FILE_INTENT;
+  } else if (event.altKey) {
+    // Alt 一律只请求 VS Code 本机原件，不再让宿主按 openWith 走记忆、询问或外部选择。
+    intent = REAL_FILE_INTENT;
+  } else if (special) {
+    // 清单内普通单击固定进入打开方式选择（不带 real），不跟随普通单击偏好。
+    intent = { openWith: "choose" };
+  } else {
+    intent = policy.realFileOnClick ? { openWith: "choose", real: true } : { openWith: "choose" };
   }
-  // Alt 一律只请求 VS Code 本机原件，不再让宿主按 openWith 走记忆、询问或外部选择。
-  if (event.altKey) return REAL_FILE_INTENT;
-  // 清单内普通单击固定进入打开方式选择（不带 real），不跟随普通单击偏好。
-  if (special) return { openWith: "choose" };
-  return policy.realFileOnClick ? { openWith: "choose", real: true } : { openWith: "choose" };
+  return modifier || event.altKey ? { ...intent, openDirectoryInOS: true } : intent;
 }
 
 /**
@@ -206,24 +220,50 @@ function fileOpenIntent(
  * 注入平台标签并核对各入口共用同一份规则。
  */
 export function fileOpenPorts({
-  policy, texts, alt = altLabel(), modifier = modifierLabel(),
+  policy, texts, alt = altLabel(), modifier = modifierLabel(), linkInfo,
 }: FileOpenOptions): FileOpenPorts {
   const { realFileOnClick } = policy;
   const copyHint = texts.readonlyCopyHint(modifier);
   const altHint = texts.openRealFileHint(alt);
   const defaultHint = texts.openWithDefaultHint(modifier);
+  const folderHint = texts.folderSystemHint(modifier, alt);
   const fileHints = (path: string): string[] => {
     if (offersOpenChoice(path, policy.extensions)) return [defaultHint, altHint];
     // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
     // 才需要说明 Ctrl/Cmd 仍可打开只读副本。
     return realFileOnClick ? [copyHint] : [altHint];
   };
+  const titleParts = (
+    display: string,
+    details: readonly string[],
+    path: string,
+    info: FileLinkInfo | undefined,
+    knownDirectory: boolean,
+  ): string[] => {
+    if (info?.kind === "directory") {
+      return [display, ...details, ...(info.inWorkspace === true ? [folderHint] : [])];
+    }
+    if (info?.kind === "missing" || info?.kind === "unavailable") return [display, ...details];
+    if (info?.kind === "file") return [display, ...details, ...fileHints(path)];
+    // 已知目录形式（结尾分隔符 / `@目录`）在探测回来前只显示路径，避免先亮出普通文件提示。
+    if (knownDirectory) return [display, ...details];
+    return [display, ...details, ...fileHints(path)];
+  };
 
   const body: MarkdownFileOpenPort = {
     action: (event = PLAIN_CLICK, path) => fileOpenIntent(event, path, policy),
     title(cwd, path, details = []) {
       const display = resolvedFilePath(cwd, path);
-      return [display, ...details, ...fileHints(path)].join("\n");
+      return titleParts(
+        display,
+        details,
+        path,
+        linkInfo?.(path),
+        /[\\/]$/u.test(path),
+      ).join("\n");
+    },
+    directoryTitle(cwd, path) {
+      return titleParts(resolvedFilePath(cwd, path), [], path, linkInfo?.(path), true).join("\n");
     },
     modifierHints(path, customAltHint) {
       const modifierHint = offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint;
@@ -252,7 +292,7 @@ export function fileOpenPorts({
       },
       title(displayPath, jumpable, path = displayPath) {
         if (!jumpable) {
-          return [displayPath, ...fileHints(path)].join("\n");
+          return titleParts(displayPath, [], path, linkInfo?.(path), false).join("\n");
         }
         return [
           displayPath,
@@ -295,5 +335,6 @@ export function fileOpenFrame(
     ...(extras.changes === undefined ? {} : { changes: extras.changes }),
     ...(intent.real ? { real: true } : {}),
     ...(intent.openWith ? { openWith: intent.openWith } : {}),
+    ...(intent.openDirectoryInOS ? { openDirectoryInOS: true } : {}),
   };
 }

@@ -1262,7 +1262,7 @@ export function Composer({
                   const span = scanCommandLinks(displayDraft, state.commands)
                     .find((item) => caret >= item.start && caret <= item.end);
                   commandLinks.openMenu(name, span && { start: span.start, end: span.end });
-                }, target.kind === "file"
+                }, target.kind === "file" || target.kind === "directory"
                   ? openFileLink.action(event, target.path)
                   : READ_FILE_INTENT);
               }}

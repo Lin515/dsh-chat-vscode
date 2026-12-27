@@ -374,9 +374,9 @@ console.log("fileLinks: 词表 = 本轮 produced ∪ deliverables ✓");
   });
   const composer = read("src", "webview", "components", "Composer.tsx");
   assert.ok(
-    /target\.kind === "file"\s*\n\s*\? openFileLink\.action\(event, target\.path\)\s*\n\s*: READ_FILE_INTENT/.test(composer) &&
+    /target\.kind === "file" \|\| target\.kind === "directory"\s*\n\s*\? openFileLink\.action\(event, target\.path\)\s*\n\s*: READ_FILE_INTENT/.test(composer) &&
       !/plainClick\s*:/.test(composer),
-    "草稿文件引用走文件链接分派，非文件目标仍只读",
+    "草稿文件与目录引用走文件链接分派，会话与命令目标仍只读",
   );
 }
 console.log("fileLinks: 宿主侧行号落位 + 相对路径解析 + 外链白名单 ✓");
@@ -438,16 +438,16 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   assert.strictEqual("extensions" in fileOpenPolicy(false), false, "缺省沿用默认清单");
   const customBody = ports(custom).body;
   assert.deepStrictEqual(customBody.action({ altKey: false }, "notes.md"), { openWith: "choose" });
-  assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "notes.md"), { openWith: "default" });
-  assert.deepStrictEqual(customBody.action({ altKey: false, metaKey: true }, "notes.md"), { openWith: "default" });
+  assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "notes.md"), { openWith: "default", openDirectoryInOS: true });
+  assert.deepStrictEqual(customBody.action({ altKey: false, metaKey: true }, "notes.md"), { openWith: "default", openDirectoryInOS: true });
   assert.deepStrictEqual(
     customBody.action({ altKey: true }, "notes.md"),
-    REAL_FILE_INTENT,
+    { real: true, openDirectoryInOS: true },
     "自定义启用类型 Alt 只请求 VS Code 本机原件，不带 openWith",
   );
-  assert.deepStrictEqual(customBody.action({ altKey: true }, "report.pdf"), REAL_FILE_INTENT);
-  assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), READ_FILE_INTENT);
-  assert.deepStrictEqual(customBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), REAL_FILE_INTENT);
+  assert.deepStrictEqual(customBody.action({ altKey: true }, "report.pdf"), { real: true, openDirectoryInOS: true });
+  assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openDirectoryInOS: true });
+  assert.deepStrictEqual(customBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), { real: true, openDirectoryInOS: true });
   assert.strictEqual(
     customBody.title(undefined, "notes.md"),
     ["notes.md", texts.openWithDefaultHint(modifier), texts.openRealFileHint(alt)].join("\n"),
@@ -460,8 +460,8 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   );
 
   const emptyBody = ports(fileOpenPolicy(false, [])).body;
-  assert.deepStrictEqual(emptyBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), READ_FILE_INTENT);
-  assert.deepStrictEqual(emptyBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), REAL_FILE_INTENT);
+  assert.deepStrictEqual(emptyBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openDirectoryInOS: true });
+  assert.deepStrictEqual(emptyBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), { real: true, openDirectoryInOS: true });
   assert.deepStrictEqual(
     emptyBody.action({ altKey: false }, "report.pdf"),
     { openWith: "choose" },
@@ -484,7 +484,7 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   );
   assert.deepStrictEqual(
     realBody.action({ altKey: true }, "notes.md"),
-    REAL_FILE_INTENT,
+    { real: true, openDirectoryInOS: true },
     "清单内 Alt 不因偏好打开而附带 openWith",
   );
   assert.deepStrictEqual(
@@ -504,7 +504,7 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   );
 
   const defaultBody = ports(fileOpenPolicy(false)).body;
-  assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openWith: "default" });
+  assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openWith: "default", openDirectoryInOS: true });
   assert.ok(defaultBody.title(undefined, "report.pdf").includes(texts.openWithDefaultHint(modifier)));
 }
 console.log("fileLinks: 特殊配置的启用类型驱动正文单击与悬停（清单内普通 choose 不带 real） ✓");

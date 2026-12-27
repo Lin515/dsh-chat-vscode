@@ -8,7 +8,7 @@
  * 缺省值刻意是「单击只读副本」：没有 Provider 的离线渲染（测试、预览夹具）与
  * 配置关闭时行为一致，不会因为漏挂 Provider 就悄悄改成本机原件。
  */
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import {
   DEFAULT_FILE_OPEN_POLICY,
   fileOpenPorts,
@@ -16,6 +16,11 @@ import {
   type FileOpenPorts,
 } from "./fileOpenPort";
 import { altLabel, modifierLabel } from "./modifierLabel";
+import {
+  fileLinkInfoVersion,
+  lookupFileLinkInfo,
+  subscribeFileLinkInfo,
+} from "./pathInfo";
 import { useTexts } from "./texts";
 
 /** 当前树生效的文件链接策略。 */
@@ -33,8 +38,13 @@ export function useFileOpenPorts(): FileOpenPorts {
   const texts = useTexts();
   const alt = altLabel();
   const modifier = modifierLabel();
+  const pathInfoVersion = useSyncExternalStore(
+    subscribeFileLinkInfo,
+    fileLinkInfoVersion,
+    fileLinkInfoVersion,
+  );
   return useMemo(
-    () => fileOpenPorts({ policy, texts, alt, modifier }),
-    [policy, texts, alt, modifier],
+    () => fileOpenPorts({ policy, texts, alt, modifier, linkInfo: lookupFileLinkInfo }),
+    [policy, texts, alt, modifier, pathInfoVersion],
   );
 }

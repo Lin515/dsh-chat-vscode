@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import { panelTabTitle } from "../shared/chat";
@@ -35,6 +35,7 @@ import type {
   TodoView,
 } from "../shared/chat";
 import type { ChangeCoordinates, HostToWebview, SharedPanel, WebviewToHost } from "../shared/ipc";
+import type { FileLinkInfo } from "../shared/fileLinkInfo";
 import type { ManagedWorkspace } from "../shared/workspaceManagement";
 import {
   applyToolbarPreferenceAction,
@@ -12340,6 +12341,7 @@ export class ChatController implements vscode.Disposable {
           message.changes,
           message.real === true,
           message.openWith,
+          message.openDirectoryInOS === true,
         );
         break;
       }
@@ -12350,9 +12352,8 @@ export class ChatController implements vscode.Disposable {
 
       case "revealPath": {
         // 目录引用（用户消息里的 `@目录`）：解析口径与 openFile 完全一致
-        // （引用上原样拼写 + 会话工作目录），只是动作换成 VS Code 自己的「在资源管理器
-        // 中展开」。不复用 openFile——那条路是开文件，拿目录去开会报「文件不存在」。
-        await this.revealPath(viewId, message.path);
+        // （引用上原样拼写 + 会话工作目录），动作按 VS Code 工作区内外与修饰键分派。
+        await this.revealPath(viewId, message.path, message.openDirectoryInOS === true);
         break;
       }
 
@@ -13068,6 +13069,81 @@ export class ChatController implements vscode.Disposable {
           );
         }
         this.emitToView(viewId, { type: "images/resolved", ...responseScope, urls: result.urls });
+        break;
+      }
+
+      case "resolveFileLinks": {
+        // 文件链接悬停的目标探测：只读 stat，不打开任何目标。路径口径与 openFile 的
+        // link 请求一致；新 Host 的 not-regular-file 详情直接区分目录与其它非普通项，
+        // 旧 Host 仅在本机执行世界用宿主目录检查补判。
+        if (
+          !Number.isSafeInteger(message.requestId) || message.requestId < 1 ||
+          !Array.isArray(message.paths) || !message.paths.every((path) => typeof path === "string") ||
+          (message.connectionId !== null && typeof message.connectionId !== "string") ||
+          typeof message.sessionId !== "string"
+        ) break;
+        const unresolved = (): Record<string, FileLinkInfo> =>
+          Object.fromEntries(message.paths.map((path) => [path, { kind: "unavailable" as const }]));
+        const responseScope = {
+          requestId: message.requestId,
+          connectionId: message.connectionId,
+          sessionId: message.sessionId,
+        };
+        const scope = this.scopeOfView(viewId);
+        const client = this.client;
+        const access = this.hostFiles;
+        if (
+          !scope || !client || !access ||
+          message.connectionId !== access.connectionId || message.sessionId !== scope.sessionId
+        ) {
+          this.emitToView(viewId, { type: "images/scope", connectionId: access?.connectionId ?? null });
+          this.emitToView(viewId, { type: "fileLinks/resolved", ...responseScope, items: unresolved() });
+          break;
+        }
+        const sessionId = scope.sessionId;
+        const hostId = scope.workingDirectoryHost?.id;
+        const hostGeneration = scope.executionHostGeneration;
+        const binding = this.viewBindingOf(viewId);
+        const local = this.hasLocalDsh();
+        const unique = [...new Set(message.paths)];
+        const classify = async (path: string): Promise<FileLinkInfo> => {
+          const openPath = this.sessionFilePath(scope, path);
+          const location = hostId === undefined ? openPath : { path: openPath, hostId };
+          try {
+            await access.stat(sessionId, location);
+            return { kind: "file" };
+          } catch (error) {
+            if (error instanceof HostFileError && error.reason === "absent") return { kind: "missing" };
+            if (error instanceof HostFileError && error.reason === "not-file") {
+              const nonRegular = error.nonRegularKind;
+              const directory = nonRegular === "directory" ||
+                (hostId === undefined && nonRegular !== "other" && local && await isLocalDirectory(openPath));
+              if (directory) {
+                return {
+                  kind: "directory",
+                  inWorkspace: hostId === undefined && local && this.localWorkspaceFolder(openPath) !== undefined,
+                };
+              }
+            }
+            return { kind: "unavailable" };
+          }
+        };
+        const classified = await Promise.all(unique.map(classify));
+        if (
+          this.client !== client ||
+          this.hostFiles !== access ||
+          this.viewSessions.get(viewId) !== sessionId ||
+          this.viewBindingOf(viewId) !== binding ||
+          this.scopeOfView(viewId) !== scope ||
+          scope.executionHostGeneration !== hostGeneration
+        ) {
+          this.emitToView(viewId, { type: "fileLinks/resolved", ...responseScope, items: unresolved() });
+          break;
+        }
+        const items = Object.fromEntries(
+          unique.map((path, index) => [path, classified[index]!]),
+        ) as Record<string, FileLinkInfo>;
+        this.emitToView(viewId, { type: "fileLinks/resolved", ...responseScope, items });
         break;
       }
 
@@ -15634,6 +15710,7 @@ export class ChatController implements vscode.Disposable {
     changes?: ChangeCoordinates,
     real = false,
     openWith?: unknown,
+    openDirectoryInOS = false,
   ): Promise<void> {
     const notifySession = viewId ? this.viewSessions.get(viewId) : undefined;
     const client = this.client;
@@ -15737,6 +15814,30 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     if (target.kind === "unavailable") {
+      // `workspaceFiles.stat` 对目录报 not-file（不是删除），新 Host 的详情直接给出
+      // `kind`；旧 Host 缺详情时只在本机执行世界用宿主目录检查补判。远端执行主机
+      // 的目录仍拒绝本机桌面动作并明确提示，不做本机同名路径探测。
+      if (target.error instanceof HostFileError && target.error.reason === "not-file") {
+        const nonRegular = target.error.nonRegularKind;
+        const directory = nonRegular === "directory" ||
+          (hostId === undefined && nonRegular !== "other" && this.hasLocalDsh() &&
+            await isLocalDirectory(openPath));
+        if (directory) {
+          if (!stillCurrent()) return;
+          if (hostId !== undefined || scope?.workingDirectoryHost) {
+            this.log(`[open] 远端执行主机的目录不能在本地资源管理器打开：${openPath}`);
+            this.notify({
+              sessionId: notifySession ?? sessionId,
+              level: "warn",
+              kind: "remoteRevealUnavailable",
+              text: "@remoteRevealUnavailable",
+            });
+            return;
+          }
+          await this.openDirectoryTarget(viewId, sessionId, openPath, openDirectoryInOS, stillCurrent);
+          return;
+        }
+      }
       // 读不出来 ≠ 已删除：权限 / 离线 / 未知错误给中性提示，不能宣称内容丢失。
       this.log(`[open] 暂时读不到执行世界路径 ${openPath}：${describeHostFileError(target.error)}`);
       if (viewId) {
@@ -16221,16 +16322,86 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 「在资源管理器中展开这个目录」（用户消息里的 `@目录` 引用点开时走这条）。
+   * 本机 VS Code 工作区是否包含这个绝对目录。
    *
-   * Host 的原生打开端点只接受 Host 进程能复核的绝对路径。相对目录按**当前有效
-   * 工作区根**做纯字符串拼接：`executionCwdOf` 读 `workingDirectory` 投影（会话在
-   * 这一轮里可能已经切过目录），缺投影时按原规则回退会话创建目录。目录引用是用户
-   * 此刻点开的动作，不是历史轮次的记录目标，所以不按历史清单根解析。拼接结果原样
-   * 交给 Host 复核映射；不用扩展进程 cwd 或 VS Code 工作区，也不拿 stat 文件接口
-   * 去查目录（目录与普通文件的打开是两条动作）。缺目录时明确报不可定位，不猜本机路径。
+   * 只有本机执行世界的目录才用于 VS Code 资源管理器定位；执行世界身份与工作区是否
+   * 对应由调用方先按执行目录和 `hasLocalDsh()` 判定。包含性按宿主平台路径比较，
+   * 不访问磁盘、不解析符号链接。
    */
-  private async revealPath(viewId: string, path: string): Promise<void> {
+  private localWorkspaceFolder(path: string): vscode.WorkspaceFolder | undefined {
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      const rel = relative(folder.uri.fsPath, path);
+      const first = rel.split(/[\\/]/u)[0];
+      if (rel === "" || (first !== ".." && !isAbsolute(rel))) return folder;
+    }
+    return undefined;
+  }
+
+  /**
+   * VS Code 资源管理器定位用的 URI。
+   *
+   * 本机根用 `Uri.file`；远端窗口里的工作区根保留其 scheme / authority，只替换路径，
+   * 否则资源管理器会把目标当成另一个工作区之外的文件。
+   */
+  private workspaceExplorerUri(folder: vscode.WorkspaceFolder, path: string): vscode.Uri {
+    if (folder.uri.scheme === "file") return vscode.Uri.file(path);
+    const rel = relative(folder.uri.fsPath, path).replace(/\\/gu, "/");
+    if (rel === "") return folder.uri;
+    return folder.uri.with({ path: `${folder.uri.path.replace(/\/+$/u, "")}/${rel}` });
+  }
+
+  /**
+   * 打开一个已经确认存在的目录。
+   *
+   * 普通单击且目录位于本机 VS Code 工作区内时，让资源管理器定位到该目录；工作区外
+   * 直接以系统资源管理器打开目录。按住 Ctrl/Cmd 或 Alt（`openInOS`）时无论是否在
+   * 工作区内，都直接以系统资源管理器打开目录。系统打开仍交给 Host 校验路径映射。
+   */
+  private async openDirectoryTarget(
+    viewId: string | undefined,
+    sessionId: string,
+    absolutePath: string,
+    openInOS: boolean,
+    stillCurrent: () => boolean,
+  ): Promise<void> {
+    if (!stillCurrent()) return;
+    const folder = this.hasLocalDsh() ? this.localWorkspaceFolder(absolutePath) : undefined;
+    if (folder !== undefined && !openInOS) {
+      try {
+        await vscode.commands.executeCommand(
+          "revealInExplorer",
+          this.workspaceExplorerUri(folder, absolutePath),
+        );
+        if (!stillCurrent()) return;
+        this.log(`[open] 已在 VS Code 资源管理器中定位目录：${absolutePath}`);
+      } catch (error) {
+        if (!stillCurrent()) return;
+        this.log(`[open] VS Code 资源管理器定位失败 ${absolutePath}：${this.describeError(error)}`);
+        if (viewId !== undefined) {
+          this.notify({
+            sessionId,
+            level: "warn",
+            kind: "hostOpenUnavailable",
+            text: "@hostOpenUnavailable",
+          });
+        }
+      }
+      return;
+    }
+    const client = this.client;
+    if (!client || !stillCurrent()) return;
+    await this.openDirectoryThroughHost(client, absolutePath, sessionId, viewId, stillCurrent);
+  }
+
+  /**
+   * 「打开这个目录」（用户消息里的 `@目录` 引用与最终 stat 为目录的文件链接共用）。
+   *
+   * 相对目录按**当前有效执行目录**做纯字符串拼接：`executionCwdOf` 读
+   * `workingDirectory` 投影（会话在这一轮里可能已经切过目录），缺投影时按原规则
+   * 回退会话创建目录。目录引用是用户此刻点开的动作，不是历史轮次的记录目标，所以
+   * 不按历史清单根解析。缺目录时明确报不可定位，不猜本机路径。
+   */
+  private async revealPath(viewId: string, path: string, openInOS = false): Promise<void> {
     const scope = this.scopeOfView(viewId);
     const sessionId = scope?.sessionId;
     const client = this.client;
@@ -16251,48 +16422,77 @@ export class ChatController implements vscode.Disposable {
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
       return;
     }
-    await this.revealThroughHost(client, absolute, sessionId, viewId);
+    const binding = this.viewBindingOf(viewId);
+    const access = this.hostFiles;
+    const stillCurrent = (): boolean =>
+      this.client === client &&
+      this.hostFiles === access &&
+      this.viewBindingOf(viewId) === binding &&
+      this.viewSessions.get(viewId) === sessionId;
+    if (this.hasLocalDsh()) {
+      if (!await isLocalDirectory(absolute)) {
+        if (!stillCurrent()) return;
+        this.log(`[reveal] 本机目录不存在或不是目录：${absolute}`);
+        this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
+        return;
+      }
+      if (!stillCurrent()) return;
+      await this.openDirectoryTarget(viewId, sessionId, absolute, openInOS, stillCurrent);
+      return;
+    }
+    // 非本机连接无法判断 VS Code 工作区是否对应它的执行世界：按工作区外处理，
+    // 由 Host 校验映射后直接以系统资源管理器打开。
+    await this.openDirectoryThroughHost(client, absolute, sessionId, viewId, stillCurrent);
   }
 
   /**
-   * 调 Host 的原生 reveal（在文件管理器中定位目录）。
+   * 调 Host 的原生打开端点，在系统文件管理器中打开一个目录。
    *
    * `canOpenHostPath()` 只决定「这个 Host 有没有桌面能力」；真正的路径映射由
    * `openHostPath()` 在 Host 内复核。客户端不按 loopback、本机同名文件或
    * `Uri.file` 推断它能在本机打开。失败提示必须带**发起这一刻**的会话归属：
    * 用户切走后不能把失败画进新会话。
    */
-  private async revealThroughHost(
+  private async openDirectoryThroughHost(
     client: DshClient,
     absolutePath: string,
     sessionId: string,
-    viewId: string,
+    viewId: string | undefined,
+    stillCurrent: () => boolean,
   ): Promise<void> {
-    const binding = this.viewBindingOf(viewId);
+    const binding = viewId === undefined ? undefined : this.viewBindingOf(viewId);
     try {
       const canOpen = await client.canOpenHostPath();
-      if (this.client !== client || this.viewBindingOf(viewId) !== binding ||
-          this.viewSessions.get(viewId) !== sessionId) return;
+      if (!stillCurrent()) return;
+      if (this.client !== client ||
+          (viewId !== undefined &&
+            (this.viewBindingOf(viewId) !== binding || this.viewSessions.get(viewId) !== sessionId))) return;
       if (canOpen !== true) {
-        this.log(`[reveal] Host 没有原生桌面能力，拒绝本机代展开：${absolutePath}`);
+        this.log(`[open] Host 没有原生桌面能力，拒绝本机打开目录：${absolutePath}`);
+        if (viewId !== undefined) {
+          this.notify({
+            sessionId,
+            level: "warn",
+            kind: "hostOpenUnavailable",
+            text: "@hostOpenUnavailable",
+          });
+        }
+        return;
+      }
+      await client.openHostPath(absolutePath, "open");
+      if (!stillCurrent()) return;
+      this.log(`[open] 已请求 Host 在系统资源管理器中打开目录：${absolutePath}`);
+    } catch (error) {
+      this.log(`[open] Host 打开目录失败 ${absolutePath}：${this.describeError(error)}`);
+      if (!stillCurrent()) return;
+      if (viewId !== undefined) {
         this.notify({
           sessionId,
           level: "warn",
           kind: "hostOpenUnavailable",
           text: "@hostOpenUnavailable",
         });
-        return;
       }
-      await client.openHostPath(absolutePath, "reveal");
-      this.log(`[reveal] 已请求 Host 展开：${absolutePath}`);
-    } catch (error) {
-      this.log(`[reveal] Host 展开失败 ${absolutePath}：${this.describeError(error)}`);
-      this.notify({
-        sessionId,
-        level: "warn",
-        kind: "hostOpenUnavailable",
-        text: "@hostOpenUnavailable",
-      });
     }
   }
 

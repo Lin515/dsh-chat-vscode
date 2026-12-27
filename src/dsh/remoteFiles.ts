@@ -107,6 +107,8 @@ export class HostFileError extends Error {
     readonly reason: HostFileFailureReason,
     message: string,
     readonly code?: string,
+    /** `workspace-file/not-regular-file` 的宿主详情类型；旧宿主缺详情时 undefined。 */
+    readonly nonRegularKind?: "directory" | "symlink" | "other",
   ) {
     super(message);
     this.name = "HostFileError";
@@ -496,7 +498,14 @@ function errorFromTransport(error: unknown): HostFileError {
     return new HostFileError("absent", message, String(code));
   }
   if (code === "workspace-file/not-regular-file") {
-    return new HostFileError("not-file", message, String(code));
+    const details = (error as { details?: unknown } | undefined)?.details;
+    const rawKind = typeof details === "object" && details !== null
+      ? (details as { kind?: unknown }).kind
+      : undefined;
+    const kind = rawKind === "directory" || rawKind === "symlink" || rawKind === "other"
+      ? rawKind
+      : undefined;
+    return new HostFileError("not-file", message, String(code), kind);
   }
   if (code === "workspace-file/not-text") {
     return new HostFileError("not-text", message, String(code));

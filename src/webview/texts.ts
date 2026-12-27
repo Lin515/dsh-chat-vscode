@@ -647,7 +647,6 @@ export interface Texts {
    * 文件引用不给「打开这个文件」——链接外观已经说明单击能打开；目录与会话保留
    * 去向说明（资源管理器 / 新标签页），那不是从外观猜得到的。
    */
-  mentionRevealFolder: string;
   mentionOpenSession: string;
   /**
    * 文件链接的本机原件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
@@ -656,6 +655,8 @@ export interface Texts {
   openRealFileHint: (alt: string) => string;
   /** 清单内特殊类型文件：按住 Ctrl/Cmd 单击，用系统默认程序打开本机原件。 */
   openWithDefaultHint: (modifier: string) => string;
+  /** 工作区内目录的悬停说明：Ctrl/Cmd 或 Alt 直接打开系统资源管理器。 */
+  folderSystemHint: (modifier: string, alt: string) => string;
   /**
    * **草稿区**的引用提示（输入框的 title）：Alt 打开本机原件，Ctrl/Cmd 打开引用。
    * 两个参数分别是平台 Alt 标签与 Ctrl/Cmd 标签。

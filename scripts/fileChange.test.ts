@@ -17,7 +17,7 @@ import {
 } from "../src/dsh/fileChange";
 import { HostFileAccess, isExecutionWorldAbsolute, sameExecutionPath } from "../src/dsh/remoteFiles";
 import { SessionScope } from "../src/dsh/scope";
-import { executedCommands } from "./vscodeTestStub";
+import { executedCommands, workspace } from "./vscodeTestStub";
 
 // ---------- 1. 只有明确 absent 才画删除线 ----------
 {
@@ -134,7 +134,7 @@ console.log("fileChange: controller / provider 接线（无本机 stat / git 回
 
 // 动态 import：让 alias（esbuild 打包期）把 controller 依赖的 vscode 换成 stub。
 const { ChatController } = await import("../src/dsh/controller");
-const { mkdtempSync } = await import("node:fs");
+const { mkdirSync, mkdtempSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 
 const REVEAL_SESSION = "session-reveal-root";
@@ -228,7 +228,7 @@ function revealHarness(options: { workingDirectory?: string; creationCwd?: strin
   const h = revealHarness({ workingDirectory: REVEAL_EXECUTION });
   await h.controller.handle({ type: "revealPath", path: "sub/dir" } as never, "v1");
   assert.strictEqual(h.opened.length, 1, "要请求一次 Host 原生展开");
-  assert.strictEqual(h.opened[0]!.action, "reveal");
+  assert.strictEqual(h.opened[0]!.action, "open");
   assert.ok(
     sameExecutionPath(h.opened[0]!.path, join(REVEAL_EXECUTION, "sub", "dir")),
     `相对目录按当前执行目录解析，实际 ${h.opened[0]!.path}`,
@@ -284,6 +284,8 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
   interface PathHarness {
     controller: InstanceType<typeof ChatController>;
     requests: { method: string; args: Record<string, unknown> }[];
+    opened: { path: string; action?: string }[];
+    frames: Array<{ type?: unknown; [key: string]: unknown }>;
     scope: SessionScope;
     notifications: { pendingCount(): number };
     openFollow(): void;
@@ -293,9 +295,16 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     workingDirectory?: string;
     creationCwd?: string | null;
     missing?: readonly string[];
+    directories?: readonly string[];
+    local?: boolean;
   }): PathHarness {
     const controller = fileController();
     const requests: { method: string; args: Record<string, unknown> }[] = [];
+    const opened: { path: string; action?: string }[] = [];
+    const frames: Array<{ type?: unknown; [key: string]: unknown }> = [];
+    controller.subscribe((target, frame) => {
+      if (target === "v1") frames.push(frame as { type?: unknown; [key: string]: unknown });
+    });
     const client = {
       async request(method: string, args: Record<string, unknown>) {
         requests.push({ method, args });
@@ -304,7 +313,20 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         const path = (args.location as { path?: unknown } | undefined)?.path;
         assert.strictEqual(typeof path, "string", "workspaceFiles/stat 的目标在 location.path");
         if (options.missing?.includes(path)) throw { code: "workspace-file/not-found" };
+        if (options.directories?.includes(path)) {
+          throw {
+            code: "workspace-file/not-regular-file",
+            details: { path, kind: "directory" },
+          };
+        }
         return { absolutePath: path, version: "v1", bytes: 1 };
+      },
+      async canOpenHostPath() {
+        return true;
+      },
+      async openHostPath(path: string, action?: "open" | "reveal") {
+        opened.push({ path, ...(action === undefined ? {} : { action }) });
+        return undefined;
       },
       async getJson() {
         return undefined;
@@ -332,6 +354,9 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     };
     internals.connection = "connected";
     internals.client = client;
+    if (options.local === true) {
+      (internals as { target?: unknown }).target = { kind: "internal", mayStart: false };
+    }
     internals.hostFiles = new HostFileAccess(client as never);
     const scope = new SessionScope(SESSION);
     scope.workingDirectory = options.workingDirectory;
@@ -346,6 +371,8 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     return {
       controller,
       requests,
+      opened,
+      frames,
       scope,
       notifications,
       openFollow: () => internals.openScopeFollow(scope),
@@ -451,6 +478,166 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     const absolute = join(EXEC, "known.ts");
     await h.controller.handle({ type: "openFile", path: absolute } as never, "v1");
     assert.strictEqual(lastStatPath(h), absolute, "无根时仍接受绝对路径");
+  }
+
+  // (e) 最终 stat 为目录的文件链接 / @目录：按 VS Code 工作区内外与修饰键分派。
+  //     w 是 VS Code 工作区根；outsideDir 在另一个临时目录，不在工作区内。
+  {
+    const insideDir = join(EXEC, "docs");
+    const outsideDir = join(CREATE, "outside");
+    mkdirSync(insideDir, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    const previousFolders = workspace.workspaceFolders;
+    workspace.workspaceFolders = [
+      { uri: { fsPath: EXEC, scheme: "file", path: EXEC } } as never,
+    ];
+    try {
+      const folder = { workingDirectory: EXEC, creationCwd: CREATE, local: true } as const;
+      const insideStatPath = join(EXEC, "docs");
+      const outsideStatPath = outsideDir;
+
+      // 工作区内普通文件链接单击：资源管理器定位，不打开文件编辑器，也不请求系统打开。
+      {
+        const h = pathHarness({ ...folder, directories: [insideStatPath] });
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "openFile", path: "docs", link: true } as never, "v1");
+        assert.deepStrictEqual(h.opened, [], "工作区内目录单击不直接交给系统资源管理器");
+        assert.ok(
+          executedCommands.slice(before).includes("revealInExplorer"),
+          "工作区内目录单击应在 VS Code 资源管理器中定位",
+        );
+        assert.ok(
+          !executedCommands.slice(before).includes("vscode.open"),
+          "目录不能当普通文件交给 vscode.open",
+        );
+        assert.strictEqual(h.notifications.pendingCount(), 0);
+      }
+
+      // 工作区内 Ctrl/Cmd 或 Alt：直接以系统资源管理器打开目录。
+      {
+        const h = pathHarness({ ...folder, directories: [insideStatPath] });
+        const before = executedCommands.length;
+        await h.controller.handle(
+          { type: "openFile", path: "docs", link: true, openDirectoryInOS: true } as never,
+          "v1",
+        );
+        assert.strictEqual(h.opened.length, 1);
+        assert.strictEqual(h.opened[0]!.action, "open");
+        assert.ok(sameExecutionPath(h.opened[0]!.path, insideStatPath));
+        assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+      }
+
+      // 工作区外普通单击：直接以系统资源管理器打开目录。
+      {
+        const h = pathHarness({ ...folder, directories: [outsideStatPath] });
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "openFile", path: outsideDir, link: true } as never, "v1");
+        assert.strictEqual(h.opened.length, 1);
+        assert.strictEqual(h.opened[0]!.action, "open");
+        assert.ok(sameExecutionPath(h.opened[0]!.path, outsideDir));
+        assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+      }
+
+      // 普通文件链接仍走原来的文件打开链路。
+      {
+        const h = pathHarness(folder);
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "openFile", path: join(EXEC, "inside.ts"), link: true } as never, "v1");
+        assert.deepStrictEqual(h.opened, [], "普通文件不触发目录打开");
+        assert.ok(executedCommands.slice(before).includes("vscode.open"), "普通文件仍由 vscode.open 打开");
+      }
+
+      // 已知 @目录：普通单击按工作区内外分派，带修饰键时直接系统打开。
+      {
+        const h = pathHarness(folder);
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "revealPath", path: "docs" } as never, "v1");
+        assert.deepStrictEqual(h.opened, []);
+        assert.ok(executedCommands.slice(before).includes("revealInExplorer"), "@目录在内应定位到 VS Code 资源管理器");
+      }
+      {
+        const h = pathHarness(folder);
+        await h.controller.handle({ type: "revealPath", path: outsideDir } as never, "v1");
+        assert.strictEqual(h.opened.length, 1);
+        assert.strictEqual(h.opened[0]!.action, "open", "@目录在外应直接系统打开");
+      }
+      {
+        const h = pathHarness(folder);
+        const before = executedCommands.length;
+        await h.controller.handle(
+          { type: "revealPath", path: "docs", openDirectoryInOS: true } as never,
+          "v1",
+        );
+        assert.strictEqual(h.opened.length, 1);
+        assert.strictEqual(h.opened[0]!.action, "open", "@目录带修饰键应直接系统打开");
+        assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+      }
+
+      // 远端执行主机上的目录：stat 详情确认为目录后仍拒绝本机桌面动作，不猜同名路径。
+      {
+        const h = pathHarness({ workingDirectory: EXEC, directories: [insideStatPath] });
+        h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "openFile", path: "docs", link: true } as never, "v1");
+        assert.deepStrictEqual(h.opened, [], "远端目录不交给 Host 桌面的系统资源管理器");
+        assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+        assert.strictEqual(h.notifications.pendingCount(), 1);
+      }
+
+      // 悬停目标探测：一次批量 stat 返回文件 / 工作区内外目录 / 缺失，不打开任何目标。
+      {
+        const missingFile = join(EXEC, "missing.ts");
+        const regularFile = join(EXEC, "inside.ts");
+        const h = pathHarness({
+          ...folder,
+          directories: [insideStatPath, outsideStatPath],
+          missing: [missingFile],
+        });
+        const access = (h.controller as unknown as { hostFiles?: HostFileAccess }).hostFiles;
+        assert.ok(access);
+        h.frames.length = 0;
+        const commandsBefore = executedCommands.length;
+        await h.controller.handle({
+          type: "resolveFileLinks",
+          requestId: 7,
+          connectionId: access.connectionId,
+          sessionId: SESSION,
+          paths: ["docs", outsideDir, regularFile, missingFile],
+        } as never, "v1");
+        const frame = h.frames.find((entry) => entry.type === "fileLinks/resolved");
+        assert.ok(frame, "应回传 fileLinks/resolved");
+        assert.deepStrictEqual(frame.items, {
+          docs: { kind: "directory", inWorkspace: true },
+          [outsideDir]: { kind: "directory", inWorkspace: false },
+          [regularFile]: { kind: "file" },
+          [missingFile]: { kind: "missing" },
+        });
+        assert.deepStrictEqual(h.opened, [], "悬停探测不触发任何打开动作");
+        assert.ok(
+          !executedCommands.slice(commandsBefore).some((command) => command === "revealInExplorer" || command === "vscode.open"),
+          "悬停探测不调用打开命令",
+        );
+      }
+      {
+        const h = pathHarness({ workingDirectory: EXEC, directories: [insideStatPath] });
+        h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
+        const access = (h.controller as unknown as { hostFiles?: HostFileAccess }).hostFiles;
+        assert.ok(access);
+        h.frames.length = 0;
+        await h.controller.handle({
+          type: "resolveFileLinks",
+          requestId: 8,
+          connectionId: access.connectionId,
+          sessionId: SESSION,
+          paths: ["docs"],
+        } as never, "v1");
+        const frame = h.frames.find((entry) => entry.type === "fileLinks/resolved");
+        assert.ok(frame);
+        assert.deepStrictEqual(frame.items, { docs: { kind: "directory", inWorkspace: false } });
+      }
+    } finally {
+      workspace.workspaceFolders = previousFolders;
+    }
   }
 }
 console.log("fileChange: 非链接 openFile / 芯片分类 / 附件回退在 RPC 前解析绝对路径（执行目录优先，缺投影回退创建目录，绝对不改写，无基准不发 RPC）✓");

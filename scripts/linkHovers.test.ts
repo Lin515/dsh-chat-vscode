@@ -14,6 +14,7 @@
  */
 import assert from "node:assert";
 import { FILE_OPEN_EXTENSIONS, offersOpenChoice } from "../src/shared/fileOpen";
+import type { FileLinkInfo } from "../src/shared/fileLinkInfo";
 import {
   fileOpenFrame,
   fileOpenPolicy,
@@ -38,6 +39,9 @@ const on = fileOpenPolicy(true);
 const zhOff = fileOpenPorts({ policy: off, texts: zh, ...ctrlLabels });
 const zhOn = fileOpenPorts({ policy: on, texts: zh, ...ctrlLabels });
 const enMac = fileOpenPorts({ policy: off, texts: en, ...cmdLabels });
+const folderHint = zh.folderSystemHint("Ctrl", "Alt");
+const folderHintCmd = zh.folderSystemHint("Cmd", "Option");
+const folderHintEn = en.folderSystemHint("Cmd", "Option");
 
 // ---------- 1. 共用清单：原 16 种 Office/WPS + HTML 家族 + PDF/EPUB ----------
 {
@@ -134,10 +138,10 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
         assert.deepStrictEqual(body.action(key, path), { openWith: "choose" });
       }
       for (const key of [ctrl, meta, ctrlShift, metaShift, ctrlAlt, metaAlt]) {
-        assert.deepStrictEqual(body.action(key, path), { openWith: "default" });
+        assert.deepStrictEqual(body.action(key, path), { openWith: "default", openDirectoryInOS: true });
       }
       for (const key of [alt, altShift]) {
-        assert.deepStrictEqual(body.action(key, path), REAL_FILE_INTENT);
+        assert.deepStrictEqual(body.action(key, path), { real: true, openDirectoryInOS: true });
         assert.ok(!("openWith" in body.action(key, path)), "Alt 直接走本机原件，不再带 openWith");
       }
     }
@@ -150,13 +154,13 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
       assert.deepStrictEqual(bodyOff.action(key, path), { openWith: "choose" });
     }
     for (const key of [ctrl, meta, ctrlShift, metaShift]) {
-      assert.deepStrictEqual(bodyOff.action(key, path), READ_FILE_INTENT);
+      assert.deepStrictEqual(bodyOff.action(key, path), { openDirectoryInOS: true });
     }
     for (const key of [alt, altShift]) {
-      assert.deepStrictEqual(bodyOff.action(key, path), REAL_FILE_INTENT);
+      assert.deepStrictEqual(bodyOff.action(key, path), { real: true, openDirectoryInOS: true });
     }
     for (const key of [ctrlAlt, metaAlt]) {
-      assert.deepStrictEqual(bodyOff.action(key, path), REAL_FILE_INTENT);
+      assert.deepStrictEqual(bodyOff.action(key, path), { real: true, openDirectoryInOS: true });
     }
   }
 
@@ -167,13 +171,13 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
       assert.deepStrictEqual(bodyOn.action(key, path), { openWith: "choose", real: true });
     }
     for (const key of [ctrl, meta, ctrlShift, metaShift]) {
-      assert.deepStrictEqual(bodyOn.action(key, path), READ_FILE_INTENT);
+      assert.deepStrictEqual(bodyOn.action(key, path), { openDirectoryInOS: true });
     }
     for (const key of [alt, altShift]) {
-      assert.deepStrictEqual(bodyOn.action(key, path), REAL_FILE_INTENT);
+      assert.deepStrictEqual(bodyOn.action(key, path), { real: true, openDirectoryInOS: true });
     }
     for (const key of [ctrlAlt, metaAlt]) {
-      assert.deepStrictEqual(bodyOn.action(key, path), REAL_FILE_INTENT);
+      assert.deepStrictEqual(bodyOn.action(key, path), { real: true, openDirectoryInOS: true });
     }
   }
 
@@ -251,6 +255,13 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
     path: "src/a.ts",
     line: undefined,
     link: true,
+  });
+  assert.deepStrictEqual(fileOpenFrame("src", undefined, { openDirectoryInOS: true }), {
+    type: "openFile",
+    path: "src",
+    line: undefined,
+    link: true,
+    openDirectoryInOS: true,
   });
   assert.deepStrictEqual(fileOpenFrame("src/a.ts", undefined, bodyOn.action(plain, "src/a.ts"), { diff: false }), {
     type: "openFile",
@@ -446,9 +457,84 @@ console.log("linkHovers: 三个端口由同一份策略 / 词典 / 平台标签�
     bodyOffZh.title(undefined, "out/index.html"),
     `out/index.html\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
   );
+  assert.strictEqual(
+    bodyOffZh.title("D:/dev/app", "docs/"),
+    "D:/dev/app/docs",
+    "目录形态在探测回来前只显示路径，不先亮出普通文件提示",
+  );
+  assert.strictEqual(
+    bodyOffZh.directoryTitle("D:/dev/app", "docs"),
+    "D:/dev/app/docs",
+  );
   assert.strictEqual(externalLinkHoverTitle("https://example.com/a"), "https://example.com/a");
 }
 console.log("linkHovers: 各入口端口的悬停标题与单击策略同步 ✓");
+
+// ---------- 3a. 动态目标信息：文件、工作区内目录、工作区外目录与缺失路径区分提示 ----------
+{
+  const infoPorts = (
+    info: FileLinkInfo,
+  ) => fileOpenPorts({
+    policy: off,
+    texts: zh,
+    ...ctrlLabels,
+    linkInfo: () => info,
+  });
+  const inside = infoPorts({ kind: "directory", inWorkspace: true });
+  assert.strictEqual(
+    inside.body.title("D:/dev/app", "docs"),
+    `D:/dev/app/docs\n${folderHint}`,
+    "工作区内目录只提示普通单击做不到的修饰键动作",
+  );
+  assert.strictEqual(
+    inside.body.title("D:/dev/app", "docs/", ["说明"]),
+    `D:/dev/app/docs\n说明\n${folderHint}`,
+    "目录保留路径与附加说明，不混入普通文件的打开方式提示",
+  );
+  assert.strictEqual(inside.body.directoryTitle("D:/dev/app", "docs/"), `D:/dev/app/docs\n${folderHint}`);
+
+  const outside = infoPorts({ kind: "directory", inWorkspace: false });
+  assert.strictEqual(
+    outside.body.title("D:/dev/app", "docs"),
+    "D:/dev/app/docs",
+    "工作区外目录普通单击已直接打开系统资源管理器，不再提示快捷键",
+  );
+  assert.strictEqual(outside.body.directoryTitle("D:/dev/app", "docs"), "D:/dev/app/docs");
+
+  const file = infoPorts({ kind: "file" });
+  assert.strictEqual(
+    file.body.title("D:/dev/app", "src/a.ts"),
+    `D:/dev/app/src/a.ts\n${zh.openRealFileHint("Alt")}`,
+  );
+  assert.strictEqual(
+    file.body.title("D:/dev/app", "src/a.ts", ["说明"]),
+    `D:/dev/app/src/a.ts\n说明\n${zh.openRealFileHint("Alt")}`,
+  );
+
+  for (const kind of ["missing", "unavailable"] as const) {
+    assert.strictEqual(
+      infoPorts({ kind }).body.title("D:/dev/app", "gone.ts"),
+      "D:/dev/app/gone.ts",
+      `${kind} 目标只给路径，不提示无效的打开动作`,
+    );
+  }
+
+  const macPorts = fileOpenPorts({
+    policy: off,
+    texts: zh,
+    ...cmdLabels,
+    linkInfo: () => ({ kind: "directory", inWorkspace: true }),
+  });
+  assert.strictEqual(macPorts.body.title("D:/dev/app", "docs"), `D:/dev/app/docs\n${folderHintCmd}`);
+  const enPorts = fileOpenPorts({
+    policy: off,
+    texts: en,
+    ...cmdLabels,
+    linkInfo: () => ({ kind: "directory", inWorkspace: true }),
+  });
+  assert.strictEqual(enPorts.body.title("D:/dev/app", "docs"), `D:/dev/app/docs\n${folderHintEn}`);
+}
+console.log("linkHovers: 文件 / 工作区内目录 / 工作区外目录 / 缺失目标的悬停动态区分 ✓");
 
 // ---------- 3b. 作者 title 与完整目标合成到同一个 title 属性 ----------
 {

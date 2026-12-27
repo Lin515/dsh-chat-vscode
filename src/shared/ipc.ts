@@ -15,6 +15,7 @@ import type {
   OpenWith,
 } from "./fileOpen";
 import type { SessionSearchArchived, SessionSearchResultFrame } from "./sessionSearch";
+import type { FileLinkInfo } from "./fileLinkInfo";
 
 /**
  * 宿主 ↔ webview 消息协议。
@@ -266,6 +267,19 @@ export type HostToWebview =
    * 按同名路径写进新范围（同一会话在另一条连接里也属于另一套执行世界）。
    */
   | { type: "images/resolved"; requestId: number; connectionId: string | null; sessionId: string; urls: Record<string, string> }
+  /**
+   * 文件链接悬停用的目标信息（`resolveFileLinks` 的回帧）。
+   *
+   * 键是正文里的原始路径拼写，值由宿主按该窗口会话的执行世界解析并 stat 得出。
+   * 请求号、连接与会话原样回带；界面按范围缓存，换范围时作废旧请求。
+   */
+  | {
+      type: "fileLinks/resolved";
+      requestId: number;
+      connectionId: string | null;
+      sessionId: string;
+      items: Record<string, FileLinkInfo>;
+    }
   /**
    * 把一段文本插到输入框的**光标处**（不是替换整个草稿）。
    *
@@ -641,6 +655,10 @@ export type WebviewToHost =
    * 询问与外部选择（清单外同时按 Ctrl/Cmd 时同样只请求本机原件）。
    * 看改动 / 跳转 diff 的普通单击不发送 `openWith`；同一入口里真正打开文件的修饰键档
    * 仍按上述分派。
+   *
+   * `openDirectoryInOS` 仅在最终目标 stat 为目录时生效：普通单击在工作区内由 VS Code
+   * 资源管理器定位，工作区外直接以系统资源管理器打开；按住 Ctrl/Cmd 或 Alt 时由界面
+   * 带上此标记，工作区内也直接以系统资源管理器打开。目标是普通文件时忽略。
    */
   | {
       type: "openFile";
@@ -650,6 +668,7 @@ export type WebviewToHost =
       link?: true;
       real?: true;
       openWith?: OpenWith;
+      openDirectoryInOS?: true;
       changes?: ChangeCoordinates;
     }
   /** 只响应本视图的待选请求，不接受界面重传文件路径。选择 null 表示取消。 */
@@ -659,8 +678,12 @@ export type WebviewToHost =
    *
    * `path` 与 `openFile` 同一口径；宿主解析并验证映射后才展开，验证不了就明确
    * 告知，不能落到本机同名目录。不复用 `openFile`：文件与目录是两种动作。
+   *
+   * `openDirectoryInOS` 为真表示按住 Ctrl/Cmd 或 Alt：直接以系统资源管理器打开目录，
+   * 不经过 VS Code 资源管理器定位。普通单击在工作区内定位到 VS Code 资源管理器，
+   * 工作区外直接以系统资源管理器打开。
    */
-  | { type: "revealPath"; path: string }
+  | { type: "revealPath"; path: string; openDirectoryInOS?: true }
   /**
    * 在编辑器中**打开一枚附件**（输入框芯片、消息里的附件、用户消息里的图片缩略图）。
    *
@@ -919,4 +942,12 @@ export type WebviewToHost =
    * 绝对路径原样，经受认证的执行世界读取（Host 报告媒体类型）后读成 data URL
    * 回帧（见 `dsh/localImages.ts`）。
    */
-  | { type: "resolveImages"; requestId: number; connectionId: string | null; sessionId: string; paths: string[] };
+  | { type: "resolveImages"; requestId: number; connectionId: string | null; sessionId: string; paths: string[] }
+  /**
+   * 解析文件链接的悬停目标信息（只读 stat，不打开任何目标）。
+   *
+   * 路径口径与 `openFile` 的 `link: true` 一致：相对拼写按当前执行目录解析，
+   * 再在执行世界 stat；宿主回 `fileLinks/resolved`。请求号、连接与会话用于拒绝
+   * 迟到帧，换范围时界面结算旧请求。
+   */
+  | { type: "resolveFileLinks"; requestId: number; connectionId: string | null; sessionId: string; paths: string[] };
