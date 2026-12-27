@@ -51,14 +51,20 @@
   改为 `location: WorkspaceLocation`（`{path: string; hostId?: string}`）。`location.path`
   须为执行世界绝对路径：`stat` / `read` / `readBytes`（未带绝对 `options.baseFile` 时）/
   `changes` / `list` / `search` 收到相对路径会以 `gateway/bad-request` 拒绝；`readBytes`
-  带绝对 `options.baseFile` 时相对目标仍可用（本扩展未用）。工作区文件范围的旧 `workspaceRoot`
-  字段改为 `roots`（根绑定列表）。本扩展客户端按执行目录（`workingDirectory`
-  投影，缺失回退创建目录）把相对路径解析成绝对，优先新形状，仅 `gateway/arguments-invalid`
-  时回退旧平铺 `path` 形状并记住成功侧；请求与 `changes` 流都这样协商，其他错误不重试。
-  暂不接入远端 `hostId` 选择（P1）；显式主机路由新增的 `workspace-file/host-not-authorized` /
-  `workspace-file/host-unavailable` 错误码也未消费。
-- **会话搜索改为流式**（0.4.0-alpha.2）：`session/search` 移除，改 `session/searchStream`（stream），
-  新增流式搜索的请求、帧与归档筛选类型，以及 `Config.searchExpandedLimit`；本扩展未消费，仍按本地筛选展示会话列表。
+  提供 `options.baseFile` 时，基文件须为绝对路径，目标反而必须为相对路径，由服务端按基文件所在目录解析。
+  工作区文件范围的旧 `workspaceRoot` 字段改为 `roots`（根绑定列表），由服务端校验主机授权。
+  `hostId` 缺省表示本机，不是自动选择当前执行主机；远端目标必须显式携带主机标识，不能降级为旧平铺形状。
+  `workspace-file/host-not-authorized` 表示主机未获授权，`workspace-file/host-unavailable` 表示无法核验或访问主机，均不等于文件不存在。
+  **本机访问也须验证会话归属**：已有事件的活会话缺执行目录服务，或冷会话既无完整投影缓存又不能取得可验证的观察结果时，
+  即使不传 `hostId` 也可能收到 `workspace-file/host-unavailable`。此时不得切换参数形状或改读本地磁盘。
+  远端主机不支持 `changes`（`workspace-file/watch-unsupported`）。路径处理与同步见[文件路径](<design-paths.md>)，旧端协商见[兼容登记](<dsh-compat.md>)。
+- **会话搜索改为流式**（0.4.0-alpha.2）：`session/searchStream` 取代一元 `session/search`。
+  唯一参数 `request`（`SessionSearchStreamRequest`）含 `query` 和归档筛选 `archived`（`SessionSearchArchived`，
+  缺省 `exclude`，另有 `only`、`include`）。续查时可用 `expanded` 扩大窗口、`seen` 排除已返回的会话、
+  `continuation` 延续原查询。服务端不按 VS Code 目录筛选，消费边界见[会话列表](<design-sessions.md>)。
+  `SessionSearchFrame` 的 `matches.items` 按相关度返回 `SessionSearchItem`，含会话 ID、命中字段、摘录与 UTF-16 高亮区间；
+  `done` 中 `hasMore` 表示尚有匹配，`available` 表示是否提供全文索引，`complete` 表示索引覆盖是否完整，三者不可互相推导。
+  `available: false` 是正常响应，不代表没有匹配；`complete: false` 时可附 `progress.state`。
 - **图片附件逻辑坐标**（0.4.0-alpha.2）：`ImageAttachmentRef` 新增可选
   `coordinateSpace?: {width:number; height:number}`；本扩展未消费。
 - **唤醒待发队列**（0.4.0-alpha.1）：`session/resumeQueue` 接收 `{request:{sessionId}}`，
@@ -192,7 +198,7 @@
 - **工作区有效根与桌面探测**（0.2.3-alpha.1）：会话 header 的创建目录不变；`workingDirectory`
   改由 `workspace-root/change` 折叠，旧 `working-directory/change` 不再改变有效根。
   `workspaceFiles` 自 0.4.0-alpha.2 起要求 `location.path` 为执行世界绝对路径，客户端按执行目录
-  （`workingDirectory` 投影，缺失回退创建目录）先解析相对输入；改动清单另带固定的轮次 `cwd`，
+  （远端为 `workingDirectoryHost.cwd`，本机为 `workingDirectory`，本机缺失时回退创建目录）先解析相对输入；改动清单另带固定的轮次 `cwd`，
   见「改动清单路由」。
   Web Host 的无票 `GET /` 返回 `401 unauthorized`；扩展仍须按[桌面端接入](<design-desktop.md>)的流程验票。
 - **子代理初始委派任务的来源改为 `agent-message`**（0.2.3-alpha.1）：它由子代理的父 Agent
@@ -885,7 +891,7 @@ export type SessionControlFrame =
 
 ### 3.10 `session/search` —— 全文检索
 
-> 0.4.0-alpha.2 已移除 `session/search`，改由流式 `session/searchStream` 提供（见「后续版本的契约变更」）。
+> 以下示例仅为旧版记录。0.4.0-alpha.2 已移除 `session/search`，当前使用 `session/searchStream`（见「会话搜索改为流式」），不尝试旧端点。
 
 ```json
 {"...","method":"session/search","payload":{"args":{"request":{"query":"关键词"}}}}
@@ -1274,7 +1280,7 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 
 读取限额由各路由自己的部署配置决定，互不通用：`/api/file` 受附件图片限额 `maxImageBytes`（默认 20 MiB）约束，超限 413；`workspaceFiles/readBytes` 的整份读取受 `maxFileBytes`（默认 32 MiB）约束，超限拒绝而不是截断；`workspace/changes` 的 diff 采集另有 `maxFileBytes`（默认 2 MiB），超过时该文件以 `oversized` 返回。客户端不复制这些常量，按各路由的状态码或结果字段处理。
 
-> 第三方扩展想在 VS Code 里显示 Agent 生成的图片，就用 `/api/file?path=<绝对路径>`。**必须处理版本跳转**：要么带上 `workspaceFiles.stat` 给的 `version` 作为 `v`，要么允许一次同源 302（目标仍是部署前缀下的 `/api/`）；`redirect: "error"` 之类的实现会把每一张图都判成读取失败。
+> `/api/file` 只访问 DSH 服务进程所在的文件系统，不接受 `hostId`。本机执行时，正文图片请求应带上 `workspaceFiles.stat` 给出的 `version` 作为 `v`，或允许一次部署前缀 `/api/` 下的同源 302。显式远端执行主机的图片须改用同一 `hostId` 的 `workspaceFiles/readBytes`，不能用本机同名文件替代。
 
 ---
 
@@ -2132,7 +2138,7 @@ export interface TokenUsageProjection {
 | `fileUploads/upload` 新增（文件先上传取 `receiptId`） | 0.1.2- → 0.1.5 | |
 | 日志格式 v2 → v3：replace 信封 `{op:'replace', start, end}` → `{op:'replace', startSeq, endSeq}` | 存储层 | **只在读旧日志文件时相关；线上永远是 v3 形态** |
 | 历史分页 `session/page` 移除，统一走 `session/events` | 0.3.0-rc.5 → 0.4.0-alpha.1 | 请求与 `records` / `hasMore` 同形，回包多 `cursor`；扩展优先新名，缺路由才回退旧名并记住 |
-| `workspaceFiles` 第二参数 `path` → `location` 且要求绝对路径 | 0.4.0-alpha.1 → 0.4.0-alpha.2 | 新形状优先，仅 `gateway/arguments-invalid` 回退旧平铺形状并记住成功侧；相对路径由客户端按执行目录（缺失回退创建目录）解析 |
+| `workspaceFiles` 第二参数 `path` → `location` | 0.4.0-alpha.1 → 0.4.0-alpha.2 | 仅本机执行目标可协商旧形状，见「工作区文件按显式主机与绝对路径寻址」 |
 
 来源：`⟨W⟩\src\dsh\apiClient.ts:77-89` 的注释（原作者逐条核对过 0.1.2→0.1.5 差异）+ 本次独立核对。
 
@@ -2280,7 +2286,7 @@ export interface TokenUsageProjection {
 | `$events` | *（无，但必须是 `{}`）*（**stream**） |
 | `$events/result` | `clientId`, `eventId`, `outcome` |
 
-`workspaceFiles/*` 的 `location`（`{path, hostId?}`）自 0.4.0-alpha.2 起取代平铺 `path`，`location.path` 须为执行世界绝对路径；旧版（≤ 0.4.0-alpha.1）的位置参数仍是 `workspaceFileScopeId`, `path` (+ …)。当前契约的六个方法为 `list` / `stat` / `read` / `readBytes` / `search` / `changes`。
+`workspaceFiles/*` 自 0.4.0-alpha.2 起使用 `location`，旧版位置参数为 `workspaceFileScopeId`, `path` (+ …)。绝对路径要求与 `readBytes` 的基文件例外见「工作区文件按显式主机与绝对路径寻址」。
 
 ### 9.3 流端点总表
 

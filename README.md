@@ -117,6 +117,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 在受信任的本机 VS Code 窗口中，连接本机 DSH 时可以选择、导入和定位本机目录。内部 DSH 和桌面端均视为本机；外部 DSH 仅在使用回环地址（如 `localhost`、`127.0.0.1` 或 `::1`）时视为本机。会话使用远端执行主机时不可用。**回环端口即使转发到其他机器也按本机处理**，请先确认两端的路径指向同一份文件和目录。
 - 新会话目录旁的 `+N` 表示附加目录数。同一主目录对应多个工作区时，在目录菜单中明确选择。更改主目录决定新会话的起点，不迁移已有对话的执行目录；目录列表的修改会影响该工作区其他会话的后续轮次。
 - 历史对话默认按当前会话的创建目录或新会话选定的目录筛选。多根工作区会自动选中对应的目录名，也可以查看其他根或全部根。VS Code 未打开文件夹且新会话未选目录时，历史对话显示所有可恢复的会话，归档会话仍单独列出。
+- 在历史对话中输入关键词可立即筛选标题。扩展会将关键词发送到当前连接的 DSH 进行全文搜索，仅显示所选目录范围和归档状态下的会话及命中摘录。旧版服务端或未启用索引时仍可搜索标题。
+- 会话已选定远端执行主机时，支持主机路由的 DSH 可从该主机只读打开文件、加载消息中的图片。主机离线、未授权或服务端不支持时，不会改读本机同名文件。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
 - 后台任务抽屉分两个分区：**自动化任务**（显示频率、下次运行与当前状态，可展开看执行记录）与**后台任务**（bash / pwsh 等，可展开看实时输出）。自动化任务支持手动创建（名称、指令、运行时间、投递目标）、修改名称 / 指令 / 目标 / 运行时间、暂停与恢复、立即运行（需确认：会向目标会话投递一次，可能消耗模型 token，且不改变原计划时刻）与删除，并可切换「本会话 / 全部任务」两种视图查看所有会话的任务。抽屉里有后台任务在跑、或还有待执行的自动化任务时，顶栏那颗入口按钮会亮起（有任务真的在跑时还会呼吸；只是排着时不闪）。
@@ -161,7 +163,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 回形针选择文件：图片发送为内容块，其余文件上传，芯片显示上传状态。此路径通道不受拖放的 8 MB 限制。
 - 拖放须按住 `Shift`：文件走字节通道，单文件最多 8 MB，不支持目录。Windows 复制文件或目录后粘贴可由宿主取回真路径：文件走附件、目录变成正文引用；其它平台与截图粘贴回退到同一字节通道。纯文本粘贴不变。粘贴进来的图片按会话内序号命名（中文界面 `图1.png`、英文界面 `image1.png`），编号只增不回收，便于在对话里直接指代。
 - 图片另受服务端准入限制：单张不超过 20 MiB、宽 × 高不超过 64,000,000 像素、单边不超过 8192，一条消息最多 20 张且合计不超过 200 MiB（默认值，可配置）。进不了内容块的图片不会被当成图片发送，而是**作为文件上传**（内容寻址的只读副本，远端部署下模型也能用工具处理它）：逐图超限的副本模型需先缩小才能直接查看，张数或总量超出的副本模型可直接读取。提示报的是上限（像素按「6400万」这类缩写），不会只说「太大了」。
-- 用户、模型与工具返回的图片，以及交付或本轮生成的图片文件均可预览。正文本地图片经受认证的执行世界读取，相对引用按会话创建目录解析；HTTPS 图片不发送 referrer。点击看原图，`Esc` 关闭。
+- 用户、模型与工具返回的图片，以及交付或本轮生成的图片文件均可预览。正文中的文件图片从会话执行主机读取，相对路径以当前执行目录为准；本机执行目录未知时使用会话创建目录。HTTPS 图片不发送 referrer。点击看原图，`Esc` 关闭。
 
 ### 生成与交互
 
@@ -317,6 +319,8 @@ Toolbar retention priority and file opening methods are not settings; manage the
 - In a trusted local VS Code window, you can select, import and reveal local folders when connected to a local DSH. Internal DSH and the desktop app count as local. External DSH counts as local only at a loopback address such as `localhost`, `127.0.0.1` or `::1`. These actions are unavailable when the session uses a remote execution host. **Forwarded loopback ports still count as local.** Verify that the paths refer to the same files and folders on both machines.
 - `+N` next to a new chat’s folder counts additional folders. If several workspaces share a main folder, choose one in the folder menu. Changing the main folder sets the starting point for new sessions without moving existing conversations. Changes to the folder list apply to subsequent turns in other sessions of that workspace too.
 - History defaults to the folder where the session was created or the folder selected for a new chat. In a multi-root workspace, the matching folder is selected by name. You can also browse another root or all roots. If VS Code has no folders open and you haven’t selected a folder for a new chat, history shows all resumable sessions, with archived sessions listed separately.
+- Typing in History filters titles immediately. For full-text search, the extension sends your query to the connected DSH server and shows matching excerpts only for sessions in the selected folder scope and archive view. Title search remains available on older servers and when indexing is disabled.
+- If a session has a remote execution host, DSH servers that support host routing can open files read-only and load images in messages from that host. If the host is offline, access is denied, or the server lacks support, the extension never substitutes a local file with the same path.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.
 - The jobs drawer has two sections: **Scheduled tasks** (frequency, next run and current state, with expandable execution records) and **Background jobs** (bash / pwsh and similar jobs, with expandable live output). Scheduled tasks can be created manually (name, instruction, run time, delivery target), renamed, re-instructed, retargeted or rescheduled, paused and resumed, run once now (with a confirmation: it delivers to the target conversation immediately, may consume model tokens, and does not change the scheduled occurrence) and deleted; a "This session / All tasks" switch shows tasks across sessions. The header button lights up while a background job is running or a scheduled task is pending; it pulses only while something is actually running, not just scheduled.
@@ -361,7 +365,7 @@ Run **DSH: Special Settings** from the Command Palette or choose **Special Setti
 - The paperclip sends images as content blocks and uploads other files, showing upload status on their chips. This path channel is not subject to the drop channel's 8 MB cap.
 - Hold `Shift` to drop files. Drops use bytes, allow up to 8 MB per file and do not support folders. On Windows, pasting copied files/folders retrieves their paths: files become attachments, folders become text references. Other platforms and pasted screenshots use the same byte channel. Plain-text paste is unchanged. Pasted images are named by session order (`图1.png` in the Chinese interface, `image1.png` in the English one); numbers only grow and are never reused, so you can refer to an image by name in the conversation.
 - Images are also subject to server admission limits: at most 20 MiB each, 64,000,000 pixels (width × height), 8192 per side, and 20 images per message totalling at most 200 MiB (defaults; configurable). An image over a limit is never sent as an image; it is **uploaded as a file** instead (a content-addressed read-only copy the model can process with tools even on a remote deployment). A copy that broke a per-image limit must be downscaled before the model can view it, while one that only broke the count or total-byte limit can be read directly. Messages state the limit (pixel counts are abbreviated, e.g. 64M) rather than just "too large".
-- Preview images from users, models, tools, deliverables and files generated this turn. Local images in messages are read through the authenticated execution world, with relative references resolved against the session's creation directory; HTTPS images send no referrer. Click for the original; `Esc` closes it.
+- Preview images from users, models, tools, deliverables and files generated this turn. Images referenced by file path are read from the session’s execution host. Relative paths use the current working directory, falling back to the session’s creation directory for local execution only. HTTPS images send no referrer. Click for the original; `Esc` closes it.
 
 ### Generation and interaction
 
