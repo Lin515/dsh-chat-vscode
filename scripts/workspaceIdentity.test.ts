@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DshApiError, type DshClient } from "../src/dsh/client";
+import { SessionWorkspaceMembership } from "../src/dsh/sessionWorkspaceMembership";
 import type { WorkspaceManager } from "../src/dsh/workspaceManager";
 import type { ManagedWorkspace } from "../src/shared/workspaceManagement";
 import { quickPickCalls, resetQuickPick, setQuickPickResponder } from "./vscodeTestStub";
@@ -848,6 +849,109 @@ for (const interrupt of ["remove", "replace", "换流"] as const) {
   h.c.onWorkspaceFrame({ type: "remove", workspaceId: "other" });
   assert.equal(h.c.sessionWorkspaceId(sessionId), undefined, "已确认过真实归属的回执没有留下临时归属");
   console.log("  成员帧先于 create 回执：不补记临时归属 ✓");
+}
+
+// 权威成员先确认、再撤销，且两帧都早于 create 回执。撤销后不能重新变成临时成员。
+for (const [workspaceId, withdraw] of [["ws-a", "upsert"], ["other", "upsert"], ["other", "remove"]] as const) {
+  const h = makeHarness({
+    folders: [ROOT_A], managed: [managed("ws-a", ROOT_A)], views: ["one"],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_A, sessionIds: [] }],
+  });
+  const release = delayCreateReceipt(h);
+  const pending = h.c.newSession("one");
+  await waitFor(() => h.client.createCalls.length === 1, "create 没有发出");
+  const sessionId = h.client.rows.at(-1)!.sessionId;
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow(workspaceId, minuteAt(10), [sessionId]) });
+  assert.equal(h.c.sessionWorkspaceId(sessionId), workspaceId, "回执前已采纳权威成员");
+  if (withdraw === "remove") h.c.onWorkspaceFrame({ type: "remove", workspaceId });
+  else h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow(workspaceId, minuteAt(20), []) });
+  assert.equal(h.c.sessionWorkspaceId(sessionId), undefined, "回执前已采纳权威撤销");
+  release();
+  await pending;
+  assert.equal(h.c.sessionWorkspaceId(sessionId), undefined, "迟到回执不得复活在途已确认后撤销的成员");
+  assert.equal(h.c.viewSessions.get("one"), undefined, "不绑定已撤销归属的空壳");
+}
+console.log("  create 在途成员确认再撤销：迟到回执不复活归属 ✓");
+
+// 两个工作区可并发；A 的撤销证据活到 A 结算，不影响 B。被拒的旧成员帧不产生撤销证据。
+{
+  const h = makeHarness({
+    folders: [ROOT_A, ROOT_B], managed: [managed("ws-a", ROOT_A), managed("ws-b", ROOT_B)], views: ["one", "two"],
+    memberships: [
+      { workspaceId: "ws-a", path: ROOT_A, sessionIds: [] },
+      { workspaceId: "ws-b", path: ROOT_B, sessionIds: [] },
+    ],
+  });
+  h.c.viewRootChoices.set("two", { kind: "root", path: ROOT_B, workspaceId: "ws-b" });
+  const original = h.client.createSession;
+  const a = Promise.withResolvers<void>();
+  const b = Promise.withResolvers<void>();
+  h.client.createSession = async (target, reuse) => {
+    const result = await original(target, reuse);
+    await (target.workspaceId === "ws-a" ? a.promise : b.promise);
+    return result;
+  };
+  const first = h.c.newSession("one");
+  await waitFor(() => h.client.createCalls.length === 1, "A 的 create 没有发出");
+  const sessionA = h.client.rows.at(-1)!.sessionId;
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(10), [sessionA]) });
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(20), []) });
+  const second = h.c.newSession("two");
+  await waitFor(() => h.client.createCalls.length === 2, "B 的 create 应在 A 回执前发出");
+  const sessionB = h.client.rows.at(-1)!.sessionId;
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("unrelated", minuteAt(20), []) });
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("unrelated", minuteAt(10), [sessionB]) });
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("unrelated", minuteAt(30), []) });
+  b.resolve();
+  await second;
+  assert.equal(h.c.sessionWorkspaceId(sessionB), "ws-b", "未被权威确认的 B 仍按回执补记");
+  assert.equal(h.c.viewSessions.get("two"), sessionB);
+  a.resolve();
+  await first;
+  assert.equal(h.c.sessionWorkspaceId(sessionA), undefined, "B 先结算不清除 A 在途的撤销证据");
+  assert.equal(h.c.viewSessions.get("one"), undefined);
+  console.log("  并发 create 倒序回执、撤销证据独立及过滤旧成员帧 ✓");
+}
+
+// RPC 拒绝也要结算临时账本，确保没有成功回执时不留请求或撤销记录。
+{
+  const h = makeHarness({
+    folders: [ROOT_A], managed: [managed("ws-a", ROOT_A)], views: ["one"],
+    memberships: [{ workspaceId: "ws-a", path: ROOT_A, sessionIds: [] }],
+  });
+  const fail = Promise.withResolvers<{ sessionId: string }>();
+  h.client.createSession = () => fail.promise;
+  const pending = h.c.newSession("one");
+  await waitFor(() => h.c.sessionMembership.pendingCreates.size === 1, "未登记在途 create");
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(10), ["lost-response"]) });
+  h.c.onWorkspaceFrame({ type: "upsert", workspace: registryRow("ws-a", minuteAt(20), []) });
+  assert.equal(h.c.sessionMembership.withdrawnDuringCreate.size, 1, "失败前已有撤销证据");
+  fail.reject(new Error("create response failed"));
+  await pending;
+  assert.equal(h.c.sessionMembership.pendingCreates.size, 0, "失败清理在途登记");
+  assert.equal(h.c.sessionMembership.withdrawnDuringCreate.size, 0, "失败清理撤销证据");
+  assert.equal(h.c.viewSessions.get("one"), undefined);
+  console.log("  create 失败清理在途请求和临时撤销账本 ✓");
+}
+
+{
+  const membership = new SessionWorkspaceMembership(() => [], () => false);
+  const before = membership.beginCreate("ws-a", undefined);
+  membership.acceptMembers([], ["withdrawn"]);
+  const after = membership.beginCreate("ws-b", undefined);
+  before("withdrawn");
+  assert.equal(membership.workspaceOf("withdrawn"), undefined, "撤销发生时已经在途的回执不得补记");
+  after("withdrawn");
+  assert.equal(membership.workspaceOf("withdrawn"), "ws-b", "此前的撤销不污染之后发起的新请求");
+
+  const overflow = membership.beginCreate("ws-a", undefined);
+  membership.acceptMembers([], Array.from({ length: 1025 }, (_, index) => `removed-${index}`));
+  overflow("not-confirmed");
+  assert.equal(membership.workspaceOf("not-confirmed"), undefined, "撤销账本超限时不猜在途归属");
+  assert.equal(membership.workspaceOf("withdrawn"), "ws-b", "超限保留已记下的其他归属");
+  membership.beginCreate("ws-a", undefined)("next");
+  assert.equal(membership.workspaceOf("next"), "ws-a", "超限不妨碍后续新请求");
+  console.log("  在途撤销水位和有界账本超限回退 ✓");
 }
 
 // 指名认领拿回原 ID 不能补记已撤销的归属；服务端另铸则等同真新建。

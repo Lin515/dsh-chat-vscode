@@ -7456,15 +7456,18 @@ export class ChatController implements vscode.Disposable {
         if (action && !this.viewActionIsCurrent(action)) return undefined;
         const reusable = this.reusableBlank(resolvedTarget, preset);
         if (reusable !== undefined) this.log(`[new] 窗口=${viewId} 复用空壳 ${reusable}`);
-        const recordMembership = managed && workspaceId
+        const finishMembership = managed && workspaceId
           ? this.sessionMembership.beginCreate(workspaceId, reusable)
           : undefined;
-        const result =
-          reusable !== undefined
+        let result: { sessionId: string; agentPreset?: string } | undefined;
+        try {
+          result = reusable !== undefined
             ? await this.adoptBlankShell(reusable, resolvedTarget)
             : await this.createSessionInWorkspace(workspaceId, preset, resolvedTarget);
+        } finally {
+          finishMembership?.(current() ? result?.sessionId : undefined);
+        }
         if (!current()) return undefined;
-        recordMembership?.(result.sessionId);
         // 新壳要出现在 `this.sessions` 里才找得到（`reusableBlank` 扫的就是它），本地 blank
         // 位也在这里与服务端对齐一次。放在闸内：排队的那几个窗口要靠这份列表看到它
         await this.refreshSessions();
@@ -9337,8 +9340,8 @@ export class ChatController implements vscode.Disposable {
       const stale = updatedAt !== undefined && installedAt !== undefined &&
         Date.parse(updatedAt) < Date.parse(installedAt);
       if (row && !stale && !this.workspaceManager.isWorkspaceRemoved(row.workspaceId)) {
-        this.sessionMembership.acceptMembers(row.sessionIds);
         const index = this.workspaces.findIndex((item) => item.workspaceId === row.workspaceId);
+        this.sessionMembership.acceptMembers(row.sessionIds, this.workspaces[index]?.sessionIds);
         if (index >= 0) this.workspaces[index] = row;
         else this.workspaces.push(row);
         // 标题是候选显示用的独立投影：upsert 是整行替换，缺标题就清掉旧值。
@@ -9351,7 +9354,8 @@ export class ChatController implements vscode.Disposable {
       }
     } else if (frame?.type === "remove" && frame.workspaceId) {
       this.workspaceRegistryUpdatedAt.delete(frame.workspaceId);
-      this.sessionMembership.removeWorkspace(frame.workspaceId);
+      this.sessionMembership.removeWorkspace(frame.workspaceId,
+        this.workspaces.find((item) => item.workspaceId === frame.workspaceId)?.sessionIds);
       for (const [key, id] of this.workspaceRegistrations ?? []) {
         if (id === frame.workspaceId) this.workspaceRegistrations.delete(key);
       }

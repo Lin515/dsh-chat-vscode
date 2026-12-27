@@ -4,6 +4,9 @@ interface WorkspaceMembers {
   readonly sessionIds: readonly string[];
 }
 
+// 在途会话 ID 未知，不能按 ID 预订记录。超限时只停用已在途回执的临时补记，不猜归属。
+const MAX_PENDING_WITHDRAWALS = 1024;
+
 /**
  * `session/create` 的回执可能先于 `workspace/follow` 的成员帧到达。只在这个间隙为
  * 按工作区 ID 新建的会话补记归属，让绑定、发送和空壳复用看见同一个身份。
@@ -11,6 +14,10 @@ interface WorkspaceMembers {
  */
 export class SessionWorkspaceMembership {
   private readonly provisional = new Map<string, string>();
+  private readonly pendingCreates = new Map<number, string>();
+  // 只记已采纳的撤销；仍在成员行里的会话由 workspaceOf 判定，不复制整张注册表。
+  private readonly withdrawnDuringCreate = new Map<string, number>();
+  private createSequence = 0;
   private revision = 0;
 
   constructor(
@@ -28,27 +35,54 @@ export class SessionWorkspaceMembership {
       this.provisional.get(sessionId);
   }
 
-  /** 发起 RPC 前捕获快照；调用方确认客户端与流仍有效后，再交入回执中的会话 ID。 */
-  beginCreate(workspaceId: string, claimedId: string | undefined): (sessionId: string) => void {
-    const revision = this.revision;
+  /** 发起 RPC 前登记；调用方须结算，失败或取消时不传 ID。 */
+  beginCreate(workspaceId: string, claimedId: string | undefined): (sessionId?: string) => void {
+    const started = ++this.createSequence;
+    this.pendingCreates.set(started, workspaceId);
     return (sessionId) => {
+      if (!this.pendingCreates.delete(started)) return;
+      const withdrawn = sessionId !== undefined && (this.withdrawnDuringCreate.get(sessionId) ?? 0) >= started;
+      if (!this.pendingCreates.size) this.withdrawnDuringCreate.clear();
       // 认领回原 ID 不是新建；服务端拒绝认领后另铸的 ID 才能补记。
-      if (sessionId === claimedId || revision !== this.revision || this.isRemoved(workspaceId) ||
+      if (sessionId === undefined || sessionId === claimedId || withdrawn || this.isRemoved(workspaceId) ||
           this.workspaceOf(sessionId) !== undefined) return;
       this.provisional.set(sessionId, workspaceId);
     };
   }
 
   /** 只对真正列出的会话让位（可以是另一组）；同组改名等不含该会话的行不清除。 */
-  acceptMembers(sessionIds: readonly string[]): void {
-    for (const sessionId of this.provisional.keys()) {
-      if (sessionIds.includes(sessionId)) this.provisional.delete(sessionId);
+  acceptMembers(sessionIds: readonly string[], previous: readonly string[] | undefined): void {
+    if (this.provisional.size) {
+      for (const sessionId of sessionIds) this.provisional.delete(sessionId);
+    }
+    if (this.pendingCreates.size && previous?.length) {
+      this.noteWithdrawals(previous, new Set(sessionIds));
     }
   }
 
-  removeWorkspace(workspaceId: string): void {
+  removeWorkspace(workspaceId: string, previous: readonly string[] | undefined): void {
     for (const [sessionId, id] of this.provisional) {
       if (id === workspaceId) this.provisional.delete(sessionId);
+    }
+    for (const [started, id] of this.pendingCreates) {
+      if (id === workspaceId) this.pendingCreates.delete(started);
+    }
+    if (!this.pendingCreates.size) {
+      this.withdrawnDuringCreate.clear();
+    } else if (previous?.length) {
+      this.noteWithdrawals(previous);
+    }
+  }
+
+  private noteWithdrawals(previous: readonly string[], remaining?: ReadonlySet<string>): void {
+    for (const sessionId of previous) {
+      if (remaining?.has(sessionId)) continue;
+      if (this.withdrawnDuringCreate.size >= MAX_PENDING_WITHDRAWALS && !this.withdrawnDuringCreate.has(sessionId)) {
+        this.pendingCreates.clear();
+        this.withdrawnDuringCreate.clear();
+        return;
+      }
+      this.withdrawnDuringCreate.set(sessionId, this.createSequence);
     }
   }
 
@@ -56,5 +90,7 @@ export class SessionWorkspaceMembership {
   invalidate(): void {
     this.revision += 1;
     this.provisional.clear();
+    this.pendingCreates.clear();
+    this.withdrawnDuringCreate.clear();
   }
 }
