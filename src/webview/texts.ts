@@ -34,13 +34,19 @@ export type Locale = "zh" | "en";
  */
 export interface Texts {
   voiceInput: string;
+  voiceInputCloud: string;
   voiceUnavailable: string;
   voiceStop: string;
   voiceCancel: string;
   voiceStarting: string;
   voiceCapturing: string;
   voiceWorking: string;
+  voiceWorkingCloud: string;
   voiceEmpty: string;
+  voiceSelectionChanged: string;
+  voiceDraftConflict: string;
+  voiceInsertResult: string;
+  voiceDiscardResult: string;
   voiceFailed: string;
   voiceCaptureFailed: string;
   voiceLocalUnavailable: string;

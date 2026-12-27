@@ -690,6 +690,7 @@ export function Composer({
     });
     // 发出去了就是要看回答：脱贴状态下也贴回最新（与切会话同一条规则）
     onFollowLatest?.();
+    sessionDraft.markSubmitted();
     onDraft("");
     // 附带是一次性的：发完就收起芯片（宿主同步记住「用户已收起」，重载页面不
     // 复活）。编辑器里的选区还在，用户再选中（或改选）时宿主会推来新的一帧
@@ -971,7 +972,7 @@ export function Composer({
     ) : (
       sendButton
     );
-  const voice = useVoiceInput(state.subagent?.mode !== "one-shot", textareaRef);
+  const voice = useVoiceInput(state.subagent?.mode !== "one-shot", completion.insertion);
   const voiceActive = !!voice.controls;
   useEffect(() => {
     if (!voiceActive) return;

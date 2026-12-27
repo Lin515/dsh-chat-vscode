@@ -11762,7 +11762,6 @@ export class ChatController implements vscode.Disposable {
     canRead: (sessionId, messageId) => this.scopes.get(sessionId)?.adapter?.snapshotMessages().some(
       (message) => !message.streaming && message.readingMessageId === messageId,
     ) === true,
-    insert: (viewId, text) => this.emitToView(viewId, { type: "ui/insertText", text }),
     record: recordDesktopMicrophone,
   });
 

@@ -17,6 +17,11 @@ interface SessionBlock {
 }
 
 export interface DraftEditRange { start: number; end: number }
+export interface DraftInsertion {
+  readonly draft: ComposerSessionDraft;
+  readonly revision: number;
+  readonly at: number;
+}
 export interface SessionDraftQuery {
   start: number;
   end: number;
@@ -29,10 +34,22 @@ export class ComposerSessionDraft {
   raw = "";
   private blocks: SessionBlock[] = [];
   private owner?: string;
+  private revision = 0;
+
+  /** 异步结果只写回捕获位置的那一版草稿；移动光标不算编辑。 */
+  captureInsertion(at: number): DraftInsertion { return { draft: this, revision: this.revision, at }; }
+
+  insertionOffset(anchor: DraftInsertion): number | undefined {
+    return anchor.draft === this && anchor.revision === this.revision ? anchor.at : undefined;
+  }
+
+  /** 仅发送附件也会开启新草稿，即使正文前后都是空。 */
+  markSubmitted(): void { this.revision += 1; }
 
   /** 外部草稿还原或切会话时重新建账；本端口刚写出的回声不丢失待匹配区间。 */
   sync(raw: string, owner?: string): void {
     if (this.owner === owner && raw === this.raw) return;
+    this.revision += 1;
     this.owner = owner;
     this.blocks = [];
     this.text = "";
@@ -62,6 +79,7 @@ export class ComposerSessionDraft {
     }
     const delta = value.length - old.length;
     const changed = old !== value || (range !== undefined && range.start !== range.end);
+    if (changed) this.revision += 1;
     const moved: SessionBlock[] = [];
     for (const block of this.blocks) {
       if (!changed || end <= block.start) {

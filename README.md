@@ -170,7 +170,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ### 生成与交互
 
-在本机 VS Code 桌面版中，连接的 DSH 启用官方语音输入后，点击输入框的麦克风可直接用系统默认麦克风录音，再点击停止并由当前 DSH 识别。识别提供方和语言使用 DSH 的配置，结果只插入草稿，不会自动发送。Windows 使用系统录音组件；macOS 和 Linux 需要安装 FFmpeg 并使其在 VS Code 的 `PATH` 中可用（分别使用 AVFoundation 和 ALSA）。外部 DSH 仅在地址为 `127.0.0.1` 时提供语音输入。
+在本机 VS Code 桌面版中，连接的 DSH 启用官方语音输入后，点击输入框的麦克风可用系统默认麦克风录音。点击「停止并识别」提交录音，或按 `Esc` 取消。每次录音使用开始时 DSH 选定的提供方和语言；若使用云端识别，麦克风按钮会提示。识别结果不会自动发送：草稿未改动时插入开录位置，否则保留结果供手动插入。Windows 使用系统录音组件；macOS 和 Linux 需要安装 FFmpeg 并使其在 VS Code 的 `PATH` 中可用（分别使用 AVFoundation 和 ALSA）。外部 DSH 仅在地址为 `127.0.0.1` 时提供语音输入。
 
 启用官方语音朗读且服务就绪时，可从回答末尾开始或停止朗读，远端 DSH 也支持。启用官方推理翻译后，展开思考行会按 DSH 配置的提供方和语言翻译，仍可查看原文。若使用云端提供方，录音或文字由 DSH 按其设置交给该提供方处理。
 
@@ -379,7 +379,7 @@ Run **DSH: Special Settings** from the Command Palette or choose **Special Setti
 
 ### Generation and interaction
 
-In local VS Code desktop windows, when the connected DSH host enables official voice input, click the microphone in the composer to record from your system default microphone. Click again to stop and let DSH transcribe the recording. DSH uses its configured recognition provider and language; the transcript goes into your draft without sending a message. Windows uses a system recorder. On macOS and Linux, FFmpeg must be available on VS Code's `PATH` (with AVFoundation or ALSA, respectively). External DSH connections offer voice input only at `127.0.0.1`.
+In local VS Code desktop windows, when the connected DSH host enables official voice input, click the microphone in the composer to record from your system default microphone. Click **Stop and transcribe** to submit the recording, or press `Esc` to cancel. Each recording uses the provider and language DSH selected at the start; the microphone button indicates when transcription uses the cloud. The transcript is never sent as a message. It goes into the draft at the original cursor position if the draft is unchanged; otherwise, you can insert it manually. Windows uses a system recorder. On macOS and Linux, FFmpeg must be available on VS Code's `PATH` (with AVFoundation or ALSA, respectively). External DSH connections offer voice input only at `127.0.0.1`.
 
 When official read-aloud is enabled and ready, the reply-end button starts or stops playback, including for remote DSH connections. If official reasoning translation is enabled, expanding a reasoning row translates it with the provider and language configured in DSH; the original remains available. If a cloud provider is configured, DSH sends the audio or text to that provider for processing.
 

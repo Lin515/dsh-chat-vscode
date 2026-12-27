@@ -1,17 +1,18 @@
-import type { DshClient, StreamHandle } from "./client";
+import { setTimeout as delay } from "node:timers/promises";
+import { endpointRemoved, type DshClient, type StreamHandle } from "./client";
 import type { DshTarget } from "./connectTarget";
-import type { MediaFeatures, MediaFrame, MediaRequest } from "../shared/mediaFeatures";
+import type { MediaFeatures, MediaFrame, MediaRequest, VoiceSelection } from "../shared/mediaFeatures";
 import { MicrophoneUnavailable, type NativeRecordingOptions } from "./nativeMicrophone";
 
 type Client = Pick<DshClient, "openStream" | "request">;
 type Job = { type: MediaRequest["type"]; abort: AbortController; next?: () => void; stop?: AbortController };
-type Capture = { maxBytes: number; maxSeconds: number };
+type Capture = { selection: VoiceSelection; maxBytes: number; maxSeconds: number };
+type LimitsRefresh = { abort: AbortController; done: Promise<void>; status: "pending" | "ready" | "absent" | "failed" };
 type Port = {
   publish: (features: MediaFeatures) => void;
   emit: (view: string, frame: MediaFrame) => void;
   session: (view: string) => string | undefined;
   canRead: (session: string, id: string) => boolean;
-  insert: (view: string, text: string) => void;
   record: (options: NativeRecordingOptions) => Promise<Buffer>;
 };
 
@@ -32,19 +33,23 @@ export function allowsVoiceInput(target: DshTarget | undefined, baseUrl: string)
   } catch { return false; }
 }
 
-export function speechCatalog(value: unknown): { status: NonNullable<MediaFeatures["voice"]>; capture?: Capture } | undefined {
-  const { providers, selection, maxAudioBytes, maxDurationSeconds } = record(value);
+export function speechCatalog(value: unknown): { voice: NonNullable<MediaFeatures["voice"]>; capture?: Capture } | undefined {
+  const { providers, selection: selectedPreference, maxAudioBytes, maxDurationSeconds } = record(value);
   if (!Array.isArray(providers) || !integer(maxAudioBytes, 46) || typeof maxDurationSeconds !== "number"
     || !Number.isFinite(maxDurationSeconds) || maxDurationSeconds < 1) return;
-  const { providerId, language: hint } = record(selection);
+  const { providerId, language: hint } = record(selectedPreference);
   if (!word(providerId) || !word(hint)) return;
-  const selected = providers.find((provider: unknown) => record(provider).id === providerId);
-  const phase = record(record(selected).preparation).phase;
-  if (phase !== "ready" && phase !== "standby" && phase !== "waking") return { status: "unavailable" };
+  const selected = record(providers.find((provider: unknown) => record(provider).id === providerId));
+  const phase = record(selected.preparation).phase;
+  const { location } = selected;
+  if ((location !== "host-local" && location !== "cloud") || (phase !== "ready" && phase !== "standby" && phase !== "waking")) {
+    return { voice: { status: "unavailable" } };
+  }
   // 对来路不可信的上限保留内存与帧大小保护；实际录音始终同时服从后端两项上限。
   const maxBytes = Math.min(maxAudioBytes, 16 * 1024 * 1024);
   const maxSeconds = Math.min(maxDurationSeconds, (maxBytes - 44) / 32000);
-  return { status: "ready", capture: { maxBytes, maxSeconds } };
+  const selection: VoiceSelection = { providerId, language: hint, location };
+  return { voice: { status: "ready", selection }, capture: { selection, maxBytes, maxSeconds } };
 }
 
 export function translationLimits(value: unknown): MediaFeatures["translation"] {
@@ -79,11 +84,11 @@ export class OfficialMedia {
   private capture?: Capture;
   private speech?: StreamHandle;
   private reading?: StreamHandle;
-  private limits?: AbortController;
+  private limits?: LimitsRefresh;
   private recording?: Job;
   private readonly jobs = new Map<string, Map<number, Job>>();
 
-  constructor(private readonly port: Port) {}
+  constructor(private readonly port: Port, private readonly limitsRetryDelays: readonly number[] = [300, 1000]) {}
 
   snapshot(): MediaFeatures { return this.features; }
 
@@ -109,12 +114,9 @@ export class OfficialMedia {
         onItem: (value) => {
           if (this.client !== client || !this.voiceAllowed) return;
           const speech = speechCatalog(value);
-          const previous = this.capture;
           this.capture = speech?.capture;
-          if (!this.capture || (previous && (this.capture.maxBytes < previous.maxBytes || this.capture.maxSeconds < previous.maxSeconds))) {
-            this.cancelRecordings();
-          }
-          this.update({ voice: speech?.status });
+          // 新目录只影响下一次开录；正在进行的录音仍使用开录时的选择和限额。
+          this.update({ voice: speech?.voice });
         }, onEnd: end, onError: end,
       });
     }
@@ -127,11 +129,48 @@ export class OfficialMedia {
         }, onEnd: end, onError: end,
       });
     }
-    this.limits?.abort();
-    const limits = this.limits = new AbortController();
-    void client.request("cotTranslation/limits", {}, 10_000, limits.signal).then((value) => {
-      if (!limits.signal.aborted) this.update({ translation: translationLimits(value) });
-    }, () => { if (!limits.signal.aborted) this.update({ translation: undefined }); });
+    this.refreshTranslationLimits(client);
+  }
+
+  private refreshTranslationLimits(client: Client): void {
+    this.limits?.abort.abort();
+    const abort = new AbortController();
+    const { signal } = abort;
+    const limits: LimitsRefresh = { abort, done: Promise.resolve(), status: "pending" };
+    this.limits = limits;
+    limits.done = (async () => {
+      for (const backoff of [0, ...this.limitsRetryDelays]) {
+        if (backoff > 0) await delay(backoff, undefined, { signal }).catch(() => undefined);
+        if (signal.aborted) return;
+        try {
+          const prefs = translationLimits(await client.request("cotTranslation/limits", {}, 10_000, signal));
+          if (signal.aborted) return;
+          if (!prefs) continue;
+          limits.status = "ready";
+          this.update({ translation: prefs });
+          return;
+        } catch (error) {
+          if (signal.aborted) return;
+          if (!endpointRemoved(error)) continue;
+          limits.status = "absent";
+          this.update({ translation: undefined });
+          return;
+        }
+      }
+      // 临时故障保留上次确认的界面，但不能据此发送新文本。
+      limits.status = "failed";
+    })();
+  }
+
+  private async confirmedTranslation(client: Client, signal: AbortSignal) {
+    if (this.limits?.status === "failed" && this.features.translation) this.refreshTranslationLimits(client);
+    while (!signal.aborted && this.client === client) {
+      const limits = this.limits;
+      if (!limits) return;
+      await limits.done;
+      if (signal.aborted || this.client !== client) return;
+      if (limits === this.limits) return limits.status === "ready" ? this.features.translation : undefined;
+    }
   }
 
   close(): void {
@@ -140,7 +179,7 @@ export class OfficialMedia {
     this.speech?.cancel();
     this.reading?.cancel();
     this.speech = this.reading = undefined;
-    this.limits?.abort();
+    this.limits?.abort.abort();
     this.limits = undefined;
     this.capture = undefined;
     for (const view of this.jobs.keys()) this.release(view);
@@ -215,6 +254,12 @@ export class OfficialMedia {
       const capture = this.capture;
       void (async () => {
         if (!capture) { fail(); return; }
+        const expected = record(request.selection);
+        const { providerId, language, location } = capture.selection;
+        if (expected.providerId !== providerId || expected.language !== language || expected.location !== location) {
+          emit({ type: "media/recorded", id, result: "selection-changed" });
+          return;
+        }
         const stop = job.stop = new AbortController();
         this.recording = job;
         let audio: Buffer;
@@ -235,21 +280,27 @@ export class OfficialMedia {
         if (signal.aborted || this.port.session(view) !== session) return;
         if (!audio.length) { emit({ type: "media/recorded", id, result: "empty" }); return; }
         emit({ type: "media/voiceStage", id, stage: "transcribing" });
-        // 不传覆盖项，由 DSH 在识别时解析当前保存的提供方和语言。
+        // 明确传开录时的提供方与语言；提供方下线时由 DSH 拒绝，不按最新偏好回退。
         const text = record(await client.request("speech/transcribe", {
-          request: { audioBase64: audio.toString("base64") },
+          request: { audioBase64: audio.toString("base64"), providerId, language },
         }, 120_000, signal)).text;
         if (typeof text !== "string") { fail(); return; }
         const transcript = text.trim();
-        if (transcript && !signal.aborted && this.port.session(view) === session) this.port.insert(view, transcript);
-        emit({ type: "media/recorded", id, result: transcript ? "ok" : "empty" });
+        if (this.port.session(view) !== session) return;
+        emit(transcript ? { type: "media/recorded", id, result: "ok", text: transcript }
+          : { type: "media/recorded", id, result: "empty" });
       })().catch(fail).finally(() => job.abort.abort());
     } else if (request.type === "media/translate") {
-      const prefs = this.features.translation;
       void (async () => {
-        if (!prefs || !session || session !== request.sessionId || typeof request.text !== "string"
-          || !request.text.trim() || request.text.length > prefs.maxTextChars
+        if (!this.features.translation || !session || session !== request.sessionId || typeof request.text !== "string"
+          || !request.text.trim()
           || (request.locale !== "zh" && request.locale !== "en")) { fail(); return; }
+        const prefs = await this.confirmedTranslation(client, signal);
+        const expected = record(request.preferences);
+        if (signal.aborted) return;
+        if (!prefs || this.limits?.status !== "ready" || prefs !== this.features.translation
+          || this.port.session(view) !== session || request.text.length > prefs.maxTextChars
+          || prefs.provider !== expected.provider || prefs.targetLanguage !== expected.targetLanguage) { fail(); return; }
         const text = await client.request<unknown>("cotTranslation/translate", { request: {
           sessionId: session, text: request.text, provider: prefs.provider,
           targetLanguage: prefs.targetLanguage === "auto" ? request.locale : prefs.targetLanguage,

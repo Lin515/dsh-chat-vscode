@@ -59,6 +59,8 @@ export const ESC_LAYER = {
    * Popover 就不互斥），不做先后假设：同级按注册先后，**登记得晚的先消费**。
    */
   floating: 10,
+  /** 录音不是浮层；浮层先关闭，但不能让仍在录音的 ESC 落到停止生成。 */
+  voice: 5,
 } as const;
 
 /** 归属链要读的按键面：真的 `KeyboardEvent` 与 React 合成事件都满足。 */

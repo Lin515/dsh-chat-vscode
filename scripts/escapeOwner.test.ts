@@ -335,6 +335,23 @@ function activeLayer(priority: number, label: string, log: string[]) {
   floating.release();
 }
 
+// 同一会话同时录音和生成时，浮层优先，其次取消录音，都不会停止生成。
+{
+  const { window, plot } = chain();
+  const log: string[] = [];
+  const stop = stops();
+  window.addEventListener("keydown", fallback("none", true, stop.stop));
+  activeLayer(ESC_LAYER.floating, "popover", log);
+  activeLayer(ESC_LAYER.voice, "cancel recording", log);
+  plot.press("Escape");
+  assert.deepStrictEqual(log, ["popover"]);
+  plot.press("Escape");
+  assert.deepStrictEqual(log, ["popover", "cancel recording"]);
+  assert.deepStrictEqual(stop.calls, []);
+  plot.press("Escape");
+  assert.deepStrictEqual(stop.calls, ["stop"]);
+}
+
 /* ==================== 4. 元素层的消费标记只认自己的章 ==================== */
 
 {
@@ -553,6 +570,7 @@ function activeLayer(priority: number, label: string, log: string[]) {
     ["src/webview/components/Images.tsx", "useEscapeLayer(ESC_LAYER.imagePreview"],
     ["src/webview/components/primitives.tsx", "useEscapeLayer(ESC_LAYER.floating"],
     ["src/webview/components/FindBar.tsx", "useEscapeLayer(ESC_LAYER.floating"],
+    ["src/webview/mediaControls.tsx", "useEscapeLayer(ESC_LAYER.voice"],
     ["src/webview/components/TrajectoryTimeline.tsx", "consumeEscape(event)"],
     ["src/webview/composerCompletion.tsx", "consumeEscape(event)"],
     ["src/webview/components/Composer.tsx", "consumeEscape(event)"],

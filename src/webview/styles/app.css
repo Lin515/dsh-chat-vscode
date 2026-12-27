@@ -5317,6 +5317,16 @@ textarea.composer-input {
   padding-inline: calc(8 * var(--dp));
 }
 
+.composer-media-feedback .voice-recovery {
+  /* 窄栏优先保留恢复操作；提示文字可以先省略。 */
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ============================ 工具栏的宽度测量层 ============================
    工具栏显示哪些元素，取决于每个候选档位的**实际宽度**（见 toolbarFit.ts）。
    做法是把所有候选档位都渲染到这里量一次 `getBoundingClientRect()`。

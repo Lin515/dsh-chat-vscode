@@ -63,7 +63,7 @@ import {
 import type { CommandView, FileRefView, SessionRefView } from "../shared/chat";
 import { formatFileMention, isBrowseQuery, isDirectoryQuery, normalizeMentionPath } from "../shared/mentions";
 import { post } from "./bridge";
-import { ComposerSessionDraft, type DraftEditRange } from "./composerSessionDraft";
+import { ComposerSessionDraft, type DraftEditRange, type DraftInsertion } from "./composerSessionDraft";
 import { consumeEscape } from "./escapeOwner";
 import { IconFolder } from "./icons";
 import { mentionParent } from "./mentionNav";
@@ -784,10 +784,18 @@ export interface UseComposerCompletionInput {
   textareaRef?: MutableRefObject<HTMLTextAreaElement | null>;
 }
 
+/** 异步输入与补全共用同一份草稿、落点和持久化。 */
+export interface ComposerInsertionPort {
+  capture(): DraftInsertion | undefined;
+  insert(text: string, anchor: DraftInsertion | undefined, focus?: boolean): boolean;
+  focus(): void;
+}
+
 /** `useComposerCompletion` 的返回：弹层 + 文本域要接的那几个 prop。 */
 export interface ComposerCompletion {
   /** 触发词弹层（没触发时是 null）。 */
   popover: ReactNode;
+  insertion: ComposerInsertionPort;
   /**
    * 文本域要接的 prop（ref + 五个事件）。
    *
@@ -947,6 +955,30 @@ function useCompletion(
     return result;
   }, []);
 
+  const insertAt = useCallback((text: string, at: number) => {
+    const next = insertToken(latest.current.draft, text, at);
+    return writeDraft(next.value, next.caret, { start: at, end: at });
+  }, [writeDraft]);
+
+  const insertion = useMemo<ComposerInsertionPort>(() => ({
+    capture() {
+      const node = ref.current;
+      return node ? latest.current.sessionDraft?.captureInsertion(node.selectionEnd) : undefined;
+    },
+    insert(text, anchor, focus = false) {
+      const node = ref.current;
+      const at = anchor && latest.current.sessionDraft?.insertionOffset(anchor);
+      if (!node || at === undefined) return false;
+      const written = insertAt(text, at);
+      // 与显式命令插入一样先同步文本域，避免下一帧回调覆盖后来移动的光标。
+      node.value = written.text;
+      node.setSelectionRange(written.caret, written.caret);
+      if (focus) node.focus();
+      return true;
+    },
+    focus() { ref.current?.focus(); },
+  }), [ref, insertAt]);
+
   // textarea 的 input 没有可靠的旧选区；在原生 beforeinput 中捕获，避免重复标题串绑。
   const beforeEdit = useRef<DraftEditRange | undefined>();
   useEffect(() => {
@@ -1096,8 +1128,7 @@ function useCompletion(
     const text = latest.current.draft;
     // 有选区时插在选区之后（不删用户已选中的文字）
     const at = el?.selectionEnd ?? caret ?? text.length;
-    const next = insertToken(text, request.text, at);
-    const written = writeDraft(next.value, next.caret, { start: at, end: at });
+    const written = insertAt(request.text, at);
     // 等 React 把新 value 渲染出来再定位光标
     requestAnimationFrame(() => {
       const node = ref.current;
@@ -1741,6 +1772,7 @@ function useCompletion(
 
   return {
     popover,
+    insertion,
     textareaProps: {
       ref,
       onChange: onEdit,

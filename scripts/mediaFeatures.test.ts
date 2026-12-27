@@ -1,7 +1,7 @@
 /** 官方可选能力的离线回归；录音用合成 PCM，不打开麦克风，不连接 DSH 或模型。 */
 import assert from "node:assert/strict";
 import { SessionAdapter } from "../src/dsh/adapter";
-import type { DshClient } from "../src/dsh/client";
+import { DshApiError, type DshClient } from "../src/dsh/client";
 import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog, translationLimits } from "../src/dsh/mediaFeatures";
 import { captureMicrophoneProcess, createVoiceLevelMeter, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
 import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame } from "../src/shared/mediaFeatures";
@@ -9,14 +9,21 @@ import { reasoningFragments, ReasoningTranslation, type TranslationState } from 
 
 const speech = {
   maxAudioBytes: 4 * 1024 * 1024, maxDurationSeconds: 120,
-  providers: [{ id: "local", preparation: { phase: "standby" } }], selection: { providerId: "local", language: "auto" },
+  providers: [{ id: "local", location: "host-local", preparation: { phase: "standby" } }], selection: { providerId: "local", language: "auto" },
 };
+const cloudSpeech = {
+  ...speech, selection: { providerId: "cloud", language: "zh" },
+  providers: [...speech.providers, { id: "cloud", location: "cloud", preparation: { phase: "ready" } }],
+};
+const local = { ...speech.selection, location: "host-local" } as const;
+const cloud = { ...cloudSpeech.selection, location: "cloud" } as const;
 const limits = { maxTextChars: 2000, preferences: { provider: "bing", targetLanguage: "auto" }, availableProviders: ["bing"] };
 const plan = { seq: 12, segments: [{ start: 0, end: 25 }, { start: 25, end: 50 }], dispatchBelowMs: 1500, sampleRate: 24000, voice: "voice" };
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-assert.equal(speechCatalog(speech)?.status, "ready");
-assert.equal(speechCatalog({ ...speech, providers: [] })?.status, "unavailable");
+assert.deepEqual(speechCatalog(speech)?.voice, { status: "ready", selection: local });
+assert.equal(speechCatalog({ ...speech, providers: [] })?.voice.status, "unavailable");
+assert.equal(speechCatalog({ ...speech, providers: [{ id: "local", preparation: { phase: "ready" } }] })?.voice.status, "unavailable");
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: -1 }), undefined);
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: 32044 })?.capture?.maxSeconds, 1);
 assert.equal(translationLimits({ ...limits, maxTextChars: 0 }), undefined);
@@ -47,13 +54,13 @@ const streams: { endpoint: string; callbacks: Callbacks; cancelled: boolean }[] 
 let releasedTranslation: ((text: string) => void) | undefined;
 let session: string | undefined = "session";
 let supported = false;
-const inserts: { view: string; text: string }[] = [];
+const limitsResponses: (() => unknown)[] = [];
 const recordings: NativeRecordingOptions[] = [];
 const wave = encodeMicrophoneWave(Buffer.from([1, 2, 3, 4, 255]));
 let releaseTranscript: ((text: string) => void) | undefined;
 const media = new OfficialMedia({
   publish: () => {}, emit: (_view, frame) => frames.push(frame), session: () => session,
-  canRead: (_session, id) => id === "durable-message", insert: (view, text) => { inserts.push({ view, text }); },
+  canRead: (_session, id) => id === "durable-message",
   record: (options) => {
     recordings.push(options);
     return new Promise((resolve, reject) => {
@@ -62,7 +69,7 @@ const media = new OfficialMedia({
       options.started();
     });
   },
-});
+}, [0, 0]);
 const client: Pick<DshClient, "openStream" | "request"> = {
   openStream(endpoint, args, callbacks) {
     const stream = { endpoint, callbacks, cancelled: false };
@@ -72,20 +79,24 @@ const client: Pick<DshClient, "openStream" | "request"> = {
   },
   async request<T>(endpoint: string, args: Record<string, unknown>, _timeout?: number, signal?: AbortSignal) {
     hits.push({ endpoint, args, signal });
-    if (endpoint === "cotTranslation/limits" && supported) return limits as T;
+    if (endpoint === "cotTranslation/limits") {
+      const respond = limitsResponses.shift();
+      if (respond) return await respond() as T;
+      if (supported) return limits as T;
+    }
     if (endpoint === "readAloud/plan") return plan as T;
     if (endpoint === "cotTranslation/translate") return await new Promise<string>((resolve) => { releasedTranslation = resolve; }) as T;
     if (endpoint === "speech/transcribe") return await new Promise<{ text: string }>((resolve) => {
       releaseTranscript = (text) => resolve({ text });
     }) as T;
-    throw new Error("gateway/endpoint-not-found");
+    throw new DshApiError("gateway/endpoint-not-found", "absent");
   },
 };
 media.connect(client, true);
 await settle();
 for (const stream of streams) stream.callbacks.onError?.({ code: "gateway/endpoint-not-found", message: "absent" });
 assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), {});
-media.handle("view", { type: "media/record", id: 1 });
+media.handle("view", { type: "media/record", id: 1, selection: local });
 await settle();
 assert.equal(recordings.length, 0);
 
@@ -95,35 +106,42 @@ await settle();
 streams.findLast((stream) => stream.endpoint === "speech/follow")!.callbacks.onItem(speech);
 streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
 assert.equal(media.snapshot().readAloud, "ready");
-assert.equal(media.snapshot().voice, "ready");
+assert.deepEqual(media.snapshot().voice, { status: "ready", selection: local });
 assert.equal(media.snapshot().translation?.provider, "bing");
 
-media.handle("view", { type: "media/record", id: 11 });
+media.handle("view", { type: "media/record", id: 11, selection: local });
 assert.equal(recordings[0].maxBytes, speech.maxAudioBytes);
 assert.equal(recordings[0].maxSeconds, speech.maxDurationSeconds);
 assert.deepEqual(frames.at(-1), { type: "media/voiceStage", id: 11, stage: "recording" });
 recordings[0].levels([0, 0.125]);
 assert.deepEqual(frames.at(-1), { type: "media/voiceLevels", id: 11, levels: [0, 0.125] });
 assert.ok(!hits.some(({ endpoint }) => endpoint === "speech/transcribe"));
-media.handle("other-view", { type: "media/record", id: 12 });
+media.handle("other-view", { type: "media/record", id: 12, selection: local });
 assert.deepEqual(frames.at(-1), { type: "media/recorded", id: 12, result: "busy" });
 media.handle("other-view", { type: "media/stopRecording", id: 11 });
 assert.equal(recordings[0].stop.aborted, false);
-// 录音中修改 DSH 偏好，识别请求仍由 DSH 解析当前提供方和语言。
+// 同限额下从本机自动切到云端，已开始的录音仍使用开录时的提供方和语言。
 const speechStream = streams.findLast((stream) => stream.endpoint === "speech/follow")!;
-speechStream.callbacks.onItem({ ...speech, selection: { providerId: "local", language: "zh" } });
+speechStream.callbacks.onItem(cloudSpeech);
+assert.deepEqual(media.snapshot().voice, { status: "ready", selection: cloud });
+assert.equal(recordings[0].signal.aborted, false);
 const beforeStop = frames.length;
 media.handle("view", { type: "media/stopRecording", id: 11 });
 recordings[0].levels([1]);
 assert.equal(frames.length, beforeStop, "手动停止后不再发送收尾数据的音量");
 await settle();
 assert.deepEqual(frames.at(-1), { type: "media/voiceStage", id: 11, stage: "transcribing" });
-assert.deepEqual(hits.at(-1)?.args, { request: { audioBase64: wave.toString("base64") } });
+assert.deepEqual(hits.at(-1)?.args, { request: { audioBase64: wave.toString("base64"), providerId: "local", language: "auto" } });
 releaseTranscript?.(" draft only ");
 await settle();
-assert.deepEqual(inserts, [{ view: "view", text: "draft only" }]);
+assert.deepEqual(frames.at(-1), { type: "media/recorded", id: 11, result: "ok", text: "draft only" });
 
-media.handle("view", { type: "media/record", id: 13 });
+// 点击时界面还显示本机，但宿主已经看到云端：不打开麦克风，也不私自改投。
+media.handle("view", { type: "media/record", id: 16, selection: local });
+assert.deepEqual(frames.at(-1), { type: "media/recorded", id: 16, result: "selection-changed" });
+assert.equal(recordings.length, 1);
+
+media.handle("view", { type: "media/record", id: 13, selection: cloud });
 media.cancelRecording("view");
 recordings[1].levels([1]);
 await settle();
@@ -132,14 +150,15 @@ assert.equal(recordings[1].stop.aborted, false);
 assert.equal(hits.filter(({ endpoint }) => endpoint === "speech/transcribe").length, 1);
 assert.deepEqual(frames.at(-1), { type: "media/cancelled", id: 13 });
 
-media.handle("view", { type: "media/record", id: 14 });
+media.handle("view", { type: "media/record", id: 14, selection: cloud });
 media.handle("view", { type: "media/stopRecording", id: 14 });
 await settle();
+assert.deepEqual(hits.at(-1)?.args, { request: { audioBase64: wave.toString("base64"), providerId: "cloud", language: "zh" } });
 media.handle("view", { type: "media/cancel", id: 14 });
 releaseTranscript?.("cancelled transcript");
 await settle();
 assert.equal(hits.at(-1)?.signal?.aborted, true);
-assert.equal(inserts.length, 1);
+assert.ok(!frames.some((frame) => frame.type === "media/recorded" && frame.id === 14));
 
 media.handle("view", { type: "media/read", id: 2, sessionId: "session", messageId: "virtual-turn" });
 assert.equal(hits.some(({ endpoint }) => endpoint === "readAloud/plan"), false);
@@ -157,9 +176,11 @@ media.handle("view", { type: "media/readNext", id: 3 });
 assert.equal(hits.filter(({ endpoint }) => endpoint === "readAloud/synthesize").length, 2);
 const second = streams.at(-1)!;
 
-media.handle("view", { type: "media/translate", id: 4, sessionId: "another", text: "original", locale: "zh" });
+const translationRequest = { type: "media/translate", sessionId: "session", text: "original", locale: "zh", preferences: limits.preferences } as const;
+media.handle("view", { ...translationRequest, id: 4, sessionId: "another" });
 assert.equal(hits.some(({ endpoint }) => endpoint === "cotTranslation/translate"), false);
-media.handle("view", { type: "media/translate", id: 5, sessionId: "session", text: "original", locale: "zh" });
+media.handle("view", { ...translationRequest, id: 5 });
+await settle();
 assert.deepEqual(hits.at(-1)?.args, { request: { sessionId: "session", text: "original", provider: "bing", targetLanguage: "zh" } });
 session = "another";
 media.release("view", true);
@@ -177,10 +198,56 @@ streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.
 assert.equal(media.snapshot().voice, undefined);
 assert.equal(media.snapshot().readAloud, "ready");
 assert.equal(media.snapshot().translation?.provider, "bing");
-media.handle("view", { type: "media/record", id: 15 });
+media.handle("view", { type: "media/record", id: 15, selection: local });
 await settle();
 assert.ok(!hits.slice(callsBeforeRemote).some(({ endpoint }) => endpoint.startsWith("speech/")));
 assert.equal(recordings.length, 3);
+
+session = "session";
+const noLimits = () => { throw new Error("HTTP 503"); };
+const googleLimits = { ...limits, preferences: { provider: "google", targetLanguage: "en" } };
+let confirmLimits!: (value: typeof limits) => void;
+let outdatedLimits!: (value: typeof limits) => void;
+const translationCalls = () => hits.filter(({ endpoint }) => endpoint === "cotTranslation/translate").length;
+const baselineCalls = translationCalls();
+limitsResponses.push(noLimits, () => ({ ...limits, maxTextChars: 0 }), () => new Promise((resolve) => { outdatedLimits = resolve; }));
+media.refresh();
+await settle();
+media.handle("view", { ...translationRequest, id: 17 });
+assert.equal(media.snapshot().translation?.provider, "bing", "失败时保留已确认的入口");
+assert.equal(translationCalls(), baselineCalls, "刷新悬而未决时不向提供方发送正文");
+
+limitsResponses.push(() => new Promise((resolve) => { confirmLimits = resolve; }));
+media.refresh();
+outdatedLimits(limits);
+await settle();
+assert.equal(translationCalls(), baselineCalls, "上一代刷新迟到不能确认当前偏好");
+confirmLimits(googleLimits);
+await settle();
+assert.equal(media.snapshot().translation?.provider, "google");
+assert.equal(translationCalls(), baselineCalls, "旧界面的请求不能静默改投新提供方");
+assert.deepEqual(frames.at(-1), { type: "media/translated", id: 17, text: null });
+
+const googleRequest = { ...translationRequest, preferences: googleLimits.preferences };
+limitsResponses.push(noLimits, noLimits, noLimits);
+const attemptsBefore = hits.filter(({ endpoint }) => endpoint === "cotTranslation/limits").length;
+media.refresh();
+await settle();
+assert.equal(hits.filter(({ endpoint }) => endpoint === "cotTranslation/limits").length, attemptsBefore + 3);
+assert.equal(media.snapshot().translation?.provider, "google", "有限重试耗尽仍保留已确认的入口");
+limitsResponses.push(noLimits, () => googleLimits);
+media.handle("view", { ...googleRequest, id: 18 });
+await settle();
+assert.equal(translationCalls(), baselineCalls + 1, "确认配置恢复后才允许提交");
+assert.deepEqual(hits.at(-1)?.args, { request: { sessionId: "session", text: "original", provider: "google", targetLanguage: "en" } });
+releasedTranslation?.("translation");
+await settle();
+assert.deepEqual(frames.at(-1), { type: "media/translated", id: 18, text: "translation" });
+
+limitsResponses.push(() => { throw new DshApiError("gateway/service-unavailable", "removed"); });
+media.refresh();
+await settle();
+assert.equal(media.snapshot().translation, undefined, "只有端点确实撤下才移除入口");
 media.close();
 
 // 只把完整段落送翻译，保留分隔符与正在增长的末段；翻译失败时可显式重试。

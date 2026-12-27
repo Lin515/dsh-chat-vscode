@@ -202,6 +202,27 @@ for (const raw of ["@[未绑定](dsh-session:%%%%)", "@[普通](https://example.
   assert.deepEqual(draft.targetAt(4), target("other"));
 }
 
+// 转写固定开录位置。改字后改回、同字串会话切换和只发附件都不能使锚点重新有效。
+{
+  const draft = model("before after");
+  const recordedAt = draft.captureInsertion(6);
+  assert.equal(draft.captureInsertion(12).at, 12, "用户后来移动了光标");
+  draft.sync(draft.raw, "owner");
+  assert.equal(draft.insertionOffset(recordedAt), 6, "草稿回声不影响开录位置");
+  draft.write("before edited after", 14);
+  draft.write("before after", 12);
+  assert.equal(draft.insertionOffset(recordedAt), undefined, "改回相同字符不是同一版草稿");
+  const fresh = draft.captureInsertion(12);
+  assert.equal(draft.insertionOffset(fresh), 12, "显式插入可以用新草稿的当前光标");
+  assert.equal(model(draft.raw).insertionOffset(fresh), undefined, "新会话不能接收旧会话的结果");
+  draft.sync(draft.raw, "other");
+  assert.equal(draft.insertionOffset(fresh), undefined);
+  const empty = model("");
+  const beforeAttachmentSend = empty.captureInsertion(0);
+  empty.markSubmitted();
+  assert.equal(empty.insertionOffset(beforeAttachmentSend), undefined, "正文仍然为空也必须检测到已发送");
+}
+
 // 真 hook 的 Enter 选中和 onChange：写回、持久化仍发确定性 token，光标在显示域。
 for (const locale of ["zh", "en"] as const) {
   const draft = model(token("Old title", "old"));
