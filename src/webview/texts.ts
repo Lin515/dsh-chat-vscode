@@ -1560,6 +1560,7 @@ export interface Texts {
   workspaceAddFolder: string;
   workspaceAddRoot: (path: string) => string;
   workspaceAddVscodeRoot: (path: string) => string;
+  workspaceUndoVscodeRoot: (path: string) => string;
   workspaceAddAll: string;
   workspaceRootsToAdd: string;
   workspaceRemoteNote: string;

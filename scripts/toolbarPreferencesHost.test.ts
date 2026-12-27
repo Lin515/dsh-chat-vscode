@@ -20,6 +20,8 @@ import {
 
 const key = "toolbarPreference";
 const panel = { type: "ui/openPanel", panel: "toolbar-preferences" } as const;
+const openPanel = { type: "panel/open", panel: "toolbar-preferences" } as const;
+const closePanel = { type: "panel/closed", panel: "toolbar-preferences" } as const;
 const preference = (value: ToolbarPreference) => ({ type: "toolbar/preference", preference: value } as const);
 
 function fakeMemento(seed: Record<string, unknown> = {}) {
@@ -136,6 +138,15 @@ const flush = async (): Promise<void> => {
     const filePreferenceAt = frames.findIndex(({ target, frame }) => target === "sidebar" && frame.type === "fileOpen/preference");
     assert.ok(snapshotAt >= 0 && snapshotAt < preferenceAt && preferenceAt < filePreferenceAt, "偏好应在首帧快照之后、打开抽屉之前到达");
 
+    const reveals: string[] = [];
+    controller.registerRevealer("sidebar", () => reveals.push("sidebar"));
+    controller.registerRevealer("editor", () => reveals.push("editor"));
+    const beforeJump = frames.length;
+    controller.openToolbarPreferences();
+    await controller.handle(openPanel, "editor");
+    assert.deepEqual(reveals, ["sidebar", "sidebar"], "命令和编辑器菜单均跳转到已打开的主侧栏");
+    assert.equal(frames.slice(beforeJump).some(({ frame }) => frame.type === "ui/openPanel"), false);
+    await controller.handle(closePanel, "sidebar");
     const afterReady = frames.length;
     controller.openToolbarPreferences();
     assert.deepEqual(relevantFrames(frames.slice(afterReady)), [
@@ -151,8 +162,10 @@ const flush = async (): Promise<void> => {
     assert.deepEqual(relevantFrames(frames.slice(afterAttach)), [
       { target: "editor", frame: preference(normalized) },
       { target: "editor", frame: filePref() },
-      { target: "editor", frame: panel },
-    ], "后台登记也不抢走当前活动窗口");
+    ], "后台登记不抢走活动窗口，重新聚焦不重发打开帧");
+    await controller.handle(openPanel, "sidebar");
+    assert.equal(reveals.at(-1), "editor", "侧栏跳转到已打开特殊配置的编辑器");
+    await controller.handle(closePanel, "editor");
 
     controller.noteActiveView("late");
     const beforeLate = frames.length;
@@ -165,6 +178,22 @@ const flush = async (): Promise<void> => {
       { target: "late", frame: panel },
     ]);
     assert.deepEqual(calls, ["dshChat.view.focus"], "已有活动视图不应唤起主侧栏");
+    await controller.handle({ type: "ready" }, "late");
+    await controller.handle(openPanel, "sidebar");
+    assert.deepEqual(frames.at(-1), { target: "sidebar", frame: panel }, "页面重载释放旧面板");
+    controller.unbindView("sidebar");
+    await controller.handle(openPanel, "editor");
+    assert.deepEqual(frames.at(-1), { target: "editor", frame: panel }, "视图销毁释放旧面板");
+    await controller.handle(closePanel, "editor");
+    controller.bindView("loading");
+    controller.noteActiveView("loading");
+    controller.openToolbarPreferences();
+    await controller.handle(openPanel, "editor");
+    await controller.handle(closePanel, "editor");
+    const beforeDelayedReady = frames.length;
+    await controller.handle({ type: "ready" }, "loading");
+    assert.ok(!frames.slice(beforeDelayedReady).some(({ frame }) => frame.type === "ui/openPanel"),
+      "迟到的 ready 不会重新打开其他视图已经打开并关闭的面板");
     assert.deepEqual(state.writes.filter((write) => write.key === key), [], "读取历史偏好不触发写入");
     assert.deepEqual(state.writes.filter((write) => write.key === FILE_OPEN_PREFERENCE_KEY), [], "无旧配置不迁移、不写文件偏好");
   } finally {
@@ -383,7 +412,7 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
   }
 }
 
-// 多窗口：ready / 重新打开面板 / refreshSpecialPreferences / 写入前会重读 globalState 的最新值。
+// 多窗口：ready / 打开或聚焦面板 / 写入前会重读 globalState 的最新值。
 {
   resetTestConfig();
   const state = fakeMemento({
@@ -408,22 +437,24 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       added: [".exe"], removed: [], choices: { ".exe": "vscode" }, openRealFileOnClick: false,
     });
     const beforeRefresh = frames.length;
-    await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+    await controller.handle(openPanel, "v");
     const refreshed = relevantFrames(frames.slice(beforeRefresh));
     const syncedFile = filePref([...FILE_OPEN_EXTENSIONS, ".exe"], { ".exe": "vscode" });
     assert.deepEqual(refreshed, [
       { target: "v", frame: preference(syncedToolbar) },
       { target: "all", frame: syncedFile },
-    ], "侧栏读到外部变更时，文件偏好同步给编辑区，不重复回发或打开面板");
+      { target: "v", frame: panel },
+    ], "侧栏读到外部变更时，文件偏好同步给编辑区，只在侧栏打开面板");
 
     const beforeRepeat = frames.length;
-    await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+    await controller.handle(openPanel, "v");
     assert.deepEqual(relevantFrames(frames.slice(beforeRepeat)), [
       { target: "v", frame: preference(syncedToolbar) },
       { target: "v", frame: syncedFile },
     ], "偏好未变时只回复请求视图");
 
     // 重新打开特殊配置面板也会读到最新值。
+    await controller.handle(closePanel, "v");
     await state.update(FILE_OPEN_PREFERENCE_KEY, {
       added: [], removed: [".pdf"], choices: { ".pdf": "vscode" }, openRealFileOnClick: false,
     });
@@ -450,7 +481,7 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
       added: [".csv"], removed: [], choices: {}, openRealFileOnClick: true,
     });
     const beforeToggleSync = frames.length;
-    await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+    await controller.handle(openPanel, "v");
     assert.deepEqual(relevantFrames(frames.slice(beforeToggleSync)), [
       { target: "v", frame: preference(syncedToolbar) },
       { target: "all", frame: filePref([...FILE_OPEN_EXTENSIONS, ".csv"], {}, availableChoices(), true) },
@@ -466,7 +497,7 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
     assert.deepEqual(state.get(key), committed, "工具栏动作应合并另一窗口的新值");
     state.setOptimistic(true);
     state.beforeNextUpdate(async () => {
-      await controller.handle({ type: "refreshSpecialPreferences" }, "v");
+      await controller.handle(openPanel, "v");
       throw new Error("模拟工具栏写入失败");
     });
     const beforeFailure = frames.length;

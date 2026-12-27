@@ -13,7 +13,12 @@ import type { WorkspaceManager } from "./workspaceManager";
 export class WorkspaceAccess {
   private readonly chosen = new Set<string>();
   /** 本页明确同意“保存后同时加入 VS Code”的目录（选择器询问或目录行快捷添加），按目录身份键记录。 */
-  private readonly vscodeRoots = new Set<string>();
+  private readonly vscodeRootConsents = new Set<string>();
+
+  /** 本机权限丢失后，恢复权限也必须重新确认；不影响 DSH 目录草稿。 */
+  revokeVscodeRoots(): void {
+    this.vscodeRootConsents.clear();
+  }
 
   private pathKey(path: string): string {
     return directoryPathKey(upperDriveLetter(path));
@@ -28,9 +33,7 @@ export class WorkspaceAccess {
   }
 
   private localCandidate(path: string): boolean {
-    const key = this.pathKey(path);
-    return this.isChosen(path) || (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
-      uri.scheme === "file" && this.pathKey(uri.fsPath) === key);
+    return this.isChosen(path) || this.isVscodeRoot(path);
   }
 
   private isVscodeRoot(path: string): boolean {
@@ -47,7 +50,7 @@ export class WorkspaceAccess {
     if (!paths) return [];
     const taken: string[] = [];
     for (const path of paths) {
-      if (this.vscodeRoots.delete(this.pathKey(path))) taken.push(path);
+      if (this.vscodeRootConsents.delete(this.pathKey(path))) taken.push(path);
     }
     return taken;
   }
@@ -64,6 +67,7 @@ export class WorkspaceAccess {
     const denied: WorkspaceResult = { ...reply, error: "denied" };
     const stale: WorkspaceResult = { ...reply, error: "stale" };
     if (!current()) return stale;
+    if (!local) this.revokeVscodeRoots();
     const items = manager.items;
     if (!items || !operation) return denied;
     switch (operation.kind) {
@@ -100,42 +104,37 @@ export class WorkspaceAccess {
           if (!current()) return stale;
           if (picked === addLabel) {
             vscodeRoot = true;
-            this.vscodeRoots.add(this.pathKey(path));
+            this.vscodeRootConsents.add(this.pathKey(path));
           }
         }
         return { ...reply, path, ...(vscodeRoot ? { vscodeRoot: true } : {}) };
       }
-      case "addVscodeRoot": {
-        if (!local) return denied;
-        const { path, workspaceId, defer } = operation;
+      case "setVscodeRootPending": {
+        const { path, workspaceId, pending } = operation;
         if (
           typeof path !== "string" || !path || path.includes("\0") ||
           (workspaceId !== undefined &&
             (typeof workspaceId !== "string" || !workspaceId || workspaceId.length > 256)) ||
-          (defer !== undefined && typeof defer !== "boolean")
+          typeof pending !== "boolean"
         ) {
           return { ...reply, error: "invalid" };
         }
-        if (this.isVscodeRoot(path)) return reply;
+        const key = this.pathKey(path);
+        // 撤回不需要目录仍可用，也不撤销将其保留在 DSH 草稿中的资格。
+        if (pending && !local) return denied;
+        if (!pending || this.isVscodeRoot(path)) {
+          this.vscodeRootConsents.delete(key);
+          return reply;
+        }
         const row = workspaceId === undefined
           ? undefined
           : items.find(item => item.workspaceId === workspaceId);
         // 草稿指向的工作区已经不存在：不能确认任何写入，包括只记下同意。
         if (workspaceId !== undefined && row === undefined) return stale;
-        const key = this.pathKey(path);
-        const listed = row !== undefined && (
-          this.pathKey(row.path) === key ||
-          (row.folders ?? []).some(folder => this.pathKey(folder) === key)
-        );
-        if (defer === true) {
-          // 延迟追加只来自本页目录行：目录必须已是该 DSH 工作区的目录，或由本页
-          // 系统选择器选出但仍未保存。保存成功后的取走仍只消费这里的同意。
-          if (!listed && !this.isChosen(path)) return denied;
-          this.vscodeRoots.add(key);
-          return { ...reply, vscodeRoot: true };
-        }
-        if (!listed) return workspaceId !== undefined ? stale : denied;
-        return { ...reply, path, vscodeRoot: true };
+        const listed = row?.folders?.some(folder => this.pathKey(folder) === key);
+        if (!listed && !this.isChosen(path)) return denied;
+        this.vscodeRootConsents.add(key);
+        return { ...reply, vscodeRoot: true };
       }
       case "reveal": {
         const { path } = operation;
@@ -154,6 +153,16 @@ export class WorkspaceAccess {
         const { folders } = operation;
         if (!Array.isArray(folders) || !folders.length || folders.some(path => typeof path !== "string" || !path)) {
           return { ...reply, error: "invalid" };
+        }
+        // 已有 DSH 目录可在远端保留，但不能借此消费切换执行主机前的本机追加授权。
+        if (operation.kind === "save" && operation.vscodeRoots !== undefined) {
+          const roots = operation.vscodeRoots;
+          if (!Array.isArray(roots) || roots.some(path => typeof path !== "string" || !folders.includes(path))) {
+            return { ...reply, error: "invalid" };
+          }
+          if (roots.length && (!local || roots.some(path => !this.vscodeRootConsents.has(this.pathKey(path))))) {
+            return denied;
+          }
         }
         const base = operation.kind === "save" ? operation.base : undefined;
         const row = base && items.find(item => item.workspaceId === base.workspaceId);

@@ -6,7 +6,7 @@
 - `chat.ts` — 视图模型：宿主与 webview 共用的聊天状态形状（刻意与线协议解耦，协议变更只影响 `dsh/` 适配层）；含按窗口的 `HistoryDirectoryView` / `HistoryScope` / `DirectoryOption`。
 - `ipc.ts` — 宿主 ↔ webview 的消息协议类型（`HostToWebview` / `WebviewToHost`）。
 - [sessionSearch.ts](<sessionSearch.ts>) — `session/searchStream` 的线形状、查询规范化（trim / 拒 NUL / 500 UTF-16）、严格帧解码与高亮边界、端点缺失判据，以及宿主 → 界面的搜索回帧类型。
-- [workspaceManagement.ts](<workspaceManagement.ts>) — 工作区编辑快照、目录选择 / 快捷加入 VS Code 与保存请求、定向回执和失败分类。
+- [workspaceManagement.ts](<workspaceManagement.ts>) — 工作区编辑快照、目录选择、标记 / 撤回加入 VS Code 与保存请求、定向回执和失败分类。
 - [toolbarPreference.ts](<toolbarPreference.ts>) — 底栏可选档位、默认优先级、保存值归一化与单步操作。
 - `wire.ts` — 宿主 → webview 的过线语义：JSON 过线会丢 `undefined` 键，清空字段必须发 `null`（`jsonSafeFrame` / `mergeWirePatch`）。
 - `jsonValue.ts` — 未知 JSON 值的形状收窄：`isRecord` 只认普通对象（排除 `null` 与数组），读字段前先过这一道。

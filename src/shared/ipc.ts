@@ -312,6 +312,8 @@ export type HostToWebview =
   | { type: "fileOpen/preference"; preference: FileOpenPreference }
   /** 让界面打开某个右侧抽屉（命令面板入口用，如「DSH: 历史对话」）。 */
   | { type: "ui/openPanel"; panel: string }
+  /** 仅首次打开时发送；已有工作区抽屉时宿主直接聚焦其所在视图。 */
+  | { type: "ui/openWorkspaceManage"; workspaceId?: string }
   /**
    * 历史抽屉的全文搜索结果（专用帧，不进 `ChatState`）。
    * 宿主已按窗口当前权威范围与归档筛选；`searchId` 只认当前那一条。
@@ -332,6 +334,9 @@ export interface TrajectoryResultFrame {
   value?: unknown;
 }
 
+/** 同一扩展宿主内按面板种类分别定位已打开的聊天视图。 */
+export type SharedPanel = "workspaces" | "toolbar-preferences";
+
 export type WebviewToHost =
   | import("./workspaceManagement").WorkspaceRequest
   /** 只探测这张页面到扩展宿主的消息通道，不触发连接或会话动作。 */
@@ -347,11 +352,9 @@ export type WebviewToHost =
    * 成功才广播，失败或无效动作只回发权威帧。
    */
   | { type: "fileOpen/change"; action: FileOpenPreferenceAction }
-  /**
-   * 界面已在本视图本地打开特殊配置面板，请宿主重读 globalState 并向发起视图补发
-   * `toolbar/preference` 与 `fileOpen/preference` 两帧权威值（不再回 `ui/openPanel`）。
-   */
-  | { type: "refreshSpecialPreferences" }
+  | { type: "panel/open"; panel: "workspaces"; workspaceId?: string }
+  | { type: "panel/open"; panel: "toolbar-preferences" }
+  | { type: "panel/closed"; panel: SharedPanel }
   /** 在 VS Code 设置中打开本扩展的配置页（固定命令，界面不传命令名）。 */
   | { type: "openExtensionSettings" }
   /** 打开本扩展的诊断信息（固定命令，界面不传命令名）。 */

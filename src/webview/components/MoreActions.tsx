@@ -33,8 +33,8 @@ import { useTexts } from "../texts";
  * 在浏览器里打开只会得到一页 401），其余情况打开官方 Web UI；按
  * `desktopConnected` 二选一，**不改变连接**。
  *
- * 其余条目复用已有入口：扩展设置（`openExtensionSettings`）、特殊配置
- * （`ui/openPanel` 的 `toolbar-preferences`）、消息通知（`notifications` 抽屉）、
+ * 其余条目复用已有入口：扩展设置（`openExtensionSettings`）、特殊配置和工作区管理
+ * （`panel/open` 由宿主定位已有面板）、消息通知（`notifications` 抽屉）、
  * 查看日志 / 诊断信息（`showLogs` / `showDiagnostics`）、在编辑器中打开
  * （`openInEditor`）。最后一项按当前窗口是否在编辑区标签组里显隐：侧栏与辅助栏
  * 会话显示，编辑区会话隐藏；它排在浏览器 / 桌面端入口上方。
@@ -53,11 +53,7 @@ export interface MoreActionsProps {
   panel?: string;
   /** 宿主提供工作区管理快照时才在消息通知之前显示「工作区管理」。 */
   workspaceManageable?: boolean;
-  dispatch: (
-    action:
-      | { type: "ui/openPanel"; panel: string }
-      | { type: "ui/openWorkspaceManage"; workspaceId?: string },
-  ) => void;
+  dispatch: (action: { type: "ui/openPanel"; panel: string }) => void;
 }
 
 interface MoreActionItem {
@@ -132,12 +128,7 @@ export function MoreActions({
         id: "toolbar-preferences",
         label: texts.specialPreferencesTitle,
         icon: <IconWrench size={14} />,
-        run: () => {
-          dispatch({ type: "ui/openPanel", panel: "toolbar-preferences" });
-          // 本视图已本地打开面板；请宿主重读 globalState 并补发工具栏 / 文件打开偏好的权威值
-          // （多窗口可能各自改过，光靠本视图手里的旧值不够）。
-          post({ type: "refreshSpecialPreferences" });
-        },
+        run: () => postUserAction({ type: "panel/open", panel: "toolbar-preferences" }),
       },
     ],
     [
@@ -147,7 +138,7 @@ export function MoreActions({
               id: "workspace-manage",
               label: texts.workspaceManage,
               icon: <IconFolder size={14} />,
-              run: () => dispatch({ type: "ui/openWorkspaceManage" }),
+              run: () => postUserAction({ type: "panel/open", panel: "workspaces" }),
             },
           ]
         : []),

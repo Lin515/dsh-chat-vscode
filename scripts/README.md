@@ -259,7 +259,8 @@
 - [blankRestoreRace.test.ts](<blankRestoreRace.test.ts>) — 恢复历史会话与自动补空会话并发时，驱动真实控制器验证绑定不被覆盖。
 - [workspaceDirRepick.test.ts](<workspaceDirRepick.test.ts>) — 目录胶囊：未打开文件夹时每次都弹选择框、换目录真的落到新目录那条壳上（先切后建、取消保持原状、换回复用旧壳）；打开着文件夹时列出全部根并可切根 / 选工作区外目录（外部目录不注册），已有对话只读；目录验证拒绝或结果迟到时保留原目录。
 - [activeRoot.test.ts](<activeRoot.test.ts>) — 新窗口的默认根、归一化后的已记偏好与失效回退；覆盖零根、单根和多根。
-- [workspaceAccess.test.ts](<workspaceAccess.test.ts>) — 真实控制器的管理入口、按页授权、连接世代、旧流隔离和预览投影。
+- [workspaceAccess.test.ts](<workspaceAccess.test.ts>) — 真实控制器的面板跳转、按页授权与撤回、保存后追加根目录、连接世代、旧流隔离和预览投影。
+- [workspaceDecorations.test.ts](<workspaceDecorations.test.ts>) — 根目录角标的工作区归属、角色优先级与变化通知。
 - [workspaceManager.test.ts](<workspaceManager.test.ts>) — 环境镜像、冲突、并发保护与部分保存。
 - [workspaceIdentity.test.ts](<workspaceIdentity.test.ts>) — 同路径工作区的选择、建会话与空壳身份隔离。
 - [workspaceEntry.test.ts](<workspaceEntry.test.ts>) — 聊天工作区入口、根菜单与目录展示。

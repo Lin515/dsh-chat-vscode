@@ -135,7 +135,7 @@ function Header({
       <HeaderDir
         state={state}
         onManageWorkspace={(workspaceId) =>
-          dispatch({ type: "ui/openWorkspaceManage", workspaceId })
+          postUserAction({ type: "panel/open", panel: "workspaces", workspaceId })
         }
       />
       <span className="header-spacer" />
@@ -1101,6 +1101,14 @@ export function App() {
     if (settled && state.panel === "trajectory") post({ type: "listTrajectory" });
   }, [state.historyLoading, state.panel]);
 
+  // 跟随实际显示状态释放归属，覆盖 ESC、保存、切换抽屉和管理能力丢失；隐藏视图不算关闭。
+  useEffect(() => {
+    if (state.panel === "workspaces") return () => post({ type: "panel/closed", panel: "workspaces" });
+  }, [state.panel]);
+  useEffect(() => {
+    if (state.toolbarPreferencesOpen) return () => post({ type: "panel/closed", panel: "toolbar-preferences" });
+  }, [state.toolbarPreferencesOpen]);
+
   useEffect(() => {
     const unsubscribe = subscribe(dispatch as (message: HostToWebview) => void);
     post({ type: "ready" });
@@ -1265,7 +1273,7 @@ export function App() {
                   <EmptyState
                     state={state}
                     onManageWorkspace={(workspaceId) =>
-                      dispatch({ type: "ui/openWorkspaceManage", workspaceId })
+                      postUserAction({ type: "panel/open", panel: "workspaces", workspaceId })
                     }
                   />
                 ) : (

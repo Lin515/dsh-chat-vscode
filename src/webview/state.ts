@@ -297,8 +297,6 @@ function mapMessage(
 export type Action =
   | HostToWebview
   | { type: "ui/setPanel"; panel: PanelKind }
-  /** 多个入口共用同一抽屉；带上已注册工作区 ID 时直达该对象的编辑。 */
-  | { type: "ui/openWorkspaceManage"; workspaceId?: string }
   | { type: "ui/closeToolbarPreferences" }
   | { type: "ui/setDraft"; text: string }
   /** 界面自产的「引用到输入框」（右键菜单）：文本已经是当前语言的成品，不走 `@key`。 */

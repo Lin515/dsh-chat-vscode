@@ -23,15 +23,12 @@ export type WorkspaceOperation =
   | { kind: "check"; folders: string[] }
   | { kind: "reveal"; path: string }
   | {
-      kind: "addVscodeRoot";
+      kind: "setVscodeRootPending";
       /** 目录所属的 DSH 工作区；新建草稿中尚未保存的目录没有该 ID。 */
       workspaceId?: string;
       path: string;
-      /**
-       * true：只记下本页的明确同意，等本次 DSH 保存成功后追加为 VS Code 根目录；
-       * 缺省：立即追加。立即追加只接受已保存 DSH 工作区目录列表中的本机目录。
-       */
-      defer?: boolean;
+      /** 只登记或撤回本页的追加意愿，不直接修改 VS Code 根目录。 */
+      pending: boolean;
     }
   | {
       kind: "save";
@@ -71,8 +68,7 @@ export interface WorkspaceResult {
   saved?: ManagedWorkspace;
   /**
    * `pick` 回执：用户在原生询问中同意保存后把所选目录同时追加为 VS Code 根目录。
-   * `addVscodeRoot` 回执：宿主已接受本次立即追加或保存后追加的请求；立即追加回执还带
-   * `path`，根目录在回执发出之后才写入，失败时由原生警告提示。
+   * `setVscodeRootPending` 回执：仅在该目录仍待保存后加入时为 true。
    */
   vscodeRoot?: boolean;
 }

@@ -444,6 +444,15 @@
               return;
             }
             window.__sent.push(message);
+            // 单视图预览：按宿主首次打开的路径定向回帧。
+            if (message && message.type === "panel/open") {
+              setTimeout(function () {
+                window.__push(message.panel === "workspaces"
+                  ? { type: "ui/openWorkspaceManage", workspaceId: message.workspaceId }
+                  : { type: "ui/openPanel", panel: message.panel });
+              }, 0);
+              return;
+            }
             // `?roots=1` 时由预览自己回的帧（历史范围 / 根目录选择）；其它模式没有路由，
             // 落到下面原有的 postMessage 分支。
             if (window.__multiRootHistoryRoute && window.__multiRootHistoryRoute(message)) return;

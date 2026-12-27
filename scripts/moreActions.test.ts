@@ -52,8 +52,8 @@ const main = read("src", "webview", "main.tsx");
     "工作区管理排在消息通知之前",
   );
   assert.ok(
-    /dispatch\(\{ type: "ui\/openWorkspaceManage" \}\)/.test(more),
-    "工作区管理进入与其它入口共用的 workspaces 抽屉",
+    more.includes('postUserAction({ type: "panel/open", panel: "workspaces" })'),
+    "工作区管理由宿主定位已打开的抽屉",
   );
   assert.ok(
     /id: "open-in-editor"[\s\S]{0,160}?texts\.openInEditor/.test(more),
@@ -85,12 +85,8 @@ const main = read("src", "webview", "main.tsx");
     assert.ok(frame.test(more), `MoreActions 应使用既有动作 ${action}`);
   }
   assert.ok(
-    /dispatch\(\{ type: "ui\/openPanel", panel: "toolbar-preferences" \}\)/.test(more),
-    "特殊配置走现有 ui/openPanel 的 toolbar-preferences 面板 ID",
-  );
-  assert.ok(
-    /dispatch\(\{ type: "ui\/openPanel", panel: "toolbar-preferences" \}\);[\s\S]{0,400}?post\(\{ type: "refreshSpecialPreferences" \}\)/.test(more),
-    "特殊配置在本地打开面板后要请宿主刷新偏好（refreshSpecialPreferences）",
+    more.includes('postUserAction({ type: "panel/open", panel: "toolbar-preferences" })'),
+    "特殊配置由宿主定位已打开的面板并刷新偏好",
   );
   assert.ok(
     /dispatch\(\{ type: "ui\/openPanel", panel: "notifications" \}\)/.test(more),

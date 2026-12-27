@@ -2472,8 +2472,12 @@ export const MESSAGES = {
     en: (path: string) => `Add folder ${path}`,
   },
   workspaceAddVscodeRoot: {
-    zh: (path: string) => `将 ${path} 加入 VS Code 工作区`,
-    en: (path: string) => `Add ${path} to the VS Code workspace`,
+    zh: (path: string) => `保存后将 ${path} 加入当前 VS Code 工作区，作为根目录。保存前可点击 × 撤回。`,
+    en: (path: string) => `Add ${path} as a root of the current VS Code workspace on save. Click × to undo before saving.`,
+  },
+  workspaceUndoVscodeRoot: {
+    zh: (path: string) => `撤回将 ${path} 加入 VS Code 工作区的操作。该目录仍保留在 DSH 工作区中。`,
+    en: (path: string) => `Cancel adding ${path} to the VS Code workspace. The folder stays in the DSH workspace.`,
   },
   workspaceAddAll: { zh: "全部添加", en: "Add all" },
   workspaceRootsToAdd: { zh: "VS Code 根目录", en: "VS Code roots" },

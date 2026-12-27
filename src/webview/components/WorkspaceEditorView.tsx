@@ -127,10 +127,13 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
                 const main = index === 0;
                 const pathKey = normalizeWorkspacePath(path);
                 const isUnavailable = isWorkspaceFolderUnavailable(state.unavailableNow, path);
-                const addsVscodeRoot = state.vscodeRoots.some(
+                const addsVscodeRoot = state.pendingVscodeRoots.some(
                   (root) => normalizeWorkspacePath(root) === pathKey,
                 );
-                const isVscodeRoot = isVscodeRootFolder(path, state.vscodeRootPaths);
+                const isVscodeRoot = isVscodeRootFolder(path, state.currentVscodeRoots);
+                const rootAction = addsVscodeRoot
+                  ? texts.workspaceUndoVscodeRoot(path)
+                  : texts.workspaceAddVscodeRoot(path);
                 const menuOpen = state.openMenuKey === pathKey;
                 return (
                   <li
@@ -160,29 +163,22 @@ export function WorkspaceEditorView({ port }: { port: WorkspacePanelPort }) {
                           {path}
                         </span>
                       </div>
-                      {!isVscodeRoot && !addsVscodeRoot ? (
+                      {!isVscodeRoot ? (
                         <button
                           type="button"
                           className="icon-btn ws-folder-vscode-btn"
                           title={
                             !local
                               ? texts.workspaceLocalDisabled
-                              : isUnavailable
+                              : isUnavailable && !addsVscodeRoot
                                 ? texts.workspaceFolderUnavailableHint
-                                : texts.workspaceAddVscodeRoot(path)
+                                : rootAction
                           }
-                          aria-label={texts.workspaceAddVscodeRoot(path)}
-                          disabled={
-                            !local ||
-                            busy ||
-                            saving ||
-                            !foldersReady ||
-                            isUnavailable ||
-                            state.vscodeRootUpdating
-                          }
-                          onClick={() => actions.addFolderToVscode(path)}
+                          aria-label={rootAction}
+                          disabled={!local || busy || !foldersReady || (isUnavailable && !addsVscodeRoot)}
+                          onClick={() => actions.toggleVscodeRoot(path)}
                         >
-                          <IconPlus size={12} />
+                          {addsVscodeRoot ? <IconClose size={12} /> : <IconPlus size={12} />}
                         </button>
                       ) : null}
                       <CopyButton text={path} title={texts.workspaceCopyPath} />

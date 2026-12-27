@@ -292,7 +292,6 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
     }),
     vscode.commands.registerCommand("dshChat.toolbarPreferences", () => {
       controller.openToolbarPreferences();
-      controller.revealActiveView();
     }),
     // 「在编辑器中打开」：webview 按钮会把点击来源窗口的会话与窗口本身带过来；
     // 命令面板直接执行（没有来源窗口）时用最近活动窗口的会话、落点是当前活动分组。

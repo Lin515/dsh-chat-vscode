@@ -807,10 +807,13 @@ for (const lang of ["zh", "en"] as const) {
     /workspaceManageable=\{state\.workspace\?\.management !== undefined\}/.test(app),
     "更多操作入口仅在 management 存在时启用",
   );
-  assert.ok(
-    /dispatch\(\{ type: "ui\/openWorkspaceManage", workspaceId \}\)/.test(app),
-    "新会话目录菜单与已有会话详情共用 ui/openWorkspaceManage 入口",
+  assert.equal(
+    app.split('postUserAction({ type: "panel/open", panel: "workspaces", workspaceId })').length - 1, 2,
+    "新会话目录菜单与已有会话详情均由宿主定位工作区面板",
   );
+  for (const panel of ["workspaces", "toolbar-preferences"]) {
+    assert.ok(app.includes(`post({ type: "panel/closed", panel: "${panel}" })`), `${panel} 关闭时通知宿主`);
+  }
   const headerDir = app.slice(app.indexOf("function HeaderDir"), app.indexOf("function SubagentCatalogRow"));
   assert.match(headerDir, /align="center"\s+drop="down"\s+className="header-dir-popover"/, "目录详情居中向下展开");
   assert.match(appCss, /\.header-dir-anchor > \.header-dir\s*\{[^}]*anchor-name:\s*--header-dir;/, "以执行目录按钮为锚点");

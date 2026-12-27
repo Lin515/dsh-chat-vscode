@@ -34,7 +34,7 @@ import type {
   SubagentView,
   TodoView,
 } from "../shared/chat";
-import type { ChangeCoordinates, HostToWebview, WebviewToHost } from "../shared/ipc";
+import type { ChangeCoordinates, HostToWebview, SharedPanel, WebviewToHost } from "../shared/ipc";
 import type { ManagedWorkspace } from "../shared/workspaceManagement";
 import {
   applyToolbarPreferenceAction,
@@ -1117,6 +1117,9 @@ export class ChatController implements vscode.Disposable {
    * 窗口下线时一起清掉（见 `unbindView`）。**不广播**：广播会把抽屉开到所有视图上。
    */
   private readonly pendingPanelOpens = new Map<string, string>();
+  /** 同类面板只在一个聊天视图打开。跳转不转移会话绑定、草稿或目录授权。 */
+  private toolbarPreferencesView?: string;
+  private workspacePanel?: { viewId: string; access: WorkspaceAccess };
   /**
    * 「没有任何窗口时收到的开面板指令」：先唤起主侧栏，等它的 `ready` 到了再开抽屉。
    * 此时侧栏可能还未实例化，没有 `viewId` 可记到 `pendingPanelOpens`。
@@ -1259,7 +1262,6 @@ export class ChatController implements vscode.Disposable {
    */
   private workspaceGeneration = 0;
   private readonly workspaceManager = new WorkspaceManager();
-  private readonly workspaceAccess = new Map<string, WorkspaceAccess>();
   /** 资源管理器根目录装饰的刷新监听；DSH 工作区目录归属变化时通知。 */
   private workspaceMembershipListeners: Set<() => void> | undefined = new Set();
   /**
@@ -2557,6 +2559,40 @@ export class ChatController implements vscode.Disposable {
     this.publishNotifications();
   }
 
+  private releasePanels(viewId: string, panel?: SharedPanel): void {
+    if ((!panel || panel === "workspaces") && this.workspacePanel?.viewId === viewId) {
+      this.workspacePanel = undefined;
+    }
+    if ((!panel || panel === TOOLBAR_PREFERENCES_PANEL) && this.toolbarPreferencesView === viewId) {
+      this.toolbarPreferencesView = undefined;
+    }
+  }
+
+  /** 先占用再发帧；重复打开只跳转，不重新指定编辑对象或覆盖草稿。 */
+  private openWorkspacePanel(viewId: string, workspaceId?: string): void {
+    if (!this.viewOrder.includes(viewId) || !this.managedWorkspaces()) return;
+    if (this.workspacePanel) return this.revealers.get(this.workspacePanel.viewId)?.();
+    this.workspacePanel = { viewId, access: new WorkspaceAccess() };
+    this.emitToView(viewId, { type: "ui/openWorkspaceManage", ...(workspaceId ? { workspaceId } : {}) });
+  }
+
+  private showToolbarPreferences(viewId: string, initial = false): void {
+    if (!this.viewOrder.includes(viewId)) return;
+    // 任一入口打开后，之前挂起的命令不再生效，避免迟到的 ready 重新打开已关闭的面板。
+    if (this.pendingPrimaryPanelOpen?.panel === TOOLBAR_PREFERENCES_PANEL) this.pendingPrimaryPanelOpen = undefined;
+    for (const [id, panel] of this.pendingPanelOpens) {
+      if (panel === TOOLBAR_PREFERENCES_PANEL) this.pendingPanelOpens.delete(id);
+    }
+    const target = this.toolbarPreferencesView ?? viewId;
+    if (!initial) {
+      this.emitToolbarPreference(target);
+      this.emitFileOpenPreference(target);
+    }
+    if (this.toolbarPreferencesView) return this.revealers.get(target)?.();
+    this.toolbarPreferencesView = target;
+    this.emitToView(target, { type: "ui/openPanel", panel: TOOLBAR_PREFERENCES_PANEL });
+  }
+
   /**
    * 在最近活动的窗口打开右侧抽屉。窗口未就绪时等首帧之后再开；
    * 没有活动窗口时唤起主侧栏，只让主侧栏的 `ready` 消费待开指令。
@@ -2566,8 +2602,8 @@ export class ChatController implements vscode.Disposable {
     if (target) {
       if (this.readyViews.has(target)) {
         if (panel === TOOLBAR_PREFERENCES_PANEL) {
-          this.emitToolbarPreference(target);
-          this.emitFileOpenPreference(target);
+          this.showToolbarPreferences(target);
+          return;
         }
         this.emitToView(target, { type: "ui/openPanel", panel });
       } else {
@@ -2592,7 +2628,9 @@ export class ChatController implements vscode.Disposable {
   }
 
   openToolbarPreferences(): void {
+    if (this.toolbarPreferencesView) return this.showToolbarPreferences(this.toolbarPreferencesView);
     this.openActivePanel(TOOLBAR_PREFERENCES_PANEL);
+    this.revealActiveView();
   }
 
   private refreshToolbarPreference(): void {
@@ -2868,20 +2906,21 @@ export class ChatController implements vscode.Disposable {
     if (!client || this.connection !== "connected" || generation !== this.workspaceGeneration || !this.managedWorkspaces()) {
       return reply(stale);
     }
-    const access = this.workspaceAccess.get(viewId) ?? new WorkspaceAccess();
-    this.workspaceAccess.set(viewId, access);
+    const panel = this.workspacePanel;
+    if (panel?.viewId !== viewId) return reply({ type: "workspace/result", requestId, error: "denied" });
+    const { access } = panel;
     const local = this.canManageLocalFolders(viewId);
-    const samePage = () => this.workspaceAccess.get(viewId) === access;
+    const samePage = () => this.workspacePanel === panel;
     const current = () => !this.disposed && samePage() && this.client === client && this.connection === "connected" &&
       generation === this.workspaceGeneration && local === this.canManageLocalFolders(viewId);
-    const membershipBefore = this.membershipFingerprint();
+    const membershipBefore = request.operation?.kind === "save" ? this.membershipFingerprint() : undefined;
     let result: WorkspaceResult;
     try {
       result = await access.run(request, this.workspaceManager, client, local, current);
     } catch {
       result = { type: "workspace/result", requestId, error: "failed" };
     }
-    this.notifyWorkspaceMembershipIfChanged(membershipBefore);
+    if (membershipBefore !== undefined) this.notifyWorkspaceMembershipIfChanged(membershipBefore);
     if (current() && result.saved) {
       this.realignWorkspaceBlanks();
       this.emitWorkspaceViews();
@@ -2894,36 +2933,17 @@ export class ChatController implements vscode.Disposable {
     // VS Code 根目录只在 DSH 保存成功且回执已发给界面之后追加：单根转多根可能重启
     // 扩展宿主，必须先送达保存结果；保存失败、部分成功或目录已被移除时不改 VS Code。
     if (
-      accepted === result &&
-      !result.error &&
-      result.saved &&
+      local && current() && !accepted.error && accepted.saved &&
       request.operation.kind === "save" &&
       request.operation.vscodeRoots?.length
     ) {
       const roots = access.takeVscodeRoots(request.operation.vscodeRoots);
       if (roots.length > 0) this.addVscodeWorkspaceRoots(roots);
     }
-    // 目录行的快捷添加同样先回执再改 VS Code：VS Code 根目录更新可能重启扩展宿主。
-    // 回执没有被界面消费（旧页面 / 连接失效）时不写；延迟确认已在上面按保存成功消费。
-    if (
-      accepted === result &&
-      !result.error &&
-      result.vscodeRoot &&
-      typeof result.path === "string" &&
-      request.operation.kind === "addVscodeRoot" &&
-      request.operation.defer !== true
-    ) {
-      const added = this.addVscodeWorkspaceRoots([result.path]);
-      // 没有真实追加时不会再有工作区文件夹变化事件，立即补一帧让界面退出等待态。
-      if (!added && current()) this.emitWorkspaceViews();
-    }
   }
 
-  /**
-   * 把已确认目录追加为当前窗口的 VS Code 根目录；不重排或删除已有根目录。
-   * 返回是否真的发起了追加；没有可追加项或 VS Code 拒绝时为 false。
-   */
-  private addVscodeWorkspaceRoots(paths: readonly string[]): boolean {
+  /** 把已确认目录追加为当前窗口的 VS Code 根目录；不重排或删除已有根目录。 */
+  private addVscodeWorkspaceRoots(paths: readonly string[]): void {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const existing = new Set(
       folders
@@ -2933,7 +2953,7 @@ export class ChatController implements vscode.Disposable {
     const additions = paths.filter(
       (path) => !existing.has(directoryPathKey(upperDriveLetter(path))),
     );
-    if (additions.length === 0) return false;
+    if (additions.length === 0) return;
     let added = false;
     try {
       added = vscode.workspace.updateWorkspaceFolders(
@@ -2944,14 +2964,13 @@ export class ChatController implements vscode.Disposable {
     } catch {
       added = false;
     }
-    if (added) return true;
+    if (added) return;
     void vscode.window.showWarningMessage(
       vscode.l10n.t(
         "Could not add to the VS Code workspace: {0}",
         additions.map((path) => basenameWorkspacePath(path) || path).join(", "),
       ),
     );
-    return false;
   }
 
   private resetWorkspaceManagement(): void {
@@ -2967,7 +2986,7 @@ export class ChatController implements vscode.Disposable {
     this.workspaceRegistryUpdatedAt?.clear();
     const membershipBefore = this.membershipFingerprint();
     this.workspaceManager?.reset();
-    this.workspaceAccess?.clear();
+    this.workspacePanel = undefined;
     this.notifyWorkspaceMembershipIfChanged(membershipBefore);
     if (visible) this.emitWorkspaceViews();
   }
@@ -3772,7 +3791,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 窗口下线：解绑，若它是该会话最后一个窗口则回收整个域。 */
   unbindView(viewId: string): void {
-    this.workspaceAccess?.delete(viewId);
+    this.releasePanels(viewId);
     const sessionId = this.viewSessions.get(viewId);
     this.selection.viewClosed(viewId);
     if (viewId === this.restoredActiveView) this.restoredActiveView = undefined;
@@ -3992,7 +4011,7 @@ export class ChatController implements vscode.Disposable {
     const previous = this.viewSessions.get(viewId);
     if (previous === sessionId) return;
     // 换绑（含 A→B→A）：只动绑定世代，不动用户动作代号——发送等无关动作不取消打开。
-    this.noteViewBindingChanged(viewId);
+    this.noteViewBindingChanged(viewId, scope.workingDirectoryHost);
     this.selection.bindingChanged(viewId, {
       sessionId,
       cwd: this.executionCwdOf(scope),
@@ -6935,8 +6954,9 @@ export class ChatController implements vscode.Disposable {
   }
 
   /** 记下一次会话或执行主机绑定变化；关窗由 `unbindView` 删除条目。 */
-  private noteViewBindingChanged(viewId: string): void {
+  private noteViewBindingChanged(viewId: string, host?: SessionScope["workingDirectoryHost"]): void {
     this.viewBindings.set(viewId, ++this.viewBindingSeq);
+    if (host && this.workspacePanel?.viewId === viewId) this.workspacePanel.access.revokeVscodeRoots();
     this.cancelFileOpenPrompt(viewId, true);
   }
 
@@ -9396,7 +9416,7 @@ export class ChatController implements vscode.Disposable {
 
     // 环境增量可以早于 upsert：主目录变化立即生效，不必为此再拉一次会话列表。
     if (wasManaged || this.managedWorkspaces()) {
-      if (!this.managedWorkspaces()) this.workspaceAccess.clear();
+      if (!this.managedWorkspaces()) this.workspacePanel = undefined;
       if (registryChanged || archivedChanged || frame?.type === "environment" || frame?.type === "environmentRemoved") {
         this.realignWorkspaceBlanks();
         this.emitWorkspaceViews();
@@ -9629,7 +9649,7 @@ export class ChatController implements vscode.Disposable {
     for (const [viewId, sessionId] of this.viewSessions) {
       if (sessionId !== scope.sessionId) continue;
       this.menuQueries.get(viewId)?.abort();
-      if (hostChanged) this.noteViewBindingChanged(viewId);
+      if (hostChanged) this.noteViewBindingChanged(viewId, scope.workingDirectoryHost);
     }
   }
 
@@ -11736,7 +11756,7 @@ export class ChatController implements vscode.Disposable {
       case "workspace/manage":
         return this.manageWorkspace(message, viewId);
       case "ready":
-        this.workspaceAccess?.delete(viewId);
+        this.releasePanels(viewId);
         // 新页面的 watchId / searchId 从头计数，旧页面未卸载干净也不能占住流。
         this.trajectoryResults.close(viewId);
         this.historySearches?.release(viewId);
@@ -11765,7 +11785,11 @@ export class ChatController implements vscode.Disposable {
         if (primaryIntent) this.pendingPrimaryPanelOpen = undefined;
         if (pendingPanel !== undefined) {
           this.pendingPanelOpens.delete(viewId);
-          this.emitToView(viewId, { type: "ui/openPanel", panel: pendingPanel });
+          if (pendingPanel === TOOLBAR_PREFERENCES_PANEL) {
+            this.showToolbarPreferences(viewId, true);
+          } else {
+            this.emitToView(viewId, { type: "ui/openPanel", panel: pendingPanel });
+          }
         }
         // 然后接回「这个窗口上次开着哪个会话」：绑上后 `openSession` 会再推一份
         // 带会话内容的完整快照，内容照常回填。`resumeRestoreHint` 幂等，兜底
@@ -11791,11 +11815,20 @@ export class ChatController implements vscode.Disposable {
         await this.changeFileOpenPreference(message.action, viewId);
         break;
 
-      case "refreshSpecialPreferences":
-        // 界面本地 dispatch 打开面板时不会经过 openActivePanel；这里只重读并回发权威值，
-        // 不再回 ui/openPanel（面板已经打开）。
-        this.emitToolbarPreference(viewId);
-        this.emitFileOpenPreference(viewId);
+      case "panel/open":
+        if (message.panel === TOOLBAR_PREFERENCES_PANEL) {
+          this.showToolbarPreferences(viewId);
+        } else if (message.panel === "workspaces") {
+          const id = message.workspaceId;
+          if (id !== undefined && (typeof id !== "string" || !id || id.length > 256)) break;
+          this.openWorkspacePanel(viewId, id);
+        }
+        break;
+
+      case "panel/closed":
+        if (message.panel === TOOLBAR_PREFERENCES_PANEL || message.panel === "workspaces") {
+          this.releasePanels(viewId, message.panel);
+        }
         break;
 
       case "openExtensionSettings":

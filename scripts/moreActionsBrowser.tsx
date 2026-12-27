@@ -46,11 +46,7 @@ export async function run(): Promise<{ checks: number }> {
 
   const posted = (globalThis as unknown as { __posted: PostedFrame[] }).__posted;
   const dispatched: DispatchedAction[] = [];
-  const dispatch = (
-    action:
-      | { type: "ui/openPanel"; panel: string }
-      | { type: "ui/openWorkspaceManage"; workspaceId?: string },
-  ): void => {
+  const dispatch = (action: { type: "ui/openPanel"; panel: string }): void => {
     dispatched.push(action);
   };
 
@@ -200,14 +196,10 @@ export async function run(): Promise<{ checks: number }> {
 
     posted.length = 0;
     await act("toolbar-preferences");
+    check(dispatched.length === 0, "特殊配置不在当前视图直接打开");
     check(
-      JSON.stringify(dispatched) ===
-        JSON.stringify([{ type: "ui/openPanel", panel: "toolbar-preferences" }]),
-      `特殊配置 dispatch ui/openPanel 的 toolbar-preferences：实际 ${JSON.stringify(dispatched)}`,
-    );
-    check(
-      JSON.stringify(posted) === JSON.stringify([{ type: "refreshSpecialPreferences" }]),
-      `特殊配置同时请宿主刷新偏好（refreshSpecialPreferences）：实际 ${JSON.stringify(posted)}`,
+      JSON.stringify(posted) === JSON.stringify([{ type: "panel/open", panel: "toolbar-preferences" }]),
+      `特殊配置请求宿主定位：实际 ${JSON.stringify(posted)}`,
     );
 
     posted.length = 0;
@@ -428,10 +420,10 @@ export async function run(): Promise<{ checks: number }> {
     dispatched.length = 0;
     await act("workspace-manage");
     check(
-      JSON.stringify(dispatched) === JSON.stringify([{ type: "ui/openWorkspaceManage" }]),
-      `工作区管理打开同一个抽屉：实际 ${JSON.stringify(dispatched)}`,
+      JSON.stringify(posted) === JSON.stringify([{ type: "panel/open", panel: "workspaces" }]),
+      `工作区管理请求宿主定位：实际 ${JSON.stringify(posted)}`,
     );
-    check(posted.length === 0, "工作区管理入口不发宿主帧");
+    check(dispatched.length === 0, "工作区管理不在当前视图直接打开");
     workspaceManageable = false;
 
     return { checks };
