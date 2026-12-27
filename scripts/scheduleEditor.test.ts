@@ -903,7 +903,15 @@ console.log("scheduleEditor: 选中会话渲染 ✓");
     const draft = scheduleCreateDraft({ workspaceId: "workspace-b" });
     const projects = ["workspace-a", "workspace-b"].map(workspaceId => ({ workspaceId, title: "Demo", path: "/project" }));
     const modern = renderEditor(draft, texts, { locale, projects, workspaceTargets: true });
-    assert.ok(modern.includes(`>${texts.scheduleFieldWorkspace}</label>`));
+    const targets = locale === "zh"
+      ? ["已有会话", "新建并复用", "每次新建"]
+      : ["Existing conversation", "Create and reuse", "New for every run"];
+    for (const [index, value] of ["session", "new_once", "new"].entries()) {
+      const selected = value === "new_once" ? ' selected=""' : "";
+      assert.ok(modern.includes(`<option value="${value}"${selected}>${targets[index]}</option>`), `${locale}：${value} 投递目标与初始选中状态`);
+    }
+    assert.ok(modern.includes(`>${locale === "zh" ? "工作区" : "Workspace"}</label>`));
+    assert.ok(html.includes(`>${locale === "zh" ? "工作区目录" : "Workspace directory"}</label>`));
     assert.ok(modern.includes(`>${texts.scheduleTargetUngrouped}</option>`));
     assert.match(modern, /<option value="workspace-b" selected="">Demo · \/project · workspace-b<\/option>/);
     assert.ok(modern.includes('title="Demo · /project · workspace-b"'), `${locale}：窄栏可查看完整工作区标识`);
