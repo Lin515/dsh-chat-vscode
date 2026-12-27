@@ -1264,6 +1264,7 @@ export class ChatController implements vscode.Disposable {
   private readonly workspaceManager = new WorkspaceManager();
   /** 资源管理器根目录装饰的刷新监听；DSH 工作区目录归属变化时通知。 */
   private workspaceMembershipListeners: Set<() => void> | undefined = new Set();
+  private lastMembershipFingerprint = workspaceMembershipFingerprint(undefined);
   /**
    * 服务端**工作区注册表**里各目录的记录 id（`workspace/create` 幂等返回）。
    *
@@ -2913,14 +2914,13 @@ export class ChatController implements vscode.Disposable {
     const samePage = () => this.workspacePanel === panel;
     const current = () => !this.disposed && samePage() && this.client === client && this.connection === "connected" &&
       generation === this.workspaceGeneration && local === this.canManageLocalFolders(viewId);
-    const membershipBefore = request.operation?.kind === "save" ? this.membershipFingerprint() : undefined;
     let result: WorkspaceResult;
     try {
       result = await access.run(request, this.workspaceManager, client, local, current);
     } catch {
       result = { type: "workspace/result", requestId, error: "failed" };
     }
-    if (membershipBefore !== undefined) this.notifyWorkspaceMembershipIfChanged(membershipBefore);
+    if (request.operation?.kind === "save") this.notifyWorkspaceMembershipIfChanged();
     if (current() && result.saved) {
       this.realignWorkspaceBlanks();
       this.emitWorkspaceViews();
@@ -2984,10 +2984,9 @@ export class ChatController implements vscode.Disposable {
     this.workspaceRegistrations?.clear();
     this.workspaceRegistrationPending?.clear();
     this.workspaceRegistryUpdatedAt?.clear();
-    const membershipBefore = this.membershipFingerprint();
     this.workspaceManager?.reset();
     this.workspacePanel = undefined;
-    this.notifyWorkspaceMembershipIfChanged(membershipBefore);
+    this.notifyWorkspaceMembershipIfChanged();
     if (visible) this.emitWorkspaceViews();
   }
 
@@ -6774,13 +6773,11 @@ export class ChatController implements vscode.Disposable {
     return new vscode.Disposable(() => listeners.delete(listener));
   }
 
-  private membershipFingerprint(): string {
-    return workspaceMembershipFingerprint(this.managedWorkspaces());
-  }
-
-  /** 只有 DSH 工作区目录归属相对 before 发生变化时才通知根目录装饰刷新。 */
-  private notifyWorkspaceMembershipIfChanged(before: string): void {
-    if (this.membershipFingerprint() === before) return;
+  /** 推送和保存回执可能交错；只与上次已通知的归属比较，不使用请求开始时的旧快照。 */
+  private notifyWorkspaceMembershipIfChanged(): void {
+    const next = workspaceMembershipFingerprint(this.managedWorkspaces());
+    if (next === this.lastMembershipFingerprint) return;
+    this.lastMembershipFingerprint = next;
     for (const listener of [...(this.workspaceMembershipListeners ?? [])]) {
       try {
         listener();
@@ -9288,9 +9285,8 @@ export class ChatController implements vscode.Disposable {
    */
   private onWorkspaceFrame(frame: WorkspaceFollowFrameWire): void {
     const wasManaged = this.workspaceManager?.items !== undefined;
-    const membershipBefore = this.membershipFingerprint();
     this.workspaceManager?.accept(frame);
-    this.notifyWorkspaceMembershipIfChanged(membershipBefore);
+    this.notifyWorkspaceMembershipIfChanged();
     // 完整值帧：`baseline` 与 `replace` 共用这条应用路径（缺 `value` 的 `replace` 按既有
     // 边界当作坏帧忽略，不误清空）。
     const appliesFullValue = frame?.type === "baseline" || (frame?.type === "replace" && !!frame.value);

@@ -185,12 +185,21 @@ assert.equal(
   beforeSameFoldersEnvironment,
   "目录列表未变的 environment 帧不通知装饰刷新",
 );
+// 选择器仍打开时，另一端先改变了目录归属。取消选择不应再次报告同一变化。
+let cancelPicker!: () => void;
+Object.assign(vscode.window, { showOpenDialog: () => new Promise<void>(resolve => { cancelPicker = resolve; }) });
+const picking = action({ kind: "pick" });
 const beforeEnvironmentNotify = membershipNotifications;
 streams[0].onItem({ type: "environment", environment: {
   ...environment, resources: [{ kind: "dir", path: extra }], updatedAt: "2026-12-24T00:00:00.000Z",
 } });
 assert.equal(management()!.items[0].path, extra, "先收到环境增量就应刷新主目录");
 assert.equal(membershipNotifications, beforeEnvironmentNotify + 1, "环境增量改变目录列表时只通知一次装饰刷新");
+cancelPicker();
+const cancelled = await picking;
+assert.equal(cancelled.error, undefined);
+assert.equal(cancelled.path, undefined);
+assert.equal(membershipNotifications, beforeEnvironmentNotify + 1, "只读选择返回不重复通知装饰");
 assert.deepEqual(controller.workspaceMembershipSnapshot(), [{ path: extra, folders: [extra] }]);
 assert.equal((await action({ kind: "save", base: items[0], folders: [root, extra], title: "old" })).error, "stale");
 const beforeStreamReset = membershipNotifications;
@@ -274,12 +283,21 @@ assert.equal((await action({ kind: "check", folders }, "b", epoch)).error, "deni
 const rechecked = await action({ kind: "check", folders }, "a", epoch);
 assert.deepEqual(rechecked.unavailable, []);
 assert.equal((await action({ kind: "reveal", path: candidate }, "a", epoch)).error, undefined);
-const updated = await action(
+const beforeConcurrentSave = membershipNotifications;
+const saving = action(
   { kind: "save", base: items[0], title: row.title, folders, vscodeRoots: [candidate] },
   "a",
   epoch,
 );
+// 同一份目录变更先由工作区流推送，再收到保存回执。
+streams[1].onItem({ type: "environment", environment: {
+  ...environment, resources: folders.map(path => ({ kind: "dir", path })),
+} });
+assert.equal(membershipNotifications, beforeConcurrentSave + 1, "先到的推送应立即通知装饰");
+const updated = await saving;
+assert.equal(updated.error, undefined);
 assert.deepEqual(updated.saved?.folders, folders);
+assert.equal(membershipNotifications, beforeConcurrentSave + 1, "同一次变更的保存回执不重复通知装饰");
 assert.deepEqual(
   controller.workspaceMembershipSnapshot(),
   [{ path: root, folders }],

@@ -1095,9 +1095,9 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
   }
 }
 
-// ---------- 4e2. 同时加入 VS Code：仅标记待追加，保存时一并回传 ----------
+// ---------- 4e2. 新选与重选已有目录均采纳原生确认，保存时只回传一次 ----------
 
-{
+for (const picked of ["/work/picked-vscode", SHARED]) {
   frames.length = 0;
   const props = freshProps();
   const mounted = mountPanel(props);
@@ -1105,7 +1105,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
     const opened = openEditor(mounted, props, "Alpha One");
     click(buttonByText(mounted.container, "添加文件夹"));
     const pick = lastRequest();
-    const picked = "/work/picked-vscode";
+    assert.strictEqual(pick.operation.kind, "pick");
     mounted.rerender({
       ...opened.props,
       result: resultFor(pick, { path: picked, vscodeRoot: true }),
@@ -1114,9 +1114,13 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
       (mounted.container.textContent ?? "").includes("保存后加入 VS Code"),
       "已确认待追加的目录显示保存后加入 VS Code 标记",
     );
-    const check = lastRequest();
-    assert.strictEqual(check.operation.kind, "check");
-    mounted.rerender({ ...opened.props, result: resultFor(check, { unavailable: [] }) });
+    if (picked === SHARED) {
+      assert.strictEqual(lastRequest().requestId, pick.requestId, "重选没有改变目录列表，不重复检查");
+    } else {
+      const check = lastRequest();
+      assert.strictEqual(check.operation.kind, "check");
+      mounted.rerender({ ...opened.props, result: resultFor(check, { unavailable: [] }) });
+    }
     const saveButton = buttonByText(mounted.container, "保存");
     assert.strictEqual(saveButton.disabled, false);
     click(saveButton);
@@ -1124,7 +1128,7 @@ function freshProps(overrides: Partial<PanelProps> = {}): PanelProps {
       kind: "save",
       base: item(),
       title: "Alpha One",
-      folders: [ALPHA, SHARED, picked],
+      folders: picked === SHARED ? [ALPHA, SHARED] : [ALPHA, SHARED, picked],
       vscodeRoots: [picked],
     });
   } finally {
