@@ -295,6 +295,11 @@ export const window = {
 
 /** 只用得到这两个符号值；其余档位这条链路碰不到。 */
 export const ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 };
+const workspaceFolderListeners = new Set<() => void>();
+/** 触发 `workspace.onDidChangeWorkspaceFolders` 的桩事件（调用方先改 workspaceFolders）。 */
+export function fireWorkspaceFoldersChanged(): void {
+  for (const listener of [...workspaceFolderListeners]) listener();
+}
 export const workspace = {
   workspaceFolders: [],
   getConfiguration: () => config,
@@ -329,7 +334,10 @@ export const workspace = {
     // `revealLine` 要读 `lineCount`：给一份最小文档，别让「打开」这条路在桩里就断掉
     return { uri, lineCount: 1 };
   },
-  onDidChangeWorkspaceFolders: () => new DisposableLike(),
+  onDidChangeWorkspaceFolders: (listener: () => void) => {
+    workspaceFolderListeners.add(listener);
+    return new DisposableLike(() => workspaceFolderListeners.delete(listener));
+  },
   onDidChangeConfiguration: () => new DisposableLike(),
   applyEdit: async () => true,
 };

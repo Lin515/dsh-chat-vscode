@@ -107,6 +107,7 @@ async function action(operation: WorkspaceOperation, viewId = "a", epoch = gener
   return results[0].frame as WorkspaceResult;
 }
 const before = workspace();
+const beforeReadOnlyActions = membershipNotifications;
 const checked = await action({ kind: "check", folders: [root, extra, candidate] });
 assert.deepEqual(checked.unavailable, []);
 assert.deepEqual(calls, ["workspace/checkResources"]);
@@ -124,31 +125,53 @@ assert.equal((await action({ kind: "check", folders: [other] }, "b")).error, "de
 assert.equal((await action({ kind: "reveal", path: other })).error, undefined);
 assert.deepEqual(executedCommands, ["revealFileInOS"]);
 assert.deepEqual(calls, ["workspace/checkResources"], "选择文件夹不触发创建和保存");
+assert.equal(
+  membershipNotifications,
+  beforeReadOnlyActions,
+  "检查、授权失败、定位与选择都不改目录归属，不通知根目录装饰刷新",
+);
 const edit = { kind: "save", title: "Chat tools", folders: [root, extra, candidate] } as const;
+const beforePartial = membershipNotifications;
 const partial = await action({ ...edit, folders: [...edit.folders], base: items[0] });
 assert.equal(partial.error, "partial");
 assert.equal(partial.saved?.title, edit.title);
+assert.equal(membershipNotifications, beforePartial, "只改名且未写入目录的保存不通知装饰刷新");
 const renamed = workspace();
 assert.deepEqual(controller.snapshotFor("b").workspace?.management?.items[0], partial.saved);
 failUpdate = false;
+const beforeSaved = membershipNotifications;
 const saved = await action({ ...edit, folders: [...edit.folders], base: partial.saved });
 assert.equal(saved.error, undefined);
 assert.deepEqual(saved.saved?.folders, edit.folders);
+assert.equal(membershipNotifications, beforeSaved + 1, "保存改变目录列表时只通知一次装饰刷新");
 assert.deepEqual(controller.snapshotFor("b").workspace?.management?.items[0], saved.saved);
 assert.deepEqual(calls.splice(1), ["workspace/rename", "workspace/updateEnvironment", "workspace/updateEnvironment"]);
 const after = workspace();
 assert.equal(state.viewSessions.size, 0, "管理操作不绑定会话");
 
+const beforeSameFoldersEnvironment = membershipNotifications;
+streams[0].onItem({ type: "environment", environment: {
+  ...environment,
+  resources: edit.folders.map(path => ({ kind: "dir", path })),
+  updatedAt: "2026-12-23T12:00:01.000Z",
+} });
+assert.equal(
+  membershipNotifications,
+  beforeSameFoldersEnvironment,
+  "目录列表未变的 environment 帧不通知装饰刷新",
+);
 const beforeEnvironmentNotify = membershipNotifications;
 streams[0].onItem({ type: "environment", environment: {
   ...environment, resources: [{ kind: "dir", path: extra }], updatedAt: "2026-12-24T00:00:00.000Z",
 } });
 assert.equal(management()!.items[0].path, extra, "先收到环境增量就应刷新主目录");
-assert.ok(membershipNotifications > beforeEnvironmentNotify, "环境增量要通知根目录装饰刷新");
+assert.equal(membershipNotifications, beforeEnvironmentNotify + 1, "环境增量改变目录列表时只通知一次装饰刷新");
 assert.deepEqual(controller.workspaceMembershipSnapshot(), [{ path: extra, folders: [extra] }]);
 assert.equal((await action({ kind: "save", base: items[0], folders: [root, extra], title: "old" })).error, "stale");
+const beforeStreamReset = membershipNotifications;
 state.openWorkspaceStream();
 assert.equal(management(), undefined);
+assert.equal(membershipNotifications, beforeStreamReset + 1, "断开工作区流清空目录归属时只通知一次装饰刷新");
 streams[0].onItem(baseline);
 assert.equal(management(), undefined, "旧流不能恢复管理能力");
 state.target = { kind: "external" };

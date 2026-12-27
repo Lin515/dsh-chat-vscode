@@ -165,7 +165,7 @@ import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpoin
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
 import { WorkspaceAccess } from "./workspaceAccess";
 import { WorkspaceManager } from "./workspaceManager";
-import type { WorkspaceMembership } from "./workspaceDecorations";
+import { workspaceMembershipFingerprint, type WorkspaceMembership } from "./workspaceDecorations";
 import type { WorkspaceRequest, WorkspaceResult } from "../shared/workspaceManagement";
 import {
   PlaintextHttpConsent,
@@ -2874,14 +2874,14 @@ export class ChatController implements vscode.Disposable {
     const samePage = () => this.workspaceAccess.get(viewId) === access;
     const current = () => !this.disposed && samePage() && this.client === client && this.connection === "connected" &&
       generation === this.workspaceGeneration && local === this.canManageLocalFolders(viewId);
+    const membershipBefore = this.membershipFingerprint();
     let result: WorkspaceResult;
     try {
       result = await access.run(request, this.workspaceManager, client, local, current);
     } catch {
       result = { type: "workspace/result", requestId, error: "failed" };
     }
-    // 保存 / 冲突回执可能已改写工作区镜像；根目录装饰按 DSH 工作区目录归属刷新。
-    this.notifyWorkspaceMembership();
+    this.notifyWorkspaceMembershipIfChanged(membershipBefore);
     if (current() && result.saved) {
       this.realignWorkspaceBlanks();
       this.emitWorkspaceViews();
@@ -2947,9 +2947,10 @@ export class ChatController implements vscode.Disposable {
     this.workspaceRegistrations?.clear();
     this.workspaceRegistrationPending?.clear();
     this.workspaceRegistryUpdatedAt?.clear();
+    const membershipBefore = this.membershipFingerprint();
     this.workspaceManager?.reset();
     this.workspaceAccess?.clear();
-    this.notifyWorkspaceMembership();
+    this.notifyWorkspaceMembershipIfChanged(membershipBefore);
     if (visible) this.emitWorkspaceViews();
   }
 
@@ -6729,14 +6730,20 @@ export class ChatController implements vscode.Disposable {
     }));
   }
 
-  /** 订阅 DSH 工作区目录归属变化；换连接清理、工作区流与保存回执都会触发。 */
+  /** 订阅 DSH 工作区目录归属变化；只有目录归属指纹实际变化时才触发。 */
   onDidChangeWorkspaceMembership(listener: () => void): vscode.Disposable {
     const listeners = this.workspaceMembershipListeners ??= new Set();
     listeners.add(listener);
     return new vscode.Disposable(() => listeners.delete(listener));
   }
 
-  private notifyWorkspaceMembership(): void {
+  private membershipFingerprint(): string {
+    return workspaceMembershipFingerprint(this.managedWorkspaces());
+  }
+
+  /** 只有 DSH 工作区目录归属相对 before 发生变化时才通知根目录装饰刷新。 */
+  private notifyWorkspaceMembershipIfChanged(before: string): void {
+    if (this.membershipFingerprint() === before) return;
     for (const listener of [...(this.workspaceMembershipListeners ?? [])]) {
       try {
         listener();
@@ -9243,17 +9250,9 @@ export class ChatController implements vscode.Disposable {
    */
   private onWorkspaceFrame(frame: WorkspaceFollowFrameWire): void {
     const wasManaged = this.workspaceManager?.items !== undefined;
+    const membershipBefore = this.membershipFingerprint();
     this.workspaceManager?.accept(frame);
-    if (
-      frame?.type === "baseline" ||
-      frame?.type === "replace" ||
-      frame?.type === "environment" ||
-      frame?.type === "environmentRemoved" ||
-      frame?.type === "upsert" ||
-      frame?.type === "remove"
-    ) {
-      this.notifyWorkspaceMembership();
-    }
+    this.notifyWorkspaceMembershipIfChanged(membershipBefore);
     // 完整值帧：`baseline` 与 `replace` 共用这条应用路径（缺 `value` 的 `replace` 按既有
     // 边界当作坏帧忽略，不误清空）。
     const appliesFullValue = frame?.type === "baseline" || (frame?.type === "replace" && !!frame.value);

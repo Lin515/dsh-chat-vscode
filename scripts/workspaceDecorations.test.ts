@@ -10,9 +10,11 @@
 import assert from "node:assert/strict";
 import * as vscode from "vscode";
 import l10nZh from "../l10n/bundle.l10n.zh-cn.json";
+import { fireWorkspaceFoldersChanged } from "./vscodeTestStub";
 import {
   WorkspaceFolderDecorations,
   classifyWorkspaceRoots,
+  workspaceMembershipFingerprint,
   type WorkspaceFolderLike,
   type WorkspaceMembership,
 } from "../src/dsh/workspaceDecorations";
@@ -154,7 +156,36 @@ assert.deepEqual(
   "POSIX 路径大小写不同是不同目录",
 );
 
-// 提供者：读取 DSH 工作区来源，只装饰当前窗口的根目录本身；来源变化后刷新。
+// 目录归属指纹只取决于目录身份键与最终根 / 子角色，不受工作区分组、重复声明
+// 与路径拼写影响；目录归属变化时指纹必须变化。
+assert.equal(workspaceMembershipFingerprint(undefined), "");
+assert.equal(workspaceMembershipFingerprint([]), "");
+assert.equal(
+  workspaceMembershipFingerprint([workspace("/work/alpha")]),
+  workspaceMembershipFingerprint([workspace("/work/alpha", ["/work/alpha"])]),
+);
+assert.equal(
+  workspaceMembershipFingerprint([
+    workspace("C:\\Work\\Alpha", ["C:\\Work\\Alpha", "C:\\Work\\Beta"]),
+  ]),
+  workspaceMembershipFingerprint([
+    workspace("c:/work/alpha", ["c:/work/alpha"]),
+    workspace("c:/work/alpha", ["c:/work/alpha", "c:/work/beta"]),
+  ]),
+  "工作区分组与重复声明不改变最终目录归属指纹",
+);
+assert.notEqual(
+  workspaceMembershipFingerprint([workspace("/work/alpha", ["/work/alpha", "/work/zeta"])]),
+  workspaceMembershipFingerprint([workspace("/work/alpha", ["/work/alpha"])]),
+  "目录从工作区移除必须改变指纹",
+);
+assert.notEqual(
+  workspaceMembershipFingerprint([workspace("/work/alpha", ["/work/alpha", "/work/zeta"])]),
+  workspaceMembershipFingerprint([workspace("/work/zeta", ["/work/zeta", "/work/alpha"])]),
+  "主目录与附加目录互换必须改变指纹",
+);
+
+// 提供者：读取 DSH 工作区来源，只装饰当前窗口的根目录本身；只上报实际变化的根。
 {
   const alpha = file("/work/alpha");
   const zeta = file("/work/zeta");
@@ -174,6 +205,10 @@ assert.deepEqual(
         notify = undefined;
       });
     },
+  });
+  const events: Array<undefined | vscode.Uri | vscode.Uri[]> = [];
+  const stopEvents = provider.onDidChangeFileDecorations?.((value) => {
+    events.push(value);
   });
   try {
     const rootDeco = provider.provideFileDecoration(alpha.uri as vscode.Uri);
@@ -197,10 +232,29 @@ assert.deepEqual(
       undefined,
       "只装饰根目录本身，不给普通文件加角标",
     );
+    assert.equal(events.length, 0, "初始装饰表不触发变化事件");
 
-    snapshot = [workspace("/work/zeta", ["/work/zeta", "/work/other"])];
     assert.ok(notify, "提供者必须订阅 DSH 工作区来源变化");
     notify();
+    assert.equal(events.length, 0, "目录归属未变时不触发 VS Code 刷新");
+
+    snapshot = [
+      workspace("/work/alpha", ["/work/alpha", "/work/zeta"]),
+      workspace("/work/unrelated", ["/work/unrelated"]),
+    ];
+    notify();
+    assert.equal(events.length, 0, "只有无关工作区变化时当前根的角标未变，不触发刷新");
+
+    snapshot = [workspace("/work/zeta", ["/work/zeta", "/work/other"])];
+    notify();
+    assert.equal(events.length, 1, "当前根的角标变化只触发一次刷新");
+    const changed = events[0];
+    assert.ok(Array.isArray(changed), "只上报发生变化的具体根目录 URI");
+    assert.deepEqual(
+      changed.map((uri) => (uri as vscode.Uri).fsPath).sort(),
+      ["/work/alpha", "/work/other", "/work/zeta"],
+      "撤下角标的根、改为根角色的根与新增角标的根都要通知，未改的根不出现",
+    );
     assert.equal(
       provider.provideFileDecoration(alpha.uri as vscode.Uri),
       undefined,
@@ -214,7 +268,31 @@ assert.deepEqual(
       provider.provideFileDecoration(other.uri as vscode.Uri)?.badge,
       vscode.l10n.t("C"),
     );
+    notify();
+    assert.equal(events.length, 1, "重复通知但角标未变时不再触发 VS Code 刷新");
+
+    Object.assign(vscode.workspace, { workspaceFolders: [zeta, alpha, other] });
+    fireWorkspaceFoldersChanged();
+    assert.equal(events.length, 1, "仅调整 VS Code 根目录顺序不改角标，不触发刷新");
+
+    Object.assign(vscode.workspace, { workspaceFolders: [alpha, other] });
+    fireWorkspaceFoldersChanged();
+    assert.equal(events.length, 2, "撤下带角标的根目录时只触发一次刷新");
+    const removed = events[1];
+    assert.ok(Array.isArray(removed));
+    assert.deepEqual(
+      removed.map((uri) => (uri as vscode.Uri).fsPath),
+      ["/work/zeta"],
+      "根目录移除只上报被撤下角标的那个 URI",
+    );
+
+    Object.assign(vscode.workspace, {
+      workspaceFolders: [alpha, other, file("/work/unrelated")],
+    });
+    fireWorkspaceFoldersChanged();
+    assert.equal(events.length, 2, "新增不属于 DSH 工作区的根目录不改现有角标，不触发刷新");
   } finally {
+    stopEvents?.dispose();
     provider.dispose();
   }
   assert.equal(unsubscribed, true, "销毁提供者时退订 DSH 工作区来源");
