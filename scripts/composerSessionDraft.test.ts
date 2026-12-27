@@ -50,6 +50,31 @@ for (const raw of ["@[未绑定](dsh-session:%%%%)", "@[普通](https://example.
   ]);
 }
 
+// 镜像 mark 的段起点能定位目标：真实鼠标命中后按 data-at 取目标，与点击同源。
+{
+  const commands = [
+    { name: "plan", description: "" },
+    { name: "audit", description: "", skill: true, skillPath: "skills/audit/SKILL.md" },
+    { name: "virtual", description: "", skill: true },
+  ];
+  const draft = model(
+    `${token("会话 title", "s1")} 看 @src/a.ts 与 @out/report.pdf 和 @src/ 后 /plan /audit /virtual`,
+  );
+  const segments = draft.segments(commands);
+  for (const segment of segments) {
+    if (!segment.link && !segment.highlighted) continue;
+    const resolved = draft.targetAt(segment.at, commands);
+    if (segment.text === "/virtual") assert.equal(resolved, undefined, "无路径技能不伪造目标");
+    else assert.ok(resolved, `镜像段起点必须能定位目标：${segment.text}`);
+  }
+  assert.deepEqual(draft.targetAt(draft.text.indexOf("@会话 title")), target("s1"));
+  assert.deepEqual(draft.targetAt(draft.text.indexOf("@src/a.ts")), { kind: "file", path: "src/a.ts" });
+  assert.deepEqual(draft.targetAt(draft.text.indexOf("@out/report.pdf")), { kind: "file", path: "out/report.pdf" });
+  assert.deepEqual(draft.targetAt(draft.text.lastIndexOf("@src/")), { kind: "directory", path: "src/" });
+  assert.deepEqual(draft.targetAt(draft.text.indexOf("/plan"), commands), { kind: "command", name: "plan" });
+  assert.deepEqual(draft.targetAt(draft.text.indexOf("/audit"), commands), { kind: "file", path: "skills/audit/SKILL.md" });
+}
+
 // 同名会话按每一次出现分别绑定；改正文、插前缀、插普通文本不丢失身份。
 {
   const a = token("同名 title", "a");

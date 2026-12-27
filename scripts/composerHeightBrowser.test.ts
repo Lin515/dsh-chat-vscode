@@ -1,4 +1,4 @@
-/** 输入框自适应高度随宽度重量：真实 React DOM（jsdom）驱动生产 Composer，离线。 */
+/** 输入框自适应高度与草稿引用交互：真实 React DOM（jsdom）驱动生产 Composer，离线。 */
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -68,14 +68,20 @@ try {
         observe(target) { this.targets.add(target); }
         disconnect() { this.targets.clear(); }
       };
-      globalThis.acquireVsCodeApi = () => ({ postMessage() {}, setState() {} });
+      window.__opened = [];
+      globalThis.acquireVsCodeApi = () => ({
+        postMessage(frame) {
+          if (frame.type === "openFile" || frame.type === "revealPath") window.__opened.push(frame);
+        },
+        setState() {},
+      });
       Range.prototype.getBoundingClientRect = () => new DOMRect();
     })();
   `);
   const result = (await dom.window.eval(
     `${bundled.outputFiles[0]!.text}\nComposerHeightBrowser.run()`,
   )) as { checks: number };
-  console.log(`composerHeightBrowser: 输入框宽度变化后重量高度 ${result.checks} 项断言 ✓`);
+  console.log(`composerHeightBrowser: 输入框量高与草稿引用悬停、点击 ${result.checks} 项断言 ✓`);
 } finally {
   dom.window.close();
 }

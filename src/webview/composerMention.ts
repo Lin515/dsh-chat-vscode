@@ -15,9 +15,10 @@
  *
  * 纯函数、不碰 DOM：断言见 `scripts/composerMention.test.ts`。
  */
-import { scanMentionLinks } from "./mentionLinks";
+import { scanMentionLinks, type MentionLinkTarget } from "./mentionLinks";
 import { scanCommandLinks } from "./commandLinks";
 import type { CommandView } from "../shared/chat";
+import type { MarkdownFileOpenPort } from "./fileOpenPort";
 
 /** 草稿按引用切出来的一段（各段拼起来**逐字**等于整份草稿）。 */
 export interface DraftSegment {
@@ -112,4 +113,26 @@ export function hitsAnyRect(rects: ArrayLike<Rect>, x: number, y: number): boole
     if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
   }
   return false;
+}
+
+/**
+ * 草稿引用的悬停标题：随真实命中的目标切换。
+ *
+ * 文件与目录的首行是完整路径；文件随后给两档修饰键提示，目录给一条合并的系统打开
+ * 提示（由文件打开端口统一产出，不受草稿普通单击偏好影响）；命令与会话给各自的
+ * 去向说明；空白处没有标题。
+ */
+export function mentionHoverTitle(
+  target: MentionLinkTarget | undefined,
+  cwd: string | undefined,
+  targetPort: Pick<MarkdownFileOpenPort, "modifierTitle">,
+  texts: { readonly commandOpenMenu: string; readonly mentionOpenSession: string },
+): string | undefined {
+  if (!target) return undefined;
+  switch (target.kind) {
+    case "file": return targetPort.modifierTitle(cwd, target.path, "file");
+    case "directory": return targetPort.modifierTitle(cwd, target.path, "directory");
+    case "command": return texts.commandOpenMenu;
+    case "session": return texts.mentionOpenSession;
+  }
 }

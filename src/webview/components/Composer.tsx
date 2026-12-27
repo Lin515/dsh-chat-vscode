@@ -57,12 +57,15 @@ import type { PendingInteraction } from "../pendingInteraction";
 import { useComposerCompletion } from "../composerCompletion";
 import { consumeEscape } from "../escapeOwner";
 import { clickGestureHandler, sendButtonView, watchModifierKeys } from "../composerSend";
-import { hitsAnyRect, mirrorBoxWidth } from "../composerMention";
+import {
+  hitsAnyRect,
+  mentionHoverTitle,
+  mirrorBoxWidth,
+} from "../composerMention";
 import { ComposerSessionDraft } from "../composerSessionDraft";
 import { READ_FILE_INTENT } from "../fileOpenPort";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { openMentionTarget } from "../mentionOpen";
-import { altLabel, modifierLabel } from "../modifierLabel";
 import { scanCommandLinks, useCommandLinks } from "../commandLinks";
 import { openAttachment } from "../attachmentOpen";
 import { usePickerFocus } from "../pickerFocus";
@@ -337,6 +340,13 @@ export function Composer({
    * 松开收回）——所以位置得记着，重新判一次命中。
    */
   const pointerAt = useRef<{ x: number; y: number } | null>(null);
+  /**
+   * 当前悬停命中的引用在草稿里的起始下标（`undefined` = 空白处）。
+   *
+   * 只存起点，不存完整目标或另外维护身份键：目标按当前草稿与命令目录在渲染时
+   * 派生。鼠标在同一个引用内继续移动时写入同一个数字，React 据此跳过重绘。
+   */
+  const [mentionHoverAt, setMentionHoverAt] = useState<number | undefined>(undefined);
   const [modelOpen, setModelOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   // 模型按钮 toggle 标志：标记「这次关闭是按钮触发的」，让 Popover 的
@@ -392,6 +402,7 @@ export function Composer({
   const sessionDraft = useMemo(() => new ComposerSessionDraft(), [state.session?.id]);
   sessionDraft.sync(draft, state.session?.id);
   const displayDraft = sessionDraft.text;
+  const workingDirectory = executionDirectory(state);
   /**
    * `@` / `/` 补全：弹层 + 文本域要接的那几个 prop。
    *
@@ -407,7 +418,7 @@ export function Composer({
     commands: state.commands,
     fileRefs: state.fileRefs,
     sessionId: state.session?.id,
-    workingDirectory: executionDirectory(state),
+    workingDirectory,
     executionHost: state.workingDirectoryHost?.id,
     texts,
     // 还没有工作目录：空态下 `/` 与 `@` 的候选都是会话作用域的服务端目录，宿主在没有
@@ -552,27 +563,34 @@ export function Composer({
   useEffect(() => watchModifierKeys(window, setModifierHeld), []);
 
   /**
-   * 鼠标扫过输入框：命中一条引用、且按着 Ctrl / Cmd 时，把光标换成手指。
-   *
-   * 命中判定读镜像层里那几段引用**实际画出来**的矩形（`hitsAnyRect`），不是按字符
-   * 位置估——草稿里等宽字体与 CJK 混排，估算必偏，而这块的判定精度就是「手指出现
-   * 的位置对不对」。光标是纯 DOM 副作用（下划线才是渲染结果），不走状态。
+   * 鼠标扫过输入框：读镜像层里可点击引用**实际画出来**的矩形，定位命中的那一段引用
+   * 并返回它在草稿里的起始下标。命中判定不是按字符位置估——草稿里等宽字体与 CJK
+   * 混排，估算必偏；目标在渲染时由草稿端口按该起点解析，与点击共用同一套区间。
    */
-  const hitsMentionAt = (x: number, y: number): boolean => {
+  const mentionAt = (x: number, y: number): number | undefined => {
     const mirror = mirrorRef.current;
-    if (!mirror) return false;
+    if (!mirror) return undefined;
     for (const mark of mirror.querySelectorAll<HTMLElement>(".mention-mark:not(.is-inert)")) {
-      if (hitsAnyRect(mark.getClientRects(), x, y)) return true;
+      if (!hitsAnyRect(mark.getClientRects(), x, y)) continue;
+      const at = Number(mark.dataset.at);
+      if (Number.isFinite(at)) return at;
     }
-    return false;
+    return undefined;
   };
 
   /** 按当下的修饰键状态给文本域一个光标：命中引用且按着 Alt / Ctrl / Cmd = 手指。 */
-  const applyMentionCursor = (x: number, y: number, alt = false): void => {
+  const setMentionCursor = (hit: boolean, alt = false): void => {
     const el = textareaRef.current;
     if (!el) return;
-    const next = (modifierHeld || alt) && hitsMentionAt(x, y) ? "pointer" : "";
+    const next = (modifierHeld || alt) && hit ? "pointer" : "";
     if (el.style.cursor !== next) el.style.cursor = next;
+  };
+
+  /** 鼠标移动时同时更新手指光标与悬停目标；点击与光标的原有判据不变。 */
+  const syncMentionAt = (x: number, y: number, alt = false): void => {
+    const at = mentionAt(x, y);
+    setMentionCursor(at !== undefined, alt);
+    setMentionHoverAt(at);
   };
 
   /**
@@ -587,9 +605,28 @@ export function Composer({
       return;
     }
     const point = pointerAt.current;
-    if (point) applyMentionCursor(point.x, point.y);
+    if (point) {
+      setMentionCursor(mentionAt(point.x, point.y) !== undefined);
+    }
     // 依赖里只列 `modifierHeld`：命中判定与光标写入读的都是它这一次渲染的值
   }, [modifierHeld]);
+
+  /**
+   * 快速编辑、切会话或命令目录变化时，鼠标可能一直停在原处（没有下一次 mousemove），
+   * 镜像层里的引用却在文字下换了位置。按最后记下的位置重判悬停目标，空白处清掉旧
+   * 标题；只在草稿的可见渲染变化时做，不随每个字符触发路径探测（`modifierTitle`
+   * 不查目标类型，不会向宿主发 stat）。
+   */
+  useLayoutEffect(() => {
+    const point = pointerAt.current;
+    setMentionHoverAt(point ? mentionAt(point.x, point.y) : undefined);
+  }, [displayDraft, state.commands, sessionDraft]);
+
+  // 悬停目标按当前草稿与命令目录派生（只在此状态下标存在时才解析一次）。
+  const hoveredMention = mentionHoverAt === undefined
+    ? undefined
+    : sessionDraft.targetAt(mentionHoverAt, state.commands);
+  const mentionTitle = mentionHoverTitle(hoveredMention, workingDirectory, openFileLink, texts);
 
   // 运行结束后把焦点还给输入框
   useEffect(() => {
@@ -1215,7 +1252,11 @@ export function Composer({
             >
               {sessionDraft.segments(state.commands).map((segment) =>
                 segment.link || segment.highlighted ? (
-                  <span className={`mention-mark${segment.link ? "" : " is-inert"}`} key={segment.at}>
+                  <span
+                    className={`mention-mark${segment.link ? "" : " is-inert"}`}
+                    data-at={segment.at}
+                    key={segment.at}
+                  >
                     {segment.text}
                   </span>
                 ) : (
@@ -1248,7 +1289,9 @@ export function Composer({
               // 草稿里的引用：与正文文件链接共用同一份打开分派（特殊类型按类型记忆 /
               // 选择 / 系统默认程序，普通文件按单击偏好与修饰键决定只读或本机原件）。
               // 文本域是**纯文本**，做不出真正的行内链接，只能按光标位置判（见 `../mentionOpen`）。
-              title={texts.mentionClickHint(altLabel(), modifierLabel())}
+              // 悬停标题随镜像层真实命中的引用切换：首行完整路径，随后文件两档修饰键
+              // 提示 / 目录一条合并提示；命令 / 会话给各自去向，空白处没有 title。
+              title={mentionTitle}
               {...completion.textareaProps}
               // 写在摊开之后：文本域只有一个 `onClick`，这里**接着**补全那边的光标刷新
               // 再判一次 Ctrl+单击，而不是把它顶掉（否则候选菜单不再跟着光标走）。
@@ -1266,19 +1309,24 @@ export function Composer({
                   ? openFileLink.action(event, target.path)
                   : READ_FILE_INTENT);
               }}
-              // 手指光标：划到引用上方且按着修饰键才出现（判据与上面那条 onClick 同源）
+              // 手指光标与悬停目标：划到引用上方时按真实命中定位，光标仍只在按着
+              // 修饰键时出现（判据与上面那条 onClick 同源）。
               onMouseMove={(event) => {
                 pointerAt.current = { x: event.clientX, y: event.clientY };
-                applyMentionCursor(event.clientX, event.clientY, event.altKey);
+                syncMentionAt(event.clientX, event.clientY, event.altKey);
               }}
               onMouseLeave={(event) => {
                 pointerAt.current = null;
                 event.currentTarget.style.cursor = "";
+                setMentionHoverAt(undefined);
               }}
               // 草稿长过上限时文本域自己内滚：镜像层跟着滚，否则蓝字会停在原处
               onScroll={(event) => {
                 const mirror = mirrorRef.current;
                 if (mirror) mirror.scrollTop = event.currentTarget.scrollTop;
+                // 滚动后同一鼠标坐标指向的是另一行文字：悬停标题跟着真实命中更新。
+                const point = pointerAt.current;
+                if (point) setMentionHoverAt(mentionAt(point.x, point.y));
               }}
             />
           </div>

@@ -657,12 +657,6 @@ export interface Texts {
   openWithDefaultHint: (modifier: string) => string;
   /** 工作区内目录的悬停说明：Ctrl/Cmd 或 Alt 直接打开系统资源管理器。 */
   folderSystemHint: (modifier: string, alt: string) => string;
-  /**
-   * **草稿区**的引用提示（输入框的 title）：Alt 打开本机原件，Ctrl/Cmd 打开引用。
-   * 两个参数分别是平台 Alt 标签与 Ctrl/Cmd 标签。
-   */
-  mentionClickHint: (alt: string, modifier: string) => string;
-
   running: string;
   /** 运行状态的计时文案（时长由 `turnClock` 格式化，末尾的点由 `<Ellipsis />` 画）。 */
   runningElapsed: (duration: string) => string;

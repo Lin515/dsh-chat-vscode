@@ -309,6 +309,72 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
 }
 console.log("linkHovers: 正文 / 改动 / 补丁目标与行头共用同一份文件链接分派和提示 ✓");
 
+// ---------- 2b. 草稿引用的完整标题：完整路径 + 两档修饰键提示，不受单击开关影响 ----------
+{
+  const special = "docs/report.pptx";
+  const normal = "src/a.ts";
+  for (const ports of [zhOff, zhOn]) {
+    assert.strictEqual(
+      ports.body.modifierTitle("D:/dev/app", special, "file"),
+      `D:/dev/app/${special}\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+      "特殊类型草稿引用：完整路径、Ctrl/Cmd 默认程序与 Alt 本机原件两行都保留",
+    );
+    assert.strictEqual(
+      ports.body.modifierTitle("D:/dev/app", normal, "file"),
+      `D:/dev/app/${normal}\n${zh.readonlyCopyHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+      "普通文件草稿引用：完整路径、Ctrl/Cmd 只读与 Alt 本机原件两行都保留",
+    );
+    assert.strictEqual(
+      ports.body.modifierTitle("D:/dev/app", "docs/", "directory"),
+      `D:/dev/app/docs\n${zh.folderSystemHint("Ctrl", "Alt")}`,
+      "目录草稿引用：完整路径后给修饰键直接打开系统资源管理器的提示",
+    );
+  }
+  const macDraft = fileOpenPorts({ policy: on, texts: zh, ...cmdLabels }).body;
+  assert.strictEqual(
+    macDraft.modifierTitle("D:/dev/app", special, "file"),
+    `D:/dev/app/${special}\n${zh.openWithDefaultHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+  );
+  assert.strictEqual(
+    macDraft.modifierTitle("D:/dev/app", normal, "file"),
+    `D:/dev/app/${normal}\n${zh.readonlyCopyHint("Cmd")}\n${zh.openRealFileHint("Option")}`,
+  );
+  assert.strictEqual(
+    macDraft.modifierTitle("D:/dev/app", "docs/", "directory"),
+    `D:/dev/app/docs\n${zh.folderSystemHint("Cmd", "Option")}`,
+  );
+  const enDraft = fileOpenPorts({ policy: on, texts: en, ...cmdLabels }).body;
+  assert.strictEqual(
+    enDraft.modifierTitle("D:/dev/app", special, "file"),
+    `D:/dev/app/${special}\n${en.openWithDefaultHint("Cmd")}\n${en.openRealFileHint("Option")}`,
+  );
+  assert.strictEqual(
+    enDraft.modifierTitle("D:/dev/app", normal, "file"),
+    `D:/dev/app/${normal}\n${en.readonlyCopyHint("Cmd")}\n${en.openRealFileHint("Option")}`,
+  );
+  // 草稿标题不得向宿主询问目标类型：未发出的草稿不能每次按键 / 悬停都触发 stat。
+  let statLookups = 0;
+  const noStat = fileOpenPorts({
+    policy: off,
+    texts: zh,
+    ...ctrlLabels,
+    linkInfo: () => {
+      statLookups += 1;
+      return { kind: "file" };
+    },
+  }).body;
+  assert.strictEqual(
+    noStat.modifierTitle("D:/dev/app", special, "file"),
+    `D:/dev/app/${special}\n${zh.openWithDefaultHint("Ctrl")}\n${zh.openRealFileHint("Alt")}`,
+  );
+  assert.strictEqual(
+    noStat.modifierTitle("D:/dev/app", "docs/", "directory"),
+    `D:/dev/app/docs\n${zh.folderSystemHint("Ctrl", "Alt")}`,
+  );
+  assert.strictEqual(statLookups, 0, "草稿悬停标题只看路径与策略，不触发链接目标探测");
+}
+console.log("linkHovers: 草稿引用完整路径与两档修饰键提示、不随开关变化且不触发 stat ✓");
+
 // ---------- 2c. 一棵树共享的三个端口：同一份策略 / 词典 / 平台标签 ----------
 {
   const ports = fileOpenPorts({
@@ -533,6 +599,11 @@ console.log("linkHovers: 各入口端口的悬停标题与单击策略同步 ✓
     linkInfo: () => ({ kind: "directory", inWorkspace: true }),
   });
   assert.strictEqual(enPorts.body.title("D:/dev/app", "docs"), `D:/dev/app/docs\n${folderHintEn}`);
+
+  // 已发出的 `@目录` 不会打开文件：探测结果即使是文件（错误类型 / 同名文件），
+  // 目录标题也只显示路径，不挂文件的两档快捷键提示。
+  assert.strictEqual(file.body.directoryTitle("D:/dev/app", "docs"), "D:/dev/app/docs");
+  assert.strictEqual(file.body.title("D:/dev/app", "docs/"), "D:/dev/app/docs");
 }
 console.log("linkHovers: 文件 / 工作区内目录 / 工作区外目录 / 缺失目标的悬停动态区分 ✓");
 
@@ -561,6 +632,10 @@ console.log("linkHovers: 作者 title 与完整目标合成、空值不编标题
     "宿主标记必须有中英两份文案",
   );
   assert.ok(!("webFileBrowserHint" in zh), "HTML 浏览器提示已移除");
+  assert.ok(
+    !("mentionClickHint" in zh) && !("mentionClickHint" in en),
+    "草稿静态提示已移除：悬停标题改由命中目标与文件打开端口产出",
+  );
   assert.notStrictEqual(zh.openWithDefaultHint("Ctrl"), en.openWithDefaultHint("Ctrl"));
 }
 console.log("linkHovers: 新宿主标记双语登记、旧浏览器提示键已删除 ✓");

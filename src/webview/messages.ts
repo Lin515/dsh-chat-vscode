@@ -1402,16 +1402,6 @@ export const MESSAGES = {
     zh: (modifier: string) => `按住 ${modifier} 单击，用系统默认程序打开本机原件`,
     en: (modifier: string) => `Hold ${modifier} and click to open the local original with the default app`,
   },
-  /**
-   * **草稿区**的引用提示（输入框的 title）：Alt 打开本机原件，Ctrl/Cmd 打开引用
-   * （原有动作）。两个标签都按平台传入。
-   */
-  mentionClickHint: {
-    zh: (alt: string, modifier: string) =>
-      `按住 ${alt} 单击打开可编辑的本机原件；按住 ${modifier} 单击打开引用`,
-    en: (alt: string, modifier: string) =>
-      `Hold ${alt} and click to open the editable local original; hold ${modifier} and click to open this reference`,
-  },
   running: { zh: "深度求索中", en: "Deep diving" },
   /**
    * 运行状态的计时文案；末尾那组点由 `<Ellipsis />` 画（官方 `chat.deepDivingFor`）。

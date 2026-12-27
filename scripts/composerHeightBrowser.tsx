@@ -1,5 +1,5 @@
 /**
- * 输入框自适应高度：可用宽度变化后必须按新宽度重新量高（真实 React DOM + jsdom）。
+ * 输入框布局与镜像命中：宽度变化后按新宽度量高，引用提示与点击相符（真实 React DOM + jsdom）。
  *
  * 复现现场：webview 在隐藏 / 极窄布局时收到「添加文件(或选区)到对话」的 `ui/insertText`，
  * 草稿变化触发量高，`scrollHeight` 按逐字折行得到异常高度并写进 inline style；随后
@@ -12,6 +12,8 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Composer } from "../src/webview/components/Composer";
+import { altLabel, modifierLabel } from "../src/webview/modifierLabel";
+import type { WebviewToHost } from "../src/shared/ipc";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 import { initialState, type AppState } from "../src/webview/state";
 
@@ -22,13 +24,14 @@ interface ResizeObserverLike {
   };
 }
 
-export function run(): { checks: number } {
+export async function run(): Promise<{ checks: number }> {
   let checks = 0;
   const check = (value: unknown, message: string): void => {
     checks += 1;
     if (!value) throw new Error(message);
   };
   const w = window as typeof window & {
+    __opened: Extract<WebviewToHost, { type: "openFile" | "revealPath" }>[];
     __layoutWidth: number;
     __heightReads: number;
     __resizeObservers: Array<{
@@ -105,6 +108,53 @@ export function run(): { checks: number } {
     Math.abs(Number.parseFloat(textarea().style.height) - expectedHeight(inserted, 200)) < 0.01,
     "没有草稿变化时，宽度变化也按新宽度重量高度",
   );
+
+  // 只模拟镜像字框，事件仍发给覆盖在镜像上的同一个 textarea。故意让光标停在
+  // 另一条引用中：悬停不能靠 selectionStart 猜目标，点击则在浏览器落光标后分派。
+  const draft = "@main.ts  @report.pdf  @docs/  正文";
+  render(draft);
+  const input = textarea();
+  const marks = host.querySelectorAll(".composer-mirror .mention-mark");
+  check(marks.length === 3 && input.value === draft, "镜像中有文件、特殊类型与目录三条引用");
+  marks.forEach((mark, index) => {
+    Object.defineProperty(mark, "getClientRects", { value: () => [new DOMRect(0, index * 20 - input.scrollTop, 80, 18)] });
+  });
+  // mousemove / scroll 是连续事件，等到下一帧再读组件提交后的标题。
+  const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const hover = async (row: number): Promise<string> => {
+    input.dispatchEvent(new MouseEvent("mousemove", {
+      bubbles: true, clientX: 10, clientY: row * 20 + 5,
+    }));
+    await nextFrame();
+    return input.title;
+  };
+  const click = (token: string, modifiers: MouseEventInit) => {
+    input.setSelectionRange(draft.indexOf(token) + 1, draft.indexOf(token) + 1);
+    w.__opened.length = 0;
+    flushSync(() => input.dispatchEvent(new MouseEvent("click", { bubbles: true, ...modifiers })));
+    return w.__opened[0];
+  };
+  const alt = texts.openRealFileHint(altLabel());
+  input.setSelectionRange(1, 1);
+  const pdfTitle = await hover(1);
+  check(pdfTitle.endsWith(`${texts.openWithDefaultHint(modifierLabel())}\n${alt}`), `悬停 PDF 提示默认程序与本机原件，实际：${pdfTitle}`);
+  check(!click("@report.pdf", {}), "普通单击只移动光标");
+  const pdf = click("@report.pdf", { ctrlKey: true });
+  check(pdf?.type === "openFile" && pdf.path === "report.pdf" && pdf.openWith === "default", "Ctrl 打开 PDF 用默认程序");
+  check((await hover(0)).endsWith(`${texts.readonlyCopyHint(modifierLabel())}\n${alt}`), "跨引用悬停切换到只读与本机原件提示");
+  const file = click("@main.ts", { metaKey: true });
+  check(file?.type === "openFile" && file.path === "main.ts" && !file.real && !file.openWith, "Cmd 打开普通文件只读副本");
+  check((await hover(2)).endsWith(texts.folderSystemHint(modifierLabel(), altLabel())), "目录提示系统资源管理器");
+  const folder = click("@docs/", { altKey: true });
+  check(folder?.type === "revealPath" && folder.openDirectoryInOS, "Alt 请求系统资源管理器打开目录");
+  check(await hover(3) === "", "移到普通文字时清除提示");
+  await hover(0);
+  input.scrollTop = 20;
+  input.dispatchEvent(new Event("scroll"));
+  await nextFrame();
+  check(input.title === pdfTitle, "滚动后指针不动也要更新标题");
+  render("正文");
+  check(input.title === "", "编辑移除引用后不保留旧标题");
 
   root.unmount();
   host.remove();

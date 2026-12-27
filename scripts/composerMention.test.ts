@@ -24,7 +24,12 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { draftSegments, hitsAnyRect, mirrorBoxWidth } from "../src/webview/composerMention";
+import {
+  draftSegments,
+  hitsAnyRect,
+  mentionHoverTitle,
+  mirrorBoxWidth,
+} from "../src/webview/composerMention";
 
 /**
  * 会话引用的**原始 token**（草稿 / 提交给服务端的就是它；服务端落盘时才折成 `@标题`）。
@@ -142,6 +147,42 @@ const sessionToken = (label: string, id: string): string =>
     "一条引用跨行时有多个矩形：落在第二行的那个上同样算命中",
   );
   console.log("composerMention: 命中判定按实际矩形（含跨行多矩形）✓");
+}
+
+// ---------- 6b. 悬停标题分派：命令 / 会话 / 空白不挂文件或目录提示 ----------
+{
+  const calls: Array<[string | undefined, string, string | undefined]> = [];
+  const port = {
+    modifierTitle(cwd: string | undefined, path: string, kind?: "file" | "directory"): string {
+      calls.push([cwd, path, kind]);
+      return `TITLE ${kind} ${cwd ?? "-"} ${path}`;
+    },
+  };
+  const texts = { commandOpenMenu: "打开并筛选斜杠命令", mentionOpenSession: "在新标签页中打开这个会话" };
+  assert.strictEqual(mentionHoverTitle(undefined, "D:/dev/app", port, texts), undefined, "空白处没有标题");
+  assert.strictEqual(
+    mentionHoverTitle({ kind: "file", path: "src/a.ts" }, "D:/dev/app", port, texts),
+    "TITLE file D:/dev/app src/a.ts",
+  );
+  assert.strictEqual(
+    mentionHoverTitle({ kind: "directory", path: "src/" }, "D:/dev/app", port, texts),
+    "TITLE directory D:/dev/app src/",
+  );
+  assert.strictEqual(
+    mentionHoverTitle({ kind: "command", name: "plan" }, "D:/dev/app", port, texts),
+    texts.commandOpenMenu,
+    "命令不显示文件或目录的修饰键提示",
+  );
+  assert.strictEqual(
+    mentionHoverTitle({ kind: "session", sessionId: "s1" }, "D:/dev/app", port, texts),
+    texts.mentionOpenSession,
+    "会话不显示文件或目录的修饰键提示",
+  );
+  assert.deepStrictEqual(calls, [
+    ["D:/dev/app", "src/a.ts", "file"],
+    ["D:/dev/app", "src/", "directory"],
+  ], "只有文件 / 目录目标查端口，命令 / 会话 / 空白不碰文件打开规则");
+  console.log("composerMention: 悬停标题随目标切换，命令 / 会话 / 空白不误导 ✓");
 }
 
 // ---------- 7. 样式：镜像层复用文本域的排版，字色与选区都安排明白 ----------
@@ -299,12 +340,10 @@ const sessionToken = (label: string, id: string): string =>
       "绘制前那一处不会重跑，镜像层会停在旧宽度上整段错位；并且必须把 content box 的" +
       "分数宽度交给 `syncMirror`（整数 clientWidth 是上一版错位的根因）",
   );
+  // 鼠标移动、滚动、编辑与点击的实际行为由 composerHeightBrowser 驱动生产组件验证。
+  assert.ok(/hitsAnyRect\(mark\.getClientRects\(\), x, y\)/.test(composer), "按镜像真实矩形命中引用");
   assert.ok(
-    /hitsAnyRect\(mark\.getClientRects\(\), x, y\)/.test(composer),
-    "命中判定读引用**实际画出来**的矩形（按字符位置估在等宽 + CJK 混排下必偏）",
-  );
-  assert.ok(
-    /\(modifierHeld \|\| alt\) && hitsMentionAt\(x, y\) \? "pointer" : "";/.test(composer),
+    /\(modifierHeld \|\| alt\) && hit \? "pointer" : "";/.test(composer),
     "手指光标与可打开引用同一判据（按着 Alt / Ctrl / Cmd 且命中引用），不能各写一份",
   );
   console.log("composerMention: 镜像渲染 / 几何同步 / 命中判定各自只有一处 ✓");

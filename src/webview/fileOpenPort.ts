@@ -134,6 +134,13 @@ export interface MarkdownFileOpenPort {
    * `altHint` 可替换 Alt 一档的文案（例如技能节点的 `SKILL.md`）。
    */
   modifierHints(path: string, altHint?: string): string;
+  /**
+   * 只挂修饰键动作的入口（草稿引用）的完整悬停标题：第一行是完整路径，随后是
+   * 两档修饰键提示。文件按目标类型给 Ctrl/Cmd 默认程序或只读提示 + Alt 本机原件
+   * 提示，两档始终保留且不随普通单击偏好变化；目录给修饰键直接打开系统资源管理器
+   * 的提示。这里只读路径与策略，不查询目标类型，不会触发宿主 stat。
+   */
+  modifierTitle(cwd: string | undefined, path: string, kind?: "file" | "directory"): string;
 }
 
 /** 带本轮改动坐标的入口：普通单击看改动，其余打开动作与文件链接一致。 */
@@ -227,6 +234,10 @@ export function fileOpenPorts({
   const altHint = texts.openRealFileHint(alt);
   const defaultHint = texts.openWithDefaultHint(modifier);
   const folderHint = texts.folderSystemHint(modifier, alt);
+  const modifierHintsOf = (path: string, customAltHint?: string): string => {
+    const modifierHint = offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint;
+    return [modifierHint, customAltHint ?? altHint].join("\n");
+  };
   const fileHints = (path: string): string[] => {
     if (offersOpenChoice(path, policy.extensions)) return [defaultHint, altHint];
     // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
@@ -244,8 +255,8 @@ export function fileOpenPorts({
       return [display, ...details, ...(info.inWorkspace === true ? [folderHint] : [])];
     }
     if (info?.kind === "missing" || info?.kind === "unavailable") return [display, ...details];
-    if (info?.kind === "file") return [display, ...details, ...fileHints(path)];
     // 已知目录形式（结尾分隔符 / `@目录`）在探测回来前只显示路径，避免先亮出普通文件提示。
+    // 探测结果是文件时也走这里：目录引用不会打开文件，不挂文件快捷键提示。
     if (knownDirectory) return [display, ...details];
     return [display, ...details, ...fileHints(path)];
   };
@@ -265,9 +276,12 @@ export function fileOpenPorts({
     directoryTitle(cwd, path) {
       return titleParts(resolvedFilePath(cwd, path), [], path, linkInfo?.(path), true).join("\n");
     },
-    modifierHints(path, customAltHint) {
-      const modifierHint = offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint;
-      return [modifierHint, customAltHint ?? altHint].join("\n");
+    modifierHints: modifierHintsOf,
+    modifierTitle(cwd, path, kind = "file") {
+      const display = resolvedFilePath(cwd, path);
+      return kind === "directory"
+        ? [display, folderHint].join("\n")
+        : [display, modifierHintsOf(path)].join("\n");
     },
   };
 
