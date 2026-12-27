@@ -25,7 +25,7 @@
   "config.section.chatInterface": "Chat Interface",
   "config.section.certificatesTrust": "Certificates & Trust",
   "config.command": "Command used to start the internal DSH background service. Executed as-is; the extension appends no arguments. Empty means the internal DSH is not used at all: it is never started or attached, and routing skips it.",
-  "config.desktopExecutable": "Path of the DSH desktop app executable. Empty disables attaching to the service the desktop app runs; when set, the extension can start the app and attach to that service (the app and the extension must use the same DSH home).",
+  "config.desktopExecutable": "Path of the DSH desktop app executable or app bundle. Empty disables attaching to the service the desktop app runs; when set, the extension can start the app and attach to that service (the app and the extension must use the same DSH home). On macOS, enter a `.app` bundle path, or just the app name (for example `DeepSeek Harness` or `DeepSeek Harness.app`) when the app is installed in `/Applications` or `~/Applications`.",
   "config.url": "HTTP(S) direct root address of an external DSH service, e.g. http://127.0.0.1:3080. Enter only the root address, not a login link or token.",
   "config.internalCaFile": "PEM CA certificate additionally trusted for internal DSH only. Enter an absolute path on the extension host; do not enter a private key. Empty uses the default trust. When set, plain HTTP connections require confirmation.",
   "config.externalCaFile": "PEM CA certificate additionally trusted for external DSH only. Enter an absolute path on the extension host; do not enter a private key. Empty uses the default trust. When set, plain HTTP connections require confirmation.",

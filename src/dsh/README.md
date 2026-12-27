@@ -84,6 +84,7 @@
 - [browserSession.ts](<browserSession.ts>) — 自铸浏览器会话凭据（名字推导、票构造、密钥扫描）。
 - [desktopSession.ts](<desktopSession.ts>) — 桌面端内置服务的认人（命令行签名）与找口（回环端口）。
 - [desktopAttach.ts](<desktopAttach.ts>) — 桌面端发现四步的编排、有效期阶梯、拉起并等就绪。
+- [desktopTarget.ts](<desktopTarget.ts>) — 桌面端启动目标解析：macOS `.app` 应用包读 `Contents/Info.plist` 取包内可执行文件，应用名在 `/Applications`、`~/Applications` 查找；其它平台与可执行文件路径原样返回。
 
 ## 进程与杂项
 

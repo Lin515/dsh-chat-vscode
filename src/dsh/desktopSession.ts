@@ -38,7 +38,9 @@ export interface ListenRow {
  */
 export function isDesktopHostCommand(commandLine: string, executable?: string): boolean {
   if (!commandLine.includes(DESKTOP_HOST_SIGNATURE)) return false;
-  const wanted = executable?.trim();
+  const trimmed = executable?.trim();
+  // macOS 上配置可以是 `.app` 包路径或应用名，末尾多写一个斜杠不影响它出现在命令行里
+  const wanted = trimmed ? trimmed.replace(/[\\/]+$/u, "") || trimmed : trimmed;
   if (!wanted) return true;
   return normalizePathText(commandLine).includes(normalizePathText(wanted));
 }

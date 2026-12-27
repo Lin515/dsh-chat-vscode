@@ -314,6 +314,8 @@ const entries = {
   "build/desktop-attach.test.mjs": "scripts/desktopAttach.test.ts",
   // 顶栏「打开 DSH 桌面端」的宿主接线（desktopConnected 判据 / 动作 / 失败通知）：必须登记
   "build/desktop-open.test.mjs": "scripts/desktopOpen.test.ts",
+  // 桌面端启动目标解析（macOS `.app` / DMG 安装版应用名 / Info.plist 回退 / 认人收窄）：必须登记
+  "build/desktop-target.test.mjs": "scripts/desktopTarget.test.ts",
   // 自铸浏览器会话凭据（名字向量 / 票格式与签名 / 有效期 / 密钥扫描）：必须登记
   "build/browser-session.test.mjs": "scripts/browserSession.test.ts",
   "build/connection-stop.test.mjs": "scripts/connectionStop.test.ts",

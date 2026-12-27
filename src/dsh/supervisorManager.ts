@@ -59,6 +59,7 @@ import {
   type DesktopDeps,
   type DesktopLaunch,
 } from "./desktopAttach";
+import { resolveDesktopExecutable } from "./desktopTarget";
 import { caFileForTarget, type DshTarget } from "./connectTarget";
 import { DshTransport } from "./transport";
 
@@ -908,10 +909,13 @@ export class SupervisorManager {
    * - **把退出码交出去**：`spawn` 事件只证明进程创建成功，等就绪那一轮才知道服务该不该在。
    */
   private async launchDesktop(executable: string): Promise<DesktopLaunch> {
+    // macOS 的配置可能是 `.app` 应用包或只写应用名；真正交给 spawn 的必须是包内可执行文件
+    // （或原本的可执行文件路径）。解析失败（应用包不存在等）时原样返回，由 spawn 如实报错。
+    const target = resolveDesktopExecutable(executable);
     const logFd = this.openDesktopLog();
     let child;
     try {
-      child = spawn(executable, [], {
+      child = spawn(target, [], {
         detached: true,
         env: desktopLaunchEnv(),
         // 输出**进文件而不是管道**（与 `runtimeResolve.ts` 的 `spawnDetached` 同一口径）：

@@ -59,7 +59,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 桌面端（Electron 应用）自己内置运行着一套 DSH 服务，扩展直接接入它，不另起第二套 `dsh web`。
 
-- `dshChat.desktopExecutable` 指向桌面端可执行文件（机器作用域）；留空则整条支路关闭。两边必须用**同一个 DSH 主目录**，否则凭据会被拒。
+- `dshChat.desktopExecutable` 指向桌面端可执行文件或应用包（机器作用域）；留空则整条支路关闭。macOS 也支持 `.app` 应用包路径；从 DMG 安装到 `/Applications` 或 `~/Applications` 后可只填应用名（`DeepSeek Harness` 或 `DeepSeek Harness.app`），其他目录请填写 `.app` 路径。两边必须用**同一个 DSH 主目录**，否则凭据会被拒。
 
 ## 配置
 
@@ -67,7 +67,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 `dshChat.autoConnect` 是 `window` 作用域，可按窗口设置；`dshChat.supervisorIdleSec` 与连接地址、启动命令、可执行文件、证书信任设置一样是 `machine` 作用域，禁止工作区覆盖。
 
-在 Remote-SSH 窗口中，扩展运行在远端扩展宿主。请在对应主机的远程设置（例如「远程 [SSH: 主机]」）中配置 `dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable`、`dshChat.supervisorIdleSec`、`dshChat.internalCaFile`、`dshChat.externalCaFile` 和 `dshChat.trustSystemCertificates`。命令在远端执行，外部地址从远端访问，默认 `http://127.0.0.1:3080` 也指远端主机的回环地址；`dshChat.desktopExecutable` 和两个 CA 文件路径须是远端扩展宿主上的路径，系统证书库也取远端主机的，不能填本机路径。
+在 Remote-SSH 窗口中，扩展运行在远端扩展宿主。请在对应主机的远程设置（例如「远程 [SSH: 主机]」）中配置 `dshChat.command`、`dshChat.url`、`dshChat.desktopExecutable`、`dshChat.supervisorIdleSec`、`dshChat.internalCaFile`、`dshChat.externalCaFile` 和 `dshChat.trustSystemCertificates`。命令在远端执行，外部地址从远端访问，默认 `http://127.0.0.1:3080` 也指远端主机的回环地址；`dshChat.desktopExecutable` 和两个 CA 文件路径按远端扩展宿主解释（macOS 应用名也在远端主机查找），系统证书库也取远端主机的，不能填本机路径。
 
 ### 启动与连接
 
@@ -76,7 +76,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | `dshChat.autoConnect` | `true` | `window` | 扩展宿主激活时自动连接一次；关闭后只探测并显示连接入口，显式操作仍可用。热改不触发连接 |
 | `dshChat.command` | `dsh web --port 0 --no-open` | `machine` | 内部 DSH 的启动命令，原样执行，不追加参数；留空关闭内部 DSH |
 | `dshChat.url` | `http://127.0.0.1:3080` | `machine` | 外部 DSH 的 HTTP(S) 直连根地址（不要填登录链接或令牌）；留空关闭外部目标 |
-| `dshChat.desktopExecutable` | 空 | `machine` | DSH 桌面端可执行文件路径，需与桌面端使用同一个 DSH 主目录（如果没有特别配置过 DSH 主目录，那么默认就是满足的）；留空关闭桌面端目标 |
+| `dshChat.desktopExecutable` | 空 | `machine` | DSH 桌面端可执行文件或应用包：填写可执行文件路径，或 macOS 的 `.app` 包路径；应用位于 `/Applications` 或 `~/Applications` 时也可只填应用名。需与桌面端使用同一个 DSH 主目录（如果没有特别配置过 DSH 主目录，那么默认就是满足的）；留空关闭桌面端目标 |
 | `dshChat.supervisorIdleSec` | `10` | `machine` | 无 VS Code 窗口保持与内部守护进程的控制连接后，整套后台的退出宽限期，5–600 秒 |
 
 ### 会话与输入
@@ -265,7 +265,7 @@ The Command Palette hides all internal DSH commands when `dshChat.command` is em
 
 The desktop app (Electron) already runs a DSH service of its own, and the extension attaches to it instead of starting a second `dsh web`.
 
-- `dshChat.desktopExecutable` points at the app's executable (machine-scoped); empty disables the branch. Both sides must use the **same DSH home**, otherwise the credential is rejected.
+- `dshChat.desktopExecutable` points at the app's executable or app bundle (machine-scoped); empty disables the branch. On macOS it also accepts a `.app` bundle path; after installing the DMG to `/Applications` or `~/Applications`, the app name alone (`DeepSeek Harness` or `DeepSeek Harness.app`) is enough; use the `.app` path for other locations. Both sides must use the **same DSH home**, otherwise the credential is rejected.
 
 ## Settings
 
@@ -273,7 +273,7 @@ The desktop app (Electron) already runs a DSH service of its own, and the extens
 
 `dshChat.autoConnect` is `window`-scoped and can differ per window. `dshChat.supervisorIdleSec`, the connection address, launch command, executable path and certificate-trust settings are `machine`-scoped and cannot be overridden by a workspace.
 
-In a Remote-SSH window the extension runs in the remote extension host. Configure `dshChat.command`, `dshChat.url`, `dshChat.desktopExecutable`, `dshChat.supervisorIdleSec`, `dshChat.internalCaFile`, `dshChat.externalCaFile` and `dshChat.trustSystemCertificates` in that host's Remote settings (for example **Remote [SSH: host]**). The command runs remotely, the external address is reached from the remote host, and the default `http://127.0.0.1:3080` also refers to the remote host's loopback address. `dshChat.desktopExecutable` and both CA file paths must be paths on the remote extension host, and the system certificate store is the remote host's; do not enter local paths.
+In a Remote-SSH window the extension runs in the remote extension host. Configure `dshChat.command`, `dshChat.url`, `dshChat.desktopExecutable`, `dshChat.supervisorIdleSec`, `dshChat.internalCaFile`, `dshChat.externalCaFile` and `dshChat.trustSystemCertificates` in that host's Remote settings (for example **Remote [SSH: host]**). The command runs remotely, the external address is reached from the remote host, and the default `http://127.0.0.1:3080` also refers to the remote host's loopback address. `dshChat.desktopExecutable` and both CA file paths are interpreted on the remote extension host (macOS app names are looked up on the remote host too), and the system certificate store is the remote host's; do not enter local paths.
 
 ### Startup & Connections
 
@@ -282,7 +282,7 @@ In a Remote-SSH window the extension runs in the remote extension host. Configur
 | `dshChat.autoConnect` | `true` | `window` | Connect automatically once when the extension host activates; when off, only probe and show connection actions, while explicit actions remain available. Changing it does not trigger a connection |
 | `dshChat.command` | `dsh web --port 0 --no-open` | `machine` | Internal DSH launch command, executed verbatim without extra arguments; empty disables internal DSH |
 | `dshChat.url` | `http://127.0.0.1:3080` | `machine` | HTTP(S) direct root address of external DSH (do not paste a login link or token); empty disables the external target |
-| `dshChat.desktopExecutable` | empty | `machine` | Path of the DSH desktop app executable; both sides must use the same DSH home (the default is fine unless you have customised it); empty disables the desktop target |
+| `dshChat.desktopExecutable` | empty | `machine` | DSH desktop app executable or bundle: an executable path, a macOS `.app` bundle path, or just the app name when installed in `/Applications` or `~/Applications`. Both sides must use the same DSH home (the default is fine unless you have customised it); empty disables the desktop target |
 | `dshChat.supervisorIdleSec` | `10` | `machine` | Exit grace period for the whole backend after no VS Code window keeps a control connection to the internal supervisor, 5–600 seconds |
 
 ### Sessions & Input

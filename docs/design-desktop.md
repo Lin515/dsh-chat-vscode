@@ -13,6 +13,7 @@
 | 票的名字推导、构造、签名、凭据文本扫描 | `src/dsh/browserSession.ts` |
 | 发现四步的编排、有效期阶梯、拉起并等就绪（含干净子进程环境与早退判据）、生产依赖 | `src/dsh/desktopAttach.ts` |
 | 目标那一支（`ensure` 的桌面端分支、认人结论缓存、拉起与等就绪、`openDesktopApp`） | `src/dsh/supervisorManager.ts` |
+| 启动目标解析（可执行文件 / macOS `.app` 应用包 / 安装版应用名 → 包内可执行文件） | `src/dsh/desktopTarget.ts` |
 | 选路三轴与优先级链 | `src/dsh/connectTarget.ts` |
 | 建客户端（装票 + 一次只读调用）、失败分类、心跳重发现 | `src/dsh/controller.ts` |
 | 三向认证分叉（内部 / 外部 / 桌面端）与「停止内部 DSH」不碰它 | `src/dsh/connectionAttempts.ts`、`controller.ts` |
@@ -86,7 +87,18 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 
 ## 配置
 
-`dshChat.desktopExecutable`：桌面端可执行文件路径。machine 作用域，禁止工作区覆盖，与 `dshChat.command` / `dshChat.url` 同列并同步 `invariants` 断言；默认空值关闭桌面端支路；改动提示重载，不热切服务（同[配置生效](<design-supervisor.md#配置生效>)）。界面文案按双语登记规则进 `packages.nls` 与 `MESSAGES`。
+`dshChat.desktopExecutable`：桌面端启动目标。machine 作用域，禁止工作区覆盖，与 `dshChat.command` / `dshChat.url` 同列并同步 `invariants` 断言；默认空值关闭桌面端支路；改动提示重载，不热切服务（同[配置生效](<design-supervisor.md#配置生效>)）。界面文案按双语登记规则进 `packages.nls` 与 `MESSAGES`。
+
+### 启动目标写法
+
+配置值在真正启动时由 `desktopTarget.ts` 解析成要 `spawn` 的可执行文件，按平台区分：
+
+- **可执行文件路径**（三平台通用）：Windows 的 `.exe`、Linux 的二进制、macOS 包内 `.../Contents/MacOS/<可执行文件>`，原样使用。
+- **macOS `.app` 应用包路径**（带路径分隔符且以 `.app` 结尾）：读 `Contents/Info.plist` 的 `CFBundleExecutable`，得到 `Contents/MacOS/<name>`；plist 缺失、项缺失、值不是单个文件名或对应文件不存在时退回 `Contents/MacOS/<包名去掉 .app>`。启动、退出码跟踪、环境清洗与 `desktop.log` 捕获仍针对这个真实可执行文件，`spawn` 形态不变。
+- **macOS 应用名**（不带路径分隔符，可带或不带 `.app` 后缀）：依次在 `/Applications`、`~/Applications` 查找 `<名称>.app`（后缀统一按小写 `.app`）；找到即按上一条解析，两处都没有时原样交给 `spawn`（保留裸可执行文件名按 PATH 解析的旧行为，并在不存在时报 `ENOENT`）。
+- **非 macOS** 不做任何改写。DMG 安装包本身不被挂载或安装，只支持已安装的应用：从 DMG 拖入 `/Applications` 或 `~/Applications` 后填应用名即可；放在其他目录需填 `.app` 路径或包内可执行文件路径。
+
+认人收窄（`desktopSession.ts`）继续用配置原文做包含比较（分隔符归一、小写、去掉末尾分隔符）：`.app` 路径与应用名都出现在宿主子进程的命令行里（命令行的第一个词就是包内可执行文件路径，参数里带 `dsh-desktop-host` 入口），所以不需要另算一份匹配路径。只写应用名时无法区分另一份同名应用；需要区分时写完整的 `.app` 路径。
 
 ## 连接条与按钮
 
@@ -98,8 +110,9 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 
 扩展宿主自己是被 VS Code 以 `ELECTRON_RUN_AS_NODE=1` 拉起来的，而 `spawn` 默认继承 `process.env`：那个变量会让桌面端可执行文件**以纯 Node 方式启动**——没有窗口、起一个 REPL、stdin 被 `ignore` 后立刻退出。而 `spawn` 事件在"进程已创建"时就触发，光看它察觉不到这一切，所以除了洗干净环境，还得能看见它的输出、也得认得出它退出了。
 
-因此 `launchDesktop` 三件事一起做：
+因此 `launchDesktop` 以下四件事一起做：
 
+- **先解析启动目标**：`.app` 应用包与 macOS 应用名经 `desktopTarget.ts` 解析成包内可执行文件，再交给 `spawn`（见「启动目标写法」）；
 - **环境洗过**（`desktopLaunchEnv`）：删掉 `ELECTRON_RUN_AS_NODE`、`runtimeEnv` 列过的那几个 `ELECTRON_*` 变体与 `NODE_OPTIONS`。**只删不加**——桌面端要的是它自己那个正常的 GUI 启动形态；
 - **输出留证据**：stdout / stderr 落到会合目录里的 `desktop.log`（`stdio: ["ignore", fd, fd]`，与那份 `supervisor.log` 并列但分开），失败时把它的尾巴经 `redactSecrets` 打进开发日志。**不用 `ignore`**：那等于把"起不来的原因"直接扔掉；**也不用管道**：它拖住调用方，而且扩展退出后读端一关，桌面端再往 stdout 写就是 EPIPE——一个不随 VS Code 退出的应用不该有这种死法；
 - **把退出码交出去**：`launchDesktop` 返回一个句柄，等就绪那一轮（`startDesktopAndWait`）每轮问一次"它退出了没有"。
@@ -146,6 +159,7 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
   - `scripts/browserSession.test.ts`——票的名字（固定向量）、载荷字段与顺序、HMAC 口径（独立重算）、有效期、密钥扫描（块作用域、记录缺失、格式非法、别的记录里的 `secret` 不误取、引号与流式形态、注释不算命中）；
   - `scripts/desktopAttach.test.ts`——认人（多进程、可执行文件收窄、大小写与分隔符）、找口（回环筛选、通配不算、多端口逐个确认）、四个平台解析器（CIM / `ps` / `lsof` / `ss`）、发现与鉴权的四种结论、有效期阶梯（被拒后重读密钥改短票）、复用已签的票（同端点同密钥不重签、换端口或换密钥重签、复用票被拒改签新票、临近过期重签；端口变化与临期未命中只读一次凭据、真正被拒才重读、不可达保留缓存）、拉起并等就绪的四档收场（就绪 / 超时 / 用户叫停 / 刚起来就退出，含"退出但认到宿主进程"不误报）、给桌面端准备的干净子进程环境（清掉 `ELECTRON_RUN_AS_NODE` 等、只删不加）；
   - `scripts/desktopOpen.test.ts`——顶栏「打开 DSH 桌面端」的宿主接线（真控制器）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时一条共享通知、没配可执行文件时不 spawn；
+  - `scripts/desktopTarget.test.ts`——桌面端启动目标解析：非 macOS 原样返回、`.app` 包路径按 `Contents/Info.plist` 的 `CFBundleExecutable` 解析与回退、应用名在 `/Applications` 与 `~/Applications` 的查找顺序及找不到时原样返回、`.app` 路径 / 包名 / 包内可执行文件路径下的认人收窄；
   - `scripts/connectSnapshot.test.ts`——管理器只读快照；其中一组钉住"收掉内部连接"只作废 `self` / `peer` 那一份，外部与桌面端的就绪信息留着（界面那颗按钮的判据）；
   - [scripts/supervisorPolicy.test.ts](<../scripts/supervisorPolicy.test.ts>)——真 socket 假守护进程验证切桌面端立即交还内部占用；受控发现验证停止 / 释放后的迟到结果不启动应用、不发布就绪，已释放管理器不能复活；桌面端并发冷探测（普通 / 强制 / 混合）合并为一趟，强制重探绕过完成结论，连续跨过 10 秒 TTL 的心跳只呈现同一张长期票，`dropDesktopProbe` 同时作废结论与长期票，旧在途结果不回填也不覆盖新缓存（含发现未完成与验票被拒），启动轮询共用缓存并把结论更新为 `attached`；
   - [scripts/autoConnectOnce.test.ts](<../scripts/autoConnectOnce.test.ts>)——关闭自动连接后首次新建保存桌面端粘性目标，桌面端换端口后心跳只接上新端点（`start: false`）；
@@ -154,6 +168,7 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 - 实机联调属**需当次批准**的探针：启动桌面端 → 发现端点 → 签票 → 只读调用。只读探测同样按探针口径报批。
 - 已做过的**只读真机核对**（Windows，2026-10-18，不发 HTTP、不读凭据、不起进程）：命令行批量查询解析了 201 个进程、认人给出 0 个候选（当时桌面端没在跑，所以"认到 + 收窄"仍只有离线夹具覆盖）；对当时在跑的 `dsh web`（pid 3812）查监听端口得到**两个**回环端口（`127.0.0.1:5674` 与 `127.0.0.1:9230`）——这正是"同一个 pid 可能同时有别的端口、必须逐个确认"的实例，也说明不能只取第一个。
 - 跨平台：非 Windows 的认人与端口查询（`ps` / `lsof` / `ss` 三个解析器已被离线夹具覆盖，真机查询未跑过）发布前按仓库惯例在 WSL 上过一遍。
+- macOS 启动目标：`.app` / 安装版应用名解析由 `scripts/desktopTarget.test.ts` 用注入的文件系统覆盖（`Info.plist`、`/Applications` 与 `~/Applications` 查找、认人收窄）；尚未在 macOS 真机上核对包内 `spawn` 与 DMG 安装后的实际路径。
 
 ## 未决与暂不做
 
