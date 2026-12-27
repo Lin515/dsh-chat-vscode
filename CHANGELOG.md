@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.21.0（2026-12-27）
+
+### 中文
+
+- 新增：接入 DSH `0.4.0-rc.1` 的官方语音输入。
+- 新增：接入 DSH `0.4.0-rc.1` 的官方回复朗读。
+- 新增：接入 DSH `0.4.0-rc.1` 的官方推理翻译，展开推理时按 DSH 设置翻译，并可切换查看原文。
+
+### English
+
+- Added: Official voice input from DSH `0.4.0-rc.1` records and transcribes in the local VS Code composer, replacing the original selection when safe without overwriting an edited draft, breaking a session reference, or sending the transcript automatically.
+- Added: Official reply read-aloud from DSH `0.4.0-rc.1` works with remote connections and plays buffered audio through a retryable interruption, so you can resume from the failed segment when the service recovers.
+- Added: Official reasoning translation from DSH `0.4.0-rc.1` translates expanded reasoning using your DSH settings and lets you switch back to the original.
+
 ## 0.20.0（2026-12-27）
 
 ### 中文
