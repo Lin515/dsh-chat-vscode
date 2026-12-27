@@ -2,19 +2,22 @@
  * 文件打开入口的统一控制模块：每个入口拿到一个端口对象，点击动作与悬停标题由同一份
  * 单击策略、同一组判据一起产出。
  *
- * 端口按交互形态分为五类：
- * - 正文 Markdown（锚点、行内代码、已发出的 `@文件`）：两轴意图，含打开方式选择与
- *   系统默认程序；清单内与清单外、Alt 与 Ctrl/Cmd 的分派见 `FileOpenPolicy`。
- * - 辅助 Markdown（工具详情、计划、轨迹）：只跟随本机原件 / 只读档，不发送 `openWith`；
- *   Shift 不改变结果；悬停只留普通单击做不到的那一档。
- * - 直接打开文件的按钮（工具行摘要、工具文件列表、补丁文件卡、无坐标文件芯片）：
- *   只跟随本机原件 / 只读档，不发送 `openWith`，始终 `diff: false`；Ctrl/Cmd/Shift 是
- *   显式只读。所有直接入口共用同一种悬停组成。
- * - 带本轮改动坐标的入口（带坐标文件芯片、改动卡片）：普通单击看 diff，Alt 本机原件，
- *   其余修饰键只读；不跟随普通单击偏好，Ctrl/Cmd 与 Alt 两档提示始终保留。
- * - `apply_patch` 多文件目标（`patchTarget`）：有对应 diff 时普通单击跳转到该文件的
- *   diff 块（不发打开帧），Shift / Ctrl / Cmd 只读，Alt 本机原件；没有对应 diff 的
- *   目标（例如新增文件）保持原来的直接打开行为，仍由普通单击偏好决定。
+ * 所有按目标路径打开文件的入口共用同一份**文件链接分派**（{@link fileOpenIntent}）：
+ * - 正文 Markdown（锚点、行内代码、已发出的 `@文件`）与辅助 Markdown（工具详情、计划、
+ *   轨迹）使用 `body` 端口；
+ * - 直接打开文件的按钮（工具行摘要、工具文件列表、无坐标文件芯片、无对应 diff 的
+ *   补丁目标）同样使用 `body` 端口的动作与标题，只把帧标成 `diff: false`；
+ * - 带本轮改动坐标的入口（带坐标文件芯片、改动卡片）与 `apply_patch` 多文件目标的
+ *   普通单击仍是看改动 / 跳转到对应 diff 块；这些入口里**真正打开文件**的修饰键档
+ *   （Shift、Alt、Ctrl/Cmd 及其组合）同样走文件链接分派；
+ * - 只挂修饰键动作的入口（读 / 写 / 编辑 / 技能节点行头、`apply_patch` 行头目标、
+ *   草稿引用）在打开文件时也使用同一份分派，只是普通单击保持开合节点或定位光标。
+ *
+ * 分派规则：目标在启用清单内时，普通单击（含 Shift）发 `openWith: "choose"` 且不带
+ * `real`，由宿主按该类型记忆的方式或询问处理；Alt 只发 `real: true`；Ctrl/Cmd（含与
+ * Alt 组合）发 `openWith: "default"`。清单外普通单击按普通单击偏好请求只读副本或本机
+ * 原件（`openWith: "choose"` 由宿主复核后不使用选择器），Alt 只请求本机原件，Ctrl/Cmd
+ * 只读，Ctrl/Cmd+Alt 请求本机原件。
  *
  * React 调用点经 `fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 取所需端口，不自行
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
@@ -37,7 +40,7 @@ export interface FileOpenModifiers {
  *
  * - `real`：在 VS Code 中打开可编辑的本机原件（缺省 = 只读虚拟资源）；
  * - `openWith`：向宿主请求打开方式选择（`"choose"`），或直接用系统默认程序打开
- *   （`"default"`）。直接打开入口与改动入口不发送这一轴。
+ *   （`"default"`）。
  */
 export interface FileOpenIntent {
   readonly real?: true;
@@ -53,21 +56,18 @@ export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as 
  * 文件打开入口的普通单击偏好（特殊配置「文件打开方式」的
  * `FileOpenPreference.openRealFileOnClick`）。
  *
- * 只作用于正文清单外文件、辅助 Markdown 与直接打开入口：关闭时普通单击只读，悬停
- * 省略 Ctrl/Cmd 只读提示、只留 Alt；开启后普通单击直接走本机原件，悬停省略 Alt、
- * 改留 Ctrl/Cmd 只读。正文清单内链接不受影响：普通 / Shift 单击固定发
+ * 作用于所有文件打开入口的普通单击：清单外文件、辅助 Markdown 与直接打开按钮在关闭时
+ * 只读、开启时请求本机原件。清单内特殊类型不受影响：普通 / Shift 单击固定发
  * `openWith: "choose"`（不带 `real`），Alt 只发 `real: true` 直接走 VS Code 本机
  * 原件（绕开记忆、询问与外部选择），Ctrl/Cmd（含与 Alt 组合）发
- * `openWith: "default"`，悬停固定给默认程序与 Alt 本机原件两行提示。清单外 Alt 同样
- * 只发 `real: true`，Ctrl/Cmd 只读，Ctrl/Cmd+Alt 本机原件。看改动、跳转 diff 与
- * 开合节点的入口不随它隐藏修饰键提示。
+ * `openWith: "default"`。看改动、跳转 diff、开合节点与草稿定位的普通单击不随它变化。
  */
 export interface FileOpenPolicy {
-  /** 正文清单外文件、辅助 Markdown 与直接入口：单击（无修饰键）直接打开可编辑的本机原件。 */
+  /** 清单外文件与直接入口：单击（无修饰键）直接打开可编辑的本机原件。 */
   readonly realFileOnClick: boolean;
   /**
    * 可提供打开方式选择的启用扩展名（特殊配置里的 `FileOpenPreference.extensions`）。
-   * 缺省 = 内置默认清单；空数组 = 用户已删空，正文入口的 Ctrl/Cmd 与悬停都不再按清单处理。
+   * 缺省 = 内置默认清单；空数组 = 用户已删空，入口不再按特殊类型处理。
    */
   readonly extensions?: readonly string[];
 }
@@ -78,7 +78,7 @@ export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = Object.freeze({ realFile
 /**
  * 宿主下发的普通单击偏好（缺省 / 坏值一律当关闭）与启用扩展名。
  *
- * `extensions` 缺省时沿用默认 22 种类型；显式传入（含空数组）时，正文入口的
+ * `extensions` 缺省时沿用默认 22 种类型；显式传入（含空数组）时，所有文件打开入口的
  * 单击动作与悬停按这份清单判定。清单内普通单击固定发 `choose`，由宿主按最终 stat 的
  * 路径与权威偏好裁决，界面不在这里拦截。
  */
@@ -93,9 +93,9 @@ export function fileOpenPolicy(
 
 /** 入口端口需要的悬停文案；完整词典结构兼容此形状。 */
 export interface FileOpenTexts {
-  /** 按住 Alt 打开可编辑的本机原件（清单内正文链接与普通文件悬停共用）。 */
+  /** 按住 Alt 打开可编辑的本机原件（特殊类型与普通文件悬停共用）。 */
   readonly openRealFileHint: (alt: string) => string;
-  /** 清单内正文入口：按住 Ctrl/Cmd 用系统默认程序打开本机原件。 */
+  /** 清单内文件：按住 Ctrl/Cmd 用系统默认程序打开本机原件。 */
   readonly openWithDefaultHint: (modifier: string) => string;
   /** 按住 Ctrl/Cmd 单击打开只读副本。 */
   readonly readonlyCopyHint: (modifier: string) => string;
@@ -113,49 +113,55 @@ interface FileOpenOptions {
   readonly modifier?: string;
 }
 
-/** 正文 Markdown 文件链接端口。 */
+/** 按目标路径打开文件的端口：正文、辅助 Markdown 与所有直接打开按钮共用。 */
 export interface MarkdownFileOpenPort {
   /** 点击这一下如何打开；`openWith` 由目标路径是否属于选择器清单决定。 */
-  action(event: FileOpenModifiers, path: string): FileOpenIntent;
-  /** 悬停标题：完整路径加该入口的快捷键提示。 */
-  title(cwd: string | undefined, path: string): string;
+  action(event: FileOpenModifiers | undefined, path: string): FileOpenIntent;
+  /** 悬停标题：完整路径、附加说明与快捷键提示。 */
+  title(cwd: string | undefined, path: string, details?: readonly string[]): string;
+  /**
+   * 只挂修饰键动作的入口（行头、草稿等）使用的两行提示：不含展示路径。
+   * `altHint` 可替换 Alt 一档的文案（例如技能节点的 `SKILL.md`）。
+   */
+  modifierHints(path: string, altHint?: string): string;
 }
 
-/**
- * 辅助 Markdown 文件链接端口：只跟随本机原件 / 只读档。
- *
- * 与正文端口同形，渲染层可以只持有一个 `action(event, path)` / `title(cwd, path)`
- * 端口；辅助入口忽略 `path`，也不按目标是否在打开方式清单里分支。事件与路径可省
- * （键盘激活按普通单击处理）。
- */
-export interface AuxiliaryMarkdownFileOpenPort extends MarkdownFileOpenPort {
-  action(event?: FileOpenModifiers, path?: string): FileOpenIntent;
+/** 带本轮改动坐标的入口：普通单击看改动，其余打开动作与文件链接一致。 */
+export interface ChangesFileOpenPort {
+  action(
+    event: FileOpenModifiers | undefined,
+    path: string,
+  ): { readonly diff: true } | { readonly diff: false; readonly intent: FileOpenIntent };
+  /** `details` 是路径之后、点击提示之前的附加说明；`path` 缺省取展示路径。 */
+  title(displayPath: string, details?: readonly string[], path?: string): string;
 }
 
-/** 直接打开文件的按钮端口；`title` 接受已经解析好的展示路径。 */
-export interface DirectFileOpenPort<Diff extends boolean = boolean> {
-  action(event?: FileOpenModifiers): { readonly diff: Diff; readonly real?: true };
-  /** `details` 是路径之后、点击提示之前的附加说明（例如文件描述）。 */
-  title(displayPath: string, details?: readonly string[]): string;
-}
-
-/** 多文件补丁目标普通单击的去向：跳到对应 diff，或按原有方式直接打开。 */
+/** 多文件补丁目标普通单击的去向：跳到对应 diff，或与文件链接一致地直接打开。 */
 export type PatchTargetAction =
   | { readonly kind: "jump" }
-  | { readonly kind: "open"; readonly diff: false; readonly real?: true };
+  | { readonly kind: "open"; readonly diff: false; readonly intent: FileOpenIntent };
 
-/** 多文件补丁目标端口：有对应 diff 时跳转，否则回退到直接打开。 */
+/** 多文件补丁目标端口：有对应 diff 时普通单击跳转，其余档位按文件链接打开。 */
 export interface PatchTargetFileOpenPort {
   /**
    * @param event 点击事件携带的修饰键。
    * @param jumpable 这个目标在下方是否有对应 diff 可跳。
+   * @param path 目标路径；`openWith` 由它是否属于选择器清单决定。
    */
-  action(event: FileOpenModifiers | undefined, jumpable: boolean): PatchTargetAction;
+  action(event: FileOpenModifiers | undefined, jumpable: boolean, path: string): PatchTargetAction;
   /**
    * @param displayPath 已解析好的展示路径。
    * @param jumpable 这个目标在下方是否有对应 diff 可跳。
+   * @param path 目标路径；缺省取展示路径。
    */
-  title(displayPath: string, jumpable: boolean): string;
+  title(displayPath: string, jumpable: boolean, path?: string): string;
+}
+
+/** 同一份策略下的三个端口：正文（含所有直接打开入口）、改动入口与多文件补丁目标。 */
+export interface FileOpenPorts {
+  readonly body: MarkdownFileOpenPort;
+  readonly changes: ChangesFileOpenPort;
+  readonly patchTarget: PatchTargetFileOpenPort;
 }
 
 const PLAIN_CLICK: FileOpenModifiers = Object.freeze({
@@ -169,7 +175,13 @@ function plainButtonClick(event: FileOpenModifiers): boolean {
   return !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 }
 
-function bodyIntent(
+/**
+ * 文件链接的唯一点击分派：所有入口在真正打开文件时都使用这一份规则。
+ *
+ * Shift 不改变结果；Alt 优先请求 VS Code 本机原件，但 Ctrl/Cmd 命中特殊类型时仍走系统
+ * 默认程序（与清单内文件链接的修饰键矩阵一致）。
+ */
+function fileOpenIntent(
   event: FileOpenModifiers,
   path: string,
   policy: FileOpenPolicy,
@@ -187,17 +199,8 @@ function bodyIntent(
   return policy.realFileOnClick ? { openWith: "choose", real: true } : { openWith: "choose" };
 }
 
-/** 同一份策略下的五个端口：正文、辅助 Markdown、直接打开、改动入口与多文件补丁目标；只有带坐标的入口可以请求对比。 */
-export interface FileOpenPorts {
-  readonly body: MarkdownFileOpenPort;
-  readonly auxiliary: AuxiliaryMarkdownFileOpenPort;
-  readonly direct: DirectFileOpenPort<false>;
-  readonly changes: DirectFileOpenPort;
-  readonly patchTarget: PatchTargetFileOpenPort;
-}
-
 /**
- * 由同一份策略、词典与平台标签构造五个端口。
+ * 由同一份策略、词典与平台标签构造正文 / 改动 / 补丁目标端口。
  *
  * React 调用点经 `useFileOpenPorts()` 取用，不各自构造；这里保持纯函数，便于测试
  * 注入平台标签并核对各入口共用同一份规则。
@@ -206,71 +209,55 @@ export function fileOpenPorts({
   policy, texts, alt = altLabel(), modifier = modifierLabel(),
 }: FileOpenOptions): FileOpenPorts {
   const { realFileOnClick } = policy;
-  const altHints = realFileOnClick ? [] : [texts.openRealFileHint(alt)];
   const copyHint = texts.readonlyCopyHint(modifier);
-  // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
-  // 才需要说明 Ctrl/Cmd 仍可打开只读副本。查看改动 / 跳转 diff 的入口另见下方。
-  const directCopyHints = realFileOnClick ? [copyHint] : [];
-  const directTitle = (path: string, details: readonly string[] = []) =>
-    [path, ...details, ...directCopyHints, ...altHints].join("\n");
+  const altHint = texts.openRealFileHint(alt);
+  const defaultHint = texts.openWithDefaultHint(modifier);
+  const fileHints = (path: string): string[] => {
+    if (offersOpenChoice(path, policy.extensions)) return [defaultHint, altHint];
+    // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
+    // 才需要说明 Ctrl/Cmd 仍可打开只读副本。
+    return realFileOnClick ? [copyHint] : [altHint];
+  };
+
+  const body: MarkdownFileOpenPort = {
+    action: (event = PLAIN_CLICK, path) => fileOpenIntent(event, path, policy),
+    title(cwd, path, details = []) {
+      const display = resolvedFilePath(cwd, path);
+      return [display, ...details, ...fileHints(path)].join("\n");
+    },
+    modifierHints(path, customAltHint) {
+      const modifierHint = offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint;
+      return [modifierHint, customAltHint ?? altHint].join("\n");
+    },
+  };
 
   return {
-    body: {
-      action: (event, path) => bodyIntent(event, path, policy),
-      title(cwd, path) {
-        const display = resolvedFilePath(cwd, path);
-        if (!offersOpenChoice(path, policy.extensions)) {
-          return [display, ...directCopyHints, ...altHints].join("\n");
-        }
-        // 清单内正文链接的悬停固定列出默认程序与本机原件两档，不随普通单击偏好隐藏。
-        return [
-          display,
-          texts.openWithDefaultHint(modifier),
-          texts.openRealFileHint(alt),
-        ].join("\n");
-      },
-    },
-    auxiliary: {
-      // 辅助链接忽略 Shift；按钮则把 Shift 视为显式只读。
-      action(event = PLAIN_CLICK) {
-        return event.altKey || (realFileOnClick && !event.ctrlKey && !event.metaKey)
-          ? REAL_FILE_INTENT : READ_FILE_INTENT;
-      },
-      title: (cwd, path) => directTitle(resolvedFilePath(cwd, path)),
-    },
-    direct: {
-      action(event = PLAIN_CLICK) {
-        return event.altKey || (realFileOnClick && plainButtonClick(event))
-          ? { diff: false, real: true } : { diff: false };
-      },
-      title: directTitle,
-    },
+    body,
     changes: {
-      action(event = PLAIN_CLICK) {
-        return event.altKey ? { diff: false, real: true } : { diff: plainButtonClick(event) };
+      action(event = PLAIN_CLICK, path) {
+        if (plainButtonClick(event)) return { diff: true };
+        return { diff: false, intent: fileOpenIntent(event, path, policy) };
       },
-      title: (path, details = []) =>
-        [path, ...details, copyHint, texts.openChangesHint(alt)].join("\n"),
+      title: (displayPath, details = [], path = displayPath) => [
+        displayPath,
+        ...details,
+        offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint,
+        texts.openChangesHint(alt),
+      ].join("\n"),
     },
     patchTarget: {
-      action(event = PLAIN_CLICK, jumpable) {
-        // Alt 优先于 Ctrl/Cmd 与 Shift，与其它直接入口一致。
-        if (event.altKey) return { kind: "open", diff: false, real: true };
-        if (event.ctrlKey === true || event.metaKey === true || event.shiftKey === true) {
-          return { kind: "open", diff: false };
-        }
-        if (jumpable) return { kind: "jump" };
-        // 没有对应 diff（例如新增文件）：保持原直接打开行为，配置仍决定普通单击。
-        return realFileOnClick
-          ? { kind: "open", diff: false, real: true }
-          : { kind: "open", diff: false };
+      action(event = PLAIN_CLICK, jumpable, path) {
+        if (jumpable && plainButtonClick(event)) return { kind: "jump" };
+        return { kind: "open", diff: false, intent: fileOpenIntent(event, path, policy) };
       },
-      title(displayPath, jumpable) {
-        if (!jumpable) return directTitle(displayPath);
+      title(displayPath, jumpable, path = displayPath) {
+        if (!jumpable) {
+          return [displayPath, ...fileHints(path)].join("\n");
+        }
         return [
           displayPath,
           texts.patchTargetJumpHint,
-          copyHint,
+          offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint,
           texts.openChangesHint(alt),
         ].join("\n");
       },
@@ -278,21 +265,34 @@ export function fileOpenPorts({
   };
 }
 
+type OpenFileFrame = Extract<WebviewToHost, { type: "openFile" }>;
+
+/** 直接打开、改动与补丁目标帧附带的定位信息：是否看改动 / 本轮改动坐标。 */
+export interface FileOpenFrameExtras {
+  readonly diff?: boolean;
+  readonly changes?: OpenFileFrame["changes"];
+}
+
 /**
- * 文件链接点击意图对应的唯一发帧构造（正文 Markdown 与已发出的 `@文件` 共用）。
+ * 文件打开帧的唯一构造：正文链接、辅助 Markdown、直接按钮、改动入口与补丁目标共用。
  *
- * `openWith` 与 `real` 按各自的轴原样带上；没有浏览器专用帧。
+ * `openWith` 与 `real` 按各自的轴原样带上；直接入口附带 `diff: false`，改动入口附带
+ * `diff` 与清单坐标。所有帧都带 `link: true`，由宿主按同一份文件链接契约处理相对
+ * 路径、错误措辞与打开方式选择。
  */
 export function fileOpenFrame(
   path: string,
   line: number | undefined,
   intent: FileOpenIntent = READ_FILE_INTENT,
-): Extract<WebviewToHost, { type: "openFile" }> {
+  extras: FileOpenFrameExtras = {},
+): OpenFileFrame {
   return {
     type: "openFile",
     path,
     line,
     link: true,
+    ...(extras.diff === undefined ? {} : { diff: extras.diff }),
+    ...(extras.changes === undefined ? {} : { changes: extras.changes }),
     ...(intent.real ? { real: true } : {}),
     ...(intent.openWith ? { openWith: intent.openWith } : {}),
   };

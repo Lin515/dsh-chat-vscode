@@ -14,7 +14,9 @@ import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import { IconChevronDownOutline } from "../icons";
-import { altLabel, modifierLabel } from "../modifierLabel";
+import { fileOpenFrame } from "../fileOpenPort";
+import { useFileOpenPorts } from "../fileOpenPolicyContext";
+import { altLabel } from "../modifierLabel";
 import { splitPath } from "../pathDisplay";
 import { selectionIntersectsElement } from "../selectionRange";
 import { textsLocale, useTexts, type Locale, type Texts } from "../texts";
@@ -63,20 +65,19 @@ function useClipped(ref: RefObject<HTMLElement>, content: string | undefined): b
 }
 
 /**
- * 行头的修饰键动作：Alt 打开可编辑的本机原件，Ctrl/Cmd 打开只读副本（原动作）。
+ * 行头的修饰键动作：与文件链接共用同一份打开分派（特殊类型 Ctrl/Cmd 走系统默认
+ * 程序、Alt 本机原件，其余文件 Ctrl/Cmd 只读、Alt 本机原件）。
  *
- * 动作与悬停说明住在**同一个端口对象**里：对象在，两个动作与提示就都在；对象缺席，
+ * 动作与悬停说明住在**同一个端口对象**里：对象在，动作与提示就都在；对象缺席，
  * Row 既不拦截修饰键也不提示——调用方不必再单独维护「有没有动作」的第二份判据。
- * 悬停说明给**两行**（Ctrl/Cmd 只读副本在前、Alt 本机原件在后），由调用方按
- * `readonlyCopyHint` / `toolOpenFileHint` 拼好再传进来：同一份说明也挂在 detail 上。
- * 行头普通单击只开合节点、不打开文件，所以两档提示都保留，不随单击配置隐藏。
+ * 悬停说明给**两行**（Ctrl/Cmd 档在前、Alt 本机原件在后），由文件打开端口按目标
+ * 产出：同一份说明也挂在 detail 上。行头普通单击只开合节点、不打开文件，所以两档
+ * 提示都保留，不随单击配置隐藏。
  */
 export interface RowModifierAction {
-  /** Ctrl/Cmd：原动作（只读打开，不要 diff）。 */
-  activate: () => void;
-  /** Alt：打开可编辑的本机原件。 */
-  activateReal: () => void;
-  /** 两个修饰键动作的悬停说明（多行），与动作同生共死。 */
+  /** 带修饰键的单击：按文件链接分派真正打开文件（不要 diff）。 */
+  activate: (event: ReactMouseEvent<HTMLElement>) => void;
+  /** 修饰键动作的悬停说明（多行），与动作同生共死。 */
   hint: string;
 }
 
@@ -130,9 +131,9 @@ export function Row({
   detailSuffix?: string;
   /**
    * `apply_patch` 等多目标折叠行头的逐文件目标（官方 `fileTargets`）：
-   * 可打开的目标常驻点状下划线；Ctrl/Cmd 打开只读副本，Alt 打开本机原件，
-   * 普通点击仍开合行。普通单击与 Ctrl/Cmd 不同，两档提示都保留；移动只把目标
-   * 做成可打开，删除保持纯文本。
+   * 可打开的目标常驻点状下划线；Ctrl/Cmd 与 Alt 按文件链接分派打开文件（特殊类型
+   * Ctrl/Cmd 走系统默认程序），普通点击仍开合行。普通单击与修饰键不同，两档提示
+   * 都保留；移动只把目标做成可打开，删除保持纯文本。
    *
    * 行头本身是 `<button>`，这里用带 `data-row-file-target` 的 `<span>` 加点击委托，
    * 不嵌套交互元素；展开区里的 `PatchTargets` 仍是独立可聚焦按钮。
@@ -147,14 +148,14 @@ export function Row({
   /**
    * detail 是**可点的文件路径**时的动作与悬停标题（官方把摘要做成 `fileLink` 按钮）。
    *
-   * 普通单击按调用方传入的单击配置决定本机原件或只读预览；带 Alt 的事件由调用方
-   * 判成本机原件。这里做成行内 `<span role="link">` 而不是嵌套 `<button>`：行头
-   * 本身已经是一个切换展开的按钮，HTML 不允许按钮嵌套按钮。用 role/tabIndex +
-   * Enter/Space 保住键盘可达，点击时 `stopPropagation` 免得顺手把行展开了。
+   * 普通单击与各修饰键由文件链接分派决定只读副本、本机原件、特殊类型方式或系统默认
+   * 程序。这里做成行内 `<span role="link">` 而不是嵌套 `<button>`：行头本身已经是
+   * 一个切换展开的按钮，HTML 不允许按钮嵌套按钮。用 role/tabIndex + Enter/Space
+   * 保住键盘可达，点击时 `stopPropagation` 免得顺手把行展开了。
    */
   detailAction?: RowDetailAction;
   /**
-   * 行头的修饰键动作：Alt 打开可编辑本机原件，Ctrl/Cmd 保留原来的只读直接打开。
+   * 行头的修饰键动作：按文件链接分派打开文件（特殊类型 Ctrl/Cmd 走系统默认程序）。
    *
    * 缺席 = 这一行没有可打开目标：不挂 `is-file-openable`、不设 `title`，单击照旧
    * 只开合节点。动作与悬停说明捆在同一个对象里（见 `RowModifierAction`），
@@ -182,7 +183,7 @@ export function Row({
   const openable = modifier !== undefined;
   const showTargets = fileTargets !== undefined && fileTargets.length > 0;
   const texts = useTexts();
-  const targetHint = showTargets ? `${texts.readonlyCopyHint(modifierLabel())}\n${texts.toolOpenFileHint(altLabel())}` : undefined;
+  const { body: fileOpen } = useFileOpenPorts();
   const detailTitle = openable
     ? `${detail}\n${modifier.hint}`
     : detailAction?.title ?? detail;
@@ -192,28 +193,22 @@ export function Row({
         className={`row-head${openable ? " is-file-openable" : ""}${expandable ? "" : " is-static"}`}
         title={modifier?.hint}
         onClick={(event) => {
-          // 多目标行头：修饰键点击只打开指针下的那个目标；普通点击继续走开合。
+          // 多目标行头：修饰键点击按文件链接分派只打开指针下的那个目标；普通点击继续走开合。
           const targetPath = showTargets && event.target instanceof HTMLElement ? event.target.dataset.rowFileTarget : undefined;
           if (targetPath !== undefined && (event.altKey || event.ctrlKey || event.metaKey)) {
             event.preventDefault();
-            post({
-              type: "openFile",
-              path: targetPath,
-              diff: false,
-              ...(event.altKey ? { real: true } : {}),
-            });
+            post(fileOpenFrame(
+              targetPath,
+              undefined,
+              fileOpen.action(event, targetPath),
+              { diff: false },
+            ));
             return;
           }
-          // Alt = 打开可编辑的本机原件；Ctrl/Cmd = 原来的直接打开只读文件；
-          // 其余单击照旧开合。
-          if (openable && event.altKey) {
+          // 修饰键档按文件链接分派打开文件；其余单击照旧开合。
+          if (openable && (event.altKey || event.ctrlKey || event.metaKey)) {
             event.preventDefault();
-            modifier.activateReal();
-            return;
-          }
-          if (openable && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            modifier.activate();
+            modifier.activate(event);
             return;
           }
           if (expandable) onToggle();
@@ -257,7 +252,7 @@ export function Row({
                   <span
                     className="row-file-target"
                     data-row-file-target={target.filePath}
-                    title={`${target.filePath}\n${targetHint}`}
+                    title={`${target.filePath}\n${fileOpen.modifierHints(target.filePath, texts.toolOpenFileHint(altLabel()))}`}
                   >
                     {target.label}
                   </span>

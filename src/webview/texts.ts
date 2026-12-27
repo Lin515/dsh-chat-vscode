@@ -307,9 +307,9 @@ export interface Texts {
   /** 多文件补丁目标：普通单击跳转到下方对应的改动。 */
   patchTargetJumpHint: string;
   /**
-   * 修饰键的只读副本那一档（节点行 / 文件芯片 / 本轮改动行共用）：
-   * 按住 Ctrl/Cmd 单击打开只读副本。与 Alt 提示同时出现时排在前面；
-   * 普通单击已能完成其中一档的入口只保留另一档提示。
+   * 清单外文件的 Ctrl/Cmd 只读副本那一档（节点行 / 文件芯片 / 本轮改动行共用）：
+   * 按住 Ctrl/Cmd 单击打开只读副本。特殊类型改用 `openWithDefaultHint`，与 Alt 提示
+   * 同时出现时排在前面；普通单击已能完成其中一档的入口只保留另一档提示。
    */
   readonlyCopyHint: (modifier: string) => string;
   /** 文件芯片行「展开全部」按钮的无障碍标题。 */
@@ -654,7 +654,7 @@ export interface Texts {
    * 参数是平台 Alt 标签：macOS `Option`，其余 `Alt`。
    */
   openRealFileHint: (alt: string) => string;
-  /** 清单内正文文件：按住 Ctrl/Cmd 单击，用系统默认程序打开本机原件。 */
+  /** 清单内特殊类型文件：按住 Ctrl/Cmd 单击，用系统默认程序打开本机原件。 */
   openWithDefaultHint: (modifier: string) => string;
   /**
    * **草稿区**的引用提示（输入框的 title）：Alt 打开本机原件，Ctrl/Cmd 打开引用。

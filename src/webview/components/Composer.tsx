@@ -59,7 +59,8 @@ import { consumeEscape } from "../escapeOwner";
 import { clickGestureHandler, sendButtonView, watchModifierKeys } from "../composerSend";
 import { hitsAnyRect, mirrorBoxWidth } from "../composerMention";
 import { ComposerSessionDraft } from "../composerSessionDraft";
-import { READ_FILE_INTENT, REAL_FILE_INTENT } from "../fileOpenPort";
+import { READ_FILE_INTENT } from "../fileOpenPort";
+import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { openMentionTarget } from "../mentionOpen";
 import { altLabel, modifierLabel } from "../modifierLabel";
 import { scanCommandLinks, useCommandLinks } from "../commandLinks";
@@ -372,6 +373,7 @@ export function Composer({
   /** Auto review 警告里的「我已了解这些风险」勾选（官方 `RiskConfirmation` 要求先勾才能确认）。 */
   const [acknowledged, setAcknowledged] = useState(false);
   const texts = useTexts();
+  const { body: openFileLink } = useFileOpenPorts();
   /**
    * 界面倍率（设计像素 → 实际像素）。输入框的**自适应高度**要用它当依赖：那个高度是
    * 量 `scrollHeight` 得来的，而字号一变，同一个草稿的行高与内边距都变了——不重算就会
@@ -1243,8 +1245,8 @@ export function Composer({
                     ? texts.placeholderFollowUp
                     : texts.placeholderFirst
               }
-              // 草稿里的引用：Alt 打开本机原件，Ctrl/Cmd 打开只读引用（原有动作）；
-              // 不进入正文的打开方式选择，也不触发外部程序。
+              // 草稿里的引用：与正文文件链接共用同一份打开分派（特殊类型按类型记忆 /
+              // 选择 / 系统默认程序，普通文件按单击偏好与修饰键决定只读或本机原件）。
               // 文本域是**纯文本**，做不出真正的行内链接，只能按光标位置判（见 `../mentionOpen`）。
               title={texts.mentionClickHint(altLabel(), modifierLabel())}
               {...completion.textareaProps}
@@ -1252,16 +1254,17 @@ export function Composer({
               // 再判一次 Ctrl+单击，而不是把它顶掉（否则候选菜单不再跟着光标走）。
               onClick={(event) => {
                 completion.textareaProps.onClick?.(event);
-                // Alt 打开本机原件；Ctrl/Cmd 打开引用（原有动作）。其余单击只管定位光标。
-                const real = event.altKey;
-                if (!real && !event.ctrlKey && !event.metaKey) return;
+                // Alt / Ctrl/Cmd 按文件链接分派打开引用；其余单击只管定位光标。
+                if (!event.altKey && !event.ctrlKey && !event.metaKey) return;
                 const caret = event.currentTarget.selectionStart ?? 0;
                 const target = sessionDraft.targetAt(caret, state.commands);
                 if (target) openMentionTarget(target, (name) => {
                   const span = scanCommandLinks(displayDraft, state.commands)
                     .find((item) => caret >= item.start && caret <= item.end);
                   commandLinks.openMenu(name, span && { start: span.start, end: span.end });
-                }, real ? REAL_FILE_INTENT : READ_FILE_INTENT);
+                }, target.kind === "file"
+                  ? openFileLink.action(event, target.path)
+                  : READ_FILE_INTENT);
               }}
               // 手指光标：划到引用上方且按着修饰键才出现（判据与上面那条 onClick 同源）
               onMouseMove={(event) => {

@@ -18,13 +18,15 @@ import { useTexts } from "../texts";
  * 只有助手正文在生成期间显式传 `streaming`（见 `Message.tsx` 的 `StreamText`）。
  * streaming 只解析 GFM，不产生数学节点、不初始化 KaTeX；settled 才进入
  * `parseSettledRoot` 的数学臂。
+ *
+ * 正文与辅助面板的文件链接共用同一份文件打开端口：特殊类型的选择 / 记忆、
+ * 普通单击偏好与 Alt / Ctrl/Cmd 档位完全一致。
  */
 export const Markdown = memo(function Markdown({
   text,
   phase = "settled",
   fileLinks,
   cwd,
-  fileOpenMode = "auxiliary",
 }: {
   text: string;
   /** 生成中 / 完成态；决定 GFM 或本地数学解析臂。 */
@@ -33,16 +35,9 @@ export const Markdown = memo(function Markdown({
   fileLinks?: FileLinkPort;
   /** 会话工作目录：相对路径的悬停标题按它补全；缺省保留链接上的原样拼写。 */
   cwd?: string;
-  /**
-   * 文件链接入口的形态：只有助手正文显式传 `"body"`，使用正文端口（含打开方式
-   * 选择器与系统默认程序）。工具详情、计划和轨迹不传，默认 `"auxiliary"`：使用
-   * 辅助端口，只跟随本机原件 / 只读档，不发送 `openWith`，也不触发外部程序——即使树上
-   * 有策略 Provider 也不会升级成正文。
-   */
-  fileOpenMode?: "body" | "auxiliary";
 }) {
   const texts = useTexts();
-  const fileOpen = useFileOpenPorts()[fileOpenMode];
+  const fileOpen = useFileOpenPorts().body;
   const document = useMemo(() => parseMarkdown(text, phase), [text, phase]);
   return (
     <div className="md">

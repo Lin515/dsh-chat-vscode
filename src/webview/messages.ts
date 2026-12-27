@@ -1986,8 +1986,9 @@ export const MESSAGES = {
    * 节点悬停的修饰键提示：只有**真有可打开目标**的节点才挂。
    *
    * 读 / 写 / 编辑节点指向这次调用操作的文件；技能节点指向服务端 `skills/list`
-   * 给出的 `SKILL.md`。普通单击仍是开合节点；Ctrl/Cmd 打开只读副本、Alt 打开
-   * 可编辑的本机原件，两条提示各占一行、只读那一档在前（见 `readonlyCopyHint`）。
+   * 给出的 `SKILL.md`。普通单击仍是开合节点；Ctrl/Cmd 与 Alt 按文件链接分派打开
+   * 文件（特殊类型 Ctrl/Cmd 走系统默认程序），两条提示各占一行、Ctrl/Cmd 那一档
+   * 在前（普通文件见 `readonlyCopyHint`，特殊类型见 `openWithDefaultHint`）。
    */
   toolOpenFileHint: {
     zh: (alt: string) => `按住 ${alt} 单击打开可编辑的本机原件`,

@@ -13,9 +13,9 @@
  * 5. 普通文本里的路径不造链接；
  * 6. **已经发出去**的会话引用（落盘时被服务端折成 `@标题`、id 由召回清单带回来）按会
  *    话渲染，且同一条正文在没有清单时按形状是文件引用；
- * 7. 特殊配置「文件打开方式」的普通单击偏好不影响清单内正文文件的悬停（始终同时说明
- *    Ctrl/Cmd 默认程序与 Alt 本机原件）；清单外文件按该偏好省掉 Alt 提示；正文按该
- *    偏好说明 VS Code 档，工具卡只跟随本机原件 / 只读档，不出现选择器或外部程序提示。
+ * 7. 特殊配置「文件打开方式」的普通单击偏好不影响清单内文件的悬停（始终同时说明
+ *    Ctrl/Cmd 默认程序与 Alt 本机原件）；清单外文件按该偏好省掉 Alt 提示；正文与工具
+ *    卡里的文件链接共用同一份特殊类型与单击策略。
  *
  * 另有一条样式断言：`.mention-link` 必须是**行内**元素、没有上下内边距——气泡的折叠
  * 判定量的是 `scrollHeight`，按钮把行盒撑高的话「5 行」的阈值就与实际行数对不上。
@@ -49,7 +49,7 @@ const posted: unknown[] = [];
 const { Message } = await import("../src/webview/components/Message");
 const { ToolCardBody } = await import("../src/webview/components/ToolCards");
 const { Markdown } = await import("../src/webview/components/Markdown");
-const { openMentionAt, openMentionTarget } = await import("../src/webview/mentionOpen");
+const { openMentionTarget } = await import("../src/webview/mentionOpen");
 
 const zh = dictionaryFor("zh");
 const modifier = modifierLabel();
@@ -180,11 +180,6 @@ const sessionToken = (label: string, id: string): string =>
   assert.deepEqual(posted, [{ type: "openFile", path: "out/index.html", line: undefined, link: true }]);
   posted.length = 0;
 
-  // 草稿 Ctrl/Cmd 打开引用：即便目标是清单内文件，也只读、不发 openWith。
-  const draft = "看 @out/index.html 的说明";
-  assert.strictEqual(openMentionAt(draft, draft.indexOf("@") + 2), true);
-  assert.deepEqual(posted, [{ type: "openFile", path: "out/index.html", line: undefined, link: true }]);
-  posted.length = 0;
   console.log("mentionLinksUi: 清单内文件引用显示完整路径与两行快捷键提示并按两轴发帧（@file:line 保留行号） ✓");
 }
 
@@ -210,7 +205,7 @@ const sessionToken = (label: string, id: string): string =>
   console.log("mentionLinksUi: 普通单击偏好决定普通文件只留 Alt 或 Ctrl/Cmd 只读提示，特殊类型始终两行提示 ✓");
 }
 
-// ---------- 2d. 同一配置下：正文按完整档位，工具结果只跟随本机原件 / 只读档 ----------
+// ---------- 2d. 同一配置下：正文与工具结果共用同一份文件链接档位 ----------
 {
   const bodyPath = "./reply/index.html";
   const toolPath = "./tool/index.html";
@@ -238,49 +233,38 @@ const sessionToken = (label: string, id: string): string =>
   );
   const toolOn = renderWith(fileOpenPolicy(true), toolCard);
   assert.ok(
-    toolOn.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}"`),
-    "工具结果跟随单击档：配置打开后保留 Ctrl/Cmd 只读提示并省掉 Alt 提示",
+    toolOn.includes(
+      `title="${toolPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
+    ),
+    "工具结果里的特殊类型与正文一致：提示 Ctrl/Cmd 默认程序与 Alt 本机原件",
   );
-  assert.ok(!toolOn.includes(zh.openRealFileHint(alt)), "工具结果配置打开后不提示 Alt");
   assert.ok(
-    !toolOn.includes(zh.openWithDefaultHint(modifier)),
-    "工具结果不出现正文的 Ctrl/Cmd 默认程序提示",
+    !toolOn.includes(zh.readonlyCopyHint(modifier)),
+    "清单内特殊类型不被普通单击偏好改写为只读提示",
   );
   const toolOff = renderWith(fileOpenPolicy(false), toolCard);
   assert.ok(
-    toolOff.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
-    "配置关闭时工具结果普通单击与 Ctrl/Cmd 同为只读，只保留 Alt 提示",
+    toolOff.includes(
+      `title="${toolPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
+    ),
+    "配置关闭时工具结果里的特殊类型同样提示默认程序与 Alt",
   );
-  assert.ok(
-    !toolOff.includes(zh.readonlyCopyHint(modifier)),
-    "配置关闭时工具结果不重复提示 Ctrl/Cmd 只读",
-  );
-  // 没有正文端口 / 显式正文策略标记的 Markdown 始终走辅助端口：即使树上有策略
-  // Provider，也不能升级成正文（不发 openWith，不出现选择器或外部程序提示）。
+  // 工具详情 / 计划 / 轨迹等辅助 Markdown 与正文使用同一份文件链接策略。
   const auxiliaryMarkdown = renderWith(
     fileOpenPolicy(true),
     createElement(Markdown, { text: `[工具](${toolPath})` }),
   );
   assert.ok(
-    auxiliaryMarkdown.includes(`title="${toolPath}\n${zh.readonlyCopyHint(modifier)}"`),
-    `Provider 下的无标记 Markdown 仍按辅助端口渲染：${auxiliaryMarkdown}`,
-  );
-  assert.ok(
-    !auxiliaryMarkdown.includes(zh.openWithDefaultHint(modifier)),
-    "辅助 Markdown 不得因树上有 Provider 而升级成正文",
-  );
-  // 显式传入正文入口标识的独立渲染仍走正文端口（策略取上下文）。
-  const explicitBody = renderWith(
-    fileOpenPolicy(true),
-    createElement(Markdown, { text: `[正文](${bodyPath})`, fileOpenMode: "body" }),
-  );
-  assert.ok(
-    explicitBody.includes(
-      `title="${bodyPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
+    auxiliaryMarkdown.includes(
+      `title="${toolPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
     ),
-    `显式 fileOpenMode="body" 的 Markdown 按正文端口渲染：${explicitBody}`,
+    `辅助 Markdown 按同一份文件链接策略渲染：${auxiliaryMarkdown}`,
   );
-  // 无 Provider 的离线渲染保持缺省只读的辅助档。
+  assert.ok(
+    !auxiliaryMarkdown.includes(zh.readonlyCopyHint(modifier)),
+    "辅助 Markdown 的特殊类型同样保留默认程序与 Alt 提示",
+  );
+  // 无 Provider 的离线渲染使用同一份缺省只读策略，特殊类型仍提示默认程序与 Alt。
   const noProvider = quietly(() => renderToStaticMarkup(
     createElement(
       TextsContext.Provider,
@@ -289,14 +273,12 @@ const sessionToken = (label: string, id: string): string =>
     ),
   ));
   assert.ok(
-    noProvider.includes(`title="${toolPath}\n${zh.openRealFileHint(alt)}"`),
-    `无 Provider 时辅助 Markdown 使用缺省只读策略：${noProvider}`,
+    noProvider.includes(
+      `title="${toolPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
+    ),
+    `无 Provider 时 Markdown 使用缺省只读策略：${noProvider}`,
   );
-  assert.ok(
-    !noProvider.includes(zh.openWithDefaultHint(modifier)),
-    "无 Provider 的辅助 Markdown 不出现正文的默认程序提示",
-  );
-console.log("mentionLinksUi: 正文按完整档位，工具结果只跟随本机原件 / 只读档 ✓");
+console.log("mentionLinksUi: 正文与工具结果共用同一份文件链接档位 ✓");
 }
 
 // ---------- 3. 纯文本消息：一个链接按钮都不该出现 ----------

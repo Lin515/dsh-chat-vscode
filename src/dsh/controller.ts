@@ -15602,16 +15602,17 @@ export class ChatController implements vscode.Disposable {
    * 快照不可用或新文件仍在时才回落普通打开。没有坐标时不再查本机 git。
    * `real` 与 `diff` 同时出现时以 `real` 为准：显式要编辑，不再转成对比。
    *
-   * `openWith` 只在正文链接（`link === true`）、非 `diff`、无 `changes` 坐标、且值
-   * 严格是 `choose` / `default` 时生效：`choose` 在 Host 最终确认的路径命中
+   * `openWith` 在文件链接契约的打开请求（`link === true`）、非 `diff`、且值严格是
+   * `choose` / `default` 时生效（带本轮 `changes` 坐标的直接打开也用清单解析出的
+   * 最终目标）：`choose` 在 Host 最终确认的路径命中
    * `shared/fileOpen` 清单时先弹聊天 webview 单步选择模态框（与 `real` 无关）。选择器与
    * 按类型记忆永久区分 `vscode`（只读副本）与 `vscodeReal`（本机原件），命中清单后的
    * 选择和记忆完全忽略本次 `real`、普通单击配置及 Alt；系统两项明确是本机原件；`default`
    * 跳过选择器直接走系统默认程序。系统程序档共用本机原件校验，失败只提示
    * `externalFileUnavailable` 并结束，绝不改开 VS Code 只读副本。`default` 明确要求
-   * 外部但最终 stat 目标不在清单时同样安全停止并提示；非清单普通请求与无有效意图的
-   * 帧（旧界面、文件芯片、工具行、diff / changes 等）沿用原流程，不执行外部动作，
-   * 非选择路径的 `real` 继续生效。
+   * 外部但最终 stat 目标不在清单时同样安全停止并提示；无有效意图的帧（旧界面、
+   * diff / changes 看改动等）沿用原流程，不执行外部动作，非选择路径的 `real` 继续
+   * 生效。
    *
    * **带坐标时 Host 清单是权威**：路径取清单里那一行的原始拼写（不信 webview 传来的
    * 拼写），根取该轮记录的目录（`changesTurnRoot`：清单 `cwd`，旧 Host 缺字段时回退
@@ -15751,7 +15752,7 @@ export class ChatController implements vscode.Disposable {
     const opened = target;
     const requestedOpenWith = readOpenWith(openWith);
     const explicitOpenWith =
-      requestedOpenWith !== undefined && fromLink && diff !== true && changes === undefined
+      requestedOpenWith !== undefined && fromLink && diff !== true
         ? requestedOpenWith
         : undefined;
     // `default` 是明确要求系统默认程序：最终 Host 目标若不在启用清单内（比如 "file:line"

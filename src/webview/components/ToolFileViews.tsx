@@ -7,8 +7,8 @@
  * - `PatchTargets`：`apply_patch` 展开体里的逐文件目标。多文件 / 移动的摘要在
  *   折叠行上保持纯文本（扩展的行头本身是一个按钮，不能再嵌套按钮），展开后逐个
  *   列出可打开的目标；删除与移动的源路径只显示文字。普通单击把下方 diff 正文滚到
- *   该文件的第一条 hunk，Ctrl/Cmd / Shift 打开只读副本，Alt 打开本机原件；没有对应
- *   diff 的目标（例如新增文件）保持原直接打开行为。图标按普通单击去向区分：可跳转
+ *   该文件的第一条 hunk，其余修饰键档按文件链接分派打开文件；没有对应 diff 的目标
+ *   （例如新增文件）普通单击也按文件链接分派打开。图标按普通单击去向区分：可跳转
  *   的目标用向下跳转图标，直接打开的目标保持外链图标；
  * - `PresentBody`：`present` 展开后的原始结果正文（官方 `PresentRow` 的 `<pre>`）。
  *
@@ -19,6 +19,7 @@ import type { ToolCardView, ToolFileTargetView } from "../../shared/chat";
 import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
 import { post } from "../bridge";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
+import { fileOpenFrame } from "../fileOpenPort";
 import { IconExternal, IconJumpToDiff } from "../icons";
 import type { PatchDiffJumpPort } from "../patchDiffJump";
 import { useTexts } from "../texts";
@@ -130,6 +131,7 @@ export function PatchTargets({
             </span>
           );
         }
+        const filePath = target.filePath;
         const jumpable = jump?.canJump(target) === true;
         return (
           <span className="tool-patch-target" key={target.id}>
@@ -142,19 +144,19 @@ export function PatchTargets({
             <button
               type="button"
               className="lump-btn tool-patch-link"
-              title={fileOpen.title(target.filePath, jumpable)}
+              title={fileOpen.title(filePath, jumpable, filePath)}
               onClick={(event) => {
-                const action = fileOpen.action(event, jumpable);
+                const action = fileOpen.action(event, jumpable, filePath);
                 if (action.kind === "jump") {
                   jump?.jump(target);
                   return;
                 }
-                post({
-                  type: "openFile",
-                  path: target.filePath as string,
-                  diff: false,
-                  ...(action.real ? { real: true } : {}),
-                });
+                post(fileOpenFrame(
+                  filePath,
+                  undefined,
+                  action.intent,
+                  { diff: false },
+                ));
               }}
             >
               {jumpable

@@ -1089,18 +1089,31 @@ for (const real of [false, true]) {
     added: 1,
     deleted: 1,
   };
-  const changes = await scenario({
+  const changesChoose = await scenario({
     name: "report.pdf",
-    frame: { openWith: "default", changes: { seq: 7, index: 0 } },
+    openWith: "choose",
+    choice: "vscode",
+    frame: { changes: { seq: 7, index: 0 } },
     getJson: async () => summary,
   });
-  assert.ok(changes.requests.some((url) => url.startsWith("/api/changes.summary")), "带 changes 仍先取 Host 清单");
-  assert.strictEqual(changes.prompts.length, 0);
-  assert.strictEqual(changes.opened.length, 1);
-  assert.strictEqual(changes.opened[0]!.scheme, "dsh-chat-world");
-  assert.deepStrictEqual(changes.external, []);
-  assert.deepStrictEqual(changes.notifications, []);
-  assert.strictEqual(changes.localStats + changes.localReads + changes.hostReads, 0);
+  assert.ok(changesChoose.requests.some((url) => url.startsWith("/api/changes.summary")), "带 changes 仍先取 Host 清单");
+  assert.strictEqual(changesChoose.prompts.length, 1, "带 changes 的清单内文件仍按文件链接分派进入打开方式选择");
+  assert.strictEqual(changesChoose.opened.length, 1);
+  assert.strictEqual(changesChoose.opened[0]!.scheme, "dsh-chat-world");
+  assert.deepStrictEqual(changesChoose.external, []);
+  assert.deepStrictEqual(changesChoose.notifications, []);
+  assert.strictEqual(changesChoose.localStats + changesChoose.localReads + changesChoose.hostReads, 0);
+  const changesDefault = await scenario({
+    name: "report.pdf",
+    openWith: "default",
+    frame: { changes: { seq: 7, index: 0 } },
+    getJson: async () => summary,
+  });
+  assert.strictEqual(changesDefault.prompts.length, 0);
+  assert.deepStrictEqual(changesDefault.opened, [], "带 changes 的 default 不退回 VS Code 只读");
+  assert.deepStrictEqual(changesDefault.external, [{ path: join(tmpdir(), "dsh-chat-open-choice", "report.pdf"), mode: "default" }]);
+  assert.deepStrictEqual(changesDefault.notifications, []);
+  assert.strictEqual(changesDefault.localReads + changesDefault.hostReads, 0);
 }
 
 // 6i. Host 最终 stat 路径的字面末扩展名再复核：伪装 / ADS / 映射到清单外都不执行外部动作。

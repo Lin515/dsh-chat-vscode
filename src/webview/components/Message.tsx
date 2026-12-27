@@ -73,7 +73,7 @@ function StreamText({
   const shown = useSelectionFreeze(ref, snapshot);
   return (
     <div ref={ref} className="md-wrapper">
-      <Markdown text={shown.text} phase={shown.phase} fileLinks={fileLinks} cwd={cwd} fileOpenMode="body" />
+      <Markdown text={shown.text} phase={shown.phase} fileLinks={fileLinks} cwd={cwd} />
     </div>
   );
 }

@@ -1096,7 +1096,7 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
     "`+N -M` 必须由 diff hunk 累加而来（官方 diffTotals 口径）",
   );
   assert.ok(
-    /const detailPath =[\s\S]*?!tool\.command[\s\S]*?detailAction:[\s\S]*?direct\.title\(detailPath\)[\s\S]*?direct\.action\(event\)/.test(rows),
+    /const detailPath =[\s\S]*?!tool\.command[\s\S]*?detailAction:[\s\S]*?fileOpen\.title\(undefined, detailPath\)[\s\S]*?fileOpen\.action\(event, detailPath\)/.test(rows),
     "路径类 detail 的点击与悬停标题由同一端口给出；命令行类的 detail 不能当路径打开",
   );
   assert.ok(
@@ -1113,7 +1113,7 @@ console.log("styles: 思考段恒折叠 + 摘要口径对齐官方 ✓");
     "行内文件链接要键盘可达（role=link + tabIndex，HTML 不允许按钮嵌套按钮）",
   );
   assert.ok(
-    /event\.stopPropagation\(\);\s*\n\s*detailAction\.activate\(\)/.test(primitives),
+    /event\.stopPropagation\(\);\s*\n\s*detailAction\.activate\(event\)/.test(primitives),
     "点链接不能顺手把行展开（stopPropagation）",
   );
   assert.ok(

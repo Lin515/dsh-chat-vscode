@@ -65,7 +65,7 @@ interface RenderContext {
   readonly codeSources: ReadonlyMap<number, CodeSource>;
   readonly fileLinks: FileLinkPort | undefined;
   readonly cwd: string | undefined;
-  /** 当前文档唯一的文件链接端口：正文或辅助端口由渲染入口决定。 */
+  /** 当前文档唯一的文件链接端口：正文与辅助 Markdown 共用 `body` 端口。 */
   readonly fileOpen: MarkdownFileOpenPort;
   readonly texts: Texts;
   readonly phase: MarkdownPhase;
@@ -82,9 +82,8 @@ export interface RenderMarkdownOptions {
   readonly fileLinks?: FileLinkPort;
   readonly cwd?: string;
   /**
-   * 当前文档的文件链接端口。`Markdown` 按正文 / 辅助入口传入
-   * `useFileOpenPorts()` 的对应端口；直接调用本函数未给端口时按缺省只读的辅助入口
-   * 处理，不把辅助链接升级成正文。
+   * 当前文档的文件链接端口。`Markdown` 传入 `useFileOpenPorts().body`；直接调用本
+   * 函数未给端口时按缺省只读策略构造同一份正文端口。
    */
   readonly fileOpen?: MarkdownFileOpenPort;
   readonly texts: Texts;
@@ -96,7 +95,7 @@ export function renderMarkdownDocument(
   options: RenderMarkdownOptions,
 ): ReactNode {
   const fileOpen = options.fileOpen
-    ?? fileOpenPorts({ policy: DEFAULT_FILE_OPEN_POLICY, texts: options.texts }).auxiliary;
+    ?? fileOpenPorts({ policy: DEFAULT_FILE_OPEN_POLICY, texts: options.texts }).body;
   const context: RenderContext = {
     source: document.source,
     definitions: document.definitions,

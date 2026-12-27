@@ -337,7 +337,8 @@ console.log("changesCard: 宿主按需读取（认证路由 + 按连接作废）
   );
   assert.ok(
     /title=\{fileOpen\.title\(resolveChangePath\(root, file\.path\)/.test(card) &&
-      /\.\.\.fileOpen\.action\(event\)/.test(card),
+      /const action = fileOpen\.action\(event, file\.path\)/.test(card) &&
+      /fileOpenFrame\(file\.path, undefined, action\.intent/.test(card),
     "文件行从同一端口取悬停标题与点击动作",
   );
 

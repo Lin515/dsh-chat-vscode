@@ -67,8 +67,9 @@ import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
 import { resolvedFilePath } from "../linkHovers";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
+import { fileOpenFrame } from "../fileOpenPort";
 import { usePatchDiffPort } from "../patchDiffJump";
-import { altLabel, modifierLabel } from "../modifierLabel";
+import { altLabel } from "../modifierLabel";
 import { basenameChangePath, changeIndexForPath, resolveChangePath } from "../../shared/changesSummary";
 import { basenameWorkspacePath } from "../../shared/workspacePath";
 import type { NodeOpenPort } from "../nodeOpen";
@@ -250,9 +251,8 @@ export function ToolRow({
   const open = forceOpen || (node.open ?? false);
   const describeTool = useDescribeTool();
   const texts = useTexts();
-  const { direct } = useFileOpenPorts();
+  const { body: fileOpen } = useFileOpenPorts();
   const altKeyLabel = altLabel();
-  const modifierKeyLabel = modifierLabel();
   const { icon: defaultIcon, iconClass, verb } = describeTool(tool.name);
   const outputRef = useRef<HTMLDivElement>(null);
   const running = tool.status === "running" || tool.status === "pending";
@@ -538,37 +538,28 @@ export function ToolRow({
     : rowDetail && mutationSize !== undefined ? `\u00a0${texts.toolContentSize(Math.ceil(mutationSize / 1024))}` : undefined;
 
   /**
-   * 行头两个修饰键动作：Ctrl/Cmd 打开只读副本（原有动作），Alt 打开可编辑的
-   * 本机原件。文件类节点用参数里的路径，技能节点用服务端 `skills/list` 给的
-   * `SKILL.md` 路径；读取节点在本次读取带行号区间时打开到起始行（编辑节点没有
-   * 行号数据，只打开文件，见 `modifierTargetOf`）。
-   * 没有可打开目标就不构造端口对象——行头既没有修饰键动作，也没有悬停说明
-   * （见 `RowModifierAction`）。普通单击只开合节点，两档提示不随单击配置隐藏。
+   * 行头的修饰键文件动作：与文件链接共用同一份分派。文件类节点用参数里的路径，
+   * 技能节点用服务端 `skills/list` 给的 `SKILL.md` 路径；读取节点在本次读取带
+   * 行号区间时打开到起始行（编辑节点没有行号数据，只打开文件，见
+   * `modifierTargetOf`）。没有可打开目标就不构造端口对象——行头既没有修饰键动作，
+   * 也没有悬停说明（见 `RowModifierAction`）。普通单击只开合节点，两档提示不随
+   * 单击配置隐藏。
    */
   const openTarget = modifierTargetOf(tool, skillPath);
   const modifier: RowModifierAction | undefined = openTarget
     ? {
-        activate: () =>
-          post({
-            type: "openFile",
-            path: openTarget.path,
-            diff: false,
-            ...(openTarget.line === undefined ? {} : { line: openTarget.line }),
-          }),
-        activateReal: () =>
-          post({
-            type: "openFile",
-            path: openTarget.path,
-            diff: false,
-            real: true,
-            ...(openTarget.line === undefined ? {} : { line: openTarget.line }),
-          }),
-        hint: [
-          // 只读副本（原有动作）在前，Alt 本机原件在后：同一枚元素上两条修饰键
-          // 各占一行，普通单击仍是开合节点。
-          texts.readonlyCopyHint(modifierKeyLabel),
+        activate: (event) => {
+          post(fileOpenFrame(
+            openTarget.path,
+            openTarget.line,
+            fileOpen.action(event, openTarget.path),
+            { diff: false },
+          ));
+        },
+        hint: fileOpen.modifierHints(
+          openTarget.path,
           isSkill ? texts.toolOpenSkillHint(altKeyLabel) : texts.toolOpenFileHint(altKeyLabel),
-        ].join("\n"),
+        ),
       }
     : undefined;
   const detailPath =
@@ -578,12 +569,13 @@ export function ToolRow({
   const detailAction: RowDetailAction | undefined = detailPath === undefined
     ? undefined
     : {
-        title: direct.title(detailPath),
-        activate: (event) => post({
-          type: "openFile",
-          path: detailPath,
-          ...direct.action(event),
-        }),
+        title: fileOpen.title(undefined, detailPath),
+        activate: (event) => post(fileOpenFrame(
+          detailPath,
+          undefined,
+          fileOpen.action(event, detailPath),
+          { diff: false },
+        )),
       };
 
   const row = (
@@ -814,12 +806,13 @@ export function ToolRow({
                 <button
                   key={file.path}
                   className="lump-btn"
-                  title={direct.title(file.path)}
-                  onClick={(event) => post({
-                    type: "openFile",
-                    path: file.path,
-                    ...direct.action(event),
-                  })}
+                  title={fileOpen.title(undefined, file.path)}
+                  onClick={(event) => post(fileOpenFrame(
+                    file.path,
+                    undefined,
+                    fileOpen.action(event, file.path),
+                    { diff: false },
+                  ))}
                 >
                   <IconExternal size={12} />
                   {file.path}
@@ -2461,10 +2454,10 @@ export function CommandRow({ command, node }: { command: CommandRunView; node: N
  * 展开/收起按钮一致）。
  *
  * 芯片带清单坐标时**普通点击是看改动**（`diff`：宿主打开本轮快照对比；没有可用
- * 对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git），按住 Alt 才
- * 打开可编辑的本机原件；没有坐标时普通单击直接打开文件，本机原件或只读跟随
- * 特殊配置「文件打开方式」的 `FileOpenPreference.openRealFileOnClick`。
- * Ctrl/Cmd/Shift 始终保留原来的只读直接打开。
+ * 对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git）；没有坐标时
+ * 普通单击直接打开文件。两种情况下真正打开文件的点击（普通直接打开、Shift、Alt、
+ * Ctrl/Cmd 及其组合）都执行同一份文件链接分派：特殊类型进入打开方式选择 / 记忆 /
+ * 系统默认程序，其余文件按普通单击偏好打开只读副本或本机原件。
  * 产物和交付使用同一套点击语义，由是否命中本轮改动清单决定。
  */
 export function FileChips({
@@ -2516,7 +2509,7 @@ export function FileChips({
         const fullPath = listed
           ? resolveChangePath(root, listed.path) ?? listed.path
           : resolvedFilePath(root, file.path);
-        const fileOpen = coordinates === undefined ? ports.direct : ports.changes;
+        const details = file.description ? [file.description] : [];
         return (
           <button
             key={file.path}
@@ -2525,19 +2518,28 @@ export function FileChips({
               deleted
                 ? // 已删除的文件没有「只读副本」可开（磁盘上已经没有了），只说明事实
                   `${fullPath}\n${texts.fileDeletedHint}`
-                : fileOpen.title(fullPath, file.description ? [file.description] : [])
+                : coordinates === undefined
+                  ? ports.body.title(undefined, fullPath, details)
+                  : ports.changes.title(fullPath, details, listed?.path ?? file.path)
             }
             aria-label={
               deleted ? texts.deletedFileAria(file.path)
                 : coordinates ? texts.openChangesAria(file.path) : texts.openFileAria(file.path)
             }
             onClick={(event) => {
-              post({
-                type: "openFile",
-                path: file.path,
-                ...fileOpen.action(event),
-                ...(coordinates ? { changes: coordinates } : {}),
-              });
+              if (coordinates === undefined) {
+                post(fileOpenFrame(
+                  file.path,
+                  undefined,
+                  ports.body.action(event, file.path),
+                  { diff: false },
+                ));
+                return;
+              }
+              const action = ports.changes.action(event, listed?.path ?? file.path);
+              post(action.diff
+                ? fileOpenFrame(file.path, undefined, {}, { diff: true, changes: coordinates })
+                : fileOpenFrame(file.path, undefined, action.intent, { diff: false, changes: coordinates }));
             }}
           >
             <IconFile size={12} />

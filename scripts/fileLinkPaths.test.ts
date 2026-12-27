@@ -168,18 +168,18 @@ console.log("fileLinkPaths: 百分号编码与行号定位不影响归一口径 
   // 相对链接照旧拼执行目录
   assert.strictEqual(resolvedFilePath("D:/dev/proj", "src/a.ts"), "D:/dev/proj/src/a.ts");
 
-  const { auxiliary } = fileOpenPorts({
+  const { body } = fileOpenPorts({
     policy: fileOpenPolicy(false),
     texts,
     alt: "Alt",
     modifier: "Ctrl",
   });
   assert.strictEqual(
-    auxiliary.title("D:/dev/proj", "/D:/dev/proj/src/a.ts"),
+    body.title("D:/dev/proj", "/D:/dev/proj/src/a.ts"),
     `D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
   );
   assert.strictEqual(
-    auxiliary.title("/home/u/proj", "/D:/dev/proj/src/a.ts"),
+    body.title("/home/u/proj", "/D:/dev/proj/src/a.ts"),
     `/D:/dev/proj/src/a.ts\n${texts.openRealFileHint("Alt")}`,
   );
 }

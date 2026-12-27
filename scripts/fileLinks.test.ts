@@ -358,7 +358,7 @@ console.log("fileLinks: 词表 = 本轮 produced ∪ deliverables ✓");
     "旧的 openFileInBrowser 与 plainClick 已从协议删除",
   );
 
-  // 草稿引用只发只读 / 真实两条轴，不进入正文的打开方式选择或外部程序。
+  // 草稿引用与正文文件链接共用同一份打开分派（含 openWith 轴）。
   assert.deepStrictEqual(fileOpenFrame("out/index.html", undefined, READ_FILE_INTENT), {
     type: "openFile",
     path: "out/index.html",
@@ -374,8 +374,9 @@ console.log("fileLinks: 词表 = 本轮 produced ∪ deliverables ✓");
   });
   const composer = read("src", "webview", "components", "Composer.tsx");
   assert.ok(
-    /real \? REAL_FILE_INTENT : READ_FILE_INTENT/.test(composer) && !/plainClick\s*:/.test(composer),
-    "草稿 Ctrl/Cmd 只读固定走 READ_FILE_INTENT，只有 Alt 才走 REAL_FILE_INTENT",
+    /target\.kind === "file"\s*\n\s*\? openFileLink\.action\(event, target\.path\)\s*\n\s*: READ_FILE_INTENT/.test(composer) &&
+      !/plainClick\s*:/.test(composer),
+    "草稿文件引用走文件链接分派，非文件目标仍只读",
   );
 }
 console.log("fileLinks: 宿主侧行号落位 + 相对路径解析 + 外链白名单 ✓");

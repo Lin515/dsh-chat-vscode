@@ -275,7 +275,8 @@ console.log("changesDiff: 无 hunk 时显示「没有行差异」，不假装有
 
   const card = readFileSync(join(SRC, "webview", "components", "ChangesCard.tsx"), "utf8");
   assert.ok(
-    /changes: \{ seq, index, turn: summary\.turn \}/.test(card),
+    /const changes = \{ seq, index, turn: summary\.turn \}/.test(card) &&
+      /fileOpenFrame\(file\.path, undefined, action\.intent, \{ diff: false, changes \}\)/.test(card),
     "改动卡片每行要把清单下标带下去（折叠不重排下标）",
   );
   assert.ok(
@@ -306,7 +307,11 @@ console.log("changesDiff: 无 hunk 时显示「没有行差异」，不假装有
 
   const rows = readFileSync(join(SRC, "webview", "components", "Rows.tsx"), "utf8");
   assert.ok(/function changeCoordinates\(/.test(rows), "芯片路径要能对上清单下标");
-  assert.ok(/\.\.\.\(coordinates \? \{ changes: coordinates \} : \{\}\)/.test(rows), "对上时才带坐标");
+  assert.ok(
+    /const action = ports\.changes\.action\(event, listed\?\.path \?\? file\.path\)/.test(rows) &&
+      /fileOpenFrame\(file\.path, undefined, action\.intent, \{ diff: false, changes: coordinates \}\)/.test(rows),
+    "对上时才带坐标，修饰键档按文件链接分派打开",
+  );
 }
 console.log("changesDiff: 卡片坐标 → 宿主 /api/changes.diff → 原生对比窗口 接线完整 ✓");
 

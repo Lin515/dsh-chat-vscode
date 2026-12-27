@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChangesSummaryView } from "../../shared/chat";
 import { CHANGES_CARD_VISIBLE, resolveChangePath, visibleChangeFiles } from "../../shared/changesSummary";
 import { post } from "../bridge";
+import { fileOpenFrame } from "../fileOpenPort";
 import { IconChevronDown } from "../icons";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { useTexts } from "../texts";
@@ -116,7 +117,7 @@ export function ChangesCard({
             type="button"
             key={file.path}
             className="changes-card-row"
-            title={fileOpen.title(resolveChangePath(root, file.path) ?? file.path)}
+            title={fileOpen.title(resolveChangePath(root, file.path) ?? file.path, [], file.path)}
             aria-label={texts.openChangesAria(file.display)}
             // 悬停 / 键盘聚焦即预热：点击时大概率已经命中缓存（见上面的 prefetch）
             onPointerEnter={() => prefetch(index)}
@@ -124,12 +125,11 @@ export function ChangesCard({
             onClick={(event) => {
               // 坐标带的是 Host 清单里的**原始下标**：折叠只是不铺出来，不重排
               // `files`，所以 `shown` 里的位置与它一致（可见行总是从 0 开始切）。
-              post({
-                type: "openFile",
-                path: file.path,
-                ...fileOpen.action(event),
-                changes: { seq, index, turn: summary.turn },
-              });
+              const changes = { seq, index, turn: summary.turn };
+              const action = fileOpen.action(event, file.path);
+              post(action.diff
+                ? fileOpenFrame(file.path, undefined, {}, { diff: true, changes })
+                : fileOpenFrame(file.path, undefined, action.intent, { diff: false, changes }));
             }}
           >
             <span className="changes-card-path">{file.display}</span>
