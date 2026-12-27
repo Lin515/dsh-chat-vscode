@@ -95,7 +95,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [patchDiffJump.ts](<patchDiffJump.ts>) — 多文件 `apply_patch` 目标到下方 diff 的节点内导航：有可信本轮改动清单时按 `changesTurnRoot` 的记录根补全历史目标（旧 Host 缺 `cwd` 回退创建目录），只沿 `ToolRow` 链传根、不读最新 `workingDirectory`；无可靠根时只用整行目标的集体精确与唯一后缀证据，含 `..` 不猜。`patchTargetHunkIndexes` 一次建精确索引，仅在仍有未定案可点击目标需要后缀证据时建后缀索引，非补丁行或空目标不建；精确身份先为全部目标定案并占用两侧命中路径，删除目标以 `label` 参与占用但不产出结果，剩余目标只在后缀唯一且未被占用时认领，竞争同一 hunk 只让更具体后缀认领、同长度不猜，根同名文件不能抢走已定案移动目标源侧或删除 hunk。移动目标先目标后源路径，同路径多 hunk 取首条；Windows / UNC 大小写与分隔符等价，POSIX 保留大小写与反斜杠（根下 `\a.ts` 不等于 `a.ts`）。`revealDiffHunk` 滚动 `.diff-body`，`usePatchDiffPort` 把 hunks / targets / 历史根与分区 ref、跳转动作合成一个端口；目标单击与悬停规则仍走 `patchTarget` 端口。
 - [linkHovers.ts](<linkHovers.ts>) — 链接悬停的共用基础：按执行目录归一目标路径、外链完整地址，以及作者 title 与提示的合并。
 - [modifierLabel.ts](<modifierLabel.ts>) — 悬停文案的平台修饰键标签（Mac→Cmd，Win/Linux→Ctrl）；点击判据仍只看 ctrlKey / metaKey。
-- [localImages.ts](<localImages.ts>) — 正文图片交宿主读取，缓存按连接、会话、执行主机与有效目录隔离；图片叶节点自持 pending / ready / failed。
+- [localImages.ts](<localImages.ts>) — 正文图片交宿主读取，缓存按连接、会话、执行主机与有效目录隔离，并以单调范围世代区分 A→B→A 回切后的旧请求；图片叶节点自持 pending / ready / failed。
 - [imagePreview.ts](<imagePreview.ts>) — 原图浮层的开合订阅、滚轮缩放 / 拖动几何与「复原」端口；1 为适配视口，缩放锚定光标、平移受边界约束。
 - [imageClipboard.ts](<imageClipboard.ts>) — canvas 转 PNG 写剪贴板。
 - [attachIntake.ts](<attachIntake.ts>) — drop / paste 字节通道，真路径归宿主。

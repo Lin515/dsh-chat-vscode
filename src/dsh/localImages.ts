@@ -7,8 +7,9 @@
  *   工作区或 Host 的默认根。
  * - 绝对路径不重新拼目录；根外能否读取由 provider 的访问策略裁决，**创建目录
  *   不是媒体白名单**，扩展名也不是授权条件。
- * - 客户端只拒绝 UNC、控制字符与盘符相对这类无法安全/无歧义表达的媒体路径；
- *   字节限额由 Host 的 `/api/file` 部署限额裁决，客户端**不另造图片字节门**。
+ * - 客户端只拒绝 UNC、控制字符与盘符相对这类无法安全/无歧义表达的媒体路径。
+ *   本机目标由 Host 的 `/api/file` 部署限额裁决；远端主机沿用同一 `hostId` 走
+ *   `workspaceFiles.readBytes`（该媒体路由没有主机参数），客户端都不另造图片字节门。
  * - 媒体类型同样以 Host 报出的结论为准：报了非 `image/*` 就按非图片失败，只有
  *   Host 没报时才用扩展名兜底，扩展名不能推翻 Host 的判断。
  *
@@ -68,6 +69,7 @@ async function readOne(
   urls: Record<string, string>,
   failures: Record<string, string>,
   resolvePath: (path: string) => string,
+  hostId: string | undefined,
 ): Promise<void> {
   const path = localImagePath(ref);
   if (!path) {
@@ -80,20 +82,35 @@ async function readOne(
     return;
   }
   try {
-    const stat = await access.stat(sessionId, resolvePath(path));
-    // 字节预算交给 Host 的媒体路由：这里不按 stat.bytes 预拒绝，也不传客户端
-    // maxBytes —— 那等于把本地常量冒充部署限额。
-    const file = await access.readBytesAt(stat, path);
-    if (file.data.byteLength === 0) {
+    const location = {
+      path: resolvePath(path),
+      ...(hostId === undefined ? {} : { hostId }),
+    };
+    const stat = await access.stat(sessionId, location);
+    let data: Uint8Array;
+    let mediaType: string | undefined;
+    if (hostId === undefined) {
+      // 字节预算交给 Host 的媒体路由：这里不按 stat.bytes 预拒绝，也不传客户端
+      // maxBytes —— 那等于把本地常量冒充部署限额。
+      const file = await access.readBytesAt(stat, path);
+      data = file.data;
+      mediaType = file.mediaType;
+    } else {
+      // `/api/file` 没有主机参数，固定读 Host 本机；远端只能沿用刚才授权的同一主机与
+      // 规范化路径走 readBytes。RPC 只返字节、不带媒体类型，因此扩展名仅是展示线索。
+      const file = await access.readBytes(sessionId, { hostId, path: stat.absolutePath });
+      data = file.data;
+    }
+    if (data.byteLength === 0) {
       failures[ref] = "empty file";
       return;
     }
-    const mediaType = displayMediaType(path, file.mediaType);
-    if (!mediaType) {
+    const type = displayMediaType(path, mediaType);
+    if (!type) {
       failures[ref] = "no image media type";
       return;
     }
-    urls[ref] = toDataUrl(file.data, mediaType);
+    urls[ref] = toDataUrl(data, type);
   } catch (error) {
     failures[ref] = error instanceof HostFileError ? error.reason : describeHostFileError(error);
   }
@@ -110,6 +127,7 @@ export async function readHostImages(
   sessionId: string,
   refs: readonly string[],
   resolvePath: (path: string) => string = (path) => path,
+  hostId?: string,
 ): Promise<HostImageResult> {
   const urls: Record<string, string> = {};
   const failures: Record<string, string> = {};
@@ -120,7 +138,7 @@ export async function readHostImages(
       cursor += 1;
       const ref = refs[index];
       if (ref === undefined) return;
-      await readOne(access, sessionId, ref, urls, failures, resolvePath);
+      await readOne(access, sessionId, ref, urls, failures, resolvePath, hostId);
     }
   };
   const workers = Math.min(LOCAL_IMAGE_CONCURRENCY, refs.length);

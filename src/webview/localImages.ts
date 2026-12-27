@@ -66,16 +66,18 @@ let workingDirectoryHost: { readonly id: string; readonly cwd: string } | undefi
 let hostId: string | undefined;
 let directory: string | undefined;
 let scopeVersion = 0;
+/** 单调范围世代：A → B → A 回到相同连接/会话/主机的键时仍与旧请求区分。 */
+let scopeEpoch = 0;
 
 const scopeListeners = new Set<() => void>();
 
 /** 范围键：`null` 与空串是两件事，用 JSON 数组编码避免分隔串碰撞。 */
-function scopeKeyOf(connection: string | null, session: string): string {
-  return JSON.stringify([connection, session, directory, hostId]);
+function scopeKeyOf(connection: string | null, session: string, epoch: number): string {
+  return JSON.stringify([connection, session, directory, hostId, epoch]);
 }
 
 function currentScopeKey(): string {
-  return scopeKeyOf(connectionId, sessionId);
+  return scopeKeyOf(connectionId, sessionId, scopeEpoch);
 }
 
 /**
@@ -99,6 +101,7 @@ function applyScope(nextConnectionId: string | null, nextSessionId: string): voi
   hostId = nextHostId;
   connectionId = nextConnectionId;
   sessionId = nextSessionId;
+  scopeEpoch += 1;
   cache.clear();
   const inFlight = [...pending.values()];
   pending.clear();
@@ -244,7 +247,7 @@ export function resolveLocalImages(paths: readonly string[]): Promise<Record<str
   const requestSession = sessionId;
   return new Promise((resolve) => {
     pending.set(requestId, {
-      scopeKey: scopeKeyOf(requestConnection, requestSession),
+      scopeKey: scopeKeyOf(requestConnection, requestSession, scopeEpoch),
       connectionId: requestConnection,
       sessionId: requestSession,
       known,

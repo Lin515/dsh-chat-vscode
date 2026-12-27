@@ -238,6 +238,11 @@ export class SessionScope {
   workingDirectory: string | undefined;
   /** 当前远端执行主机与它的目录；undefined 表示在本机执行。 */
   workingDirectoryHost: { readonly id: string; readonly cwd: string } | undefined;
+  /**
+   * 当前域内执行主机选择的世代号。每次值变化（含 A → B → A、清空、同 cwd 换主机）
+   * 都递增；异步文件结果据此识别其间发生过的切换，不只看当前 hostId 或目录。
+   */
+  executionHostGeneration = 0;
 
   /**
    * 本会话下一轮将用的模型（`modelSelection` 投影，新会话没有选择时是部署默认）。

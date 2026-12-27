@@ -26,7 +26,7 @@ import type { ModelSelectionView } from "../src/shared/chat";
 import type { SelectionContextView, WebviewToHost } from "../src/shared/ipc";
 import { editorReferenceSource } from "../src/dsh/editorReference";
 import { remoteFileReference, localFileReference, selectionLines, type SelectionFacts } from "../src/dsh/selection";
-import { remoteFileUri } from "../src/dsh/remoteFileSystem";
+import { parseRemoteFileUri, remoteFileUri } from "../src/dsh/remoteFileSystem";
 import { AGENT_DIFF_SCHEME } from "../src/dsh/agentDiffDocuments";
 import type { HostFileAccess } from "../src/dsh/remoteFiles";
 
@@ -57,7 +57,8 @@ function fakeClient() {
   const prompts: { sessionId: string; requestId: string; content: unknown[]; mode: string }[] = [];
   const followers: { session?: (value: unknown) => void; control?: (value: unknown) => void } = {};
   const files = new Map<string, Set<string>>();
-  const fileStats: { workspaceFileScopeId: string; location: { path: string } }[] = [];
+  const notFoundPaths = new Set<string>();
+  const fileStats: { workspaceFileScopeId: string; location: { path: string; hostId?: string } }[] = [];
   return {
     calls,
     executed,
@@ -65,6 +66,7 @@ function fakeClient() {
     followers,
     rows,
     files,
+    notFoundPaths,
     fileStats,
     async selectModel() {},
     async cancel() {
@@ -90,9 +92,18 @@ function fakeClient() {
       if (method === "workspaceFiles/stat") {
         if (params && "path" in params) throw new Error("unexpected flat workspaceFiles path");
         const workspaceFileScopeId = String(params?.workspaceFileScopeId);
-        const path = String((params?.location as { path?: unknown } | undefined)?.path);
-        fileStats.push({ workspaceFileScopeId, location: { path } });
-        if (!files.get(workspaceFileScopeId)?.has(path)) throw new Error("unexpected file stat");
+        const location = params?.location as { path?: unknown; hostId?: unknown } | undefined;
+        const path = String(location?.path);
+        fileStats.push({
+          workspaceFileScopeId,
+          location: { path, ...(typeof location?.hostId === "string" ? { hostId: location.hostId } : {}) },
+        });
+        if (!files.get(workspaceFileScopeId)?.has(path)) {
+          if (notFoundPaths.has(path)) {
+            throw Object.assign(new Error("missing"), { code: "workspace-file/not-found" });
+          }
+          throw new Error("unexpected file stat");
+        }
         return { absolutePath: path, version: "v1" };
       }
       if (method === "workspace/create") return { workspace: { workspaceId: "ws-1" } };
@@ -188,7 +199,12 @@ function makeController({ cwd = CWD, remoteFiles = false } = {}) {
     deferSelectionCollapse(): void;
     setSelectionFacts(facts: SelectionFacts): void;
     handle(message: WebviewToHost, viewId: string): Promise<void>;
-    scopeOfView(viewId: string): { sessionId: string; pendingModel?: ModelSelectionView } | undefined;
+    scopeOfView(viewId: string): {
+      sessionId: string;
+      pendingModel?: ModelSelectionView;
+      workingDirectoryHost?: { readonly id: string; readonly cwd: string };
+      executionHostGeneration?: number;
+    } | undefined;
     applyWorkingDirectoryProjection(scope: { sessionId: string }, value: string, present: boolean, source: "snapshot"): void;
     applyWorkingDirectoryHostProjection(scope: { sessionId: string }, value: { id: string; cwd: string } | undefined, present: boolean, source: "snapshot"): void;
     bindViewToSession(viewId: string, sessionId: string, scope: { sessionId: string }): void;
@@ -1442,7 +1458,7 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
   console.log("selectionSend: 原始草稿与送达正文分开（lost / 重发 / 排队重发）✓");
 }
 
-// ---------- 13. 远端执行主机：同名 cwd 换主机也作废选区，所有本机文件入口均拒绝 ----------
+// ---------- 13. 执行主机：世代失效、远端只读打开与本地动作边界 ----------
 {
   const { controller, c, frames, client } = makeController({ remoteFiles: true });
   c.bindView("v1");
@@ -1450,8 +1466,10 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
   const scope = c.scopeOfView("v1");
   const access = c.hostFiles;
   assert.ok(scope && access);
+  const { sessionId } = scope;
   const local = await showSelection(c, frames, "v1");
   const host = { id: "build", cwd: CWD };
+  const initialGeneration = scope.executionHostGeneration ?? 0;
   let opens = 0;
   let checks = 0;
   Object.assign(client, {
@@ -1467,6 +1485,7 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
   assert.equal(checks, 1);
   assert.equal(opens, 0, "等待桌面能力期间切换执行主机再切回也不展开旧目录");
   c.applyWorkingDirectoryHostProjection(scope, host, true, "snapshot");
+  assert.equal(scope.executionHostGeneration, initialGeneration + 3, "执行主机每次变化（含同 cwd）递增世代");
   assert.strictEqual(chipsFor(frames, "v1").at(-1), null, "仅换执行主机（cwd 相同）也立即撤下本机选区");
   await c.handle(send("同名主机迟到", local), "v1");
   assert.strictEqual(promptText(client), "同名主机迟到", "换主机后迟到发送不能附带旧本机引用");
@@ -1479,6 +1498,7 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
     sessionId: scope.sessionId,
     connectionId: access.connectionId,
     path: join(tmpdir(), "dsh-chat-host-selection", "a.ts"),
+    hostId: host.id,
   };
   c.setSelectionFacts({ remoteFile, lines: FACTS.lines, preview: FACTS.preview });
   settleSelection();
@@ -1487,12 +1507,10 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
   const notifications = (controller as unknown as {
     notifications: { visible(sessionId?: string): { kind: string; text: string; count: number }[] };
   }).notifications;
-  const refusalCount = () => notifications.visible(scope.sessionId)
-    .filter((notice) => notice.kind === "remoteLocalReferenceUnavailable")
+  const noticeCount = (kind: string) => notifications.visible(scope.sessionId)
+    .filter((notice) => notice.kind === kind)
     .reduce((total, notice) => total + notice.count, 0);
-  const refusedCount = () => notifications.visible(scope.sessionId)
-    .filter((notice) => notice.kind === "remoteExecutionUnavailable")
-    .reduce((total, notice) => total + notice.count, 0);
+  const refusalCount = () => noticeCount("remoteLocalReferenceUnavailable");
   const insertions = () => frames.filter(({ frame }) => frame.type === "ui/insertText").length;
   const revealed: string[] = [];
   controller.registerRevealer("v1", () => { revealed.push("v1"); });
@@ -1516,19 +1534,82 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
   assert.ok(notifications.visible(scope.sessionId).some((notice) =>
     notice.kind === "remoteLocalReferenceUnavailable" && notice.text === "@remoteLocalReferenceUnavailable"));
 
-  const remoteNotices = refusedCount();
-  const fileStats = client.fileStats.length;
+  // A → B → A 同 cwd 回切仍是新世代；远端只读打开、真实 stat 与附件都显式带 hostId。
+  const beforeRoundTrip = scope.executionHostGeneration ?? 0;
+  c.applyWorkingDirectoryHostProjection(scope, { id: "other", cwd: CWD }, true, "snapshot");
+  c.applyWorkingDirectoryHostProjection(scope, host, true, "snapshot");
+  assert.equal(scope.executionHostGeneration, beforeRoundTrip + 2, "A→B→A 的世代不回退到旧值");
+  client.files.set(sessionId, new Set([FILE]));
+  const missingPath = `${CWD}\\src\\gone.ts`;
+  client.notFoundPaths.add(missingPath);
   const execute = mock.method(commands, "executeCommand");
+  const openedUris = () => execute.mock.calls.flatMap(({ arguments: [command, arg] }) =>
+    command === "vscode.open" ? [arg as vscode.Uri] : []);
   try {
     await c.handle({ type: "openFile", path: FILE, link: true }, "v1");
+    assert.deepStrictEqual(client.fileStats.at(-1), {
+      workspaceFileScopeId: sessionId, location: { path: FILE, hostId: "build" },
+    }, "远端普通打开 stat 带显式 hostId");
+    let opened = openedUris();
+    assert.equal(opened.length, 1);
+    assert.equal(opened[0]!.scheme, "dsh-chat-world");
+    assert.deepStrictEqual(parseRemoteFileUri(opened[0]!), {
+      connectionId: access.connectionId, sessionId, path: FILE, hostId: "build",
+    }, "远端只读资源绑定连接、会话、主机与路径");
+
+    const statsBeforeChanges = client.fileStats.length;
+    const changesNotices = noticeCount("remoteChangesUnavailable");
+    await c.handle({
+      type: "openFile", path: FILE, diff: true,
+      changes: { seq: 7, index: 0, turn: 2 },
+    }, "v1");
+    assert.equal(client.fileStats.length, statsBeforeChanges, "远端带 changes 坐标不 stat 任何根");
+    assert.equal(noticeCount("remoteChangesUnavailable"), changesNotices + 1);
+    assert.equal(openedUris().length, 1, "远端带 changes 坐标不打开旧快照或猜出的目标");
+
+    const realNotices = noticeCount("remoteOriginalUnavailable");
+    await c.handle({ type: "openFile", path: FILE, link: true, real: true }, "v1");
+    assert.equal(noticeCount("remoteOriginalUnavailable"), realNotices + 1);
+    opened = openedUris();
+    assert.equal(opened.length, 2, "远端请求本机原件只提示并回退只读副本");
+    assert.deepStrictEqual(parseRemoteFileUri(opened[1]!), {
+      connectionId: access.connectionId, sessionId, path: FILE, hostId: "build",
+    });
+
+    const externalNotices = noticeCount("remoteExternalUnavailable");
+    await c.handle({ type: "openFile", path: FILE, link: true, openWith: "default" }, "v1");
+    assert.equal(noticeCount("remoteExternalUnavailable"), externalNotices + 1);
+    assert.equal(openedUris().length, 2, "远端外部程序档只提示，不回退只读也不打开本机同名文件");
+
+    const revealNotices = noticeCount("remoteRevealUnavailable");
     await c.handle({ type: "revealPath", path: "src" }, "v1");
+    assert.equal(checks, 1, "远端 reveal 不探测 Host 桌面能力");
+    assert.equal(opens, 0, "远端 reveal 不调用本机 Host 打开");
+    assert.equal(noticeCount("remoteRevealUnavailable"), revealNotices + 1);
+
+    const beforeAttachment = client.fileStats.length;
     await c.handle({ type: "openAttachment", name: "a.ts", kind: "file", path: FILE }, "v1");
+    assert.equal(client.fileStats.length, beforeAttachment + 1);
+    assert.deepStrictEqual(client.fileStats.at(-1), {
+      workspaceFileScopeId: sessionId, location: { path: FILE, hostId: "build" },
+    }, "附件执行世界路径沿同一主机 stat");
+    opened = openedUris();
+    assert.equal(opened.length, 3);
+    assert.deepStrictEqual(parseRemoteFileUri(opened[2]!), {
+      connectionId: access.connectionId, sessionId, path: FILE, hostId: "build",
+    }, "附件远端只读资源带 hostId");
+
+    const pending = c.handle({
+      type: "openAttachment", name: "a.ts", kind: "file", path: FILE, attachmentId: "missing-durable-copy",
+    }, "v1");
+    c.applyWorkingDirectoryHostProjection(scope, undefined, false, "snapshot");
+    await pending;
+    assert.equal(client.fileStats.length, beforeAttachment + 1, "等待附件索引时换主机，不用新主机补读旧路径");
+    assert.equal(openedUris().length, 3, "过期附件不得打开本机同名文件");
+    c.applyWorkingDirectoryHostProjection(scope, host, true, "snapshot");
   } finally {
     execute.mock.restore();
   }
-  assert.strictEqual(execute.mock.callCount(), 0, "远端执行主机不调用本机打开");
-  assert.strictEqual(client.fileStats.length, fileStats, "远端打开、展开与附件均不 stat 本机后端");
-  assert.strictEqual(refusedCount(), remoteNotices + 2, "文件打开与目录展开给出远端拒绝提示");
 
   const classify = (controller as unknown as {
     classifyFiles(
@@ -1537,18 +1618,33 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
       context: { access: HostFileAccess; isCurrent: () => boolean; resolvePath: (path: string) => string },
     ): Promise<Record<string, string>>;
   }).classifyFiles;
+  const beforeClassify = client.fileStats.length;
   assert.deepStrictEqual(
-    await classify.call(controller, scope.sessionId, [FILE], {
+    await classify.call(controller, sessionId, [FILE, missingPath], {
       access,
       isCurrent: () => true,
       resolvePath: (path: string) => path,
     }),
-    {},
-    "远端执行主机不把本机存在性当作改动芯片依据",
+    { [missingPath]: "deleted" },
+    "远端芯片分类按主机 stat，只有明确 not-found 才标记删除",
   );
-  assert.strictEqual(client.fileStats.length, fileStats, "芯片分类同样不访问本机后端");
+  const classifiedStats = client.fileStats.slice(beforeClassify);
+  assert.ok(classifiedStats.length >= 2);
+  assert.ok(classifiedStats.every((entry) => entry.location.hostId === "build"), "芯片分类逐项带显式主机");
+
+  // 回到本机：远端只读副本不能折成本机引用；本地文件入口恢复。
+  c.applyWorkingDirectoryHostProjection(scope, undefined, false, "snapshot");
+  const chipCountLocal = chipsFor(frames, "v1").length;
+  c.setSelectionFacts({ remoteFile, lines: FACTS.lines, preview: FACTS.preview });
+  settleSelection();
+  assert.equal(chipsFor(frames, "v1").length, chipCountLocal, "回到本机后远端只读副本不能冒充本机选区");
+  const mismatchNotices = noticeCount("remoteReferenceHostMismatch");
+  const insertedLocal = insertions();
+  controller.addRemoteFileContext(remoteFile, FACTS.lines);
+  assert.equal(noticeCount("remoteReferenceHostMismatch"), mismatchNotices + 1, "旧主机副本在本地副本路径上被拒绝");
+  assert.equal(insertions(), insertedLocal, "旧主机副本不插入本地引用");
 }
-console.log("selectionSend: 执行主机同名失效与远端文件访问门 ✓");
+console.log("selectionSend: 执行主机世代、远端只读 hostId 资源与本地动作边界 ✓");
 
 mock.timers.reset();
 console.log("\nselectionSend: all assertions passed");

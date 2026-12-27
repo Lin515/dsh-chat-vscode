@@ -9484,6 +9484,8 @@ export class ChatController implements vscode.Disposable {
     const previous = scope.workingDirectoryHost;
     if (previous?.id === next?.id && previous?.cwd === next?.cwd) return;
     scope.workingDirectoryHost = next;
+    // A → B → A 的 hostId / cwd 会回到旧值，只有单调世代能证明在途结果跨过切换。
+    scope.executionHostGeneration += 1;
     this.invalidateExecutionContext(scope, true);
     if (this.managedWorkspaces()) this.emitWorkspaceViews();
     this.deliver(scope.sessionId, {
@@ -12837,9 +12839,8 @@ export class ChatController implements vscode.Disposable {
 
       case "resolveImages": {
         // 正文里的本地图（`![](out/chart.png)`）：路径属于该窗口会话的**执行世界**。
-        // 相对路径按读取时的执行目录解析，缺失时回退创建目录；两者都缺失时保持原拼写，
-        // 由服务端裁决（0.4.0-alpha.2 起会以参数错误拒绝，客户端不猜本机路径），不退回
-        // VS Code 工作区；绝对路径根外能否读取由 provider 裁决，扩展名不是授权条件。
+        // 相对路径按读取时的执行目录解析，本机缺失时回退创建目录；没有绝对基准时
+        // 在发 RPC 前拒绝。根外能否读取由 provider 裁决，扩展名不是授权条件。
         if (
           !Number.isSafeInteger(message.requestId) || message.requestId < 1 ||
           !Array.isArray(message.paths) || !message.paths.every((path) => typeof path === "string") ||
@@ -12863,20 +12864,23 @@ export class ChatController implements vscode.Disposable {
           this.emitToView(viewId, { type: "images/resolved", ...responseScope, urls: {} });
           break;
         }
-        // workspaceFiles / /api/file 仍是本机后端：远端执行主机的目录不能拿来读本机同名文件。
-        if (scope.workingDirectoryHost) {
-          this.log(`[images] 远端执行主机 ${scope.workingDirectoryHost.id} 不支持本机媒体读取，已拒绝`);
-          this.emitToView(viewId, { type: "images/resolved", ...responseScope, urls: {} });
-          break;
-        }
         const sessionId = scope.sessionId;
-        const result = await readHostImages(access, sessionId, message.paths, (path) => this.sessionFilePath(scope, path));
-        // 迟到结果属于原连接/原会话：用户切走或换连接后不再发给新范围。
+        const hostId = scope.workingDirectoryHost?.id;
+        const hostGeneration = scope.executionHostGeneration;
+        const binding = this.viewBindingOf(viewId);
+        const cwd = this.executionCwdOf(scope);
+        // 本次请求的所有相对引用都按发起时的执行目录解析；远端图片随同一 hostId 走
+        // workspaceFiles，只读字节不回退 /api/file。A→B→A 靠单调世代识别。
+        const result = await readHostImages(access, sessionId, message.paths,
+          (path) => resolveWorkspacePath(cwd, normalizeLinkTargetPath(cwd, path)), hostId);
+        // 迟到结果属于原连接/原会话/原主机世代：用户切走或换主机后不再发给新范围。
         if (
           this.client !== client ||
           this.hostFiles !== access ||
           this.viewSessions.get(viewId) !== sessionId ||
-          this.scopeOfView(viewId)?.workingDirectoryHost !== undefined
+          this.viewBindingOf(viewId) !== binding ||
+          this.scopeOfView(viewId) !== scope ||
+          scope.executionHostGeneration !== hostGeneration
         ) {
           this.log(`[images] 丢弃迟到的图片解析结果（会话=${sessionId}）`);
           this.emitToView(viewId, { type: "images/resolved", ...responseScope, urls: {} });
@@ -15230,14 +15234,29 @@ export class ChatController implements vscode.Disposable {
   /** 只读副本的原路径只在产生它的连接 + 会话中有意义。 */
   private remoteReferenceScope(viewId: string, address: RemoteFileAddress): SessionScope | undefined {
     const scope = this.scopeOfView(viewId);
-    return scope?.sessionId === address.sessionId && this.resolveHostFileConnection(address.connectionId)
+    return scope?.sessionId === address.sessionId &&
+      address.hostId === scope.workingDirectoryHost?.id &&
+      this.resolveHostFileConnection(address.connectionId)
       ? scope : undefined;
   }
 
   /** 「添加到对话」只向真正接收该引用的活动窗口插入、回焦，不跨会话寻找窗口。 */
   addRemoteFileContext(address: RemoteFileAddress, lines?: SelectionFacts["lines"]): void {
     const viewId = this.activeViewId();
-    if (!viewId || !this.remoteReferenceScope(viewId, address)) return;
+    if (!viewId) return;
+    const scope = this.scopeOfView(viewId);
+    if (!this.remoteReferenceScope(viewId, address)) {
+      if (scope?.sessionId === address.sessionId && address.hostId !== scope.workingDirectoryHost?.id) {
+        this.log(`[mention] 只读副本属于另一个执行主机，不能在当前会话中添加引用`);
+        this.notify({
+          sessionId: scope.sessionId,
+          level: "warn",
+          kind: "remoteReferenceHostMismatch",
+          text: "@remoteReferenceHostMismatch",
+        });
+      }
+      return;
+    }
     if (this.refuseRemoteLocalReference(viewId)) return;
     const token = remoteFileReference(address.path, this.selectionCwd(viewId), lines);
     if (!token) return;
@@ -15284,20 +15303,54 @@ export class ChatController implements vscode.Disposable {
     return true;
   }
 
-  /** 官方 workspaceFiles / 原生打开 / 媒体读取仍走本机后端，远端执行主机下必须拒绝。 */
-  private refuseRemoteFileAction(viewId: string | undefined, sessionId?: string): boolean {
-    const scope = viewId ? this.scopeOfView(viewId) : undefined;
-    if (!scope?.workingDirectoryHost) return false;
-    this.log(
-      `[remote] 远端执行主机 ${scope.workingDirectoryHost.id} 不支持本机文件访问，已拒绝：${scope.workingDirectoryHost.cwd}`,
-    );
+  /** 本轮改动快照由 Host 本机记录，不随 `hostId` 下发；远端主机不能拿它冒充远端历史。 */
+  private reportRemoteChangesUnavailable(
+    viewId: string | undefined,
+    sessionId: string | undefined,
+    hostId: string,
+  ): void {
+    this.log(`[open] 远端执行主机 ${hostId} 没有带主机的本轮改动快照，拒绝带坐标打开`);
+    if (!viewId) return;
     this.notify({
-      sessionId: sessionId ?? scope.sessionId,
+      sessionId,
       level: "warn",
-      kind: "remoteExecutionUnavailable",
-      text: "@remoteExecutionUnavailable",
+      kind: "remoteChangesUnavailable",
+      text: "@remoteChangesUnavailable",
     });
-    return true;
+  }
+
+  /** 远端主机只有只读副本，不能把 Host 返回的路径交给本机编辑器原件。 */
+  private reportRemoteRealUnavailable(
+    viewId: string | undefined,
+    sessionId: string | undefined,
+    path: string,
+    hostId: string,
+  ): void {
+    this.log(`[open] 远端执行主机 ${hostId} 的文件不能打开本机原件，回退只读副本：${path}`);
+    if (!viewId) return;
+    this.notify({
+      sessionId,
+      level: "warn",
+      kind: "remoteOriginalUnavailable",
+      text: "@remoteOriginalUnavailable",
+    });
+  }
+
+  /** 外部程序只服务 Host 本机原件；远端文件不探测本机同名路径，也不回退只读。 */
+  private reportRemoteExternalUnavailable(
+    viewId: string | undefined,
+    sessionId: string | undefined,
+    path: string,
+    hostId: string,
+  ): void {
+    this.log(`[open] 远端执行主机 ${hostId} 的文件不能交给本机外部程序：${path}`);
+    if (!viewId) return;
+    this.notify({
+      sessionId,
+      level: "warn",
+      kind: "remoteExternalUnavailable",
+      text: "@remoteExternalUnavailable",
+    });
   }
 
   /**
@@ -15411,7 +15464,6 @@ export class ChatController implements vscode.Disposable {
     const client = this.client;
     const access = this.hostFiles;
     const binding = viewId === undefined ? undefined : this.viewBindingOf(viewId);
-    if (this.refuseRemoteFileAction(viewId, notifySession)) return;
     if (!sessionId || !access || !client) {
       this.log(`[open] 没有可用的会话/连接，放弃打开：${path}`);
       if (viewId) {
@@ -15430,16 +15482,24 @@ export class ChatController implements vscode.Disposable {
     const scope = viewId !== undefined
       ? (this.scopeOfView(viewId) ?? this.scopes.get(sessionId))
       : this.scopes.get(sessionId);
+    const hostId = scope?.workingDirectoryHost?.id;
+    const hostGeneration = scope?.executionHostGeneration;
+    // 改动快照只由 Host 本机记录，没有主机字段；远端主机不能借旧根或当前目录打开。
+    if (changes && hostId !== undefined) {
+      this.reportRemoteChangesUnavailable(viewId, notifySession ?? sessionId, hostId);
+      return;
+    }
     let openPath = this.sessionFilePath(scope, path);
     // 下文多处 await 都可能跨过换线或切会话。每次回到同步段都复核这次打开的连接、
     // 文件访问器与窗口绑定的会话 / 世代是否仍是发起时那一份；过期就作废，不读盘也不
-    // 打开旧资源。没有窗口身份（viewId 缺省）时只看连接与访问器。
+    // 打开旧资源。没有窗口身份（viewId 缺省）时仍按会话域、执行主机世代与连接作废。
     const stillCurrent = (): boolean =>
       this.client === client &&
       this.hostFiles === access &&
+      this.scopes.get(sessionId) === scope &&
+      scope?.executionHostGeneration === hostGeneration &&
       (viewId === undefined ||
-        (this.viewSessions.get(viewId) === sessionId && this.viewBindingOf(viewId) === binding &&
-          this.scopeOfView(viewId)?.workingDirectoryHost === undefined));
+        (this.viewSessions.get(viewId) === sessionId && this.viewBindingOf(viewId) === binding));
     // 带清单坐标：**只有 Host 清单确认了该行**才有可信的目标与根。清单还没到 / 已
     // 不可用 / 下标越界 / 摘要字段坏掉时一律不猜——既不拿创建目录当根，也不拿 webview
     // 传来的拼写或扩展宿主的 cwd 顶替（见下面 `trusted` 那一段）。
@@ -15486,7 +15546,7 @@ export class ChatController implements vscode.Disposable {
       }
       return;
     }
-    const target = await this.statOpenTarget(access, sessionId, openPath, line, changes ? "literal" : "reference");
+    const target = await this.statOpenTarget(access, sessionId, openPath, line, changes ? "literal" : "reference", hostId);
     if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
     if (target.kind === "absent") {
       this.log(`[open] 执行世界明确没有这个文件：${openPath}`);
@@ -15531,7 +15591,8 @@ export class ChatController implements vscode.Disposable {
     let remember = false;
     let rememberedChoice = false;
     let pickedThisTime = false;
-    if (explicitOpenWith === "choose" && filePreference && targetExtension !== undefined) {
+    // 远端主机没有本机原件或外部程序档：正常单击始终是只读副本，不读取偏好选择器。
+    if (hostId === undefined && explicitOpenWith === "choose" && filePreference && targetExtension !== undefined) {
       const remembered = effectiveFileOpenChoice(filePreference, targetExtension);
       if (remembered !== undefined) {
         this.log(`[open] 使用已记住的打开方式：${targetExtension} → ${remembered}`);
@@ -15553,11 +15614,23 @@ export class ChatController implements vscode.Disposable {
         pickedThisTime = true;
       }
     } else if (explicitOpenWith === "default") {
+      if (hostId !== undefined) {
+        this.reportRemoteExternalUnavailable(viewId, notifySession, opened.stat.absolutePath, hostId);
+        return;
+      }
       if (targetExtension === undefined || !filePreference?.available.includes("externalDefault")) {
         this.reportExternalFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
         return;
       }
       choice = "externalDefault";
+    }
+    if (hostId !== undefined && (choice === "externalDefault" || choice === "externalOther")) {
+      this.reportRemoteExternalUnavailable(viewId, notifySession, opened.stat.absolutePath, hostId);
+      return;
+    }
+    if (hostId !== undefined && choice === "vscodeReal") {
+      this.reportRemoteRealUnavailable(viewId, notifySession, opened.stat.absolutePath, hostId);
+      choice = "vscode";
     }
     if ((choice === "externalDefault" || choice === "externalOther") && !this.hasLocalDsh()) {
       this.reportExternalFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
@@ -15612,6 +15685,7 @@ export class ChatController implements vscode.Disposable {
       connectionId: access.connectionId,
       sessionId,
       path: opened.stat.absolutePath,
+      ...(opened.stat.hostId === undefined ? {} : { hostId: opened.stat.hostId }),
     });
     if (isLineNumber(opened.line)) {
       try {
@@ -15696,6 +15770,8 @@ export class ChatController implements vscode.Disposable {
     line: number | undefined,
     stillCurrent: () => boolean,
   ): Promise<boolean> {
+    // 远端执行世界的 stat 即使与本机同名也绝不是本机原件。
+    if (stat.hostId !== undefined) return false;
     if (!(await this.canOpenLocalFile(stat.absolutePath))) return false;
     if (!stillCurrent()) return false;
     const uri = vscode.Uri.file(stat.absolutePath);
@@ -15882,6 +15958,10 @@ export class ChatController implements vscode.Disposable {
     stillCurrent: () => boolean,
     stillAllowed: () => boolean = () => true,
   ): Promise<boolean> {
+    if (stat.hostId !== undefined) {
+      this.reportRemoteExternalUnavailable(viewId, notifySession, stat.absolutePath, stat.hostId);
+      return false;
+    }
     if (vscode.env.remoteName) {
       this.log(
         `[open] 远端窗口（${vscode.env.remoteName}）不能启动本机系统程序：${stat.absolutePath}`,
@@ -15940,9 +16020,11 @@ export class ChatController implements vscode.Disposable {
     path: string,
     line: number | undefined,
     source: "literal" | "reference",
+    hostId?: string,
   ): Promise<OpenTarget> {
+    const location = (target: string) => hostId === undefined ? target : { path: target, hostId };
     try {
-      return { kind: "present", stat: await access.stat(sessionId, path), path, ...(line ? { line } : {}) };
+      return { kind: "present", stat: await access.stat(sessionId, location(path)), path, ...(line ? { line } : {}) };
     } catch (error) {
       if (!(error instanceof HostFileError) || error.reason !== "absent") {
         this.log(`[open] 读取执行世界路径失败 ${path}：${describeHostFileError(error)}`);
@@ -15953,7 +16035,7 @@ export class ChatController implements vscode.Disposable {
     const split = splitPathLineSuffix(path);
     if (!split) return { kind: "absent" };
     try {
-      const stat = await access.stat(sessionId, split.path);
+      const stat = await access.stat(sessionId, location(split.path));
       this.log(`[open] 「${path}」按文件找不到，按「路径:行号」重试：${split.path}:${split.line}`);
       return { kind: "present", stat, path: split.path, line: split.line };
     } catch (error) {
@@ -15982,7 +16064,11 @@ export class ChatController implements vscode.Disposable {
       this.notify({ sessionId, level: "warn", kind: "chipPathUnresolved", text: "@chipPathUnresolved" });
       return;
     }
-    if (this.refuseRemoteFileAction(viewId, sessionId)) return;
+    if (scope?.workingDirectoryHost) {
+      this.log(`[reveal] 远端执行主机 ${scope.workingDirectoryHost.id} 的文件不能在 Host 桌面展开：${path}`);
+      this.notify({ sessionId, level: "warn", kind: "remoteRevealUnavailable", text: "@remoteRevealUnavailable" });
+      return;
+    }
     const cwd = scope ? this.executionCwdOf(scope) : undefined;
     const absolute = resolveExecutionWorldPath(cwd, normalizeLinkTargetPath(cwd, path));
     if (!absolute) {
@@ -16011,7 +16097,7 @@ export class ChatController implements vscode.Disposable {
     try {
       const canOpen = await client.canOpenHostPath();
       if (this.client !== client || this.viewBindingOf(viewId) !== binding ||
-          this.viewSessions.get(viewId) !== sessionId || this.scopeOfView(viewId)?.workingDirectoryHost) return;
+          this.viewSessions.get(viewId) !== sessionId) return;
       if (canOpen !== true) {
         this.log(`[reveal] Host 没有原生桌面能力，拒绝本机代展开：${absolutePath}`);
         this.notify({
@@ -16068,6 +16154,10 @@ export class ChatController implements vscode.Disposable {
     // 归属在发起这一刻捕获：下面全是 await（字节换算、临时副本落盘），
     // 用户切走之后这条失败不该画进新会话
     const sessionId = scope?.sessionId;
+    const binding = this.viewBindingOf(viewId);
+    const access = this.hostFiles;
+    const stillCurrent = () => this.hostFiles === access && this.viewBindingOf(viewId) === binding &&
+      this.scopeOfView(viewId) === scope;
 
     // 账本里那一枚：只有草稿与乐观回显的 id 在这个命名空间里（durable 行的 `m<序号>` 落空）。
     // 本机 source 只从这里取——`message.path` 是界面输入，不能直接当本机路径。
@@ -16127,7 +16217,9 @@ export class ChatController implements vscode.Disposable {
 
     // durable 里没有本机 source 时，界面给的原样 path 只能按执行世界解释。
     // 它可能正是 provider 记录的路径；Host 的 stat/读取权限负责裁决。
-    if (message.path && sessionId && await this.openHostAttachmentPath(sessionId, message.path)) return;
+    if (!stillCurrent()) return; // 等待本机副本期间可能已经切换执行主机，不能重解释原路径。
+    if (message.path && sessionId && await this.openHostAttachmentPath(sessionId, message.path, stillCurrent)) return;
+    if (!stillCurrent()) return;
 
     this.log(
       `[open] 附件没有可打开的本地内容：name=${message.name} kind=${message.kind} ` +
@@ -16149,18 +16241,24 @@ export class ChatController implements vscode.Disposable {
    * 不把路径变成 `file:`，也不把「本机同名文件存在」当成功；失败回 false，让调用方
    * 继续走最终提示。
    */
-  private async openHostAttachmentPath(sessionId: string, path: string): Promise<boolean> {
+  private async openHostAttachmentPath(sessionId: string, path: string, stillCurrent: () => boolean): Promise<boolean> {
     const access = this.hostFiles;
     const client = this.client;
     if (!access || !client) return false;
     const scope = this.scopes.get(sessionId);
-    if (scope?.workingDirectoryHost) return false;
+    const hostId = scope?.workingDirectoryHost?.id;
+    const hostGeneration = scope?.executionHostGeneration;
     const resolved = this.sessionFilePath(scope, path);
     try {
-      const stat = await access.stat(sessionId, resolved);
-      if (this.client !== client || this.hostFiles !== access ||
-          this.scopes.get(sessionId)?.workingDirectoryHost) return false;
-      const uri = remoteFileUri({ connectionId: access.connectionId, sessionId, path: stat.absolutePath });
+      const stat = await access.stat(sessionId, hostId === undefined ? { path: resolved } : { hostId, path: resolved });
+      if (!stillCurrent() || this.client !== client || this.hostFiles !== access ||
+          this.scopes.get(sessionId) !== scope || scope?.executionHostGeneration !== hostGeneration) return false;
+      const uri = remoteFileUri({
+        connectionId: access.connectionId,
+        sessionId,
+        path: stat.absolutePath,
+        ...(stat.hostId === undefined ? {} : { hostId: stat.hostId }),
+      });
       await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
       return true;
     } catch (error) {
@@ -16420,7 +16518,7 @@ export class ChatController implements vscode.Disposable {
     const currentTarget = resolveChangePath(root, diff.path);
     if (currentTarget !== undefined) {
       try {
-        const read = await access.readText(sessionId, currentTarget, {
+        const read = await access.readText(sessionId, { path: currentTarget }, {
           maxBytes: AGENT_DIFF_READ_LIMIT,
         });
         if (!stillCurrent()) return false; // 等待期间过期：不把旧文本铺进新视图
@@ -16528,13 +16626,22 @@ export class ChatController implements vscode.Disposable {
   ): Promise<Record<string, FileChangeKind>> {
     const access = context.access;
     if (!access || access.isClosed || !context.isCurrent()) return {};
-    if (this.scopes.get(sessionId)?.workingDirectoryHost) return {};
+    const scope = this.scopes.get(sessionId);
+    const hostId = scope?.workingDirectoryHost?.id;
+    const hostGeneration = scope?.executionHostGeneration;
+    const current = (): boolean =>
+      !access.isClosed && context.isCurrent() &&
+      this.scopes.get(sessionId) === scope && scope?.executionHostGeneration === hostGeneration;
     const entries = await Promise.all(
       paths.map(async (path): Promise<[string, FileChangeKind] | undefined> => {
         try {
-          const existence: FileExistence = await access.classify(sessionId, context.resolvePath(path));
+          const resolved = context.resolvePath(path);
+          const existence: FileExistence = await access.classify(
+            sessionId,
+            hostId === undefined ? { path: resolved } : { hostId, path: resolved },
+          );
           // 期间换了连接 / 重开了域：旧连接的存在性结论不能写进新域。
-          if (access.isClosed || !context.isCurrent() || this.scopes.get(sessionId)?.workingDirectoryHost) return undefined;
+          if (!current()) return undefined;
           const kind = fileChangeKind(existence);
           return kind ? [path, kind] : undefined;
         } catch {

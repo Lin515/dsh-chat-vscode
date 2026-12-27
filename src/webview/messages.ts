@@ -695,13 +695,29 @@ export const MESSAGES = {
   // 这里不替它断言「文件被删除」。
   hostOpenUnavailable: { zh: "Host 无法在桌面端打开此文件", en: "The Host could not open this file on the desktop" },
   fileAccessUnavailable: { zh: "无法访问此文件，请检查权限及连接状态", en: "Cannot access this file. Check permissions and the connection." },
-  remoteExecutionUnavailable: {
-    zh: "此会话正在远端执行主机上运行，无法在本机访问该文件",
-    en: "This session runs on a remote execution host, so this file is not available on this machine",
+  remoteChangesUnavailable: {
+    zh: "本轮改动快照只记录在 Host 本机，无法用于当前远端执行主机的文件对比",
+    en: "This turn's change snapshot was recorded on the Host's local filesystem and cannot be used for files on the current remote execution host",
+  },
+  remoteOriginalUnavailable: {
+    zh: "此文件位于远端执行主机，不能在本机打开可编辑原件；已改为打开只读副本。",
+    en: "This file is on a remote execution host, so it cannot be opened as an editable local original. A read-only copy is opened instead.",
+  },
+  remoteExternalUnavailable: {
+    zh: "此文件位于远端执行主机，不能用本机外部程序打开。",
+    en: "This file is on a remote execution host and cannot be opened with a local external app.",
+  },
+  remoteRevealUnavailable: {
+    zh: "此文件位于远端执行主机，无法在 Host 桌面中展开",
+    en: "This file is on a remote execution host and cannot be revealed on the Host desktop",
   },
   remoteLocalReferenceUnavailable: {
-    zh: "此会话正在远端执行主机上运行，不能添加本机文件引用",
-    en: "This session runs on a remote execution host, so local file references cannot be added",
+    zh: "当前执行主机不支持添加文件引用",
+    en: "File references cannot be added on the current execution host",
+  },
+  remoteReferenceHostMismatch: {
+    zh: "这个只读副本属于另一个执行主机，不能在当前会话中引用",
+    en: "This read-only copy belongs to a different execution host and cannot be referenced in this session",
   },
   /** 非本机连接或本机原件不可用时回退只读；Host 明确报缺失另走 `fileNotFound`。 */
   realFileUnavailable: {

@@ -38,6 +38,16 @@ class Fake implements HostFileTransport {
     if (failure) throw failure;
     const file = this.files[path];
     if (!file) throw { code: "workspace-file/not-found" };
+    if (method === "workspaceFiles/readBytes") {
+      return {
+        absolutePath: file.absolutePath ?? `/world/${path}`,
+        version: "v1",
+        bytes: file.size ?? file.bytes.byteLength,
+        offset: 0,
+        data: file.bytes,
+        eof: true,
+      } as T;
+    }
     return {
       absolutePath: file.absolutePath ?? `/world/${path}`,
       version: "v1",
@@ -205,5 +215,31 @@ console.log("local-images: 单图限额交给 Host 媒体路由 ✓");
   assert.strictEqual(result.failures["/world/fallback.png"], undefined);
 }
 console.log("local-images: Host 报非图片媒体类型时不由扩展名翻案 ✓");
+
+// ---------- 8. 远端主机图片：同 hostId 走 readBytes，绝不调用只读 Host 本机的 /api/file ----------
+{
+  const transport = new Fake({
+    "/srv/out/chart.png": { bytes: new Uint8Array([1, 2, 3]), absolutePath: "/srv/out/chart.png" },
+  });
+  const access = new HostFileAccess(transport);
+  const result = await readHostImages(access, "s1", ["out/chart.png"], (path) => `/srv/${path}`, "build");
+  assert.equal(result.urls["out/chart.png"], "data:image/png;base64,AQID", "扩展名只作无 MIME 时的展示线索");
+  assert.deepStrictEqual(result.failures, {});
+  assert.deepStrictEqual(transport.bytesCalls, [], "远端图片绝不调用 /api/file（它只有 Host 本机路径）");
+  assert.deepStrictEqual(transport.calls.map((call) => call.method), [
+    "workspaceFiles/stat",
+    "workspaceFiles/readBytes",
+  ]);
+  assert.deepStrictEqual(transport.calls[0]?.args, {
+    workspaceFileScopeId: "s1",
+    location: { path: "/srv/out/chart.png", hostId: "build" },
+  }, "stat 带显式主机与解析后的执行路径");
+  assert.deepStrictEqual(transport.calls[1]?.args, {
+    workspaceFileScopeId: "s1",
+    location: { path: "/srv/out/chart.png", hostId: "build" },
+    options: {},
+  }, "readBytes 沿用同一主机与 stat 的规范绝对路径");
+}
+console.log("local-images: 远端主机图片走二进制 RPC，不借本机媒体路由 ✓");
 
 console.log("\nlocal-images: all assertions passed");

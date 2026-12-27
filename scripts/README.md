@@ -107,12 +107,12 @@
 - [selection.test.ts](<selection.test.ts>) — 编辑器选区 → 行号区间（「下一行行首结束要少算一行」边界），以及芯片悬停预览的归一 / 截断 / 保留缩进。
 - [selectionContext.test.ts](<selectionContext.test.ts>) — 编辑器选区芯片：按会话执行目录折算、发送拼接、三档开关（含旧布尔迁移）、过期收起帧与中英文渲染（悬停查看完整发送引用和原文预览）。
 - [selectionDelivery.test.ts](<selectionDelivery.test.ts>) — 直接驱动宿主选区模块：首次补壳、占位的发送资格、已取出引用不随绑定或焦点改写，以及只读副本的目录与原连接复核。
-- [selectionSend.test.ts](<selectionSend.test.ts>) — 真控制器：芯片投递、恢复窗口迁移、防抖和收起、命令与引用隔离、发送前目标复核及失效回填、远端主机下的本机访问限制、空壳认领期间的草稿与附件保护及断线重发。
+- [selectionSend.test.ts](<selectionSend.test.ts>) — 真控制器：芯片投递、恢复窗口迁移、防抖和收起、命令与引用隔离、发送前目标复核及失效回填、执行主机世代与远端只读 hostId 打开、本机原件/外部程序/改动快照/reveal/引用限制、空壳认领期间的草稿与附件保护及断线重发。
 - [imageAttachments.test.ts](<imageAttachments.test.ts>) — 图片链路适配器侧：`attachmentId` → data URL 异步补字节。
 - [imageFiles.test.ts](<imageFiles.test.ts>) — 图片地址 → 字节与保存对话框默认文件名（扩展名按真实媒体类型）。
 - [imageRender.test.ts](<imageRender.test.ts>) — 会话图片渲染断言（服务端渲染出 HTML，覆盖三处来源）。
 - [imagePreview.test.ts](<imagePreview.test.ts>) — 原图浮层的缩放方向 / 上下限 / 光标锚定 / 拖动边界 / 复原端口，以及滚轮、指针、右键菜单与样式的接线。
-- [localImages.test.ts](<localImages.test.ts>) — 正文图片经执行世界 `stat` + 认证 `/api/file` 取字节：同形同名不读本机、根外/缺 cwd 交 Host、UNC/控制字符拒绝、权限未知不伪装删除、全部引用只限并发不截断、单图大小交 Host。
+- [localImages.test.ts](<localImages.test.ts>) — 正文图片经执行世界 `stat` + 认证 `/api/file` 取字节：同形同名不读本机、根外/缺 cwd 交 Host、UNC/控制字符拒绝、权限未知不伪装删除、全部引用只限并发不截断、单图大小交 Host、远端主机同 `hostId` 走 `readBytes` 不调用 `/api/file`。
 
 ### 视图与界面行为
 
@@ -208,7 +208,8 @@
 - [changesDiff.test.ts](<changesDiff.test.ts>) — 本轮快照对比（`/api/changes.diff`）的 hunk 校验、两侧文本拼装与「看改动」接线。
 - [produced.test.ts](<produced.test.ts>) — 「本轮产出文件」推导（`producedPath`，按成功的写类调用）。
 - [fileChange.test.ts](<fileChange.test.ts>) — 执行世界存在性三态、本机附件 source 边界、创建目录权威账本优先，以及 controller / provider 不再走本机 stat / git 的接线。
-- [remoteFiles.test.ts](<remoteFiles.test.ts>) — 执行世界文件访问：fake transport 驱动 stat / 分页 / 普通文件二进制 `readBytes`（offset/eof/完整性与 range 核对）/ 媒体 `/api/file`、连接关闭、权限不等于 absent、change feed 目标校验与资源地址身份。
+- [remoteFiles.test.ts](<remoteFiles.test.ts>) — 执行世界文件访问：fake transport 驱动 stat / 分页 / 普通文件二进制 `readBytes`（offset/eof/完整性与 range 核对）/ 媒体 `/api/file`、连接关闭、权限不等于 absent、change feed 目标校验、显式 `hostId` 路由（远端不重试平铺、watch 不发、授权/不可用不等于删除）与含主机的资源地址身份。
+- [hostFileRouting.test.ts](<hostFileRouting.test.ts>) — 显式 `hostId` 跨 stat / 分页 read / readBytes / classify / watch 的路由保真：字符串只作本机简写、坏主机不发送、远端不观察也不调用 `/api/file`，主机错误不伪装删除，资源地址区分主机。
 - [mediaRedirect.test.ts](<mediaRedirect.test.ts>) — `DshClient.getBytes` 对 Host 媒体路由的版本化 302：同源跟一次拿到字节、跨源与跳出 `/api/` 的目标整份拒绝且不泄露 cookie（本机 HTTP 对端驱动）。
 - [binaryRpc.test.ts](<binaryRpc.test.ts>) — Connection 二进制 RPC 的 multipart 解码：附件回填、嵌套路径，以及重复字段 / 重复 part / 原型链路径 / 非 null 占位 / 多余字段整份拒绝。
 - [remoteFileSync.test.ts](<remoteFileSync.test.ts>) — 只读资源观察核心的行为级回归：同版本 mtime 稳定、双 watch 引用计数、删除后 Created 恢复、权限不 Deleted、慢 stat 单飞与事件竞态、ready 补查、版本/timer 有界清理。
@@ -268,8 +269,8 @@
 - [historyDirectoryView.test.ts](<historyDirectoryView.test.ts>) — 历史抽屉的范围选项、当前范围显示，以及新 `history` 帧与旧列表帧的界面兼容。
 - [historyViewPreference.test.ts](<historyViewPreference.test.ts>) — 历史抽屉普通 / 归档视图的偏好默认值、存储降级、重新渲染恢复与切换接线。
 - [directoryPathKey.test.ts](<directoryPathKey.test.ts>) — 目录身份键：保留 POSIX `/` 与盘符根 `C:/`、Windows 形态忽略大小写、POSIX 保留大小写且不把反斜杠当分隔符。
-- [imageScopeHost.test.ts](<imageScopeHost.test.ts>) — 宿主按连接、会话和执行主机核对正文图片请求，拒绝跨范围读取及迟到结果。
-- [localImageResolve.test.ts](<localImageResolve.test.ts>) — 本地图片 loader 的范围隔离（含同目录换主机）/ 回帧 / 去重 / 迟到帧，以及回帧前浏览器失败不触发最终降级；组件 DOM 时序由受控浏览器回放。
+- [imageScopeHost.test.ts](<imageScopeHost.test.ts>) — 宿主按连接、会话和执行主机核对正文图片请求；远端主机图片带同一 `hostId` 走 `readBytes`、不调用 `/api/file`，跨范围及 A→B→A 迟到结果被拒。
+- [localImageResolve.test.ts](<localImageResolve.test.ts>) — 本地图片 loader 的范围隔离（含同目录换主机、A→B→A 回切的范围世代）/ 回帧 / 去重 / 迟到帧，以及回帧前浏览器失败不触发最终降级；组件 DOM 时序由受控浏览器回放。
 - [trajectoryPre.test.ts](<trajectoryPre.test.ts>) — 轨迹原文呈现的默认不换行、渲染不写偏好以及复制与换行入口。
 - [trajectoryPromptDiff.test.ts](<trajectoryPromptDiff.test.ts>) — 系统提示词和工具目录的行级差分、上下文窗口与相同内容省略规则。
 - [sessionLog.test.ts](<sessionLog.test.ts>) — 受控合成 zstd 材料上的字节与路径入口对照、帧内部魔数以及非零字节视图边界；不读取用户日志。

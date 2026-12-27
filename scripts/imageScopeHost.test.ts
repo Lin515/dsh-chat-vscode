@@ -31,6 +31,7 @@ interface Harness {
     sessionId: string;
     workingDirectory?: string;
     workingDirectoryHost?: { readonly id: string; readonly cwd: string };
+    executionHostGeneration?: number;
   };
   log(message: string): void;
   snapshotFor(viewId: string): object;
@@ -46,18 +47,33 @@ function deferred() {
 }
 function fakeClient(gate?: { entered: ReturnType<typeof deferred>; released: ReturnType<typeof deferred> }) {
   let reads = 0;
+  let mediaReads = 0;
   const paths: string[] = [];
+  const locations: { method: string; path: string | undefined; hostId: string | undefined }[] = [];
   return {
     get reads() { return reads; },
+    get mediaReads() { return mediaReads; },
     paths,
-    async request(_method: string, params: { location?: { path?: string }; path?: unknown }) {
+    locations,
+    async request(_method: string, params: { location?: { path?: string; hostId?: string }; path?: unknown }) {
       assert.equal("path" in params, false, "0.4.0-alpha.2 起不再发送平铺 path");
       assert.equal(typeof params.location?.path, "string", "路径放在 location.path");
       paths.push(params.location!.path!);
+      locations.push({ method: _method, path: params.location?.path, hostId: params.location?.hostId });
       reads++;
+      if (_method === "workspaceFiles/readBytes") {
+        gate?.entered.resolve();
+        if (gate) await gate.released.promise;
+        return {
+          absolutePath: "/world/chart.png", version: "v1", bytes: 3, offset: 0,
+          data: new Uint8Array([1, 2, 3]), eof: true,
+        };
+      }
+      assert.equal(_method, "workspaceFiles/stat");
       return { absolutePath: "/world/chart.png", version: "v1", bytes: 3 };
     },
     async getBytes() {
+      mediaReads++;
       gate?.entered.resolve();
       if (gate) await gate.released.promise;
       return { bytes: new Uint8Array([1, 2, 3]), mediaType: "image/png" };
@@ -145,35 +161,43 @@ assert.equal(response.connectionId, pendingId);
 assert.deepEqual(response.urls, {}, "迟到结果只结算原请求，不能泄漏旧图片字节");
 console.log("image-scope-host: 在途换代后原请求结算但不回旧字节 ✓");
 
-// 远端执行主机：同名 cwd 也拒绝读取；在途读取期间切到远端主机，迟到字节同样丢弃。
+// 远端执行主机：带 hostId 走 workspaceFiles/readBytes，不调用本机 /api/file；A→B→A 迟到丢弃。
 {
   const remoteClient = fakeClient();
   c.adoptClient(remoteClient);
   const remoteAccess = c.hostFiles!;
-  const before = frames.length;
-  scope.workingDirectoryHost = { id: "build", cwd: scope.workingDirectory! };
+  scope.workingDirectoryHost = { id: "build", cwd: "/execution" };
+  scope.executionHostGeneration = (scope.executionHostGeneration ?? 0) + 1;
   await c.handle({ ...request, requestId: 5, connectionId: remoteAccess.connectionId }, "v1");
   let response = frames.at(-1) as ImageFrame;
   assert.equal(response.requestId, 5);
-  assert.deepEqual(response.urls, {}, "远端执行主机不返回本机图片字节");
-  assert.equal(remoteClient.reads, 0, "远端执行主机不调用本机后端 stat 或读取");
-  assert.equal(frames.slice(before).some((frame) => frame.type === "images/scope"), false, "拒绝读取不额外换代");
+  assert.equal(response.urls["chart.png"], "data:image/png;base64,AQID", "远端执行主机按主机字节返回图片");
+  const statCall = remoteClient.locations.find((item) => item.method === "workspaceFiles/stat");
+  const bytesCall = remoteClient.locations.find((item) => item.method === "workspaceFiles/readBytes");
+  assert.equal(statCall?.hostId, "build", "远端图片 stat 带显式主机");
+  assert.equal(statCall?.path, "/execution/chart.png");
+  assert.equal(bytesCall?.hostId, "build", "远端图片字节沿用同一主机");
+  assert.equal(bytesCall?.path, "/world/chart.png", "远端图片字节按 stat 的规范绝对路径读取");
+  assert.equal(remoteClient.mediaReads, 0, "远端图片不调用只服务 Host 本机的 /api/file");
 
   const gate = { entered: deferred(), released: deferred() };
   c.adoptClient(fakeClient(gate));
   const gatedAccess = c.hostFiles!;
-  scope.workingDirectoryHost = undefined;
   const pending = c.handle({ ...request, requestId: 6, connectionId: gatedAccess.connectionId }, "v1");
   await gate.entered.promise;
-  scope.workingDirectoryHost = { id: "build", cwd: scope.workingDirectory! };
+  scope.workingDirectoryHost = { id: "other", cwd: "/execution" };
+  scope.executionHostGeneration += 1;
+  scope.workingDirectoryHost = { id: "build", cwd: "/execution" };
+  scope.executionHostGeneration += 1;
   gate.released.resolve();
   await pending;
   response = frames.at(-1) as ImageFrame;
   assert.equal(response.requestId, 6);
-  assert.deepEqual(response.urls, {}, "读取期间切到远端主机，迟到结果只结算原请求且不回字节");
+  assert.deepEqual(response.urls, {}, "A→B→A 同 cwd 回到原主机，迟到字节也因世代不同被丢弃");
   scope.workingDirectoryHost = undefined;
+  scope.executionHostGeneration += 1;
 }
-console.log("image-scope-host: 远端执行主机同名 cwd 拒绝读取，在途切换丢弃迟到字节 ✓");
+console.log("image-scope-host: 远端 hostId 图片走二进制 RPC，A→B→A 迟到结果丢弃 ✓");
 
 // 该夹具绕过构造器；补齐 ready 使用的偏好初值和真实结果观察器。
 const emptyPreferenceStorage = { get: () => undefined, update: async () => undefined };

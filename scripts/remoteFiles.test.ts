@@ -702,6 +702,86 @@ console.log("remote-files: change feed 目标绑定 / 错误不删除 ✓");
 }
 console.log("remote-files: changes 流首帧前协商、首帧后只报 error、dispose 静默 ✓");
 
+// ---------- 8c. 显式 hostId 路由：不改写形状、不在远端 watch、错误不伪装删除 ----------
+{
+  const transport = new FakeTransport(() => stat("/srv/a.ts", 3));
+  const access = new HostFileAccess(transport);
+  const remote = await access.stat("s1", { hostId: "build", path: "/srv/a.ts" });
+  assert.equal(remote.hostId, "build", "Host 接受的显式主机进入 stat 结果");
+  assert.deepStrictEqual(transport.calls[0], {
+    method: "workspaceFiles/stat",
+    args: { workspaceFileScopeId: "s1", location: { path: "/srv/a.ts", hostId: "build" } },
+  });
+  const local = await access.stat("s1", "/local/a.ts");
+  assert.equal(local.hostId, undefined);
+  assert.deepStrictEqual(transport.calls[1]?.args, {
+    workspaceFileScopeId: "s1",
+    location: { path: "/local/a.ts" },
+  }, "字符串简写只用于本机，不带 hostId 字段");
+  const beforeInvalid = transport.calls.length;
+  for (const bad of ["", "a\0b"]) {
+    await assert.rejects(
+      () => access.stat("s1", { hostId: bad, path: "/srv/a.ts" }),
+      (error: unknown) => error instanceof HostFileError && error.reason === "unknown" && error.code === "gateway/bad-request",
+    );
+  }
+  assert.equal(transport.calls.length, beforeInvalid, "坏 hostId 在发送前拒绝，绝不落到本机");
+  assert.equal(
+    access.watch("s1", { hostId: "build", path: "/srv/a.ts" }, "/srv/a.ts", () => {}),
+    undefined,
+    "远端主机不发送必然 watch-unsupported 的流",
+  );
+  assert.equal(transport.watchCalls.length, 0);
+}
+{
+  // 先在本机协商成 flat，再调远端：远端仍首选 location，失败也不得重试平铺。
+  const transport = new FakeTransport((_method, args) => {
+    if ("path" in args) return stat("/local/a.ts");
+    throw { code: "gateway/arguments-invalid", message: "bad args" };
+  });
+  const access = new HostFileAccess(transport);
+  await access.stat("s1", "/local/a.ts");
+  assert.equal(transport.calls.length, 2, "本机旧 Host 仍可协商平铺形状");
+  await assert.rejects(
+    () => access.stat("s1", { hostId: "build", path: "/srv/a.ts" }),
+    (error: unknown) => error instanceof HostFileError && error.code === "gateway/arguments-invalid",
+  );
+  assert.equal(transport.calls.length, 3, "远端 arguments-invalid 不再重试旧形状");
+  assert.equal("path" in (transport.calls[2]!.args as object), false);
+  assert.deepStrictEqual(transport.calls[2]!.args, {
+    workspaceFileScopeId: "s1",
+    location: { path: "/srv/a.ts", hostId: "build" },
+  });
+}
+{
+  const denied = new HostFileAccess(new FakeTransport(() => {
+    throw { code: "workspace-file/host-not-authorized", message: "not authorized" };
+  }));
+  assert.equal(await denied.classify("s1", { hostId: "build", path: "/srv/a.ts" }), "unknown");
+  await assert.rejects(
+    () => denied.stat("s1", { hostId: "build", path: "/srv/a.ts" }),
+    (error: unknown) => error instanceof HostFileError && error.reason === "denied" && error.existence === "unknown",
+  );
+  const unavailable = new HostFileAccess(new FakeTransport(() => {
+    throw { code: "workspace-file/host-unavailable", message: "cannot verify host" };
+  }));
+  assert.equal(await unavailable.classify("s1", "/local/a.ts"), "unknown", "本机请求的 host-unavailable 也不能判删除");
+  assert.equal(await unavailable.classify("s1", { hostId: "build", path: "/srv/a.ts" }), "unknown");
+}
+{
+  const transport = new FakeTransport(() => stat("/srv/a.png", 3));
+  transport.bytes = { bytes: new Uint8Array([1]), mediaType: "image/png" };
+  const access = new HostFileAccess(transport);
+  const remote = await access.stat("s1", { hostId: "build", path: "/srv/a.png" });
+  await assert.rejects(
+    () => access.readBytesAt(remote, "/srv/a.png"),
+    (error: unknown) => error instanceof HostFileError && error.reason === "unsupported" &&
+      error.code === "workspace-file/host-media-unsupported",
+  );
+  assert.deepStrictEqual(transport.bytesCalls, [], "带 hostId 的 stat 绝不改走 Host 本机媒体路由");
+}
+console.log("remote-files: hostId 显式路由、失败不回退平铺、授权/不可用不等于删除 ✓");
+
 // ---------- 9. URI 身份 ----------
 {
   const a = { connectionId: "c1", sessionId: "s1", path: "/w/a.ts" };
@@ -718,11 +798,25 @@ console.log("remote-files: changes 流首帧前协商、首帧后只报 error、
     "会话身份必须进入资源地址",
   );
   assert.strictEqual(decodeRemoteFileAddress("not-base64!?"), undefined);
+  const hosted = { ...a, hostId: "build" };
+  const hostedToken = encodeRemoteFileAddress(hosted);
+  assert.deepStrictEqual(decodeRemoteFileAddress(hostedToken), hosted);
+  assert.notStrictEqual(hostedToken, token, "主机身份必须进入资源地址");
+  assert.notStrictEqual(
+    encodeRemoteFileAddress({ ...hosted, hostId: "other" }),
+    hostedToken,
+    "同连接同会话同路径的另一主机不能共享资源地址",
+  );
+  assert.strictEqual(
+    decodeRemoteFileAddress(Buffer.from(JSON.stringify({ c: "c1", s: "s1", p: "/w/a.ts", h: "" })).toString("base64url")),
+    undefined,
+    "空 hostId 的损坏资源地址不能降级成本机",
+  );
   assert.strictEqual(remoteFileBasename("C:\\w\\a.ts"), "a.ts");
   assert.strictEqual(remoteFileBasename("/w/a.ts"), "a.ts");
   assert.strictEqual(remoteFileBasename("/"), "file");
 }
-console.log("remote-files: 资源地址绑定连接+会话+路径 ✓");
+console.log("remote-files: 资源地址绑定连接+会话+主机+路径 ✓");
 
 assert.throws(
   () => {

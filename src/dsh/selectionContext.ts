@@ -165,6 +165,9 @@ export class SelectionContext {
     // 自动引用不能拿同名路径去指另一个执行世界。
     if (view.hostId) return this.clear("执行主机不是本机，不能引用本机文件");
     if (facts.remoteFile) {
+      // 本地执行世界只接受不带 hostId 的旧/本机副本；回到本机后不能拿远端主机的
+      // 同名路径重新折成本地引用，反之远端主机上的编辑器选区仍由上一条拒绝。
+      if (facts.remoteFile.hostId !== undefined) return this.clear("只读副本属于远端执行主机");
       const { sessionId, connectionId, path } = facts.remoteFile;
       if (sessionId !== view.sessionId || !this.host.connectionCurrent(connectionId)) {
         return this.clear("只读副本不属于活动会话或原连接已失效");

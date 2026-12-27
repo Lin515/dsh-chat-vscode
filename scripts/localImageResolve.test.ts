@@ -277,4 +277,26 @@ console.log("local-image-resolve: 回帧只认本次问过的键 ✓");
 }
 console.log("local-image-resolve: 执行主机 hostId 同 cwd 换代、清缓存与迟到帧拒收 ✓");
 
+// A→B→A 回到相同 hostId + cwd：旧 A 的迟到回帧仍不能写进新 A 的缓存。
+{
+  push({ type: "patch", patch: { workingDirectoryHost: { id: "host-a", cwd: "/srv" } } });
+  const stale = resolveLocalImage("roundtrip.png");
+  const staleRequest = lastRequest();
+  push({ type: "patch", patch: { workingDirectoryHost: { id: "host-b", cwd: "/srv" } } });
+  assert.equal(await stale, undefined, "离开 A 时旧请求结算为空");
+  push({ type: "patch", patch: { workingDirectoryHost: { id: "host-a", cwd: "/srv" } } });
+  const fresh = resolveLocalImage("roundtrip.png");
+  const freshRequest = lastRequest();
+  assert.notEqual(freshRequest.requestId, staleRequest.requestId, "回到同一主机仍须重新请求");
+  push({ ...staleRequest, type: "images/resolved", urls: { "roundtrip.png": PNG2 } });
+  await settle();
+  push({ ...freshRequest, type: "images/resolved", urls: { "roundtrip.png": PNG } });
+  assert.equal(await fresh, PNG, "回到 A 只认回到 A 后发出的请求结果");
+  const count = sent.length;
+  assert.equal(await resolveLocalImage("roundtrip.png"), PNG);
+  assert.equal(sent.length, count, "A→B→A 后新缓存仍会命中");
+  push({ type: "patch", patch: { workingDirectoryHost: null } });
+}
+console.log("local-image-resolve: A→B→A 同 cwd 回切仍用新范围世代拒收旧帧 ✓");
+
 console.log("\nlocal-image-resolve: all assertions passed");
