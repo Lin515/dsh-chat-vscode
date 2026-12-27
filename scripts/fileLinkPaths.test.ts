@@ -259,10 +259,12 @@ console.log("fileLinkPaths: 渲染 href 保真、悬停按执行世界归一 ✓
     /message\.link === true \? this\.sessionFilePath\(scope, message\.path\) : message\.path/.test(controller),
     "正文链接仍交给 sessionFilePath 解析（帧里的原始拼写不可信）",
   );
+  const statTarget = method("async statOpenTarget");
   assert.ok(
-    /const target = await this\.statOpenTarget\(access, sessionId, openPath,/.test(controller) &&
-      /access\.stat\(sessionId, path\)/.test(controller),
-    "归一后的目标仍交给执行世界 stat（statOpenTarget → access.stat），不直接当成本机文件",
+    /const target = await this\.statOpenTarget\(access, sessionId, openPath, [^;]+, hostId\)/.test(controller) &&
+      statTarget.includes("access.stat(sessionId, location(path))") &&
+      statTarget.includes("access.stat(sessionId, location(split.path))"),
+    "归一后的目标与拆行号重试均按会话执行主机 stat，不直接当成本机文件",
   );
 }
 console.log("fileLinkPaths: 宿主打开 / 展开同一条规则，仍走执行世界读取 ✓");
