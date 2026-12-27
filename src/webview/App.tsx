@@ -75,7 +75,7 @@ import {
 } from "./workspaceEntry";
 import { SessionMark, sessionMarkKind } from "./sessionMark";
 import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
-import { MediaContext } from "./mediaControls";
+import { MediaContext, stopReading } from "./mediaControls";
 import { CommandLinksContext, type CommandMenuRequest } from "./commandLinks";
 import type { SubagentTreeView, SubagentView } from "../shared/chat";
 
@@ -1197,6 +1197,7 @@ export function App() {
   };
 
   const media = useMemo(() => ({ features: state.mediaFeatures, sessionId: state.session?.id }), [state.mediaFeatures, state.session?.id]);
+  useEffect(() => () => stopReading(), [media.sessionId, media.features?.readAloud]);
 
   return (
     <FileOpenPolicyContext.Provider value={fileOpen}>

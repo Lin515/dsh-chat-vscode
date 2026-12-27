@@ -1505,6 +1505,10 @@ export const MESSAGES = {
   voiceCaptureFailed: { zh: "无法录音。请检查系统默认麦克风和访问权限。", en: "Could not record audio. Check the system default microphone and its permissions." },
   voiceLocalUnavailable: { zh: "找不到本机录音组件。macOS 和 Linux 需要在 PATH 中提供 FFmpeg。", en: "The local recorder is unavailable. On macOS and Linux, FFmpeg must be on PATH." },
   voiceBusy: { zh: "另一个聊天视图正在录音。", en: "Another chat view is recording." },
+  readAloud: { zh: "朗读回复", en: "Read reply aloud" },
+  readAloudUnavailable: { zh: "朗读服务尚未就绪。请检查 DSH 中的朗读设置。", en: "Read-aloud is not ready. Check the read-aloud settings in DSH." },
+  readAloudStop: { zh: "停止朗读", en: "Stop reading aloud" },
+  readAloudFailed: { zh: "无法朗读这条回复。", en: "Could not read this reply aloud." },
   copied: { zh: "已复制到剪贴板", en: "Copied to clipboard" },
   // 会话正文右键菜单的两条（自绘，见 `webview/contextMenu.ts`）
   quoteSelection: { zh: "引用", en: "Quote" },

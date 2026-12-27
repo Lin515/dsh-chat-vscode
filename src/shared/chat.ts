@@ -748,6 +748,8 @@ export interface MessageView {
   endedAt?: number;
   /** 用户消息正文（助手正文在 segments 里）。 */
   text?: string;
+  /** 最后一段已结算的正文所属的 DSH 消息标识，不是扩展合并后的轮次标识。 */
+  readingMessageId?: string;
   /**
    * 这条用户消息里**被服务端折成 `@标题`** 的对话引用（`MessageSessionRef`）。
    *

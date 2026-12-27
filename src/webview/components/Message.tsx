@@ -7,6 +7,7 @@ import { fileLinkPort, type FileLinkPort } from "../fileLinks";
 import { READ_FILE_INTENT, type MarkdownFileOpenPort } from "../fileOpenPort";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { IconBranch } from "../icons";
+import { ReadAloudButton } from "../mediaControls";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { ImageGallery, LocalImageGallery, type ImageSource } from "./Images";
@@ -869,6 +870,7 @@ export const Message = memo(function Message({
           {replyText.trim() !== "" ? (
             <CopyButton text={replyText} title={texts.copy} size={14} />
           ) : null}
+          {replyText.trim() !== "" && message.readingMessageId ? <ReadAloudButton messageId={message.readingMessageId} /> : null}
           {/* 轮尾「用时 X」胶囊：官方把它挂在操作条的 usageAction 槽里（最新一轮常显、
               其余轮悬停出现），点开是「本轮总用时 / 输出速度 / 首 token 用时」明细。
               只在轮次结束后有数据（`turnStats` 由 turn/end 写入）。 */}

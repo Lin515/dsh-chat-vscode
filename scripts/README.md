@@ -21,7 +21,7 @@
 
 ### 会话主链路与协议适配
 
-- [mediaFeatures.test.ts](<mediaFeatures.test.ts>) — 官方语音输入端点、本机录音收尾和视图隔离；使用合成 PCM，不调用模型。
+- [mediaFeatures.test.ts](<mediaFeatures.test.ts>) — 官方语音端点、本机录音收尾、视图隔离和分段朗读；使用合成 PCM，不调用模型。
 - [wire.test.ts](<wire.test.ts>) — 过线语义：宿主 → webview 的帧被 JSON 序列化会丢 `undefined` 键，清空字段必须发 `null`。
 - [subagentContract.test.ts](<subagentContract.test.ts>) — 子代理续发与停止的新旧契约协商、升级回滚及拒绝重试边界；仅本地 HTTP stub。
 - [sessionFollow.test.ts](<sessionFollow.test.ts>) — 跟随请求显式激活会话，与官方界面保持一致，同时兼容旧服务端忽略未知字段的行为。

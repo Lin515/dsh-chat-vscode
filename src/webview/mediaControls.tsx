@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MediaFeatures, MediaFrame } from "../shared/mediaFeatures";
 import { post, subscribe } from "./bridge";
-import { IconMicrophone, IconStop } from "./icons";
+import { IconMicrophone, IconSpeaker, IconStop } from "./icons";
 import { useTexts } from "./texts";
 
 let sequence = 0;
@@ -80,4 +80,92 @@ export function useVoiceInput(enabled: boolean) {
       </div>
     ) : null,
   };
+}
+
+type Playing = { id: number; key: string; context: AudioContext; end: number; timer?: ReturnType<typeof setTimeout>; unsubscribe: () => void };
+let playing: Playing | undefined;
+let failedKey: string | undefined;
+const listeners = new Set<() => void>();
+const notify = () => { for (const listener of listeners) listener(); };
+const subscribePlayer = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+/** 一个面板仅播放一条回复；停止时音频队列、段定时器和服务端流同时释放。 */
+export function stopReading(): void {
+  const current = playing;
+  playing = undefined;
+  failedKey = undefined;
+  if (current) {
+    current.unsubscribe();
+    clearTimeout(current.timer);
+    post({ type: "media/cancel", id: current.id });
+    void current.context.close().catch(() => {});
+  }
+  notify();
+}
+
+function startReading(sessionId: string, messageId: string, key: string) {
+  stopReading();
+  const fail = () => { stopReading(); failedKey = key; notify(); };
+  try {
+    const context = new AudioContext();
+    const id = ++sequence;
+    const current: Playing = { id, key, context, end: 0, unsubscribe: () => {} };
+    playing = current;
+    current.unsubscribe = subscribe((frame) => {
+      if (!("id" in frame) || frame.id !== id || playing !== current) return;
+      if (frame.type === "media/audio") {
+        try {
+          const bytes = Uint8Array.from(atob(frame.pcm), (char) => char.charCodeAt(0));
+          if (!bytes.length || bytes.length % 2) throw new Error("Invalid PCM frame");
+          const samples = new DataView(bytes.buffer);
+          const audio = context.createBuffer(1, bytes.length / 2, frame.sampleRate);
+          const channel = audio.getChannelData(0);
+          for (let at = 0; at < channel.length; at++) channel[at] = samples.getInt16(at * 2, true) / 32768;
+          const node = context.createBufferSource();
+          node.buffer = audio;
+          node.connect(context.destination);
+          node.onended = () => node.disconnect();
+          const startAt = current.end > context.currentTime ? current.end : context.currentTime + 0.03;
+          node.start(startAt);
+          current.end = startAt + audio.duration;
+        } catch { fail(); }
+      } else if (frame.type === "media/readSegment") {
+        const wait = () => {
+          if (playing !== current) return;
+          const delay = (current.end - context.currentTime) * 1000 - (frame.more ? frame.dispatchBelowMs : 0);
+          if (delay > 0) current.timer = setTimeout(wait, Math.max(20, delay));
+          else if (frame.more) post({ type: "media/readNext", id });
+          else stopReading();
+        };
+        wait();
+      } else if (frame.type === "media/readFailed") fail();
+      else if (frame.type === "media/cancelled") stopReading();
+    });
+    notify();
+    void context.resume().then(() => {
+      if (playing === current) post({ type: "media/read", id, sessionId, messageId });
+    }, () => { if (playing === current) fail(); });
+  } catch { fail(); }
+}
+
+export function ReadAloudButton({ messageId }: { messageId: string }) {
+  const { features, sessionId } = useContext(MediaContext);
+  const texts = useTexts();
+  const key = JSON.stringify([sessionId, messageId]);
+  const state = useSyncExternalStore(subscribePlayer, () => playing?.key === key ? "playing" : failedKey === key ? "failed" : "idle");
+  if (!sessionId || (features?.readAloud === undefined && state !== "playing")) return null;
+  const unavailable = features?.readAloud !== "ready" && state !== "playing";
+  const title = state === "playing" ? texts.readAloudStop : unavailable ? texts.readAloudUnavailable : texts.readAloud;
+  return <>
+    {state === "failed" ? <span className="media-status" role="status" title={texts.readAloudFailed}>{texts.readAloudFailed}</span> : null}
+    <span title={title}>
+      <button type="button" className={`icon-btn${state === "playing" ? " is-active" : ""}`}
+        aria-label={title} disabled={unavailable} onClick={() => state === "playing" ? stopReading() : startReading(sessionId, messageId, key)}>
+        {state === "playing" ? <IconStop size={14} /> : <IconSpeaker size={14} />}
+      </button>
+    </span>
+  </>;
 }

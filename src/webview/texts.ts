@@ -45,6 +45,10 @@ export interface Texts {
   voiceCaptureFailed: string;
   voiceLocalUnavailable: string;
   voiceBusy: string;
+  readAloud: string;
+  readAloudUnavailable: string;
+  readAloudStop: string;
+  readAloudFailed: string;
   commandGoalDescription: string;
   commandPlanDescription: string;
   commandFeedbackDescription: string;

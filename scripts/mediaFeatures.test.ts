@@ -1,7 +1,8 @@
 /** 官方可选能力的离线回归；录音用合成 PCM，不打开麦克风，不连接 DSH 或模型。 */
 import assert from "node:assert/strict";
+import { SessionAdapter } from "../src/dsh/adapter";
 import type { DshClient } from "../src/dsh/client";
-import { allowsVoiceInput, OfficialMedia, speechCatalog } from "../src/dsh/mediaFeatures";
+import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog } from "../src/dsh/mediaFeatures";
 import { captureMicrophoneProcess, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
 import type { MediaFrame } from "../src/shared/mediaFeatures";
 
@@ -9,12 +10,14 @@ const speech = {
   maxAudioBytes: 4 * 1024 * 1024, maxDurationSeconds: 120,
   providers: [{ id: "local", preparation: { phase: "standby" } }], selection: { providerId: "local", language: "auto" },
 };
+const plan = { seq: 12, segments: [{ start: 0, end: 25 }, { start: 25, end: 50 }], dispatchBelowMs: 1500, sampleRate: 24000, voice: "voice" };
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 assert.equal(speechCatalog(speech)?.status, "ready");
 assert.equal(speechCatalog({ ...speech, providers: [] })?.status, "unavailable");
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: -1 }), undefined);
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: 32044 })?.capture?.maxSeconds, 1);
+assert.equal(readingPlan({ ...plan, segments: [{ start: 3, end: 4 }, { start: 2, end: 9 }] }), undefined);
 assert.equal(allowsVoiceInput("internal", "http://127.0.0.1:6001"), true);
 assert.equal(allowsVoiceInput("desktop", "https://127.0.0.1:6001"), true);
 assert.equal(allowsVoiceInput("external", "https://127.0.0.1:6001"), true);
@@ -22,18 +25,30 @@ for (const url of ["http://localhost:6001", "http://127.0.0.2", "https://[::1]",
   assert.equal(allowsVoiceInput("external", url), false, url);
 }
 
+const adapter = new SessionAdapter(() => {});
+adapter.applyEvent({ type: "turn/start", data: { turn: 1 }, time: 1, seq: 1 });
+adapter.applyEvent({ type: "assistant/message", data: { turn: 1, step: 1, message: {
+  id: "durable-message", role: "assistant", content: [{ type: "text", text: "Reply" }],
+} }, time: 2, seq: 2 });
+adapter.applyEvent({ type: "assistant/message", data: { turn: 1, step: 2, message: {
+  id: "no-reply", role: "assistant", content: [{ type: "reasoning", text: "Reasoning" }],
+} }, time: 3, seq: 3 });
+const reply = adapter.snapshotMessages().find((message) => message.role === "assistant");
+assert.equal(reply?.readingMessageId, "durable-message");
+assert.notEqual(reply?.id, reply?.readingMessageId);
+
 type Callbacks = Parameters<DshClient["openStream"]>[2];
 const frames: MediaFrame[] = [];
 const hits: { endpoint: string; args: unknown; signal?: AbortSignal }[] = [];
 const streams: { endpoint: string; callbacks: Callbacks; cancelled: boolean }[] = [];
-const session = "session";
+let session: string | undefined = "session";
 const inserts: { view: string; text: string }[] = [];
 const recordings: NativeRecordingOptions[] = [];
 const wave = encodeMicrophoneWave(Buffer.from([1, 2, 3, 4, 255]));
 let releaseTranscript: ((text: string) => void) | undefined;
 const media = new OfficialMedia({
   publish: () => {}, emit: (_view, frame) => frames.push(frame), session: () => session,
-  insert: (view, text) => { inserts.push({ view, text }); },
+  canRead: (_session, id) => id === "durable-message", insert: (view, text) => { inserts.push({ view, text }); },
   record: (options) => {
     recordings.push(options);
     return new Promise((resolve, reject) => {
@@ -52,6 +67,7 @@ const client: Pick<DshClient, "openStream" | "request"> = {
   },
   async request<T>(endpoint: string, args: Record<string, unknown>, _timeout?: number, signal?: AbortSignal) {
     hits.push({ endpoint, args, signal });
+    if (endpoint === "readAloud/plan") return plan as T;
     if (endpoint === "speech/transcribe") return await new Promise<{ text: string }>((resolve) => {
       releaseTranscript = (text) => resolve({ text });
     }) as T;
@@ -69,6 +85,8 @@ assert.equal(recordings.length, 0);
 media.refresh();
 await settle();
 streams.findLast((stream) => stream.endpoint === "speech/follow")!.callbacks.onItem(speech);
+streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
+assert.equal(media.snapshot().readAloud, "ready");
 assert.equal(media.snapshot().voice, "ready");
 
 media.handle("view", { type: "media/record", id: 11 });
@@ -108,17 +126,39 @@ await settle();
 assert.equal(hits.at(-1)?.signal?.aborted, true);
 assert.equal(inserts.length, 1);
 
+media.handle("view", { type: "media/read", id: 2, sessionId: "session", messageId: "virtual-turn" });
+assert.equal(hits.some(({ endpoint }) => endpoint === "readAloud/plan"), false);
+media.handle("view", { type: "media/read", id: 3, sessionId: "session", messageId: "durable-message" });
+await settle();
+assert.deepEqual(hits.find(({ endpoint }) => endpoint === "readAloud/plan")?.args,
+  { target: { sessionId: "session", messageId: "durable-message" } });
+assert.deepEqual(hits.at(-1)?.args, { request: { sessionId: "session", messageId: "durable-message", seq: 12, voice: "voice", start: 0, end: 25 } });
+const first = streams.at(-1)!;
+first.callbacks.onItem({ pcm: "AAA=" });
+first.callbacks.onEnd?.();
+assert.deepEqual(frames.at(-1), { type: "media/readSegment", id: 3, more: true, dispatchBelowMs: 1500 });
+assert.equal(hits.filter(({ endpoint }) => endpoint === "readAloud/synthesize").length, 1);
+media.handle("view", { type: "media/readNext", id: 3 });
+assert.equal(hits.filter(({ endpoint }) => endpoint === "readAloud/synthesize").length, 2);
+const second = streams.at(-1)!;
+
+session = "another";
+media.release("view", true);
+assert.equal(second.cancelled, true);
 media.close();
 assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), {});
 const callsBeforeRemote = hits.length;
 media.connect(client, allowsVoiceInput("external", "https://example.org"));
 await settle();
+streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
 assert.equal(media.snapshot().voice, undefined);
+assert.equal(media.snapshot().readAloud, "ready");
 media.handle("view", { type: "media/record", id: 15 });
 await settle();
 assert.ok(!hits.slice(callsBeforeRemote).some(({ endpoint }) => endpoint.startsWith("speech/")));
 assert.equal(recordings.length, 3);
 media.close();
+
 // 真实无窗口子进程用合成 PCM 验证收尾、强制取消、上限和无设备错误。
 assert.equal(wave.toString("ascii", 0, 4), "RIFF");
 assert.equal(wave.readUInt32LE(4), 40);
@@ -136,4 +176,4 @@ const live = { ...options, stop: new AbortController().signal, started: () => {}
 assert.deepEqual([...await captureMicrophoneProcess(process.execPath, ["-e", "process.stdout.write(Buffer.alloc(32, 1));"], 4, live)], [1, 1, 1, 1]);
 await assert.rejects(captureMicrophoneProcess("dsh-chat-missing-microphone-fixture", [], 4, live), MicrophoneUnavailable);
 await assert.rejects(captureMicrophoneProcess(process.execPath, ["-e", startChild], 4, { ...live, started: () => abort.abort() }), { name: "AbortError" });
-console.log("官方语音输入：本机录音收尾、连接与视图隔离、后端选择通过");
+console.log("官方语音：本机录音收尾、连接与会话隔离、后端选择、分段朗读通过");

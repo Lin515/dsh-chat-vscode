@@ -250,6 +250,12 @@ export const IconMicrophone = (p: IconProps) => (
   </Icon>
 );
 
+export const IconSpeaker = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 9h4l5-4v14l-5-4H3zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12" />
+  </Icon>
+);
+
 export const IconSend = (p: IconProps) => (
   <Icon {...p}>
     <path d="M4 12h16" />

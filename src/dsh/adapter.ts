@@ -2602,6 +2602,9 @@ export class SessionAdapter {
     if (at < 0) at = message.segments.length;
 
     const content = Array.isArray(wire?.content) ? (wire!.content as ContentBlock[]) : [];
+    if (content.some((block) => block.type === "text" && block.text.trim() !== "")) {
+      message.readingMessageId = typeof wire?.id === "string" && wire.id ? wire.id : undefined;
+    }
     for (const block of content) {
       if (block.type === "text" || block.type === "reasoning") {
         /**

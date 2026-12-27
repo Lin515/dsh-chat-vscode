@@ -4,12 +4,13 @@ import type { MediaFeatures, MediaFrame, MediaRequest } from "../shared/mediaFea
 import { MicrophoneUnavailable, type NativeRecordingOptions } from "./nativeMicrophone";
 
 type Client = Pick<DshClient, "openStream" | "request">;
-type Job = { type: MediaRequest["type"]; abort: AbortController; stop?: AbortController };
+type Job = { type: MediaRequest["type"]; abort: AbortController; next?: () => void; stop?: AbortController };
 type Capture = { maxBytes: number; maxSeconds: number };
 type Port = {
   publish: (features: MediaFeatures) => void;
   emit: (view: string, frame: MediaFrame) => void;
   session: (view: string) => string | undefined;
+  canRead: (session: string, id: string) => boolean;
   insert: (view: string, text: string) => void;
   record: (options: NativeRecordingOptions) => Promise<Buffer>;
 };
@@ -45,6 +46,22 @@ export function speechCatalog(value: unknown): { status: NonNullable<MediaFeatur
   return { status: "ready", capture: { maxBytes, maxSeconds } };
 }
 
+export function readingPlan(value: unknown) {
+  const { seq, segments, dispatchBelowMs, sampleRate, voice } = record(value);
+  if (!integer(seq, 0) || !integer(sampleRate, 3000, 192000) || !word(voice)
+    || typeof dispatchBelowMs !== "number" || !Number.isFinite(dispatchBelowMs) || dispatchBelowMs <= 0 || dispatchBelowMs > 300_000
+    || !Array.isArray(segments) || segments.length > 65536) return;
+  const ranges: { start: number; end: number }[] = [];
+  let lastEnd = 0;
+  for (const raw of segments) {
+    const { start, end } = record(raw);
+    if (!integer(start, lastEnd) || !integer(end, start + 1)) return;
+    ranges.push({ start, end });
+    lastEnd = end;
+  }
+  return { seq, sampleRate, voice, dispatchBelowMs, ranges };
+}
+
 /** 复用当前认证连接；观察与请求都归属连接及发起视图，切换时集中撤回。 */
 export class OfficialMedia {
   private client?: Client;
@@ -52,6 +69,7 @@ export class OfficialMedia {
   private voiceAllowed = false;
   private capture?: Capture;
   private speech?: StreamHandle;
+  private reading?: StreamHandle;
   private recording?: Job;
   private readonly jobs = new Map<string, Map<number, Job>>();
 
@@ -90,16 +108,26 @@ export class OfficialMedia {
         }, onEnd: end, onError: end,
       });
     }
+    if (!this.reading) {
+      const end = () => { this.reading = undefined; this.update({ readAloud: undefined }); };
+      this.reading = client.openStream("readAloud/follow", {}, {
+        onItem: (value) => {
+          const { state } = record(value);
+          this.update({ readAloud: state === "ready" ? "ready" : state === "unavailable" || state === "sign-in-required" ? "unavailable" : undefined });
+        }, onEnd: end, onError: end,
+      });
+    }
   }
 
   close(): void {
     this.client = undefined;
     this.voiceAllowed = false;
     this.speech?.cancel();
-    this.speech = undefined;
+    this.reading?.cancel();
+    this.speech = this.reading = undefined;
     this.capture = undefined;
     for (const view of this.jobs.keys()) this.release(view);
-    this.update({ voice: undefined });
+    this.update({ voice: undefined, readAloud: undefined });
   }
 
   release(view: string, notify = false): void {
@@ -136,6 +164,7 @@ export class OfficialMedia {
     const jobs = this.jobs.get(view) ?? new Map<number, Job>();
     const existing = jobs.get(id);
     if (request.type === "media/cancel") { existing?.abort.abort(); return; }
+    if (request.type === "media/readNext") { existing?.next?.(); return; }
     if (request.type === "media/stopRecording") { existing?.stop?.abort(); return; }
     if (existing) return;
     const client = this.client;
@@ -150,6 +179,7 @@ export class OfficialMedia {
     const emit = (frame: MediaFrame) => { if (!signal.aborted) this.port.emit(view, frame); };
     const fail = () => {
       if (request.type === "media/record") emit({ type: "media/recorded", id, result: "failed" });
+      if (request.type === "media/read") emit({ type: "media/readFailed", id });
     };
     if (!client || jobs.size >= 64) { fail(); return; }
     if (request.type === "media/record" && this.recording) {
@@ -191,6 +221,45 @@ export class OfficialMedia {
         if (transcript && !signal.aborted && this.port.session(view) === session) this.port.insert(view, transcript);
         emit({ type: "media/recorded", id, result: transcript ? "ok" : "empty" });
       })().catch(fail).finally(() => job.abort.abort());
+    } else {
+      const { messageId } = request;
+      void (async () => {
+        if (this.features.readAloud !== "ready" || !session || session !== request.sessionId
+          || !word(messageId) || !this.port.canRead(session, messageId)) { fail(); remove(); return; }
+        const target = { sessionId: session, messageId };
+        const plan = readingPlan(await client.request("readAloud/plan", { target }, 30_000, signal));
+        if (signal.aborted) return;
+        if (!plan || !plan.ranges.length) { fail(); remove(); return; }
+        let index = 0;
+        const next = () => {
+          job.next = undefined;
+          const range = plan.ranges[index++];
+          let bytes = 0;
+          const endStream = () => { clearTimeout(timeout); signal.removeEventListener("abort", cancel); };
+          const cancel = () => { endStream(); stream.cancel(); };
+          const failed = () => { cancel(); fail(); remove(); };
+          const stream = client.openStream("readAloud/synthesize", { request: { ...target, ...range, seq: plan.seq, voice: plan.voice } }, {
+            onItem: (value) => {
+              const { pcm } = record(value);
+              if (typeof pcm !== "string" || !pcm.length || pcm.length > 256 * 1024 || (bytes += pcm.length) > 192 * 1024 * 1024) {
+                failed(); return;
+              }
+              emit({ type: "media/audio", id, pcm, sampleRate: plan.sampleRate });
+            },
+            onEnd: () => {
+              endStream();
+              if (!bytes) { fail(); remove(); return; }
+              const more = index < plan.ranges.length;
+              if (more) job.next = next;
+              else remove();
+              emit({ type: "media/readSegment", id, more, dispatchBelowMs: plan.dispatchBelowMs });
+            }, onError: failed,
+          });
+          const timeout = setTimeout(failed, 180_000);
+          signal.addEventListener("abort", cancel, { once: true });
+        };
+        next();
+      })().catch(() => { fail(); remove(); });
     }
   }
 }
