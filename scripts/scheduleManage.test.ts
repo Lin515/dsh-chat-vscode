@@ -852,11 +852,6 @@ console.log("scheduleManage: 文案 ✓");
   );
   assert.ok(/private scheduleProjectsView\(\): ScheduleProjectView\[\] \| undefined/.test(controller), "宿主把注册表折成候选");
   assert.ok(
-    /const rows: ScheduleProjectView\[\] = this\.workspaces\.map\(\(row\) => \{/.test(controller) &&
-      /return scheduleProjectsFromWire\(rows\);/.test(controller),
-    "宿主候选复用共享收窄（空路径 / 重复 / 空标题同一套判据）",
-  );
-  assert.ok(
     /const generation = \(this\.workspaceGeneration \+= 1\);/.test(controller) &&
       /if \(generation !== this\.workspaceGeneration\) return;/.test(controller) &&
       /this\.workspaceGeneration \+= 1;\s*this\.controlHandle = undefined;/.test(controller),
@@ -869,11 +864,7 @@ console.log("scheduleManage: 文案 ✓");
     "候选按全局 patch 广播（正在编辑的表单实时刷新）",
   );
   assert.ok(/scheduleProjects: this\.scheduleProjectsView\(\),/.test(controller), "首帧快照也带候选");
-  assert.ok(
-    /frame\?\.type === "order" && Array\.isArray\(frame\.workspaceIds\)/.test(controller) &&
-      /if \(registryChanged\) this\.emitScheduleProjects\(\);/.test(controller),
-    "baseline / upsert / remove / order 都重推候选（顺序跟注册表）",
-  );
+  // 注册表、环境和根变化后是否重推相同范围的候选与任务，由 scheduleProjects.test.ts 驱真宿主断言。
   assert.ok(
     /this\.workspaceRegistryKnown = false;\s*this\.scheduleWorkspaceTargets = false;\s*this\.emitScheduleProjects\(\);/.test(controller),
     "连接清理时清空注册表并让界面退回会话 cwd 回退",

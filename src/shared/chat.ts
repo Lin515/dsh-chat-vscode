@@ -1934,12 +1934,11 @@ export interface ChatState {
   /** 后台任务（bash / pwsh / 子代理等），来自 session/control 的 jobs 帧。 */
   jobs: JobItemView[];
   /**
-   * 自动化任务的**全局目录**（DSH `schedule`，来自零形参的 `schedule/catalog`）。
+   * 自动化任务的可见目录（DSH `schedule`，来自零形参的 `schedule/catalog`）。
    *
-   * 目录本身没有会话参数：服务端一次返回全部任务，本扩展也**原样保留全部**，
-   * 「本会话」只是界面上的一个派生过滤（`scheduleForSession`，按 `involvedSessionIds`
-   * 与投递落点判断）。这样全局视图与全局操作都不必再打一次请求、也不会被当前会话
-   * 过滤拦住——两个独立请求状态会变成两份互相打脸的「权威」。
+   * 宿主原样保留服务端的全局目录，只在过线时隐藏显式 VS Code 根范围外的落点。
+   * 「全部任务」与入口指示灯都使用这份可见目录；「本会话」再按 `involvedSessionIds`
+   * 与投递落点派生（`scheduleForSession`），不另请求目录。
    *
    * 与 `jobs` 同一个面板、同一条会话字段管线：切会话时跟着整体换掉（快照里恒有这一
    * 个键），宿主只在面板真的打开过之后才去读它（见 `schedulesStatus`）。
@@ -1967,7 +1966,7 @@ export interface ChatState {
   /** 每次新建会话的最小投递间隔（秒，`deliveryLimits` 的权威值）；未知时没有。 */
   newSessionIntervalSeconds?: number;
   /**
-   * 服务端**注册的 Workspace 列表**（`workspace/follow` 的注册表投影，按注册表顺序）。
+   * 当前根范围内服务端**注册的 Workspace 列表**，与工作区管理的名称、主目录和顺序一致。
    *
    * 自动化任务把「发往新会话」的创建目录候选换成这份注册表：会话列表只带已经出现过
    * 会话的 `cwd`，已登记但还没有会话的 Workspace 选不到（见
@@ -1976,11 +1975,9 @@ export interface ChatState {
    * 两种空值必须分开：
    * - `undefined`（过线后是 `null`）= **还没有权威注册表**（旧服务端没有注册表流、
    *   或连接刚被清理）：界面退回会话 `cwd`，不能把它当成「一个工作区都没有」；
-   * - `[]` = 注册表流已经到达且明确为空：这是服务端的回答，不是「还没问」。
+   * - `[]` = 注册表流已经到达，但范围内没有注册项，不是「还没问」。
    *
-   * 它是部署级（与会话无关）事实，却按会话域投递：注册表变了要立刻刷新正在编辑的
-   * 表单，所以由宿主在 `workspace/follow` 的 baseline / 增量之后单独发 patch；切会话
-   * 不会把它清掉（`sessionView` 不含这个键）。
+   * 它与当前会话无关：注册表、环境或显式根变化后单独发 patch，切会话不清掉这份候选。
    */
   scheduleProjects?: ScheduleProjectView[];
   /**

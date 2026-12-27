@@ -6,7 +6,8 @@
  * 对应多个 `workspaceId`，列表必须全部保留。
  */
 import type { DirectoryOption } from "../shared/chat";
-import { directoryPathKey } from "../shared/workspacePath";
+import { normalizeWorkspacePath, workspaceInScope } from "../shared/workspacePath";
+export { normalizeWorkspacePath, workspaceInScope } from "../shared/workspacePath";
 import type {
   ManagedWorkspace,
   WorkspaceFailure,
@@ -41,16 +42,6 @@ export type WorkspaceProblemTextKey =
   | WorkspaceFailureTextKey
   | "workspaceConflictChanged"
   | "workspaceConflictRemoved";
-
-/**
- * 路径比较口径（工作区入口与管理抽屉共用的目录身份）：统一分隔符、压掉重复分隔符、
- * 去掉末尾分隔符；Windows 盘符与 UNC 路径大小写不敏感（POSIX 路径保持大小写敏感）。
- * 不解析 `..`，也不访问文件系统；**不裁剪空白**，POSIX 路径末尾的空格是文件名的一部分。
- */
-export function normalizeWorkspacePath(value: string): string {
-  // 保留 UNC 的双斜杠和 POSIX 文件名中的反斜杠。
-  return directoryPathKey(value).replace(/([^/])\/{2,}/g, "$1/");
-}
 
 /** 两个目录路径是否指向同一位置（只做字符串规范化，不做文件系统解析）。 */
 export function sameWorkspacePath(a: string, b: string): boolean {
@@ -111,20 +102,6 @@ export type WorkspaceRootMode = "single" | "multi" | "all";
 export function workspaceRootMode(roots: readonly DirectoryOption[] | undefined): WorkspaceRootMode {
   const count = roots?.length ?? 0;
   return count === 1 ? "single" : count > 1 ? "multi" : "all";
-}
-
-/**
- * 工作区是否落在根目录范围内：只按主目录（`path`）匹配，不看附加目录；没有打开任何
- * 根目录时全部 DSH 工作区都在范围内。`local` 不参与判定——远端连接同样按根目录筛选，
- * 只是不能导入、选择或定位本机目录。
- */
-export function workspaceInScope(
-  item: ManagedWorkspace,
-  roots: readonly DirectoryOption[],
-): boolean {
-  return (
-    roots.length === 0 || roots.some((root) => sameWorkspacePath(root.path, item.path))
-  );
 }
 
 /** 根目录集合的稳定签名（与顺序、重复项无关），用于识别根集合变化。 */

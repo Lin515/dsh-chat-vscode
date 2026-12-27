@@ -478,6 +478,8 @@ export function sessionSourceOf(
    * 在飞状态按会话合并），`sessionSourceOf` 够不到控制器，所以和子代理上下文一样由调用方传入。
    */
   queueResume?: { available?: boolean; resuming?: boolean },
+  /** 仅在生成自动化字段时计算界面范围；会话域仍保存完整目录。 */
+  schedules?: SessionViewSource["schedules"],
 ): SessionViewSource {
   const adapter: SessionAdapter | undefined = scope?.adapter;
   return {
@@ -500,7 +502,7 @@ export function sessionSourceOf(
     subagent: () => subagent,
     subagentTree: () => subagentTree,
     jobs: () => scope?.jobs,
-    schedules: () => scope?.schedules,
+    schedules: () => schedules === undefined ? scope?.schedules : schedules(),
     schedulesStatus: () => scope?.schedulesStatus,
     schedulesCapability: () => scope?.schedulesCapability,
     newSessionIntervalSeconds: () => scope?.newSessionIntervalSeconds,

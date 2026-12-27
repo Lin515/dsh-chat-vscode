@@ -64,6 +64,7 @@ import {
 } from "./escapeOwner";
 import { usePageContextMenu } from "./contextMenu";
 import { jobsEntrySignal, subagentsBusy } from "./activity";
+import { schedulePickerSessions } from "./scheduleDestination";
 import { subagentRowFace } from "./subagentRow";
 import { subagentDetailNow, subagentTimingFace } from "./subagentTiming";
 import { subagentCurrentNode, subagentDescendants } from "./subagentTree";
@@ -429,6 +430,10 @@ function fallbackSubagentTree(state: AppState): SubagentTreeView | undefined {
   };
 }
 
+function sessionTitleOf(state: AppState, currentNode: SubagentView | undefined, untitled: string): string {
+  return currentNode?.label || state.session?.title || untitled;
+}
+
 /**
  * 标题 + 子代理计数 = 会话切换入口（用户 2026-10-20 口径）。
  *
@@ -455,7 +460,7 @@ function SessionTitle({ state, agentsBusy }: { state: AppState; agentsBusy: bool
   const currentNode = subagentCurrentNode(sessionId, tree?.nodes ?? []);
   // 标题与清单里的当前行同源：优先用树里的 label（目录解析后的显示名），
   // 拿不到才退回会话标题
-  const title = currentNode?.label || state.session?.title || texts.untitled;
+  const title = sessionTitleOf(state, currentNode, texts.untitled);
   const descendants = subagentDescendants(sessionId, tree?.nodes ?? []);
   const count = descendants.length;
   const treeBusy = descendants.some((node) => node.activity === "running");
@@ -1411,8 +1416,13 @@ export function App() {
             scheduleLimits={state.scheduleLimits}
             scheduleHistory={state.scheduleHistory}
             scheduleResult={state.scheduleResult}
-            sessions={state.sessions}
             sessionId={state.session?.id}
+            sessions={schedulePickerSessions(
+              state.sessions,
+              state.session,
+              sessionTitleOf(state, subagentCurrentNode(sessionId, (state.subagentTree ?? fallbackSubagentTree(state))?.nodes ?? []), ""),
+              state.workspace?.roots,
+            )}
             dispatch={dispatch}
             onClose={closePanel}
           />

@@ -151,9 +151,9 @@
 - **自动化任务管理**（`@deepseek-ai/dsh-schedule`，对齐 0.2.2-rc.1）：
   `schedule/catalog` 零形参，返回全局目录；条目是 `ScheduleRecord` 加 `target`、
   `involvedSessionIds`、`status: 'active' | 'paused' | 'ended'`、可选 `updatedAt` 与最近投递。
-  目录是**全局**的：宿主保留整份，「本会话」只是界面上的派生过滤（与官方
-  `taskInvolvesSession` 同口径：`involvedSessionIds` 或投递落点 `taskSessionId` 命中即算），
-  全局视图与全局操作因此不必再发第二次请求、也不会被当前会话过滤拦住。
+   目录是**全局**的：宿主保留整份，投影到界面时先按 VS Code 显式根收窄目标工作区，
+   「本会话」再按官方 `taskInvolvesSession` 派生（`involvedSessionIds` 或投递落点
+   `taskSessionId` 命中即算）。范围与工作区管理一致，不另请求目录。
   `schedule/history` 参数 `{request:{id, limit, before?}}`，成功仍回 `records` / `nextBefore` /
   `earlierRecordsUnavailable` / `earlierRecordsPruned` / `retention`；未找到任务或游标时回 `code`。
   `schedule/edit` 替代旧更新 / 删除端点：更新传 `{request:{id, action:'update',

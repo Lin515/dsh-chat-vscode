@@ -166,7 +166,7 @@ export function JobsPanel({
   outputs?: Record<string, JobObserved>;
   /** 最近一条停止请求的结算（宿主 `jobs/killResult` 帧；没有 = 还没停过任何任务）。 */
   killResult?: { jobId: string; ok: boolean };
-  /** 自动化任务的**全局目录**（「本会话」是界面上的派生过滤）。 */
+  /** 当前根范围内可见的自动化任务（「本会话」是界面上的派生过滤）。 */
   schedules: ScheduleItemView[];
   schedulesStatus?: ChatState["schedulesStatus"];
   schedulesCapability?: ChatState["schedulesCapability"];

@@ -15,6 +15,7 @@ import {
   scheduleNextRunAt,
   schedulePatchOf,
   scheduleStatusOf,
+  scheduleTargetDiffers,
   scheduleTargetError,
   scheduleTargetSessionId,
   scheduleTimingIssue,
@@ -37,14 +38,13 @@ import {
 import { ScheduleEditor } from "./ScheduleEditor";
 import { scheduleProjectChoices, scheduleWorkspaceChoices } from "../../shared/scheduleProjects";
 import { useScheduleProjects } from "../scheduleProjects";
+import { scheduleDraftTargetUnavailable } from "../scheduleDestination";
 
 /**
  * 后台任务抽屉里的**自动化任务**分区（DSH `schedule`）。
  *
- * 数据只有一条来源：宿主读一次零形参的 `schedule/catalog`，把**整份目录**落到会话
- * 字段里。这里再按 `involvedSessionIds` / 投递落点分出「本会话」这一档（`scheduleForSession`）
- * ——「全部任务」直接用整份目录，于是全局视图与全局操作都不会被当前会话过滤拦住，
- * 也不必维护第二份互相打脸的清单。
+ * 宿主保留零形参 `schedule/catalog` 的全局目录，只下发当前根范围内可见的任务。
+ * 「全部任务」展示这份可见目录；「本会话」再按 `involvedSessionIds` / 投递落点派生。
  *
  * 三种视图状态各自独立，不许合并成一句「没有任务」：
  * - 清单：`loading` / `ready`（可能是空表）/ `unsupported`（服务端没这组端点）/ `error`；
@@ -67,7 +67,7 @@ export type ScheduleAction = {
 /** 执行记录的读取状态（`AppState.scheduleHistory` 的一条）。 */
 type HistoryEntry = ScheduleHistoryState;
 
-/** 视图范围：本会话（派生过滤）或全部任务（整份目录）。 */
+/** 视图范围：本会话（派生过滤）或全部可见任务。 */
 type ScheduleScopeView = "session" | "all";
 /** 状态筛选。 */
 type ScheduleStatusFilter = "all" | "active" | "paused" | "ended";
@@ -117,7 +117,7 @@ export function SchedulesSection({
    * 这里只补注册表里没有、但会话真实用过的 `cwd`。
    */
   sessions: readonly SessionSummaryView[];
-  /** 整份全局目录（不再只是本会话的子集）。 */
+  /** 宿主下发的可见目录（不只限于本会话）。 */
   schedules: ScheduleItemView[];
   status: ChatState["schedulesStatus"];
   capability: ChatState["schedulesCapability"];
@@ -387,13 +387,12 @@ function ScheduleCreateCard({
   useEffect(() => {
     if (targetChosen.current) return;
     setDraft((current) => {
-      if (current.target === "session") return current;
+      // 已显示过的具体落点不能随目录变化自动换成另一个；等用户明确重新选择。
+      if (current.target === "session" || current.workspaceId !== "" || current.cwd !== "") return current;
       if (workspaceTargets === true) {
-        if (current.workspaceId === workspaceDefaultId && current.cwd === "") return current;
-        return { ...current, workspaceId: workspaceDefaultId, cwd: "" };
+        return workspaceDefaultId ? { ...current, workspaceId: workspaceDefaultId } : current;
       }
-      if (current.workspaceId !== "" || current.cwd !== "" || !projectDefaultCwd) return current;
-      return { ...current, cwd: projectDefaultCwd };
+      return projectDefaultCwd ? { ...current, cwd: projectDefaultCwd } : current;
     });
   }, [workspaceTargets, workspaceDefaultId, projectDefaultCwd]);
   const [pending, setPending] = useState<SchedulePendingOp>();
@@ -420,7 +419,9 @@ function ScheduleCreateCard({
 
   const timingIssue = scheduleTimingIssue(draft.timing);
   const missingTarget = scheduleTargetError(draft) !== undefined;
+  const unavailableTarget = scheduleDraftTargetUnavailable(draft, sessions, projects, workspaceTargets);
   const submit = () => {
+    if (unavailableTarget) return;
     const built = scheduleCreateRequestOf(draft);
     if ("error" in built) {
       setFailure(draftErrorText(built.error, texts));
@@ -468,6 +469,9 @@ function ScheduleCreateCard({
       {draft.target === "new" ? (
         <NewSessionIntervalNotice interval={interval} limits={limits} texts={texts} />
       ) : null}
+      {unavailableTarget && !workspaceLocked ? (
+        <div className="job-notice is-error">{draft.workspaceId ? texts.scheduleTargetWorkspaceMissing : texts.scheduleErrInvalidTarget}</div>
+      ) : null}
       {failure ? <div className="job-notice is-error">{failure}</div> : null}
       <div className="schedule-actions">
         {/* 新建表单本来就是空的：这里不放「有未保存的修改」——那句话对一张空表单是噪音 */}
@@ -485,6 +489,7 @@ function ScheduleCreateCard({
             workspaceLocked ||
             timingIssue !== undefined ||
             missingTarget ||
+            unavailableTarget ||
             !draft.title.trim() ||
             !draft.prompt.trim()
           }
@@ -671,6 +676,8 @@ export function ScheduleRow({
   const executionActive = item.executionActive === true;
   const timingIssue = scheduleTimingIssue(draft.timing, canEditDetails ? base : undefined);
   const missingTarget = scheduleTargetError(draft) !== undefined;
+  const unavailableTarget = canEditDetails && scheduleTargetDiffers(draft, base) &&
+    scheduleDraftTargetUnavailable(draft, sessions, projects, workspaceTargets);
   const controls = scheduleRowControls({
     catalogStatus,
     capabilityKnown,
@@ -678,7 +685,7 @@ export function ScheduleRow({
     pending: pending !== undefined,
     deleting: deletePhase?.state === "pending",
     dirty,
-    invalid: timingIssue !== undefined || missingTarget || !draft.title.trim() || !draft.prompt.trim(),
+    invalid: timingIssue !== undefined || missingTarget || unavailableTarget || !draft.title.trim() || !draft.prompt.trim(),
     executionActive,
     floorActive,
     targetArchived,
@@ -897,6 +904,9 @@ export function ScheduleRow({
             timingBase={canEditDetails ? base : undefined}
             texts={texts}
           />
+          {unavailableTarget ? (
+            <div className="job-notice is-error">{draft.workspaceId ? texts.scheduleTargetWorkspaceMissing : texts.scheduleErrInvalidTarget}</div>
+          ) : null}
           {/* 只有「每次新建会话」受投递间隔约束：`new_once` 首次投递之后复用同一
               会话，不受它限制；加载中不先下结论。 */}
           {draft.target === "new" ? (

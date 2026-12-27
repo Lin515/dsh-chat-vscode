@@ -2,14 +2,14 @@
  * webview 侧的**注册 Workspace 候选**镜像（自动化任务的创建目录）。
  *
  * 数据来自宿主 `ChatState.scheduleProjects`：`workspace/follow` 的注册表在宿主折成
- * 候选表后，随首帧 / 增量 patch 过线。这里不复制宿主逻辑——只做三件事：
+ * 当前根范围内的候选后，随首帧 / 增量 patch 过线。这里不复制宿主逻辑——只做三件事：
  *
  * - **收窄**：非数组 / 坏条目一律不认（`scheduleProjectsFromWire`），`null` 与缺键
  *   都表示「还没有权威注册表」；
  * - **连接清理**：`images/scope` 的执行世界换代意味着候选属于**上一条连接**，清掉；
  *   宿主在连接清理时也会发一帧 `null`，两条路径互不依赖；
  * - **订阅**：用 `useSyncExternalStore` 让表单随注册表变化重渲染，不把候选混进
- *   会话状态机（它是部署级事实，切会话不该换掉）。
+ *   会话状态机（范围不随当前会话切换）。
  *
  * 为什么不经过 `App.tsx` / `state.ts`：候选只服务自动化任务这一条链，和
  * `localImages.ts` 的范围版本一样，用专用 store 读原始帧即可；会话状态机不需要
@@ -24,7 +24,7 @@ import { subscribe } from "./bridge";
 export interface ScheduleProjectsSnapshot {
   /** 单调递增的版本号（同一份快照内不变）。 */
   version: number;
-  /** `undefined` = 没有权威注册表；`[]` = 注册表明确为空。 */
+  /** `undefined` = 没有权威注册表；`[]` = 当前范围内没有注册项。 */
   projects: ScheduleProjectView[] | undefined;
   /** 当前连接是否已由新版 workspace baseline 确认支持 `workspaceId` 目标。 */
   workspaceTargets: boolean;

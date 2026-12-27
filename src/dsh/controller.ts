@@ -27,6 +27,7 @@ import type {
   QuestionAnswerView,
   ScheduleItemView,
   ScheduleProjectView,
+  ScheduleTargetView,
   SessionRefView,
   SessionSummaryView,
   SubagentContextView,
@@ -119,6 +120,7 @@ import {
   directoryPathKey,
   normalizeLinkTargetPath,
   resolveWorkspacePath,
+  workspaceInScope,
 } from "../shared/workspacePath";
 import { scheduleProjectsFromWire } from "../shared/scheduleProjects";
 import { readHostImages } from "./localImages";
@@ -198,6 +200,7 @@ import {
   scheduleMutationOutcome,
   schedulePatchFromWire,
   scheduleRequestUsesWorkspaceId,
+  scheduleTargetView,
   scheduleUpdateOutcome,
 } from "./scheduleView";
 import {
@@ -2923,6 +2926,8 @@ export class ChatController implements vscode.Disposable {
     if (current() && result.saved) {
       this.realignWorkspaceBlanks();
       this.emitWorkspaceViews();
+      this.emitScheduleProjects();
+      this.emitScheduleVisibility();
       // 保存可能改了工作区主目录：未绑定窗口的当前目录与历史范围要同一刻跟上，
       // 失效的显式范围恢复跟随，目录没变的窗口保留原范围（`historyView` 按锚点判断）。
       this.emitHistoryViews();
@@ -3171,6 +3176,7 @@ export class ChatController implements vscode.Disposable {
             available: this.resumeQueueAvailable,
             resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
           },
+          () => this.visibleSchedules(scope),
         ),
       ),
       // 输入区那三个字段按**窗口**存（未绑会话时）/ 按会话键存，不属于会话状态片段：
@@ -3207,6 +3213,7 @@ export class ChatController implements vscode.Disposable {
         available: this.resumeQueueAvailable,
         resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
       },
+      () => this.visibleSchedules(scope),
     );
   }
 
@@ -4827,6 +4834,8 @@ export class ChatController implements vscode.Disposable {
    */
   refreshWorkspace(): void {
     this.emitWorkspaceViews();
+    this.emitScheduleProjects();
+    this.emitScheduleVisibility();
   }
 
   /**
@@ -6034,6 +6043,7 @@ export class ChatController implements vscode.Disposable {
       this.syncScopeSessionCwds();
       this.selection.refresh();
       this.emitSessionLists();
+      this.emitScheduleVisibility();
       // running 的**权威打底**：列表是服务端算的（`SessionSummary.running`），域存在时
       // 按它对齐——官方 `ui-session` 的 `reconcileStatus()` 是同一口径。适配器那一路只从
       // durable 轮次边界推导，窗口被截断 + 工具阶段时它**不发帧**（见适配器的注释），
@@ -9126,6 +9136,7 @@ export class ChatController implements vscode.Disposable {
     this.workspaceRegistryKnown = false;
     this.scheduleWorkspaceTargets = false;
     this.emitScheduleProjects();
+    this.emitScheduleVisibility();
     // 队列续发的代际 / 缺路由记忆属于上一条连接，一并作废并收掉在飞入口的禁用态。
     this.resetResumeQueueCapability();
     // 同一份原始行上的预设账本一并作废（`adoptBlankShell` 照它报预设：另一台服务端上
@@ -9196,23 +9207,65 @@ export class ChatController implements vscode.Disposable {
   /**
    * 注册表 → 自动化任务「创建目录」候选（官方 `projectChoices` 的目录来源）。
    *
-   * 同一份 `workspaces` 既回答历史分组，也是新建会话的候选。按工作区 ID 保留同路径
-   * 的不同项目，只有旧版目录下拉才按路径去重；标题缺失时界面回退路径。
+   * 新版取管理页同一份有效主目录、标题和顺序；旧版才回退到注册行。按工作区 ID
+   * 保留同路径的不同项目，不从 VS Code 根占位行凭空构造工作区身份。
    * `undefined` **只在还没有权威注册表时**出现（旧服务端没有这条流，或
    * 连接刚被清理），与「注册表明确为空」的 `[]` 不是一回事。
    */
   private scheduleProjectsView(): ScheduleProjectView[] | undefined {
-    if (!this.workspaceRegistryKnown) return undefined;
-    const rows: ScheduleProjectView[] = this.workspaces.map((row) => {
-      const title = this.workspaceTitles.get(row.workspaceId) ?? "";
-      return {
-        workspaceId: row.workspaceId,
-        path: row.path,
-        ...(title === "" ? {} : { title }),
-      };
-    });
-    // 过滤空路径 / 按 workspaceId 去重 / 空标题回退与会话那一侧的收窄共用同一份纯函数。
-    return scheduleProjectsFromWire(rows);
+    const rows = this.managedWorkspaces() ?? (this.workspaceRegistryKnown
+      ? this.workspaces.map(({ workspaceId, path }) => ({ workspaceId, path, title: this.workspaceTitles.get(workspaceId) }))
+      : undefined);
+    const roots = this.scheduleRoots();
+    return scheduleProjectsFromWire(rows?.filter((row) => workspaceInScope(row, roots)));
+  }
+
+  private scheduleRoots(): { path: string }[] {
+    return this.historyRootPaths().map((path) => ({ path }));
+  }
+
+  /** 判断的是实际投递落点，而非创建/编辑任务的会话（involvedSessionIds）。 */
+  private scheduleVisibility(roots = this.scheduleRoots()): (target: ScheduleTargetView | undefined, legacyId?: string) => boolean {
+    if (roots.length === 0) return () => true;
+    const workspaceIds = new Set(this.scheduleProjectsView()?.map((project) => project.workspaceId));
+    const members = new Map<string, string>();
+    for (const row of this.workspaces) {
+      for (const id of row.sessionIds) if (!members.has(id)) members.set(id, row.workspaceId);
+    }
+    const sessionVisible = (sessionId: string): boolean | undefined => {
+      const workspaceId = members.get(sessionId);
+      if (workspaceId !== undefined) return workspaceIds.has(workspaceId);
+      const cwd = this.sessionCreationCwd(sessionId) ?? this.sessionRow(sessionId)?.cwd;
+      // 已注册会话不读取旧 cwd；仅未分组或旧代的已知 cwd 用路径比对。
+      return cwd ? workspaceInScope({ path: cwd }, roots) : undefined;
+    };
+    return (target, legacyId) => {
+      if (target === undefined || target.kind === "session") {
+        const id = target?.sessionId ?? legacyId;
+        return id !== undefined && sessionVisible(id) === true;
+      }
+      if (target.workspaceId !== undefined) return workspaceIds.has(target.workspaceId);
+      if (target.cwd !== undefined) return workspaceInScope({ path: target.cwd }, roots);
+      // 未指定项目的目标使用宿主默认目录。new_once 若已能解析到会话则按其实际归属；
+      // 只预订了 ID 还没有会话的任务不能因此消失。
+      return target.kind !== "new_once" || target.sessionId === undefined || sessionVisible(target.sessionId) !== false;
+    };
+  }
+
+  private visibleSchedules(scope: SessionScope | undefined): ScheduleItemView[] | undefined {
+    if (!scope?.schedules?.length) return scope?.schedules;
+    const roots = this.scheduleRoots();
+    if (!roots.length) return scope.schedules;
+    const visible = this.scheduleVisibility(roots);
+    return scope.schedules.filter((item) => visible(item.target, item.api === "edit" ? undefined : item.sessionId));
+  }
+
+  /** 不再读取目录；已有任务在根目录、成员或环境变化后重新投影。 */
+  private emitScheduleVisibility(): void {
+    for (const scope of this.scopes.values()) {
+      if (!scope.schedules?.length) continue;
+      this.deliver(scope.sessionId, { type: "patch", patch: sessionPatch(this.sessionSource(scope), ["schedules"]) });
+    }
   }
 
   /**
@@ -9405,19 +9458,21 @@ export class ChatController implements vscode.Disposable {
       }
     }
 
-    // 注册表（含顺序）变了：先推创建目录候选，再决定要不要重算历史列表。顺序帧只
-    // 影响候选先后，不必整份重拉会话（`workspacesChanged` 仍为假）。
-    if (registryChanged) this.emitScheduleProjects();
+    const environmentChanged = frame?.type === "environment" || frame?.type === "environmentRemoved";
+    if (registryChanged || environmentChanged) {
+      this.emitScheduleProjects();
+      this.emitScheduleVisibility();
+    }
 
     // 环境增量可以早于 upsert：主目录变化立即生效，不必为此再拉一次会话列表。
     if (wasManaged || this.managedWorkspaces()) {
       if (!this.managedWorkspaces()) this.workspacePanel = undefined;
-      if (registryChanged || archivedChanged || frame?.type === "environment" || frame?.type === "environmentRemoved") {
+      if (registryChanged || archivedChanged || environmentChanged) {
         this.realignWorkspaceBlanks();
         this.emitWorkspaceViews();
         // 纯环境增量不改注册表、不会触发列表刷新：主目录 A→B 的未绑定窗口仍要同步收到
         // 历史投影（失效范围恢复跟随）；目录没变的窗口由 `historyView` 的锚点保留范围。
-        if (frame?.type === "environment" || frame?.type === "environmentRemoved") this.emitHistoryViews();
+        if (environmentChanged) this.emitHistoryViews();
       }
     }
 
@@ -12707,10 +12762,11 @@ export class ChatController implements vscode.Disposable {
           });
           break;
         }
-        if (scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) {
-          // 还没收到新代 workspace baseline（或连接已断）：不能把 workspaceId 发给可能
-          // 是旧代的服务端——旧代对未知 create 字段是静默剥离，会把任务悄悄变成默认目录。
-          this.log(`[schedule] 编辑未发送：当前连接尚未确认支持 workspaceId（id=${message.id}）`);
+        const target = scheduleTargetView(validation.request.target);
+        if ((scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) ||
+            (target && !this.scheduleVisibility()(target))) {
+          // 迟到点击不能提交已经离开当前范围的目标；旧端点也可能静默剥离 workspaceId。
+          this.log(`[schedule] 编辑未发送：目标不在范围或当前连接不支持 workspaceId（id=${message.id}）`);
           this.emitScheduleResult(viewId, scope, client, {
             op: "update",
             id: message.id,
@@ -12844,10 +12900,10 @@ export class ChatController implements vscode.Disposable {
           });
           break;
         }
-        if (scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) {
-          // 旧代 `schedule/create` 只取 cwd / agentPreset，未知 workspaceId 会被静默丢掉；
-          // 新代尚未给 baseline 或已断线时同样不能猜，先拒绝这次创建。
-          this.log(`[schedule] 创建未发送：当前连接尚未确认支持 workspaceId`);
+        const target = scheduleTargetView(validation.request.target);
+        if ((scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) ||
+            (target && !this.scheduleVisibility()(target))) {
+          this.log(`[schedule] 创建未发送：目标不在范围或当前连接不支持 workspaceId`);
           this.emitScheduleResult(viewId, scope, client, {
             op: "create",
             opId: message.opId,

@@ -154,6 +154,19 @@ export function directoryPathKey(value: string | undefined): string {
   return trimmed || (original.startsWith("/") ? "/" : "");
 }
 
+/** 工作区范围使用的目录身份：保留 UNC 前缀和 POSIX 文件名中的反斜杠。 */
+export function normalizeWorkspacePath(value: string): string {
+  return directoryPathKey(value).replace(/([^/])\/{2,}/g, "$1/");
+}
+
+/** 无显式根时不收窄；有根时只比较主目录，不把附加目录当作工作区入口。 */
+export function workspaceInScope(
+  item: { path: string },
+  roots: readonly { path: string }[],
+): boolean {
+  return roots.length === 0 || roots.some((root) => normalizeWorkspacePath(root.path) === normalizeWorkspacePath(item.path));
+}
+
 /** 两个拼写能否证明是同一路径（见 {@link workspacePathKey} 的边界）。 */
 export function sameWorkspacePath(left: string, right: string): boolean {
   return workspacePathKey(left) === workspacePathKey(right);
