@@ -19,7 +19,7 @@
 | 媒体来源包 | `@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、`@deepseek-ai/dsh-experimental-client-ui-voice-input` |
 | 上游仓库 | https://github.com/deepseek-ai/deepseek-harness |
 | 许可 | MIT（Copyright (c) 2026 DeepSeek）——归属说明见[第三方声明](<../../THIRD-PARTY-NOTICES.md>) |
-| 离线来源见证 | [24 份官方原文（覆盖 25 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
+| 离线来源见证 | [26 份官方原文（覆盖 27 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
 | 自动来源锁 | [登记](<../../scripts/vendorSourceLock.json>)、[校验模块](<../../scripts/vendorSourceLock.ts>)、[正式回归](<../../scripts/vendorSourceLock.test.ts>) |
 
 每份副本固定于实际核对过的上游版本。更新媒体来源时无需挪动其他版本的来源锚。
@@ -34,7 +34,7 @@
 - [dsh-util-time](<dsh-util-time/README.md>) — 完整 RRULE、严格日历 / 时区 / DST 与 recurrence 结果。仅 `rrule` 的默认导入改为命名空间导入以兼容 esbuild 的 CJS / browser ESM；函数体和常量保持官方原文，差异显式登记。
 - [ui-tool](<ui-tool/README.md>) — 终端退出状态解析与失败判定的官方纯函数摘录。
 - [code-language](<code-language/README.md>) — 扩展名 → 语法高亮语言表与 read 卡片短 id 的官方实现。
-- [media](<media/README.md>) — 官方推理翻译状态机、PCM 朗读播放器与录音波形绘制器。
+- [media](<media/README.md>) — 官方推理翻译状态机、全量朗读状态机、PCM 播放器、录音波形绘制器与录音提供方判定。
 
 常驻约束（不许手改、允许的偏差、消费方要求、升级先 diff）见 [AGENTS.md](AGENTS.md)，本页不重复。
 

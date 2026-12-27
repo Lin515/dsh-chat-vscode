@@ -357,10 +357,40 @@
         "sha256": "f7697792f74088487532f0e080ab0cd4b126bdbf31b2fc0e4d92dc0d9719eaba"
       },
       "upstreamNormalizedSha256": "ce10d2be0da2fbf48f5304cb2f2502115587febcf148879b048f73b5676cf8b2",
-      "vendorNormalizedSha256": "3f82a0727da51fd615362f8d7b6aecc34705d34041b52e4dd057c4650f9d4838",
+      "vendorNormalizedSha256": "ce10d2be0da2fbf48f5304cb2f2502115587febcf148879b048f73b5676cf8b2",
+      "relation": "verbatim",
+      "declaredEdits": []
+    },
+    "src/vendor/media/reader.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/experimental/client-ui-read-aloud/src/client/reader.ts",
+        "bytes": 13352,
+        "sha256": "10518aa13aa27b11c2f51824273751492f7a7c0615af5178e2689893bec2f66a"
+      },
+      "upstreamNormalizedSha256": "a02902b1e242dec238bffbbaf05a1c8b8cdf7e19e81c646bdffc2d96eaaffb51",
+      "vendorNormalizedSha256": "f63ef035dd54c20f1defc744ec70a80bc5c9510e37f10fddf91b44a128fc34b5",
       "relation": "verbatim",
       "declaredEdits": [
-        "将 PcmPlayer 类型导入替换为同包 reader.ts 的同名接口"
+        "类型壳：将上游跨包的 ReadingTarget / ReadingPlan / ReadingSegment / SegmentRequest / AudioFrame / SampleRequest / SessionId / SynthesisFailureCode 换成本文件内的结构声明（品牌标识收为 string）",
+        "依赖适配：将 @deepseek-ai/dsh-client-store 的 SnapshotStore / createSnapshotStore 换成本地最小同步快照存储（仅 getSnapshot / subscribe / set）",
+        "依赖适配：将 @deepseek-ai/dsh-typert-protocol 的 remoteErrorOf 换成本地同形结构识别，并导出 readerRemoteError 工厂供宿主转交线错误代码与窄化后的 details.code"
+      ]
+    },
+    "src/vendor/media/guidance.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/experimental/client-ui-voice-input/src/client/guidance.ts",
+        "bytes": 4008,
+        "sha256": "b3a180222b63d5a8966bcd2d737aa654226c67a6a6d2cd14bf9187751554bf30"
+      },
+      "upstreamNormalizedSha256": "8c990c4137f0b765ce353eb04a9204945c6f63be210ce916cfed72fc88a19938",
+      "vendorNormalizedSha256": "9434be46dd81930f8155c7c922f6f1e7963872a4e134d16a4d481e660a590cde",
+      "relation": "excerpt",
+      "upstreamExtract": "官方 guidance.ts 的 selectedProvider 与 canRecord 两个纯函数，以及它们消费的 SpeechCatalog / SpeechProviderView 最小结构壳",
+      "declaredEdits": [
+        "摘录：只搬官方 guidance.ts 里的 selectedProvider 与 canRecord，其余引导文案与语言列表不搬",
+        "类型壳：SpeechCatalog / SpeechProviderView 就地声明为结构子集；selectedProvider 泛型返回传入的原始 provider（保留 location 等已校验字段）"
       ]
     },
     "src/vendor/media/voice-waveform.tsx": {

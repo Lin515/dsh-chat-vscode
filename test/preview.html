@@ -853,6 +853,8 @@
       (function () {
         let fixture;
         let scenario;
+        let readFailure = false;
+        let failedOnce = false;
         const jobs = new Map();
         const push = (frame, id) => window.__push({ ...frame, id });
         function cancel(id) {
@@ -866,6 +868,11 @@
           job.timer = setTimeout(() => {
             if (jobs.get(id) === job) send();
           }, delay);
+        }
+        function sameSynthesisRequest(left, right) {
+          return left.sessionId === right.sessionId && left.messageId === right.messageId &&
+            left.seq === right.seq && left.voice === right.voice &&
+            left.start === right.start && left.end === right.end;
         }
 
         window.__mediaPreviewRoute = function (request) {
@@ -899,23 +906,42 @@
                 });
               }
               break;
-            case "media/read": {
+            case "media/readPlan": {
               if (request.messageId !== fixture.messageId || request.sessionId !== fixture.sessionId) break;
               cancel(id);
-              const run = { kind: "read", next: false };
+              failedOnce = false;
+              const run = { kind: "plan" };
               jobs.set(id, run);
               after(id, run, 150, () => {
-                run.next = true;
-                fixture.reading.first.forEach((frame) => push(frame, id));
+                jobs.delete(id);
+                push(fixture.reading.plan, id);
               });
               break;
             }
-            case "media/readNext":
-              if (job?.kind === "read" && job.next) {
-                cancel(id);
-                fixture.reading.second.forEach((frame) => push(frame, id));
-              }
+            case "media/readSynthesize": {
+              const wanted = request.request;
+              const plan = fixture.reading.plan;
+              if (!wanted || plan?.type !== "media/readPlan") break;
+              // 与宿主同一条判据：只回放已授权计划里出现的精确分段与音色。
+              if (wanted.sessionId !== fixture.sessionId || wanted.messageId !== fixture.messageId ||
+                wanted.seq !== plan.plan.seq || wanted.voice !== plan.plan.voice ||
+                !plan.plan.segments.some((range) => range.start === wanted.start && range.end === wanted.end)) break;
+              const segment = fixture.reading.segments.find((entry) => sameSynthesisRequest(entry.request, wanted));
+              if (!segment) break;
+              cancel(id);
+              const run = { kind: "synthesis" };
+              jobs.set(id, run);
+              const failure = fixture.reading.failure;
+              const failed = readFailure && !failedOnce && failure !== undefined &&
+                sameSynthesisRequest(failure.request, wanted);
+              if (failed) failedOnce = true;
+              const frames = failed ? failure.frames : segment.frames;
+              after(id, run, 30, () => {
+                jobs.delete(id);
+                frames.forEach((frame) => push(frame, id));
+              });
               break;
+            }
             case "media/translate": {
               const translation = request.sessionId === fixture.sessionId &&
                 scenario.translations.find((entry) => entry.text === request.text);
@@ -939,6 +965,8 @@
         window.__mediaPreviewLoad = async function (snapshot) {
           for (const id of jobs.keys()) cancel(id);
           fixture = scenario = undefined;
+          failedOnce = false;
+          readFailure = new URLSearchParams(location.search).get("readFailure") === "1";
           try {
             const response = await fetch("preview/media-frames.json", { cache: "no-store" });
             if (!response.ok) throw new Error("HTTP " + response.status);
@@ -946,7 +974,8 @@
             const lang = snapshot.locale.toLowerCase().split("-")[0] === "en" ? "en" : "zh";
             const selected = payload?.scenarios?.[lang];
             if (!selected?.conversation?.messages?.length || payload?.capabilityFrame?.type !== "patch"
-              || !payload.voice?.levels?.length || !payload.reading?.first?.length) throw new Error("媒体录制帧不完整");
+              || !payload.voice?.levels?.length || payload.reading?.plan?.type !== "media/readPlan"
+              || !payload.reading?.segments?.length) throw new Error("媒体录制帧不完整");
             fixture = payload;
             scenario = selected;
             previewNotifications = [];

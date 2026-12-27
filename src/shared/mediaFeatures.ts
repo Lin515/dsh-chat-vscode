@@ -1,3 +1,5 @@
+import type { AudioFrame, ReadingPlan, ReadingTarget, SegmentRequest, SynthesisFailureCode } from "../vendor/media/reader";
+
 /** 点击开录时界面所见的 DSH 选择；宿主核对后才开始，并固定到本次转写。 */
 export interface VoiceSelection {
   providerId: string;
@@ -20,8 +22,8 @@ export interface MediaFeatures {
 export type MediaRequest =
   | { type: "media/record"; id: number; selection: VoiceSelection }
   | { type: "media/stopRecording"; id: number }
-  | { type: "media/read"; id: number; messageId: string; sessionId: string }
-  | { type: "media/readNext"; id: number }
+  | ({ type: "media/readPlan"; id: number } & ReadingTarget)
+  | { type: "media/readSynthesize"; id: number; request: SegmentRequest }
   | { type: "media/translate"; id: number; sessionId: string; text: string; locale: "zh" | "en"; preferences: TranslationPreferences }
   | { type: "media/cancel"; id: number };
 
@@ -36,6 +38,7 @@ export type MediaFrame =
   | { type: "media/recorded"; id: number; result: "ok"; text: string }
   | { type: "media/recorded"; id: number; result: "empty" | "capture-failed" | "local-unavailable" | "selection-changed" | "busy" | "failed" }
   | { type: "media/translated"; id: number; text: string | null }
-  | { type: "media/audio"; id: number; pcm: string; sampleRate: number }
-  | { type: "media/readSegment"; id: number; more: boolean; dispatchBelowMs: number }
-  | { type: "media/readFailed"; id: number };
+  | { type: "media/readPlan"; id: number; plan: ReadingPlan }
+  | ({ type: "media/audio"; id: number } & AudioFrame)
+  | { type: "media/readEnd"; id: number }
+  | { type: "media/readFailed"; id: number; error?: { code: string; synthesisCode?: SynthesisFailureCode } };

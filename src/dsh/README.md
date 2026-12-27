@@ -12,7 +12,7 @@
 - [client.ts](<client.ts>) — RPC / WebSocket 流；业务、认证与端点不存在的错误分类，WSS 证书错误终结连接并上报安全分类。
 - [transport.ts](<transport.ts>) — DSH 后端专用传输：HTTPS / WSS 信任列表（运行时默认根、可关闭的系统证书库、分目标额外 CA）、证书错误分类、HTTP 探活与局部 dispatcher 释放。
 - [protocol.ts](<protocol.ts>) — 客户端消费的线格式类型。
-- [mediaFeatures.ts](<mediaFeatures.ts>) — 跟随官方可选语音能力、读取推理翻译偏好，按窗口及连接撤销识别、朗读与翻译请求。
+- [mediaFeatures.ts](<mediaFeatures.ts>) — 跟随官方可选语音能力、读取推理翻译偏好；校验朗读的视图、会话和计划分段，按窗口及连接撤销媒体请求。朗读调度由 Webview 的官方 Reader 负责。
 - [mediaCapabilityFollow.ts](<mediaCapabilityFollow.ts>) — 能力单流退避重开，明确缺端点时等配置事件，物理连接失效交回控制器重连。
 - [nativeMicrophone.ts](<nativeMicrophone.ts>) — 后台管理本机采集进程，限长收集 PCM 并封装 WAV；停止收尾，取消丢弃，不写录音文件。
 - [windowsMicrophone.ts](<windowsMicrophone.ts>) — 使用 Windows WinMM 采集默认麦克风的后台录音组件，由系统 PowerShell 加载。

@@ -1,13 +1,16 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { endpointRemoved, type DshClient } from "./client";
+import { DshApiError, endpointRemoved, type DshClient } from "./client";
 import type { DshTarget } from "./connectTarget";
 import type { MediaFeatures, MediaFrame, MediaRequest, VoiceSelection } from "../shared/mediaFeatures";
+import { canRecord, selectedProvider } from "../vendor/media/guidance";
+import { readerRemoteError, type ReadingPlan, type ReadingTarget } from "../vendor/media/reader";
 import { MediaCapabilityFollow } from "./mediaCapabilityFollow";
 import { MICROPHONE_PCM } from "./microphonePcm";
 import { MicrophoneUnavailable, type NativeRecordingOptions } from "./nativeMicrophone";
+import type { RpcError } from "./protocol";
 
 type Client = Pick<DshClient, "openStream" | "request">;
-type Job = { type: MediaRequest["type"]; abort: AbortController; next?: () => void; stop?: AbortController };
+type Job = { type: MediaRequest["type"]; abort: AbortController; stop?: AbortController };
 type Capture = { selection: VoiceSelection; maxBytes: number; maxSeconds: number };
 type LimitsRefresh = { abort: AbortController; done: Promise<void>; status: "pending" | "ready" | "absent" | "failed" };
 type Port = {
@@ -42,10 +45,16 @@ export function speechCatalog(value: unknown): { voice: NonNullable<MediaFeature
     || !Number.isFinite(maxDurationSeconds) || maxDurationSeconds < 1) return;
   const { providerId, language: hint } = record(selectedPreference);
   if (!word(providerId) || !word(hint)) return;
-  const selected = record(providers.find((provider: unknown) => record(provider).id === providerId));
-  const phase = record(selected.preparation).phase;
-  const { location } = selected;
-  if ((location !== "host-local" && location !== "cloud") || (phase !== "ready" && phase !== "standby" && phase !== "waking")) {
+  // 仅把官方判定用到的字段验形；服务端的选择与就绪语义由上游函数决定。
+  const catalog = providers.flatMap((provider: unknown) => {
+    const { id, location, preparation } = record(provider);
+    if (!word(id)) return [];
+    const { phase } = record(preparation);
+    return [{ id, location, preparation: { phase: typeof phase === "string" ? phase : "" } }];
+  });
+  const selected = selectedProvider({ providers: catalog, selection: { providerId } });
+  const location = selected?.location;
+  if (!canRecord(selected) || (location !== "host-local" && location !== "cloud")) {
     return { voice: { status: "unavailable" } };
   }
   // 对来路不可信的上限保留内存与帧大小保护；实际录音始终同时服从后端两项上限。
@@ -63,7 +72,7 @@ export function translationLimits(value: unknown): MediaFeatures["translation"] 
   }
 }
 
-export function readingPlan(value: unknown) {
+export function readingPlan(value: unknown): ReadingPlan | undefined {
   const { seq, segments, dispatchBelowMs, sampleRate, voice } = record(value);
   if (!integer(seq, 0) || !integer(sampleRate, 3000, 192000) || !word(voice)
     || typeof dispatchBelowMs !== "number" || !Number.isFinite(dispatchBelowMs) || dispatchBelowMs <= 0 || dispatchBelowMs > 300_000
@@ -76,7 +85,25 @@ export function readingPlan(value: unknown) {
     ranges.push({ start, end });
     lastEnd = end;
   }
-  return { seq, sampleRate, voice, dispatchBelowMs, ranges };
+  return { seq, sampleRate, voice, dispatchBelowMs, segments: ranges };
+}
+
+function readingFailure(id: number, failure?: RpcError): Extract<MediaFrame, { type: "media/readFailed" }> {
+  // socket-closed 是本地传输中止，不是官方 Remote 业务拒绝；不向页面发服务端原始错误文本。
+  if (!failure || !word(failure.code) || failure.code === "stream/socket-closed") return { type: "media/readFailed", id };
+  const { code, details } = readerRemoteError(failure.code, failure.details);
+  return { type: "media/readFailed", id, error: details.code === undefined ? { code } : { code, synthesisCode: details.code } };
+}
+
+function isPcmFrame(pcm: unknown): pcm is string {
+  if (typeof pcm !== "string" || !pcm.length || pcm.length > 256 * 1024 || pcm.length % 4 !== 0) return false;
+  const padding = pcm.endsWith("==") ? 2 : pcm.endsWith("=") ? 1 : 0;
+  const samplesBytes = pcm.length / 4 * 3 - padding;
+  return samplesBytes % 2 === 0 && !/[^A-Za-z0-9+/]/.test(padding ? pcm.slice(0, -padding) : pcm);
+}
+
+function isReadingJob(job: Job): boolean {
+  return job.type === "media/readPlan" || job.type === "media/readSynthesize";
 }
 
 /** 复用当前认证连接；观察与请求都归属连接及发起视图，切换时集中撤回。 */
@@ -89,6 +116,8 @@ export class OfficialMedia {
   private limits?: LimitsRefresh;
   private recording?: Job;
   private readonly jobs = new Map<string, Map<number, Job>>();
+  // 每个视图只保留当前计划的授权；失败后可按官方 Reader 的游标重试同一段。
+  private readonly plans = new Map<string, { target: ReadingTarget; plan: ReadingPlan }>();
 
   constructor(
     private readonly port: Port,
@@ -117,9 +146,9 @@ export class OfficialMedia {
     this.reading = new MediaCapabilityFollow(client, "readAloud/follow", (value) => {
       const { state } = record(value);
       const status = state === "ready" ? "ready" : state === "unavailable" || state === "sign-in-required" ? "unavailable" : undefined;
-      this.update({ readAloud: status });
+      this.updateReading(status);
       return status !== undefined;
-    }, () => this.update({ readAloud: undefined }), this.followRetryDelays);
+    }, () => this.updateReading(undefined), this.followRetryDelays);
     this.refresh();
   }
 
@@ -181,10 +210,12 @@ export class OfficialMedia {
     this.limits = undefined;
     this.capture = undefined;
     for (const view of this.jobs.keys()) this.release(view);
+    this.plans.clear();
     this.update({ voice: undefined, readAloud: undefined, translation: undefined });
   }
 
   release(view: string, notify = false): void {
+    this.plans.delete(view);
     const jobs = this.jobs.get(view);
     this.jobs.delete(view);
     for (const [id, job] of jobs ?? []) {
@@ -205,6 +236,20 @@ export class OfficialMedia {
     for (const view of this.jobs.keys()) this.cancelRecording(view);
   }
 
+  private updateReading(status: MediaFeatures["readAloud"]): void {
+    if (status !== "ready") {
+      this.plans.clear();
+      for (const [view, jobs] of this.jobs) {
+        for (const [id, job] of jobs) {
+          if (!isReadingJob(job)) continue;
+          job.abort.abort();
+          this.port.emit(view, { type: "media/cancelled", id });
+        }
+      }
+    }
+    this.update({ readAloud: status });
+  }
+
   private update(patch: Partial<MediaFeatures>): void {
     const next = { ...this.features, ...patch };
     if (JSON.stringify(next) === JSON.stringify(this.features)) return;
@@ -218,7 +263,6 @@ export class OfficialMedia {
     const jobs = this.jobs.get(view) ?? new Map<number, Job>();
     const existing = jobs.get(id);
     if (request.type === "media/cancel") { existing?.abort.abort(); return; }
-    if (request.type === "media/readNext") { existing?.next?.(); return; }
     if (request.type === "media/stopRecording") { existing?.stop?.abort(); return; }
     if (existing) return;
     const client = this.client;
@@ -233,7 +277,7 @@ export class OfficialMedia {
     const emit = (frame: MediaFrame) => { if (!signal.aborted) this.port.emit(view, frame); };
     const fail = () => {
       if (request.type === "media/record") emit({ type: "media/recorded", id, result: "failed" });
-      if (request.type === "media/read") emit({ type: "media/readFailed", id });
+      if (isReadingJob(job)) emit(readingFailure(id));
       if (request.type === "media/translate") emit({ type: "media/translated", id, text: null });
     };
     if (!client || jobs.size >= 64) { fail(); return; }
@@ -241,7 +285,14 @@ export class OfficialMedia {
       emit({ type: "media/recorded", id, result: "busy" });
       return;
     }
-    if (request.type !== "media/translate") {
+    if (isReadingJob(job)) {
+      // Reader 一次只请求一个计划或一段；关闭被取代的工作，避免迟到的流跨越新计划。
+      for (const [previousId, previous] of jobs) {
+        if (!isReadingJob(previous)) continue;
+        previous.abort.abort();
+        this.port.emit(view, { type: "media/cancelled", id: previousId });
+      }
+    } else if (request.type !== "media/translate") {
       for (const previous of jobs.values()) if (previous.type === request.type) previous.abort.abort();
     }
     jobs.set(id, job);
@@ -305,45 +356,62 @@ export class OfficialMedia {
         } }, 120_000, signal);
         emit({ type: "media/translated", id, text: typeof text === "string" ? text : null });
       })().catch(fail).finally(remove);
-    } else {
+    } else if (request.type === "media/readPlan") {
       const { messageId } = request;
       void (async () => {
         if (this.features.readAloud !== "ready" || !session || session !== request.sessionId
-          || !word(messageId) || !this.port.canRead(session, messageId)) { fail(); remove(); return; }
+          || !word(messageId) || !this.port.canRead(session, messageId)) { fail(); return; }
+        this.plans.delete(view);
         const target = { sessionId: session, messageId };
         const plan = readingPlan(await client.request("readAloud/plan", { target }, 30_000, signal));
         if (signal.aborted) return;
-        if (!plan || !plan.ranges.length) { fail(); remove(); return; }
-        let index = 0;
-        const next = () => {
-          job.next = undefined;
-          const range = plan.ranges[index++];
-          let bytes = 0;
-          const endStream = () => { clearTimeout(timeout); signal.removeEventListener("abort", cancel); };
-          const cancel = () => { endStream(); stream.cancel(); };
-          const failed = () => { cancel(); fail(); remove(); };
-          const stream = client.openStream("readAloud/synthesize", { request: { ...target, ...range, seq: plan.seq, voice: plan.voice } }, {
-            onItem: (value) => {
-              const { pcm } = record(value);
-              if (typeof pcm !== "string" || !pcm.length || pcm.length > 256 * 1024 || (bytes += pcm.length) > 192 * 1024 * 1024) {
-                failed(); return;
-              }
-              emit({ type: "media/audio", id, pcm, sampleRate: plan.sampleRate });
-            },
-            onEnd: () => {
-              endStream();
-              if (!bytes) { fail(); remove(); return; }
-              const more = index < plan.ranges.length;
-              if (more) job.next = next;
-              else remove();
-              emit({ type: "media/readSegment", id, more, dispatchBelowMs: plan.dispatchBelowMs });
-            }, onError: failed,
-          });
-          const timeout = setTimeout(failed, 180_000);
-          signal.addEventListener("abort", cancel, { once: true });
-        };
-        next();
-      })().catch(() => { fail(); remove(); });
+        if (!plan || this.port.session(view) !== session || !this.port.canRead(session, messageId)) { fail(); return; }
+        this.plans.set(view, { target, plan });
+        emit({ type: "media/readPlan", id, plan });
+      })().catch((error: unknown) => emit(readingFailure(id, error instanceof DshApiError ? error : undefined))).finally(remove);
+    } else if (request.type === "media/readSynthesize") {
+      const { sessionId, messageId, seq, voice, start, end } = record(request.request);
+      const authorized = this.plans.get(view);
+      if (this.features.readAloud !== "ready" || !session || session !== sessionId || !word(messageId)
+        || authorized?.target.sessionId !== session || authorized.target.messageId !== messageId
+        || !this.port.canRead(session, messageId) || authorized.plan.seq !== seq || authorized.plan.voice !== voice
+        || !integer(start, 0) || !integer(end, start + 1)
+        || !authorized.plan.segments.some((segment) => segment.start === start && segment.end === end)) {
+        // 丢失或过期的授权要让 Reader 丢弃旧计划；下一次点击才会重新计划。
+        emit(readingFailure(id, { code: "readAloud/stale-plan", message: "" }));
+        remove();
+        return;
+      }
+      let bytes = 0;
+      let done = false;
+      let stream: ReturnType<Client["openStream"]> | undefined;
+      const finish = (cancel: boolean, frame?: MediaFrame) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abortStream);
+        if (cancel) stream?.cancel();
+        remove();
+        if (frame) emit(frame);
+      };
+      const abortStream = () => finish(true);
+      const timeout = setTimeout(() => finish(true, readingFailure(id)), 180_000);
+      signal.addEventListener("abort", abortStream, { once: true });
+      try {
+        stream = client.openStream("readAloud/synthesize", { request: { sessionId, messageId, seq, voice, start, end } }, {
+          onItem: (value) => {
+            if (done) return;
+            const { pcm } = record(value);
+            if (!isPcmFrame(pcm) || (bytes += pcm.length) > 192 * 1024 * 1024) {
+              finish(true, readingFailure(id)); return;
+            }
+            emit({ type: "media/audio", id, pcm });
+          },
+          onEnd: () => finish(false, bytes ? { type: "media/readEnd", id } : readingFailure(id)),
+          onError: (error) => finish(false, readingFailure(id, error)),
+        });
+        if (done) stream.cancel(); // 也允许适配器在 openStream 返回前同步结束。
+      } catch { finish(true, readingFailure(id)); }
     }
   }
 }

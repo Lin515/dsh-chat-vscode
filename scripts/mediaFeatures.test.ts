@@ -6,7 +6,9 @@ import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog, translatio
 import { captureMicrophoneProcess, createVoiceLevelMeter, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
 import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame } from "../src/shared/mediaFeatures";
 import { readingTarget } from "../src/shared/readingTarget";
+import { Reader, type ReaderState } from "../src/vendor/media/reader";
 import { reasoningFragments, ReasoningTranslation, type TranslationState } from "../src/vendor/media/reasoning-translation";
+import { readingIpc } from "../src/webview/readingIpc";
 
 const speech = {
   maxAudioBytes: 4 * 1024 * 1024, maxDurationSeconds: 120,
@@ -23,12 +25,17 @@ const plan = { seq: 12, segments: [{ start: 0, end: 25 }, { start: 25, end: 50 }
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 assert.deepEqual(speechCatalog(speech)?.voice, { status: "ready", selection: local });
+for (const phase of ["ready", "standby", "waking", "preparing"]) {
+  const catalog = { ...speech, providers: [{ ...speech.providers[0], preparation: { phase } }] };
+  assert.equal(speechCatalog(catalog)?.voice.status, phase === "preparing" ? "unavailable" : "ready");
+}
 assert.equal(speechCatalog({ ...speech, providers: [] })?.voice.status, "unavailable");
 assert.equal(speechCatalog({ ...speech, providers: [{ id: "local", preparation: { phase: "ready" } }] })?.voice.status, "unavailable");
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: -1 }), undefined);
 assert.equal(speechCatalog({ ...speech, maxAudioBytes: 32044 })?.capture?.maxSeconds, 1);
 assert.equal(translationLimits({ ...limits, maxTextChars: 0 }), undefined);
 assert.equal(readingPlan({ ...plan, segments: [{ start: 3, end: 4 }, { start: 2, end: 9 }] }), undefined);
+assert.deepEqual(readingPlan({ ...plan, segments: [] }), { ...plan, segments: [] });
 assert.equal(allowsVoiceInput("internal", "http://127.0.0.1:6001"), true);
 assert.equal(allowsVoiceInput("desktop", "https://127.0.0.1:6001"), true);
 assert.equal(allowsVoiceInput("external", "https://127.0.0.1:6001"), true);
@@ -61,8 +68,9 @@ const limitsResponses: (() => unknown)[] = [];
 const recordings: NativeRecordingOptions[] = [];
 const wave = encodeMicrophoneWave(Buffer.from([1, 2, 3, 4, 255]));
 let releaseTranscript: ((text: string) => void) | undefined;
+let observedMediaFrame: ((frame: MediaFrame) => void) | undefined;
 const media = new OfficialMedia({
-  publish: () => {}, emit: (_view, frame) => frames.push(frame), session: () => session,
+  publish: () => {}, emit: (_view, frame) => { frames.push(frame); observedMediaFrame?.(frame); }, session: () => session,
   canRead: (_session, id) => id === readingTarget(reply),
   record: (options) => {
     recordings.push(options);
@@ -163,20 +171,39 @@ await settle();
 assert.equal(hits.at(-1)?.signal?.aborted, true);
 assert.ok(!frames.some((frame) => frame.type === "media/recorded" && frame.id === 14));
 
-media.handle("view", { type: "media/read", id: 2, sessionId: "session", messageId: "virtual-turn" });
+media.handle("view", { type: "media/readPlan", id: 2, sessionId: "session", messageId: "virtual-turn" });
 assert.equal(hits.some(({ endpoint }) => endpoint === "readAloud/plan"), false);
-media.handle("view", { type: "media/read", id: 3, sessionId: "session", messageId: "durable-message" });
+const target = { sessionId: "session", messageId: "durable-message" };
+const segment = { ...target, seq: plan.seq, voice: plan.voice, ...plan.segments[0] };
+const synth = (id: number, request = segment) => ({ type: "media/readSynthesize", id, request } as const);
+const callsTo = (endpoint: string) => hits.filter((hit) => hit.endpoint === endpoint);
+const synthCalls = () => callsTo("readAloud/synthesize");
+media.handle("view", synth(3));
+assert.equal(synthCalls().length, 0, "不能绕过计划直接向 DSH 合成");
+media.handle("view", { type: "media/readPlan", id: 3, ...target });
 await settle();
 assert.deepEqual(hits.find(({ endpoint }) => endpoint === "readAloud/plan")?.args,
-  { target: { sessionId: "session", messageId: "durable-message" } });
-assert.deepEqual(hits.at(-1)?.args, { request: { sessionId: "session", messageId: "durable-message", seq: 12, voice: "voice", start: 0, end: 25 } });
+  { target });
+assert.deepEqual(frames.at(-1), { type: "media/readPlan", id: 3, plan });
+media.handle("other-view", synth(19));
+media.handle("view", synth(19, { ...segment, sessionId: "another" }));
+media.handle("view", synth(19, { ...segment, messageId: "virtual-turn" }));
+media.handle("view", synth(19, { ...segment, start: 1 }));
+media.handle("view", synth(19, { ...segment, seq: segment.seq + 1 }));
+media.handle("view", synth(19, { ...segment, voice: "other-voice" }));
+assert.equal(synthCalls().length, 0, "窗口、会话、消息、段范围、序号及语音都须与宿主授权一致");
+media.handle("view", synth(20));
+assert.deepEqual(hits.at(-1)?.args, { request: segment });
 const first = streams.at(-1)!;
 first.callbacks.onItem({ pcm: "AAA=" });
 first.callbacks.onEnd?.();
-assert.deepEqual(frames.at(-1), { type: "media/readSegment", id: 3, more: true, dispatchBelowMs: 1500 });
-assert.equal(hits.filter(({ endpoint }) => endpoint === "readAloud/synthesize").length, 1);
-media.handle("view", { type: "media/readNext", id: 3 });
-assert.equal(hits.filter(({ endpoint }) => endpoint === "readAloud/synthesize").length, 2);
+assert.deepEqual(frames.slice(-2), [{ type: "media/audio", id: 20, pcm: "AAA=" }, { type: "media/readEnd", id: 20 }]);
+assert.equal(synthCalls().length, 1, "宿主不会自行预取下一段");
+media.handle("view", synth(21, { ...segment, ...plan.segments[1] }));
+streams.at(-1)!.callbacks.onItem({ pcm: "AA==" }); // 只有半个 PCM16 样本。
+assert.equal(streams.at(-1)!.cancelled, true);
+assert.deepEqual(frames.at(-1), { type: "media/readFailed", id: 21 });
+media.handle("view", synth(22, { ...segment, ...plan.segments[1] }));
 const second = streams.at(-1)!;
 
 const translationRequest = { type: "media/translate", sessionId: "session", text: "original", locale: "zh", preferences: limits.preferences } as const;
@@ -189,6 +216,9 @@ session = "another";
 media.release("view", true);
 assert.equal(second.cancelled, true);
 assert.equal(hits.at(-1)?.signal?.aborted, true);
+session = "session";
+media.handle("view", synth(23));
+assert.equal(synthCalls().length, 3, "离开会话即使切回也不能继续使用原视图的授权计划");
 releasedTranslation?.("译文");
 await settle();
 assert.ok(!frames.some((frame) => frame.type === "media/translated" && frame.id === 5));
@@ -206,7 +236,87 @@ await settle();
 assert.ok(!hits.slice(callsBeforeRemote).some(({ endpoint }) => endpoint.startsWith("speech/")));
 assert.equal(recordings.length, 3);
 
-session = "session";
+// 真正的 Reader 经 Webview IPC 适配向宿主取计划和片段；测试只代替 PCM 设备和 DSH。
+let ipcId = 100;
+const readers = new Set<(frame: MediaFrame) => void>();
+observedMediaFrame = (frame) => { for (const notify of readers) notify(frame); };
+const players: { seconds: number; closed: boolean; queued: number }[] = [];
+const reader: Reader = new Reader({
+  ...readingIpc({
+    nextId: () => ++ipcId,
+    send: (request) => media.handle("view", request),
+    listen: (notify) => { readers.add(notify); return () => { readers.delete(notify); }; },
+    cancelled: () => reader.leave(target.sessionId),
+  }),
+  sample: () => { throw new Error("unexpected sample"); },
+  createPlayer: () => {
+    const player = { seconds: 0, closed: false, queued: 0 };
+    players.push(player);
+    return {
+      enqueue(pcm, sampleRate) {
+        assert.deepEqual([...pcm], [0, 0]);
+        assert.equal(sampleRate, plan.sampleRate);
+        player.seconds = 0.06;
+        player.queued++;
+      },
+      bufferedSeconds: () => player.seconds,
+      close: () => { player.closed = true; },
+    };
+  },
+});
+function waitReader(predicate: (state: ReaderState) => boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (!predicate(reader.state.getSnapshot())) return;
+      clearTimeout(timeout);
+      unsubscribe();
+      resolve();
+    };
+    const timeout = setTimeout(() => { unsubscribe(); reject(new Error("Reader state did not change")); }, 2000);
+    const unsubscribe = reader.state.subscribe(check);
+    check();
+  });
+}
+const readPlanCount = callsTo("readAloud/plan").length;
+const synthStart = synthCalls().length;
+reader.toggle(target);
+await settle();
+assert.deepEqual(synthCalls().at(-1)?.args, { request: segment });
+streams.at(-1)!.callbacks.onItem({ pcm: "AAA=" });
+streams.at(-1)!.callbacks.onEnd?.();
+await settle();
+const laterSegment = { ...segment, ...plan.segments[1] };
+assert.deepEqual(synthCalls().at(-1)?.args, { request: laterSegment });
+assert.equal(reader.state.getSnapshot().reading?.phase, "playing");
+streams.at(-1)!.callbacks.onError?.({ code: "readAloud/synthesis-failed", message: "provider detail", details: { code: "timeout" } });
+await settle();
+assert.equal(readers.size, 0);
+assert.equal(players[0].closed, false, "后段失败时仍播完已排队的音频");
+assert.equal(reader.state.getSnapshot().notice, null);
+players[0].seconds = 0;
+await waitReader((state) => state.notice?.kind === "timeout");
+assert.equal(players[0].closed, true);
+assert.equal(synthCalls().length, synthStart + 2, "瞬时失败不静默自动重试");
+
+reader.toggle(target);
+await settle();
+assert.equal(callsTo("readAloud/plan").length, readPlanCount + 1, "重试沿用同一个已授权计划");
+assert.deepEqual(synthCalls().slice(synthStart).map((hit) => hit.args), [segment, laterSegment, laterSegment].map((request) => ({ request })));
+streams.at(-1)!.callbacks.onError?.({ code: "readAloud/stale-plan", message: "expired" });
+await waitReader((state) => state.notice?.kind === "failed");
+reader.toggle(target);
+await settle();
+assert.equal(callsTo("readAloud/plan").length, readPlanCount + 2, "确定失效时重新取计划而不是沿用旧游标");
+assert.deepEqual(synthCalls().at(-1)?.args, { request: segment });
+const pendingAudio = streams.at(-1)!;
+reader.leave(target.sessionId);
+assert.equal(pendingAudio.cancelled, true);
+assert.equal(readers.size, 0);
+pendingAudio.callbacks.onItem({ pcm: "AAA=" });
+assert.equal(reader.state.getSnapshot().reading, null);
+assert.equal(players.at(-1)?.queued, 0);
+observedMediaFrame = undefined;
+
 const noLimits = () => { throw new Error("HTTP 503"); };
 const googleLimits = { ...limits, preferences: { provider: "google", targetLanguage: "en" } };
 let confirmLimits!: (value: typeof limits) => void;

@@ -95,6 +95,18 @@ export async function buildPreviewMediaFixture() {
   const streams = new Map<string, Callbacks>();
   const pcm = voicePcm();
   const wave = encodeMicrophoneWave(Buffer.concat(pcm));
+  const reading = {
+    seq: 3,
+    voice: "preview-voice",
+    ranges: [{ start: 0, end: 10 }, { start: 10, end: 20 }],
+  };
+  const plan = {
+    seq: reading.seq,
+    segments: reading.ranges,
+    dispatchBelowMs: 250,
+    sampleRate: 3000,
+    voice: reading.voice,
+  };
   let recording: NativeRecordingOptions | undefined;
   const media = new OfficialMedia({
     publish: (mediaFeatures) => capabilities.push(jsonSafeFrame({ type: "patch", patch: { mediaFeatures } })),
@@ -109,17 +121,23 @@ export async function buildPreviewMediaFixture() {
     }),
   });
   const client: Pick<DshClient, "openStream" | "request"> = {
-    openStream(endpoint, _args, callbacks) {
+    openStream(endpoint, args, callbacks) {
+      if (endpoint === "readAloud/synthesize") {
+        // 生成器走的是真实宿主：它按授权计划逐段发往 DSH，这里核对段与 range 没有漂移。
+        const request = (args as { request?: Record<string, unknown> }).request;
+        assert.equal(request?.sessionId, sessionId);
+        assert.equal(request?.messageId, messageId);
+        assert.equal(request?.seq, reading.seq);
+        assert.equal(request?.voice, reading.voice);
+        assert.ok(reading.ranges.some((range) => range.start === request?.start && range.end === request?.end));
+      }
       streams.set(endpoint, callbacks);
       return { cancel: () => { if (streams.get(endpoint) === callbacks) streams.delete(endpoint); } };
     },
     async request<T>(endpoint: string, args: Record<string, unknown>): Promise<T> {
       if (endpoint === "cotTranslation/limits") return { maxTextChars: 2000, preferences } as T;
       if (endpoint === "speech/transcribe") return { text: localized[lang].transcript } as T;
-      if (endpoint === "readAloud/plan") return {
-        seq: 3, segments: [{ start: 0, end: 10 }, { start: 10, end: 20 }],
-        dispatchBelowMs: 250, sampleRate: 3000, voice: "preview-voice",
-      } as T;
+      if (endpoint === "readAloud/plan") return plan as T;
       if (endpoint === "cotTranslation/translate") {
         const request = args.request as { text: string; targetLanguage: Language };
         const index = reasoning.indexOf(request.text);
@@ -158,7 +176,7 @@ export async function buildPreviewMediaFixture() {
     const zhStopped = drain();
 
     const tone = testTone();
-    function finishSegment() {
+    function finishSynthesis() {
       const stream = streams.get("readAloud/synthesize");
       assert.ok(stream);
       streams.delete("readAloud/synthesize");
@@ -166,11 +184,31 @@ export async function buildPreviewMediaFixture() {
       stream.onEnd?.();
       return drain();
     }
-    media.handle(view, { type: "media/read", id: 2, sessionId, messageId });
+    const requestFor = (range: { start: number; end: number }) => ({
+      sessionId, messageId, seq: reading.seq, voice: reading.voice, ...range,
+    });
+    media.handle(view, { type: "media/readPlan", id: 2, sessionId, messageId });
     await settle();
-    const first = finishSegment();
-    media.handle(view, { type: "media/readNext", id: 2 });
-    const second = finishSegment();
+    const [planFrame] = drain();
+    assert.ok(planFrame?.type === "media/readPlan");
+    media.handle(view, { type: "media/readSynthesize", id: 3, request: requestFor(reading.ranges[0]) });
+    await settle();
+    const first = finishSynthesis();
+    assert.ok(first.some((frame) => frame.type === "media/audio"));
+    assert.ok(first.some((frame) => frame.type === "media/readEnd"));
+    media.handle(view, { type: "media/readSynthesize", id: 4, request: requestFor(reading.ranges[1]) });
+    await settle();
+    const failing = streams.get("readAloud/synthesize");
+    assert.ok(failing);
+    streams.delete("readAloud/synthesize");
+    failing.onError?.({ code: "readAloud/synthesis-failed", message: "fixture", details: { code: "timeout" } });
+    const failure = drain();
+    assert.ok(failure.some((frame) => frame.type === "media/readFailed"));
+    media.handle(view, { type: "media/readSynthesize", id: 5, request: requestFor(reading.ranges[1]) });
+    await settle();
+    const second = finishSynthesis();
+    assert.ok(second.some((frame) => frame.type === "media/audio"));
+    assert.ok(second.some((frame) => frame.type === "media/readEnd"));
 
     async function scenario(locale: Language, stopped: MediaFrame[]) {
       lang = locale;
@@ -189,7 +227,14 @@ export async function buildPreviewMediaFixture() {
       messageId,
       capabilityFrame,
       voice: { started, levels },
-      reading: { first, second },
+      reading: {
+        plan: planFrame,
+        segments: [
+          { request: requestFor(reading.ranges[0]), frames: first },
+          { request: requestFor(reading.ranges[1]), frames: second },
+        ],
+        failure: { request: requestFor(reading.ranges[1]), frames: failure },
+      },
       scenarios: { en: await scenario("en", enStopped), zh: await scenario("zh", zhStopped) },
     };
   } finally {

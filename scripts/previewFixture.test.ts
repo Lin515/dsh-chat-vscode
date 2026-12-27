@@ -1300,7 +1300,7 @@ for (const [label, check] of must) {
   const end = html.indexOf("// ==== media-preview-loader:end ====");
   assert.ok(start >= 0 && end > start, "媒体 loader 必须有可抽取的边界");
 
-  function replay(available = true) {
+  function replay(available = true, search = "") {
     let sequence = 0;
     const frames: HostToWebview[] = [];
     const timers = new Map<number, { send: () => void; periodic: boolean }>();
@@ -1311,10 +1311,10 @@ for (const [label, check] of must) {
       assert.equal(url, path.slice("test/".length));
       return { ok: available, status: available ? 200 : 404, json: async () => fixture };
     };
-    new Function("window", "fetch", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "console",
+    new Function("window", "fetch", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "console", "location",
       `let previewNotifications, previewNotificationSession;\n${html.slice(start, end)}`)(
       host, fetchFixture, (send: () => void) => queue(send, false), clear,
-      (send: () => void) => queue(send, true), clear, { error: () => {} },
+      (send: () => void) => queue(send, true), clear, { error: () => {} }, { search },
     );
     return {
       ...host as typeof host & {
@@ -1363,14 +1363,32 @@ for (const [label, check] of must) {
     driver.tick();
     assert.deepEqual(driver.drain(), [], "取消后不再回放音量或文字");
 
-    driver.__mediaPreviewRoute({ type: "media/read", id: 14, sessionId: fixture.sessionId, messageId: "wrong-message" });
+    driver.__mediaPreviewRoute({ type: "media/readPlan", id: 14, sessionId: fixture.sessionId, messageId: "wrong-message" });
     driver.tick();
     assert.deepEqual(driver.drain(), [], "没有录到的朗读目标不冒用其他回复的声音");
-    driver.__mediaPreviewRoute({ type: "media/read", id: 14, sessionId: fixture.sessionId, messageId: fixture.messageId });
+    driver.__mediaPreviewRoute({ type: "media/readPlan", id: 14, sessionId: fixture.sessionId, messageId: fixture.messageId });
     driver.tick();
-    assert.deepEqual(driver.drain(), fixture.reading.first.map((frame) => ({ ...frame, id: 14 })));
-    driver.__mediaPreviewRoute({ type: "media/readNext", id: 14 });
-    assert.deepEqual(driver.drain(), fixture.reading.second.map((frame) => ({ ...frame, id: 14 })));
+    assert.deepEqual(driver.drain(), [{ ...fixture.reading.plan, id: 14 }]);
+    fixture.reading.segments.forEach((segment, index) => {
+      const requestId = 20 + index;
+      driver.__mediaPreviewRoute({ type: "media/readSynthesize", id: requestId, request: segment.request });
+      driver.tick();
+      assert.deepEqual(driver.drain(), segment.frames.map((frame) => ({ ...frame, id: requestId })));
+    });
+    // 未授权计划里的精确 range / 序号 / 音色不回放任何帧
+    const firstSegment = fixture.reading.segments[0];
+    driver.__mediaPreviewRoute({
+      type: "media/readSynthesize", id: 30,
+      request: { ...firstSegment.request, start: firstSegment.request.start + 1 },
+    });
+    driver.tick();
+    assert.deepEqual(driver.drain(), [], "不在授权计划里的分段不出声");
+    driver.__mediaPreviewRoute({
+      type: "media/readSynthesize", id: 31,
+      request: { ...firstSegment.request, seq: fixture.reading.plan.plan.seq + 1 },
+    });
+    driver.tick();
+    assert.deepEqual(driver.drain(), [], "计划序号不一致的分段不出声");
 
     const translation = scenario.translations[0];
     const prefs = capabilities.patch.mediaFeatures.translation;
@@ -1379,10 +1397,49 @@ for (const [label, check] of must) {
     driver.tick();
     assert.deepEqual(driver.drain(), translation.frames.map((frame) => ({ ...frame, id: 15 })));
   }
+  // `&readFailure=1`：后段首请求回放宿主实际捕获的 timeout 失败帧，相同分段下一次请求成功。
+  {
+    const driver = replay(true, "?media=1&readFailure=1");
+    await driver.__mediaPreviewLoad(buildStateWith("en"));
+    driver.drain();
+    driver.__mediaPreviewRoute({ type: "media/readPlan", id: 40, sessionId: fixture.sessionId, messageId: fixture.messageId });
+    driver.tick();
+    driver.drain();
+    const [firstSegment, secondSegment] = fixture.reading.segments;
+    const failure = fixture.reading.failure;
+    assert.deepEqual(failure.request, secondSegment.request, "失败帧对应后段的分段请求");
+    assert.ok(
+      failure.frames.some((frame) => frame.type === "media/readFailed" && frame.error?.synthesisCode === "timeout"),
+      "失败帧来自宿主实际捕获的 timeout 分类",
+    );
+    driver.__mediaPreviewRoute({ type: "media/readSynthesize", id: 41, request: firstSegment.request });
+    driver.tick();
+    assert.deepEqual(driver.drain(), firstSegment.frames.map((frame) => ({ ...frame, id: 41 })));
+    driver.__mediaPreviewRoute({ type: "media/readSynthesize", id: 42, request: failure.request });
+    driver.tick();
+    assert.deepEqual(driver.drain(), failure.frames.map((frame) => ({ ...frame, id: 42 })));
+    driver.__mediaPreviewRoute({ type: "media/readSynthesize", id: 43, request: failure.request });
+    driver.tick();
+    assert.deepEqual(
+      driver.drain(),
+      secondSegment.frames.map((frame) => ({ ...frame, id: 43 })),
+      "相同分段重试成功",
+    );
+    // 新一轮计划再次进入失败档，证明这份夹具可重复使用。
+    driver.__mediaPreviewRoute({ type: "media/readPlan", id: 44, sessionId: fixture.sessionId, messageId: fixture.messageId });
+    driver.tick();
+    assert.deepEqual(driver.drain(), [{ ...fixture.reading.plan, id: 44 }]);
+    driver.__mediaPreviewRoute({ type: "media/readSynthesize", id: 45, request: failure.request });
+    driver.tick();
+    assert.deepEqual(driver.drain(), failure.frames.map((frame) => ({ ...frame, id: 45 })));
+    driver.__mediaPreviewRoute({ type: "media/readSynthesize", id: 46, request: failure.request });
+    driver.tick();
+    assert.deepEqual(driver.drain(), secondSegment.frames.map((frame) => ({ ...frame, id: 46 })));
+  }
   const unavailable = replay(false);
   await unavailable.__mediaPreviewLoad(buildStateWith("en"));
   assert.deepEqual(unavailable.drain(), [], "媒体夹具缺失时不合成宿主帧");
-  console.log("  ✓ 媒体预览：中英场景与真实宿主输出一致，录音、取消、分段朗读和翻译可重复回放");
+  console.log("  ✓ 媒体预览：中英场景与真实宿主输出一致，录音、取消、分段朗读、失败重试和翻译可重复回放");
 }
 
 console.log(failed === 0 ? "\npreview: 夹具结构完整" : `\npreview: ${failed} 项不合规`);

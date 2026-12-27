@@ -2,7 +2,7 @@
  * M01：`src/vendor/**` 官方源码副本的**源锁**断言（零 token、不联网、不读用户目录）。
  *
  * 判据本体在 `scripts/vendorSourceLock.ts`，登记在 `scripts/vendorSourceLock.json`，
- * 上游那一侧的凭据是仓库内 24 份离线见证素材
+ * 上游那一侧的凭据是仓库内 26 份离线见证素材
  * （`test/fixtures/vendor-sources/<tag>`，逐字节等于对应固定 tag 上的原文）。
  *
  * 这一份做三件事：①基线（真实磁盘副本 + 真实锁清单 + **全部素材**）必须无漂移；
@@ -19,7 +19,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import type { Statement } from "typescript";
+import type { FunctionDeclaration, SourceFile, Statement } from "typescript";
 const ts: typeof import("typescript") = createRequire(import.meta.url)("typescript");
 import lockJson from "./vendorSourceLock.json";
 import {
@@ -73,12 +73,16 @@ const CODE_LANGUAGE = "src/vendor/code-language/index.ts";
 const REASONING_TRANSLATION = "src/vendor/media/reasoning-translation.ts";
 const PCM_PLAYER = "src/vendor/media/pcm-player.ts";
 const WAVEFORM = "src/vendor/media/voice-waveform.tsx";
+const READER = "src/vendor/media/reader.ts";
+const GUIDANCE = "src/vendor/media/guidance.ts";
 
 const TIMELINE_UPSTREAM = "packages/client/ui-trajectory/src/client/timeline.ts";
 const PREVIEW_UPSTREAM = "packages/client/ui-trajectory/src/client/trajectory-preview.ts";
 const KATEX_UPSTREAM = "packages/client/ui-primitives/src/markdown/katex.tsx";
 const HIGHLIGHT_UPSTREAM = "packages/client/ui-primitives/src/markdown/highlight.ts";
 const CODE_LANGUAGE_UPSTREAM = "packages/util/code-language/src/index.ts";
+const READER_UPSTREAM = "packages/experimental/client-ui-read-aloud/src/client/reader.ts";
+const GUIDANCE_UPSTREAM = "packages/experimental/client-ui-voice-input/src/client/guidance.ts";
 
 interface Draft {
   lock: Mutable<VendorSourceLock>;
@@ -244,8 +248,8 @@ for (const name of ["rrule", "instant", "recurrence"]) {
 // ---------- 2. 登记与来源：形式、固定身份、分版本覆盖、已登记差异 ----------
 {
   assert.strictEqual(
-    Object.keys(LOCK.files).length, 25,
-    "锁清单固定登记 25 份官方副本（新增或移除必须同步素材、说明和声明）",
+    Object.keys(LOCK.files).length, 27,
+    "锁清单固定登记 27 份官方副本（新增或移除必须同步素材、说明和声明）",
   );
   assert.strictEqual(
     Object.values(LOCK.files).filter(({ upstream }) => upstream.tag === FIXED_UPSTREAM.tag).length, 22,
@@ -291,7 +295,7 @@ for (const name of ["rrule", "instant", "recurrence"]) {
       [...registered].sort(), `${tag} 的上游原文要与对应登记逐条对上`);
   }
   assert.strictEqual(FIXTURES.length, 21, "22 份副本固定覆盖 21 份独立原文，不允许漏掉共享见证");
-  assert.strictEqual(ALL_FIXTURES.length, 24, "媒体另有三份独立原文");
+  assert.strictEqual(ALL_FIXTURES.length, 26, "媒体另有五份独立原文");
   for (const file of ALL_FIXTURES) {
     assert.ok(
       !file.path.startsWith("src/") && /^packages\/(?:client|util|experimental)\/[^/]+\/src\//.test(file.path),
@@ -328,7 +332,7 @@ for (const name of ["rrule", "instant", "recurrence"]) {
     assert.strictEqual(entry.relation, "excerpt", `${path} 是从官方更大的文件里摘的`);
     assert.ok((entry.upstreamExtract ?? "").length > 0, `${path} 要写明摘的是哪一段`);
   }
-  for (const path of [TIMELINE, PREVIEW, KATEX, HIGHLIGHT, CODE_LANGUAGE]) {
+  for (const path of [TIMELINE, PREVIEW, KATEX, HIGHLIGHT, CODE_LANGUAGE, PCM_PLAYER]) {
     const entry = required(LOCK.files[path], `${path} 要登记`);
     assert.strictEqual(entry.declaredEdits.length, 0, `${path} 与上游逐字等价`);
     assert.strictEqual(entry.vendorNormalizedSha256, entry.upstreamNormalizedSha256);
@@ -340,9 +344,6 @@ for (const [path, localOnly, upstreamOnly] of [
   [REASONING_TRANSLATION,
     "type TranslationRequest = { readonly text: string; readonly targetLanguage: string; readonly provider?: string }\n",
     "import type { TranslationRequest } from '@deepseek-ai/dsh-experimental-translator/types'\n"],
-  [PCM_PLAYER,
-    /export interface PcmPlayer \{\n(?:  \/\*[^]*?\*\/\n)?  enqueue\(pcm: Uint8Array, sampleRate: number\): void\n  \/\*\*[^\n]*\*\/\n  bufferedSeconds\(\): number\n  \/\*\*[^\n]*\*\/\n  close\(\): void\n\}\n/,
-    "import type { PcmPlayer } from './reader.ts'\n"],
   [WAVEFORM,
     "type Recording = { amplitude(): number }\n",
     "import type { Recording } from './audio.ts'\nimport css from './VoiceInput.module.css'\n"],
@@ -356,6 +357,102 @@ for (const [path, localOnly, upstreamOnly] of [
   const comparable = path === WAVEFORM ? adapted.replace('className="voice-waveform"', 'className={css.waveform}') : adapted;
   assert.strictEqual(normalizeVendorSource(comparable, LOCK.normalization, path),
     normalizeVendorSource(original, LOCK.normalization, entry.upstream.path), `${path} 的媒体逻辑须与官方原文一致`);
+}
+
+// Reader：官方全量状态机逐条对拍；本地文件只允许「兼容前置声明 + 官方全部非 import 声明」。
+// 官方声明必须全部出现、保持原顺序，且 AST 文本逐字一致（仅允许补 export）。
+{
+  const entry = required(LOCK.files[READER], READER);
+  assert.strictEqual(entry.upstream.tag, MEDIA_UPSTREAM.tag);
+  assert.strictEqual(entry.relation, "verbatim");
+  const source = required(VENDOR_FILES.find((file) => file.path === READER), READER).text;
+  const original = required(
+    ALL_FIXTURES.find((file) => file.tag === MEDIA_UPSTREAM.tag && file.path === READER_UPSTREAM),
+    READER_UPSTREAM,
+  ).text;
+  const parse = (path: string, text: string) => ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const nameOf = (node: Statement): string | undefined => {
+    if (ts.isVariableStatement(node)) {
+      const name = node.declarationList.declarations[0]?.name;
+      return name && ts.isIdentifier(name) ? name.text : undefined;
+    }
+    if (ts.isFunctionDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node) || ts.isTypeAliasDeclaration(node)) return node.name?.text;
+    return undefined;
+  };
+  const localSource = parse(READER, source);
+  const upstreamSource = parse(READER_UPSTREAM, original);
+  const localOnly = new Set([
+    "SessionId", "SynthesisFailureCode", "ReadingTarget", "ReadingSegment", "ReadingPlan",
+    "SegmentRequest", "AudioFrame", "SampleRequest", "SnapshotStore", "createSnapshotStore",
+    "ReaderRemoteError", "SYNTHESIS_FAILURE_CODES", "readerRemoteError", "remoteErrorOf",
+  ]);
+  const declarations = (file: SourceFile) =>
+    file.statements.filter((node) => !ts.isImportDeclaration(node));
+  const localDeclarations = declarations(localSource);
+  const upstreamDeclarations = declarations(upstreamSource);
+  const firstOfficial = localDeclarations.findIndex((node) => nameOf(node) === "ReadingNotice");
+  assert.ok(firstOfficial >= 0, "Reader 本地文件缺少官方首个声明 ReadingNotice");
+  const prelude = localDeclarations.slice(0, firstOfficial);
+  const officialTail = localDeclarations.slice(firstOfficial);
+  for (const node of prelude) {
+    const name = nameOf(node);
+    assert.ok(
+      name !== undefined && localOnly.has(name),
+      `Reader 兼容前置声明只允许已登记的本类型/依赖适配，实际多出：${name ?? node.getText().slice(0, 80)}`,
+    );
+  }
+  assert.deepStrictEqual(
+    officialTail.map((node) => nameOf(node)),
+    upstreamDeclarations.map((node) => nameOf(node)),
+    "Reader 必须包含官方全部非 import 声明，且名称与顺序完全一致（不许漏搬、多搬或调序）",
+  );
+  const body = (statement: Statement) => statement.getText().replace(/^export\s+/, "");
+  for (let index = 0; index < upstreamDeclarations.length; index++) {
+    const localNode = required(officialTail[index], `${READER}: 官方声明 #${index}`);
+    const upstreamNode = required(upstreamDeclarations[index], `${READER_UPSTREAM}: #${index}`);
+    const name = nameOf(upstreamNode) ?? `#${index}`;
+    assert.strictEqual(
+      body(localNode),
+      body(upstreamNode),
+      `${READER}:${name} 必须是官方原文，仅允许补 export`,
+    );
+  }
+  for (const name of localOnly) {
+    assert.ok(prelude.some((node) => nameOf(node) === name), `Reader 本地适配声明缺失：${name}`);
+  }
+  const names = officialTail.map((node) => nameOf(node));
+  assert.ok(names.includes("Reader") && names.includes("failureOf") && names.includes("PASSING"),
+    "Reader 状态机、失败分类与放行集合必须参与逐字对拍");
+}
+
+// Guidance：只摘 selectedProvider / canRecord 两个纯函数，函数体必须逐字相同。
+{
+  const entry = required(LOCK.files[GUIDANCE], GUIDANCE);
+  assert.strictEqual(entry.upstream.tag, MEDIA_UPSTREAM.tag);
+  assert.strictEqual(entry.relation, "excerpt");
+  const source = required(VENDOR_FILES.find((file) => file.path === GUIDANCE), GUIDANCE).text;
+  const original = required(
+    ALL_FIXTURES.find((file) => file.tag === MEDIA_UPSTREAM.tag && file.path === GUIDANCE_UPSTREAM),
+    GUIDANCE_UPSTREAM,
+  ).text;
+  const parse = (path: string, text: string) => ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const functions = (file: SourceFile) =>
+    file.statements.filter(ts.isFunctionDeclaration).map((node) => node.name?.text).filter((name): name is string => name !== undefined).sort();
+  const localSource = parse(GUIDANCE, source);
+  const upstreamSource = parse(GUIDANCE_UPSTREAM, original);
+  assert.deepStrictEqual(functions(localSource), ["canRecord", "selectedProvider"],
+    "Guidance 摘录只允许这两个纯函数");
+  for (const name of ["canRecord", "selectedProvider"]) {
+    const localFn = required(
+      localSource.statements.find((node): node is FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name),
+      `${GUIDANCE}:${name}`,
+    );
+    const upstreamFn = required(
+      upstreamSource.statements.find((node): node is FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name),
+      `${GUIDANCE_UPSTREAM}:${name}`,
+    );
+    assert.strictEqual(localFn.body?.getText(), upstreamFn.body?.getText(), `${GUIDANCE}:${name} 函数体必须逐字相同`);
+  }
 }
 
 // ---------- 3. 红：本地逻辑突变（判据不许被排版规范化吞掉） ----------

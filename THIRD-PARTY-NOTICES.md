@@ -44,7 +44,7 @@ MIT 许可证全文见本文末「附录 A」。
 
 ### 1.1 `src/vendor/` 里的**源码逐字副本**（MIT）
 
-与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 25 份）：
+与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 27 份）：
 
 - 上游包：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-client-ui-primitives`、
   `@deepseek-ai/dsh-util-code-language`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-util-time`
@@ -79,8 +79,10 @@ MIT 许可证全文见本文末「附录 A」。
 | `src/vendor/dsh-util-time/recurrence.ts` | `packages/util/time/src/recurrence.ts` | 完整错误 / 结果与决策闭包；只去掉相对 import 的 `.ts` 后缀 |
 | `src/vendor/code-language/index.ts` | 同名（`packages/util/code-language`） | 逐字搬入扩展名 → 语法高亮语言表；仅文件头补来源说明 |
 | `src/vendor/media/reasoning-translation.ts` | `packages/experimental/client-ui-cot-translation/src/client/translation.ts` | 类型导入换成本地结构；分段、缓存和请求队列不变 |
-| `src/vendor/media/pcm-player.ts` | `packages/experimental/client-ui-read-aloud/src/client/player.ts` | 内联同包 `reader.ts` 的 `PcmPlayer` 接口；播放实现不变 |
+| `src/vendor/media/reader.ts` | `packages/experimental/client-ui-read-aloud/src/client/reader.ts` | 跨包类型改为本地结构声明；快照存储改为最小同步实现；结构化错误改由本地 `readerRemoteError` 工厂标记；Reader 状态机、分段落点与失败分类逐字相同 |
+| `src/vendor/media/pcm-player.ts` | `packages/experimental/client-ui-read-aloud/src/client/player.ts` | 去掉相对 import 的 `.ts` 后缀；播放实现不变 |
 | `src/vendor/media/voice-waveform.tsx` | `packages/experimental/client-ui-voice-input/src/client/Waveform.tsx` | 录音器类型仅保留 `amplitude()`，类名接入扩展主题；SVG 几何与动画不变 |
+| `src/vendor/media/guidance.ts` | `packages/experimental/client-ui-voice-input/src/client/guidance.ts` | 摘录 `selectedProvider` 与 `canRecord`；最小类型壳与泛型签名，函数体逐字相同 |
 
 每个文件头部都注明来源、版本与「本仓库改了哪几处」；逐处改动的理由与同步流程见
 `src/vendor/README.md`。

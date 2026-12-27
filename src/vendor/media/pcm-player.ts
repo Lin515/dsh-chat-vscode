@@ -2,22 +2,10 @@
  * 【vendor】@deepseek-ai/dsh-client-ui-read-aloud，dsh-v0.4.0-rc.1。
  * Copyright (c) 2026 DeepSeek，MIT。
  * 上游文件：packages/experimental/client-ui-read-aloud/src/client/player.ts。
- * 只将类型导入换为同包 reader.ts 中的 PcmPlayer 原文；播放器实现不变。
+ * 仅去掉相对导入的 `.ts` 后缀；播放器实现不变。
  */
-
-/** Gapless playback of PCM chunks in arrival order. */
-export interface PcmPlayer {
-  /**
-   * Queue samples behind the audio already queued.
-   * @param pcm - whole 16-bit little-endian mono samples.
-   * @param sampleRate - samples per second.
-   */
-  enqueue(pcm: Uint8Array, sampleRate: number): void
-  /** @returns seconds of queued audio not yet played. */
-  bufferedSeconds(): number
-  /** Silence the queue and release the audio device. */
-  close(): void
-}
+/** Web Audio playback of streamed PCM: each chunk starts exactly where the one before it ends. */
+import type { PcmPlayer } from './reader'
 
 /** Seconds between queuing a chunk and its earliest start, so the first samples are not cut. */
 const LEAD_SECONDS = 0.03

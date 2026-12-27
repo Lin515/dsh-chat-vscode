@@ -11778,8 +11778,8 @@ export class ChatController implements vscode.Disposable {
     switch (message.type) {
       case "media/record":
       case "media/stopRecording":
-      case "media/read":
-      case "media/readNext":
+      case "media/readPlan":
+      case "media/readSynthesize":
       case "media/translate":
       case "media/cancel":
         return this.media.handle(viewId, message);
