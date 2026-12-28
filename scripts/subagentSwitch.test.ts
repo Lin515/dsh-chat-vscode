@@ -971,20 +971,24 @@ for (const parentFetch of [false, true]) {
   assert.strictEqual(parentFetch ? d.siblingsReady(ID_A) : d.ready(ID_M), false);
 }
 
-// 旧代次水位必须释放，但目录行保留显示，其他投影不参与这次清理。
+// 旧代次目录与主会话标题水位必须释放，但目录行保留显示，无关投影不参与这次清理。
 for (const cut of [4, 5]) {
   const d = makeCatalogDriver({
     projections: async () => ({ kind: "sequenced", asOfSeq: cut, values: { subagentCatalog: [catalogRow(ID_B, LABEL_B)] } }),
   });
   await d.open("rejected", ID_M);
-  d.snapshot(ID_M, 5, { subagentCatalog: [catalogRow(ID_A, LABEL_A)], title: "保留" });
+  d.snapshot(ID_M, 5, { subagentCatalog: [catalogRow(ID_A, LABEL_A)], title: "旧标题", workingDirectory: "/project" });
+  assert.strictEqual(d.seq(ID_M, "title"), 5);
   const previousControl = d.control();
   assert.ok(previousControl, "前置：上一代控制流已安装回调");
   if (cut === 5) d.teardown();
   await d.reconnect();
   previousControl({ type: "projection", sessionId: ID_M, seq: 12, changes: [{ key: "subagentCatalog", val: [] }] });
   assert.strictEqual(d.seq(ID_M), undefined);
-  assert.strictEqual(d.seq(ID_M, "title"), 5);
+  assert.strictEqual(d.seq(ID_M, "workingDirectory"), 5, "不清无关投影");
+  assert.strictEqual(d.seq(ID_M, "title"), undefined, "标题要能接收新连接的较低水位");
+  d.projection(ID_M, "title", "新标题", 2);
+  assert.strictEqual(d.seq(ID_M, "title"), 2);
   assert.deepStrictEqual(idsOfCatalog(d.entries(ID_M)), [ID_A]);
   assert.strictEqual(d.ready(ID_M), false);
   await d.menu("rejected");

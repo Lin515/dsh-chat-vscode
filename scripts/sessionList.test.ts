@@ -435,8 +435,8 @@ console.log("sessionList: 窗口级收窄（有 cwd 跟随、空态按未分组�
     "无文件夹时必须按窗口收窄（`visibleForView` + 该窗口的 `viewCwd` + 注册表那份未分组判据）",
   );
   assert.ok(
-    /groupedSessionIds\.add\(id\)/.test(emitBody) &&
-      /for \(const row of this\.workspaces\)/.test(emitBody) &&
+    /const groupedSessionIds = this\.groupedSessionIds\(\)/.test(emitBody) &&
+      /private groupedSessionIds\(\)[^}]*for \(const row of this\.workspaces \?\? \[\]\) \{\s*for \(const id of row\.sessionIds \?\? \[\]\) ids\.add\(id\)/.test(controller) &&
       /visibleForView\(this\.sessions, \{ folderOpen: false, cwd: this\.viewCwd\(viewId\), groupedSessionIds \}\)/.test(emitBody),
     "「未分组」的判据取**全部**工作区注册记录的会话 id（每次发帧现算），并交给 visibleForView",
   );
@@ -451,7 +451,7 @@ console.log("sessionList: 窗口级收窄（有 cwd 跟随、空态按未分组�
     "打开着文件夹时按窗口的根发旧列表（单根与旧广播逐字相同；多根时每个窗口跟自己选中的根）",
   );
   assert.ok(
-    /for \(const viewId of this\.liveViewIds\(\)\)/.test(emitBody),
+    emitBody.includes("this.emitSessionRows(this.liveViewIds())") && emitBody.includes("for (const viewId of viewIds)"),
     "按窗口发帧时收件人取活窗口名册（viewOrder ∪ viewSessions ∪ viewKinds），不许漏掉已有窗口",
   );
   assert.ok(

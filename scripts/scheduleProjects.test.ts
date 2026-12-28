@@ -572,12 +572,16 @@ function settle(): Promise<void> {
 {
   const current = { id: "s1", title: "标题栏", updatedAt: 0, running: false };
   const untitled = [{ ...current, title: "  " }];
-  assert.equal(schedulePickerSessions([], current, current.title)[0]?.title, current.title);
-  assert.equal(schedulePickerSessions(untitled, current, current.title)[0]?.title, current.title);
+  const fallback = "未命名对话";
+  assert.equal(schedulePickerSessions([], current, current.title, fallback)[0]?.title, current.title);
+  assert.equal(schedulePickerSessions(untitled, current, current.title, fallback)[0]?.title, current.title);
   assert.equal(untitled[0].title, "  ", "不改写历史候选原行");
-  assert.equal(schedulePickerSessions([{ ...current, title: current.id }], current, current.title)[0]?.title, current.title);
-  assert.equal(schedulePickerSessions([{ ...current, title: "旧标题" }], current, current.title)[0]?.title, current.title);
-  assert.equal(schedulePickerSessions([{ ...current, title: "列表标题" }], { ...current, title: "" }, "")[0]?.title, "列表标题");
+  assert.equal(schedulePickerSessions([{ ...current, title: current.id }], current, current.title, fallback)[0]?.title, current.title);
+  assert.equal(schedulePickerSessions([{ ...current, title: "旧标题" }], current, current.title, fallback)[0]?.title, current.title);
+  const pending = { ...current, title: "" };
+  assert.equal(schedulePickerSessions([{ ...current, title: "列表标题" }], pending, "", fallback)[0]?.title, "列表标题");
+  assert.equal(schedulePickerSessions([], pending, "", fallback)[0]?.title, fallback);
+  assert.equal(schedulePickerSessions([{ ...current, title: current.id }], pending, "", fallback)[0]?.title, fallback);
   const draft = scheduleCreateDraft({ workspaceId: "beta" });
   assert.equal(scheduleDraftTargetUnavailable(draft, [], [{ workspaceId: "beta", path: DIR_B }], true), false);
   assert.equal(scheduleDraftTargetUnavailable(draft, [], [{ workspaceId: "alpha", path: DIR_B }], true), true);

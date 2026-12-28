@@ -1421,6 +1421,7 @@ export function App() {
               state.sessions,
               state.session,
               sessionTitleOf(state, subagentCurrentNode(sessionId, (state.subagentTree ?? fallbackSubagentTree(state))?.nodes ?? []), ""),
+              texts.untitled,
               state.workspace?.roots,
             )}
             dispatch={dispatch}

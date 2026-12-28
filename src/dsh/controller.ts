@@ -6344,8 +6344,7 @@ export class ChatController implements vscode.Disposable {
    *
    * 发帧是唯一按窗口收窄的地方（`this.sessions` 是全局候选，见 `refreshSessions`）：
    *
-   * - **打开了文件夹**：目录跟随 VS Code，所有窗口同一份 → 仍走**广播**（一条帧发给
-   *   全部窗口，与旧口径逐字相同；也保证任何已挂上的窗口都收得到，不依赖窗口名册）；
+   * - **打开了文件夹**：按窗口选中的根收窄；单根时各窗口的内容相同；
    * - **没有打开文件夹**：每个窗口只看见**它当前那条会话 cwd**下的会话（用户
    *   2026-10-10 口径：不同会话可以各自选目录，历史必须跟着各自的目录隔离）；窗口还停在
    *   空态（没选目录）时只列**未分组**的会话（用户 2026-10-17 口径）——「未分组」的判据
@@ -6353,13 +6352,17 @@ export class ChatController implements vscode.Disposable {
    *   `liveViewIds()`（此刻活着的窗口名册，见那里）。
    */
   private emitSessionLists(): void {
-    for (const viewId of this.liveViewIds()) this.emitSessionListsToView(viewId);
+    this.emitSessionRows(this.liveViewIds());
     this.emitHistoryViews();
   }
 
-  /** 页面 ready 时也重放已有的独立列表帧，不等待下一次列表 RPC 或历史抽屉打开。 */
-  private emitSessionListsToView(viewId: string): void {
-    let rows: readonly SessionSummaryView[];
+  /** ready 只重放本窗口；多窗口广播时只算一次打开目录或未分组依据。 */
+  private emitSessionRows(viewIds: Iterable<string>): void {
+    const send = (viewId: string, rows: readonly SessionSummaryView[]) => {
+      const { active, archived } = this.groupSessionLists(rows);
+      this.emitToView(viewId, { type: "sessions", sessions: active });
+      this.emitToView(viewId, { type: "archivedSessions", sessions: archived });
+    };
     if (vscode.workspace.workspaceFolders?.[0]) {
       // 打开着文件夹时旧口径是「所有窗口同一份」；多根工作区里每个窗口可以各自选根，
       // 这里按**窗口的根**发同一套旧列表（单根时与原来逐字相同，jobs 等消费者不受
@@ -6370,22 +6373,23 @@ export class ChatController implements vscode.Disposable {
         const cwd = normalizePath(this.sessionCwds.get(scope.sessionId));
         if (cwd) openCwds.push(cwd);
       }
-      const root = this.rootPath(viewId);
-      const workspacePath = root ? normalizePath(root) : undefined;
-      let ownIds: Set<string> | undefined;
-      for (const row of this.workspaces) {
-        if (workspacePath !== undefined && normalizePath(row.path) === workspacePath) {
-          ownIds = new Set(row.sessionIds);
+      for (const viewId of viewIds) {
+        const root = this.rootPath(viewId);
+        const workspacePath = root ? normalizePath(root) : undefined;
+        let ownIds: Set<string> | undefined;
+        for (const row of this.workspaces) {
+          if (workspacePath !== undefined && normalizePath(row.path) === workspacePath) {
+            ownIds = new Set(row.sessionIds);
+          }
         }
+        send(viewId, visibleForWorkspaceViews(candidates, { workspacePath, workspaceSessionIds: ownIds, openCwds }));
       }
-      rows = visibleForWorkspaceViews(candidates, { workspacePath, workspaceSessionIds: ownIds, openCwds });
-    } else {
-      // 未分组由当前工作区注册表判定；各窗口仍只收自己的目录。
-      rows = visibleForView(this.sessions, { folderOpen: false, cwd: this.viewCwd(viewId), groupedSessionIds: this.groupedSessionIds() });
+      return;
     }
-    const { active, archived } = this.groupSessionLists(rows);
-    this.emitToView(viewId, { type: "sessions", sessions: active });
-    this.emitToView(viewId, { type: "archivedSessions", sessions: archived });
+    const groupedSessionIds = this.groupedSessionIds();
+    for (const viewId of viewIds) {
+      send(viewId, visibleForView(this.sessions, { folderOpen: false, cwd: this.viewCwd(viewId), groupedSessionIds }));
+    }
   }
 
   /**
@@ -11941,7 +11945,7 @@ export class ChatController implements vscode.Disposable {
         // 能收到 `ready` 就说明 webview 的监听已挂上，此刻推帧不会丢。
         this.emitToView(viewId, { type: "images/scope", connectionId: this.hostFiles?.connectionId ?? null });
         this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
-        this.emitSessionListsToView(viewId);
+        this.emitSessionRows([viewId]);
         this.emitToolbarPreference(viewId);
         this.emitFileOpenPreference(viewId);
         // 就绪只同步同一活动目标当前展示的引用（含占位），不采样编辑器，不提升窗口，也不抢跑防抖。
