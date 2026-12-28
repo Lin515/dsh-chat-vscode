@@ -9,12 +9,8 @@
  * 配置关闭时行为一致，不会因为漏挂 Provider 就悄悄改成本机原件。
  */
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
-import {
-  DEFAULT_FILE_OPEN_POLICY,
-  fileOpenPorts,
-  type FileOpenPolicy,
-  type FileOpenPorts,
-} from "./fileOpenPort";
+import { DEFAULT_FILE_OPEN_PREFERENCE, type FileOpenPreference } from "../shared/fileOpen";
+import { fileOpenPorts, type FileOpenPorts } from "./fileOpenPort";
 import { altLabel, modifierLabel } from "./modifierLabel";
 import {
   fileLinkInfoVersion,
@@ -24,7 +20,7 @@ import {
 import { useTexts } from "./texts";
 
 /** 当前树生效的文件链接策略。 */
-export const FileOpenPolicyContext = createContext<FileOpenPolicy>(DEFAULT_FILE_OPEN_POLICY);
+export const FileOpenPolicyContext = createContext<FileOpenPreference>(DEFAULT_FILE_OPEN_PREFERENCE);
 
 /**
  * 当前树生效的三个文件打开端口：正文（所有按路径打开文件的链接与按钮共用）、改动入口

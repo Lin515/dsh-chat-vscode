@@ -10,6 +10,8 @@ export type FileLinkTargetKind = "file" | "directory" | "missing" | "unavailable
 export interface FileLinkInfo {
   readonly kind: FileLinkTargetKind;
   readonly inWorkspace?: boolean;
+  /** 目录型应用包仅定位，工作区内也不提示直接打开目录的快捷键。 */
+  readonly bundle?: boolean;
 }
 
 const KINDS: ReadonlySet<unknown> = new Set<FileLinkTargetKind>([
@@ -22,7 +24,8 @@ const KINDS: ReadonlySet<unknown> = new Set<FileLinkTargetKind>([
 /** 严格校验宿主回帧里的单条目标信息（外部帧不可信）。 */
 export function isFileLinkInfo(value: unknown): value is FileLinkInfo {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const record = value as { kind?: unknown; inWorkspace?: unknown };
+  const record = value as { kind?: unknown; inWorkspace?: unknown; bundle?: unknown };
   if (!KINDS.has(record.kind)) return false;
+  if (record.bundle !== undefined && (record.kind !== "directory" || typeof record.bundle !== "boolean")) return false;
   return record.inWorkspace === undefined || typeof record.inWorkspace === "boolean";
 }

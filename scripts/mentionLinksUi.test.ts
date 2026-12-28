@@ -32,7 +32,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CommandView, MessageView } from "../src/shared/chat";
 import { CommandLinksContext, scanCommandLinks, commandDescription } from "../src/webview/commandLinks";
-import { fileOpenPolicy, type FileOpenPolicy } from "../src/webview/fileOpenPort";
+import { DEFAULT_FILE_OPEN_PREFERENCE, type FileOpenPreference } from "../src/shared/fileOpen";
 import { FileOpenPolicyContext } from "../src/webview/fileOpenPolicyContext";
 import { altLabel, modifierLabel } from "../src/webview/modifierLabel";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
@@ -54,6 +54,7 @@ const { openMentionTarget } = await import("../src/webview/mentionOpen");
 const zh = dictionaryFor("zh");
 const modifier = modifierLabel();
 const alt = altLabel();
+const clickReal = { ...DEFAULT_FILE_OPEN_PREFERENCE, openRealFileOnClick: true };
 
 /**
  * SSR 下 `useLayoutEffect` 会打一条「does nothing on the server」的警告。
@@ -87,7 +88,7 @@ const render = (
   sessionRefs?: MessageView["sessionRefs"],
   commands: readonly CommandView[] = [],
   cwd?: string,
-  policy: FileOpenPolicy = fileOpenPolicy(undefined),
+  policy: FileOpenPreference = DEFAULT_FILE_OPEN_PREFERENCE,
 ): string =>
   quietly(() =>
     renderToStaticMarkup(
@@ -190,9 +191,8 @@ const sessionToken = (label: string, id: string): string =>
   console.log("mentionLinksUi: 清单内文件引用显示完整路径与两行快捷键提示并按两轴发帧（@file:line 保留行号） ✓");
 }
 
-// ---------- 2c. 普通单击偏好：清单外只留一档提示；清单内始终保留两行快捷键提示 ----------
+// ---------- 2c. 普通单击偏好：清单外只留一档提示；清单内按有效方式去重 ----------
 {
-  const clickReal = fileOpenPolicy(true);
   const plainFile = render("先看 @src/a.ts 再改别的", "zh", undefined, [], undefined, clickReal);
   assert.ok(
     plainFile.includes(`title="src/a.ts\n${zh.readonlyCopyHint(modifier)}"`),
@@ -207,9 +207,13 @@ const sessionToken = (label: string, id: string): string =>
     htmlFile.includes(
       `title="D:/dev/app/out/index.html\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
     ),
-    `清单内文件悬停始终显示完整路径、Ctrl/Cmd 默认程序与 Alt 本机原件提示：${htmlFile}`,
+    `询问类型显示完整路径、Ctrl/Cmd 默认程序与 Alt 本机原件提示：${htmlFile}`,
   );
-  console.log("mentionLinksUi: 普通单击偏好决定普通文件只留 Alt 或 Ctrl/Cmd 只读提示，特殊类型始终两行提示 ✓");
+  const saved = render("看 @out/index.html 的渲染结果", "zh", undefined, [], undefined, {
+    ...clickReal, choices: { ".html": "vscodeReal" },
+  });
+  assert.ok(saved.includes(`title="out/index.html\n${zh.openWithDefaultHint(modifier)}"`));
+  console.log("mentionLinksUi: 已发送文件引用按普通单击的有效方式去重提示 ✓");
 }
 
 // ---------- 2d. 同一配置下：正文与工具结果共用同一份文件链接档位 ----------
@@ -222,7 +226,7 @@ const sessionToken = (label: string, id: string): string =>
     ts: Date.now(),
     segments: [{ kind: "text", id: "answer", text: `[正文](${bodyPath})` }],
   };
-  const renderWith = (policy: FileOpenPolicy, node: ReturnType<typeof createElement>): string =>
+  const renderWith = (policy: FileOpenPreference, node: ReturnType<typeof createElement>): string =>
     quietly(() => renderToStaticMarkup(
       createElement(FileOpenPolicyContext.Provider, { value: policy },
         createElement(TextsContext.Provider, { value: zh }, node),
@@ -231,14 +235,14 @@ const sessionToken = (label: string, id: string): string =>
   const toolCard = createElement(ToolCardBody, {
     card: { kind: "web_search", answer: `[工具结果](${toolPath})`, sources: [], truncated: false },
   });
-  const html = renderWith(fileOpenPolicy(true), createElement(Message, { message }));
+  const html = renderWith(clickReal, createElement(Message, { message }));
   assert.ok(
     html.includes(
       `title="${bodyPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
     ),
     "正文清单内文件悬停显示完整路径、Ctrl/Cmd 默认程序与 Alt 本机原件提示",
   );
-  const toolOn = renderWith(fileOpenPolicy(true), toolCard);
+  const toolOn = renderWith(clickReal, toolCard);
   assert.ok(
     toolOn.includes(
       `title="${toolPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
@@ -249,7 +253,7 @@ const sessionToken = (label: string, id: string): string =>
     !toolOn.includes(zh.readonlyCopyHint(modifier)),
     "清单内特殊类型不被普通单击偏好改写为只读提示",
   );
-  const toolOff = renderWith(fileOpenPolicy(false), toolCard);
+  const toolOff = renderWith(DEFAULT_FILE_OPEN_PREFERENCE, toolCard);
   assert.ok(
     toolOff.includes(
       `title="${toolPath}\n${zh.openWithDefaultHint(modifier)}\n${zh.openRealFileHint(alt)}"`,
@@ -258,7 +262,7 @@ const sessionToken = (label: string, id: string): string =>
   );
   // 工具详情 / 计划 / 轨迹等辅助 Markdown 与正文使用同一份文件链接策略。
   const auxiliaryMarkdown = renderWith(
-    fileOpenPolicy(true),
+    clickReal,
     createElement(Markdown, { text: `[工具](${toolPath})` }),
   );
   assert.ok(

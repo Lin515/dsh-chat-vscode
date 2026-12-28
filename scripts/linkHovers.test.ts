@@ -13,11 +13,13 @@
  * scripts/fileOpenClick.test.ts。
  */
 import assert from "node:assert";
-import { BINARY_FILE_OPEN_EXTENSIONS, FILE_OPEN_EXTENSIONS, NO_FILE_EXTENSION, offersOpenChoice } from "../src/shared/fileOpen";
-import type { FileLinkInfo } from "../src/shared/fileLinkInfo";
+import {
+  BINARY_FILE_OPEN_EXTENSIONS, DEFAULT_FILE_OPEN_PREFERENCE, FILE_OPEN_CHOICES,
+  FILE_OPEN_EXTENSIONS, NO_FILE_EXTENSION, offersOpenChoice,
+} from "../src/shared/fileOpen";
+import { isFileLinkInfo, type FileLinkInfo } from "../src/shared/fileLinkInfo";
 import {
   fileOpenFrame,
-  fileOpenPolicy,
   fileOpenPorts,
   READ_FILE_INTENT,
   REAL_FILE_INTENT,
@@ -34,8 +36,8 @@ const zh = dictionaryFor("zh");
 const en = dictionaryFor("en");
 const ctrlLabels = { alt: "Alt", modifier: "Ctrl" };
 const cmdLabels = { alt: "Option", modifier: "Cmd" };
-const off = fileOpenPolicy(false);
-const on = fileOpenPolicy(true);
+const off = DEFAULT_FILE_OPEN_PREFERENCE;
+const on = { ...off, openRealFileOnClick: true };
 const zhOff = fileOpenPorts({ policy: off, texts: zh, ...ctrlLabels });
 const zhOn = fileOpenPorts({ policy: on, texts: zh, ...ctrlLabels });
 const enMac = fileOpenPorts({ policy: off, texts: en, ...cmdLabels });
@@ -129,7 +131,7 @@ console.log("linkHovers: 平台标签 Mac→Cmd/Option、Win/Linux→Ctrl/Alt �
   const list = ["docs/report.pptx", "out/index.html", "docs/manual.pdf", "books/guide.epub", "site/page.XHTML"];
   const other = ["src/a.ts", "notes.md", "archive.htmlx", "report.pdf "];
 
-  assert.deepStrictEqual(fileOpenPolicy(undefined), off, "缺省 / 坏值一律当配置关闭");
+  assert.strictEqual(off.openRealFileOnClick, false, "缺省按配置关闭");
   const bodyOff = zhOff.body;
   const bodyOn = zhOn.body;
 
@@ -381,7 +383,7 @@ console.log("linkHovers: 草稿引用完整路径与两档修饰键提示、不�
 // ---------- 2c. 一棵树共享的三个端口：同一份策略 / 词典 / 平台标签 ----------
 {
   const ports = fileOpenPorts({
-    policy: fileOpenPolicy(false),
+    policy: off,
     texts: zh,
     alt: "Option",
     modifier: "Cmd",
@@ -556,9 +558,37 @@ console.log("linkHovers: 各入口端口的悬停标题与单击策略同步 ✓
       assert.strictEqual(ports.body.modifierTitle(undefined, path), `${path}\n${configuredHint}\n${openHint}`);
     }
   }
-  const removed = fileOpenPorts({ policy: fileOpenPolicy(true, []), texts: zh, ...ctrlLabels });
+  const removed = fileOpenPorts({ policy: { ...on, extensions: [] }, texts: zh, ...ctrlLabels });
   assert.strictEqual(removed.body.title(undefined, "out/app.exe"), `out/app.exe\n${zh.readonlyCopyHint("Ctrl")}`,
     "移出清单后，单击可打开原件而 Ctrl 走只读，仍保留有区别的提示");
+}
+
+// 只有直接打开入口比较普通单击的有效方式；非直接入口的动作不能因记忆丢失提示。
+for (const [texts, labels] of [[zh, ctrlLabels], [en, cmdLabels]] as const) {
+  const alt = texts.openRealFileHint(labels.alt);
+  const ctrl = texts.openWithDefaultHint(labels.modifier);
+  for (const [path, extension, choice, hints] of [
+    ["notes.PDF", ".pdf", "externalDefault", [alt]],
+    ["notes.pdf", ".pdf", "vscodeReal", [ctrl]],
+    ["notes.pdf", ".pdf", "vscode", [ctrl, alt]],
+    ["notes.pdf", ".pdf", "revealFolder", [ctrl, alt]],
+    ["notes.csv", ".csv", "externalDefault", [alt]],
+    ["out/app.exe", ".exe", "vscodeReal", []],
+    ["out/tool", NO_FILE_EXTENSION, "vscodeReal", []],
+  ] as const) {
+    const policy = { ...on, extensions: [extension], choices: { [extension]: choice }, available: FILE_OPEN_CHOICES };
+    const ports = fileOpenPorts({ policy, texts, ...labels });
+    assert.strictEqual(ports.body.title(undefined, path, ["info"]), [path, "info", ...hints].join("\n"));
+    assert.strictEqual(ports.patchTarget.title(path, false), [path, ...hints].join("\n"));
+    assert.deepStrictEqual(ports.body.action(undefined, path), { openWith: "choose" });
+    const ask = fileOpenPorts({ policy: { ...policy, choices: {} }, texts, ...labels });
+    assert.strictEqual(ports.changes.title(path), ask.changes.title(path));
+    assert.strictEqual(ports.patchTarget.title(path, true), ask.patchTarget.title(path, true));
+    assert.strictEqual(ports.body.modifierTitle(undefined, path), ask.body.modifierTitle(undefined, path));
+  }
+  const unavailable = fileOpenPorts({ policy: { ...off, choices: { ".pdf": "externalDefault" } }, texts, ...labels });
+  assert.strictEqual(unavailable.body.title(undefined, "file.pdf"), ["file.pdf", ctrl, alt].join("\n"),
+    "不可用的旧记忆按询问处理，不能当作普通单击的动作");
 }
 
 // ---------- 3a. 动态目标信息：文件、工作区内目录、工作区外目录与缺失路径区分提示 ----------
@@ -583,6 +613,12 @@ console.log("linkHovers: 各入口端口的悬停标题与单击策略同步 ✓
     "目录保留路径与附加说明，不混入普通文件的打开方式提示",
   );
   assert.strictEqual(inside.body.directoryTitle("D:/dev/app", "docs/"), `D:/dev/app/docs\n${folderHint}`);
+  const bundle = { kind: "directory", inWorkspace: true, bundle: true } as const;
+  assert.ok(isFileLinkInfo(bundle));
+  assert.ok(!isFileLinkInfo({ ...bundle, bundle: "true" }));
+  assert.ok(!isFileLinkInfo({ ...bundle, kind: "file" }));
+  assert.strictEqual(infoPorts(bundle).body.title(undefined, "Sample.app"), "Sample.app");
+  assert.strictEqual(infoPorts(bundle).body.directoryTitle(undefined, "Sample.app/"), "Sample.app/");
 
   const outside = infoPorts({ kind: "directory", inWorkspace: false });
   assert.strictEqual(

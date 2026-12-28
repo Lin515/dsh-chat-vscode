@@ -29,7 +29,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { normalizeLinkTargetPath } from "../src/shared/workspacePath";
 import { Markdown } from "../src/webview/components/Markdown";
 import { parseFileLink } from "../src/webview/fileLinks";
-import { fileOpenPorts, fileOpenPolicy } from "../src/webview/fileOpenPort";
+import { DEFAULT_FILE_OPEN_PREFERENCE } from "../src/shared/fileOpen";
+import { fileOpenPorts } from "../src/webview/fileOpenPort";
 import { resolvedFilePath } from "../src/webview/linkHovers";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
@@ -169,7 +170,7 @@ console.log("fileLinkPaths: 百分号编码与行号定位不影响归一口径 
   assert.strictEqual(resolvedFilePath("D:/dev/proj", "src/a.ts"), "D:/dev/proj/src/a.ts");
 
   const { body } = fileOpenPorts({
-    policy: fileOpenPolicy(false),
+    policy: DEFAULT_FILE_OPEN_PREFERENCE,
     texts,
     alt: "Alt",
     modifier: "Ctrl",

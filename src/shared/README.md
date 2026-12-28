@@ -41,5 +41,5 @@
 - [scheduleProjects.ts](<scheduleProjects.ts>) — 自动化任务的工作区候选与默认选择：按工作区 ID 区分同目录项目，旧服务端按路径去重并补充会话目录。
 - [cron.ts](<cron.ts>) — 官方 Cron 字段解析器的薄适配，只转拒绝形状；用于任务规范化与草稿比较，不另写 STAR 归约，也不承担时区 / 发生时刻算术。
 - `schedule.ts` — 自动化任务的显示与管理口径：频率 / 相对时间的措辞、运行时间草稿与 `change` 装配、cron 方言校验、时区清单与墙上时钟换算（服务端要求一次提交带上完整的新规则，拼错就是一次静默被拒的保存），以及新代的管理面纯函数（下一次运行时刻、归属过滤、编辑草稿 / 只提交改过的字段 / 冲突重放）。
-- [fileOpen.ts](<fileOpen.ts>) — 所有按路径打开文件入口的默认类型、扩展名规范化、打开方式（`vscode` 只读副本 / `vscodeReal` 本机原件 / 外部程序）、偏好动作与选择请求类型。`fileOpenExtension` 按当前清单匹配最终文件名，所有平台均排除文件名含冒号的目标。
-- [fileLinkInfo.ts](<fileLinkInfo.ts>) — 文件链接悬停目标信息（文件 / 目录 / 缺失 / 不可用及目录工作区归属）的共享类型与回帧形状校验。
+- [fileOpen.ts](<fileOpen.ts>) — 文件类型、扩展名规范化、外部应用限制、打开方式与偏好协议。`fileOpenExtension` 按清单匹配文件名；`effectiveFileOpenChoice` 为宿主打开与界面悬停判定当前可用的方式。
+- [fileLinkInfo.ts](<fileLinkInfo.ts>) — 文件链接悬停目标信息（文件 / 目录 / 缺失 / 不可用、目录工作区归属与目录包标记）的共享类型与回帧形状校验。

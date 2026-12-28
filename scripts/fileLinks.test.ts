@@ -27,9 +27,9 @@ import {
   parseFileLink,
   resolveFileMention,
 } from "../src/webview/fileLinks";
+import { DEFAULT_FILE_OPEN_PREFERENCE, type FileOpenPreference } from "../src/shared/fileOpen";
 import {
   fileOpenFrame,
-  fileOpenPolicy,
   fileOpenPorts,
   READ_FILE_INTENT,
   REAL_FILE_INTENT,
@@ -431,11 +431,9 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   const texts = dictionaryFor("zh");
   const alt = altLabel();
   const modifier = modifierLabel();
-  const ports = (policy: ReturnType<typeof fileOpenPolicy>) =>
+  const ports = (policy: FileOpenPreference) =>
     fileOpenPorts({ policy, texts, alt, modifier });
-  const custom = fileOpenPolicy(false, [".md"]);
-  assert.deepStrictEqual(custom, { realFileOnClick: false, extensions: [".md"] });
-  assert.strictEqual("extensions" in fileOpenPolicy(false), false, "缺省沿用默认清单");
+  const custom = { ...DEFAULT_FILE_OPEN_PREFERENCE, extensions: [".md"] };
   const customBody = ports(custom).body;
   assert.deepStrictEqual(customBody.action({ altKey: false }, "notes.md"), { openWith: "choose" });
   assert.deepStrictEqual(customBody.action({ altKey: false, ctrlKey: true }, "notes.md"), { openWith: "default", openDirectoryInOS: true });
@@ -459,7 +457,7 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
     "被移除的默认类型悬停退回普通本机原件提示",
   );
 
-  const emptyBody = ports(fileOpenPolicy(false, [])).body;
+  const emptyBody = ports({ ...custom, extensions: [] }).body;
   assert.deepStrictEqual(emptyBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openDirectoryInOS: true });
   assert.deepStrictEqual(emptyBody.action({ altKey: true, ctrlKey: true }, "report.pdf"), { real: true, openDirectoryInOS: true });
   assert.deepStrictEqual(
@@ -476,7 +474,7 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
     ["report.pdf", texts.openRealFileHint(alt)].join("\n"),
   );
 
-  const realBody = ports(fileOpenPolicy(true, [".md"])).body;
+  const realBody = ports({ ...custom, openRealFileOnClick: true }).body;
   assert.deepStrictEqual(
     realBody.action({ altKey: false }, "notes.md"),
     { openWith: "choose" },
@@ -503,7 +501,7 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
     "配置开启后清单外普通文件悬停改留 Ctrl/Cmd 只读提示",
   );
 
-  const defaultBody = ports(fileOpenPolicy(false)).body;
+  const defaultBody = ports(DEFAULT_FILE_OPEN_PREFERENCE).body;
   assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, "report.pdf"), { openWith: "default", openDirectoryInOS: true });
   assert.ok(defaultBody.title(undefined, "report.pdf").includes(texts.openWithDefaultHint(modifier)));
   for (const path of ["tools/install.EXE", "lib/libtest.so.1", "tools/runner", "tools/.runner"]) {

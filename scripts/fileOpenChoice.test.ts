@@ -21,6 +21,7 @@ import * as vscode from "vscode";
 import {
   EXTERNAL_OPEN_PATH_ENV,
   buildExternalOpenCommand,
+  directoryDesktopTarget,
   externalOpenSpawnOptions,
   externalPathRejection,
   fileOpenChoices,
@@ -28,7 +29,6 @@ import {
 } from "../src/dsh/externalOpen";
 import {
   applyFileOpenPreferenceAction,
-  effectiveFileOpenChoice,
   enabledFileOpenExtensions,
   fileOpenPreferenceFromStored,
   migrateLegacyFileOpenChoices,
@@ -43,6 +43,7 @@ import {
   FILE_OPEN_CHOICES,
   FILE_OPEN_EXTENSIONS,
   NO_FILE_EXTENSION,
+  effectiveFileOpenChoice,
   fileOpenExtension,
   isFileOpenChoice,
   normalizeFileExtension,
@@ -417,6 +418,7 @@ interface Scenario {
   /** 禁用服务端桌面能力或模拟系统文件管理器失败。 */
   hostCanOpen?: boolean;
   hostDesktopFails?: boolean;
+  hostDesktopResult?: unknown;
   /** 覆盖发往 handle 的 openFile 帧字段（undefined 表示去掉该键）。 */
   frame?: Record<string, unknown>;
   /** 假客户端的 getJson（带 changes 坐标的场景用）。 */
@@ -628,7 +630,7 @@ async function scenario(options: Scenario = {}) {
       async openHostPath(path: string, action: "open" | "reveal") {
         desktop.push({ path, action });
         if (options.hostDesktopFails) throw new Error("fixture: file manager rejected");
-        return { opened: true };
+        return "hostDesktopResult" in options ? options.hostDesktopResult : { opened: true };
       },
     },
     hostFiles: access,
@@ -2176,11 +2178,44 @@ console.log("fileOpenChoice: 自定义后缀系统默认确认（记忆 / Ctrl /
     assert.deepStrictEqual(result.settingsUpdates, [], "伪造偏好与选择均不写入");
   }
 
+  for (const path of ["/Applications/Example.APP/Contents/..", "C:\\Apps\\Example.App\\.", "\\\\server\\share\\Test.app\\"]) {
+    assert.deepStrictEqual(directoryDesktopTarget(path), { action: "reveal", bundleExtension: ".app" });
+  }
+  for (const path of ["/work/docs/.", "C:\\work\\docs\\sub\\..", "/work/a.app/Contents", "/"]) {
+    assert.deepStrictEqual(directoryDesktopTarget(path), { action: "open" });
+  }
+  for (const path of ["relative", "//shared/example", "/work/name:app.app"]) {
+    assert.strictEqual(directoryDesktopTarget(path).action, "reveal", "不确定目录类型时不交给关联程序");
+  }
   const bundle = await scenario({ name: "Sample App.app", hostDirectory: true, openWith: "choose" });
   assert.deepStrictEqual(bundle.desktop, [{ path: bundle.absolutePath, action: "reveal" }], "目录形式的应用包也只定位");
   const forcedBundle = await scenario({ name: "Sample App.app", hostDirectory: true, openWith: "default", removedExtensions: [".app"] });
-  assert.ok(forcedBundle.desktop.every(({ action }) => action === "reveal"), "删除规则或伪造默认动作也不会让应用包走 Host open");
+  assert.deepStrictEqual(forcedBundle.desktop, [{ path: forcedBundle.absolutePath, action: "reveal" }]);
   assert.deepStrictEqual(forcedBundle.external, []);
+
+  const askBundle = { name: "Sample.app", hostDirectory: true, openWith: "choose", settings: { ".app": "ask" } } as const;
+  for (const choice of ["vscode", "vscodeReal"] as const) {
+    const saved = await scenario({ ...askBundle, settings: { ".app": choice } });
+    assert.deepStrictEqual(saved.desktop, [{ path: saved.absolutePath, action: "reveal" }]);
+    assert.deepStrictEqual(saved.opened, [], "普通文件的 VS Code 偏好不适用于目录包");
+    assert.deepStrictEqual(saved.settingsUpdates, []);
+  }
+  const cancelled = await scenario({ ...askBundle, choice: "cancel" });
+  assert.deepStrictEqual(cancelled.prompt?.choices, ["revealFolder"]);
+  assert.deepStrictEqual(cancelled.desktop, []);
+  assert.deepStrictEqual(cancelled.settingsUpdates, []);
+  const located = await scenario({ ...askBundle, lineSuffix: 3, choice: "revealFolder", remember: true });
+  assert.deepStrictEqual(located.desktop, [{ path: located.absolutePath, action: "reveal" }]);
+  assert.strictEqual(located.settingsUpdates.length, 1);
+  for (const hostDesktopResult of [undefined, null, true, [], {}, { opened: false }, { opened: 1 }, { opened: "true" }]) {
+    for (const target of [askBundle, { name: "README", openWith: "choose" } as const]) {
+      const failed = await scenario({ ...target, choice: "revealFolder", remember: true, hostDesktopResult });
+      assert.deepStrictEqual(failed.desktop, [{ path: failed.absolutePath, action: "reveal" }]);
+      assert.deepStrictEqual(failed.notifications.map(({ kind }) => kind), ["hostOpenUnavailable"]);
+      assert.deepStrictEqual(failed.settingsUpdates, []);
+      assert.deepStrictEqual(failed.informationMessages, []);
+    }
+  }
 
   for (const options of [{}, { hostCanOpen: false }, { hostDesktopFails: true }]) {
     const result = await scenario({ name: "README", openWith: "choose", choice: "revealFolder", remember: true, ...options });

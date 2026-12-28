@@ -20,6 +20,7 @@ import type {
   Table,
   TableRow,
 } from "mdast";
+import { DEFAULT_FILE_OPEN_PREFERENCE } from "../../shared/fileOpen";
 import { isRemoteImageRef } from "../../shared/imageRef";
 import { post } from "../bridge";
 import { CodeBlock } from "../components/CodeBlock";
@@ -27,7 +28,6 @@ import { MathView } from "../components/MathView";
 import { externalLinkUrl, parseFileLink, type FileLinkPort } from "../fileLinks";
 import {
   fileOpenPorts,
-  DEFAULT_FILE_OPEN_POLICY,
   fileOpenFrame,
   type FileOpenModifiers,
   type MarkdownFileOpenPort,
@@ -95,7 +95,7 @@ export function renderMarkdownDocument(
   options: RenderMarkdownOptions,
 ): ReactNode {
   const fileOpen = options.fileOpen
-    ?? fileOpenPorts({ policy: DEFAULT_FILE_OPEN_POLICY, texts: options.texts }).body;
+    ?? fileOpenPorts({ policy: DEFAULT_FILE_OPEN_PREFERENCE, texts: options.texts }).body;
   const context: RenderContext = {
     source: document.source,
     definitions: document.definitions,

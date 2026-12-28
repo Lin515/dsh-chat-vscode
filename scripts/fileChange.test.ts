@@ -191,7 +191,7 @@ function revealHarness(options: {
     },
     async openHostPath(path: string, action?: "open" | "reveal") {
       opened.push({ path, ...(action === undefined ? {} : { action }) });
-      return undefined;
+      return { opened: true };
     },
     async request(method: string, args?: Record<string, unknown>) {
       requests.push({ method, ...(args === undefined ? {} : { args }) });
@@ -373,7 +373,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       },
       async openHostPath(path: string, action?: "open" | "reveal") {
         opened.push({ path, ...(action === undefined ? {} : { action }) });
-        return undefined;
+        return { opened: true };
       },
       async getJson() {
         return undefined;
@@ -717,6 +717,22 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       const insideStatPath = join(EXEC, "docs");
       const outsideStatPath = outsideDir;
 
+      // 不用 join 折叠末尾的路径段：分类按 Host 的 resolve 结果，发给 Host 的仍是原路径。
+      for (const suffix of ["/", "/.", "/Contents/..", "/Contents/.././"]) {
+        const path = join(EXEC, "Sample.APP") + suffix;
+        const h = pathHarness({ ...folder, directories: [path] });
+        assert.deepStrictEqual(await resolveLinks(h, [path]), {
+          [path]: { kind: "directory", inWorkspace: true, bundle: true },
+        });
+        const before = executedCommands.length;
+        await h.controller.handle({ type: "openFile", path, link: true, openWith: "choose" }, "v1");
+        await h.controller.handle({ type: "revealPath", path }, "v1");
+        await h.controller.handle({ type: "revealPath", path, openDirectoryInOS: true }, "v1");
+        assert.deepStrictEqual(h.opened, Array(3).fill({ path, action: "reveal" }));
+        assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+        assert.strictEqual(h.notifications.pendingCount(), 0);
+      }
+
       // 工作区内普通文件链接单击：资源管理器定位，不打开文件编辑器，也不请求系统打开。
       {
         const h = pathHarness({ ...folder, directories: [insideStatPath] });
@@ -837,6 +853,11 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
           await local.controller.handle(message, "v1");
           assert.ok(executedCommands.slice(before).includes("revealInExplorer"));
           assert.deepStrictEqual(local.opened, []);
+          if (nonRegular === "symlink") {
+            await local.controller.handle({ ...message, openDirectoryInOS: true }, "v1");
+            assert.deepStrictEqual(local.opened.map(({ action }) => action), ["reveal"],
+              "目录符号链接即使看似普通目录，也只交给系统定位");
+          }
           assert.strictEqual(local.notifications.pendingCount(), 0);
           const after = executedCommands.length;
           await remote.controller.handle(message, "v1");

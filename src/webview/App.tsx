@@ -24,7 +24,6 @@ import { FileOpenPromptLayer } from "./components/FileOpenDialog";
 import { WorkspacePanel } from "./components/WorkspacePanel";
 import { Popover, Spinner } from "./components/primitives";
 import { AppState, useAppState, type Action, type PanelKind } from "./state";
-import { fileOpenPolicy } from "./fileOpenPort";
 import { FileOpenPolicyContext } from "./fileOpenPolicyContext";
 import { TODO_PANEL_DEFAULT, todosOpenIn, toggleTodos, type TodoPanelState } from "./todoPanel";
 import { changesSummaryKey, turnsWithChangesCard } from "../shared/changesSummary";
@@ -879,19 +878,6 @@ export function App() {
     }
     return paths;
   }, [state.commands]);
-  /**
-   * 文件打开入口的单击档（特殊配置「文件打开方式」的 `openRealFileOnClick`）。
-   *
-   * 正文里命中特殊文件类型的链接由打开方式选择器处理，不受该开关影响。其余入口
-   * （行内代码、已发出的 `@文件`、辅助 Markdown 文件链接、工具行摘要、工具文件列表、
-   * 补丁文件卡与无本轮坐标的文件芯片）的普通单击按它决定本机原件或只读副本；带本轮
-   * 坐标的文件芯片与改动卡片普通单击看改动，草稿引用只读。策略交给 `fileOpenPort.ts`
-   * 的入口端口后，点击动作与悬停标题由同一个端口一起产出。
-   */
-  const fileOpen = useMemo(
-    () => fileOpenPolicy(state.fileOpenPreference.openRealFileOnClick, state.fileOpenPreference.extensions),
-    [state.fileOpenPreference.openRealFileOnClick, state.fileOpenPreference.extensions],
-  );
   // 会话页是否在场：轨迹视图下它整块卸载，两个滚动 hook 都要能重挂
   const chatActive = state.panel !== "trajectory";
   // 当前会话 id：进 useAutoScroll（切会话时恢复贴底、回最新）与轨迹刷新（下方）
@@ -1208,7 +1194,7 @@ export function App() {
   useEffect(() => () => leaveReading(media.sessionId), [media.sessionId, media.features?.readAloudEpoch]);
 
   return (
-    <FileOpenPolicyContext.Provider value={fileOpen}>
+    <FileOpenPolicyContext.Provider value={state.fileOpenPreference}>
     <TextsContext.Provider value={texts}>
       <MediaContext.Provider value={media}>
       <CommandLinksContext.Provider value={commandLinks}>

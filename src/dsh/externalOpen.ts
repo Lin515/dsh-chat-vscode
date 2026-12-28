@@ -6,10 +6,28 @@
  *
  * 本文件不碰 `vscode`、不启动进程：可在离线测试里直接断言。
  */
-import type { FileOpenChoice } from "../shared/fileOpen";
+import { posix, win32 } from "node:path";
+import { filePathExtension, isBinaryFileOpenExtension, type FileOpenChoice } from "../shared/fileOpen";
+import { isAbsoluteWorkspacePath, isWindowsStylePath } from "../shared/workspacePath";
 
 /** 系统外部打开方式：默认关联程序 / 系统「打开方式」对话框。 */
 export type ExternalOpenMode = "default" | "other";
+
+/** Host 的 desktopFiles.open 先 resolve 再交给桌面。只用同口径的末段选动作，RPC 仍传原路径。 */
+export function directoryDesktopTarget(path: string): {
+  action: "open" | "reveal";
+  bundleExtension?: string;
+} {
+  // 不用扩展宿主的 cwd 或平台补全未知目标；双斜杠可能是 UNC，也可能是 POSIX 路径。
+  if (!isAbsoluteWorkspacePath(path) || path.startsWith("//")) return { action: "reveal" };
+  const paths = isWindowsStylePath(path) ? win32 : posix;
+  const name = paths.basename(paths.resolve(path));
+  if (!name) return { action: "open" }; // 文件系统根
+  const extension = filePathExtension(name);
+  if (extension === undefined) return { action: "reveal" };
+  if (isBinaryFileOpenExtension(extension)) return { action: "reveal", bundleExtension: extension };
+  return { action: "open" };
+}
 
 /**
  * Windows 子进程用来接收待打开路径的环境变量名。

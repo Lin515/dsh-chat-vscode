@@ -3,7 +3,10 @@ import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { ChangesSummaryView, MessageView, ToolCallView } from "../src/shared/chat";
-import { NO_FILE_EXTENSION, offersOpenChoice, type FileOpenChoice, type FileOpenPrompt } from "../src/shared/fileOpen";
+import {
+  DEFAULT_FILE_OPEN_PREFERENCE, FILE_OPEN_CHOICES, NO_FILE_EXTENSION, offersOpenChoice,
+  type FileOpenChoice, type FileOpenPreference, type FileOpenPrompt,
+} from "../src/shared/fileOpen";
 import { ChangesCard } from "../src/webview/components/ChangesCard";
 import { FileOpenPromptLayer } from "../src/webview/components/FileOpenDialog";
 import { Message } from "../src/webview/components/Message";
@@ -12,7 +15,6 @@ import { FileChips, ToolRow } from "../src/webview/components/Rows";
 import { ToolCardBody } from "../src/webview/components/ToolCards";
 import { dispatchEscape } from "../src/webview/escapeOwner";
 import { fileLinkPort } from "../src/webview/fileLinks";
-import { fileOpenPolicy, type FileOpenPolicy } from "../src/webview/fileOpenPort";
 import { FileOpenPolicyContext } from "../src/webview/fileOpenPolicyContext";
 import { resolvedFilePath } from "../src/webview/linkHovers";
 import { altLabel, modifierLabel } from "../src/webview/modifierLabel";
@@ -55,7 +57,9 @@ export async function run(): Promise<{ checks: number }> {
     render(null);
     render(node);
   };
-  const withPolicy = (policy: FileOpenPolicy, node: ReactNode): ReactNode => (
+  const fileOpenPolicy = (openRealFileOnClick: boolean, extensions = DEFAULT_FILE_OPEN_PREFERENCE.extensions): FileOpenPreference =>
+    ({ ...DEFAULT_FILE_OPEN_PREFERENCE, openRealFileOnClick, extensions, available: FILE_OPEN_CHOICES });
+  const withPolicy = (policy: FileOpenPreference, node: ReactNode): ReactNode => (
     <FileOpenPolicyContext.Provider value={policy}>{node}</FileOpenPolicyContext.Provider>
   );
   const find = (selector: string): HTMLElement => {
@@ -186,7 +190,7 @@ export async function run(): Promise<{ checks: number }> {
             ].join("\n")
           : [
               target.path,
-              ...(policy.realFileOnClick
+              ...(policy.openRealFileOnClick
                 ? [texts.readonlyCopyHint(modifierLabel())]
                 : [texts.openRealFileHint(altLabel())]),
             ].join("\n");
@@ -198,11 +202,23 @@ export async function run(): Promise<{ checks: number }> {
           click(
             target.element,
             combo.modifiers,
-            open(target.path, target.line, expectedBody(target.list, policy.realFileOnClick, combo, target.protectedType)),
+            open(target.path, target.line, expectedBody(target.list, policy.openRealFileOnClick, combo, target.protectedType)),
             `${policyLabel} ${target.label} ${combo.name}`,
           );
         }
       }
+    }
+
+    // 仅切换记忆，不换清单、开关或消息：同一条正文也必须立即更新提示。
+    const saved = fileOpenPolicy(false);
+    for (const [choice, hint] of [
+      ["externalDefault", texts.openRealFileHint(alt)], ["vscodeReal", texts.openWithDefaultHint(modifier)],
+    ] as const) {
+      render(withPolicy({ ...saved, choices: { ".pdf": choice, ".exe": "vscodeReal" } }, <Message message={body} />));
+      const link = find(`a[href="${pdf}"]`);
+      check(link.title === `${pdf}\n${hint}`, `${choice} 记忆去掉等效提示：${link.title}`);
+      check(find(`a[href="${binary}"]`).title === binary, "两种修饰键都等效时只显示路径");
+      click(link, {}, open(pdf, undefined, { openWith: "choose" }), "去重后普通单击仍由宿主裁决");
     }
 
     // 保持同一条正文，模拟特殊配置回帧：移除内置项、启用自定义项，再清空清单；普通
@@ -275,7 +291,7 @@ export async function run(): Promise<{ checks: number }> {
           ? [target.path, texts.openWithDefaultHint(modifierLabel()), texts.openRealFileHint(altLabel())].join("\n")
           : [
               target.path,
-              ...(policy.realFileOnClick
+              ...(policy.openRealFileOnClick
                 ? [texts.readonlyCopyHint(modifierLabel())]
                 : [texts.openRealFileHint(altLabel())]),
             ].join("\n");
@@ -287,24 +303,24 @@ export async function run(): Promise<{ checks: number }> {
           click(
             target.element,
             combo.modifiers,
-            open(target.path, target.line, expectedBody(target.list, policy.realFileOnClick, combo)),
+            open(target.path, target.line, expectedBody(target.list, policy.openRealFileOnClick, combo)),
             `${policyLabel} ${target.label} ${combo.name}`,
           );
         }
       }
     }
 
-    const directTitle = (path: string, policy: FileOpenPolicy) => [
+    const directTitle = (path: string, policy: FileOpenPreference) => [
       path,
       ...(offersOpenChoice(path, policy.extensions)
         ? [texts.openWithDefaultHint(modifier), texts.openRealFileHint(alt)]
-        : policy.realFileOnClick
+        : policy.openRealFileOnClick
           ? [texts.readonlyCopyHint(modifier)]
           : [texts.openRealFileHint(alt)]),
     ].join("\n");
     const directFrame = (
       path: string,
-      policy: FileOpenPolicy,
+      policy: FileOpenPreference,
       combo: Combo,
       changes?: { seq: number; turn: number; index: number },
     ): Frame => ({
@@ -313,7 +329,7 @@ export async function run(): Promise<{ checks: number }> {
       link: true,
       diff: false,
       ...(changes === undefined ? {} : { changes }),
-      ...expectedBody(offersOpenChoice(path, policy.extensions), policy.realFileOnClick, combo),
+      ...expectedBody(offersOpenChoice(path, policy.extensions), policy.openRealFileOnClick, combo),
     });
     // 辅助 Markdown 与正文文件链接共用同一份特殊类型与修饰键矩阵。
     for (const [policyLabel, policy] of [["配置关闭", fileOpenPolicy(false)], ["配置打开", fileOpenPolicy(true)]] as const) {
@@ -338,7 +354,7 @@ export async function run(): Promise<{ checks: number }> {
           click(
             target.element,
             combo.modifiers,
-            open(target.path, undefined, expectedBody(special, policy.realFileOnClick, combo)),
+            open(target.path, undefined, expectedBody(special, policy.openRealFileOnClick, combo)),
             `${policyLabel} ${target.label} ${combo.name}`,
           );
         }
@@ -354,7 +370,7 @@ export async function run(): Promise<{ checks: number }> {
     click(find(`a[href="${office}"]`), { altKey: true }, open(office, undefined, { real: true, openDirectoryInOS: true }), "工具结果 Office 链接 Alt+单击本机原件");
 
     const openNode = { open: true, openedWhileActive: false, setOpen: () => {} };
-    const renderTool = (policy: FileOpenPolicy, tool: ToolCallView, patchRoot?: string): void => {
+    const renderTool = (policy: FileOpenPreference, tool: ToolCallView, patchRoot?: string): void => {
       show(withPolicy(policy, <ToolRow tool={tool} node={openNode} patchRoot={patchRoot} />));
     };
     const messageWithTool = (id: string, tool: ToolCallView): MessageView => ({
@@ -405,7 +421,7 @@ export async function run(): Promise<{ checks: number }> {
     };
 
     // 所有直接入口都执行文件链接分派，并明确不请求对比。
-    const checkDirect = (element: HTMLElement, path: string, policy: FileOpenPolicy, label: string, title = element.title) => {
+    const checkDirect = (element: HTMLElement, path: string, policy: FileOpenPreference, label: string, title = element.title) => {
       for (const combo of combos) {
         click(element, combo.modifiers, directFrame(path, policy, combo), `${label} ${combo.name}`);
       }

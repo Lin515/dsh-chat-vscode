@@ -19,12 +19,11 @@ import { join } from "node:path";
 import { fileOpenChoices } from "../src/dsh/externalOpen";
 import {
   applyFileOpenPreferenceAction,
-  effectiveFileOpenChoice,
   fileOpenPreferenceFromStored,
   migrateLegacyFileOpenChoices,
   normalizeStoredFileOpenPreference,
 } from "../src/dsh/fileOpenPreferences";
-import { DEFAULT_FILE_OPEN_CHOICES, NO_FILE_EXTENSION, fileOpenExtension, normalizeFileExtension } from "../src/shared/fileOpen";
+import { DEFAULT_FILE_OPEN_CHOICES, NO_FILE_EXTENSION, effectiveFileOpenChoice, fileOpenExtension, normalizeFileExtension } from "../src/shared/fileOpen";
 
 /** 递归收集 src 下的 .ts（不含 .d.ts）与 .tsx。 */
 function sourceFiles(dir: string): string[] {

@@ -120,6 +120,19 @@ export interface FileOpenPreference {
   readonly openRealFileOnClick: boolean;
 }
 
+/** 宿主打开与界面悬停共用：未启用、未记住或当前不可用时不采用已存方式。 */
+export function effectiveFileOpenChoice(
+  preference: FileOpenPreference,
+  extension: string,
+): FileOpenChoice | undefined {
+  if (!preference.extensions.includes(extension)) return undefined;
+  const choice = preference.choices[extension];
+  if (choice === undefined || !isFileOpenChoiceAllowed(extension, choice) || !preference.available.includes(choice)) {
+    return undefined;
+  }
+  return choice;
+}
+
 /**
  * 初始占位偏好：只声明所有平台都可用的 VS Code 方式与 Host 文件管理器动作。
  *

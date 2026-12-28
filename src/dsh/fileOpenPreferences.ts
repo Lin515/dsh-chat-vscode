@@ -137,22 +137,6 @@ export function fileOpenPreferenceFromStored(
   };
 }
 
-/**
- * 这个类型当前有效的记忆方式：必须已启用、已记住且在当前环境可用；否则 undefined
- * （按未记忆 / 每次询问处理）。不可用但已记住的值不删除。
- */
-export function effectiveFileOpenChoice(
-  preference: FileOpenPreference,
-  extension: string,
-): FileOpenChoice | undefined {
-  if (!preference.extensions.includes(extension)) return undefined;
-  const choice = preference.choices[extension];
-  if (choice === undefined || !isFileOpenChoiceAllowed(extension, choice) || !preference.available.includes(choice)) {
-    return undefined;
-  }
-  return choice;
-}
-
 /** 只存偏离默认方式的合法值；没有默认方式时无需持久化「询问」。 */
 function storedChoiceOverride(extension: string, choice: unknown): FileOpenChoice | "ask" | undefined {
   const defaultChoice = DEFAULT_FILE_OPEN_CHOICES[extension];

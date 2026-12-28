@@ -23,7 +23,10 @@
  * React 调用点经 `fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 取所需端口，不自行
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
  */
-import { allowsExternalFileApplication, fileOpenExtension, type OpenWith } from "../shared/fileOpen";
+import {
+  allowsExternalFileApplication, effectiveFileOpenChoice, fileOpenExtension,
+  type FileOpenPreference, type OpenWith,
+} from "../shared/fileOpen";
 import type { FileLinkInfo } from "../shared/fileLinkInfo";
 import type { WebviewToHost } from "../shared/ipc";
 import { resolvedFilePath } from "./linkHovers";
@@ -57,45 +60,6 @@ export const READ_FILE_INTENT: FileOpenIntent = Object.freeze({});
 /** 请求 VS Code 打开可编辑的本机原件。 */
 export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as const);
 
-/**
- * 文件打开入口的普通单击偏好（特殊配置「文件打开方式」的
- * `FileOpenPreference.openRealFileOnClick`）。
- *
- * 作用于所有文件打开入口的普通单击：清单外文件、辅助 Markdown 与直接打开按钮在关闭时
- * 只读、开启时请求本机原件。清单内特殊类型不受影响：普通 / Shift 单击固定发
- * `openWith: "choose"`（不带 `real`），Alt 只发 `real: true` 直接走 VS Code 本机
- * 原件（绕开记忆、询问与外部选择），Ctrl/Cmd（含与 Alt 组合）发
- * `openWith: "default"`（受保护的类型仍走 `choose`）。看改动、跳转 diff、开合节点与草稿定位的普通单击不随它变化。
- */
-export interface FileOpenPolicy {
-  /** 清单外文件与直接入口：单击（无修饰键）直接打开可编辑的本机原件。 */
-  readonly realFileOnClick: boolean;
-  /**
-   * 可提供打开方式选择的启用扩展名（特殊配置里的 `FileOpenPreference.extensions`）。
-   * 缺省 = 内置默认清单；空数组 = 用户已删空，入口不再按特殊类型处理。
-   */
-  readonly extensions?: readonly string[];
-}
-
-/** 缺省策略：单击只读副本。 */
-export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = Object.freeze({ realFileOnClick: false });
-
-/**
- * 宿主下发的普通单击偏好（缺省 / 坏值一律当关闭）与启用扩展名。
- *
- * `extensions` 缺省时沿用默认类型；显式传入（含空数组）时，所有文件打开入口的
- * 单击动作与悬停按这份清单判定。清单内普通单击固定发 `choose`，由宿主按最终 stat 的
- * 路径与权威偏好裁决，界面不在这里拦截。
- */
-export function fileOpenPolicy(
-  realFileOnClick: boolean | undefined,
-  extensions?: readonly string[],
-): FileOpenPolicy {
-  const real = realFileOnClick === true;
-  if (!real && extensions === undefined) return DEFAULT_FILE_OPEN_POLICY;
-  return { realFileOnClick: real, ...(extensions === undefined ? {} : { extensions }) };
-}
-
 /** 入口端口需要的悬停文案；完整词典结构兼容此形状。 */
 export interface FileOpenTexts {
   /** 按住 Alt 打开可编辑的本机原件（特殊类型与普通文件悬停共用）。 */
@@ -114,7 +78,7 @@ export interface FileOpenTexts {
 }
 
 interface FileOpenOptions {
-  readonly policy: FileOpenPolicy;
+  readonly policy: FileOpenPreference;
   readonly texts: FileOpenTexts;
   /** 缺省按当前 webview 的平台计算。 */
   readonly alt?: string;
@@ -202,7 +166,7 @@ function plainButtonClick(event: FileOpenModifiers): boolean {
 function fileOpenIntent(
   event: FileOpenModifiers,
   path: string,
-  policy: FileOpenPolicy,
+  policy: FileOpenPreference,
 ): FileOpenIntent {
   const modifier = event.ctrlKey === true || event.metaKey === true;
   const extension = fileOpenExtension(path, policy.extensions);
@@ -218,7 +182,7 @@ function fileOpenIntent(
     // 清单内普通单击固定进入打开方式选择（不带 real），不跟随普通单击偏好。
     intent = { openWith: "choose" };
   } else {
-    intent = policy.realFileOnClick ? { openWith: "choose", real: true } : { openWith: "choose" };
+    intent = policy.openRealFileOnClick === true ? { openWith: "choose", real: true } : { openWith: "choose" };
   }
   return modifier || event.altKey ? { ...intent, openDirectoryInOS: true } : intent;
 }
@@ -232,7 +196,6 @@ function fileOpenIntent(
 export function fileOpenPorts({
   policy, texts, alt = altLabel(), modifier = modifierLabel(), linkInfo,
 }: FileOpenOptions): FileOpenPorts {
-  const { realFileOnClick } = policy;
   const copyHint = texts.readonlyCopyHint(modifier);
   const altHint = texts.openRealFileHint(alt);
   const defaultHint = texts.openWithDefaultHint(modifier);
@@ -247,13 +210,13 @@ export function fileOpenPorts({
   };
   const fileHints = (path: string): string[] => {
     const extension = fileOpenExtension(path, policy.extensions);
-    if (extension !== undefined) {
-      // 受保护的列内文件：普通单击和 Ctrl/Cmd 都按类型配置打开，不重复提示。
-      return allowsExternalFileApplication(extension) ? [defaultHint, altHint] : [altHint];
-    }
-    // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
-    // 才需要说明 Ctrl/Cmd 仍可打开只读副本。
-    return realFileOnClick ? [copyHint] : [altHint];
+    if (extension === undefined) return policy.openRealFileOnClick === true ? [copyHint] : [altHint];
+    // 普通单击由宿主按类型裁决；只对直接打开入口去掉结果相同的提示，不改点击帧。
+    const plain = effectiveFileOpenChoice(policy, extension);
+    const hints: string[] = [];
+    if (allowsExternalFileApplication(extension) && plain !== "externalDefault") hints.push(defaultHint);
+    if (plain !== "vscodeReal") hints.push(altHint);
+    return hints;
   };
   const titleParts = (
     display: string,
@@ -263,7 +226,7 @@ export function fileOpenPorts({
     knownDirectory: boolean,
   ): string[] => {
     if (info?.kind === "directory") {
-      return [display, ...details, ...(info.inWorkspace === true ? [folderHint] : [])];
+      return [display, ...details, ...(info.inWorkspace === true && !info.bundle ? [folderHint] : [])];
     }
     if (info?.kind === "missing" || info?.kind === "unavailable") return [display, ...details];
     // 已知目录形式（结尾分隔符 / `@目录`）在探测回来前只显示路径，避免先亮出普通文件提示。
