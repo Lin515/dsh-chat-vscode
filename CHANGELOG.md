@@ -3,6 +3,32 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.21.1（2026-12-28）
+
+### 中文
+
+- 改进：自动化任务采用 DSH `0.4.0-rc.1` 的日期和时间选择器，可精确到秒，并跟随编辑器主题和字号。
+- 改进：自动化任务的投递目标明确区分「已有会话」「新建并复用」和「每次新建」，新任务默认选择「新建并复用」。
+- 改进：自动化任务列表、入口指示灯和投递候选随当前 VS Code 窗口打开的文件夹更新，未打开文件夹时仍可管理全部任务。
+- 修复：任务移出当前工作区范围后，先前打开的表单不能再修改、删除或立即运行该任务。
+- 修复：切换新建会话方式时，即使原未分组目录不在候选列表中，也可保留该目录并保存任务。
+- 修复：会话标题在标题栏、历史对话和自动化任务候选中同步更新，不再因刷新列表而回退或消失。
+- 修复：切换或断开连接后，重新打开聊天面板不再显示上一台服务器的会话列表。
+- 修复：新建会话期间已撤销的工作区归属不再因创建完成而恢复。
+- 修复：切换执行主机后，聊天中已有的文件链接会按新主机重新识别文件和目录。
+
+### English
+
+- Improved: Automation tasks use the date and time pickers from DSH `0.4.0-rc.1`, with second-level precision and support for the editor theme and font size.
+- Improved: Delivery options now distinguish **Existing conversation**, **Create and reuse**, and **New for every run**, with **Create and reuse** selected by default for new tasks.
+- Improved: The automation task list, activity indicator, and delivery options follow the folders open in the current VS Code window, with all tasks available when no folder is open.
+- Fixed: An open form can no longer modify, delete, or immediately run a task that has moved outside the current workspace scope.
+- Fixed: Switching between **Create and reuse** and **New for every run** preserves the original ungrouped folder even if it is not listed as an option.
+- Fixed: Conversation titles stay in sync across the header, history, and automation task picker without reverting or disappearing when the list refreshes.
+- Fixed: Reopening the chat panel after switching servers or disconnecting no longer shows conversations from the previous server.
+- Fixed: If a conversation is removed from a workspace while it is being created, it no longer reappears in that workspace when creation finishes.
+- Fixed: After you switch execution hosts, existing links in chat are checked against the new host to distinguish files from folders.
+
 ## 0.21.0（2026-12-27）
 
 ### 中文
