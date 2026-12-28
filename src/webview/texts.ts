@@ -689,6 +689,7 @@ export interface Texts {
   openRealFileHint: (alt: string) => string;
   /** 清单内特殊类型文件：按住 Ctrl/Cmd 单击，用系统默认程序打开本机原件。 */
   openWithDefaultHint: (modifier: string) => string;
+  openWithConfiguredHint: (modifier: string) => string;
   /** 工作区内目录的悬停说明：Ctrl/Cmd 或 Alt 直接打开系统资源管理器。 */
   folderSystemHint: (modifier: string, alt: string) => string;
   running: string;
@@ -1017,6 +1018,7 @@ export interface Texts {
   filePreferencesFilterNoMatch: string;
   filePreferencesNone: string;
   filePreferencesAsk: string;
+  fileExtensionless: string;
   filePreferencesStatusUnavailable: string;
   filePreferencesUnavailableOption: (label: string) => string;
   /** 「添加或筛选文件类型」输入框的标题与无障碍名（添加与筛选共用同一输入框）。 */
@@ -1032,13 +1034,16 @@ export interface Texts {
   fileOpenChoiceVsCodeReal: string;
   fileOpenChoiceExternalDefault: string;
   fileOpenChoiceExternalOther: string;
+  fileOpenChoiceRevealFolder: string;
   /** 「选择打开方式」对话框标题与各选项文案。 */
   fileOpenTitle: string;
   fileOpenVsCodeReal: string;
   fileOpenVsCodeReadonly: string;
   fileOpenExternalDefault: string;
   fileOpenExternalOther: string;
+  fileOpenRevealFolder: string;
   fileOpenRemember: (extension: string) => string;
+  fileOpenRememberExtensionless: string;
   toolbarPreferencesEffort: string;
   toolbarPreferencesAttach: string;
   toolbarPreferencesSpeed: string;

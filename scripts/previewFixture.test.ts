@@ -14,7 +14,7 @@ import { pickLocalizedText } from "../src/shared/localizedText";
 import type { AppState } from "../src/webview/state";
 import { fileOpenChoices } from "../src/dsh/externalOpen";
 import { EMPTY_FILE_OPEN_PREFERENCE, fileOpenPreferenceFromStored } from "../src/dsh/fileOpenPreferences";
-import { FILE_OPEN_EXTENSIONS } from "../src/shared/fileOpen";
+import { DEFAULT_FILE_OPEN_CHOICES, FILE_OPEN_EXTENSIONS, NO_FILE_EXTENSION } from "../src/shared/fileOpen";
 import {
   buildPreviewFileOpenPreferenceFixture,
   renderPreviewFileOpenPreferenceFixture,
@@ -1166,10 +1166,8 @@ for (const [label, check] of must) {
 
 // 8) 文件打开偏好预览：帧由真实宿主逻辑生成并录制，预览只切 ?realClick=1 与平台选择。
 //
-// 预览页曾手写默认 22 个扩展名与「VS Code 两种方式」的 available，和真实宿主输出
-// 不是同一来源：宿主给非远端窗口加系统默认程序、Windows 另加「用其他程序打开」，
-// 远端才只有两种 VS Code 方式。这里对拍录制夹具与宿主函数当场算出的结果，并执行
-// 页面 loader 验证它只模拟 ?realClick=1 这一位、不重新拼整份偏好。
+// 对拍录制夹具与宿主函数当场算出的结果，并执行页面 loader 验证它只模拟
+// ?realClick=1 这一位、不重新拼整份偏好。
 {
   const fixturePath = "test/preview/file-open-preference-frames.json";
   const raw = readFileSync(fixturePath, "utf8");
@@ -1184,17 +1182,17 @@ for (const [label, check] of must) {
 
   assert.deepEqual(
     fixture.frames.win32.preference.available,
-    ["vscode", "vscodeReal", "externalDefault", "externalOther"],
-    "Windows 非远端：两种 VS Code 方式 + 系统默认程序 + 用其他程序打开",
+    ["vscode", "vscodeReal", "externalDefault", "externalOther", "revealFolder"],
+    "Windows 非远端：除了 VS Code 与定位，也提供两种系统程序方式",
   );
   for (const platform of ["darwin", "linux"] as const) {
     assert.deepEqual(
       fixture.frames[platform].preference.available,
-      ["vscode", "vscodeReal", "externalDefault"],
+      ["vscode", "vscodeReal", "externalDefault", "revealFolder"],
       `${platform} 非远端：系统默认程序可用，没有 Windows 专属的「用其他程序打开」`,
     );
   }
-  assert.deepEqual(fixture.frames.remote.preference.available, ["vscode", "vscodeReal"], "远端窗口不提供外部方式");
+  assert.deepEqual(fixture.frames.remote.preference.available, ["vscode", "vscodeReal", "revealFolder"], "远端窗口不提供系统程序");
   for (const [key, platform, remote] of [
     ["win32", "win32", false],
     ["darwin", "darwin", false],
@@ -1212,7 +1210,8 @@ for (const [label, check] of must) {
   }
   assert.deepEqual(fixture.frames.win32.preference.extensions, FILE_OPEN_EXTENSIONS, "默认扩展名清单来自共享判据");
   for (const key of ["win32", "darwin", "linux", "remote"] as const) {
-    assert.deepEqual(fixture.frames[key].preference.choices, {}, "默认无记忆方式");
+    assert.deepEqual(fixture.frames[key].preference.choices, DEFAULT_FILE_OPEN_CHOICES, "预设二进制定位方式");
+    assert.equal(fixture.frames[key].preference.choices[NO_FILE_EXTENSION], undefined, "无后缀默认询问");
     assert.equal(fixture.frames[key].preference.openRealFileOnClick, false, "录制帧是默认单击档（?realClick=1 才改）");
   }
 

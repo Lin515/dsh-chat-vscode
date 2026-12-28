@@ -24,7 +24,7 @@ import {
   migrateLegacyFileOpenChoices,
   normalizeStoredFileOpenPreference,
 } from "../src/dsh/fileOpenPreferences";
-import { FILE_OPEN_EXTENSIONS, fileOpenExtension, normalizeFileExtension } from "../src/shared/fileOpen";
+import { DEFAULT_FILE_OPEN_CHOICES, NO_FILE_EXTENSION, fileOpenExtension, normalizeFileExtension } from "../src/shared/fileOpen";
 
 /** 递归收集 src 下的 .ts（不含 .d.ts）与 .tsx。 */
 function sourceFiles(dir: string): string[] {
@@ -892,26 +892,31 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
 
 // ---------- 8. 文件打开偏好：globalState 差量、旧配置一次性迁移、不可用记忆保留 ----------
 {
-  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode", "vscodeReal"]);
-  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode", "vscodeReal"]);
-  assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "vscodeReal", "externalDefault", "externalOther"]);
-  assert.strictEqual(FILE_OPEN_EXTENSIONS.length, 22, "默认清单仍是 22 项");
+  assert.deepStrictEqual(fileOpenChoices("win32", true), ["vscode", "vscodeReal", "revealFolder"]);
+  assert.deepStrictEqual(fileOpenChoices("darwin", true), ["vscode", "vscodeReal", "revealFolder"]);
+  assert.deepStrictEqual(fileOpenChoices("win32"), ["vscode", "vscodeReal", "externalDefault", "externalOther", "revealFolder"]);
   assert.strictEqual(normalizeFileExtension(" .PPTX "), ".pptx");
+  assert.strictEqual(normalizeFileExtension("  \t "), NO_FILE_EXTENSION);
   for (const bad of ["../x.pdf", "a/b", "a:b", "a b", "a*", "a?", "a#", "a.b", ".", "..pdf", null, 1]) {
     assert.strictEqual(normalizeFileExtension(bad), undefined, `非法扩展名：${JSON.stringify(bad)}`);
   }
   assert.strictEqual(fileOpenExtension("deck.pptx", []), undefined, "空启用清单不命中任何文件");
-  assert.strictEqual(fileOpenExtension("run.exe", [".exe"]), ".exe", "自定义启用项可命中");
+  assert.strictEqual(fileOpenExtension("run.xyz", [".xyz"]), ".xyz", "自定义启用项可命中");
 
   let stored = normalizeStoredFileOpenPreference(undefined);
-  stored = applyFileOpenPreferenceAction(stored, { type: "add", extension: ".exe" });
-  stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "externalDefault" });
+  for (const extension of [".exe", NO_FILE_EXTENSION]) {
+    for (const choice of ["externalDefault", "externalOther"] as const) {
+      assert.strictEqual(applyFileOpenPreferenceAction(stored, { type: "set", extension, choice }), stored);
+    }
+  }
+  stored = applyFileOpenPreferenceAction(stored, { type: "add", extension: ".xyz" });
+  stored = applyFileOpenPreferenceAction(stored, { type: "set", extension: ".xyz", choice: "externalDefault" });
   stored = applyFileOpenPreferenceAction(stored, { type: "remove", extension: ".pdf" });
   assert.deepStrictEqual(stored, {
-    added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" }, openRealFileOnClick: false,
+    added: [".xyz"], removed: [".pdf"], choices: { ".xyz": "externalDefault" }, openRealFileOnClick: false,
   });
   assert.deepStrictEqual(
-    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "ask" }).choices,
+    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".xyz", choice: "ask" }).choices,
     {},
     "每次询问只删该记忆",
   );
@@ -921,7 +926,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "未启用类型 set 无效",
   );
   assert.strictEqual(
-    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".exe", choice: "bogus" }),
+    applyFileOpenPreferenceAction(stored, { type: "set", extension: ".xyz", choice: "bogus" }),
     stored,
     "非法 choice 无效",
   );
@@ -933,7 +938,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   });
   const realClick = applyFileOpenPreferenceAction(stored, { type: "setOpenRealFileOnClick", value: true });
   assert.deepStrictEqual(realClick, {
-    added: [".exe"], removed: [".pdf"], choices: { ".exe": "externalDefault" }, openRealFileOnClick: true,
+    added: [".xyz"], removed: [".pdf"], choices: { ".xyz": "externalDefault" }, openRealFileOnClick: true,
   });
   assert.strictEqual(
     applyFileOpenPreferenceAction(realClick, { type: "setOpenRealFileOnClick", value: "true" }),
@@ -946,7 +951,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "同值开关无效",
   );
   assert.strictEqual(
-    applyFileOpenPreferenceAction(realClick, { type: "add", extension: ".exe" }).openRealFileOnClick,
+    applyFileOpenPreferenceAction(realClick, { type: "add", extension: ".abc" }).openRealFileOnClick,
     true,
     "类型动作保留开关",
   );
@@ -956,7 +961,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     "恢复默认把开关复位为 false",
   );
 
-  // 旧配置只迁移默认 22 项里的合法值；不可用的 choice 仍保留，读取时按询问处理。
+  // 旧配置丢弃非法方式和受保护类型的系统程序选择；仅平台不可用的合法记忆保留。
   assert.deepStrictEqual(
     migrateLegacyFileOpenChoices({
       ".PPTX": "externalDefault",
@@ -971,7 +976,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     ["vscode"],
   );
   assert.strictEqual(effectiveFileOpenChoice(pref, ".pdf"), undefined, "当前不可用按询问处理");
-  assert.deepStrictEqual(pref.choices, { ".pdf": "externalOther" }, "不可用记忆不丢");
+  assert.deepStrictEqual(pref.choices, { ...DEFAULT_FILE_OPEN_CHOICES, ".pdf": "externalOther" }, "不可用记忆与二进制默认方式均保留");
 
   // 旧设置键已从清单移除；控制器不再直接读写它（只允许 fileOpenPreferences 的迁移读取）。
   const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {

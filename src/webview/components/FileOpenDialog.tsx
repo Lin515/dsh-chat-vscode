@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { FileOpenChoice, FileOpenPrompt } from "../../shared/fileOpen";
+import { NO_FILE_EXTENSION, type FileOpenChoice, type FileOpenPrompt } from "../../shared/fileOpen";
 import { post, subscribe } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import { IconClose } from "../icons";
@@ -118,7 +118,7 @@ function FileOpenPromptDialog({ prompt, onDecide }: FileOpenPromptDialogProps) {
             checked={remember}
             onChange={(event) => setRemember(event.target.checked)}
           />
-          <span>{texts.fileOpenRemember(prompt.extension)}</span>
+          <span>{prompt.extension === NO_FILE_EXTENSION ? texts.fileOpenRememberExtensionless : texts.fileOpenRemember(prompt.extension)}</span>
         </label>
       </div>
     </dialog>

@@ -99,8 +99,13 @@ import {
   type PreferenceStore,
 } from "./preferenceStore";
 import {
+  allowsExternalFileApplication,
   fileOpenExtension,
+  filePathExtension,
+  isBinaryFileOpenExtension,
   isDefaultFileOpenExtension,
+  isFileOpenChoiceAllowed,
+  NO_FILE_EXTENSION,
   type FileOpenChoice,
   type FileOpenPreference,
   type FileOpenPrompt,
@@ -15941,6 +15946,7 @@ export class ChatController implements vscode.Disposable {
       }
       return;
     }
+    const explicitOpenWith = fromLink && diff !== true ? readOpenWith(openWith) : undefined;
     const target = await this.statOpenTarget(access, sessionId, openPath, line, changes ? "literal" : "reference", hostId);
     if (!stillCurrent()) return; // 迟到结果属于旧连接 / 旧视图
     if (target.kind === "absent") {
@@ -15973,6 +15979,29 @@ export class ChatController implements vscode.Disposable {
           });
           return;
         }
+        // macOS 的 .app 等应用包是目录；既要遵循该类型的打开偏好，也不能交给关联程序运行。
+        const bundleExtension = filePathExtension(openPath.replace(/[\\/]+$/u, ""));
+        if (bundleExtension !== undefined && isBinaryFileOpenExtension(bundleExtension) && explicitOpenWith === "choose") {
+          this.refreshFileOpenPreference();
+          const preference = this.currentFileOpenPreference();
+          if (preference.extensions.includes(bundleExtension)) {
+            let choice = effectiveFileOpenChoice(preference, bundleExtension);
+            let remember = false;
+            if (choice === undefined) {
+              const picked = await this.chooseFileOpenMode(openPath, bundleExtension, ["revealFolder"], viewId, stillCurrent);
+              if (!picked || !stillCurrent()) return;
+              choice = picked.choice;
+              remember = picked.remember;
+            }
+            if (choice === "revealFolder") {
+              const ok = await this.openPathThroughHost(
+                this.client, openPath, "reveal", sessionId, viewId, stillCurrent,
+              );
+              if (ok && remember) await this.saveRememberedFileOpenChoice(bundleExtension, choice);
+              return;
+            }
+          }
+        }
         await this.openDirectoryTarget(
           viewId, sessionId, openPath, openDirectoryInOS, stillCurrent, directory.workspaceFolder,
         );
@@ -15991,11 +16020,6 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     const opened = target;
-    const requestedOpenWith = readOpenWith(openWith);
-    const explicitOpenWith =
-      requestedOpenWith !== undefined && fromLink && diff !== true
-        ? requestedOpenWith
-        : undefined;
     // `default` 是明确要求系统默认程序：最终 Host 目标若不在启用清单内（比如 "file:line"
     // 回退到了另一个文件，或 Host 映射出的绝对路径拼写不同），安全停止并提示，不能
     // 转而打开 VS Code。`choose` 只有最终目标在启用清单内才弹选择器，否则沿用普通流程。
@@ -16018,7 +16042,7 @@ export class ChatController implements vscode.Disposable {
         const picked = await this.chooseFileOpenMode(
           opened.stat.absolutePath,
           targetExtension,
-          filePreference.available,
+          filePreference.available.filter((mode) => isFileOpenChoiceAllowed(targetExtension, mode)),
           viewId,
           stillCurrent,
         );
@@ -16034,7 +16058,7 @@ export class ChatController implements vscode.Disposable {
         this.reportRemoteExternalUnavailable(viewId, notifySession, opened.stat.absolutePath, hostId);
         return;
       }
-      if (targetExtension === undefined || !filePreference?.available.includes("externalDefault")) {
+      if (!allowsExternalFileApplication(targetExtension) || !filePreference?.available.includes("externalDefault")) {
         this.reportExternalFileUnavailable(viewId, notifySession, opened.stat.absolutePath);
         return;
       }
@@ -16075,6 +16099,18 @@ export class ChatController implements vscode.Disposable {
         return this.saveRememberedFileOpenChoice(targetExtension, openedChoice);
       }
     };
+    if (choice === "revealFolder") {
+      // 原件由已验证的执行世界定位；绝不切到本机同名路径，也不退回系统关联程序。
+      if (opened.stat.hostId !== undefined) {
+        this.reportRemoteExternalUnavailable(viewId, notifySession, opened.stat.absolutePath, opened.stat.hostId);
+        return;
+      }
+      const ok = await this.openPathThroughHost(
+        this.client, opened.stat.absolutePath, "reveal", sessionId, viewId, stillCurrent,
+      );
+      if (ok) return rememberAfterOpen(choice);
+      return;
+    }
     if (choice === "externalDefault" || choice === "externalOther") {
       const mode: ExternalOpenMode = choice === "externalOther" ? "other" : "default";
       const ok = await this.openExternalFile(
@@ -16229,7 +16265,10 @@ export class ChatController implements vscode.Disposable {
     if (!await this.changeFileOpenPreference({ type: "set", extension, choice })) return;
     this.log(`[open] 已记住 ${extension} 的打开方式：${choice}`);
     void vscode.window.showInformationMessage(
-      vscode.l10n.t("Remembered how to open {0}. To change or clear it, open Special Settings.", extension),
+      vscode.l10n.t(
+        "Remembered how to open {0}. To change or clear it, open Special Settings.",
+        extension === NO_FILE_EXTENSION ? vscode.l10n.t("No extension") : extension,
+      ),
     );
   }
 
@@ -16341,6 +16380,7 @@ export class ChatController implements vscode.Disposable {
    * 会一直运行到系统对话框关闭；用户取消时它也以 0 退出，不算启动失败。
    */
   private async launchFileExternally(path: string, mode: ExternalOpenMode): Promise<void> {
+    if (!allowsExternalFileApplication(filePathExtension(path))) throw new Error("该文件类型禁止交给系统程序");
     const command = buildExternalOpenCommand(process.platform, path, mode);
     if (command === undefined) {
       throw new Error(`当前平台 ${process.platform} 不支持外部打开方式 ${mode}`);
@@ -16374,6 +16414,11 @@ export class ChatController implements vscode.Disposable {
     stillCurrent: () => boolean,
     stillAllowed: () => boolean = () => true,
   ): Promise<boolean> {
+    // 启用清单、记忆或 webview 帧都不能豁免这道门禁；检查最终 stat 路径。
+    if (!allowsExternalFileApplication(filePathExtension(stat.absolutePath))) {
+      this.reportExternalFileUnavailable(viewId, notifySession, stat.absolutePath);
+      return false;
+    }
     if (stat.hostId !== undefined) {
       this.reportRemoteExternalUnavailable(viewId, notifySession, stat.absolutePath, stat.hostId);
       return false;
@@ -16556,9 +16601,10 @@ export class ChatController implements vscode.Disposable {
       }
       return;
     }
-    const client = this.client;
-    if (!client || !stillCurrent()) return;
-    await this.openDirectoryThroughHost(client, absolutePath, sessionId, viewId, stillCurrent);
+    const extension = filePathExtension(absolutePath.replace(/[\\/]+$/u, ""));
+    // 目录也可能是可启动的包；对这类目录只定位，不能让 Host 使用「打开」动作。
+    const action = extension !== undefined && isBinaryFileOpenExtension(extension) ? "reveal" : "open";
+    await this.openPathThroughHost(this.client, absolutePath, action, sessionId, viewId, stillCurrent);
   }
 
   /**
@@ -16610,29 +16656,31 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 调 Host 的原生打开端点，在系统文件管理器中打开一个目录。
+   * 调 Host 的原生打开端点，在系统文件管理器中打开目录或定位文件。
    *
    * `canOpenHostPath()` 只决定「这个 Host 有没有桌面能力」；真正的路径映射由
    * `openHostPath()` 在 Host 内复核。客户端不按 loopback、本机同名文件或
    * `Uri.file` 推断它能在本机打开。失败提示必须带**发起这一刻**的会话归属：
    * 用户切走后不能把失败画进新会话。
    */
-  private async openDirectoryThroughHost(
-    client: DshClient,
+  private async openPathThroughHost(
+    client: DshClient | undefined,
     absolutePath: string,
+    action: "open" | "reveal",
     sessionId: string,
     viewId: string | undefined,
     stillCurrent: () => boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    if (!client || !stillCurrent()) return false;
     const binding = viewId === undefined ? undefined : this.viewBindingOf(viewId);
     try {
       const canOpen = await client.canOpenHostPath();
-      if (!stillCurrent()) return;
+      if (!stillCurrent()) return false;
       if (this.client !== client ||
           (viewId !== undefined &&
-            (this.viewBindingOf(viewId) !== binding || this.viewSessions.get(viewId) !== sessionId))) return;
+            (this.viewBindingOf(viewId) !== binding || this.viewSessions.get(viewId) !== sessionId))) return false;
       if (canOpen !== true) {
-        this.log(`[open] Host 没有原生桌面能力，拒绝本机打开目录：${absolutePath}`);
+        this.log(`[open] Host 没有原生桌面能力，拒绝文件管理器动作 ${action}：${absolutePath}`);
         if (viewId !== undefined) {
           this.notify({
             sessionId,
@@ -16641,14 +16689,15 @@ export class ChatController implements vscode.Disposable {
             text: "@hostOpenUnavailable",
           });
         }
-        return;
+        return false;
       }
-      await client.openHostPath(absolutePath, "open");
-      if (!stillCurrent()) return;
-      this.log(`[open] 已请求 Host 在系统资源管理器中打开目录：${absolutePath}`);
+      await client.openHostPath(absolutePath, action);
+      if (!stillCurrent()) return false;
+      this.log(`[open] 已请求 Host 执行文件管理器动作 ${action}：${absolutePath}`);
+      return true;
     } catch (error) {
-      this.log(`[open] Host 打开目录失败 ${absolutePath}：${this.describeError(error)}`);
-      if (!stillCurrent()) return;
+      this.log(`[open] Host 文件管理器动作 ${action} 失败 ${absolutePath}：${this.describeError(error)}`);
+      if (!stillCurrent()) return false;
       if (viewId !== undefined) {
         this.notify({
           sessionId,
@@ -16657,6 +16706,7 @@ export class ChatController implements vscode.Disposable {
           text: "@hostOpenUnavailable",
         });
       }
+      return false;
     }
   }
 

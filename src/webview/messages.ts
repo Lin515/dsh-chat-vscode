@@ -1409,6 +1409,10 @@ export const MESSAGES = {
     zh: (modifier: string) => `按住 ${modifier} 单击，用系统默认程序打开本机原件`,
     en: (modifier: string) => `Hold ${modifier} and click to open the local original with the default app`,
   },
+  openWithConfiguredHint: {
+    zh: (modifier: string) => `按住 ${modifier} 单击，按此文件类型的设置打开`,
+    en: (modifier: string) => `Hold ${modifier} and click to open using this file type's settings`,
+  },
   running: { zh: "深度求索中", en: "Deep diving" },
   /**
    * 运行状态的计时文案；末尾那组点由 `<Ellipsis />` 画（官方 `chat.deepDivingFor`）。
@@ -1801,6 +1805,7 @@ export const MESSAGES = {
   filePreferencesFilterNoMatch: { zh: "没有匹配的文件类型。", en: "No matching file types." },
   filePreferencesNone: { zh: "尚未添加文件类型。", en: "No file types added yet." },
   filePreferencesAsk: { zh: "每次询问", en: "Ask every time" },
+  fileExtensionless: { zh: "无后缀", en: "No extension" },
   filePreferencesStatusUnavailable: {
     zh: "已记住的方式当前不可用，将临时询问",
     en: "Saved choice is unavailable here; you'll be asked each time",
@@ -1810,7 +1815,7 @@ export const MESSAGES = {
     en: (label: string) => `${label} (unavailable here)`,
   },
   filePreferencesAddLabel: { zh: "添加或筛选文件类型", en: "Add or filter file types" },
-  filePreferencesAddPlaceholder: { zh: "如 .csv 或 csv", en: "e.g. .csv or csv" },
+  filePreferencesAddPlaceholder: { zh: "如 .csv；留空添加无后缀", en: "e.g. .csv; leave blank for no extension" },
   filePreferencesAdd: { zh: "添加", en: "Add" },
   filePreferencesInvalid: {
     zh: "请输入单个文件扩展名，例如 .csv 或 csv。",
@@ -1833,6 +1838,7 @@ export const MESSAGES = {
   fileOpenChoiceVsCodeReal: { zh: "本机原件", en: "Local original" },
   fileOpenChoiceExternalDefault: { zh: "系统默认程序", en: "Default app" },
   fileOpenChoiceExternalOther: { zh: "其他程序…", en: "Another app…" },
+  fileOpenChoiceRevealFolder: { zh: "打开所在文件夹", en: "Open containing folder" },
   fileOpenTitle: { zh: "选择打开方式", en: "Choose how to open" },
   fileOpenVsCodeReal: {
     zh: "在 VS Code 中打开本机原件",
@@ -1850,9 +1856,17 @@ export const MESSAGES = {
     zh: "用其他程序打开本机原件…",
     en: "Another app… · Local original",
   },
+  fileOpenRevealFolder: {
+    zh: "在系统资源管理器中打开所在文件夹",
+    en: "Open containing folder in the system file manager",
+  },
   fileOpenRemember: {
     zh: (extension: string) => `记住 ${extension} 文件的打开方式`,
     en: (extension: string) => `Remember how to open ${extension} files`,
+  },
+  fileOpenRememberExtensionless: {
+    zh: "记住无后缀文件的打开方式",
+    en: "Remember how to open files without an extension",
   },
   toolbarPreferencesEffort: { zh: "思考档位", en: "Reasoning effort" },
   toolbarPreferencesAttach: { zh: "添加附件", en: "Attach files" },

@@ -2,7 +2,7 @@
  * 文件打开偏好的宿主侧纯判据与存储形状。
  *
  * 新偏好只存在扩展 globalState 的 {@link FILE_OPEN_PREFERENCE_KEY} 里，形状是相对默认
- * 22 种类型的增删差量（`added` / `removed`）、已记住的打开方式（`choices`）与普通单击
+ * 类型的增删差量（`added` / `removed`）、打开方式覆盖值（`choices`）与普通单击
  * 是否默认打开本机原件（`openRealFileOnClick`，默认 false）。
  *
  * 旧 `dshChat.fileOpenChoices` 设置只读 `inspect().globalValue` 迁移有效项，不读工作区
@@ -17,9 +17,11 @@
 import * as vscode from "vscode";
 import { isRecord } from "../shared/jsonValue";
 import {
+  DEFAULT_FILE_OPEN_CHOICES,
   FILE_OPEN_EXTENSIONS,
   isDefaultFileOpenExtension,
   isFileOpenChoice,
+  isFileOpenChoiceAllowed,
   normalizeFileExtension,
   type FileOpenChoice,
   type FileOpenPreference,
@@ -38,15 +40,15 @@ export const LEGACY_OPEN_REAL_FILE_ON_CLICK_KEY = "openRealFileOnClick";
  * 相对默认清单的差量与已记住方式（globalState 里的实际形状）。
  *
  * - `added`：非默认的自定义扩展名（规范带点小写，按添加顺序）；
- * - `removed`：默认 22 项里被删除的扩展名（规范带点小写）；
- * - `choices`：只含已启用类型的记忆；值可以包含当前平台不支持的方式（保留不丢）。
+ * - `removed`：默认清单里被删除的类型；空串表示无后缀；
+ * - `choices`：只含已启用类型对默认方式的覆盖；`ask` 用于覆盖内置默认方式。
  * - `openRealFileOnClick`：普通单击能直接打开文件的入口是否默认打开本机原件；显式 false
  *   同时是「旧设置已迁移」的标记。
  */
 export interface StoredFileOpenPreference {
   readonly added: readonly string[];
   readonly removed: readonly string[];
-  readonly choices: Readonly<Record<string, FileOpenChoice>>;
+  readonly choices: Readonly<Partial<Record<string, FileOpenChoice | "ask">>>;
   readonly openRealFileOnClick: boolean;
 }
 
@@ -91,12 +93,13 @@ export function normalizeStoredFileOpenPreference(value: unknown): StoredFileOpe
     ...FILE_OPEN_EXTENSIONS.filter((extension) => !removed.includes(extension)),
     ...added,
   ]);
-  const choices: Record<string, FileOpenChoice> = {};
+  const choices: Record<string, FileOpenChoice | "ask"> = {};
   if (isRecord(value.choices)) {
     for (const [rawKey, rawChoice] of Object.entries(value.choices)) {
       const extension = normalizeFileExtension(rawKey);
-      if (extension === undefined || !enabled.has(extension) || !isFileOpenChoice(rawChoice)) continue;
-      choices[extension] = rawChoice;
+      if (extension === undefined || !enabled.has(extension)) continue;
+      const choice = storedChoiceOverride(extension, rawChoice);
+      if (choice !== undefined) choices[extension] = choice;
     }
   }
   const openRealFileOnClick = value.openRealFileOnClick === true;
@@ -106,7 +109,7 @@ export function normalizeStoredFileOpenPreference(value: unknown): StoredFileOpe
   return { added, removed, choices, openRealFileOnClick };
 }
 
-/** 当前启用的完整扩展名清单：默认 22 项保持原顺序，自定义新增项按添加顺序追加。 */
+/** 当前启用的完整类型清单：默认项保持原顺序，自定义新增项按添加顺序追加。 */
 export function enabledFileOpenExtensions(stored: StoredFileOpenPreference): string[] {
   return [
     ...FILE_OPEN_EXTENSIONS.filter((extension) => !stored.removed.includes(extension)),
@@ -119,9 +122,16 @@ export function fileOpenPreferenceFromStored(
   stored: StoredFileOpenPreference,
   available: readonly FileOpenChoice[],
 ): FileOpenPreference {
+  const extensions = enabledFileOpenExtensions(stored);
+  const choices: Record<string, FileOpenChoice> = {};
+  for (const extension of extensions) {
+    const saved = stored.choices[extension];
+    const choice = saved === "ask" ? undefined : saved ?? DEFAULT_FILE_OPEN_CHOICES[extension];
+    if (choice !== undefined && isFileOpenChoiceAllowed(extension, choice)) choices[extension] = choice;
+  }
   return {
-    extensions: enabledFileOpenExtensions(stored),
-    choices: { ...stored.choices },
+    extensions,
+    choices,
     available: [...available],
     openRealFileOnClick: stored.openRealFileOnClick,
   };
@@ -137,8 +147,19 @@ export function effectiveFileOpenChoice(
 ): FileOpenChoice | undefined {
   if (!preference.extensions.includes(extension)) return undefined;
   const choice = preference.choices[extension];
-  if (choice === undefined || !preference.available.includes(choice)) return undefined;
+  if (choice === undefined || !isFileOpenChoiceAllowed(extension, choice) || !preference.available.includes(choice)) {
+    return undefined;
+  }
   return choice;
+}
+
+/** 只存偏离默认方式的合法值；没有默认方式时无需持久化「询问」。 */
+function storedChoiceOverride(extension: string, choice: unknown): FileOpenChoice | "ask" | undefined {
+  const defaultChoice = DEFAULT_FILE_OPEN_CHOICES[extension];
+  if (choice === "ask") return defaultChoice === undefined ? undefined : choice;
+  return isFileOpenChoice(choice) && choice !== defaultChoice && isFileOpenChoiceAllowed(extension, choice)
+    ? choice
+    : undefined;
 }
 
 /** 两份已规范化的存储值是否完全一致（数组顺序与 choices 键值都比）。 */
@@ -161,8 +182,8 @@ export function sameStoredFileOpenPreference(
  *
  * 动作逐字段验形状：非法类型、非法扩展名、非法 choice、对未启用类型 `set`、对已启用
  * 类型 `add` / 对未启用类型 `remove`、非布尔的 `setOpenRealFileOnClick` 都返回原值。
- * `remove` 同时清掉该类型的记忆；`set` 的 `"ask"` 只删该记忆；`setOpenRealFileOnClick`
- * 只改这一布尔；`reset` 恢复默认 22 项、清空全部记忆并把该布尔重置为 false。
+ * `remove` 同时清掉该类型的覆盖；`setOpenRealFileOnClick` 只改这一布尔；
+ * `reset` 恢复默认清单和默认方式，并把该布尔重置为 false。
  */
 export function applyFileOpenPreferenceAction(
   current: StoredFileOpenPreference,
@@ -202,21 +223,21 @@ export function applyFileOpenPreferenceAction(
       : { ...current, added: current.added.filter((item) => item !== extension), choices };
   }
   if (!enabled) return current;
-  if (action.choice !== "ask" && !isFileOpenChoice(action.choice)) return current;
-  if (action.choice === "ask") {
-    if (!(extension in current.choices)) return current;
-    const choices = { ...current.choices };
-    delete choices[extension];
-    return { ...current, choices };
+  if (action.choice !== "ask" && (!isFileOpenChoice(action.choice) || !isFileOpenChoiceAllowed(extension, action.choice))) {
+    return current;
   }
-  if (current.choices[extension] === action.choice) return current;
-  return { ...current, choices: { ...current.choices, [extension]: action.choice } };
+  const choice = storedChoiceOverride(extension, action.choice);
+  if (current.choices[extension] === choice) return current;
+  const choices = { ...current.choices };
+  if (choice === undefined) delete choices[extension];
+  else choices[extension] = choice;
+  return { ...current, choices };
 }
 
 /**
  * 把旧 `dshChat.fileOpenChoices` 的值收窄成可迁移的 choices。
  *
- * 只收：键经 {@link normalizeFileExtension} 规范化后属于默认 22 项、值严格是
+ * 只收：键经 {@link normalizeFileExtension} 规范化后属于默认清单、值严格是
  * {@link isFileOpenChoice} 认可的合法方式之一。未知 / 非法后缀、坏值丢弃；当前平台
  * 不支持的方式（如非 Windows 的 `externalOther`）照样保留，使用中按未记忆处理。
  */
@@ -226,8 +247,8 @@ export function migrateLegacyFileOpenChoices(value: unknown): Readonly<Record<st
   for (const [rawKey, rawChoice] of Object.entries(value)) {
     const extension = normalizeFileExtension(rawKey);
     if (extension === undefined || !isDefaultFileOpenExtension(extension)) continue;
-    if (!isFileOpenChoice(rawChoice)) continue;
-    choices[extension] = rawChoice;
+    const choice = storedChoiceOverride(extension, rawChoice);
+    if (choice !== undefined && choice !== "ask") choices[extension] = choice;
   }
   return choices;
 }

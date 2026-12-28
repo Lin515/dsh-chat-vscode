@@ -13,7 +13,7 @@
  * scripts/fileOpenClick.test.ts。
  */
 import assert from "node:assert";
-import { FILE_OPEN_EXTENSIONS, offersOpenChoice } from "../src/shared/fileOpen";
+import { BINARY_FILE_OPEN_EXTENSIONS, FILE_OPEN_EXTENSIONS, NO_FILE_EXTENSION, offersOpenChoice } from "../src/shared/fileOpen";
 import type { FileLinkInfo } from "../src/shared/fileLinkInfo";
 import {
   fileOpenFrame,
@@ -43,16 +43,20 @@ const folderHint = zh.folderSystemHint("Ctrl", "Alt");
 const folderHintCmd = zh.folderSystemHint("Cmd", "Option");
 const folderHintEn = en.folderSystemHint("Cmd", "Option");
 
-// ---------- 1. 共用清单：原 16 种 Office/WPS + HTML 家族 + PDF/EPUB ----------
+// ---------- 1. 共用清单：原有文档类型、常见二进制与无后缀 ----------
 {
   const expected = [
     ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm",
     ".odt", ".ods", ".odp", ".rtf", ".wps", ".et", ".dps",
     ".html", ".htm", ".xhtml", ".shtml", ".pdf", ".epub",
   ];
-  assert.deepStrictEqual([...FILE_OPEN_EXTENSIONS].sort(), [...expected].sort());
-  assert.ok(FILE_OPEN_EXTENSIONS.every((ext) => ext.startsWith(".") && ext === ext.toLowerCase()));
-  for (const ext of expected) {
+  assert.deepStrictEqual(FILE_OPEN_EXTENSIONS, [NO_FILE_EXTENSION, ...expected, ...BINARY_FILE_OPEN_EXTENSIONS]);
+  assert.strictEqual(new Set(FILE_OPEN_EXTENSIONS).size, FILE_OPEN_EXTENSIONS.length);
+  assert.ok(FILE_OPEN_EXTENSIONS.slice(1).every((ext) => ext.startsWith(".") && ext === ext.toLowerCase()));
+  for (const ext of [".exe", ".dll", ".so", ".app", ".dmg", ".apk"]) {
+    assert.ok(BINARY_FILE_OPEN_EXTENSIONS.includes(ext), `常见二进制应纳入清单：${ext}`);
+  }
+  for (const ext of [...expected, ...BINARY_FILE_OPEN_EXTENSIONS]) {
     for (const path of [
       `report${ext}`,
       `D:\\dev\\demo\\report${ext.toUpperCase()}`,
@@ -62,12 +66,12 @@ const folderHintEn = en.folderSystemHint("Cmd", "Option");
       assert.strictEqual(offersOpenChoice(path), true, `清单内应命中：${path}`);
     }
   }
+  for (const path of ["report", "../out/tool", ".pdf", "..pdf", "dir/.docx", "report.pdf.exe", "libdemo.so.1.2"]) {
+    assert.strictEqual(offersOpenChoice(path), true, `无后缀或二进制应进入选择器：${path}`);
+  }
   for (const path of [
     "",
-    "pdf",
-    ".pdf",
-    "..pdf",
-    "dir/.docx",
+    "out/",
     "report.pdf?download=1",
     "report.pdf#page=2",
     "report.pdf ",
@@ -76,7 +80,6 @@ const folderHintEn = en.folderSystemHint("Cmd", "Option");
     "report.pdf:stream",
     "report.pdf::$DATA",
     "C:report.pdf",
-    "report.pdf.exe",
     "report.htmlx",
     "report.mhtml",
     "report.svg",
@@ -86,7 +89,7 @@ const folderHintEn = en.folderSystemHint("Cmd", "Option");
     assert.strictEqual(offersOpenChoice(path), false, `不应进入选择器：${JSON.stringify(path)}`);
   }
 }
-console.log("linkHovers: 共用清单 22 项，按字面文件名末扩展名判大小写，拒绝伪扩展名 / ADS / 空白 / 纯扩展名 ✓");
+console.log("linkHovers: 默认包含文档、二进制与无后缀，按字面文件名不区分大小写，拒绝伪扩展名 / ADS / 尾部空白 ✓");
 
 // ---------- 1b. 平台修饰键标签：Mac 是 Cmd/Option，其余是 Ctrl/Alt ----------
 {

@@ -3,8 +3,7 @@ import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { ChangesSummaryView, MessageView, ToolCallView } from "../src/shared/chat";
-import type { FileOpenChoice, FileOpenPrompt } from "../src/shared/fileOpen";
-import { offersOpenChoice } from "../src/shared/fileOpen";
+import { NO_FILE_EXTENSION, offersOpenChoice, type FileOpenChoice, type FileOpenPrompt } from "../src/shared/fileOpen";
 import { ChangesCard } from "../src/webview/components/ChangesCard";
 import { FileOpenPromptLayer } from "../src/webview/components/FileOpenDialog";
 import { Message } from "../src/webview/components/Message";
@@ -107,7 +106,7 @@ export async function run(): Promise<{ checks: number }> {
     readonly ctrl: boolean;
     readonly alt: boolean;
   };
-/** 正文矩阵：Shift 不改变结果；Alt 一律只请求本机原件；Ctrl/Cmd 在清单内走 default，清单外只读。 */
+  /** 正文矩阵：Shift 不改变结果；Alt 单独请求本机原件；Ctrl/Cmd 依文件类型启用及保护情况分派。 */
   const combos: readonly Combo[] = [
     { name: "普通单击", modifiers: {}, ctrl: false, alt: false },
     { name: "Shift+单击", modifiers: { shiftKey: true }, ctrl: false, alt: false },
@@ -121,15 +120,15 @@ export async function run(): Promise<{ checks: number }> {
   ];
   /**
    * 正文入口预期：清单内无 Ctrl/Cmd 且未按 Alt 时固定只发 choose（不带 real，不跟随
-   * 普通单击偏好），Ctrl/Cmd 一律 default（含与 Alt 同按，不带 real）；清单外无
+   * 普通单击偏好），Ctrl/Cmd 通常走 default，受保护类型走 choose（含与 Alt 同按，不带 real）；清单外无
    * Ctrl/Cmd 仍发 choose（由宿主按最终 stat 裁决，偏好打开时附带 real），Ctrl/Cmd
    * 只读。Alt 无论清单内外都只发 real（不带 openWith）；Ctrl/Cmd+Alt 的清单外文件
    * 同样只请求本机原件。
    */
-  const expectedBody = (list: boolean, policy: boolean, combo: Combo): OpenExtra => {
+  const expectedBody = (list: boolean, policy: boolean, combo: Combo, protectedType = false): OpenExtra => {
     let intent: OpenExtra;
     if (combo.ctrl) {
-      intent = list ? { openWith: "default" } : combo.alt ? { real: true } : {};
+      intent = list ? { openWith: protectedType ? "choose" : "default" } : combo.alt ? { real: true } : {};
     } else if (combo.alt) {
       intent = { real: true };
     } else if (list) {
@@ -146,6 +145,8 @@ export async function run(): Promise<{ checks: number }> {
     const html = "out/index.HtML";
     const pdf = "docs/manual.pdf";
     const code = "src/a.ts";
+    const binary = "bin/report.EXE";
+    const extensionless = "bin/runner";
     const body: MessageView = {
       id: "a:1",
       role: "assistant",
@@ -153,7 +154,7 @@ export async function run(): Promise<{ checks: number }> {
       segments: [{
         kind: "text",
         id: "answer",
-        text: `看 [周报](${office})、[网页](${html})、[手册](${pdf})、[源码行](${code}#L12)、\`weekly-report.pptx\` 与 \`a.ts\`。`,
+        text: `看 [周报](${office})、[网页](${html})、[手册](${pdf})、[产物](${binary})、[未知](${extensionless})、[源码行](${code}#L12)、\`weekly-report.pptx\` 与 \`a.ts\`。`,
       }],
       produced: [
         { path: office, seq: 1 },
@@ -163,20 +164,26 @@ export async function run(): Promise<{ checks: number }> {
       ],
     };
 
-    // 正文锚点、行内代码：清单内（Office/HTML/PDF）与清单外（ts）的完整修饰键矩阵。
+    // 正文锚点、行内代码：常规清单内、受保护清单内和清单外的完整修饰键矩阵。
     for (const [policyLabel, policy] of [["配置关闭", fileOpenPolicy(false)], ["配置打开", fileOpenPolicy(true)]] as const) {
       show(withPolicy(policy, <Message message={body} />));
       const targets = [
         { label: "Office 锚点", element: find(`a[href="${office}"]`), path: office, line: undefined, list: true },
         { label: "HTML 锚点", element: find(`a[href="${html}"]`), path: html, line: undefined, list: true },
         { label: "PDF 锚点", element: find(`a[href="${pdf}"]`), path: pdf, line: undefined, list: true },
+        { label: "二进制产物锚点", element: find(`a[href="${binary}"]`), path: binary, line: undefined, list: true, protectedType: true },
+        { label: "无后缀锚点", element: find(`a[href="${extensionless}"]`), path: extensionless, line: undefined, list: true, protectedType: true },
         { label: "带行号源码锚点", element: find(`a[href="${code}#L12"]`), path: code, line: 12, list: false },
         { label: "Office 行内代码", element: findText("code > button.file-mention", "weekly-report.pptx"), path: office, line: undefined, list: true },
         { label: "源码行内代码", element: findText("code > button.file-mention", "a.ts"), path: code, line: undefined, list: false },
       ];
       for (const target of targets) {
         const expectedTitle = target.list
-          ? [target.path, texts.openWithDefaultHint(modifierLabel()), texts.openRealFileHint(altLabel())].join("\n")
+          ? [
+              target.path,
+              target.protectedType ? texts.openWithConfiguredHint(modifierLabel()) : texts.openWithDefaultHint(modifierLabel()),
+              texts.openRealFileHint(altLabel()),
+            ].join("\n")
           : [
               target.path,
               ...(policy.realFileOnClick
@@ -191,7 +198,7 @@ export async function run(): Promise<{ checks: number }> {
           click(
             target.element,
             combo.modifiers,
-            open(target.path, target.line, expectedBody(target.list, policy.realFileOnClick, combo)),
+            open(target.path, target.line, expectedBody(target.list, policy.realFileOnClick, combo, target.protectedType)),
             `${policyLabel} ${target.label} ${combo.name}`,
           );
         }
@@ -973,7 +980,7 @@ export async function run(): Promise<{ checks: number }> {
     const promptPath = `/home/user/文档 目录/季度 报告/${"很长的无分隔符文件名".repeat(8)}-manual.PDF`;
     const prompt: FileOpenPrompt = {
       requestId: 1, absolutePath: promptPath, extension: ".pdf",
-      choices: ["vscode", "vscodeReal", "externalDefault", "externalOther"],
+      choices: ["vscode", "vscodeReal", "externalDefault", "externalOther", "revealFolder"],
     };
     const receive = (value: FileOpenPrompt | null) => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: "ui/fileOpenPrompt", prompt: value } }));
@@ -1009,12 +1016,12 @@ export async function run(): Promise<{ checks: number }> {
     check(checkbox().checked && !frames.length, "勾选只更新本地状态，不提前保存");
     click(find('[data-choice="externalDefault"]'), {}, decision(1, "externalDefault", true), "选择程序同时提交记忆");
     check(!host.querySelector("dialog"), "提交后无二次确认");
-    push({ ...prompt, requestId: 2, choices: ["vscode", "vscodeReal"] });
+    push({ ...prompt, requestId: 2, choices: ["vscode", "vscodeReal", "revealFolder"] });
     check(
       !checkbox().checked &&
         [...host.querySelectorAll("[data-choice]")].map((option) => option.getAttribute("data-choice")).join(",") ===
-          "vscode,vscodeReal",
-      "新请求重置勾选且只呈现远端可用的两项 VS Code 方式",
+          "vscode,vscodeReal,revealFolder",
+      "新请求重置勾选且只呈现宿主下发的 VS Code 方式和文件定位",
     );
     click(find('[data-choice="vscodeReal"]'), {}, decision(2, "vscodeReal"), "选择本机原件且默认仅本次");
     push({ ...prompt, requestId: 3 });
@@ -1039,6 +1046,15 @@ export async function run(): Promise<{ checks: number }> {
     push({ ...prompt, requestId: 6 });
     push(null);
     check(!host.querySelector("dialog") && !frames.length, "宿主撤回不再回传结果");
+    push({
+      requestId: 7, absolutePath: "/home/user/bin/runner", extension: NO_FILE_EXTENSION,
+      choices: ["vscode", "vscodeReal", "revealFolder"],
+    });
+    check(checkbox().labels?.[0]?.textContent === texts.fileOpenRememberExtensionless, "无后缀目标的记忆提示不插入空名称");
+    check(!host.querySelector('[data-choice="externalDefault"], [data-choice="externalOther"]'), "无后缀选择器不显示外部应用");
+    check(find('[data-choice="revealFolder"]').textContent?.includes(texts.fileOpenRevealFolder), "选择器显示打开所在文件夹");
+    flushSync(() => checkbox().click());
+    click(find('[data-choice="revealFolder"]'), {}, decision(7, "revealFolder", true), "选择所在文件夹提交新方式及记忆意愿");
   } finally {
     flushSync(() => root.unmount());
     host.remove();

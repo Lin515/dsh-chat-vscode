@@ -15,14 +15,15 @@
  *
  * 分派规则：目标在启用清单内时，普通单击（含 Shift）发 `openWith: "choose"` 且不带
  * `real`，由宿主按该类型记忆的方式或询问处理；Alt 只发 `real: true`；Ctrl/Cmd（含与
- * Alt 组合）发 `openWith: "default"`。清单外普通单击按普通单击偏好请求只读副本或本机
+ * Alt 组合）对允许交给外部应用的类型发 `openWith: "default"`，对受保护类型仍发 `choose`。
+ * 清单外普通单击按普通单击偏好请求只读副本或本机
  * 原件（`openWith: "choose"` 由宿主复核后不使用选择器），Alt 只请求本机原件，Ctrl/Cmd
  * 只读，Ctrl/Cmd+Alt 请求本机原件。
  *
  * React 调用点经 `fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 取所需端口，不自行
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
  */
-import { offersOpenChoice, type OpenWith } from "../shared/fileOpen";
+import { allowsExternalFileApplication, fileOpenExtension, type OpenWith } from "../shared/fileOpen";
 import type { FileLinkInfo } from "../shared/fileLinkInfo";
 import type { WebviewToHost } from "../shared/ipc";
 import { resolvedFilePath } from "./linkHovers";
@@ -64,7 +65,7 @@ export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as 
  * 只读、开启时请求本机原件。清单内特殊类型不受影响：普通 / Shift 单击固定发
  * `openWith: "choose"`（不带 `real`），Alt 只发 `real: true` 直接走 VS Code 本机
  * 原件（绕开记忆、询问与外部选择），Ctrl/Cmd（含与 Alt 组合）发
- * `openWith: "default"`。看改动、跳转 diff、开合节点与草稿定位的普通单击不随它变化。
+ * `openWith: "default"`（受保护的类型仍走 `choose`）。看改动、跳转 diff、开合节点与草稿定位的普通单击不随它变化。
  */
 export interface FileOpenPolicy {
   /** 清单外文件与直接入口：单击（无修饰键）直接打开可编辑的本机原件。 */
@@ -82,7 +83,7 @@ export const DEFAULT_FILE_OPEN_POLICY: FileOpenPolicy = Object.freeze({ realFile
 /**
  * 宿主下发的普通单击偏好（缺省 / 坏值一律当关闭）与启用扩展名。
  *
- * `extensions` 缺省时沿用默认 22 种类型；显式传入（含空数组）时，所有文件打开入口的
+ * `extensions` 缺省时沿用默认类型；显式传入（含空数组）时，所有文件打开入口的
  * 单击动作与悬停按这份清单判定。清单内普通单击固定发 `choose`，由宿主按最终 stat 的
  * 路径与权威偏好裁决，界面不在这里拦截。
  */
@@ -101,6 +102,7 @@ export interface FileOpenTexts {
   readonly openRealFileHint: (alt: string) => string;
   /** 清单内文件：按住 Ctrl/Cmd 用系统默认程序打开本机原件。 */
   readonly openWithDefaultHint: (modifier: string) => string;
+  readonly openWithConfiguredHint: (modifier: string) => string;
   /** 按住 Ctrl/Cmd 单击打开只读副本。 */
   readonly readonlyCopyHint: (modifier: string) => string;
   /** 改动入口：按住 Alt 打开可编辑的本机原件。 */
@@ -195,8 +197,7 @@ function plainButtonClick(event: FileOpenModifiers): boolean {
 /**
  * 文件链接的唯一点击分派：所有入口在真正打开文件时都使用这一份规则。
  *
- * Shift 不改变结果；Alt 优先请求 VS Code 本机原件，但 Ctrl/Cmd 命中特殊类型时仍走系统
- * 默认程序（与清单内文件链接的修饰键矩阵一致）。
+ * Shift 不改变结果；Alt 请求 VS Code 本机原件，Ctrl/Cmd 命中特殊类型时优先处理该类型。
  */
 function fileOpenIntent(
   event: FileOpenModifiers,
@@ -204,14 +205,16 @@ function fileOpenIntent(
   policy: FileOpenPolicy,
 ): FileOpenIntent {
   const modifier = event.ctrlKey === true || event.metaKey === true;
-  const special = offersOpenChoice(path, policy.extensions);
+  const extension = fileOpenExtension(path, policy.extensions);
   let intent: FileOpenIntent;
   if (modifier) {
-    intent = special ? { openWith: "default" } : event.altKey ? REAL_FILE_INTENT : READ_FILE_INTENT;
+    intent = extension !== undefined
+      ? { openWith: allowsExternalFileApplication(extension) ? "default" : "choose" }
+      : event.altKey ? REAL_FILE_INTENT : READ_FILE_INTENT;
   } else if (event.altKey) {
     // Alt 一律只请求 VS Code 本机原件，不再让宿主按 openWith 走记忆、询问或外部选择。
     intent = REAL_FILE_INTENT;
-  } else if (special) {
+  } else if (extension !== undefined) {
     // 清单内普通单击固定进入打开方式选择（不带 real），不跟随普通单击偏好。
     intent = { openWith: "choose" };
   } else {
@@ -233,13 +236,18 @@ export function fileOpenPorts({
   const copyHint = texts.readonlyCopyHint(modifier);
   const altHint = texts.openRealFileHint(alt);
   const defaultHint = texts.openWithDefaultHint(modifier);
+  const configuredHint = texts.openWithConfiguredHint(modifier);
   const folderHint = texts.folderSystemHint(modifier, alt);
+  const specialHint = (path: string): string | undefined => {
+    const extension = fileOpenExtension(path, policy.extensions);
+    return extension === undefined ? undefined : allowsExternalFileApplication(extension) ? defaultHint : configuredHint;
+  };
   const modifierHintsOf = (path: string, customAltHint?: string): string => {
-    const modifierHint = offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint;
-    return [modifierHint, customAltHint ?? altHint].join("\n");
+    return [specialHint(path) ?? copyHint, customAltHint ?? altHint].join("\n");
   };
   const fileHints = (path: string): string[] => {
-    if (offersOpenChoice(path, policy.extensions)) return [defaultHint, altHint];
+    const hint = specialHint(path);
+    if (hint !== undefined) return [hint, altHint];
     // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
     // 才需要说明 Ctrl/Cmd 仍可打开只读副本。
     return realFileOnClick ? [copyHint] : [altHint];
@@ -295,7 +303,7 @@ export function fileOpenPorts({
       title: (displayPath, details = [], path = displayPath) => [
         displayPath,
         ...details,
-        offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint,
+        specialHint(path) ?? copyHint,
         texts.openChangesHint(alt),
       ].join("\n"),
     },
@@ -311,7 +319,7 @@ export function fileOpenPorts({
         return [
           displayPath,
           texts.patchTargetJumpHint,
-          offersOpenChoice(path, policy.extensions) ? defaultHint : copyHint,
+          specialHint(path) ?? copyHint,
           texts.openChangesHint(alt),
         ].join("\n");
       },

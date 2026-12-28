@@ -4,15 +4,15 @@
 
 - `Composer.tsx` — 底部输入框：目标条、附件、发送 / 排队及空闲时继续发送队列（队列行被截断时悬停看全文），弹层规则在 `../composerCompletion.tsx`，草稿里引用的蓝字镜像与 Ctrl 悬停手指光标在 `../composerMention.ts`（本组件只渲染镜像层并同步它的几何）；发送按钮的文字 / 停止态与点击手势走 `../composerSend.ts`，本组件只把按住态与事件交给它。编辑器选区芯片悬停显示完整发送引用和原文预览；发送与收起回传投递标识，不改草稿。局部编辑（改目标正文）里的 ESC 用 `../escapeOwner.ts` 的 `consumeEscape` 消费。
 - [ToolbarPreferences.tsx](<ToolbarPreferences.tsx>) — 「特殊配置」双页签对话框：工具栏页签按保留优先级上移 / 下移、隐藏 / 启用并重置，文件打开方式页签见 [FilePreferences.tsx](<FilePreferences.tsx>)。对话框记住上次打开的页签（仅用户切换时写入，首次回落工具栏，输入内容不落盘）；两个页签各自重置，列表只镜像宿主偏好；项目换位或换列表后尽量将焦点留在同一项目，ESC 只关对话框、不停止生成。
-- [FilePreferences.tsx](<FilePreferences.tsx>) — 「文件打开方式」页签：最上方为默认关闭的「单击时打开本机原件」开关（随文件偏好保存，对特殊文件类型没有作用，下方可为每种类型单独配置打开方式；标签单行省略、悬停可看全文，说明段可折行）；下方按扩展名字母升序展示宿主下发的启用类型并逐项选择打开方式（每次询问 / 只读副本 / 本机原件 / 系统程序，排序只作用于副本，不改宿主数组与添加顺序），未记住与已记住由选择器回显，仅当前不可用的记忆额外提示将临时询问；「添加或筛选文件类型」输入框与添加表单共用，输入时按扩展名子串实时筛选（可带前导点、不区分大小写，结果同样按字母升序），规范化后与已有类型完全匹配时禁用添加且回车不重发（中性提示而非红色错误），部分匹配或无匹配仍可添加不同的合法类型，提交清空后回帧滚动并聚焦新行（回帧前用户已继续输入则取消过时的焦点交接）；支持增删类型、恢复默认、无效输入提示与键盘焦点交回。所有改动只发动作，不在本地先改开关、列表或记忆。
-- [fileOpenOptionDescriptions.tsx](<fileOpenOptionDescriptions.tsx>) — 四种打开方式的唯一描述表（只读副本 / 本机原件 / 系统默认程序 / 其他程序）：同时登记特殊配置下拉的短标签、选择对话框的完整说明与图标；可用方式与顺序仍由宿主下发的 `available` / `prompt.choices` 决定，两个界面共用此表，不另立规则。
+- [FilePreferences.tsx](<FilePreferences.tsx>) — 「文件打开方式」页签：普通单击开关只影响清单外文件。启用类型按扩展名排序，但「无后缀」固定置顶；空白输入添加「无后缀」并参与查重。逐行从宿主的 `available` 过滤出该类型允许的方式；当前环境不支持的合法记忆会提示暂按询问。输入支持不区分大小写的子串筛选、查重和无效输入提示；提交后由宿主回帧滚动并聚焦新行，用户继续输入则取消过时的焦点交接。改动只发动作，不先改本地偏好。
+- [fileOpenOptionDescriptions.tsx](<fileOpenOptionDescriptions.tsx>) — 五种打开方式的唯一描述表：只读副本 / 本机原件 / 系统默认程序 / 其他程序 / 打开所在文件夹。登记设置下拉的短标签、选择对话框的完整说明与图标；两个界面共用此表。
 - [MoreActions.tsx](<MoreActions.tsx>) — 顶栏更多操作菜单：扩展设置、特殊配置、工作区管理、消息通知、日志、诊断信息、在编辑器中打开（仅侧栏与辅助栏会话显示）及浏览器或桌面端入口。
 - [WorkspacePanel.tsx](<WorkspacePanel.tsx>) — 工作区管理抽屉外壳：连接状态机端口，在列表 / 编辑视图与不支持管理时的空态之间切换。
 - [useWorkspacePanel.ts](<useWorkspacePanel.ts>) — 工作区管理的唯一 React 交互端口：传递用户操作和宿主帧，同步应用编辑状态后发送 IPC，处理菜单、焦点、ESC 和放弃确认。
 - [workspacePanelState.ts](<workspacePanelState.ts>) — 纯 TypeScript 编辑状态机：统一管理落点、基线与草稿、目录和待加入 VS Code 根标记、单在途请求与回执、校验资格和冲突 / `partial` / `stale`；保存按钮与发送共用判定。
 - [WorkspaceListView.tsx](<WorkspaceListView.tsx>) — 列表视图：搜索、已注册工作区行与未注册根目录行。
 - [WorkspaceEditorView.tsx](<WorkspaceEditorView.tsx>) — 编辑视图：名称、目录列表与操作菜单、根目录导入、目录行标记加入 VS Code 与撤回、保存栏和放弃确认。
-- [FileOpenDialog.tsx](<FileOpenDialog.tsx>) — 单步选择打开方式（含 VS Code 只读副本 / 本机原件与适用外部程序）。独立订阅 `ui/fileOpenPrompt`，按请求号隔离勾选状态；选择程序时通过 `fileOpenDecision` 一并提交是否记住，Esc 或关闭只取消本次请求。
+- [FileOpenDialog.tsx](<FileOpenDialog.tsx>) — 按 `ui/fileOpenPrompt` 提供的选项选择打开方式，按请求号隔离勾选状态；通过 `fileOpenDecision` 一并提交选中的方式和是否记住，Esc 或关闭只取消本次请求。
 - `Message.tsx` — 单条消息：按 `MessageView` 种类装配正文、图片、工具行、折叠过程、轮尾文件；整轮与过程组的手动开合选择优先，否则保留用户主动展开的节点。助手正文段本身不带复制入口，轮尾只保留时间 / 分支 / 复制 / 用时，复制载荷取本轮最后一段正文（`../turnProcess.ts` 的 `lastTextSegment`），与折叠时按步骤判定最终回答的 `finalAnswerSegmentIds` 分开。用户消息整条复制保留；正文在最前，其后是气泡内的附件区（文件芯片 `UserMedia`，再下面是图片缩略图），折叠只夹正文节点 `.bubble-text`（`UserBubble`）。已发出的 `@` 引用走共用文件打开端口，规则见[文件路径设计](<../../../docs/design-paths.md#文件打开入口的点击与悬停>)。
 - `Markdown.tsx` — 正文与辅助面板共用的 Markdown 入口薄包装：把文本、phase 与文件词表交给 `../markdown/` 的解析与 React 文档树；正文链接与工具详情、计划、轨迹中的辅助 Markdown 都走 `body` 端口，点击与悬停由端口统一产出并共用特殊类型分派。
 - `MathView.tsx` — 私有公式视图：只接解析层确认的 `MathRenderSource` 与 phase；SSR / 首帧显示 `raw`，settled 后懒调 `renderMath` 并挂载官方 React 树，失败继续原文。结果带 `{phase, form, closed, raw, tex}` 的 JSON 渲染身份，render 期只显示匹配当前身份的那份，source 变 invalid 时第一帧回原文；选区冻结复用 `useSelectionFreeze` 保留完整 `{source, phase}` 快照（含 raw / form），应用异步结果前再用 `selectionIntersectsElement` 检查跨段 / 多 Range 选区，相交时等选区解除。主真实 UI 的布局、异步替换与选区冻结已通过；根 span 的 `data-math-view` 是搜索识别自有数学的唯一来源标识，不开放任意 HTML；查找据此跳过 MathML / annotation 辅助层，复制仍读原生选区。

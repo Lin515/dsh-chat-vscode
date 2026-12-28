@@ -8,8 +8,10 @@ import { isValidElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
+  BINARY_FILE_OPEN_EXTENSIONS,
   DEFAULT_FILE_OPEN_PREFERENCE,
   FILE_OPEN_CHOICES,
+  NO_FILE_EXTENSION,
   type FileOpenChoice,
   type FileOpenPreference,
   type FileOpenPreferenceAction,
@@ -396,9 +398,10 @@ export async function run(): Promise<{ checks: number }> {
     const input = field();
     input.focus();
     fileActions = [];
+    flushSync(() => { setInput(input, "."); });
     submitAdd();
     let error = one<HTMLElement>(".file-preferences-error");
-    check(error.textContent === zh.filePreferencesInvalid && error.getAttribute("role") === "alert", "空输入给无效提示");
+    check(error.textContent === zh.filePreferencesInvalid && error.getAttribute("role") === "alert", "只有前导点时给无效提示");
     check(
       input.getAttribute("aria-invalid") === "true" && input.getAttribute("aria-describedby") === error.id,
       "无效输入标记与错误关联",
@@ -532,7 +535,7 @@ export async function run(): Promise<{ checks: number }> {
       "加回默认项后为每次询问",
     );
 
-    // ---------- 文件页重置：只发文件 reset；恢复宿主默认 22 项 ----------
+    // ---------- 文件页重置：只发文件 reset；恢复默认项及其打开方式 ----------
     file = { ...file, choices: { ".pdf": "externalDefault" }, openRealFileOnClick: true };
     render();
     fileActions = [];
@@ -541,11 +544,11 @@ export async function run(): Promise<{ checks: number }> {
     check(json(fileActions) === json([{ type: "reset" }]) && toolbarActions.length === 0, "文件页重置只发文件动作");
     file = DEFAULT_FILE_OPEN_PREFERENCE;
     render();
-    check(fileRows().length === 22, "恢复默认后是 22 个默认类型");
+    check(fileRows().length === DEFAULT_FILE_OPEN_PREFERENCE.extensions.length, "恢复默认后显示完整的默认清单");
     check(
-      fileRows().every((row) =>
-        row.getAttribute("data-file-status") === "ask" && row.querySelector(".file-preference-warning") === null),
-      "恢复默认后全部每次询问",
+      BINARY_FILE_OPEN_EXTENSIONS.every((extension) => selectOf(extension).value === "revealFolder") &&
+        selectOf(NO_FILE_EXTENSION).value === "ask" && selectOf(".pdf").value === "ask",
+      "恢复默认后，二进制产物打开所在文件夹，无后缀与文档每次询问",
     );
     check(openingToggle().checked === false, "恢复默认把顶部开关复位为 false");
 
@@ -605,8 +608,8 @@ export async function run(): Promise<{ checks: number }> {
     const unified = field();
     check(
       unified.getAttribute("placeholder") === zh.filePreferencesAddPlaceholder &&
-        zh.filePreferencesAddPlaceholder === "如 .csv 或 csv",
-      "共用输入框沿用添加占位",
+        zh.filePreferencesAddPlaceholder === "如 .csv；留空添加无后缀",
+      "共用输入框的添加占位说明留空的作用",
     );
     check(unified.getAttribute("aria-label") === zh.filePreferencesAddLabel, "共用输入框以新标题为无障碍名");
     check(unified.value === "" && fileRows().length === 3, "未输入时显示全部已配置类型");
@@ -742,12 +745,62 @@ export async function run(): Promise<{ checks: number }> {
     const enInput = field();
     check(enInput.getAttribute("aria-label") === "Add or filter file types" && en.filePreferencesAddLabel === "Add or filter file types", "英文添加 / 筛选标题");
     check(visiblePanel().querySelector("h3")?.textContent === en.filePreferencesAddLabel, "英文标题用于添加 / 筛选输入框");
-    check(enInput.getAttribute("placeholder") === "e.g. .csv or csv", "英文添加占位");
+    check(enInput.getAttribute("placeholder") === "e.g. .csv; leave blank for no extension", "英文添加占位说明留空的作用");
     flushSync(() => { setInput(enInput, "PDF"); });
     check(addButton().disabled && visiblePanel().querySelector(".file-preferences-empty[role=status]")?.textContent === en.filePreferencesDuplicate(".pdf"), "英文完全匹配禁用添加并提示重复");
     flushSync(() => { setInput(enInput, "zzz"); });
     check(visiblePanel().querySelector(".file-preferences-empty")?.textContent === "No matching file types." && en.filePreferencesFilterNoMatch === "No matching file types.", "英文无匹配提示");
     check(!addButton().disabled, "英文无匹配仍可添加");
+
+    // ---------- 无后缀类型：空白增删、置顶、查重及外部应用门禁 ----------
+    open(toolbar, {
+      extensions: [".pdf", ".exe"],
+      choices: { ".exe": "revealFolder" },
+      available: FILE_OPEN_CHOICES,
+      openRealFileOnClick: false,
+    });
+    click(tabs()[1]!);
+    const optionsOf = (extension: string) => [...selectOf(extension).options].map((option) => option.value);
+    check(optionsOf(".exe").join(",") === "ask,vscode,vscodeReal,revealFolder", "二进制产物的设置不提供外部应用");
+    check(optionsOf(".pdf").includes("externalDefault") && optionsOf(".pdf").includes("externalOther"), "其他类型仍按平台能力提供外部应用");
+    check(!addButton().disabled, "无后缀类型未启用时可直接提交空框");
+    field().focus();
+    submitAdd();
+    check(json(fileActions) === json([{ type: "add", extension: NO_FILE_EXTENSION }]), "提交空框请求添加无后缀");
+    check(!visiblePanel().querySelector('[data-file-extension=""]'), "无后缀同样等待宿主回帧才显示");
+    file = { ...file, extensions: [...file.extensions, NO_FILE_EXTENSION] };
+    scrolled.length = 0;
+    render();
+    check(fileRows()[0] === fileRow(NO_FILE_EXTENSION) && scrolled.includes(NO_FILE_EXTENSION), "宿主尾部追加的无后缀行仍置顶并滚入视野");
+    check(document.activeElement === selectOf(NO_FILE_EXTENSION), "新增无后缀行接收表单焦点");
+    check(
+      fileRow(NO_FILE_EXTENSION).querySelector(".file-preference-extension")?.textContent === "无后缀" &&
+        selectOf(NO_FILE_EXTENSION).getAttribute("aria-label") === zh.filePreferencesChoiceFor(zh.fileExtensionless),
+      "无后缀用中文标签显示且选择器无障碍名称不为空",
+    );
+    check(selectOf(NO_FILE_EXTENSION).value === "ask" && optionsOf(NO_FILE_EXTENSION).join(",") === "ask,vscode,vscodeReal,revealFolder", "无后缀默认询问，不提供外部应用");
+    check(addButton().disabled, "空框与已启用的无后缀类型查重");
+    flushSync(() => { setInput(field(), "   "); });
+    fileActions = [];
+    submitAdd();
+    check(
+      addButton().disabled && fileActions.length === 0 &&
+        visiblePanel().querySelector(".file-preferences-empty[role=status]")?.textContent === zh.filePreferencesDuplicate(zh.fileExtensionless),
+      "空格输入同样查重、回车不重发，且重复提示显示无后缀的名称",
+    );
+    flushSync(() => { setInput(field(), "EXE"); });
+    check(fileRows().map((row) => row.getAttribute("data-file-extension")).join(",") === ".exe", "筛选有后缀类型不会误匹配无后缀");
+    flushSync(() => { setInput(field(), ""); });
+    fileActions = [];
+    click(fileRow(NO_FILE_EXTENSION).querySelector<HTMLButtonElement>("button[aria-label]")!);
+    check(json(fileActions) === json([{ type: "remove", extension: NO_FILE_EXTENSION }]), "移除无后缀类型发出空键");
+    removeChoice(NO_FILE_EXTENSION);
+    render();
+    check(!visiblePanel().querySelector('[data-file-extension=""]') && !addButton().disabled, "宿主移除无后缀后恢复可添加");
+    flushSync(() => { setInput(field(), "   "); });
+    fileActions = [];
+    submitAdd();
+    check(json(fileActions) === json([{ type: "add", extension: NO_FILE_EXTENSION }]), "空格输入可以加回已移除的无后缀类型");
 
     // ---------- 关闭：按钮与 ESC 只调用 onClose ----------
     closes = 0;
@@ -819,12 +872,14 @@ export async function run(): Promise<{ checks: number }> {
       vscodeReal: zh.fileOpenChoiceVsCodeReal,
       externalDefault: zh.fileOpenChoiceExternalDefault,
       externalOther: zh.fileOpenChoiceExternalOther,
+      revealFolder: zh.fileOpenChoiceRevealFolder,
     };
     const expectedLong: Record<FileOpenChoice, string> = {
       vscode: zh.fileOpenVsCodeReadonly,
       vscodeReal: zh.fileOpenVsCodeReal,
       externalDefault: zh.fileOpenExternalDefault,
       externalOther: zh.fileOpenExternalOther,
+      revealFolder: zh.fileOpenRevealFolder,
     };
     check(
       FILE_OPEN_CHOICES.every((choice) =>
@@ -832,7 +887,7 @@ export async function run(): Promise<{ checks: number }> {
         descriptions[choice].long === expectedLong[choice] &&
         isValidElement(descriptions[choice].icon),
       ),
-      "共享描述表覆盖四种打开方式的短 / 长文案与图标",
+      "共享描述表覆盖所有打开方式的短 / 长文案与图标",
     );
     const dialogHost = document.createElement("div");
     document.body.append(dialogHost);
@@ -847,7 +902,7 @@ export async function run(): Promise<{ checks: number }> {
         requestId: 91,
         absolutePath: "/home/user/报告 目录/季度 报告.pdf",
         extension: ".pdf",
-        choices: ["externalDefault", "vscode", "externalOther", "vscodeReal"],
+        choices: ["externalDefault", "vscode", "revealFolder", "externalOther", "vscodeReal"],
       };
       flushSync(() => {
         window.dispatchEvent(new MessageEvent("message", { data: { type: "ui/fileOpenPrompt", prompt } }));

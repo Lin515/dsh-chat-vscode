@@ -42,16 +42,18 @@ export function externalPathRejection(path: string): ExternalPathRejection | und
  * `vscode`（只读副本）与 `vscodeReal`（本机原件）在所有平台与远端窗口都永久提供，
  * 与本次点击的 `real`、普通单击配置及 Alt 无关；
  * 「用其他程序打开」依赖 Windows 的 OpenAs 动词，目前只在 win32 提供；
- * 远端窗口（`remote === true`）本机程序无法打开远端原件，不提供外部方式。
+ * 远端窗口（`remote === true`）不提供本机程序，但可以请求 DSH Host 定位文件。
  */
 export function fileOpenChoices(
   platform: NodeJS.Platform = process.platform,
   remote = false,
 ): FileOpenChoice[] {
   const choices: FileOpenChoice[] = ["vscode", "vscodeReal"];
-  if (remote) return choices;
-  choices.push("externalDefault");
-  if (platform === "win32") choices.push("externalOther");
+  if (!remote) {
+    choices.push("externalDefault");
+    if (platform === "win32") choices.push("externalOther");
+  }
+  choices.push("revealFolder");
   return choices;
 }
 

@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
+  isFileOpenChoiceAllowed,
+  NO_FILE_EXTENSION,
   normalizeFileExtension,
   type FileOpenPreference,
   type FileOpenPreferenceAction,
@@ -22,7 +24,7 @@ interface FilePreferencesProps {
  * 重置都只经 `onChange` 发出动作，不在本地先改；未记住即「每次询问」，已记住但当前不可用
  * 的方式保留显示并由宿主按询问处理。
  *
- * 列表按扩展名字母升序展示（复制后排序，不改宿主数组与添加顺序），筛选结果同样按此
+ * 无后缀行置顶（其键为空串），其余按扩展名字母升序展示；筛选结果同样按此
  * 顺序。添加与筛选共用同一个输入框：输入按扩展名子串实时筛选（可带前导点、不区分大小写），
  * 规范化后与已有类型完全匹配时禁用添加且回车不重发；部分匹配或无匹配仍可添加不同的
  * 合法类型。提交后清空输入，宿主回帧把新行滚入可见区并交接焦点；回帧前用户已继续输入
@@ -40,7 +42,8 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
   const filterTerm = draft.trim().toLowerCase().replace(/^\.+/, "");
-  const sortedExtensions = [...preference.extensions].sort();
+  const sortedExtensions = preference.extensions.filter((extension) => extension !== NO_FILE_EXTENSION).sort();
+  if (preference.extensions.includes(NO_FILE_EXTENSION)) sortedExtensions.unshift(NO_FILE_EXTENSION);
   const visibleExtensions =
     filterTerm === ""
       ? sortedExtensions
@@ -50,7 +53,9 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
     normalizedDraft !== undefined && preference.extensions.includes(normalizedDraft);
 
   const descriptions = fileOpenOptionDescriptions(texts);
-  const hasHint = invalid || (duplicate && normalizedDraft !== undefined);
+  const showDuplicate = duplicate && draft.length > 0;
+  const hasHint = invalid || showDuplicate;
+  const extensionLabel = (extension: string): string => extension === NO_FILE_EXTENSION ? texts.fileExtensionless : extension;
 
   // 宿主回帧把新类型加入清单后，把它滚进可见区（列表很长时用户仍看得到刚加的行）。
   // 用户在回帧前已继续输入时，pendingAdd 已在 onChange 里清掉：不抢焦点、不改新筛选词。
@@ -92,7 +97,7 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
       }
       return;
     }
-    const choice = preference.available.find((candidate) => candidate === value);
+    const choice = preference.available.find((candidate) => candidate === value && isFileOpenChoiceAllowed(extension, candidate));
     if (choice !== undefined) onChange({ type: "set", extension, choice });
   }
 
@@ -145,9 +150,9 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
             {texts.filePreferencesInvalid}
           </p>
         )}
-        {!invalid && duplicate && normalizedDraft !== undefined && (
+        {!invalid && showDuplicate && normalizedDraft !== undefined && (
           <p id={hintId} className="file-preferences-empty" role="status">
-            {texts.filePreferencesDuplicate(normalizedDraft)}
+            {texts.filePreferencesDuplicate(extensionLabel(normalizedDraft))}
           </p>
         )}
       </section>
@@ -160,24 +165,27 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
         ) : (
           <ul ref={listRef} className="file-preferences-list">
             {visibleExtensions.map((extension) => {
-              const remembered = preference.choices[extension];
-              const supported = remembered !== undefined && preference.available.includes(remembered);
+              const label = extensionLabel(extension);
+              const saved = preference.choices[extension];
+              const remembered = saved !== undefined && isFileOpenChoiceAllowed(extension, saved) ? saved : undefined;
+              const available = preference.available.filter((choice) => isFileOpenChoiceAllowed(extension, choice));
+              const supported = remembered !== undefined && available.includes(remembered);
               const status = remembered === undefined ? "ask" : supported ? "saved" : "unavailable";
               const value = remembered ?? "ask";
               return (
                 <li key={extension} data-file-extension={extension} data-file-status={status}>
                   <div className="file-preference-row">
-                    <span className="file-preference-extension" title={extension}>{extension}</span>
+                    <span className="file-preference-extension" title={label}>{label}</span>
                     <div className="file-preference-actions">
                       <select
                         className="file-preference-select"
                         value={value}
-                        aria-label={texts.filePreferencesChoiceFor(extension)}
+                        aria-label={texts.filePreferencesChoiceFor(label)}
                         title={remembered === undefined ? texts.filePreferencesAsk : descriptions[remembered].short}
                         onChange={(event) => changeChoice(extension, event.target.value)}
                       >
                         <option value="ask">{texts.filePreferencesAsk}</option>
-                        {preference.available.map((choice) => (
+                        {available.map((choice) => (
                           <option key={choice} value={choice}>{descriptions[choice].short}</option>
                         ))}
                         {remembered !== undefined && !supported ? (
@@ -189,8 +197,8 @@ export function FilePreferences({ preference, onChange }: FilePreferencesProps) 
                       <button
                         type="button"
                         className="toolbar-preferences-button is-icon"
-                        aria-label={texts.filePreferencesRemove(extension)}
-                        title={texts.filePreferencesRemove(extension)}
+                        aria-label={texts.filePreferencesRemove(label)}
+                        title={texts.filePreferencesRemove(label)}
                         onClick={(event) => {
                           onChange({ type: "remove", extension });
                           // 键盘激活后这一行会随宿主回帧消失，把焦点交回添加框而不是丢掉。

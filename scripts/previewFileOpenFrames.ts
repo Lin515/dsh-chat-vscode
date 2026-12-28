@@ -7,7 +7,7 @@
  *
  * 录制非远端的 win32 / darwin / linux 与远端（Windows 宿主）四份：
  * - 非远端按平台带「系统默认程序」，Windows 另带「用其他程序打开」；
- * - 远端不提供外部方式，只有两种 VS Code 方式。
+ * - 远端不提供系统程序；两种 VS Code 方式与 Host 文件管理器定位仍可选。
  *
  * 纯模块、无顶层副作用：CLI 入口是 [previewFileOpenFramesCli.ts](<previewFileOpenFramesCli.ts>)。
  */
@@ -43,7 +43,7 @@ export interface PreviewFileOpenPreferenceFixture {
  * 按真实宿主逻辑生成四份默认偏好的 `fileOpen/preference` 帧。
  *
  * 输入只有「宿主平台 + 是否远端 + 默认存储值」：默认存储值是没有自定义增删、
- * 没有记忆方式、`openRealFileOnClick` 为假；预览的 `?realClick=1` 只在消费端
+ * 没有用户覆盖、`openRealFileOnClick` 为假；预览的 `?realClick=1` 只在消费端
  * 改这一位，不重新拼整份偏好。
  */
 export function buildPreviewFileOpenPreferenceFixture(): PreviewFileOpenPreferenceFixture {

@@ -57,7 +57,7 @@ try {
 // jsdom 之后再加载状态归约模块：验证宿主文件偏好的镜像与不丢字段。
 {
   const { initialState, reducer } = await import("../src/webview/state");
-  const { DEFAULT_FILE_OPEN_PREFERENCE, FILE_OPEN_EXTENSIONS } = await import("../src/shared/fileOpen");
+  const { DEFAULT_FILE_OPEN_PREFERENCE, FILE_OPEN_EXTENSIONS, NO_FILE_EXTENSION } = await import("../src/shared/fileOpen");
   const preference = {
     extensions: [".md"],
     choices: { ".md": "vscode" as const },
@@ -69,11 +69,13 @@ try {
   }
   if (
     initialState.fileOpenPreference.extensions !== FILE_OPEN_EXTENSIONS ||
-    initialState.fileOpenPreference.extensions.length !== 22 ||
-    initialState.fileOpenPreference.available.join(",") !== "vscode,vscodeReal" ||
+    initialState.fileOpenPreference.extensions[0] !== NO_FILE_EXTENSION ||
+    initialState.fileOpenPreference.choices[NO_FILE_EXTENSION] !== undefined ||
+    initialState.fileOpenPreference.choices[".exe"] !== "revealFolder" ||
+    initialState.fileOpenPreference.available.join(",") !== "vscode,vscodeReal,revealFolder" ||
     initialState.fileOpenPreference.openRealFileOnClick !== false
   ) {
-    throw new Error("初始文件打开偏好应为默认 22 项 + vscode / vscodeReal 占位 + 单击开关关闭");
+    throw new Error("初始偏好应保留默认打开方式、无后缀询问、VS Code 与文件定位占位及关闭的单击开关");
   }
   const applied = reducer(initialState, { type: "fileOpen/preference", preference });
   if (applied.fileOpenPreference !== preference) throw new Error("reducer 应原样镜像宿主下发的 fileOpen/preference");

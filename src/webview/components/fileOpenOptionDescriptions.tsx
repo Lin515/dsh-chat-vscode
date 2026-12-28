@@ -1,5 +1,5 @@
 /**
- * 四种打开方式的唯一描述表：选择打开方式对话框与特殊配置「文件打开方式」页签共用。
+ * 打开方式描述表：选择打开方式对话框与特殊配置「文件打开方式」页签共用。
  *
  * 每项同时登记两套文案：特殊配置下拉的短标签与选择对话框的完整说明，以及对话框图标。
  * 可用方式与展示顺序不在这里决定，仍由宿主下发的 `available` / `prompt.choices` 与
@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from "react";
 import type { FileOpenChoice } from "../../shared/fileOpen";
-import { IconCode, IconDesktop, IconExternal } from "../icons";
+import { IconCode, IconDesktop, IconExternal, IconFolder } from "../icons";
 import type { Texts } from "../texts";
 
 export interface FileOpenOptionDescription {
@@ -43,6 +43,11 @@ export function fileOpenOptionDescriptions(
       short: texts.fileOpenChoiceExternalOther,
       long: texts.fileOpenExternalOther,
       icon: <IconDesktop size={16} />,
+    },
+    revealFolder: {
+      short: texts.fileOpenChoiceRevealFolder,
+      long: texts.fileOpenRevealFolder,
+      icon: <IconFolder size={16} />,
     },
   };
 }
