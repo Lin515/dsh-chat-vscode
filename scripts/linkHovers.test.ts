@@ -431,7 +431,7 @@ console.log("linkHovers: 三个端口由同一份策略 / 词典 / 平台标签�
   const resolved = "D:/dev/app/out/index.html";
   const { body: bodyOffZh, changes } = zhOff;
   const { body: bodyOnZh } = zhOn;
-  // 清单内：无论普通单击偏好开关，悬停都同时给 Ctrl/Cmd 默认程序与 Alt 本机原件两行
+  // 清单内可交给系统程序的类型：无论普通单击偏好开关，悬停都给 Ctrl/Cmd 默认程序与 Alt 本机原件两行
   // 提示（完整路径在最前）。
   assert.strictEqual(
     bodyOffZh.title("D:/dev/app", path),
@@ -538,6 +538,28 @@ console.log("linkHovers: 三个端口由同一份策略 / 词典 / 平台标签�
   assert.strictEqual(externalLinkHoverTitle("https://example.com/a"), "https://example.com/a");
 }
 console.log("linkHovers: 各入口端口的悬停标题与单击策略同步 ✓");
+
+// 受保护的清单内文件直接打开时只提示不同的 Alt 动作；普通单击不打开文件的入口仍提示 Ctrl/Cmd。
+{
+  for (const [ports, texts, modifier, alt] of [
+    [zhOff, zh, "Ctrl", "Alt"], [zhOn, zh, "Ctrl", "Alt"], [enMac, en, "Cmd", "Option"],
+  ] as const) {
+    for (const path of ["out/app.EXE", "out/tool", "out/libdemo.so.1"]) {
+      const openHint = texts.openRealFileHint(alt);
+      const configuredHint = texts.openWithConfiguredHint(modifier);
+      const openChangesHint = texts.openChangesHint(alt);
+      assert.strictEqual(ports.body.title(undefined, path), `${path}\n${openHint}`);
+      assert.strictEqual(ports.patchTarget.title(path, false), `${path}\n${openHint}`);
+      assert.strictEqual(ports.changes.title(path), `${path}\n${configuredHint}\n${openChangesHint}`);
+      assert.strictEqual(ports.patchTarget.title(path, true), `${path}\n${texts.patchTargetJumpHint}\n${configuredHint}\n${openChangesHint}`);
+      assert.strictEqual(ports.body.modifierHints(path), `${configuredHint}\n${openHint}`);
+      assert.strictEqual(ports.body.modifierTitle(undefined, path), `${path}\n${configuredHint}\n${openHint}`);
+    }
+  }
+  const removed = fileOpenPorts({ policy: fileOpenPolicy(true, []), texts: zh, ...ctrlLabels });
+  assert.strictEqual(removed.body.title(undefined, "out/app.exe"), `out/app.exe\n${zh.readonlyCopyHint("Ctrl")}`,
+    "移出清单后，单击可打开原件而 Ctrl 走只读，仍保留有区别的提示");
+}
 
 // ---------- 3a. 动态目标信息：文件、工作区内目录、工作区外目录与缺失路径区分提示 ----------
 {

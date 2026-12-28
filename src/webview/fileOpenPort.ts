@@ -238,16 +238,19 @@ export function fileOpenPorts({
   const defaultHint = texts.openWithDefaultHint(modifier);
   const configuredHint = texts.openWithConfiguredHint(modifier);
   const folderHint = texts.folderSystemHint(modifier, alt);
-  const specialHint = (path: string): string | undefined => {
+  const modifierFileHint = (path: string): string => {
     const extension = fileOpenExtension(path, policy.extensions);
-    return extension === undefined ? undefined : allowsExternalFileApplication(extension) ? defaultHint : configuredHint;
+    return extension === undefined ? copyHint : allowsExternalFileApplication(extension) ? defaultHint : configuredHint;
   };
   const modifierHintsOf = (path: string, customAltHint?: string): string => {
-    return [specialHint(path) ?? copyHint, customAltHint ?? altHint].join("\n");
+    return [modifierFileHint(path), customAltHint ?? altHint].join("\n");
   };
   const fileHints = (path: string): string[] => {
-    const hint = specialHint(path);
-    if (hint !== undefined) return [hint, altHint];
+    const extension = fileOpenExtension(path, policy.extensions);
+    if (extension !== undefined) {
+      // 受保护的列内文件：普通单击和 Ctrl/Cmd 都按类型配置打开，不重复提示。
+      return allowsExternalFileApplication(extension) ? [defaultHint, altHint] : [altHint];
+    }
     // 普通单击与 Ctrl/Cmd 同为只读时不重复提示只读；配置开启后普通单击打开本机原件，
     // 才需要说明 Ctrl/Cmd 仍可打开只读副本。
     return realFileOnClick ? [copyHint] : [altHint];
@@ -303,7 +306,7 @@ export function fileOpenPorts({
       title: (displayPath, details = [], path = displayPath) => [
         displayPath,
         ...details,
-        specialHint(path) ?? copyHint,
+        modifierFileHint(path),
         texts.openChangesHint(alt),
       ].join("\n"),
     },
@@ -319,7 +322,7 @@ export function fileOpenPorts({
         return [
           displayPath,
           texts.patchTargetJumpHint,
-          specialHint(path) ?? copyHint,
+          modifierFileHint(path),
           texts.openChangesHint(alt),
         ].join("\n");
       },

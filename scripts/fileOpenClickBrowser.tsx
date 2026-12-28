@@ -181,7 +181,7 @@ export async function run(): Promise<{ checks: number }> {
         const expectedTitle = target.list
           ? [
               target.path,
-              target.protectedType ? texts.openWithConfiguredHint(modifierLabel()) : texts.openWithDefaultHint(modifierLabel()),
+              ...(target.protectedType ? [] : [texts.openWithDefaultHint(modifierLabel())]),
               texts.openRealFileHint(altLabel()),
             ].join("\n")
           : [

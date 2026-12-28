@@ -508,8 +508,9 @@ console.log("fileLinks: 打开失败 / 外部文件不可用标记中英可解�
   assert.ok(defaultBody.title(undefined, "report.pdf").includes(texts.openWithDefaultHint(modifier)));
   for (const path of ["tools/install.EXE", "lib/libtest.so.1", "tools/runner", "tools/.runner"]) {
     assert.deepStrictEqual(defaultBody.action({ altKey: false }, path), { openWith: "choose" }, `${path} 单击按配置打开`);
+    assert.deepStrictEqual(defaultBody.action({ altKey: false, ctrlKey: true }, path), { openWith: "choose", openDirectoryInOS: true }, `${path} Ctrl 同样按配置打开普通文件`);
     assert.deepStrictEqual(defaultBody.action({ altKey: true, metaKey: true }, path), { openWith: "choose", openDirectoryInOS: true }, `${path} 修饰键不请求启动关联程序`);
-    assert.strictEqual(defaultBody.title(undefined, path), [path, texts.openWithConfiguredHint(modifier), texts.openRealFileHint(alt)].join("\n"));
+    assert.strictEqual(defaultBody.title(undefined, path), [path, texts.openRealFileHint(alt)].join("\n"), `${path} 不提示与普通单击等效的 Ctrl/Cmd`);
     assert.deepStrictEqual(emptyBody.action({ altKey: false, ctrlKey: true }, path), { openDirectoryInOS: true }, `移除 ${path} 类型后不请求启动关联程序`);
   }
 }
