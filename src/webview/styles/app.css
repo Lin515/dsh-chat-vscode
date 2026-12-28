@@ -6902,15 +6902,15 @@ textarea.composer-input {
   opacity: 0.65;
 }
 
-/* 日期／时钟弹层共用 VS Code 菜单语义色；6px 视口安全边距由定位接缝配对。 */
+/* 日期／时钟弹层共用 VS Code 菜单语义色；每边预留 6 个设计像素，与定位接缝一致。 */
 .schedule-picker-panel {
   position: fixed;
   z-index: 39;
   display: flex;
   flex-direction: column;
   gap: calc(6 * var(--dp));
-  max-width: calc(100vw - 12px);
-  max-height: calc(100dvh - 12px);
+  max-width: calc(100vw - 12 * var(--dp));
+  max-height: calc(100dvh - 12 * var(--dp));
   overflow: auto;
   overscroll-behavior: contain;
   padding: calc(8 * var(--dp));
@@ -6984,7 +6984,7 @@ textarea.composer-input {
 }
 
 .schedule-calendar-day[aria-current="date"] {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 calc(1 * var(--dp)) var(--accent);
   font-weight: 600;
 }
 
@@ -6997,7 +6997,7 @@ textarea.composer-input {
 .schedule-calendar-day.is-selected,
 .schedule-clock-option.is-selected {
   outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
-  outline-offset: -1px;
+  outline-offset: calc(-1 * var(--dp));
   background: var(--vscode-menu-selectionBackground, var(--active));
   color: var(--vscode-menu-selectionForeground, var(--active-fg));
   font-weight: 600;
@@ -7009,7 +7009,7 @@ textarea.composer-input {
 .schedule-clock-option:focus-visible,
 .schedule-clock-done:focus-visible {
   outline: 2px solid var(--border-focus);
-  outline-offset: -2px;
+  outline-offset: calc(-2 * var(--dp));
 }
 
 .schedule-clock {

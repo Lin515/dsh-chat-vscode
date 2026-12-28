@@ -1,6 +1,7 @@
 /** 官方日期和时钟面板与 VS Code webview 的词典、几何和焦点接缝。 */
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
 import type { Texts } from "./texts";
+import { dp, useUiScale } from "./uiScale";
 
 const pickerText = {
   "frequency.weekday.1": "scheduleWeekday1",
@@ -57,22 +58,22 @@ export function pickerClassNames(...classes: (string | false | undefined)[]): st
   return classes.filter(Boolean).join(" ");
 }
 
-const EDGE = 6; // CSS 视口边距，与 .schedule-picker-panel 的最大尺寸一致。
-const GAP = 4;
-
 /** 先试锚点下方，再翻到上方；都不够时宁可与锚点相叠，也不把内容裁到视口外。 */
 export function schedulePickerPlacement(
   anchor: Pick<DOMRect, "left" | "top" | "bottom">,
   panel: Pick<DOMRect, "width" | "height">,
   viewportWidth: number,
   viewportHeight: number,
+  scale = 1,
 ): { left: number; top: number } {
-  const below = anchor.bottom + GAP;
-  const above = anchor.top - GAP - panel.height;
-  const lastTop = Math.max(EDGE, viewportHeight - EDGE - panel.height);
+  const edge = dp(6, scale);
+  const gap = dp(4, scale);
+  const below = anchor.bottom + gap;
+  const above = anchor.top - gap - panel.height;
+  const lastTop = Math.max(edge, viewportHeight - edge - panel.height);
   return {
-    left: Math.max(EDGE, Math.min(anchor.left, viewportWidth - EDGE - panel.width)),
-    top: Math.max(EDGE, Math.min(below <= lastTop || above < EDGE ? below : above, lastTop)),
+    left: Math.max(edge, Math.min(anchor.left, viewportWidth - edge - panel.width)),
+    top: Math.max(edge, Math.min(below <= lastTop || above < edge ? below : above, lastTop)),
   };
 }
 
@@ -94,6 +95,7 @@ interface SchedulePickerSurfacePort {
 }
 
 export function useSchedulePickerSurface({ anchorRef, panelRef, open, onClose }: SchedulePickerSurfacePort) {
+  const scale = useUiScale();
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     const panel = panelRef.current;
@@ -108,7 +110,7 @@ export function useSchedulePickerSurface({ anchorRef, panelRef, open, onClose }:
         onClose();
         return;
       }
-      const { left, top } = schedulePickerPlacement(rect, panel.getBoundingClientRect(), innerWidth, innerHeight);
+      const { left, top } = schedulePickerPlacement(rect, panel.getBoundingClientRect(), innerWidth, innerHeight, scale);
       panel.style.left = `${left}px`;
       panel.style.top = `${top}px`;
     };
@@ -141,7 +143,7 @@ export function useSchedulePickerSurface({ anchorRef, panelRef, open, onClose }:
       resize?.disconnect();
       visibility?.disconnect();
     };
-  }, [anchorRef, panelRef, open, onClose]);
+  }, [anchorRef, panelRef, open, onClose, scale]);
 
   return (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== "Tab") return;

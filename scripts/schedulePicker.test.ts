@@ -14,9 +14,11 @@ assert.deepEqual(schedulePickerPlacement({ left: 210, top: 300, bottom: 330 }, {
   { left: 68, top: 98 }, "贴右下边时向上翻并保留横向视口边距");
 assert.deepEqual(schedulePickerPlacement({ left: 60, top: 40, bottom: 70 }, { width: 148, height: 88 }, 160, 100),
   { left: 6, top: 6 }, "微视口上下都不够时仍完整在窗内");
+assert.deepEqual(schedulePickerPlacement({ left: 210, top: 300, bottom: 330 }, { width: 246, height: 198 }, 320, 360, 1.5),
+  { left: 65, top: 96 }, "缩放后的安全边距和锚点间距使用同一倍率");
 
 const css = readFileSync("src/webview/styles/app.css", "utf8");
-assert.match(css, /\.schedule-picker-panel\s*\{[^}]*max-width: calc\(100vw - 12px\)[^}]*max-height: calc\(100dvh - 12px\)[^}]*overflow: auto/);
+assert.match(css, /\.schedule-picker-panel\s*\{[^}]*max-width: calc\(100vw - 12 \* var\(--dp\)\)[^}]*max-height: calc\(100dvh - 12 \* var\(--dp\)\)[^}]*overflow: auto/);
 assert.match(css, /\.schedule-calendar-day\.is-selected,\s*\.schedule-clock-option\.is-selected\s*\{[^}]*--vscode-menu-selectionBackground[^}]*--vscode-menu-selectionForeground/);
 assert.match(css, /\.schedule-calendar-day:focus-visible,\s*\.schedule-clock-option:focus-visible,\s*\.schedule-clock-done:focus-visible\s*\{[^}]*--border-focus/);
 
