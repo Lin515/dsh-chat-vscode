@@ -1459,6 +1459,8 @@ console.log("styles: 工具卡只有一层滚动条 ✓");
   assert.doesNotMatch(message, /const fullText|<CopyButton text=\{shown\.text\}/, "正文段不再各自挂复制");
   const actionsAt = assistant.indexOf('className="msg-actions"');
   assert.ok(actionsAt > 0, "助手消息应有操作行");
+  assert.match(rule(".msg-actions"), /align-items:\s*center/, "轮尾动作垂直居中");
+  assert.match(rule(".read-aloud-action"), /display:\s*flex/, "朗读按钮的提示层不应引入行内基线留白");
   assert.ok(
     /!message\.streaming/.test(assistant.slice(Math.max(0, actionsAt - 200), actionsAt)),
     "轮尾操作行（时间/分支/复制/用时）必须包在 !message.streaming 里：生成过程中右下角不画",

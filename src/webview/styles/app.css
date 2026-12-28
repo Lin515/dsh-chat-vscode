@@ -1095,6 +1095,11 @@ button.header-title.is-switcher > svg.is-open {
   color: var(--muted);
 }
 
+/* 提示层贴合按钮，不让行内基线下方的留白把朗读图标向上挤。 */
+.read-aloud-action {
+  display: flex;
+}
+
 /* 内容节点各自复制原文；动作条占布局，不浮在文字上，不与折叠按钮嵌套。 */
 .node-copy-actions {
   display: flex;

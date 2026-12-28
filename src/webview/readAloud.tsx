@@ -31,7 +31,7 @@ export function ReadAloudButton({ messageId }: { messageId: string }) {
   const title = state === "active" ? texts.readAloudStop : unavailable ? texts.readAloudUnavailable : texts.readAloud;
   return <>
     {failed ? <span className="media-status" role="status" title={texts.readAloudFailed}>{texts.readAloudFailed}</span> : null}
-    <span title={title}>
+    <span className="read-aloud-action" title={title}>
       <button type="button" className={`icon-btn${state === "active" ? " is-active" : ""}`}
         aria-label={title} disabled={unavailable} onClick={() => {
           const target = { sessionId, messageId };
