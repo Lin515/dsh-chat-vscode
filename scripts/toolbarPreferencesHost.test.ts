@@ -394,6 +394,54 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
   return latest.frame.preference;
 }
 
+// 旧版存储只有差量：升级自动显示新增默认项，不覆盖原偏好；新版删除后重启仍保持删除。
+{
+  resetTestConfig();
+  const beforeUpgrade = {
+    added: [".csv"], removed: [".pdf"], choices: { ".csv": "vscode" }, openRealFileOnClick: true,
+  };
+  const state = fakeMemento({ [FILE_OPEN_PREFERENCE_KEY]: beforeUpgrade });
+  const upgraded = makeHarness(state);
+  try {
+    upgraded.controller.bindView("v");
+    await upgraded.controller.handle({ type: "ready" }, "v");
+    const pref = filePreferenceFromLatest(upgraded.frames);
+    assert.equal(pref.extensions[0], NO_FILE_EXTENSION, "旧版用户自动获得无后缀类型");
+    assert.equal(pref.choices[NO_FILE_EXTENSION], undefined, "无后缀默认询问");
+    for (const extension of [".exe", ".dll", ".so", ".app", ".dmg", ".apk"]) {
+      assert.ok(pref.extensions.includes(extension), `旧版用户自动获得 ${extension}`);
+      assert.equal(pref.choices[extension], "revealFolder");
+    }
+    assert.ok(!pref.extensions.includes(".pdf"), "旧版主动删除的默认项仍不显示");
+    assert.ok(pref.extensions.includes(".csv"));
+    assert.equal(pref.choices[".csv"], "vscode");
+    assert.equal(pref.openRealFileOnClick, true);
+    assert.ok(!state.writes.some(({ key }) => key === FILE_OPEN_PREFERENCE_KEY), "新增默认项无需重写用户存储");
+
+    for (const extension of [".exe", NO_FILE_EXTENSION]) {
+      await upgraded.controller.handle({ type: "fileOpen/change", action: { type: "remove", extension } }, "v");
+    }
+    assert.deepEqual(state.get(FILE_OPEN_PREFERENCE_KEY), {
+      ...beforeUpgrade, removed: [".pdf", ".exe", NO_FILE_EXTENSION],
+    }, "新版主动删除的类型写入原有 removed 列表");
+  } finally {
+    upgraded.dispose();
+  }
+
+  const restarted = makeHarness(state);
+  try {
+    restarted.controller.bindView("r");
+    await restarted.controller.handle({ type: "ready" }, "r");
+    const pref = filePreferenceFromLatest(restarted.frames);
+    for (const extension of [".pdf", ".exe", NO_FILE_EXTENSION]) {
+      assert.ok(!pref.extensions.includes(extension), `重启不能补回主动删除的类型：${JSON.stringify(extension)}`);
+    }
+    assert.equal(pref.choices[".dll"], "revealFolder", "删除不应影响其他新增默认项");
+  } finally {
+    restarted.dispose();
+  }
+}
+
 // 受保护类型的持久化：默认方式、显式询问、删后重加、空白查重与无效修改的回发。
 {
   resetTestConfig();

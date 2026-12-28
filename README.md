@@ -143,7 +143,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 两个页签可分别「恢复默认」。文件打开方式页签会关闭最上方的开关，清除自定义类型与记忆，恢复默认清单和方式：Office／WPS 文档、HTML、PDF、EPUB 与无后缀文件默认「每次询问」；`.exe`、`.dll`、`.so`、`.app`、`.dmg`、`.apk` 等常见二进制产物默认「打开所在文件夹」。常见二进制产物和无后缀文件都不允许使用系统默认程序或其他程序，即使把它们从清单移除也一样。
 
-**同步与迁移**：启用 VS Code 设置同步后，两项偏好随账户同步，包括「文件打开方式」页签最上方的「单击时打开本机原件」开关。尚未保存文件偏好时，扩展会从旧版用户设置 `dshChat.fileOpenChoices` 一次性导入默认类型的有效选择；旧版用户设置 `dshChat.openRealFileOnClick` 的显式用户级值也会迁移一次。两项迁移都不读取工作区设置。当前环境不支持的选择会保留并标注，打开时暂按「每次询问」处理。「特殊配置」记住的上次页签只保存在本机界面存储，不参与设置同步。
+**同步与迁移**：升级后，新版新增的默认文件类型会自动显示；主动从清单移除的默认类型不会在以后的升级中自动加回。启用 VS Code 设置同步后，两项偏好随账户同步，包括「文件打开方式」页签最上方的「单击时打开本机原件」开关。尚未保存文件偏好时，扩展会从旧版用户设置 `dshChat.fileOpenChoices` 一次性导入默认类型的有效选择；旧版用户设置 `dshChat.openRealFileOnClick` 的显式用户级值也会迁移一次。两项迁移都不读取工作区设置。当前环境不支持的选择会保留并标注，打开时暂按「每次询问」处理。「特殊配置」记住的上次页签只保存在本机界面存储，不参与设置同步。
 
 **自定义类型的安全确认**：自定义类型通过 `Ctrl/Cmd` 或已记住的偏好请求系统默认程序时，需要先确认。在选择器中明确选择程序时不再重复确认。
 
@@ -353,7 +353,7 @@ Run **DSH: Special Settings** from the Command Palette or choose **Special Setti
 
 **Reset to defaults** affects only the current tab. On the File opening tab it turns the top switch off, clears custom types and saved choices, and restores the default types and methods. Office/WPS documents, HTML, PDF, EPUB and extensionless files default to **Ask every time**. Common binary artifacts such as `.exe`, `.dll`, `.so`, `.app`, `.dmg` and `.apk` default to **Open containing folder**. Binary artifacts and extensionless files cannot be sent to the system default app or another app, even if you remove their types from the list.
 
-**Sync and migration**: enable VS Code Settings Sync to sync both preferences with your account, including the **Open local originals on click** switch at the top of File opening. If no file preferences are saved yet, the extension imports valid choices for default types once from the old `dshChat.fileOpenChoices` user setting; the explicit user-level value of the old `dshChat.openRealFileOnClick` setting is also migrated once. Both migrations ignore workspace settings. Unavailable choices stay saved and are marked in the panel. Until they become available, VS Code asks each time. The last tab remembered by Special Settings is stored only in local UI storage and is not synced.
+**Sync and migration**: new default file types appear automatically after an update. Default types you removed are not added back by later updates. Enable VS Code Settings Sync to sync both preferences with your account, including the **Open local originals on click** switch at the top of File opening. If no file preferences are saved yet, the extension imports valid choices for default types once from the old `dshChat.fileOpenChoices` user setting; the explicit user-level value of the old `dshChat.openRealFileOnClick` setting is also migrated once. Both migrations ignore workspace settings. Unavailable choices stay saved and are marked in the panel. Until they become available, VS Code asks each time. The last tab remembered by Special Settings is stored only in local UI storage and is not synced.
 
 **Safety check for custom types**: requesting the system default app with `Ctrl/Cmd`-click or a saved choice requires confirmation. Choosing an app explicitly in the picker does not require a second confirmation.
 
