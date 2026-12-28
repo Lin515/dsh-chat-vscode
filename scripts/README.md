@@ -94,6 +94,7 @@
 - [trajectoryResultWatch.test.ts](<trajectoryResultWatch.test.ts>) — live 结果观察的真实请求体、取消 / 重连 / 迟到回调隔离、合法空 JSON 值与界面订阅。
 - [scheduleManage.test.ts](<scheduleManage.test.ts>) — 自动化任务的管理面：目录新字段（目标 / 执行中 / 投递间隔）、归属过滤、编辑草稿与冲突重放、创建请求体、宿主边界校验、客户端载荷、结算账本（迟到帧）、状态机与界面 / 文案接线。
 - [scheduleEditor.test.ts](<scheduleEditor.test.ts>) — 自动化任务详情区：编辑状态机（相对基线的 dirty / patch、保存成功推进、冲突重放）、变更入口策略（unknown 代际 / 目录读取中 / 执行中 / 归档 / 投递间隔）、操作标识与执行记录迟到帧、目标会话占位与归档提示、工作区候选及缺失状态的双语渲染。
+- [schedulePicker.test.ts](<schedulePicker.test.ts>)／[schedulePickerBrowser.tsx](<schedulePickerBrowser.tsx>) — 真实编辑器与日期、时钟浮层的离线 DOM 回归，覆盖视口定位、秒精度、时区、键盘、焦点与关闭。
 - [scheduleConcurrency.test.ts](<scheduleConcurrency.test.ts>) — 变更路由的上下文隔离（驱真控制器 + 假客户端）：成功先读回目录再结算、刷新失败仍结算、换绑 / 换连接后不写旧域且结算标 stale、当前上下文 404 才降级、冲突后重读、能力未确认时禁止发送工作区 ID。
 
 ### 附件 / 图片 / 引用

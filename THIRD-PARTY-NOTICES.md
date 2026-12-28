@@ -44,13 +44,14 @@ MIT 许可证全文见本文末「附录 A」。
 
 ### 1.1 `src/vendor/` 里的**源码逐字副本**（MIT）
 
-与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 27 份）：
+与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 31 份）：
 
 - 上游包：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-client-ui-primitives`、
   `@deepseek-ai/dsh-util-code-language`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-util-time`
 - 上述包版本：`0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`）。
 - 媒体来源包：`@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、
   `@deepseek-ai/dsh-experimental-client-ui-voice-input`，来自上游 tag `dsh-v0.4.0-rc.1`（commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`）。
+- 自动化选择器来源包：同一 tag 的 `@deepseek-ai/dsh-client-ui-schedule` 和 `@deepseek-ai/dsh-client-ui-primitives`。
 - 版权：Copyright (c) 2026 DeepSeek
 - 许可：MIT
 
@@ -83,6 +84,10 @@ MIT 许可证全文见本文末「附录 A」。
 | `src/vendor/media/pcm-player.ts` | `packages/experimental/client-ui-read-aloud/src/client/player.ts` | 去掉相对 import 的 `.ts` 后缀；播放实现不变 |
 | `src/vendor/media/voice-waveform.tsx` | `packages/experimental/client-ui-voice-input/src/client/Waveform.tsx` | 录音器类型仅保留 `amplitude()`，类名接入扩展主题；SVG 几何与动画不变 |
 | `src/vendor/media/guidance.ts` | `packages/experimental/client-ui-voice-input/src/client/guidance.ts` | 摘录 `selectedProvider` 与 `canRecord`；最小类型壳与泛型签名，函数体逐字相同 |
+| `src/vendor/ui-schedule/DatePicker.tsx` | `packages/client/ui-schedule/src/client/DatePicker.tsx` | 官方月份日历和选择；接入扩展主题、语言与时区，补翻月／年键和既有合法年份边界 |
+| `src/vendor/ui-schedule/ClockPicker.tsx` | `packages/client/ui-schedule/src/client/ClockPicker.tsx` | 官方三列的值、选择与光标规则；扩展补列名、完成按钮与独立列滚动 |
+| `src/vendor/ui-schedule/PickerPopover.tsx` | `packages/client/ui-schedule/src/client/PickerPopover.tsx` | 官方 portal 与对话框结构；扩展提供主题、定位、Tab 与 id 接缝 |
+| `src/vendor/ui-schedule/useDismissOnOutsidePointer.ts` | `packages/client/ui-primitives/src/client/useDismissOnOutsidePointer.ts` | 点外关闭 hook 原样搬入，只补来源头 |
 
 每个文件头部都注明来源、版本与「本仓库改了哪几处」；逐处改动的理由与同步流程见
 `src/vendor/README.md`。

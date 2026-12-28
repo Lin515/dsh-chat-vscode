@@ -1,0 +1,62 @@
+/** 来源：@deepseek-ai/dsh-client-ui-schedule dsh-v0.4.0-rc.1 (a27af8b2726eccfcbdbffc1c79b5100248bb81bc, MIT)。
+ * 官方路径：packages/client/ui-schedule/src/client/PickerPopover.tsx。
+ * 本地适配：接入本地主题类名、定位与 Tab 接缝；点外关闭仍用同版本的 primitive 副本。
+ */
+/** Anchored, outside-dismissed popover shell the timing pickers share. */
+import { useRef } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { pickerClassNames as clsx, useSchedulePickerSurface } from '../../webview/schedulePickerSurface'
+import { useDismissOnOutsidePointer } from './useDismissOnOutsidePointer'
+
+/** Inputs of the picker shell. */
+export interface PickerPopoverProps {
+  /** Whether the panel is mounted. */
+  readonly open: boolean
+  /** The row's trigger button, which anchors the panel and counts as inside for dismissal. */
+  readonly anchorRef: RefObject<HTMLElement | null>
+  /** Dialog id referenced by the trigger. */
+  readonly panelId: string
+  /** Accessible name of the panel. */
+  readonly label: string
+  /** Layout class of this picker's contents.
+   * (`| undefined` for exactOptionalPropertyTypes: the CSS module types every class as optional.) */
+  readonly className: string | undefined
+  /** Dismiss the panel. */
+  readonly onClose: () => void
+  /** The picker's columns or month grid. */
+  readonly children: ReactNode
+}
+
+/**
+ * Render one picker panel into `document.body`, fixed below its trigger.
+ *
+ * The panel is a portal, so an ancestor's `overflow` cannot crop it, and a
+ * pointerdown outside both the trigger and the panel dismisses it.
+ * @param props - open state, the trigger, the panel name and layout class, the dismissal callback, and the contents.
+ * @returns the panel while open, and nothing while closed.
+ */
+export function PickerPopover({ open, anchorRef, panelId, label, className, onClose, children }: PickerPopoverProps): ReactNode {
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDismissOnOutsidePointer(anchorRef, open, onClose, panelRef)
+  const onKeyDown = useSchedulePickerSurface({ anchorRef, panelRef, open, onClose })
+  if (!open) return null
+  return createPortal(
+    <div
+      ref={panelRef}
+      id={panelId}
+      className={clsx('schedule-picker-panel', className)}
+      onKeyDown={onKeyDown}
+      // The rows that open a picker declare `aria-haspopup="dialog"`, so the
+      // panel is the dialog they announce, named by the row's own label.
+      role="dialog"
+      aria-label={label}
+      // A click inside the panel belongs to the picker, not to the row that
+      // opened it: React bubbles portal events through the React tree.
+      onClick={(event) => { event.stopPropagation() }}
+    >
+      {children}
+    </div>,
+    document.body,
+  )
+}

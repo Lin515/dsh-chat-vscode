@@ -141,6 +141,7 @@ const entries = {
   "build/trajectory-result-watch.test.mjs": "scripts/trajectoryResultWatch.test.ts",
   // 详情区离线回归：编辑状态机、入口策略、结算账本、会话选择渲染
   "build/schedule-editor.test.mjs": "scripts/scheduleEditor.test.ts",
+  "build/schedule-picker.test.mjs": "scripts/schedulePicker.test.ts",
   // 变更路由的上下文隔离：驱真控制器 + 假客户端（成功先刷新、迟到不写当前域）
   "build/schedule-concurrency.test.mjs": "scripts/scheduleConcurrency.test.ts",
   "build/session-cookie.test.mjs": "scripts/sessionCookie.test.ts",

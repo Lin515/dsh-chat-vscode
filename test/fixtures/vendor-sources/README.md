@@ -1,9 +1,9 @@
 # 固定上游源码见证
 
-本目录保存来源锁需要的 **26 份官方原文字节**（覆盖 27 份 vendor 副本；完整 `recurrence.ts` 与错误摘录共享同一份原文见证），不保存用户日志、不进扩展发布包，也不是业务实现的第二份副本。
+本目录保存来源锁需要的 **30 份官方原文字节**（覆盖 31 份 vendor 副本；完整 `recurrence.ts` 与错误摘录共享同一份原文见证），不保存用户日志、不进扩展发布包，也不是业务实现的第二份副本。
 
 - `dsh-v0.2.2-rc.1`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db>)）：轨迹、Markdown、KaTeX、语法高亮、终端状态和时间库，共 21 份。
-- `dsh-v0.4.0-rc.1`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc>)）：推理翻译状态机、朗读全量状态机、PCM 播放器、录音波形绘制器和录音提供方判定，共 5 份。
+- `dsh-v0.4.0-rc.1`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc>)）：推理翻译状态机、朗读全量状态机、PCM 播放器、录音波形绘制器和录音提供方判定共 5 份；自动化日期／时钟选择器、浮层与点外关闭共 4 份。
 - 子目录以 tag 命名，内部保留官方仓库相对路径。
 - [锁登记](<../../../scripts/vendorSourceLock.json>)逐份登记官方路径、原字节数、原文 SHA-256、规范化摘要及允许适配。
 - [来源校验模块](<../../../scripts/vendorSourceLock.ts>)与[正式回归](<../../../scripts/vendorSourceLock.test.ts>)共同读取这些文件；不会依赖本机上游 checkout 或联网获取。

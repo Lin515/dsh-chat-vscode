@@ -29,6 +29,7 @@ import {
   scheduleWorkspaceOptionLabels,
 } from "../../shared/scheduleProjects";
 import { useLocale, type Texts } from "../texts";
+import { ScheduleTimingPicker } from "./ScheduleTimingPicker";
 
 /** 运行时间草稿里 cron 表达式坏在哪一段（本地判定，与服务端同一套方言）。 */
 export function scheduleTimingCronError(timing: ScheduleTimingDraft): CronField | undefined {
@@ -362,30 +363,15 @@ export function ScheduleEditor({
           </select>
         </div>
 
-        {timing.repeat === "once" ? (
-          <>
-            <div className="schedule-field">
-              <label htmlFor={`${idPrefix}-date`}>{texts.scheduleFieldDate}</label>
-              <input
-                id={`${idPrefix}-date`}
-                type="date"
-                value={timing.date}
-                disabled={disabled}
-                onChange={(event) => patchTiming({ date: event.target.value })}
-              />
-            </div>
-            <div className="schedule-field">
-              <label htmlFor={`${idPrefix}-time`}>{texts.scheduleFieldTime}</label>
-              <input
-                id={`${idPrefix}-time`}
-                type="time"
-                step="1"
-                value={timing.time.slice(0, 8)}
-                disabled={disabled}
-                onChange={(event) => patchTiming({ time: event.target.value })}
-              />
-            </div>
-          </>
+        {timing.repeat === "once" || timing.repeat === "daily" || timing.repeat === "weekly" ? (
+          <div className="schedule-timing-pickers">
+            {timing.repeat === "once" ? (
+              <ScheduleTimingPicker id={`${idPrefix}-date`} kind="date" value={timing.date} timeZone={timing.timeZone}
+                disabled={disabled} texts={texts} locale={locale} onChange={(date) => patchTiming({ date })} />
+            ) : null}
+            <ScheduleTimingPicker id={`${idPrefix}-time`} kind="time" value={timing.time} timeZone={timing.timeZone}
+              disabled={disabled} texts={texts} locale={locale} onChange={(time) => patchTiming({ time })} />
+          </div>
         ) : null}
 
         {timing.repeat === "every" ? (
@@ -415,20 +401,6 @@ export function ScheduleEditor({
               </select>
             </div>
           </>
-        ) : null}
-
-        {timing.repeat === "daily" || timing.repeat === "weekly" ? (
-          <div className="schedule-field">
-            <label htmlFor={`${idPrefix}-clock`}>{texts.scheduleFieldTime}</label>
-            <input
-              id={`${idPrefix}-clock`}
-              type="time"
-              step="1"
-              value={timing.time.slice(0, 8)}
-              disabled={disabled}
-              onChange={(event) => patchTiming({ time: event.target.value })}
-            />
-          </div>
         ) : null}
 
         {timing.repeat === "weekly" ? (

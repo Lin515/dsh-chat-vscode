@@ -53,6 +53,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [pathDisplay.ts](<pathDisplay.ts>) — 路径的展示口径：单行标题的拆分省略，以及把候选 / 「上一层」行的展示路径解析成完整绝对路径（悬停标题，绝对与相对两侧都按根锚定语义消掉 `..`）。
 - [segment.ts](<segment.ts>) — 思考档位列数。
 - [pickerFocus.ts](<pickerFocus.ts>) — 模型弹层选中项定位（打开即滚到当前模型）、方向键与滚入视野；定位范围只有可滚的模型列表，常驻的思考档位区不参与键盘导航，弹层搜索框上的方向键是唯一例外。
+- [schedulePickerSurface.ts](<schedulePickerSurface.ts>) — 官方日期与时钟面板的词典、主题类名、视口内锚定、Tab 交接及独立钟表列滚动。
 - [modelSearch.ts](<modelSearch.ts>) — 模型弹层搜索的过滤规则：模型名 / id 与提供商名 / id 共同构成命中面、多词同时命中、保持目录次序并丢弃分不出内容的组（纯函数）。
 - [toolbarFit.ts](<toolbarFit.ts>) — 实测宽度分档、节点观察与有效布局盒，见[工具栏设计](<../../docs/design-composer.md>)。
 

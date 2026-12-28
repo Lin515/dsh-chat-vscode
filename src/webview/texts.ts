@@ -501,6 +501,13 @@ export interface Texts {
   scheduleRepeatCron: string;
   scheduleFieldDate: string;
   scheduleFieldTime: string;
+  schedulePickerEmpty: string;
+  schedulePickerPreviousMonth: string;
+  schedulePickerNextMonth: string;
+  schedulePickerHour: string;
+  schedulePickerMinute: string;
+  schedulePickerSecond: string;
+  schedulePickerDone: string;
   scheduleFieldZone: string;
   scheduleFieldAmount: string;
   scheduleFieldUnit: string;

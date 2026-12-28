@@ -20,6 +20,8 @@
       "version": "0.4.0-rc.1",
       "sha": "a27af8b2726eccfcbdbffc1c79b5100248bb81bc",
       "packages": [
+        "@deepseek-ai/dsh-client-ui-schedule",
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
         "@deepseek-ai/dsh-client-ui-read-aloud",
         "@deepseek-ai/dsh-experimental-client-ui-voice-input"
@@ -407,6 +409,63 @@
         "Recording 类型缩为 amplitude()",
         "CSS module 类名替换为扩展主题类 voice-waveform"
       ]
+    },
+    "src/vendor/ui-schedule/DatePicker.tsx": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/client/ui-schedule/src/client/DatePicker.tsx",
+        "bytes": 8447,
+        "sha256": "c1b59cb0310c73affd48de7ea891c4f347601a9cdb3684d0282d493e73995b7f"
+      },
+      "upstreamNormalizedSha256": "0e7fbdd9f9ee9199681657dd9f07e4fc0f95126674eb9c4e80933627c5347104",
+      "vendorNormalizedSha256": "5dfe696fc5f865b6ac8f08204e6e06525f060d4ac405ab718c433508c40106e8",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "用扩展图标、样式类、本地翻译类型与弹层 id 替代官方跨包引用和 CSS 锚名",
+        "用所选时区的日期标记今天；未知时区仍用本机日期，空或非法的日期仅在显示时退回该日",
+        "保留原有方向键与选日，补 PageUp/PageDown 翻月、配合 Shift 翻年；按既有规则解析器限制公历年份并保持四位零填充"
+      ]
+    },
+    "src/vendor/ui-schedule/ClockPicker.tsx": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/client/ui-schedule/src/client/ClockPicker.tsx",
+        "bytes": 8834,
+        "sha256": "114ca5f1451c32ea82ba16eec009d8a069c955117bfffc98de4d13c31ff64ef5"
+      },
+      "upstreamNormalizedSha256": "538e24d5532e9184a597089a82a98d3c13890f8d43b4f1f30dc2cf8e6010c86b",
+      "vendorNormalizedSha256": "92895c7af55e31dff15dadd774552e874cf58c6524ccbcc49c7d441b23c26386",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "用扩展主题类、本地翻译类型与弹层 id，补可见列名和完成按钮",
+        "打开及键盘走到选项时只滚所在列，避免滚动 VS Code 抽屉；三列选项的生成、整秒组装与键盘光标规则不变"
+      ]
+    },
+    "src/vendor/ui-schedule/PickerPopover.tsx": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/client/ui-schedule/src/client/PickerPopover.tsx",
+        "bytes": 2394,
+        "sha256": "5b046663ec76e1942339b70350d321d000b51b859d563cbee34897425415611f"
+      },
+      "upstreamNormalizedSha256": "25dd3696fa019bb37ae89798d2bda164b41d7bf046a7398f0ea17f079e5c350f",
+      "vendorNormalizedSha256": "1994b76435266067327b3e2956ee0b3c9aa178662c18ae5f4a75f1aa54a0706b",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "body portal 与对话框、点外关闭语义不变，改用扩展的 CSS、视口定位、id 与 Tab 焦点接缝；点外监听改导入同版副本"
+      ]
+    },
+    "src/vendor/ui-schedule/useDismissOnOutsidePointer.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.0-rc.1",
+        "path": "packages/client/ui-primitives/src/client/useDismissOnOutsidePointer.ts",
+        "bytes": 1371,
+        "sha256": "c7e05b448eeade540b7c6623a5c60401a63d09589bb27a573760ae5defbb4644"
+      },
+      "upstreamNormalizedSha256": "7c0d0d39285bfed832ee83aa526ecfe08891dbb85e06bd9920b3f3b34e56bb07",
+      "vendorNormalizedSha256": "7c0d0d39285bfed832ee83aa526ecfe08891dbb85e06bd9920b3f3b34e56bb07",
+      "relation": "verbatim",
+      "declaredEdits": []
     }
   }
 }
