@@ -501,7 +501,7 @@ console.log("scheduleEditor: 变更入口策略 ✓");
     running: false,
     ...(blank ? { blank: true } : {}),
   });
-  const sessions = [session("blank-1", "新对话", true), session("filled-1", "构建")];
+  const sessions = [session("blank-1", "新对话", true), session("filled-1", "构建"), session("stored", "已存"), session("current", "当前")];
   const choices = scheduleTargetSessionChoices(sessions, "current", "stored");
   assert.deepEqual(
     choices.map((choice) => choice.value),
@@ -510,8 +510,8 @@ console.log("scheduleEditor: 变更入口策略 ✓");
   );
   assert.deepEqual(
     scheduleTargetSessionChoices([], "current", "stored").map((choice) => choice.value),
-    ["current", "stored"],
-    "当前与会话原落点即使在列表外也保留",
+    [],
+    "不把已排除的当前会话与原落点补回可选列表",
   );
 }
 
@@ -755,8 +755,8 @@ console.log("scheduleEditor: 归档 / 权威 / 禁用属性的真实渲染 ✓")
   );
   assert.match(
     outside,
-    /<option[^>]*value="archived-9"[^>]*>archived-9<\/option>/,
-    "已存的列表外会话原样保留为一项",
+    /<option(?=[^>]*disabled)(?=[^>]*selected)(?=[^>]*value="archived-9")[^>]*>archived-9<\/option>/,
+    "已存的列表外会话仅作只读占位",
   );
   assert.match(outside, /<option[^>]*value="s1"/, "其余候选仍在");
 }

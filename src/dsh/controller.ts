@@ -601,6 +601,12 @@ function workspaceRowUpdatedAt(value: { updatedAt?: unknown } | undefined): stri
 
 type WorkspaceBaselineGeneration = "current" | "legacy";
 
+interface ScheduleVisibility {
+  target(target: ScheduleTargetView | undefined, legacyId?: string): boolean;
+  item(item: ScheduleItemView): boolean;
+  sessionIds?(): string[];
+}
+
 /**
  * 一份 `workspace/follow` 完整 baseline / replace 形状能证明的服务端代际。
  *
@@ -3129,6 +3135,7 @@ export class ChatController implements vscode.Disposable {
   snapshotFor(viewId: string | undefined): WireChatState {
     const sessionId = viewId ? this.viewSessions.get(viewId) : undefined;
     const scope = sessionId ? this.scopes.get(sessionId) : undefined;
+    const scheduleVisibility = this.scheduleVisibility();
     /**
      * **整份状态帧只有这一个生产者**。
      *
@@ -3139,8 +3146,7 @@ export class ChatController implements vscode.Disposable {
      * 会话态（域 + 适配器）各由自己的构造器出，两边都带全字段，`undefined` 折成
      * `null`（`shared/wire.ts` 的过线口径）只在那两个构造器里做。
      *
-     * 唯一的例外是 `scheduleProjects`：注册表候选由本函数直接补（它不在会话状态机里，
-     * 也不该随切会话换掉），增量由 `emitScheduleProjects` 走同一条过线口径。
+     * 自动化候选是跨会话的范围投影，首帧在这里补，增量随注册表与可见范围更新。
      */
     return {
       // 首帧快照的**键顺序**刻意保持与原实现一致（连接 → 外观 → 会话 → 输入区）：
@@ -3153,6 +3159,7 @@ export class ChatController implements vscode.Disposable {
       // 换掉候选；但首帧必须带上，否则编辑表单在收到下一次注册表变化前会少掉
       // 「已登记但还没有会话」的目录。`undefined` 过线成 `null`（见字段注释）。
       scheduleProjects: this.scheduleProjectsView(),
+      scheduleSessionIds: scheduleVisibility.sessionIds?.(),
       // 与 `scheduleProjects` 同一份部署级投影：当前连接是否已由新版 workspace baseline
       // 确认调度目标可用 `workspaceId`。未确认时界面继续走旧 `cwd` 目标。
       scheduleWorkspaceTargets: this.scheduleWorkspaceTargets,
@@ -3179,7 +3186,7 @@ export class ChatController implements vscode.Disposable {
             available: this.resumeQueueAvailable,
             resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
           },
-          () => this.visibleSchedules(scope),
+          () => this.visibleSchedules(scope, scheduleVisibility),
         ),
       ),
       // 输入区那三个字段按**窗口**存（未绑会话时）/ 按会话键存，不属于会话状态片段：
@@ -3202,7 +3209,7 @@ export class ChatController implements vscode.Disposable {
    * 子代理上下文（`subagent` 键）由域上的地址现算：父目录 / 父标题变了，下一次
    * patch 自然带上新值。
    */
-  private sessionSource(scope: SessionScope | undefined): SessionViewSource {
+  private sessionSource(scope: SessionScope | undefined, visibility?: ScheduleVisibility): SessionViewSource {
     return sessionSourceOf(
       scope,
       undefined,
@@ -3216,7 +3223,7 @@ export class ChatController implements vscode.Disposable {
         available: this.resumeQueueAvailable,
         resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
       },
-      () => this.visibleSchedules(scope),
+      () => this.visibleSchedules(scope, visibility),
     );
   }
 
@@ -4844,7 +4851,7 @@ export class ChatController implements vscode.Disposable {
   refreshWorkspace(): void {
     this.emitWorkspaceViews();
     this.emitScheduleProjects();
-    this.emitScheduleVisibility();
+    this.emitScheduleVisibility(true);
   }
 
   /**
@@ -5498,8 +5505,11 @@ export class ChatController implements vscode.Disposable {
     this.connectionGeneration = (this.connectionGeneration ?? 0) + 1;
     this.workspaceRegistrations?.clear();
     this.workspaceRegistrationPending?.clear();
-    // 历史抽屉可浏览其他目录，不能在新连接的列表尚未返回时展示上一个端点的会话。
-    const historyChanged = this.historySessions?.length > 0;
+    // ready 会在历史候选为空时回退到 sessions。两份行和在途响应都不能跨客户端复用。
+    const listsChanged = this.sessions?.length > 0 || this.historySessions?.length > 0;
+    if (this.client) this.subagentOrderGeneration += 1;
+    this.sessionTitles?.clear();
+    this.sessions = [];
     this.historySessions = [];
     this.hostFileConnections.clear();
     this.hostFiles?.close();
@@ -5508,7 +5518,7 @@ export class ChatController implements vscode.Disposable {
     if (this.hostFiles) this.hostFileConnections.set(this.hostFiles.connectionId, this.hostFiles);
     // 图片字节同样属于原连接：即使会话 id 没变，也要让页面作废缓存与在途请求。
     this.emitAll({ type: "images/scope", connectionId: this.hostFiles?.connectionId ?? null });
-    if (historyChanged) this.emitHistoryViews();
+    if (listsChanged) this.emitSessionLists();
   }
 
   /**
@@ -6072,7 +6082,7 @@ export class ChatController implements vscode.Disposable {
       for (const scope of [...this.scopes.values()]) {
         const row = allViews.find((item) => item.id === scope.sessionId);
         if (!row) continue;
-        if (scope.adapter && scope.adapter.sessionTitle() !== row.title) this.publishSessionTitle(scope, row);
+        if (scope.adapter && (scope.adapter.sessionTitle() ?? "") !== row.title) this.publishSessionTitle(scope, row);
         if (!acceptSessionStatus(row.running, scope.adapter?.hasOpenTurn() === true)) continue;
         // 列表比中继那条更晚、也是权威：它一旦被采纳，先前拒收的那条就没有留下的理由了
         this.pendingStatuses.delete(scope.sessionId);
@@ -6751,15 +6761,20 @@ export class ChatController implements vscode.Disposable {
     const block = item.projections;
     const incoming = titleFromProjection(block?.values?.title);
     // 官方只把 kind=sequenced 的列表水位放进同一个序列空间；磁盘提示的 asOfSeq 不能比较。
-    if (block?.kind === "sequenced" && incoming) this.rememberSessionTitle(item.sessionId, incoming, block.asOfSeq);
-    const known = this.sessionTitles.get(item.sessionId);
-    const keep = known && (known.seq !== undefined || incoming === undefined || (known.duringList ?? -1) >= requestSeq);
-    if (known && !keep) this.sessionTitles.delete(item.sessionId);
+    if (incoming && block?.kind === "sequenced") {
+      this.rememberSessionTitle(item.sessionId, incoming, block.asOfSeq);
+    } else if (incoming) {
+      // 缓存标题也要保留到下一次缺键的列表，但不设实时水位，也不阻挡之后的列表。
+      const known = this.sessionTitles.get(item.sessionId);
+      if (known?.seq === undefined && (known?.duringList ?? -1) < requestSeq) {
+        this.sessionTitles.set(item.sessionId, { title: incoming });
+      }
+    }
     return {
       id: item.sessionId,
       // 标题留空表示「还没生成标题」，由界面按当前语言回退为「未命名对话」；
       // 宿主不写死文案，否则会漏进另一种语言的界面
-      title: (keep ? known.title : incoming) ?? "",
+      title: this.sessionTitles.get(item.sessionId)?.title ?? "",
       updatedAt: item.updatedAt ?? Date.now(),
       cwd: item.cwd,
       running: Boolean(item.running),
@@ -9262,21 +9277,19 @@ export class ChatController implements vscode.Disposable {
   }
 
   /** 判断的是实际投递落点，而非创建/编辑任务的会话（involvedSessionIds）。 */
-  private scheduleVisibility(roots = this.scheduleRoots()): (target: ScheduleTargetView | undefined, legacyId?: string) => boolean {
-    if (roots.length === 0) return () => true;
+  private scheduleVisibility(): ScheduleVisibility {
+    const roots = this.scheduleRoots();
+    if (roots.length === 0) return { target: () => true, item: () => true };
     const workspaceIds = new Set(this.scheduleProjectsView()?.map((project) => project.workspaceId));
-    const members = new Map<string, string>();
-    for (const row of this.workspaces) {
-      for (const id of row.sessionIds) if (!members.has(id)) members.set(id, row.workspaceId);
-    }
-    const sessionVisible = (sessionId: string): boolean | undefined => {
+    const members = this.sessionMembership.snapshot();
+    const sessionVisible = (sessionId: string, rowCwd?: string): boolean | undefined => {
       const workspaceId = members.get(sessionId);
       if (workspaceId !== undefined) return workspaceIds.has(workspaceId);
-      const cwd = this.sessionCreationCwd(sessionId) ?? this.sessionRow(sessionId)?.cwd;
+      const cwd = this.sessionCreationCwd(sessionId) ?? rowCwd ?? this.sessionRow(sessionId)?.cwd;
       // 已注册会话不读取旧 cwd；仅未分组或旧代的已知 cwd 用路径比对。
       return cwd ? workspaceInScope({ path: cwd }, roots) : undefined;
     };
-    return (target, legacyId) => {
+    const visible: ScheduleVisibility["target"] = (target, legacyId) => {
       if (target === undefined || target.kind === "session") {
         const id = target?.sessionId ?? legacyId;
         return id !== undefined && sessionVisible(id) === true;
@@ -9287,21 +9300,35 @@ export class ChatController implements vscode.Disposable {
       // 只预订了 ID 还没有会话的任务不能因此消失。
       return target.kind !== "new_once" || target.sessionId === undefined || sessionVisible(target.sessionId) !== false;
     };
+    return {
+      target: visible,
+      item: (item) => visible(item.target, item.api === "edit" ? undefined : item.sessionId),
+      // 只有首帧和范围更新需要候选；单条操作、普通任务补丁不扫描会话列表。
+      sessionIds: () => {
+        const rows = this.historySessions.length ? this.historySessions : this.sessions;
+        const ids = new Set<string>();
+        for (const row of rows) if (sessionVisible(row.id, row.cwd)) ids.add(row.id);
+        for (const id of this.scopes.keys()) if (!ids.has(id) && sessionVisible(id)) ids.add(id);
+        return [...ids];
+      },
+    };
   }
 
-  private visibleSchedules(scope: SessionScope | undefined): ScheduleItemView[] | undefined {
+  private visibleSchedules(scope: SessionScope | undefined, visibility?: ScheduleVisibility): ScheduleItemView[] | undefined {
     if (!scope?.schedules?.length) return scope?.schedules;
-    const roots = this.scheduleRoots();
-    if (!roots.length) return scope.schedules;
-    const visible = this.scheduleVisibility(roots);
-    return scope.schedules.filter((item) => visible(item.target, item.api === "edit" ? undefined : item.sessionId));
+    return scope.schedules.filter((visibility ?? this.scheduleVisibility()).item);
   }
 
   /** 不再读取目录；已有任务在根目录、成员或环境变化后重新投影。 */
-  private emitScheduleVisibility(): void {
+  private emitScheduleVisibility(rootsChanged = false): void {
+    const visibility = this.scheduleVisibility();
+    // 最后一个根移除时要明确清空；无根的普通刷新不重复发送空补丁。
+    if (visibility.sessionIds || rootsChanged) {
+      this.emitAll({ type: "patch", patch: { scheduleSessionIds: visibility.sessionIds?.() } });
+    }
     for (const scope of this.scopes.values()) {
       if (!scope.schedules?.length) continue;
-      this.deliver(scope.sessionId, { type: "patch", patch: sessionPatch(this.sessionSource(scope), ["schedules"]) });
+      this.deliver(scope.sessionId, { type: "patch", patch: sessionPatch(this.sessionSource(scope, visibility), ["schedules"]) });
     }
   }
 
@@ -11334,6 +11361,32 @@ export class ChatController implements vscode.Disposable {
     }
   }
 
+  /** 目录缓存是全量的。即使请求不含 target，也必须按操作当时的范围检查原任务。 */
+  private scheduleMutationContext(
+    viewId: string,
+    { id, opId }: { id: string; opId?: number },
+    op: "update" | "delete" | "run" | "active",
+  ) {
+    const scope = this.scopeOfView(viewId);
+    const client = this.client;
+    const item = scope?.schedules.find((entry) => entry.id === id);
+    if (!client || !scope || !item) {
+      this.log(`[schedule] ${op} 未发送：${!client ? "未连接" : !scope ? "没有绑定会话" : "目录中没有此任务"}（id=${id}）`);
+      this.emitToView(viewId, {
+        type: "schedules/result", op, id, ...(opId === undefined ? {} : { opId }), ok: false,
+        code: scope && !item ? "schedule_not_found" : undefined,
+      });
+      return undefined;
+    }
+    const visibility = this.scheduleVisibility();
+    if (!visibility.item(item)) {
+      this.log(`[schedule] ${op} 未发送：原任务已不在范围内（id=${id}）`);
+      this.emitScheduleResult(viewId, scope, client, { op, id, opId, ok: false, code: "invalid_target" });
+      return undefined;
+    }
+    return { scope, client, item, visibility };
+  }
+
   /**
    * 一次自动化任务变更的结算帧；**无论哪条路都必须发**（界面只认它收场）。
    *
@@ -12742,26 +12795,14 @@ export class ChatController implements vscode.Disposable {
         // 旧代的时间编辑（比较并交换）。**每条路都要回 `schedules/result`**：界面的
         // 「正在保存」只认这一帧收场。`expected` 与原始会话绑定都取自读取时留下的
         // 原文——界面那份视图模型已经丢掉了原始拼写（见 `scope.scheduleExpected`）。
-        const scope = this.scopeOfView(viewId);
-        const client = this.client;
-        const expected = scope?.scheduleExpected.get(message.id);
-        const item = scope?.schedules.find((entry) => entry.id === message.id);
-        if (!client || !scope || !expected || !item) {
-          this.log(
-            `[schedule] 修改没法发出：${client ? "" : "未连接"}${
-              scope ? (expected ? (item ? "" : "，目录里已没有这一条") : "，没有可用的比较基准") : "没有绑定会话"
-            }（id=${message.id}）`,
-          );
-          this.emitToView(viewId, {
-            type: "schedules/result",
-            op: "update",
-            id: message.id,
-            ...(message.opId === undefined ? {} : { opId: message.opId }),
-            ok: false,
-            // 目录里已经没有这一条 → 任务不存在；目录里有、但基准读不出来（词表外的
-            // 种类 / 缺字段）→ 按冲突报：界面会说「重新打开详情再改」，而重读一次
-            // 正是能拿到可用基准的那条路。
-            code: scope === undefined ? undefined : item === undefined ? "schedule_not_found" : "schedule_conflict",
+        const context = this.scheduleMutationContext(viewId, message, "update");
+        if (!context) break;
+        const { scope, client, item } = context;
+        const expected = scope.scheduleExpected.get(message.id);
+        if (!expected) {
+          // 有条目但读不出旧代比较基准：按冲突提示重新打开详情。
+          this.emitScheduleResult(viewId, scope, client, {
+            op: "update", id: message.id, opId: message.opId, ok: false, code: "schedule_conflict",
           });
           break;
         }
@@ -12819,23 +12860,9 @@ export class ChatController implements vscode.Disposable {
       case "editSchedule": {
         // 新代的一次原子编辑：`patch` 只带改过的字段（名称 / 指令 / 时间 / 目标 / active），
         // 比较基准是**用户开始编辑时**看到的 `updatedAt`（界面随请求带回），宿主不现读。
-        const scope = this.scopeOfView(viewId);
-        const client = this.client;
-        const item = scope?.schedules.find((entry) => entry.id === message.id);
-        if (!client || !scope || !item) {
-          this.log(
-            `[schedule] 编辑没法发出：${client ? "" : "未连接"}${scope ? (item ? "" : "，目录里已没有这一条") : "没有绑定会话"}（id=${message.id}）`,
-          );
-          this.emitToView(viewId, {
-            type: "schedules/result",
-            op: "update",
-            id: message.id,
-            ...(message.opId === undefined ? {} : { opId: message.opId }),
-            ok: false,
-            code: scope === undefined ? undefined : "schedule_not_found",
-          });
-          break;
-        }
+        const context = this.scheduleMutationContext(viewId, message, "update");
+        if (!context) break;
+        const { scope, client, item, visibility } = context;
         if (item.api !== "edit") {
           // 旧代目录：没有目标 / 名称 / 指令编辑这组 patch，也不去试一个不存在的分支。
           this.emitScheduleResult(viewId, scope, client, {
@@ -12861,7 +12888,7 @@ export class ChatController implements vscode.Disposable {
         }
         const target = scheduleTargetView(validation.request.target);
         if ((scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) ||
-            (target && !this.scheduleVisibility()(target))) {
+            (target && !visibility.target(target))) {
           // 迟到点击不能提交已经离开当前范围的目标；旧端点也可能静默剥离 workspaceId。
           this.log(`[schedule] 编辑未发送：目标不在范围或当前连接不支持 workspaceId（id=${message.id}）`);
           this.emitScheduleResult(viewId, scope, client, {
@@ -12915,23 +12942,9 @@ export class ChatController implements vscode.Disposable {
       }
 
       case "deleteSchedule": {
-        const scope = this.scopeOfView(viewId);
-        const client = this.client;
-        const item = scope?.schedules.find((entry) => entry.id === message.id);
-        if (!client || !scope || !item) {
-          this.log(
-            `[schedule] 删除没法发出：${client ? "" : "未连接"}${scope ? (item ? "" : "，目录里已没有这一条") : "没有绑定会话"}（id=${message.id}）`,
-          );
-          this.emitToView(viewId, {
-            type: "schedules/result",
-            op: "delete",
-            id: message.id,
-            ...(message.opId === undefined ? {} : { opId: message.opId }),
-            ok: false,
-            code: item ? undefined : "schedule_not_found",
-          });
-          break;
-        }
+        const context = this.scheduleMutationContext(viewId, message, "delete");
+        if (!context) break;
+        const { scope, client, item } = context;
         try {
           // 新代：比较基准是用户在界面上开始操作时看到的那一版（缺失时明确发 null），
           // 不是宿主现读的 `updatedAt`——现读会把「别人刚改过」静默覆盖掉。
@@ -12999,7 +13012,7 @@ export class ChatController implements vscode.Disposable {
         }
         const target = scheduleTargetView(validation.request.target);
         if ((scheduleRequestUsesWorkspaceId(validation.request) && !this.scheduleWorkspaceTargets) ||
-            (target && !this.scheduleVisibility()(target))) {
+            (target && !this.scheduleVisibility().target(target))) {
           this.log(`[schedule] 创建未发送：目标不在范围或当前连接不支持 workspaceId`);
           this.emitScheduleResult(viewId, scope, client, {
             op: "create",
@@ -13044,23 +13057,9 @@ export class ChatController implements vscode.Disposable {
       case "runSchedule": {
         // 立即投递一次：**不是**计划变更（不消耗、不移动原计划时刻）。界面已经在本地
         // 取得用户确认；宿主只转发与结算，绝不自己发起。
-        const scope = this.scopeOfView(viewId);
-        const client = this.client;
-        const item = scope?.schedules.find((entry) => entry.id === message.id);
-        if (!client || !scope || !item) {
-          this.log(
-            `[schedule] 立即执行没法发出：${client ? "" : "未连接"}${scope ? (item ? "" : "，目录里已没有这一条") : "没有绑定会话"}（id=${message.id}）`,
-          );
-          this.emitToView(viewId, {
-            type: "schedules/result",
-            op: "run",
-            id: message.id,
-            ...(message.opId === undefined ? {} : { opId: message.opId }),
-            ok: false,
-            code: item ? undefined : "schedule_not_found",
-          });
-          break;
-        }
+        const context = this.scheduleMutationContext(viewId, message, "run");
+        if (!context) break;
+        const { scope, client } = context;
         if (scope.schedulesCapability === "legacy") {
           this.emitScheduleResult(viewId, scope, client, {
             op: "run",
@@ -13118,20 +13117,9 @@ export class ChatController implements vscode.Disposable {
       case "setScheduleActive": {
         // 暂停 / 恢复也走 `schedule/edit` 的 `patch.active`：与其它编辑共用同一套
         // 乐观并发（基准是用户按下按钮那一刻看到的 `updatedAt`）。
-        const scope = this.scopeOfView(viewId);
-        const client = this.client;
-        const item = scope?.schedules.find((entry) => entry.id === message.id);
-        if (!client || !scope || !item) {
-          this.emitToView(viewId, {
-            type: "schedules/result",
-            op: "active",
-            id: message.id,
-            ...(message.opId === undefined ? {} : { opId: message.opId }),
-            ok: false,
-            code: scope === undefined ? undefined : item === undefined ? "schedule_not_found" : undefined,
-          });
-          break;
-        }
+        const context = this.scheduleMutationContext(viewId, message, "active");
+        if (!context) break;
+        const { scope, client, item } = context;
         if (item.api !== "edit") {
           this.emitScheduleResult(viewId, scope, client, {
             op: "active",

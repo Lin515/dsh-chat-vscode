@@ -1423,6 +1423,7 @@ export function App() {
               sessionTitleOf(state, subagentCurrentNode(sessionId, (state.subagentTree ?? fallbackSubagentTree(state))?.nodes ?? []), ""),
               texts.untitled,
               state.workspace?.roots,
+              state.scheduleSessionIds,
             )}
             dispatch={dispatch}
             onClose={closePanel}

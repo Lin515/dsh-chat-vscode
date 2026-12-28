@@ -79,7 +79,7 @@ export function scheduleDirectoryChoices(sessions: readonly SessionSummaryView[]
 }
 
 /**
- * 目标会话候选：当前会话 + 任务原有的目标会话（编辑时）+ 会话列表里的其它会话。
+ * 在宿主允许的候选中优先列出当前会话和任务原有目标，不按 ID 补回已失效的候选。
  *
  * 空壳会话（`blank`）与有内容的会话一样可选：官方 `useTaskDetail` 的候选就是全部
  * `sessions.ids`，投递到空壳由服务端受理；按「有没有内容」筛掉目标，只会在界面上
@@ -98,8 +98,8 @@ export function scheduleTargetSessionChoices(
     choices.push({ value: id, label: title === undefined || title === "" ? id : title });
   };
   const byId = new Map(sessions.map((session) => [session.id, session.title] as const));
-  push(currentSessionId, byId.get(currentSessionId ?? ""));
-  push(storedSessionId, byId.get(storedSessionId ?? ""));
+  if (currentSessionId && byId.has(currentSessionId)) push(currentSessionId, byId.get(currentSessionId));
+  if (storedSessionId && byId.has(storedSessionId)) push(storedSessionId, byId.get(storedSessionId));
   for (const session of sessions) {
     if (session.id === currentSessionId || session.id === storedSessionId) continue;
     push(session.id, session.title);
@@ -232,12 +232,10 @@ export function ScheduleEditor({
             const target = event.target.value as ScheduleTargetDraft;
             change({
               target,
-              sessionId:
-                target === "session"
-                  ? draft.sessionId === ""
-                    ? (storedTargetSessionId ?? currentSessionId ?? "")
-                    : draft.sessionId
-                  : draft.sessionId,
+              sessionId: target === "session"
+                ? [draft.sessionId, storedTargetSessionId, currentSessionId].find((id) =>
+                    sessionChoices.some((choice) => choice.value === id)) ?? ""
+                : draft.sessionId,
               // 与官方 `TaskEditorFields` 同口径：从「发往会话」切到新建目标时，目录落到
               // 注册表的默认 Workspace（没有注册表就是空串 = 服务端默认），不是沿用
               // 会话目标清空后的空值。
@@ -282,7 +280,7 @@ export function ScheduleEditor({
             {/* 已存的目标会话不在当前列表里（归档 / 别的目录）：原样保留为一项，
                 否则下拉框会显示别的会话，而草稿里仍是这个 id。 */}
             {draft.sessionId !== "" && !sessionChoices.some((choice) => choice.value === draft.sessionId) ? (
-              <option value={draft.sessionId}>{draft.sessionId}</option>
+              <option value={draft.sessionId} disabled>{draft.sessionId}</option>
             ) : null}
           </select>
           {draft.sessionId === "" ? (

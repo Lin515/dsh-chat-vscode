@@ -822,7 +822,7 @@ console.log("schedule: 绝对时间文本 ✓");
   assert.ok(
     /const entries = scheduleEntriesFromCatalog\(value\);/.test(controller) &&
       /scope\.schedules = entries\.map\(\(entry\) => entry\.item\);/.test(controller),
-    "宿主读全局目录后整份落进域（会话过滤在界面里做，全局操作不被拦住）",
+    "宿主缓存全量目录，投影与操作按当前范围检查，不裁剪原始基准",
   );
   assert.ok(
     /scope\.schedulesStatus = "unsupported"/.test(controller) && /endpointAbsent\(error\)/.test(controller),
@@ -845,7 +845,8 @@ console.log("schedule: 绝对时间文本 ✓");
     "删除请求要带原始会话绑定（界面只给 id）；新代另带比较基准",
   );
   assert.ok(
-    /scope\?\.scheduleExpected\.get\(message\.id\)/.test(controller),
+    /const expected = scope\.scheduleExpected\.get\(message\.id\)/.test(controller) &&
+      /client\.scheduleUpdate\(\s*item\.sessionId,\s*message\.id,\s*expected,\s*message\.change,/.test(controller),
     "旧代更新用读取时留下的原文当比较基准",
   );
   assert.ok(

@@ -1432,6 +1432,12 @@ function stubConnectWait(h: Harness, during: () => Promise<void>): void {
   };
   const scope = titleHost.scopes.get(id);
   assert.ok(scope, "前置：当前会话域已打开");
+  assert.ok(scope.adapter);
+  h.frames.length = 0;
+  await titleHost.refreshSessions();
+  await titleHost.refreshSessions();
+  assert.equal(h.frames.some(({ frame }) => frame.type === "patch" &&
+    (frame.patch as { session?: { title: string } }).session?.title === ""), false, "未命名会话重复刷新不重发空标题");
   // 历史与目标帧不可依赖两个列表恰好引用同一个对象。
   h.c.historySessions = h.c.historySessions.map((row) => ({ ...row }));
   const list = h.client.listSessions;
@@ -1456,6 +1462,13 @@ function stubConnectWait(h: Harness, during: () => Promise<void>): void {
   h.client.rows[0].projections = { kind: "cached", asOfSeq: 10, values: { title: "Saved later" } };
   await titleHost.refreshSessions();
   for (const window of ["title", "other"]) assertListTitle(h, window, id, "Saved later");
+  h.client.rows[0].projections = undefined;
+  h.frames.length = 0;
+  await titleHost.refreshSessions();
+  for (const window of ["title", "other"]) assertListTitle(h, window, id, "Saved later");
+  h.client.rows[0].projections = { kind: "sequenced", asOfSeq: 1, values: { title: "Live" } };
+  await titleHost.refreshSessions();
+  for (const window of ["title", "other"]) assertListTitle(h, window, id, "Live");
 }
 
 function assertListTitle(h: Harness, window: string, id: string, title: string | undefined, archived = false): void {

@@ -187,6 +187,7 @@ interface ChatControllerInternals {
   teardownStreams(): void;
   /** 接上一条新连接（同端点重连也走它，见 `adoptClient`）。 */
   adoptClient(client: unknown): void;
+  refreshSessions(): Promise<void>;
   /** 历史行（`historyView` 的候选；连接换代时清空）。 */
   historySessions: { id: string }[];
   /** 每个窗口的历史范围与落定时的当前目录键（只有显式切过才有条目）。 */
@@ -923,7 +924,7 @@ console.log("sessionListScope: 历史列表跟随当前会话 cwd（驱动真控
       { sessionId: "used-A", cwd: DIR_A },
       { sessionId: "used-B", cwd: DIR_B },
     ];
-    const { c, frames } = makeHarness(rows);
+    const { c, client, frames } = makeHarness(rows);
     c.bindView("v1");
     await c.openSession("v1", "used-A");
     await openHistory(c, "v1");
@@ -933,8 +934,14 @@ console.log("sessionListScope: 历史列表跟随当前会话 cwd（驱动真控
     assert.deepStrictEqual(historyIdsOf(historyFor(frames, "v1"), "sessions"), ["used-B"], "前置：范围只列 B 的会话");
 
     // 同一端点重连：控制器拿到的是**另一个**客户端对象，历史行整体作废
+    const old = await client.listSessions();
+    const delayed = Promise.withResolvers<typeof old>();
+    client.listSessions = () => delayed.promise;
+    const pending = c.refreshSessions();
     frames.length = 0;
     c.adoptClient(fakeClient(rows));
+    assert.deepStrictEqual(sessionIdsFor(frames, "v1"), [], "换客户端立即清空已显示的候选");
+    assert.deepStrictEqual(archivedIdsFor(frames, "v1"), [], "换客户端立即清空归档帧");
     const reconnected = historyFor(frames, "v1");
     assert.ok(reconnected, "历史行清空前必须发一帧（界面才知道旧行已经作废）");
     assert.deepStrictEqual(
@@ -949,6 +956,13 @@ console.log("sessionListScope: 历史列表跟随当前会话 cwd（驱动真控
     console.log(
       `  重连后 v1：scope=${JSON.stringify(reconnected.scope)} sessions=${JSON.stringify(historyIdsOf(reconnected, "sessions"))}`,
     );
+
+    delayed.resolve(old);
+    await pending;
+    frames.length = 0;
+    await c.handle({ type: "ready" }, "v1");
+    assert.deepStrictEqual(sessionIdsFor(frames, "v1"), [], "旧连接的迟到列表不能被 ready 重放");
+    assert.deepStrictEqual(archivedIdsFor(frames, "v1"), []);
 
     // 新连接的列表回来：仍按保留下来的范围过滤，不折回 current
     await openHistory(c, "v1");

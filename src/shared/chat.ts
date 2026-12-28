@@ -1980,6 +1980,8 @@ export interface ChatState {
    * 它与当前会话无关：注册表、环境或显式根变化后单独发 patch，切会话不清掉这份候选。
    */
   scheduleProjects?: ScheduleProjectView[];
+  /** 有显式根时，自动化可投递的会话 ID；与窗口列表取交集。无根时不限制，空数组表示没有可用目标。 */
+  scheduleSessionIds?: string[];
   /**
    * 当前连接是否确认支持自动化任务目标的 `workspaceId`（0.4.0-alpha.1 起）。
    *

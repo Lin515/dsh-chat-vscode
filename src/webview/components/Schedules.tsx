@@ -677,7 +677,7 @@ export function ScheduleRow({
   const timingIssue = scheduleTimingIssue(draft.timing, canEditDetails ? base : undefined);
   const missingTarget = scheduleTargetError(draft) !== undefined;
   const unavailableTarget = canEditDetails && scheduleTargetDiffers(draft, base) &&
-    scheduleDraftTargetUnavailable(draft, sessions, projects, workspaceTargets);
+    scheduleDraftTargetUnavailable(draft, sessions, projects, workspaceTargets, base.target);
   const controls = scheduleRowControls({
     catalogStatus,
     capabilityKnown,
@@ -1158,6 +1158,7 @@ function runErrorText(code: string | undefined, texts: Texts): string {
 
 /** 删除失败：任务本来就不在，与别的失败分开说（前者重试也没有意义）。 */
 function deleteErrorText(code: string | undefined, texts: Texts): string {
+  if (code === "invalid_target") return texts.scheduleErrInvalidTarget;
   if (code === "schedule_not_found") return texts.scheduleErrNotFound;
   if (code === "schedule_conflict") return texts.scheduleErrConflict;
   if (code === undefined) return texts.scheduleErrOffline;

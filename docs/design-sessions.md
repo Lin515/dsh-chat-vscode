@@ -9,7 +9,8 @@
 ## 会话列表与空壳
 
 - **主会话标题**合并 `session/list`、控制流 `title` 投影与跟随流（`session/title` 事件 / 开窗快照）。同一连接中按官方会话客户端的水位规则：有序值只接受更高 seq；落盘的 `kind: "cached"` 列表提示即使带 `asOfSeq` 也不能覆盖有序值。无水位的兼容值挡住已在途的旧列表，不覆盖之后发起的有效列表；没带标题的列表不抹掉已知标题。重连后重新建立水位，删除后清除对应条目，子代理仍走自己的目录名与标题回退。
-- 标题真的变化时，宿主只更新现有会话的两份列表行，不重拉 `session/list`，也不改目录范围、归档、时间或顺序。标题栏与同宿主各窗口的历史镜像 / 自动化目标列表一起更新，不必先打开抽屉。`ready` 还会单独向该窗口重放适用范围内的已缓存列表帧（首帧 `state.history` 不能替代顶层 `sessions`）。回归见 [historyDirectory.test.ts](<../scripts/historyDirectory.test.ts>)。
+- 缓存标题作为无序值保留，后续列表缺键时仍可使用，不把落盘水位当成实时水位。未命名的 `undefined` 与空串视为同一标题，重复刷新不重发标题栏。标题真的变化时，宿主只更新现有会话的两份列表行，不重拉 `session/list`，也不改目录范围、归档、时间或顺序。标题栏与同宿主各窗口的历史镜像 / 自动化目标列表一起更新，不必先打开抽屉。回归见 [historyDirectory.test.ts](<../scripts/historyDirectory.test.ts>)。
+- `ready` 单独向该窗口重放适用范围内的已缓存列表帧（首帧 `state.history` 不能替代顶层 `sessions`）。客户端更换或移除时，同时作废在途列表、普通列表与历史候选，向已有窗口下发空的活动、归档和历史列表；仍有效的窗口范围不变。回归见 [sessionListScope.test.ts](<../scripts/sessionListScope.test.ts>)。
 - `sessionListMetadata` 的 blank 位由列表提供折算后的值。
 - 空态是一条真实空壳，有则复用、无则创建。复用须结合客户端 `engagedSessions`，不能只信滞后的列表 blank，否则首条消息会落进旧会话。
 - **空壳照常进历史列表**：它是一条普通可管理行，只多一位 `occupied`——正被本宿主某个会话窗口停着的空壳在界面上锁住（`sessionSelection.sessionLocked`：不可勾选、不给归档 / 删除按钮），没人停着时照常可归档 / 删除。`occupied` 由宿主按当下绑定和 `isBlankShell` 现算（不落进 `this.sessions`）；首条消息一旦让本地记为已开始，即使列表未刷新也不再按空壳上锁。绑定变化会重发列表帧。**它表示「在用」，不是独占**：空壳由窗口共享（见下）。`@` 提及的对话候选**仍然**滤掉空壳（`visibleSessionCandidates`）：引一条还没有内容的新建壳没有意义。

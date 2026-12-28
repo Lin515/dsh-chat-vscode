@@ -35,6 +35,18 @@ export class SessionWorkspaceMembership {
       this.provisional.get(sessionId);
   }
 
+  /** 一次批量投影只扫描一次成员行。与 workspaceOf 一样，首个正式归属优先于创建回执。 */
+  snapshot(): ReadonlyMap<string, string> {
+    const members = new Map<string, string>();
+    for (const row of this.currentRows()) {
+      for (const id of row.sessionIds) if (!members.has(id)) members.set(id, row.workspaceId);
+    }
+    for (const [id, workspaceId] of this.provisional) {
+      if (!members.has(id)) members.set(id, workspaceId);
+    }
+    return members;
+  }
+
   /** 发起 RPC 前登记；调用方须结算，失败或取消时不传 ID。 */
   beginCreate(workspaceId: string, claimedId: string | undefined): (sessionId?: string) => void {
     const started = ++this.createSequence;

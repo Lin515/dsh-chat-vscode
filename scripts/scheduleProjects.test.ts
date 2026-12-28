@@ -18,8 +18,9 @@
  */
 import assert from "node:assert";
 import * as vscode from "vscode";
-import type { ScheduleItemView, WorkspaceView } from "../src/shared/chat";
-import { scheduleCreateDraft, scheduleForSession } from "../src/shared/schedule";
+import type { ScheduleItemView, SessionSummaryView, WorkspaceView } from "../src/shared/chat";
+import { scheduleCreateDraft, scheduleEditorDraft, scheduleForSession, schedulePatchOf } from "../src/shared/schedule";
+import type { SessionWorkspaceMembership } from "../src/dsh/sessionWorkspaceMembership";
 import { jobsEntrySignal } from "../src/webview/activity";
 import { scheduleDraftTargetUnavailable, schedulePickerSessions } from "../src/webview/scheduleDestination";
 import { workspaceListRows } from "../src/webview/workspaceEditor";
@@ -55,7 +56,7 @@ interface StreamRecord {
   cancelled: boolean;
 }
 
-/** 假服务端：会话列表有一行（刷新会话列表那条异步链需要它），workspace 流由测试手动推。 */
+/** 假服务端：会话列表包含同目录的不同归属，workspace 流由测试手动推。 */
 function fakeClient() {
   const calls: string[] = [];
   const streams: StreamRecord[] = [];
@@ -69,6 +70,14 @@ function fakeClient() {
     },
     async scheduleCreate() { calls.push("schedule/create"); return {}; },
     async scheduleEditPatch() { calls.push("schedule/edit"); return {}; },
+    async scheduleRun() { calls.push("schedule/run"); return {}; },
+    async scheduleDelete() { calls.push("schedule/delete"); return {}; },
+    updates: [] as unknown[][],
+    async scheduleUpdate(...args: unknown[]) {
+      calls.push("schedule/update");
+      this.updates.push(args);
+      return {};
+    },
     async listSessions() {
       calls.push("session/list");
       return {
@@ -140,6 +149,7 @@ interface ControllerInternals {
   connection: string;
   viewSessions: Map<string, string>;
   scopes: Map<string, InstanceType<typeof SessionScope>>;
+  sessionMembership: SessionWorkspaceMembership;
   loadSchedules(scope: InstanceType<typeof SessionScope>): Promise<void>;
   refreshSessions(): Promise<void>;
   refreshWorkspace(): void;
@@ -471,6 +481,16 @@ function settle(): Promise<void> {
   });
   const send = (frame: unknown) => client.streams[0].callbacks.onItem(frame);
   const visible = () => snapshotWire(c).schedules as ScheduleItemView[];
+  const picker = (currentId: string) => {
+    const state = snapshotWire(c);
+    const latest = frames.findLast(({ frame }) => frame.type === "patch" &&
+      Object.hasOwn(frame.patch as object, "scheduleSessionIds"));
+    const ids = (latest?.frame.patch as { scheduleSessionIds?: string[] })?.scheduleSessionIds;
+    assert.deepEqual(ids ?? null, state.scheduleSessionIds, "增量与首帧使用相同的投递范围");
+    const rows = frames.findLast(({ frame, target }) => frame.type === "sessions" && target === "v1")?.frame.sessions as SessionSummaryView[];
+    const current = { id: currentId, title: "当前会话", updatedAt: 0, running: false, cwd: DIR_A };
+    return schedulePickerSessions(rows, current, current.title, "未命名", (state.workspace as WorkspaceView).roots, ids);
+  };
   const ids = (items: readonly ScheduleItemView[]) => items.map((item) => item.id).sort();
   const lastTasks = () => frames.filter(({ target }) => target === "v1").flatMap(({ frame }) => {
     const patch = frame.patch as { schedules?: ScheduleItemView[] } | undefined;
@@ -516,7 +536,7 @@ function settle(): Promise<void> {
       task("loose-path", { kind: "new", create: { cwd: DIR_A } }),
       task("outside-path", { kind: "new", create: { cwd: DIR_B } }),
       task("loose-session", { kind: "session", sessionId: "loose" }),
-      { id: "legacy", sessionId: "s1", kind: "every", everySeconds: 300, scheduledAt: "2027-01-01T00:00:00.000Z", status: "paused" },
+      { id: "legacy", sessionId: "s1", kind: "every", everySeconds: 300, scheduledAt: "2027-01-01T00:00:00.000Z", status: "paused", title: "legacy", prompt: "check" },
     ];
     await c.loadSchedules(scope);
     assertCandidates("alpha", "duplicate");
@@ -526,6 +546,8 @@ function settle(): Promise<void> {
     assert.deepEqual(ids(scheduleForSession(lastTasks(), "s1")), inAlpha);
     assert.equal(jobsEntrySignal([], lastTasks()), "off", "只有范围外任务活跃时不亮灯");
     assert.equal(scope.schedules.length, client.catalog.length, "宿主保留全量目录与原始冲突基线");
+    assert.deepEqual(picker("s2").map((row) => row.id).sort(), ["loose", "s1"], "即使当前会话的旧目录命中，也不能补回范围外的正式成员");
+    assert.equal(scheduleDraftTargetUnavailable(scheduleCreateDraft({ target: "session", sessionId: "s2" }), picker("s1"), [], true), true);
 
     const timing = { kind: "every", every_seconds: 300 };
     const target = { kind: "new", create: { workspaceId: "beta" } };
@@ -541,9 +563,20 @@ function settle(): Promise<void> {
     assertCandidates("alpha", "beta", "duplicate");
     assert.deepEqual(ids(lastTasks()), [...inAlpha, "beta-new", "beta-new-once", "beta-session", "default-bound"].sort());
     assert.equal(jobsEntrySignal([], lastTasks()), "pending");
+    assert(picker("s1").some((row) => row.id === "s2"), "环境主目录移入，立即允许投递");
     send({ type: "environmentRemoved", environmentId: "env-beta" });
     assertCandidates("alpha", "duplicate");
     assert.deepEqual(ids(lastTasks()), inAlpha);
+    assert(!picker("s1").some((row) => row.id === "s2"), "环境主目录移出，不必等列表重读");
+
+    // 仅改名称、改投回可见目标、暂停恢复、删除和立即运行都必须检查原任务。
+    const job = { id: "beta-session", expectedUpdatedAt: updatedAt };
+    await c.handle({ type: "editSchedule", ...job, patch: { title: "迟到" }, opId: 1 }, "v1");
+    await c.handle({ type: "editSchedule", ...job, patch: { target: { kind: "session", sessionId: "s1" } }, opId: 2 }, "v1");
+    await c.handle({ type: "setScheduleActive", ...job, active: false, opId: 3 }, "v1");
+    await c.handle({ type: "setScheduleActive", ...job, active: true, opId: 4 }, "v1");
+    await c.handle({ type: "deleteSchedule", ...job, opId: 5 }, "v1");
+    await c.handle({ type: "runSchedule", id: job.id, opId: 6 }, "v1");
 
     // 成员增量在 session/list 返回前已经生效；历史 cwd 相同不应使工作区身份粘住。
     send({ type: "upsert", workspace: { ...beta, sessionIds: [] } });
@@ -555,13 +588,40 @@ function settle(): Promise<void> {
 
     setRoots(DIR_B);
     c.refreshWorkspace();
+    await c.handle({ type: "updateSchedule", id: "legacy", change: { kind: "every", every_seconds: 600 }, opId: 7 }, "v1");
+    const rejected = frames.filter(({ frame }) => frame.type === "schedules/result" && frame.opId !== undefined);
+    assert.deepEqual(rejected.map(({ frame }) => [frame.op, frame.opId, frame.ok, frame.code]),
+      ["update", "update", "active", "active", "delete", "run", "update"].map((op, i) => [op, i + 1, false, "invalid_target"]));
+    assert.deepEqual(client.calls.filter((call) => call.startsWith("schedule/")), ["schedule/catalog"], "范围外操作逐次结算且不调用服务端");
     assertCandidates("beta");
     assert.deepEqual(ids(lastTasks()), ["beta-new", "beta-new-once", "beta-session", "default-bound", "default-creation", "outside-path"]);
+    c.sessionMembership.beginCreate("beta", undefined)("loose");
+    c.refreshWorkspace();
+    assert(ids(lastTasks()).includes("loose-session"), "创建回执先于成员帧时，按临时归属而不是历史目录投影");
+    assert(picker("loose").some((row) => row.id === "loose"));
+    send({ type: "upsert", workspace: { ...alpha, sessionIds: ["s1", "loose"] } });
+    assert(!ids(lastTasks()).includes("loose-session"), "正式成员覆盖临时归属");
+    assert(!picker("loose").some((row) => row.id === "loose"));
     setRoots();
     c.refreshWorkspace();
     assertCandidates("alpha", "beta", "duplicate");
     assert.equal(lastTasks().length, client.catalog.length, "没有显式根时仍是全局清单");
     assert.equal(client.calls.filter((call) => call === "schedule/catalog").length, 1, "环境与根变化不重读任务目录");
+    assert.equal(snapshotWire(c).scheduleSessionIds, null, "移除显式根时清除会话范围限制");
+    const change = { kind: "every" as const, every_seconds: 600 };
+    await c.handle({ type: "updateSchedule", id: "legacy", change }, "v1");
+    assert.deepEqual(client.updates, [["s1", "legacy", {
+      id: "legacy", kind: "every", everySeconds: 300, scheduledAt: "2027-01-01T00:00:00.000Z", title: "legacy", prompt: "check",
+    }, change, undefined]], "恢复可见后旧代请求携带原规则，而不是编辑后的值");
+    const original = visible().find((row) => row.id === "outside-path")!;
+    const draft = { ...scheduleEditorDraft(original), target: "new_once" as const };
+    assert.equal(scheduleDraftTargetUnavailable(draft, [], [], true, original.target), false, "未分组目录不必在候选内");
+    assert.equal(scheduleDraftTargetUnavailable({ ...draft, cwd: DIR_A }, [], [], true, original.target), true, "不放行另选的未知目录");
+    const built = schedulePatchOf(draft, original);
+    assert("patch" in built);
+    assert.deepEqual(built.patch.target, { kind: "new_once", create: { cwd: DIR_B } });
+    await c.handle({ type: "editSchedule", id: original.id, expectedUpdatedAt: updatedAt, patch: built.patch }, "v1");
+    assert.equal(client.calls.filter((call) => call === "schedule/edit").length, 1, "合法的目录切换投递方式可实际提交");
   } finally {
     workspace.workspaceFolders = oldFolders;
     c.teardownStreams();
