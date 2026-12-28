@@ -673,6 +673,8 @@ function isChatHiddenCommand(
 }
 
 export class SessionAdapter {
+  /** 主会话的标题由宿主合并控制流、跟随流与列表；独立适配器和子代理保留原处理。 */
+  managesSessionTitle = true;
   private messages: MessageView[] = [];
   private readonly byId = new Map<string, MessageView>();
   private readonly toolSegments = new Map<string, { messageId: string; segmentId: string }>();
@@ -1531,13 +1533,8 @@ export class SessionAdapter {
       }
       // 历史里可能有旧轮次的文件芯片：回放完安排一次执行世界分类。
       this.scheduleFileKinds();
-      // 标题**不在这里读投影**：投影值统一由宿主侧的摄入层（`dsh/projectionStore.ts` +
-      // `dsh/projectionIngest.ts`）接住，先按「higher seq wins」判新旧，再由控制器的
-      // 标题效果写进会话列表并下发 `patch {session}`。这里直接读
-      // `projections.values.title` 会绕过那层水位判断——而且同一个跟随开帧里，标题
-      // 以前会被应用两次（适配器一次、控制器的投影循环一次）、发两帧同样的 patch。
-      // 注意：`session/title` **事件**那条路（下面的 `applyEvent`）不受影响，
-      // 那是 durable 事件，不是投影。
+      // 标题投影由宿主在重放之后摄入。主会话的 durable 标题也由宿主按水位合并，
+      // 不让重折或加载更早记录时碰到的旧标题改写头部。
       this.emit({ type: "messages/reset", messages: this.messages });
       // durable 行已经随上面那一份整份 reset 交给界面了，这时才收回乐观回显
       // （重放期间攒下的那些，见 `notifyAdmitted`）
@@ -2331,7 +2328,9 @@ export class SessionAdapter {
 
       case "session/title": {
         const title = typeof data.title === "string" ? data.title : undefined;
-        if (title) this.emit({ type: "patch", patch: { session: this.sessionWithTitle(title) } });
+        if (title && this.managesSessionTitle) {
+          this.emit({ type: "patch", patch: { session: this.sessionWithTitle(title) } });
+        }
         break;
       }
 

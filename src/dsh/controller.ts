@@ -186,6 +186,7 @@ import type {
   RemoteEventWaterfall,
   SessionControlFrame,
   SessionFollowFrame,
+  SessionWireEvent,
 } from "./protocol";
 import { SCHEDULE_CHANGED_EVENT } from "./protocol";
 import { jobFollowFrameFromWire, jobItemsFromWire, jobRowsFromFrame } from "./jobView";
@@ -229,7 +230,7 @@ import {
   type QueuedItemEntry,
   type QueueOrigin,
 } from "./queueView";
-import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, sameSubagentRow, sameSubagentTiming, subagentTimingDisplayChanged, subagentTimingFromProjection, upsertSubagent, withSubagentActivity, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
+import { activeGoalRef, goalActivationEventFromArgs, goalActivationFromView, mergeGoalActivation, modelSelectionFromProjection, subagentCatalogFromProjection, subagentIdentityFromProjection, sameSubagentRow, sameSubagentTiming, subagentTimingDisplayChanged, subagentTimingFromProjection, titleFromProjection, upsertSubagent, withSubagentActivity, withSubagentUnread, agentPresetsFromList, permissionCatalogHasAuto } from "./projections";
 import type { GoalActivationSnapshot, ModelSelectionDecoded, SubagentCatalogEntryView } from "./projections";
 import {
   ingestControlBaseline,
@@ -995,6 +996,8 @@ export class ChatController implements vscode.Disposable {
    * 换连接 / 断线时清空。
    */
   private historySessions: SessionSummaryView[] = [];
+  /** 当前连接主会话标题的水位。无 seq 的实时值只对比在途列表，不能永久压住列表。 */
+  private readonly sessionTitles = new Map<string, { title: string; seq?: number; duringList?: number }>();
   /**
    * **会话落在哪个目录**的权威账本（会话 id → cwd），来自 `session/list` 的**原始行**。
    *
@@ -3240,8 +3243,13 @@ export class ChatController implements vscode.Disposable {
     const row = this.sessionRow(sessionId);
     if (row) return row;
     const scope = this.scopes.get(sessionId);
-    const address = scope?.subagentAddress;
-    if (!scope || !address) return undefined;
+    if (!scope || this.deletedSessionIds.has(sessionId)) return undefined;
+    const address = scope.subagentAddress;
+    if (!address) {
+      // 新会话的跟随流有时先于 session/list 返回；标题栏可显示，但不能为此造一条列表行。
+      const title = this.sessionTitles.get(sessionId)?.title;
+      return title ? { id: sessionId, title, updatedAt: Date.now(), running: scope.running } : undefined;
+    }
     return {
       id: sessionId,
       title: this.subagentLabelOf(scope),
@@ -3970,6 +3978,7 @@ export class ChatController implements vscode.Disposable {
     scope.adapter?.flushAdmittedSubmissions();
     this.saveSubmissionReceipts(scope);
     this.scopes.delete(scope.sessionId);
+    if (!this.sessionRow(scope.sessionId)) this.sessionTitles.delete(scope.sessionId);
     // 仍有子域引用这份目录时，只带走目录行，不能让别的投影跟着活到父域下次打开。
     if (this.activeCatalog(scope.sessionId) === scope.catalog) scope.catalog.detach();
     // 这张表按会话建：域没了就没有「这个域的跟随流连续失败几次」可言，待触发的那次
@@ -5193,6 +5202,10 @@ export class ChatController implements vscode.Disposable {
   /** 同 client 自动重连不经过 teardownStreams；两条换代路径都要丢掉旧水位和在途请求。 */
   private invalidateSubagentCatalogs(): void {
     this.subagentOrderGeneration += 1;
+    this.sessionTitles.clear();
+    for (const [id, scope] of this.scopes) {
+      if (!this.isChildTitle(id, scope)) scope.projections.forget("title");
+    }
     this.subagentListLiveIds.clear();
     this.subagentTitlesInflight = undefined;
     this.subagentTimings.clear();
@@ -6005,11 +6018,19 @@ export class ChatController implements vscode.Disposable {
       // 权威候选（**可见性过滤之前**）：子代理全局藏掉、本地删除的滤掉；有 cwd 的会话
       // 全部留下。`this.sessions` 与 `historySessions` 是同一份的两个投影——前者仍按
       // 旧口径（当前工作区 / 已打开域）收窄，后者只给历史视图看，不在这里先剪掉。
-      const all = visibleSessionRows(value.items ?? [])
+      const listRows = visibleSessionRows(value.items ?? [])
         // 本地删过的会话若被当前 dsh 进程打开过，仍会留在服务端内存里被
         // session/list 列出——按持久化的删除集合过滤，保证界面干净
-        .filter((item) => !this.deletedSessionIds.has(item.sessionId))
-        .map((item) => this.toSessionView(item));
+        .filter((item) => !this.deletedSessionIds.has(item.sessionId));
+      const listIds = new Set(listRows.map((item) => item.sessionId));
+      for (const item of value.items ?? []) {
+        if (!listIds.has(item.sessionId)) this.sessionTitles.delete(item.sessionId);
+      }
+      for (const id of this.sessionTitles.keys()) {
+        // 刚打开但还没出现在列表里的会话可保留到域回收。
+        if (!listIds.has(id) && !this.scopes.has(id)) this.sessionTitles.delete(id);
+      }
+      const all = listRows.map((item) => this.toSessionView(item, requestSeq));
       // 本地 blank 位（`engagedSessions`）在这里**收敛**（见它的字段注释）：服务端自己
       // 已经把这条翻成不空、或它已经不在列表里，本地这一位就没有留下的理由——它只负责
       // 顶住两次拉取之间的空档。判据用**服务端那一行**，不是折过之后的行。
@@ -6051,6 +6072,7 @@ export class ChatController implements vscode.Disposable {
       for (const scope of [...this.scopes.values()]) {
         const row = allViews.find((item) => item.id === scope.sessionId);
         if (!row) continue;
+        if (scope.adapter && scope.adapter.sessionTitle() !== row.title) this.publishSessionTitle(scope, row);
         if (!acceptSessionStatus(row.running, scope.adapter?.hasOpenTurn() === true)) continue;
         // 列表比中继那条更晚、也是权威：它一旦被采纳，先前拒收的那条就没有留下的理由了
         this.pendingStatuses.delete(scope.sessionId);
@@ -6058,8 +6080,7 @@ export class ChatController implements vscode.Disposable {
         this.noteAuthorityRunning(scope, row.running);
         this.writeScopeRunning(scope, row.running);
       }
-      // 会话列表是**标题的权威**（服务端 `session/list`）：恢复窗口时面板先绑上会话、
-      // 这一份才到，标签要在这里补一次；删掉的会话也从标签上退掉
+      // 恢复窗口时面板可能先绑上会话、列表才到，标签在这里补一次；删掉的会话也从标签上退掉。
       for (const sessionId of new Set(this.viewSessions.values())) this.syncPanelTitle(sessionId);
       // 标题账本变了 → 重推受影响的那几条子代理目录（放在列表装好之后：重推的上下文里
       // 带父会话标题，见 `sweepSubagentTitles`）
@@ -6332,6 +6353,13 @@ export class ChatController implements vscode.Disposable {
    *   `liveViewIds()`（此刻活着的窗口名册，见那里）。
    */
   private emitSessionLists(): void {
+    for (const viewId of this.liveViewIds()) this.emitSessionListsToView(viewId);
+    this.emitHistoryViews();
+  }
+
+  /** 页面 ready 时也重放已有的独立列表帧，不等待下一次列表 RPC 或历史抽屉打开。 */
+  private emitSessionListsToView(viewId: string): void {
+    let rows: readonly SessionSummaryView[];
     if (vscode.workspace.workspaceFolders?.[0]) {
       // 打开着文件夹时旧口径是「所有窗口同一份」；多根工作区里每个窗口可以各自选根，
       // 这里按**窗口的根**发同一套旧列表（单根时与原来逐字相同，jobs 等消费者不受
@@ -6342,38 +6370,22 @@ export class ChatController implements vscode.Disposable {
         const cwd = normalizePath(this.sessionCwds.get(scope.sessionId));
         if (cwd) openCwds.push(cwd);
       }
-      for (const viewId of this.liveViewIds()) {
-        const root = this.rootPath(viewId);
-        const workspacePath = root ? normalizePath(root) : undefined;
-        let ownIds: Set<string> | undefined;
-        for (const row of this.workspaces) {
-          if (workspacePath !== undefined && normalizePath(row.path) === workspacePath) {
-            ownIds = new Set(row.sessionIds);
-          }
+      const root = this.rootPath(viewId);
+      const workspacePath = root ? normalizePath(root) : undefined;
+      let ownIds: Set<string> | undefined;
+      for (const row of this.workspaces) {
+        if (workspacePath !== undefined && normalizePath(row.path) === workspacePath) {
+          ownIds = new Set(row.sessionIds);
         }
-        const { active, archived } = this.groupSessionLists(
-          visibleForWorkspaceViews(candidates, { workspacePath, workspaceSessionIds: ownIds, openCwds }),
-        );
-        this.emitToView(viewId, { type: "sessions", sessions: active });
-        this.emitToView(viewId, { type: "archivedSessions", sessions: archived });
       }
-      this.emitHistoryViews();
-      return;
+      rows = visibleForWorkspaceViews(candidates, { workspacePath, workspaceSessionIds: ownIds, openCwds });
+    } else {
+      // 未分组由当前工作区注册表判定；各窗口仍只收自己的目录。
+      rows = visibleForView(this.sessions, { folderOpen: false, cwd: this.viewCwd(viewId), groupedSessionIds: this.groupedSessionIds() });
     }
-    // 「未分组」的判据：不在**任何**工作区注册记录里的会话（注册表是权威，见
-    // `visibleForView`）。每次发帧现算——注册表随时可能随 `workspace/*` 帧变。
-    const groupedSessionIds = new Set<string>();
-    for (const row of this.workspaces) {
-      for (const id of row.sessionIds) groupedSessionIds.add(id);
-    }
-    for (const viewId of this.liveViewIds()) {
-      const { active, archived } = this.groupSessionLists(
-        visibleForView(this.sessions, { folderOpen: false, cwd: this.viewCwd(viewId), groupedSessionIds }),
-      );
-      this.emitToView(viewId, { type: "sessions", sessions: active });
-      this.emitToView(viewId, { type: "archivedSessions", sessions: archived });
-    }
-    this.emitHistoryViews();
+    const { active, archived } = this.groupSessionLists(rows);
+    this.emitToView(viewId, { type: "sessions", sessions: active });
+    this.emitToView(viewId, { type: "archivedSessions", sessions: archived });
   }
 
   /**
@@ -6701,6 +6713,7 @@ export class ChatController implements vscode.Disposable {
   private rememberDeleted(sessionId: string): void {
     if (this.deletedSessionIds.has(sessionId)) return;
     this.deletedSessionIds.add(sessionId);
+    this.sessionTitles.delete(sessionId);
     this.notifications.forgetSession(sessionId);
     void this.state.update("deletedSessionIds", [...this.deletedSessionIds]);
   }
@@ -6730,13 +6743,19 @@ export class ChatController implements vscode.Disposable {
     return undefined;
   }
 
-  private toSessionView(item: SessionSummaryWire): SessionSummaryView {
-    const title = item.projections?.values?.title;
+  private toSessionView(item: SessionSummaryWire, requestSeq: number): SessionSummaryView {
+    const block = item.projections;
+    const incoming = titleFromProjection(block?.values?.title);
+    // 官方只把 kind=sequenced 的列表水位放进同一个序列空间；磁盘提示的 asOfSeq 不能比较。
+    if (block?.kind === "sequenced" && incoming) this.rememberSessionTitle(item.sessionId, incoming, block.asOfSeq);
+    const known = this.sessionTitles.get(item.sessionId);
+    const keep = known && (known.seq !== undefined || incoming === undefined || (known.duringList ?? -1) >= requestSeq);
+    if (known && !keep) this.sessionTitles.delete(item.sessionId);
     return {
       id: item.sessionId,
       // 标题留空表示「还没生成标题」，由界面按当前语言回退为「未命名对话」；
       // 宿主不写死文案，否则会漏进另一种语言的界面
-      title: typeof title === "string" ? title : "",
+      title: (keep ? known.title : incoming) ?? "",
       updatedAt: item.updatedAt ?? Date.now(),
       cwd: item.cwd,
       running: Boolean(item.running),
@@ -8545,6 +8564,8 @@ export class ChatController implements vscode.Disposable {
         // `docs/design-projections.md`）。这条顺序以前只能靠
         // 正则去比两个 `indexOf` 的大小，现在是一个可以被直接调用的函数。
         const frame = value as SessionFollowFrame;
+        const child = this.isChildTitle(sessionId, scope);
+        adapter.managesSessionTitle = child;
         replayFollowSnapshot(frame, adapter, (block) => {
           // 开窗截点一起带下去：完整目录的判据要核对投影块确实截至这次开窗（见
           // `projectionIngest` 的 `completeSnapshotAnswersCatalog`）。
@@ -8557,6 +8578,18 @@ export class ChatController implements vscode.Disposable {
           // 同水位重连时投影不再派发，但活 Agent 可能已重新组装。
           void this.ensureComposedPreset(scope);
         });
+        if (!child) {
+          if (frame?.type === "event") {
+            const title = this.titleOfEvent(frame.event);
+            if (title) this.applyTitleProjection(scope, title, frame.event.seq);
+          } else if (frame?.type === "snapshot" && !Object.hasOwn(frame.projections?.values ?? {}, "title")) {
+            // 有投影就走统一摄入；缺键时才从窗口内最后一个 durable 标题补齐。
+            const record = frame.records?.findLast((item) => item?.type === "event" && this.titleOfEvent(item.event));
+            if (record) {
+              this.applyTitleProjection(scope, this.titleOfEvent(record.event), record.event.seq);
+            }
+          }
+        }
         // 一份完整快照 = 这条流真的活着：连续失败计数与待触发的重开一并清掉
         if (frame?.type === "snapshot") this.closeFollowRetry(sessionId);
       },
@@ -9505,19 +9538,33 @@ export class ChatController implements vscode.Disposable {
     if (frame.type === "baseline") {
       const value = (frame as { value?: { projections?: Record<string, ProjectionBlockWire> } }).value;
       if (!value) return;
-      // baseline 是**全量**集合（按会话分键）：逐个套用到已打开的域上。
-      // 未打开的子会话只给目录补计时，不建域；整批只重推一次。
+      // baseline 是**全量**集合（按会话分键）：已打开的域走统一摄入；未打开的会话只更新目录已有行。
       const changed = new Set<string>();
+      let titlesChanged = false;
+      const handlers: ProjectionHandlers = {
+        ...this.projectionHandlers,
+        title: (scope, value) => {
+          if (this.applyTitleProjection(scope, value, scope.projections.seqOf("title"), false)) titlesChanged = true;
+        },
+      };
       for (const [sessionId, block] of Object.entries(value.projections ?? {})) {
         const scope = this.scopes.get(sessionId);
         // 替换型 baseline：内部是 `truncate(asOfSeq)` + `seed({asOfSeq, values})`，
         // 块里没带、且不新于该截止水位的键**清掉**（官方 ProjectionValueStore 的口径）。
-        if (scope) ingestControlBaseline(this.projectionHandlers, scope, block);
-        else if (this.subagentIndex.has(sessionId) && block?.values && typeof block.values === "object") {
-          const timing = subagentTimingFromProjection((block.values as Record<string, unknown>).subagentTiming);
-          if (timing && this.noteSubagentTiming(sessionId, timing, block.asOfSeq)) changed.add(sessionId);
+        if (scope) {
+          ingestControlBaseline(handlers, scope, block);
+        } else if (block?.values && typeof block.values === "object" && !Array.isArray(block.values)) {
+          const values = block.values as Record<string, unknown>;
+          if (this.subagentIndex.has(sessionId)) {
+            const timing = subagentTimingFromProjection(values.subagentTiming);
+            if (timing && this.noteSubagentTiming(sessionId, timing, block.asOfSeq)) changed.add(sessionId);
+          }
+          const title = titleFromProjection(values.title);
+          const seq = typeof block.asOfSeq === "number" ? block.asOfSeq : undefined;
+          if (title && this.updateSessionTitle(sessionId, title, seq, undefined)) titlesChanged = true;
         }
       }
+      if (titlesChanged) this.emitSessionLists();
       this.redeliverSubagentRows(changed);
       return;
     }
@@ -9531,12 +9578,20 @@ export class ChatController implements vscode.Disposable {
       // `SessionControlFrame.seq`）：契约要求「lower-or-equal seq loses」，重放的旧帧
       // 不能把新值顶回去——跟着流与控制流分居两条 socket，重连后这种交错是真的。
       if (scope) ingestProjectionFrame(this.projectionHandlers, scope, frame);
-      else if (this.subagentIndex.has(id)) {
+      else {
+        let titleValue: unknown;
+        let hasTitle = false;
         visitProjectionChanges(frame, (key, value) => {
-          if (key !== "subagentTiming") return;
-          const timing = subagentTimingFromProjection(value);
-          if (timing && this.noteSubagentTiming(id, timing, frame.seq)) this.redeliverSubagentRows(new Set([id]));
+          if (key === "title" && (!hasTitle || frame.seq === undefined)) {
+            hasTitle = true;
+            titleValue = value;
+          } else if (key === "subagentTiming" && this.subagentIndex.has(id)) {
+            const timing = subagentTimingFromProjection(value);
+            if (timing && this.noteSubagentTiming(id, timing, frame.seq)) this.redeliverSubagentRows(new Set([id]));
+          }
         });
+        const title = titleFromProjection(titleValue);
+        if (title && this.updateSessionTitle(id, title, frame.seq, undefined)) this.emitSessionLists();
       }
     }
   }
@@ -9608,7 +9663,7 @@ export class ChatController implements vscode.Disposable {
     tokenUsage: (scope, value, present) => this.applyTokenUsageProjection(scope, value, present),
     turnOutline: (scope, value, present) => this.applyTurnOutlineProjection(scope, value, present),
     imageLimits: (scope, value, present) => this.applyImageLimitsProjection(scope, value, present),
-    title: (scope, value) => this.applyTitleProjection(scope, value),
+    title: (scope, value) => this.applyTitleProjection(scope, value, scope.projections.seqOf("title")),
     contextBreakdown: (scope, value, present) => this.applyContextBreakdownProjection(scope, value, present),
     sessionStats: (scope, value, present) => this.applySessionStatsProjection(scope, value, present),
     subagentCatalog: (scope, value, present) => this.applySubagentCatalogProjection(scope, value, present),
@@ -9877,24 +9932,61 @@ export class ChatController implements vscode.Disposable {
     scope.imageLimits = present ? value : undefined;
   }
 
-  /**
-   * 会话标题（`session/title` 事件是另一条路，见适配器）。
-   *
-   * 键不存在时**什么都不做**：历史抽屉那一行有自己的标题（来自 `session/list`，契约里
-   * 明说那可能是陈旧提示），由它兜着；把标题清成空串反而会把抽屉抹掉。
-   */
-  private applyTitleProjection(scope: SessionScope, value: string | undefined): void {
-    if (!value) return;
-    const existing = this.sessions.find((s) => s.id === scope.sessionId);
-    const session: SessionSummaryView = existing
-      ? { ...existing, title: value }
-      : {
-          id: scope.sessionId,
-          title: value,
-          updatedAt: Date.now(),
-          running: false,
-        };
-    if (existing) existing.title = value;
+  private titleOfEvent(event: SessionWireEvent): string | undefined {
+    if (event?.type !== "session/title" || !event.data || typeof event.data !== "object") return undefined;
+    return titleFromProjection((event.data as { title?: unknown }).title);
+  }
+
+  private isChildTitle(id: string, scope: SessionScope | undefined): boolean {
+    return Boolean(scope?.subagentAddress || this.subagentSessionIds.has(id) || this.subagentIndex.has(id));
+  }
+
+  /** 官方 manager 的按键水位：只有更高的同序列值可以替换；缓存没有可比水位。 */
+  private rememberSessionTitle(id: string, title: string, seq?: number): boolean {
+    const nextSeq = typeof seq === "number" && Number.isSafeInteger(seq) && seq >= -1 ? seq : undefined;
+    const previous = this.sessionTitles.get(id);
+    if (previous?.seq !== undefined && (nextSeq === undefined || nextSeq <= previous.seq)) return false;
+    this.sessionTitles.set(id, nextSeq === undefined
+      ? { title, duringList: this.subagentListSeq }
+      : { title, seq: nextSeq });
+    return true;
+  }
+
+  private applyTitleProjection(scope: SessionScope, value: string | undefined, seq?: number, emit = true): boolean {
+    if (!value || this.deletedSessionIds.has(scope.sessionId)) return false;
+    if (this.isChildTitle(scope.sessionId, scope)) {
+      this.publishSessionTitle(scope, { id: scope.sessionId, title: value, updatedAt: Date.now(), running: false });
+      return false;
+    }
+    const changed = this.updateSessionTitle(scope.sessionId, value, seq, scope);
+    if (changed && emit) this.emitSessionLists();
+    return changed;
+  }
+
+  /** 只改已有行，不造行、不移动归档/目录；两个缓存也可能不是同一个对象。 */
+  private updateSessionTitle(id: string, title: string, seq: number | undefined, scope: SessionScope | undefined): boolean {
+    if (this.deletedSessionIds.has(id) || this.isChildTitle(id, scope)) return false;
+    const current = this.sessionRow(id);
+    if (!current && !scope) return false;
+    const oldTitle = scope?.adapter?.sessionTitle() ?? this.sessionTitles.get(id)?.title ?? current?.title;
+    if (!this.rememberSessionTitle(id, title, seq)) return false;
+    const replace = (rows: SessionSummaryView[]): SessionSummaryView[] => {
+      const index = rows.findIndex((row) => row.id === id);
+      return index === -1 || rows[index].title === title ? rows : rows.with(index, { ...rows[index], title });
+    };
+    const sessions = replace(this.sessions);
+    const history = replace(this.historySessions);
+    const changed = sessions !== this.sessions || history !== this.historySessions;
+    this.sessions = sessions;
+    this.historySessions = history;
+    if (scope && oldTitle !== title) {
+      const session = current ? { ...current, title } : { id, title, updatedAt: Date.now(), running: scope.running };
+      this.publishSessionTitle(scope, session);
+    }
+    return changed;
+  }
+
+  private publishSessionTitle(scope: SessionScope, session: SessionSummaryView): void {
     scope.adapter?.setSession(session);
     this.deliver(scope.sessionId, { type: "patch", patch: { session } });
   }
@@ -11849,6 +11941,7 @@ export class ChatController implements vscode.Disposable {
         // 能收到 `ready` 就说明 webview 的监听已挂上，此刻推帧不会丢。
         this.emitToView(viewId, { type: "images/scope", connectionId: this.hostFiles?.connectionId ?? null });
         this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
+        this.emitSessionListsToView(viewId);
         this.emitToolbarPreference(viewId);
         this.emitFileOpenPreference(viewId);
         // 就绪只同步同一活动目标当前展示的引用（含占位），不采样编辑器，不提升窗口，也不抢跑防抖。

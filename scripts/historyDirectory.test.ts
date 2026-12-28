@@ -25,6 +25,9 @@ import assert from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SessionControlFrame, SessionFollowFrame, SessionHistoryRecord } from "../src/dsh/protocol";
+import type { SessionScope } from "../src/dsh/scope";
+import type { SessionSummaryWire } from "../src/dsh/client";
 
 process.on("unhandledRejection", (error) => {
   console.error("[historyDirectory] 未处理的异步拒绝（当作失败）：", error);
@@ -46,6 +49,7 @@ interface Row {
   running?: boolean;
   origin?: string;
   parentSessionId?: string;
+  projections?: SessionSummaryWire["projections"];
 }
 
 interface Captured {
@@ -66,17 +70,22 @@ function fakeClient(seed: Row[]) {
     running: row.running === true,
     origin: row.origin,
     parentSessionId: row.parentSessionId,
+    projections: row.projections,
   }));
   const calls: string[] = [];
   const workspaces: { workspaceId: string; path: string }[] = [];
   const created: { sessionId: string; cwd?: string; workspaceId?: string }[] = [];
   const prompts: { sessionId: string; content: unknown[] }[] = [];
+  const followers = new Map<string, (value: SessionFollowFrame) => void>();
+  let control: ((value: SessionControlFrame) => void) | undefined;
   return {
     rows,
     calls,
     workspaces,
     created,
     prompts,
+    followers,
+    control: (frame: SessionControlFrame) => control?.(frame),
     async createSession(target: { workspaceId?: string; cwd?: string }, reuse?: string) {
       calls.push("session/create");
       if (reuse !== undefined) {
@@ -94,6 +103,7 @@ function fakeClient(seed: Row[]) {
         running: false,
         origin: undefined,
         parentSessionId: undefined,
+        projections: undefined,
       });
       created.push({ sessionId, cwd, workspaceId: target.workspaceId });
       return { sessionId };
@@ -146,13 +156,15 @@ function fakeClient(seed: Row[]) {
     async settingsDescribe() {
       return { namespaces: [] };
     },
-    followSession() {
+    followSession(id: string, callbacks: { onItem(value: SessionFollowFrame): void }) {
+      followers.set(id, callbacks.onItem);
       return { cancel() {} };
     },
     followJobs() {
       return { cancel() {} };
     },
-    followControl() {
+    followControl(callbacks: { onItem(value: SessionControlFrame): void }) {
+      control = callbacks.onItem;
       return { cancel() {} };
     },
   };
@@ -1402,6 +1414,180 @@ function stubConnectWait(h: Harness, during: () => Promise<void>): void {
   assert.strictEqual(h.client.created.length, 0, "不为这条提交另建会话");
   assert.strictEqual(h.c.viewSessions.get("v1"), undefined, "没有替换绑定");
   assert.ok(draftsOf(h).some((text) => text.includes("detached-after-reconnect")), "正文回到输入框");
+}
+
+// 不打开历史抽屉：标题投影必须同步进已发送给两扇窗口的列表。
+{
+  const id = "titled-A";
+  const other = "other-A";
+  const h = makeHarness([{ sessionId: id, cwd: DIR_A }, { sessionId: other, cwd: DIR_A }], { folders: [DIR_A] });
+  await bindAndRefresh(h, "title");
+  h.c.bindView("other");
+  await open(h, "title", id);
+  await open(h, "other", other);
+  const titleHost = h.c as unknown as {
+    scopes: Map<string, SessionScope>;
+    applyTitleProjection(scope: SessionScope, value: string): void;
+    refreshSessions(): Promise<void>;
+  };
+  const scope = titleHost.scopes.get(id);
+  assert.ok(scope, "前置：当前会话域已打开");
+  // 历史与目标帧不可依赖两个列表恰好引用同一个对象。
+  h.c.historySessions = h.c.historySessions.map((row) => ({ ...row }));
+  const list = h.client.listSessions;
+  const stale = Promise.withResolvers<Awaited<ReturnType<typeof list>>>();
+  h.client.listSessions = () => stale.promise;
+  const pending = titleHost.refreshSessions();
+  h.frames.length = 0;
+  titleHost.applyTitleProjection(scope, "A clear title");
+  const titlePatch = h.frames.find(({ target, frame }) => target === "title" && frame.type === "patch"
+    && (frame.patch as { session?: { title: string } }).session?.title === "A clear title");
+  assert.ok(titlePatch, "前置：标题栏已收到新标题");
+  for (const window of ["title", "other"]) assertListTitle(h, window, id, "A clear title");
+  const old = await list();
+  old.items[0].projections = { kind: "cached", asOfSeq: 9, values: { title: "Previously saved" } };
+  h.frames.length = 0;
+  stale.resolve(old);
+  await pending;
+  for (const window of ["title", "other"]) assertListTitle(h, window, id, "A clear title");
+
+  // 无水位兼容不是永久覆写：更晚发起并返回的列表可以确立新标题。
+  h.client.listSessions = list;
+  h.client.rows[0].projections = { kind: "cached", asOfSeq: 10, values: { title: "Saved later" } };
+  await titleHost.refreshSessions();
+  for (const window of ["title", "other"]) assertListTitle(h, window, id, "Saved later");
+}
+
+function assertListTitle(h: Harness, window: string, id: string, title: string | undefined, archived = false): void {
+  const key = archived ? "archivedSessions" : "sessions";
+  const history = historyFor(h.frames, window)?.[key] as { id: string; title: string }[] | undefined;
+  assert.strictEqual(history?.find((row) => row.id === id)?.title, title, `${window}：历史抽屉标题`);
+  const list = h.frames.findLast(({ target, frame }) => target === window && frame.type === key);
+  const rows = list?.frame.sessions as { id: string; title: string }[] | undefined;
+  assert.strictEqual(rows?.find((row) => row.id === id)?.title, title, `${window}：自动化目标目录标题`);
+}
+
+// 真跟随回调：直播、快照重放与控制流重叠时只推一次最终值，且不刷整个 session/list。
+{
+  const id = "titled-live";
+  const peer = "titled-peer";
+  const remote = "titled-outside-directory";
+  const child = "titled-child";
+  const archived = "titled-archived";
+  const h = makeHarness([
+    { sessionId: id, cwd: DIR_A }, { sessionId: peer, cwd: DIR_A }, { sessionId: remote, cwd: DIR_B },
+    { sessionId: child, cwd: DIR_A, origin: "subagent", parentSessionId: id }, { sessionId: archived, cwd: DIR_A },
+  ]);
+  const titleHost = h.c as Internals & {
+    scopes: Map<string, SessionScope>;
+    openScopeFollow(scope: SessionScope): void;
+    invalidateSubagentCatalogs(): void;
+    rememberDeleted(id: string): void;
+    refreshSessions(): Promise<void>;
+  };
+  h.c.archivedSessionIds.add(archived);
+  await bindAndRefresh(h, "live");
+  for (const [window, session] of [["live", id], ["peer", peer], ["elsewhere", remote]]) {
+    h.c.bindView(window);
+    await open(h, window, session);
+  }
+  const follow = h.client.followers.get(id);
+  assert.ok(follow);
+  const event = (seq: number, title: string): SessionHistoryRecord => ({
+    type: "event", event: { type: "session/title", seq, time: seq, data: { title } },
+  });
+  const snapshot = (asOfSeq: number, records: SessionHistoryRecord[], title?: string): SessionFollowFrame => ({
+    type: "snapshot", header: { id, version: 1, createdAt: 1 }, cursor: asOfSeq, hasMore: true, records,
+    projections: { asOfSeq, values: title ? { title } : {} },
+  });
+  const projection = (sessionId: string, seq: number, value: string) =>
+    h.client.control({ type: "projection", sessionId, key: "title", seq, value });
+  const checkVisible = (title: string) => {
+    for (const window of ["live", "peer"]) assertListTitle(h, window, id, title);
+    assertListTitle(h, "elsewhere", id, undefined);
+    const header = titleHost.snapshotFor("live").session as { title: string };
+    assert.equal(header.title, title);
+  };
+  const requests = h.client.calls.filter((call) => call === "session/list").length;
+  h.frames.length = 0;
+  follow(event(10, "Live title"));
+  checkVisible("Live title");
+  h.frames.length = 0;
+  projection(id, 10, "Live title");
+  follow(snapshot(9, [event(8, "Older replay")], "Older projection"));
+  projection(id, 11, "Live title");
+  assert.ok(!h.frames.some(({ frame }) => frame.type === "sessions" || frame.type === "archivedSessions"), "重复、陈旧或值未变的标题不重推列表");
+  assert.equal((titleHost.snapshotFor("live").session as { title: string }).title, "Live title");
+  projection(id, 12, "");
+  projection(id, 12, "Same seq replay");
+  assert.equal((titleHost.snapshotFor("live").session as { title: string }).title, "Live title", "坏值经过投影摄入，不可在同水位重新读 raw 标题");
+
+  h.frames.length = 0;
+  follow(snapshot(15, [event(13, "Replay title"), event(14, "Another event")], "Snapshot title"));
+  checkVisible("Snapshot title");
+  assert.equal(h.frames.filter(({ target, frame }) => target === "live" && frame.type === "sessions").length, 1);
+  h.frames.length = 0;
+  follow(snapshot(18, [event(17, "Durable-only replay")]));
+  checkVisible("Durable-only replay");
+  projection(id, 19, "Renamed title");
+  checkVisible("Renamed title");
+
+  // 归档行只在各窗口的归档列表，未打开会话也能从控制流取标题，子代理不进主列表。
+  h.frames.length = 0;
+  projection(archived, 20, "Archived title");
+  assertListTitle(h, "peer", archived, "Archived title", true);
+  assertListTitle(h, "peer", archived, undefined);
+  h.frames.length = 0;
+  projection(child, 21, "Child title");
+  assert.ok(!h.frames.some(({ frame }) => frame.type === "sessions" || frame.type === "archivedSessions"));
+  assert.equal(h.client.calls.filter((call) => call === "session/list").length, requests);
+
+  h.frames.length = 0;
+  await h.c.handle({ type: "ready" }, "peer");
+  assertListTitle(h, "peer", id, "Renamed title");
+  assert.ok(h.frames.every(({ target, frame }) => frame.type !== "sessions" || target === "peer"));
+  assert.equal(h.client.calls.filter((call) => call === "session/list").length, requests);
+
+  h.client.rows[0].projections = { kind: "cached", asOfSeq: 500, values: { title: "Stale on disk" } };
+  await titleHost.refreshSessions();
+  checkVisible("Renamed title");
+  h.client.rows[0].projections = { kind: "sequenced", asOfSeq: 20, values: { title: "New list title" } };
+  await titleHost.refreshSessions();
+  checkVisible("New list title");
+
+  const scope = titleHost.scopes.get(id);
+  assert.ok(scope);
+  titleHost.invalidateSubagentCatalogs();
+  titleHost.openScopeFollow(scope);
+  h.frames.length = 0;
+  follow(event(999, "Retired stream"));
+  h.client.followers.get(id)?.(snapshot(2, [], "Reconnected snapshot"));
+  checkVisible("Reconnected snapshot");
+
+  h.frames.length = 0;
+  h.client.control({ type: "baseline", value: { projections: {
+    [id]: { asOfSeq: 3, values: { title: "Reconnected title" } },
+    [peer]: { asOfSeq: 1, values: { title: "Peer baseline" } },
+    [archived]: { asOfSeq: 1, values: { title: "Archive baseline" } },
+  } } });
+  // 当前 fake 的控制回调仍属于换代前，和旧 follow 一样应被丢弃。
+  assert.equal(h.frames.length, 0);
+  await open(h, "late", archived); // 建域重开控制流，但不触发 session/list。
+  h.frames.length = 0;
+  h.client.control({ type: "baseline", value: { projections: {
+    [id]: { asOfSeq: 3, values: { title: "Reconnected title" } },
+    [peer]: { asOfSeq: 1, values: { title: "Peer baseline" } },
+    [archived]: { asOfSeq: 1, values: { title: "Archive baseline" } },
+  } } });
+  checkVisible("Reconnected title");
+  assertListTitle(h, "peer", peer, "Peer baseline");
+  assertListTitle(h, "peer", archived, "Archive baseline", true);
+  assert.equal(h.frames.filter(({ target, frame }) => target === "peer" && frame.type === "sessions").length, 1, "baseline 多个标题变化只推一次列表");
+
+  titleHost.rememberDeleted(id);
+  await titleHost.refreshSessions();
+  h.client.followers.get(id)?.(event(80, "Deleted title"));
+  for (const window of ["live", "peer"]) assertListTitle(h, window, id, undefined);
 }
 
 console.log("historyDirectory: late-binding assertions passed");

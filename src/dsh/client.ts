@@ -1385,7 +1385,7 @@ export interface SessionSummaryWire {
   parentSessionId?: string;
   origin?: string;
   agentPreset?: string;
-  projections?: { asOfSeq: number; values: Record<string, unknown> };
+  projections?: { kind?: "cached" | "sequenced"; asOfSeq: number; values: Record<string, unknown> };
 }
 
 /**
