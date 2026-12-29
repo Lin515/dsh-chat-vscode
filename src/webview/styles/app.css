@@ -35,6 +35,7 @@
 /* ============================ header ============================ */
 
 .header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: calc(2 * var(--dp));
@@ -47,6 +48,7 @@
 .header-brand {
   display: flex;
   align-items: center;
+  flex: none;
   min-width: 0;
   margin-right: calc(4 * var(--dp));
   color: var(--description);
@@ -61,14 +63,14 @@
   max-width: 40vw;
 }
 
-/* 静态标签：只取短名所需的宽度；窄栏优先保留短名，但长名仍可收缩。 */
+/* 目录按封顶后的实测宽度整项显隐；超长名称在标签内部省略。 */
 .header-dir {
   display: inline-flex;
   align-items: center;
   gap: calc(4 * var(--dp));
-  flex: 0 0.35 auto;
+  flex: none;
   min-width: 0;
-  max-width: min(36%, calc(160 * var(--dp)));
+  max-width: calc(160 * var(--dp));
   margin-inline-start: calc(4 * var(--dp));
   padding: calc(2 * var(--dp)) calc(5 * var(--dp));
   overflow: hidden;
@@ -90,12 +92,11 @@
   white-space: nowrap;
 }
 
-/* 已有会话、归属明确时目录标签是只读详情入口（不是目录切换器）。锚点沿用
-   静态标签的收缩宽度；详情浮层固定到视口内，窄侧栏不随标签位置向右溢出。 */
+/* 已有会话、归属明确时目录标签是只读详情入口（不是目录切换器）。详情浮层固定到视口内。 */
 .header-dir-anchor {
-  flex: 0 0.35 auto;
+  flex: none;
   min-width: 0;
-  max-width: min(36%, calc(160 * var(--dp)));
+  max-width: calc(160 * var(--dp));
   margin-inline-start: calc(4 * var(--dp));
 }
 
@@ -268,17 +269,14 @@ button.icon-btn.is-copied:hover {
 
 /* -------- 标题上的会话切换（用户 2026-10-20 口径）--------
    有子代理时标题本身变成切换入口：点击展开「顶层会话 + 子代理树」的定宽清单，
-   再点关闭；标题后的计数提示保留。 */
+   再点关闭。计数是独立的可收起项。 */
 
-/* 标题 + 计数的定位壳：弹出清单相对它左对齐 */
+/* 标题的定位壳：弹出清单相对它左对齐 */
 .header-title-group {
   position: relative;
   display: inline-flex;
   align-items: center;
-  /* 8dp 而不是 4dp：计数前的运行圆点带 6dp 常驻光晕，标题按钮又有 5dp 右内边距，
-     4dp 时悬停底色压到光晕左缘，看着像标题的可点区域盖住了圆点（用户 2026-10-20 口径） */
-  gap: calc(8 * var(--dp));
-  min-width: 0;
+  min-width: calc(25 * var(--dp));
   max-width: 50vw;
 }
 
@@ -333,20 +331,29 @@ button.header-title.is-switcher > svg.is-open {
   display: inline-flex;
   align-items: center;
   gap: calc(4 * var(--dp));
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
+  /* 留出运行圆点的常驻光晕，避免标题的悬停底色盖到它。 */
+  margin-inline-start: calc(7 * var(--dp));
   white-space: nowrap;
   font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 
-/* 计数文字自己收缩并省略；圆点（连同光晕）不受影响 */
 .header-subagent-count-text {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 与底栏共用零尺寸裁切层；副本取自然宽度，不参与可见顶栏的布局。 */
+.header-fit-measure > :is(.header-title, .header-dir, .header-subagent-count) {
+  display: inline-flex;
+  width: max-content;
+}
+
+/* 短标题保留原宽，长标题给可选项让位前先保留一段可辨识的文字。 */
+.header-title-group .header-title.header-title-budget {
+  max-width: min(8em, 40vw);
+  min-width: calc(25 * var(--dp));
+  margin-inline-start: 0;
 }
 
 /* 弹出的目录列表：官方 .menu 的定宽皮肤（336px、大圆角、投影），向下展开。
@@ -4219,21 +4226,11 @@ button.changes-card-head:hover .changes-card-chevron,
 }
 
 /* ============================ 迷你模式（窄边栏收成图标条） ============================
-   .app 宽度 < 220px 时进入：聊天列表、头部按钮、发送栏全部收成图标条，
+   .app 宽度 < 220dp 时进入：聊天列表与发送栏收成图标条，顶栏只调整间距，
    避免文字被裁半的「一层底一层」；宽度回到 ≥232px 恢复（滞回防抖动）。
    拖到 VS Code 侧栏最小宽度时由 VS Code 原生收起成图标条。 */
 
-/* 头部：收成品牌 + 新建 + 历史（其余按钮隐藏），标题用图标表示未命名 */
-.app.is-mini .header-title-group {
-  display: none;
-}
-/* 迷你模式只留图标按钮，和标题一起收起只读目录标签。 */
-.app.is-mini .header-dir {
-  display: none;
-}
-.app.is-mini .header-dir-anchor {
-  display: none;
-}
+/* 非顶栏按钮沿用原有的迷你模式规则；顶栏由独立的实测宽度分配控制。 */
 .app.is-mini .icon-btn[data-mini="hide"] {
   display: none;
 }
@@ -5344,6 +5341,7 @@ textarea.composer-input {
       量出来的就不是「自然宽度」了。
    visibility: hidden 让它不进无障碍树、也不吃 Tab 焦点（所以里面那份按钮副本
    不会被键盘选中）。 */
+.header-fit-measure,
 .composer-measure {
   position: absolute;
   left: 0;

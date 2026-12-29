@@ -2117,12 +2117,13 @@ console.log("styles: 失联横幅与新增窄栏元素的可收窄 / 截断语�
   // 头部那颗按钮：会话 ⇄ 轨迹共用一个开关，且轨迹视图下迷你模式也必须留着
   // （它是唯一的退路，收起来就出不来了）
   assert.ok(
-    /\{state\.panel === "trajectory" \? <IconChat size=\{15\} \/> : <IconTrajectory size=\{15\} \/>\}/.test(flatApp),
+    /\{inTrajectory \? <IconChat size=\{15\} \/> : <IconTrajectory size=\{15\} \/>\}/.test(flatApp),
     "头部按钮要在轨迹视图下换成会话图标（点它回来），会话视图下才是轨迹图标",
   );
   assert.ok(
-    /data-mini=\{state\.panel === "trajectory" \? undefined : "hide"\}/.test(flatApp),
-    "轨迹视图下那颗按钮不能被迷你模式收起——它是回到会话的唯一入口",
+    /\{inTrajectory \|\| shown\.has\("trajectory"\) \?/.test(flatApp) &&
+      /data-header-fit=\{inTrajectory \? "required" : undefined\}/.test(flatApp),
+    "会话中的轨迹入口按宽度收起；轨迹视图下必须保留返回会话按钮并预留宽度",
   );
 }
 console.log("styles: 轨迹整页切换、加载更早在时间线左端 ✓");

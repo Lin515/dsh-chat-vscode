@@ -1,5 +1,5 @@
 /**
- * 底部工具栏的按优先级分配：`src/webview/toolbarFit.ts` 的纯函数断言。
+ * 顶栏与底部工具栏的按优先级分配：`src/webview/toolbarFit.ts` 的纯函数断言。
  *
  * 这套逻辑没有写死的像素阈值（宽度是界面实测出来的），所以「多宽该显示谁」
  * 在无头环境里没法靠渲染验证；能钉住、也正是最容易改错的是**分配规则**本身：
@@ -15,9 +15,39 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { applyToolbarPreferenceAction, DEFAULT_TOOLBAR_PREFERENCE, normalizeToolbarPreference } from "../src/shared/toolbarPreference";
-import { createFitAnchor, pickVariants, toolbarAvailableWidth, toolbarOrder, type FitObserver, type ToolbarVariant } from "../src/webview/toolbarFit";
+import { createFitAnchor, pickHeaderOptions, pickVariants, toolbarAvailableWidth, toolbarOrder, type FitObserver, type ToolbarVariant } from "../src/webview/toolbarFit";
 
 const BAR_ORDER = toolbarOrder(DEFAULT_TOOLBAR_PREFERENCE.enabled, () => true);
+
+// 用实测宽度的样本推导顶栏边界；各档间恰好一个间距，首项前没有间距。
+{
+  const required = [12, 72, 0, 24, 24, 24, 24];
+  const optional = new Map([["workspace", 66], ["subagent-count", 38], ["trajectory", 24]]);
+  const gap = 2;
+  const base = required.reduce((sum, width) => sum + width, 0) + (required.length - 1) * gap;
+  const trajectory = base + 24 + gap;
+  const count = trajectory + 38 + gap;
+  const all = count + 66 + gap;
+  const shown = (width: number) => [...pickHeaderOptions(required, optional, width, gap)];
+  assert.deepEqual(shown(all), ["trajectory", "subagent-count", "workspace"]);
+  assert.deepEqual(shown(all - 1), ["trajectory", "subagent-count"], "缩窄先隐藏工作区");
+  assert.deepEqual(shown(count - 1), ["trajectory"], "其次隐藏子代理计数");
+  assert.deepEqual(shown(trajectory - 1), [], "最后隐藏轨迹入口");
+  assert.deepEqual(shown(0), [], "极窄时没有可选项，保底入口由顶栏始终渲染");
+  assert.deepEqual(
+    [...pickHeaderOptions(required, new Map([["trajectory", 24]]), base + 24 + gap, gap)],
+    ["trajectory"], "没有工作区或计数时不占宽，也不阻挡轨迹",
+  );
+  assert.deepEqual(
+    [...pickHeaderOptions(required, new Map([["trajectory", 24], ["workspace", 12]]), trajectory + 12 + gap, gap)],
+    ["trajectory", "workspace"], "没有计数时跳过该档，空间够就显示工作区",
+  );
+  assert.deepEqual(
+    [...pickHeaderOptions(required, new Map([["trajectory", 24], ["subagent-count", 38], ["workspace", 12]]), trajectory + 12 + gap, gap)],
+    ["trajectory"], "计数存在但装不下时，不用优先级更低的工作区填空",
+  );
+}
+console.log("toolbarFit: 顶栏显示优先级、宽度边界与无数据跳过 ✓");
 
 /** 一份贴近真实的宽度样本（px）：模型名较长、权限文字是中文口径。
  *

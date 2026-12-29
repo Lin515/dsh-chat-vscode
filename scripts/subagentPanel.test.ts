@@ -43,10 +43,11 @@ const css = read("src", "webview", "styles", "app.css");
     !/SubagentsPanel|SubagentTranscriptPanel/.test(panels),
     "Panels.tsx 里不应再有两个子代理面板的实现（历史 / 后台任务仍在）",
   );
-  // 标题让位给 `SessionTitle`：它自带「标题 + 计数 + 展开清单」，仍然在弹性空隙之前
-  const titleAt = app.indexOf("<SessionTitle state={state} agentsBusy={agentsBusy} />");
+  // 标题与展开清单不随计数收起，仍然在弹性空隙之前。
+  const titleAt = app.indexOf("<SessionTitle state={state} tree={tree} />");
   const spacerAt = app.indexOf('<span className="header-spacer" />');
   assert.ok(titleAt > 0 && spacerAt > titleAt, "标题切换入口要挂在标题栏原位、弹性空隙之前");
+  assert.doesNotMatch(css, /\.app\.is-mini \.header-title-group/, "极窄时仍保留标题与切换入口");
   assert.ok(
     !/<SubagentNav/.test(app),
     "标题右侧的旧导航已删除：切换入口只在标题上",
@@ -54,8 +55,8 @@ const css = read("src", "webview", "styles", "app.css");
   // 标题后的计数提示保留（用户 2026-10-20 口径）
   assert.ok(
     /className="header-subagent-count"/.test(app) &&
-      /texts\.subagentCount\(count\)/.test(app),
-    "标题后要保留当前会话的子代理计数提示",
+      /texts\.subagentCount\(count\)/.test(app) && /countBody && shown\.has\("subagent-count"\)/.test(app),
+    "标题后的计数提示独立按宽度显隐",
   );
   // 有子代理时标题才可点：树为空且不是子代理页时保持纯文本
   assert.ok(
@@ -125,7 +126,7 @@ console.log("subagentPanel: 入口在标题上、计数保留、空树不可点 
   );
   // 计数 = 当前会话下面的**全部后代**（多层），不是只数直接下级
   assert.ok(
-    /const descendants = subagentDescendants\(sessionId, tree\?\.nodes \?\? \[\]\);/.test(app) &&
+    /const descendants = subagentDescendants\(state\.session\?\.id, tree\?\.nodes \?\? \[\]\);/.test(app) &&
       /const count = descendants\.length;/.test(app),
     "标题后的计数必须是当前会话的多层后代总数",
   );
@@ -147,20 +148,20 @@ console.log("subagentPanel: 入口在标题上、计数保留、空树不可点 
   // 标题与计数之间要留得下计数点的常驻光晕（用户 2026-10-20 口径）：
   // 4dp 时悬停底色会压到圆点左缘，看着像标题的可点区域盖住了圆点
   {
-    const group = /\.header-title-group\s*\{([\s\S]*?)\}/u.exec(css)?.[1] ?? "";
-    const gap = Number(/gap:\s*calc\((\d+) \* var\(--dp\)\)/u.exec(group)?.[1]);
-    assert.ok(gap >= 8, "标题与子代理计数之间至少留 8dp（要为运行圆点的 6dp 光晕让出空隙）");
+    const count = /\.header-subagent-count\s*\{([\s\S]*?)\}/u.exec(css)?.[1] ?? "";
+    const margin = Number(/margin-inline-start:\s*calc\((\d+) \* var\(--dp\)\)/u.exec(count)?.[1]);
+    assert.ok(margin >= 7, "计数外间距加上顶栏至少 1dp 的 gap，为运行圆点留出光晕空间");
   }
   // 光晕是圆点的 box-shadow：计数容器一裁就会在圆点左侧切出直边（用户报「像被切割」）。
-  // 间隙只负责别让标题压上来，裁切必须靠「容器不裁、只裁文字」解决。
+  // 计数整项显隐，不靠裁切文字或光晕释放空间。
   assert.ok(
     !/\.header-subagent-count\s*\{[^}]*overflow:\s*hidden/.test(css),
     "子代理计数容器不能 overflow: hidden（会裁掉运行圆点左侧的光晕，切出直边）",
   );
   assert.ok(
-    /\.header-subagent-count-text\s*\{[^}]*text-overflow:\s*ellipsis/.test(css) &&
-      /className="header-subagent-count-text">\{texts\.subagentCount\(count\)\}/.test(app),
-    "计数文字要单独包一层承担省略号，不能连圆点一起裁",
+    /\.header-subagent-count\s*\{[^}]*flex:\s*none/.test(css) &&
+      /className="header-subagent-count-text">\{countLabel\}/.test(app),
+    "计数使用完整文字宽度，空间不足时整项收起",
   );
   // 列表是「点了展开」的固定宽度菜单，不是每次渲染都挂着的浮层
   assert.ok(

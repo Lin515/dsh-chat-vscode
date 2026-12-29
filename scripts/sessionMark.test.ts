@@ -60,7 +60,7 @@ console.log("sessionMark: 单气泡与双气泡 SSR 轮廓、尺寸和装饰语�
 {
   const kindAt = app.indexOf("const markKind = sessionMarkKind(state);");
   const brandAt = app.indexOf('className="header-brand"');
-  const titleAt = app.indexOf("<SessionTitle state={state} agentsBusy={agentsBusy} />");
+  const titleAt = app.indexOf("<SessionTitle state={state} tree={tree} />");
   assert.ok(kindAt > 0 && brandAt > kindAt && titleAt > brandAt, "标识按当前会话类型渲染在标题前方");
   assert.match(app, /data-session-kind=\{markKind\}/);
   assert.match(app, /role="img"/);

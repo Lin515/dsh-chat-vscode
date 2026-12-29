@@ -79,6 +79,50 @@ import { MediaContext } from "./mediaContext";
 import { leaveReading } from "./readAloud";
 import { CommandLinksContext, type CommandMenuRequest } from "./commandLinks";
 import type { SubagentTreeView, SubagentView } from "../shared/chat";
+import { pickHeaderOptions, toolbarAvailableWidth, type HeaderOption } from "./toolbarFit";
+
+function useHeaderFit() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<ReadonlySet<HeaderOption>>(() => new Set());
+  const fit = useCallback(() => {
+    const header = ref.current;
+    if (!header) return;
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    const style = getComputedStyle(header);
+    const available = toolbarAvailableWidth({
+      isConnected: header.isConnected,
+      hasBox: header.getClientRects().length > 0,
+      clientWidth: header.clientWidth,
+      padLeft: px(style.paddingLeft),
+      padRight: px(style.paddingRight),
+    });
+    if (available === undefined) return;
+
+    // 弹性空位只占一个槽；尺寸取自不可收缩的常驻按钮和不参与排版的测量副本。
+    const required = [0];
+    const optional = new Map<string, number>();
+    for (const item of header.querySelectorAll<HTMLElement>("[data-header-fit], :scope > .more-actions")) {
+      const itemStyle = getComputedStyle(item);
+      const width = item.getBoundingClientRect().width + px(itemStyle.marginLeft) + px(itemStyle.marginRight);
+      const id = item.dataset.headerFit;
+      if (id === undefined || id === "required") required.push(width);
+      else optional.set(id, width);
+    }
+    const next = pickHeaderOptions(required, optional, available, px(style.columnGap));
+    setShown((previous) => previous.size === next.size && [...next].every((id) => previous.has(id)) ? previous : next);
+  }, []);
+
+  // 提交后重测文案/字号；观察固定的顶栏节点以处理侧栏拖动及宿主恢复显示。
+  useLayoutEffect(fit);
+  useEffect(() => {
+    const header = ref.current;
+    if (!header) return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [fit]);
+  return { ref, shown };
+}
 
 /**
  * 顶部只有一排图标按钮——Continue 的聊天页没有传统工具栏，
@@ -87,7 +131,7 @@ import type { SubagentTreeView, SubagentView } from "../shared/chat";
  * `MoreActions`）；前者只在侧栏与辅助栏会话中显示，编辑区标签组里的会话不显示。
  *
  * 子代理**没有**单独的按钮：切换入口在标题上（用户 2026-10-20 口径）——有子代理时
- * 标题可点，展开「顶层会话 + 多层子代理树」，标题后的计数提示保留；没有子代理时
+ * 标题可点，展开「顶层会话 + 多层子代理树」，计数提示随宽度收起；没有子代理时
  * 标题保持纯文本。见 `SessionTitle`。
  *
  * 这里曾经还有一颗**设置**按钮（自绘的 DSH 服务端设置面板）。它被删掉了：
@@ -103,6 +147,7 @@ function Header({
   dispatch: (action: Action) => void;
 }) {
   const texts = useTexts();
+  const { ref, shown } = useHeaderFit();
 
   const toggle = (panel: PanelKind, request?: () => void) => {
     const next = state.panel === panel ? "none" : panel;
@@ -118,11 +163,23 @@ function Header({
   const jobsSignal = jobsEntrySignal(state.jobs, state.schedules);
   const markKind = sessionMarkKind(state);
   const markLabel = markKind === "subagent" ? texts.sessionKindSubagent : texts.sessionKindMain;
+  const tree = state.subagentTree ?? fallbackSubagentTree(state);
+  const descendants = subagentDescendants(state.session?.id, tree?.nodes ?? []);
+  const count = descendants.length;
+  const countLabel = count > 0 ? texts.subagentCount(count) : undefined;
+  const countBody = countLabel ? (
+    <>
+      {agentsBusy || descendants.some((node) => node.activity === "running") ? <span className="dot dot-running" /> : null}
+      <span className="header-subagent-count-text">{countLabel}</span>
+    </>
+  ) : null;
+  const inTrajectory = state.panel === "trajectory";
 
   return (
-    <div className="header">
+    <div className="header" ref={ref}>
       <span
         className="header-brand"
+        data-header-fit="required"
         data-session-kind={markKind}
         role="img"
         aria-label={markLabel}
@@ -130,21 +187,29 @@ function Header({
       >
         <SessionMark kind={markKind} />
       </span>
-      {/* 标题本身就是切换入口（用户 2026-10-20 口径）：有子代理时变成可点击，
-          点击展开「顶层会话 + 多层子代理树」；标题后的计数仍在。 */}
-      <SessionTitle state={state} agentsBusy={agentsBusy} />
+      <SessionTitle state={state} tree={tree} />
+      {countBody ? (
+        <span className="header-fit-measure" aria-hidden="true">
+          <span className="header-subagent-count" data-header-fit="subagent-count">{countBody}</span>
+        </span>
+      ) : null}
+      {countBody && shown.has("subagent-count") ? (
+        <span className="header-subagent-count" title={countLabel}>{countBody}</span>
+      ) : null}
       {/* 只读的执行目录标签跟在标题（与子代理计数）之后。 */}
       <HeaderDir
         state={state}
+        shown={shown.has("workspace")}
         onManageWorkspace={(workspaceId) =>
           postUserAction({ type: "panel/open", panel: "workspaces", workspaceId })
         }
       />
       <span className="header-spacer" />
-      <button className="icon-btn" title={texts.newChat} onClick={() => postUserAction({ type: "newSession" })}>
+      <button data-header-fit="required" className="icon-btn" title={texts.newChat} onClick={() => postUserAction({ type: "newSession" })}>
         <IconPlus size={15} />
       </button>
       <button
+        data-header-fit="required"
         className={`icon-btn${state.panel === "history" ? " is-active" : ""}`}
         title={texts.history}
         onClick={() => toggle("history", () => postUserAction({ type: "listSessions" }))}
@@ -152,7 +217,7 @@ function Header({
         <IconHistory size={15} />
       </button>
       <button
-        data-mini="hide"
+        data-header-fit="required"
         className={`icon-btn${state.panel === "jobs" ? " is-active" : ""}${
           jobsSignal === "busy" ? " is-busy" : jobsSignal === "pending" ? " is-pending" : ""
         }`}
@@ -161,21 +226,22 @@ function Header({
       >
         <IconJobs size={15} />
       </button>
-      <button
-        // 轨迹是**整页**视图（不是抽屉），这颗按钮就是进出它的唯一开关：
-        // 会话视图下它是「轨迹」图标，切过去之后变成「会话」图标（点回来）。
-        // 它**不显示选中态**（用户 2026-09-15 口径）：轨迹视图下这颗按钮上画的是
-        // 「会话」图标，选中态属于**当前显示的那个视图**，而当前显示的是轨迹——
-        // 图标与选中态指的必须是同一件事，否则看着像「我现在在会话页」。
-        // 迷你模式下别的按钮都收起来，唯独这颗在轨迹视图里必须留着——
-        // 否则把侧栏拖窄之后就出不来了（`data-mini` 只在不显示轨迹时生效）。
-        data-mini={state.panel === "trajectory" ? undefined : "hide"}
-        className="icon-btn"
-        title={state.panel === "trajectory" ? texts.backToChat : texts.trajectory}
-        onClick={() => toggle("trajectory", () => postUserAction({ type: "listTrajectory" }))}
-      >
-        {state.panel === "trajectory" ? <IconChat size={15} /> : <IconTrajectory size={15} />}
-      </button>
+      {!inTrajectory ? (
+        <span className="header-fit-measure" aria-hidden="true">
+          <span className="icon-btn" data-header-fit="trajectory" />
+        </span>
+      ) : null}
+      {/* 轨迹是整页视图：「返回会话」是退路，进入后不再参与折叠，也不加选中态。 */}
+      {inTrajectory || shown.has("trajectory") ? (
+        <button
+          data-header-fit={inTrajectory ? "required" : undefined}
+          className="icon-btn"
+          title={inTrajectory ? texts.backToChat : texts.trajectory}
+          onClick={() => toggle("trajectory", () => postUserAction({ type: "listTrajectory" }))}
+        >
+          {inTrajectory ? <IconChat size={15} /> : <IconTrajectory size={15} />}
+        </button>
+      ) : null}
       {/* 最右侧常驻「更多操作」：扩展设置 / 特殊配置 / 消息通知 / 查看日志 /
           诊断信息 / 在编辑器中打开（仅侧栏与辅助栏）/ 按 `state.desktopConnected`
           二选一的「在浏览器打开 / 打开桌面端」。它不挂 `data-mini="hide"`，窄栏里
@@ -201,9 +267,11 @@ function Header({
  */
 function HeaderDir({
   state,
+  shown,
   onManageWorkspace,
 }: {
   state: AppState;
+  shown: boolean;
   onManageWorkspace?: (workspaceId?: string) => void;
 }) {
   const texts = useTexts();
@@ -217,6 +285,10 @@ function HeaderDir({
     (attribution && managementHasMultipleDirectories(management)
       ? managedSessionDirBadge(state)
       : undefined);
+  const visible = shown && !!badge;
+  useEffect(() => {
+    if (!visible) setOpenKey(undefined);
+  }, [visible]);
   if (!badge) return null;
   const title = [
     ...(badge.hostId ? [texts.sessionHost(badge.hostId)] : []),
@@ -231,11 +303,20 @@ function HeaderDir({
       <span className="header-dir-name">{badge.name}</span>
     </>
   );
+  const face = (
+    <span className="header-fit-measure" aria-hidden="true">
+      {attribution && onManageWorkspace
+        ? <button type="button" className="header-dir" data-header-fit="workspace">{body}</button>
+        : <span className="header-dir" data-header-fit="workspace">{body}</span>}
+    </span>
+  );
+  if (!visible) return face;
   if (!attribution || !onManageWorkspace) {
     return (
-      <span className="header-dir" title={title}>
-        {body}
-      </span>
+      <>
+        {face}
+        <span className="header-dir" title={title}>{body}</span>
+      </>
     );
   }
   const popoverKey = [
@@ -245,33 +326,36 @@ function HeaderDir({
   ].join("\u0000");
   const open = openKey === popoverKey;
   return (
-    <span className="anchor header-dir-anchor">
-      <button
-        type="button"
-        className={`header-dir${open ? " is-open" : ""}`}
-        title={title}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpenKey(open ? undefined : popoverKey)}
-      >
-        {body}
-      </button>
-      <Popover
-        open={open}
-        onClose={() => setOpenKey(undefined)}
-        align="center"
-        drop="down"
-        className="header-dir-popover"
-      >
-        <WorkspaceDirDetails
-          attribution={attribution}
-          onManage={(workspaceId) => {
-            setOpenKey(undefined);
-            onManageWorkspace(workspaceId);
-          }}
-        />
-      </Popover>
-    </span>
+    <>
+      {face}
+      <span className="anchor header-dir-anchor">
+        <button
+          type="button"
+          className={`header-dir${open ? " is-open" : ""}`}
+          title={title}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpenKey(open ? undefined : popoverKey)}
+        >
+          {body}
+        </button>
+        <Popover
+          open={open}
+          onClose={() => setOpenKey(undefined)}
+          align="center"
+          drop="down"
+          className="header-dir-popover"
+        >
+          <WorkspaceDirDetails
+            attribution={attribution}
+            onManage={(workspaceId) => {
+              setOpenKey(undefined);
+              onManageWorkspace(workspaceId);
+            }}
+          />
+        </Popover>
+      </span>
+    </>
   );
 }
 
@@ -434,7 +518,7 @@ function sessionTitleOf(state: AppState, currentNode: SubagentView | undefined, 
 }
 
 /**
- * 标题 + 子代理计数 = 会话切换入口（用户 2026-10-20 口径）。
+ * 标题是会话切换入口（用户 2026-10-20 口径），不依赖旁边的计数是否显示。
  *
  * - **有子代理时标题可点**（子代理页本来就在树里，也可点）：点击展开固定宽度的
  *   清单，再点标题关闭；点外部 / Esc 收起。开合只认点击，不搞悬停。
@@ -442,27 +526,21 @@ function sessionTitleOf(state: AppState, currentNode: SubagentView | undefined, 
  *   **子代理会话**（整棵多层树）。由顶层会话直接调用的子代理是第 1 层，与顶层
  *   会话行同级对齐；更深层逐级缩进。当前是顶层会话时不再重复列它自己；
  *   当前所在行加粗且不可再点。
- * - 标题后的计数是**当前会话下面全部子代理**（含多层后代），不是只数直接下级；
- *   有在跑的仍保留运行圆点。
  *
  * 展开那一刻补一次 `listSubagents`：服务端会话列表是跨域血缘与最新状态的权威
  * 来路（见宿主 `refreshSubagents`），打开菜单这一下就是「把最新的要一遍」。
  * **先后不靠这一次**：用户消息时间由 `api-session/activity` 实时记下
  * （宿主 `applySessionActivity`），菜单一打开就是排好的，不会再停约一秒才跳位。
  */
-function SessionTitle({ state, agentsBusy }: { state: AppState; agentsBusy: boolean }) {
+function SessionTitle({ state, tree }: { state: AppState; tree: SubagentTreeView | undefined }) {
   const texts = useTexts();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
   const sessionId = state.session?.id;
-  const tree = state.subagentTree ?? fallbackSubagentTree(state);
   const currentNode = subagentCurrentNode(sessionId, tree?.nodes ?? []);
   // 标题与清单里的当前行同源：优先用树里的 label（目录解析后的显示名），
   // 拿不到才退回会话标题
   const title = sessionTitleOf(state, currentNode, texts.untitled);
-  const descendants = subagentDescendants(sessionId, tree?.nodes ?? []);
-  const count = descendants.length;
-  const treeBusy = descendants.some((node) => node.activity === "running");
   const switchable = !!tree && (tree.nodes.length > 0 || !!state.subagent);
   // 计时时钟：只为一件事存在——菜单展开且确有运行行时每秒前进一次。关闭菜单、
   // 没有运行行或拿不到树就释放；已停止的行不读它（读投影的 through / settledMs）。
@@ -507,6 +585,14 @@ function SessionTitle({ state, agentsBusy }: { state: AppState; agentsBusy: bool
 
   return (
     <span ref={rootRef} className="header-title-group">
+      <span className="header-fit-measure" aria-hidden="true">
+        {switchable ? (
+          <button type="button" className="header-title is-switcher header-title-budget" data-header-fit="required">
+            <span className="header-title-text">{title}</span>
+            <IconChevronDown size={11} />
+          </button>
+        ) : <span className="header-title header-title-budget" data-header-fit="required">{title}</span>}
+      </span>
       {switchable ? (
         <button
           type="button"
@@ -526,14 +612,8 @@ function SessionTitle({ state, agentsBusy }: { state: AppState; agentsBusy: bool
         </button>
       ) : (
         // 侧栏容器名已经是「DSH Chat」，这里只放会话名，不再重复产品名
-        <span className="header-title">{title}</span>
+        <span className="header-title" title={title}>{title}</span>
       )}
-      {count > 0 ? (
-        <span className="header-subagent-count" title={texts.subagentCount(count)}>
-          {agentsBusy || treeBusy ? <span className="dot dot-running" /> : null}
-          <span className="header-subagent-count-text">{texts.subagentCount(count)}</span>
-        </span>
-      ) : null}
       {open && tree ? (
         <div className="subagent-menu" role="menu">
           <div className="subagent-menu-body">

@@ -1,5 +1,5 @@
 /**
- * 底部工具栏「按优先级 + **实测宽度**」决定这一帧显示哪些元素。
+ * 顶栏与底部工具栏用「按优先级 + **实测宽度**」决定这一帧显示哪些元素。
  *
  * ## 为什么不写死阈值
  *
@@ -103,6 +103,28 @@ export function pickVariants<T extends ToolbarVariant>(
     chosen.set(variant.slot, variant);
   }
   return chosen;
+}
+
+/** 从高到低的显示优先级：优先保留轨迹入口，工作区最先让位。 */
+const HEADER_DISPLAY_PRIORITY = ["trajectory", "subagent-count", "workspace"] as const;
+export type HeaderOption = (typeof HEADER_DISPLAY_PRIORITY)[number];
+
+export function pickHeaderOptions(
+  required: readonly number[],
+  optional: ReadonlyMap<string, number>,
+  available: number,
+  gap: number,
+): ReadonlySet<HeaderOption> {
+  const variants: ToolbarVariant[] = required.map((width, rank) => ({
+    slot: `required-${rank}`, level: "full", rank, width, pinned: true,
+  }));
+  for (const [index, slot] of HEADER_DISPLAY_PRIORITY.entries()) {
+    const width = optional.get(slot);
+    if (width !== undefined) variants.push({ slot, level: "full", rank: required.length + index, width });
+  }
+  // pickVariants 给每个新槽位都预留间距；顶栏第一项前没有间距。
+  const chosen = pickVariants(variants, available + gap, gap);
+  return new Set(HEADER_DISPLAY_PRIORITY.filter((id) => chosen.has(id)));
 }
 
 /* ============================ 量宽的触发与前置条件 ============================

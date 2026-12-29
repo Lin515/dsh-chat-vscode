@@ -157,7 +157,7 @@ console.log("activity: 投影目录 + 后台任务兜底 ✓");
   );
   // 子代理没有独立按钮：信号落在标题上的切换入口 / 计数提示（用户 2026-10-20 口径）
   assert.ok(
-    /<SessionTitle state=\{state\} agentsBusy=\{agentsBusy\} \/>/.test(app),
+    /<SessionTitle state=\{state\} tree=\{tree\} \/>/.test(app),
     "标题本身就是会话切换入口（无子代理时保持纯文本，不占位）",
   );
   assert.ok(
