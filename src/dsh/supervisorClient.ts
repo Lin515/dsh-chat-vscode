@@ -18,12 +18,15 @@ import {
   PING_INTERVAL_MS,
   acquireStartLock,
   clampIdleSec,
+  dropStaleStartLock,
+  lockHolder,
   readState,
   releaseStartLock,
   rendezvousPaths,
   supervisorDirectory,
   type SupervisorState,
 } from "./supervisorProtocol";
+import { isProcessAlive } from "./processRegistry";
 import { LineDecoder, decodeServerMessage, encodeMessage, type GoodbyeReason } from "./supervisorWire";
 
 /** 拉起 supervisor 的结果：成功（已写会合文件）或失败原因（人话，直接进界面/日志）。 */
@@ -236,8 +239,8 @@ export interface EnsureSupervisorResult {
 /**
  * 确保有 supervisor：读会合文件 → 有就返回；没有就**抢锁 + 拉起**。
  *
- * 抢不到锁说明别的窗口正在起：返回 `state: undefined, launched: false`，
- * 由上层轮询等待（不要在这里 sleep，上层才知道该等多久、要不要给界面反馈）。
+ * 其他窗口启动时等待它发布会合状态或释放锁，期间若持锁窗口退出则尝试接管。
+ * 已正常释放的锁不追抢：启动器返回时守护进程可能还没来得及发布。
  *
  * **这里只问"这一套还在不在"，不问"能不能就绪"**：正在退场的守护进程仍然存在，必须
  * 复用/等它，绝不能因为它不可用就另起第二套；退场状态是否可用由上层
@@ -269,8 +272,21 @@ export async function ensureSupervisor(options: {
   }
 
   if (!acquireStartLock(directory)) {
-    options.log("[supervisor] 启动锁被别的窗口持有，等它把会合文件写出来");
-    return { launched: false };
+    options.log("[supervisor] 正在核对其他窗口的启动锁");
+    while (true) {
+      if (dropStaleStartLock(directory, isProcessAlive)) {
+        options.log("[supervisor] 已回收退出窗口遗留的启动锁，重新竞争启动权");
+        if (!acquireStartLock(directory)) return { launched: false };
+        break;
+      }
+      if (lockHolder(directory) === undefined) return { launched: false };
+      await delay(START_DECISION_SETTLE_MS, undefined, { signal: options.signal }).catch(() => undefined);
+      if (options.signal?.aborted) return { launched: false };
+      const published = readState(directory);
+      const alive = published ? await options.exists(published) : false;
+      if (options.signal?.aborted) return { launched: false };
+      if (published && alive) return { state: published, launched: false };
+    }
   }
   try {
     // 抢到锁后再读一次：可能在抢锁前的几毫秒里别人已经写好了

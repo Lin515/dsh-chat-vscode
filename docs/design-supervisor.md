@@ -54,7 +54,7 @@ VS Code 窗口 B ──控制 socket──┘        │
 ```
 
 1. supervisor 活着时先接 socket，再等可用状态。控制连接本身表示使用，DSH 已退出时 supervisor 也据此决定重启它；不能因 HTTP 暂不可达就另起一套。
-2. supervisor 不存在且本次允许启动时抢独占锁；赢家启动，其他窗口读取同一会合文件等待。
+2. supervisor 不存在且本次允许启动时抢独占锁；赢家启动，其他窗口读取同一会合文件等待。启动锁属于扩展宿主，不是守护进程。若窗口在发布会合状态前退出，竞争方仅在系统明确报告持锁 PID 已不存在时，按 PID 与加锁时间核对原锁、互斥回收并重新抢锁。活锁、无法核实的锁均不按年龄清理；正常释放后等待已启动的守护进程发布状态。
 3. supervisor 先监听、发布 starting，再启动 DSH；解析官方公告行 `dsh web: http(s)://…/?token=…` 后发布地址 / token。公告行是地址与令牌的唯一真相。
 4. 发现 `stopping` 的启动入口先等旧世代退场，具体上限见「等待与时间边界」。不能把退场中的后台当成可用，也不能因等不及而另起第二套。等待期间的每轮就绪检查也须排除 `stopping`；「不能就绪」不等于「可以另起后台」，启动锁内的复查同样不能把仍活着的退场世代当成不存在。
 
@@ -225,7 +225,7 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 | 资源 | 用途 |
 |---|---|
 | `supervisor.json` | version、PID、baseUrl、token、command、idleSec、socket、启动时刻、starting 与 stopping；tmp + rename 原子写 |
-| `supervisor.lock` | `wx` 独占启动锁，验证持有者身份后才清孤儿锁 |
+| `supervisor.lock` | 硬链接独占启动锁，验证持有者已退出且锁未换代后才清孤儿锁 |
 | `supervisor.log` | supervisor 与 DSH 输出，窗口不在时仍可诊断 |
 | socket | 非 Windows 为分组内 `sup.sock`，Windows 为 `\\.\pipe\dsh-chat-<分组>`；残留先探活，不盲删 |
 

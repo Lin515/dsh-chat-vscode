@@ -388,9 +388,16 @@ function stateOf(patch: Record<string, unknown> = {}) {
   writeFileSync(join(dir, "supervisor.lock"), "999999 1700000000000", "utf8");
   check("持有者还活着 → 不动手（拿不到证据时不动，沿用 isKillable 纪律）", !dropStaleStartLock(dir, () => true) && lockHolder(dir) === 999999);
 
-  // 内容坏掉的锁：按"无主"回收
+  // 查询期间锁换代（同 PID 但获得时间不同），不能删掉后来者。
+  const replaced = dropStaleStartLock(dir, () => {
+    writeFileSync(join(dir, "supervisor.lock"), "999999 1700000000001", "utf8");
+    return false;
+  });
+  check("核对期间换代 → 不删除新锁", !replaced && lockHolder(dir) === 999999);
+
+  // 锁不可识别时没有肯定的持有者退出证据。
   writeFileSync(join(dir, "supervisor.lock"), "", "utf8");
-  check("内容坏掉 → 按无主回收", dropStaleStartLock(dir, () => true) && lockHolder(dir) === undefined);
+  check("内容坏掉 → 不误删", !dropStaleStartLock(dir, () => false) && !acquireStartLock(dir));
 
   rmSync(dir, { recursive: true, force: true });
 }

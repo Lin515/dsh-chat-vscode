@@ -18,14 +18,14 @@
 import { spawnSync } from "node:child_process";
 import { connect } from "node:net";
 
-/** 进程是否还活着（活着但无权限访问也算活着）。 */
+/** 有效 PID 仅在系统明确报告进程不存在时判死；权限不足或其他查询失败按存活保护。 */
 export function isProcessAlive(pid: number | undefined): boolean {
   if (typeof pid !== "number" || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
 

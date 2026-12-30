@@ -449,15 +449,21 @@ export function acquireStartLock(directory: string): boolean {
   }
 }
 
-/** 锁的持有者 pid（读不到返回 undefined）。 */
-export function lockHolder(directory: string): number | undefined {
+/** 只认启动器写出的完整世代。读不到锁或记录损坏时没有回收依据。 */
+function startLock(directory: string): { pid: number; generation: string } | undefined {
   try {
-    const text = readFileSync(lockFileIn(directory), "utf8");
-    const pid = Number(text.trim().split(/\s+/)[0]);
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+    const generation = readFileSync(lockFileIn(directory), "utf8").trim();
+    const match = /^([1-9]\d{0,9}) [1-9]\d{0,15}$/.exec(generation);
+    if (!match) return undefined;
+    const pid = Number(match[1]);
+    return pid <= 0x7fffffff ? { pid, generation } : undefined;
   } catch {
     return undefined;
   }
+}
+
+export function lockHolder(directory: string): number | undefined {
+  return startLock(directory)?.pid;
 }
 
 /** 释放锁（只删自己持有的那把：持有者不是自己时不动手）。 */
@@ -473,23 +479,23 @@ export function releaseStartLock(directory: string): void {
 /**
  * 清掉**已经无效**的锁（持有者进程不在了）。
  *
- * `alive` 由调用方注入（宿主里是异步的进程表查询；断言里可以给假的）：
- * 拿不到证据时**不动手**——这是本仓库的既有纪律（见 `isKillable` 的教训）。
+ * 两个窗口可能同时看见同一把残留锁。以旧世代专用的硬链接串行回收，取得后再核对
+ * 世代，防止后来的回收者把先到窗口新取得的启动锁一并删掉。回收不授予启动权。
  */
 export function dropStaleStartLock(directory: string, alive: (pid: number) => boolean): boolean {
-  const holder = lockHolder(directory);
-  if (holder === undefined) {
-    try {
-      rmSync(lockFileIn(directory), { force: true });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  if (alive(holder)) return false;
+  const lock = startLock(directory);
+  if (!lock || alive(lock.pid)) return false;
+  const path = lockFileIn(directory);
+  const claim = `${path}.reap-${lock.generation.replace(" ", "-")}`;
   try {
-    rmSync(lockFileIn(directory), { force: true });
-    return true;
+    linkSync(path, claim);
+    try {
+      if (startLock(directory)?.generation !== lock.generation) return false;
+      rmSync(path);
+      return true;
+    } finally {
+      try { rmSync(claim, { force: true }); } catch { /* 旧世代的标记不影响新锁。 */ }
+    }
   } catch {
     return false;
   }

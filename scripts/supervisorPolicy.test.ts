@@ -40,7 +40,7 @@
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createServer, type Server, type Socket } from "node:net";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // 纯协议模块（只 `import type` 会合协议，运行时不读环境变量），可以静态引入
@@ -361,6 +361,42 @@ function notReadyDesktopLab(
 }
 
 try {
+  // 窗口在写会合文件之前退出，后开的窗口不能永远等一个已经消失的启动者。
+  {
+    const group = "policy-orphaned-start";
+    const directory = supervisorDirectory(group);
+    const exited = spawnSync(process.execPath, ["-e", ""], { windowsHide: true });
+    assert.ok(exited.pid > 0 && exited.status === 0);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "supervisor.lock"), `${exited.pid} ${Date.now()}`);
+    const launcher = fakeLauncher(() => publishState(group, { baseUrl: background.baseUrl, token: "fresh" }));
+    const manager = makeManager(group, false, launcher.launcher);
+    managers.push(manager);
+    const cancel = setTimeout(() => manager.cancelWaiting(), 2_000);
+    const ready = await manager.ensure({ target: "internal", start: true }).then(() => true, () => false);
+    clearTimeout(cancel);
+    check("启动者已退出且无会合文件 → 显式启动接管残留锁并就绪", ready && launcher.calls() === 1, `calls=${launcher.calls()}`);
+    manager.dispose();
+  }
+
+  // 另一个窗口仍持锁时，取消等待不能释放它的锁；它发布后只能复用。
+  {
+    const group = "policy-live-start-lock";
+    const directory = supervisorDirectory(group);
+    assert.ok(acquireStartLock(directory));
+    const launcher = fakeLauncher();
+    const options = { group, command: "dsh web", launcher: launcher.launcher, log: () => undefined, exists: async () => true };
+    const cancel = new AbortController();
+    const waiting = ensureSupervisor({ ...options, signal: cancel.signal });
+    cancel.abort();
+    check("等待活锁可取消且不抢锁", !(await waiting).launched && !acquireStartLock(directory));
+    const peer = ensureSupervisor(options);
+    publishState(group, { baseUrl: background.baseUrl, token: "peer" });
+    const result = await peer;
+    check("持锁者发布后只接入，竞争窗口不启动", result.state?.token === "peer" && launcher.calls() === 0);
+    releaseStartLock(directory);
+  }
+
   // PID 仍在但已经属于其他程序：旧状态不得挡住显式启动，也不能因旧端口可达而报运行中。
   {
     const group = "policy-reused-pid";
