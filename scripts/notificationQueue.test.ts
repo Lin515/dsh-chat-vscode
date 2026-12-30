@@ -14,7 +14,7 @@
  * 5. 容量：已确认保留 500、未确认不淘汰；
  * 6. 多视图：一次发生只算一次、镜像按视图隔离、确认跨视图同步、视图关闭重绑后仍在；
  * 7. 界面本地复制失败：归属校验 + 每窗口请求号水位（畸形帧不污染）；
- * 8. 执行目录：只有 live 且真的换了目录才通知（开帧 / baseline / null / 同水位静默）；
+ * 8. 执行目录：投影按水位下发，真实变化也不产生通知；
  * 9. 命令接线：没有活动窗口时唤起主侧栏，**只**由主侧栏 ready 消费并只向它开抽屉。
  *
  * 运行：npm test（已登记在 esbuild.scripts.mjs 的 entries 里）
@@ -517,7 +517,7 @@ async function open(h: Harness, viewId: string, sessionId: string): Promise<void
   console.log("  ✓ 复制失败：归属校验先于水位、重复不累加、畸形帧不污染、ready 重置水位");
 }
 
-// ---------- 8. 执行目录：只有 live 真实变更才通知 ----------
+// ---------- 8. 执行目录：投影照常更新，不占用通知队列 ----------
 {
   const h = harness();
   await open(h, "v1", S1);
@@ -547,34 +547,24 @@ async function open(h: Harness, viewId: string, sessionId: string): Promise<void
   });
   assert.deepStrictEqual(textsOf(h, "v1"), [], "baseline 改值也静默（历史重放 / 重连不算实际变化）");
 
-  // live 增量：真的换了目录 → 绿色通知，只一次
-  h.c.onControlFrame({ type: "projection", sessionId: S1, key: "workingDirectory", value: dirA, seq: 20 });
-  assert.deepStrictEqual(textsOf(h, "v1"), [`@executionDirChanged:${dirA}`], "live 真实变更出绿色通知");
-  assert.strictEqual(mirrorOf(h, "v1")[0].level, "info", "执行目录变化是绿色（info）");
-  assert.strictEqual(h.c.notifications.pendingCount(), 1, "只一条");
+  h.frames.length = 0;
+  const update = (seq: number, value: string | null) =>
+    h.c.onControlFrame({ type: "projection", sessionId: S1, key: "workingDirectory", value, seq });
+  update(20, dirA);
+  update(20, dirB); // 同水位即使携带不同值也不能覆盖
+  update(21, dirA); // 同值不重复下发
+  update(22, null);
+  update(23, dirB);
 
-  // 同一条 live 帧重发（相同水位）：投影存储拒掉，不派发 → 不新增
-  h.c.onControlFrame({ type: "projection", sessionId: S1, key: "workingDirectory", value: dirA, seq: 20 });
-  assert.strictEqual(h.c.notifications.pendingCount(), 1, "同水位重发不新增");
-  assert.strictEqual(h.c.notifications.visible(S1)[0].count, 1, "同水位重发不累加");
-
-  // live 同一个目录但水位更新：值没变 → 不出通知
-  h.c.onControlFrame({ type: "projection", sessionId: S1, key: "workingDirectory", value: dirA, seq: 21 });
-  assert.strictEqual(h.c.notifications.visible(S1)[0].count, 1, "值没变（水位更新）不新增");
-
-  // live 清空（null）：不是「改到了某个目录」→ 不出通知
-  h.c.onControlFrame({ type: "projection", sessionId: S1, key: "workingDirectory", value: null, seq: 22 });
-  assert.strictEqual(h.c.notifications.pendingCount(), 1, "null 清空不出通知");
-
-  // 清空之后又一次 live 值（与创建目录不同）＝真实变化 → 出通知
-  h.c.onControlFrame({ type: "projection", sessionId: S1, key: "workingDirectory", value: dirB, seq: 23 });
-  assert.strictEqual(h.c.notifications.pendingCount(), 2, "清空后再次落到别的目录是真实变化");
-  assert.deepStrictEqual(
-    h.c.notifications.visible(S1).map((notice) => notice.text),
-    [`@executionDirChanged:${dirB}`, `@executionDirChanged:${dirA}`],
-    "按最近发生排序",
-  );
-  console.log("  ✓ 执行目录：baseline/重铺/同值/null 静默，live 真实变更只出一次");
+  const directories = h.frames.flatMap(({ target, frame }) => {
+    const patch = frame.patch as { workingDirectory?: string | null } | undefined;
+    return target === "v1" && patch && "workingDirectory" in patch ? [patch.workingDirectory] : [];
+  });
+  assert.deepStrictEqual(directories, [dirA, null, dirB], "只下发已接纳的目录变化与清空");
+  assert.deepStrictEqual(h.c.notifications.visible(S1), [], "真实变更也不写入历史");
+  assert.strictEqual(h.c.notifications.pendingCount(), 0);
+  assert.deepStrictEqual(textsOf(h, "v1"), []);
+  console.log("  ✓ 执行目录：重铺、变更、重发和清空均静默，目录更新仍按水位下发");
 }
 
 // ---------- 9. 命令接线：没有活动窗口 → 唤起主侧栏，只由主侧栏消费 ----------

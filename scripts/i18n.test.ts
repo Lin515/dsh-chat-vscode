@@ -140,8 +140,6 @@ const HOST_MARKERS: string[] = [
   "imageSaveFailed",
   // 界面本地复制图片失败（webview 报 `reportImageCopyFailure`，宿主入通知队列）
   "imageCopyFailed",
-  // 执行目录真实变更（绿色通知；初始投影 / 历史重放 / 重连重铺都不发）
-  "executionDirChanged",
   // 剪贴板 / 浏览器
   // （`copied` 已随「复制成功不弹信息条」的口径一起删掉：复制按钮不再发 toast）
   "openInBrowserOffline",

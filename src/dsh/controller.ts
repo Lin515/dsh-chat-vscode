@@ -247,7 +247,6 @@ import {
   readProjection,
   replayFollowSnapshot,
   type ProjectionHandlers,
-  type ProjectionSource,
 } from "./projectionIngest";
 import { NotificationQueue, type NoticeInput, type NoticeRecord } from "./notificationQueue";
 import { deriveTrajectoryModel } from "./trajectory";
@@ -9761,29 +9760,17 @@ export class ChatController implements vscode.Disposable {
     agentPreset: (scope, value) => this.applyAgentPresetProjection(scope, { id: value }),
     agentPresetSelectable: (scope) => this.applyAgentPresetProjection(scope),
     sessionListMetadata: (scope) => this.applyAgentPresetProjection(scope),
-    workingDirectory: (scope, value, present, source) =>
-      this.applyWorkingDirectoryProjection(scope, value, present, source),
+    workingDirectory: (scope, value, present) =>
+      this.applyWorkingDirectoryProjection(scope, value, present),
     workingDirectoryHost: (scope, value, present) =>
       this.applyWorkingDirectoryHostProjection(scope, value, present),
   };
 
-  /**
-   * 执行目录变化影响当前输入、标题与正文相对引用；创建目录、分组和历史记录目标不变。
-   *
-   * **只有 live 且真的换了一个目录才进通知队列**（绿色，见
-   * `docs/design-notifications.md`）：follow 开帧、控制流 baseline 与重连都会把同一批
-   * 投影值重铺一遍，那不是「用户在会话里改了目录」；同一水位的重发会被投影存储拒掉，
-   * 根本走不到这里。基准取**上一个有效目录**（没有投影值时退回会话创建目录——契约里
-   * baseline 缺键与 `null` 清空都按创建目录兜底），所以：
-   * - 域刚建起来、开帧就带着值 → `source !== "live"`，静默铺值；
-   * - 开帧没带这个键、随后来的第一次 live 值 → 与创建目录比较，不同就是真实变化；
-   * - 清空（`null` / 缺键）与相同值 → 不出通知。
-   */
+  /** 执行目录静默更新当前输入、标题与正文相对引用；创建目录、分组和历史记录目标不变。 */
   private applyWorkingDirectoryProjection(
     scope: SessionScope,
     value: string | undefined,
     present: boolean,
-    source: ProjectionSource,
   ): void {
     const next = present ? value : undefined;
     // 基准：上一个已提交的投影值；没有就退回会话创建目录（回退口径见 design-projections）
@@ -9794,21 +9781,6 @@ export class ChatController implements vscode.Disposable {
     this.deliver(scope.sessionId, {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["workingDirectory"]),
-    });
-    if (source !== "live") return;
-    // 远端执行主机选定时，本地 workingDirectory 不再决定有效执行目录，也没有目录变化可报。
-    if (scope.workingDirectoryHost) return;
-    // 清空不是「改到了某个目录」：这一条不出绿色通知（界面退回创建目录即可感知）
-    if (next === undefined) return;
-    // 没有基准（会话还没进列表、创建目录也拿不到）时不吞：宁可报一次，也不把真实变化
-    // 静默掉——「初始能力缺失 + 第一次 live 值」正是这条要覆盖的场景
-    if (previous !== undefined && previous === next) return;
-    this.notify({
-      sessionId: scope.sessionId,
-      level: "info",
-      kind: "workingDirectory",
-      key: next,
-      text: `@executionDirChanged:${next}`,
     });
   }
 

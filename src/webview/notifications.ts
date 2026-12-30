@@ -15,7 +15,7 @@ import type { NotificationView } from "../shared/chat";
  *
  * 复用消息正文 `.notice` 那一套（红 / 黄 / 绿），绿色是 `notice-info`：
  * `--info` 是思考鲸鱼的专属蓝，**不能**拿它当「绿色重要变化」——`docs/design-notifications.md`
- * 的 info 档指的就是绿色（执行目录改变这类）。
+ * 的 info 档指的就是绿色（例如接管并重启共享后台）。
  */
 export function notificationLevelClass(level: NotificationView["level"]): string {
   if (level === "error") return "notice notice-error";

@@ -1301,8 +1301,6 @@ export interface Texts {
   notificationShared: string;
   /** 抽屉里会话 ID 那一格的标签。 */
   notificationSession: string;
-  /** 宿主标记：执行目录已切换（绿色重要变化），参数是完整目录路径。 */
-  executionDirChanged: (dir: string) => string;
   /** 会话查找条（Ctrl+F）的 aria 标签（查找框与整条共用）。 */
   findInChat: string;
   /** 会话查找框的占位文案。 */

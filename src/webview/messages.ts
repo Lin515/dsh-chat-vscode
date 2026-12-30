@@ -2145,7 +2145,7 @@ export const MESSAGES = {
   findClose: { zh: "关闭查找（Esc）", en: "Close find (Esc)" },
   // ---------- 消息通知（宿主权威的常驻提醒，见 docs/design-notifications.md）----------
   // 顶部常驻条与通知抽屉的界面文案。通知**正文**由宿主发 `@` 标记（`@unknownEvent` /
-  // `@executionDirChanged` / `@imageCopyFailed` …），这里只登记外壳文字。
+  // `@imageCopyFailed` …），这里只登记外壳文字。
   notifications: { zh: "消息通知", en: "Notifications" },
   // 确认是**写明的按钮**（不以 ✕ / 计时 / 切换视图替代）：只表示已悉知，不表示已解决
   notificationAcknowledge: { zh: "确认", en: "Acknowledge" },
@@ -2163,15 +2163,6 @@ export const MESSAGES = {
   // 没有会话归属的通知：所有视图都看得到
   notificationShared: { zh: "共享", en: "Shared" },
   notificationSession: { zh: "会话", en: "Session" },
-  /**
-   * 执行目录改变（宿主 `@executionDirChanged:<dir>`）：绿色重要变化。
-   *
-   * 参数是完整目录路径（可能含冒号，按默认整段给第一个形参的口径解析）。
-   */
-  executionDirChanged: {
-    zh: (dir: string) => `执行目录已切换为 ${dir}`,
-    en: (dir: string) => `Execution directory changed to ${dir}`,
-  },
   turnRailLabel: { zh: "轮次导航", en: "Turn navigation" },
   turnRailJump: { zh: (turn: number) => `跳到第 ${turn} 轮`, en: (turn: number) => `Jump to turn ${turn}` },
   turnRailJumpLoad: { zh: (turn: number) => `加载并跳到第 ${turn} 轮`, en: (turn: number) => `Load and jump to turn ${turn}` },

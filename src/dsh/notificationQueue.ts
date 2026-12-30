@@ -47,12 +47,12 @@ export interface NoticeInput {
   sessionId?: string;
   level: NoticeLevel;
   /**
-   * 通知**类型**（`@` 标记的主键，例如 `unknownEvent` / `workingDirectory`）。
+   * 通知**类型**（`@` 标记的主键，例如 `unknownEvent` / `sharedRestarted`）。
    * 合并判据的一段，也是「不同未知事件类型属不同关键内容」的落点。
    */
   kind: string;
   /**
-   * 同类型下区分关键内容的参数（未知事件类型本身、目标目录、命令行…）。
+   * 同类型下区分关键内容的参数（未知事件类型本身、命令行…）。
    *
    * **缺省用 `text`**：`text` 是插值过的标记（`@fileNotFound:C:\a.ts`），不带显式 key
    * 时它就代表「这次发生在什么目标上」——两条只有参数不同的通知必须各自成条，否则
