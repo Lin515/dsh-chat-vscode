@@ -275,6 +275,8 @@ interface ControllerInternals {
   bindView(viewId: string): void;
   openSession(viewId: string, sessionId: string): Promise<void>;
   restoreViewSession(viewId: string, sessionId: string): Promise<void>;
+  loadAgentPresets(): Promise<void>;
+  applyDeveloperTools(settings: { ns?: string; value?: unknown }[]): void;
   handle(message: Record<string, unknown>, viewId: string): Promise<void>;
 }
 
@@ -426,6 +428,41 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
     [{ sessionId: SHELL, active: false }],
     "直接向原会话提交，不创建新壳",
   );
+}
+
+// 旧版菜单隐藏（ui-settings.enabled=false）只影响展示：记录确实已丢失时仍须修复，
+// 记录仍在目录里时不能因为看不到菜单就认领并退回部署默认。
+{
+  const oldRoster = { presets: [{ id: "standard", isDefault: true }, { id: "ptc" }, { id: "cordis" }] };
+  for (const [preset, expectRepair] of [[GONE, true], ["ptc", false]] as const) {
+    const { c, client } = makeController([{ sessionId: SHELL, preset }], oldRoster);
+    c.bindView("v1");
+    await c.loadAgentPresets();
+    c.applyDeveloperTools([{ ns: "ui-settings", value: { enabled: false } }]);
+    await c.restoreViewSession("v1", SHELL);
+    await settle();
+    assert.strictEqual(client.methods().includes("session/create"), expectRepair,
+      `旧版菜单隐藏时${expectRepair ? "仍修复已丢失的预设" : "不得认领仍在目录里的预设"}`);
+    assert.strictEqual(client.presetOf(SHELL), expectRepair ? DEFAULT_PRESET : "ptc",
+      "旧版菜单隐藏不改变记录本身的保留 / 兜底结果");
+  }
+}
+
+// 新代被隐藏的 chat、legacyIds 与 unavailable 里的声明仍是有效声明，不得当成已删除。
+{
+  const declarations = [
+    ["unavailable", { presets: [{ id: "ptc", isDefault: true }], legacyEnabled: false, legacyIds: ["standard"], unavailable: { standard: { id: "standard" } } }, "standard"],
+    ["legacyIds", { presets: [{ id: "ptc", isDefault: true }], legacyEnabled: false, legacyIds: ["standard"], unavailable: {} }, "standard"],
+    ["隐藏 chat", { presets: [{ id: "ptc", isDefault: true }, { id: "chat" }], legacyEnabled: false, legacyIds: [], unavailable: {} }, "chat"],
+  ] as const;
+  for (const [label, roster, preset] of declarations) {
+    const { c, client } = makeController([{ sessionId: SHELL, preset }], roster);
+    c.bindView("v1");
+    await c.restoreViewSession("v1", SHELL);
+    await settle();
+    assert.ok(!client.methods().includes("session/create"), `${label} 中的声明保护记录不被认领`);
+    assert.strictEqual(client.presetOf(SHELL), preset, `${label} 中的记录原样保留`);
+  }
 }
 
 // ---------- 三、恢复失效预设；手动浏览历史不发创建请求 ----------

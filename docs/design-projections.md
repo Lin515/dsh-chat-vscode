@@ -24,7 +24,7 @@
 
 预设目录按代际折算（`agentPresetsFromList`）。`agent-preset-registry` 设置变动时重读目录；只接受当前连接最新一次请求的结果。
 
-0.4.1-alpha.1 起服务端已按 `legacyEnabled` 筛掉隐藏与未开启的 legacy 声明，并另给 `legacyIds` 与 `unavailable`；客户端只再按 `ui-agent-preset.chatEnabled` 隐藏内置聊天模式（它作默认模式或偏好为 true 时保留），把隐藏行并入 `unavailable`，此代不再把 `ui-settings.enabled` 当作预设可见性判据。旧代 roster 没有这些字段、设置里也没有 `ui-agent-preset` 命名空间：仍按 `ui-settings.enabled` 决定是否列出全部健康预设，并用上一版内置文案（含内置 `cordis`）。界面展示与配置名匹配共用 `webview/presetDisplay.ts`：新代调 vendor 的官方 `presetDisplayText` / `isBuiltInPreset`，配置项同时认新旧中英名；已记录但不在可选目录的预设按 `unavailable` 显示（`cordis` 别名按它指向的实际声明显示），仍找不到时按内置词典或原 id。`cordis` 的 id 原样交给服务端，由它按「自定义同名声明优先、否则别名 `standard`」解析。关闭内置聊天或 legacy 开关会清掉未绑定窗口暂存的新会话选择（与官方 `seat-store` 同口径）。只有唯一可选项就是当前值时隐藏选择入口（空态与输入区同口径）。
+0.4.1-alpha.1 起服务端已按 `legacyEnabled` 筛掉隐藏与未开启的 legacy 声明，并另给 `legacyIds` 与 `unavailable`；客户端只再按 `ui-agent-preset.chatEnabled` 隐藏内置聊天模式（它作默认模式或偏好为 true 时保留），把隐藏行并入 `unavailable`，此代不再把 `ui-settings.enabled` 当作预设可见性判据。旧代 roster 没有这些字段、设置里也没有 `ui-agent-preset` 命名空间：仍按 `ui-settings.enabled` 决定是否列出全部健康预设，并用上一版内置文案（含内置 `cordis`）。界面展示与配置名匹配共用 `webview/presetDisplay.ts`：新代调 vendor 的官方 `presetDisplayText` / `isBuiltInPreset`，配置项同时认新旧中英名；已记录但不在可选目录的预设按 `unavailable` 显示（`cordis` 别名按它指向的实际声明显示），仍找不到时按内置词典或原 id。`cordis` 的 id 原样交给服务端，由它按「自定义同名声明优先、否则别名 `standard`」解析。关闭内置聊天或 legacy 开关会清掉未绑定窗口暂存的对应选择。legacy 以目录为准；内置聊天要等当前客户端成功读取设置后再判断。目录先到或首次读取失败时不清暂存；设置到达后即使菜单未变化也同步清理结果。只有唯一可选项就是当前值时隐藏选择入口（空态与输入区同口径）。
 
 `presetAdmission` 放行明确可选的历史主会话，其余与空壳复用共用 `blankShellEvidence`：本地已发言即拒绝；列表行说空则放行，改选还可凭 `sessionListMetadata.blank === true` 放行；列表行在但不说空则拒绝。无肯定证据且列表缺行时，复用按非空处理，改选则明确提示本次没有生效。
 

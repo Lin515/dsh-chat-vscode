@@ -29,6 +29,8 @@ interface Internals {
   configChanges: { handle(): void };
   applyChatPreference(settings: { ns?: string; value?: unknown }[]): void;
   applyDeveloperTools(settings: { ns?: string; value?: unknown }[]): void;
+  adoptClient(client: unknown): void;
+  refreshImageCaps(): Promise<void>;
   configuredAgentPreset(): string | undefined;
 }
 const memento = () => {
@@ -83,7 +85,10 @@ const nextRoster = {
   c.viewAgentPreset.set("v-ptc", "ptc");
   c.viewAgentPreset.set("v-mine", "mine");
   await c.loadAgentPresets();
-  assert.deepStrictEqual([...c.viewAgentPreset.keys()], ["v-ptc", "v-mine"], "关闭内置聊天 / legacy 时清暂存");
+  assert.deepStrictEqual([...c.viewAgentPreset.keys()], ["v-chat", "v-ptc", "v-mine"],
+    "目录先到、设置未读完：legacy 声明照常清，内置聊天的暂存不得误清");
+  c.applyChatPreference([{ ns: "ui-agent-preset", value: { chatEnabled: false } }]);
+  assert.deepStrictEqual([...c.viewAgentPreset.keys()], ["v-ptc", "v-mine"], "设置读完明确关闭才清内置聊天暂存");
   assert.deepStrictEqual(c.agentPresetCatalog.options.map((option) => option.id), ["ptc", "mine"]);
   assert.strictEqual(c.agentPresetCatalog.selectable, true);
   assert.strictEqual(c.agentPresetCatalog.chatEnabled, false);
@@ -168,5 +173,123 @@ console.log("agentPresetSettings: 旧服保留 ui-settings.enabled 选择开关 
   assert.strictEqual(c.agentPresetCatalog.legacyEnabled, false);
   assert.deepStrictEqual(c.agentPresetCatalog.options.map(option => option.id), ["ptc", "mine"]);
 }
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+// ---------- 换客户端 / 乱序：只有设置读完且明确关闭才清暂存的 chat ----------
+{
+  // 目录先到、设置后到（明确关闭）：读完前保留，读完后清。
+  const c = harness(nextRoster);
+  c.viewAgentPreset.set("v-chat", "chat");
+  await c.loadAgentPresets();
+  assert.ok(c.viewAgentPreset.has("v-chat"), "roster 先于 settings/describe 到达不得清暂存 chat");
+  c.client = { settingsDescribe: async () => ({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: false } }] }) };
+  await c.refreshImageCaps();
+  assert.ok(!c.viewAgentPreset.has("v-chat"), "设置读完明确关闭后清暂存 chat");
+
+  // 设置先到、目录后到：目录未到时不凭空目录清，目录到达后按已读设置清。
+  const c2 = harness(nextRoster);
+  c2.viewAgentPreset.set("v-chat", "chat");
+  c2.client = {
+    listAgentPresets: async () => nextRoster,
+    settingsDescribe: async () => ({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: false } }] }),
+  };
+  await c2.refreshImageCaps();
+  assert.ok(c2.viewAgentPreset.has("v-chat"), "目录未到时设置读完不凭空目录清暂存");
+  await c2.loadAgentPresets();
+  assert.ok(!c2.viewAgentPreset.has("v-chat"), "目录后到仍按已读的关闭设置清暂存");
+}
+{
+  // 设置读完开启：保留暂存。
+  const c = harness(nextRoster);
+  c.viewAgentPreset.set("v-chat", "chat");
+  await c.loadAgentPresets();
+  c.client = { settingsDescribe: async () => ({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: true } }] }) };
+  await c.refreshImageCaps();
+  assert.ok(c.viewAgentPreset.has("v-chat"), "设置读完明确开启时保留暂存 chat");
+}
+{
+  // 设置命名空间缺失（设置读完、内置聊天默认隐藏）才清；读取失败不清。
+  for (const mode of ["missing", "failure"] as const) {
+    const c = harness(nextRoster);
+    c.viewAgentPreset.set("v-chat", "chat");
+    await c.loadAgentPresets();
+    c.client = {
+      settingsDescribe: mode === "missing"
+        ? async () => ({ namespaces: [] })
+        : async () => { throw new Error("settings/describe down"); },
+    };
+    await c.refreshImageCaps();
+    assert.strictEqual(c.viewAgentPreset.has("v-chat"), mode === "failure",
+      mode === "missing" ? "设置读完但命名空间缺失：按默认隐藏清暂存" : "设置读取失败不得把暂存 chat 当关闭");
+  }
+}
+{
+  // 换客户端：roster 早于 settings/describe 到达不得误清；旧客户端迟到结果不得清。
+  const c = harness(nextRoster);
+  c.viewAgentPreset.set("v-chat", "chat");
+  const oldGate = deferred<{ namespaces: unknown[] }>();
+  c.client = { settingsDescribe: () => oldGate.promise };
+  const oldRead = c.refreshImageCaps();
+  let nextEnabled = true;
+  const newClient = {
+    listAgentPresets: async () => nextRoster,
+    settingsDescribe: async () => ({
+      namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: nextEnabled } }],
+    }),
+  };
+  c.adoptClient(newClient);
+  await c.loadAgentPresets();
+  assert.ok(c.viewAgentPreset.has("v-chat"), "换客户端后 roster 先到不得沿用旧偏好清暂存");
+  oldGate.resolve({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: false } }] });
+  await oldRead;
+  assert.ok(c.viewAgentPreset.has("v-chat"), "旧客户端迟到设置结果不得清新客户端暂存");
+  await c.refreshImageCaps();
+  assert.ok(c.viewAgentPreset.has("v-chat"), "新客户端设置读完开启时保留");
+  nextEnabled = false;
+  await c.refreshImageCaps();
+  assert.ok(!c.viewAgentPreset.has("v-chat"), "新客户端设置读完明确关闭后清");
+}
+{
+  // 切换前旧客户端已明确关闭，换客户端后仍须等新设置读完。
+  const c = harness(nextRoster);
+  await c.loadAgentPresets();
+  c.viewAgentPreset.set("v-chat", "chat");
+  c.client = { settingsDescribe: async () => ({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: false } }] }) };
+  await c.refreshImageCaps();
+  assert.ok(!c.viewAgentPreset.has("v-chat"), "前置：旧客户端读完关闭后已清");
+  c.viewAgentPreset.set("v-chat", "chat");
+  const gate = deferred<{ namespaces: unknown[] }>();
+  c.adoptClient({ listAgentPresets: async () => nextRoster, settingsDescribe: () => gate.promise });
+  await c.loadAgentPresets();
+  assert.ok(c.viewAgentPreset.has("v-chat"), "换客户端后不沿用旧连接已关闭判定");
+  gate.resolve({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: false } }] });
+  const newRead = c.refreshImageCaps();
+  await newRead;
+  assert.ok(!c.viewAgentPreset.has("v-chat"), "新客户端设置读完关闭后才清");
+}
+{
+  // 同一客户端并发读取：被取代的旧结果（即使关闭）不得清暂存。
+  const c = harness(nextRoster);
+  c.viewAgentPreset.set("v-chat", "chat");
+  await c.loadAgentPresets();
+  const gates: { resolve: (value: { namespaces: unknown[] }) => void }[] = [];
+  c.client = {
+    settingsDescribe: () => new Promise<{ namespaces: unknown[] }>((resolve) => { gates.push({ resolve }); }),
+  };
+  const first = c.refreshImageCaps();
+  const second = c.refreshImageCaps();
+  gates[1].resolve({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: true } }] });
+  await second;
+  assert.ok(c.viewAgentPreset.has("v-chat"), "新设置开启保留");
+  gates[0].resolve({ namespaces: [{ ns: "ui-agent-preset", value: { chatEnabled: false } }] });
+  await first;
+  assert.ok(c.viewAgentPreset.has("v-chat"), "过期关闭结果不得覆盖新读取");
+}
+console.log("agentPresetSettings: 客户端切换、先目录后设置、缺失、失败与过期结果 ✓");
 
 console.log("\nagentPresetSettings: all assertions passed");
