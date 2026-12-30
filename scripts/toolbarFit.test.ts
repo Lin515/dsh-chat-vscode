@@ -30,21 +30,21 @@ const BAR_ORDER = toolbarOrder(DEFAULT_TOOLBAR_PREFERENCE.enabled, () => true);
   const all = count + 66 + gap;
   const shown = (width: number) => [...pickHeaderOptions(required, optional, width, gap)];
   assert.deepEqual(shown(all), ["trajectory", "subagent-count", "workspace"]);
-assert.deepEqual(shown(all - 1), ["trajectory", "subagent-count"], "缩窄先隐藏 workspace 槽位（远端主机标识）");
+  assert.deepEqual(shown(all - 1), ["trajectory", "subagent-count"], "缩窄先隐藏 workspace 槽位（远端主机标识）");
   assert.deepEqual(shown(count - 1), ["trajectory"], "其次隐藏子代理计数");
   assert.deepEqual(shown(trajectory - 1), [], "最后隐藏轨迹入口");
   assert.deepEqual(shown(0), [], "极窄时没有可选项，保底入口由顶栏始终渲染");
   assert.deepEqual(
     [...pickHeaderOptions(required, new Map([["trajectory", 24]]), base + 24 + gap, gap)],
-["trajectory"], "没有主机标识或计数时不占宽，也不阻挡轨迹",
+    ["trajectory"], "没有主机标识或计数时不占宽，也不阻挡轨迹",
   );
   assert.deepEqual(
     [...pickHeaderOptions(required, new Map([["trajectory", 24], ["workspace", 12]]), trajectory + 12 + gap, gap)],
-["trajectory", "workspace"], "没有计数时跳过该档，空间够就显示 workspace 槽位的主机标识",
+    ["trajectory", "workspace"], "没有计数时跳过该档，空间够就显示 workspace 槽位的主机标识",
   );
   assert.deepEqual(
     [...pickHeaderOptions(required, new Map([["trajectory", 24], ["subagent-count", 38], ["workspace", 12]]), trajectory + 12 + gap, gap)],
-["trajectory"], "计数存在但装不下时，不用优先级更低的 workspace 槽位填空",
+    ["trajectory"], "计数存在但装不下时，不用优先级更低的 workspace 槽位填空",
   );
 }
 console.log("toolbarFit: 顶栏显示优先级、宽度边界与无数据跳过 ✓");
