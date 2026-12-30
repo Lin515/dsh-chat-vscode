@@ -252,8 +252,8 @@ for (const name of ["rrule", "instant", "recurrence"]) {
 // ---------- 2. 登记与来源：形式、固定身份、分版本覆盖、已登记差异 ----------
 {
   assert.strictEqual(
-    Object.keys(LOCK.files).length, 32,
-    "锁清单固定登记 32 份官方副本（新增或移除必须同步素材、说明和声明）",
+    Object.keys(LOCK.files).length, 34,
+    "锁清单固定登记 34 份官方副本（新增或移除必须同步素材、说明和声明）",
   );
   assert.strictEqual(
     Object.values(LOCK.files).filter(({ upstream }) => upstream.tag === FIXED_UPSTREAM.tag).length, 22,
@@ -299,14 +299,14 @@ for (const name of ["rrule", "instant", "recurrence"]) {
       [...registered].sort(), `${tag} 的上游原文要与对应登记逐条对上`);
   }
   assert.strictEqual(FIXTURES.length, 21, "22 份副本固定覆盖 21 份独立原文，不允许漏掉共享见证");
-  assert.strictEqual(ALL_FIXTURES.length, 31, "上游原文含新版认证失败投影");
+  assert.strictEqual(ALL_FIXTURES.length, 33, "上游原文含新版认证失败投影与会话模式");
   for (const local of ["DatePicker.tsx", "ClockPicker.tsx", "PickerPopover.tsx", "useDismissOnOutsidePointer.ts"]) {
     const entry = required(LOCK.files[`src/vendor/ui-schedule/${local}`], local);
     assert.equal(entry.upstream.tag, "dsh-v0.4.0-rc.1", `${local} 固定于自动化界面的基准版本`);
   }
   for (const file of ALL_FIXTURES) {
     assert.ok(
-      !file.path.startsWith("src/") && /^packages\/(?:client|util|experimental)\/[^/]+\/src\//.test(file.path),
+      !file.path.startsWith("src/") && /^packages\/(?:client|util|experimental|preset)\/[^/]+\/src\//.test(file.path),
       `素材路径要保持官方相对路径：${file.path}`,
     );
     assert.ok(!file.path.includes("\\") && !file.path.startsWith("/"), "素材路径不许带本机痕迹");

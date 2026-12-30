@@ -34,6 +34,8 @@
       "version": "0.4.1-alpha.1",
       "sha": "c66d0951286d8351e85186dc50d660ae2703ba4c",
       "packages": [
+        "@deepseek-ai/dsh-agent-preset-registry",
+        "@deepseek-ai/dsh-client-ui-agent-preset",
         "@deepseek-ai/dsh-client-ui-trajectory"
       ],
       "fixtureDir": "test/fixtures/vendor-sources"
@@ -57,6 +59,35 @@
     ]
   },
   "files": {
+    "src/vendor/agent-preset-registry/display.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.1",
+        "path": "packages/preset/agent-preset-registry/src/display.ts",
+        "bytes": 2407,
+        "sha256": "5543c1edaa3d0a145459677b42bb825e6884dcad41f0c53846231a77bad041bf"
+      },
+      "upstreamNormalizedSha256": "ae317128d40d46c41975c1076d0f45439557f519cb5b1d4aebbbea79f1b90692",
+      "vendorNormalizedSha256": "1fe097acc22d4a5576e231fe0aa376198752953fe706344d5d1e6ea6987b21ef",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "去掉 `./types.ts` 相对类型 import，就地声明同形的 `BuiltInPresetCopyKey` / `PresetDisplaySource` / `PresetDisplayText`。"
+      ]
+    },
+    "src/vendor/ui-agent-preset/settings-store.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.1",
+        "path": "packages/client/ui-agent-preset/src/client/settings-store.ts",
+        "bytes": 9284,
+        "sha256": "1266446f763533cda97c7cfc1ee68715365af388290b296ce6b0c17a6b6c551e"
+      },
+      "upstreamNormalizedSha256": "6f1334add71b7a89d4a7d09b04a593c880e705623f0bafe561e905c0941470d5",
+      "vendorNormalizedSha256": "f5f0de79c125302bb267c4c267a494f81f59662dd5d7151f0d3339d019e62edb",
+      "relation": "excerpt",
+      "upstreamExtract": "visibleModes / AgentPresetOption / PresetDisplayRoster / presetMetadata / currentPreset / presetOptions",
+      "declaredEdits": [
+        "改用同版 isBuiltInPreset 副本并就地声明类型；visibleModes 接收只读设置快照，不依赖 Cordis 配置服务。"
+      ]
+    },
     "src/vendor/ui-trajectory/display-failure.ts": {
       "upstream": {
         "tag": "dsh-v0.4.1-alpha.1",

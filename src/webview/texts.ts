@@ -121,12 +121,19 @@ export interface Texts {
    */
   presetStandardName: string;
   presetStandardDescription: string;
+  /** 旧服内置标准模式的文案（0.4.1-alpha.1 之前）。 */
+  presetStandardPreviousName: string;
+  presetStandardPreviousDescription: string;
   presetChatName: string;
   presetChatDescription: string;
+  presetAgentName: string;
+  presetAgentDescription: string;
+  /** 旧服内置 PTC 模式的文案（0.4.1-alpha.1 之前）。 */
   presetPtcName: string;
   presetPtcDescription: string;
   presetMinimalName: string;
   presetMinimalDescription: string;
+  /** 旧服内置创造模式的文案（0.4.1-alpha.1 移除了内置 cordis）。 */
   presetCordisName: string;
   presetCordisDescription: string;
 

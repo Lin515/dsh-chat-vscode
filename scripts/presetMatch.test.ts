@@ -47,6 +47,8 @@ console.log("presetMatch: id 精确命中优先，空白与空值不指定 ✓")
   const names = presetMatchNames(standard);
   assert.ok(names.includes("标准模式"), `内置 standard 的中文名要能匹配：${names.join(" / ")}`);
   assert.ok(names.includes("Standard mode"), `内置 standard 的英文名也要能匹配：${names.join(" / ")}`);
+  assert.ok(names.includes("传统模式"), `改名后的标准中文名也要能匹配：${names.join(" / ")}`);
+  assert.ok(names.includes("Legacy mode"), `改名后的标准英文名也要能匹配：${names.join(" / ")}`);
 
   const candidates = [
     { id: "standard", names: presetMatchNames(standard) },
@@ -58,6 +60,9 @@ console.log("presetMatch: id 精确命中优先，空白与空值不指定 ✓")
   assert.strictEqual(matchPresetInput("Chat mode", candidates), "chat");
   assert.strictEqual(matchPresetInput("Minimal mode", candidates), "Minimal mode", "目录里没有的内置名照样认不出，原样传");
   assert.strictEqual(matchPresetInput("PTC 模式", candidates), "ptc", "另一个内置的中文名");
+  assert.strictEqual(matchPresetInput("智能体模式", candidates), "ptc", "改名后的智能体模式中文名");
+  assert.strictEqual(matchPresetInput("Agent Mode", candidates), "ptc", "改名后的智能体模式英文名");
+  assert.strictEqual(matchPresetInput("传统模式", candidates), "standard", "改名后的传统模式中文名");
 }
 console.log("presetMatch: 内置预设的中英名都能折成 id ✓");
 

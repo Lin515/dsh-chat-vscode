@@ -176,8 +176,9 @@
 - [planReview.test.ts](<planReview.test.ts>) — 计划审阅（`exit_plan_mode`）请求的识别与收窄规则。
 - [pendingInteraction.test.ts](<pendingInteraction.test.ts>) — 待处理交互的选举与抑制（官方 `registerPendingInteraction` 优先级）。
 - [pendingInteractions.test.ts](<pendingInteractions.test.ts>) — `dsh/pendingInteractions.ts` 的四条内部规则（真 API 断言）。
-- [presetDisplay.test.ts](<presetDisplay.test.ts>) — Agent 预设展示文案折叠（内置预设走客户端词典）。
-- [presetMatch.test.ts](<presetMatch.test.ts>) — 配置项 `dshChat.agentPreset` 认 id 也认显示名（中英两名、撞名取第一个、认不出原样传）。
+- [presetDisplay.test.ts](<presetDisplay.test.ts>) — Agent 预设展示文案折叠（新代走官方词典、旧服走上一版词典、`unavailable` 历史回显、配置匹配名与唯一选项判据）。
+- [presetMatch.test.ts](<presetMatch.test.ts>) — 配置项 `dshChat.agentPreset` 认 id 也认显示名（新版与旧版中英名、撞名取第一个、认不出原样传）。
+- [agentPresetSettings.test.ts](<agentPresetSettings.test.ts>) — 宿主预设目录接线：`ui-agent-preset.chatEnabled` 隐藏内置聊天、关闭开关清理暂存选择、旧服保留 `ui-settings.enabled` 与配置名称折算。
 - [agentPresetChipBrowser.test.ts](<agentPresetChipBrowser.test.ts>) / [agentPresetChipBrowser.tsx](<agentPresetChipBrowser.tsx>) — 预设胶囊的连点行为：回帧前改点回旧档（或连点两档）时末次选择照样发出，在途与生效值去重由宿主负责；独立 jsdom 真实点击生产组件，不连接真实 DSH。
 - [mentionCandidates.test.ts](<mentionCandidates.test.ts>) — `@` 候选两条帧：文件先到先渲染、对话各自结算；判定位 `resolved` 与 `query` 同一批收下、换查询即归零；宿主下发的「上一层」行保持首行且不重复合成；工作区外筛选的五档近似与两道上限的关系。
 - [fileRefListing.test.ts](<fileRefListing.test.ts>) — `@` 目录补全与工作区外发现：服务端顺序与去重、绝对路径与相对 `..`、父目录行、UNC / 符号链接 / 盘根边界，非回环连接只保留服务端结果。
@@ -191,7 +192,7 @@
 - [escapeOwner.test.ts](<escapeOwner.test.ts>) — ESC 归属链：手写事件链驱动真处理器（轨迹绘图区 `timelineEscape` + window 兜底 `escapeFallbackListener`），钉住菜单 > 原图 > 抽屉 > 并列浮层的先后、元素层消费后不停止生成、**只有会话页占据前景才停止**（轨迹页与抽屉在前景时不中止会话）、兜底唯一挂点与注销清理；原生 / 合成事件组字标记均放行，不关闭浮层、不停止、不阻止输入法默认行为。
 - [blankSessionReuse.test.ts](<blankSessionReuse.test.ts>) — 「空态必有壳、首条消息发给谁」：`reusableBlank` 的本地 blank 位（不许把已经说过话的会话当空壳接回来）、空壳上选的模型留得住、已经在一条空壳上再点「+」是完全 no-op、**空壳由窗口共享**（第二个窗口接回同一条，并发进入也只落一条）。
 - [blankSessionNoop.test.ts](<blankSessionNoop.test.ts>) — 历史空壳跟随流持有写锁时不额外创建会话；已停在空壳上点「+」完全 no-op，不清草稿、不修改选择、不发 RPC；无壳 / 内容会话则复用或新建，支持窗口共享。
-- [blankPresetAdopt.test.ts](<blankPresetAdopt.test.ts>) — 空壳认领、窗口共享与失效预设恢复；写锁竞争导致认领返回其他 ID 时，窗口绑定与消息目标不变；历史会话的实际预设查询、切换、锁定与迟到回执隔离。
+- [blankPresetAdopt.test.ts](<blankPresetAdopt.test.ts>) — 空壳认领、窗口共享与失效预设恢复；`unavailable` / `legacyIds` 里的隐藏预设不当作失效；写锁竞争导致认领返回其他 ID 时，窗口绑定与消息目标不变；历史会话的实际预设查询、切换、锁定与迟到回执隔离。
 - [subagentPanel.test.ts](<subagentPanel.test.ts>) — 子代理切换入口在标题上：标题点击展开「顶层会话 + 多层子代理树」，计数提示保留，当前行不可再点。
 - [sessionMark.test.ts](<sessionMark.test.ts>) — 标题栏会话类型标识：只认窗口绑定的子代理上下文，真渲染单气泡与双气泡两套轮廓，并核对标题栏接线、统一中性色、中英文名称与预览夹具。
 - [subagentSwitch.test.ts](<subagentSwitch.test.ts>) — 子代理页切换的行为级回归：兄弟 / 多层树任意一层都能切，目标父会话与真实模式来自血缘索引，父目录随行且回收后回填到屏；树行显示名（list-only 标题 / 真 label 优先 / 后续标题变化）、索引节点完成未读与读后消除的最后一帧 wire patch，以及旧连接迟到的父目录 / 目录 RPC 不回填索引。

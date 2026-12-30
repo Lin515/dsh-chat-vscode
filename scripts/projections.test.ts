@@ -1263,63 +1263,161 @@ console.log("projections: subagentCatalog 纯解析（无 activity）✓");
   assert.strictEqual(agentPresetFromProjection(""), undefined);
   assert.strictEqual(agentPresetFromProjection(42), undefined);
 
-  // 7.13 agentPresets/list 的 roster：坏预设滤掉、未开放选择时给空目录
+  // 7.13 旧服 agentPresets/list 的 roster：没有新字段、也没有 ui-agent-preset 设置命名空间
   //
-  // 契约逐字（当前形态）：`{presets:[{id,isDefault,name?,description?,broken?}]}`；
-  // 选择可见性不在协议里，由客户端偏好（第二个参数）给。两条判据都只有一处实现
-  // （`agentPresetsFromList`），界面不再自己判。
+  // 旧服仍按原来的 ui-settings.enabled 控制选择入口，列出全部健康预设（含当时内置的
+  // cordis）；返回 legacy: true，界面据此用上一版内置文案。
   assert.deepStrictEqual(
     agentPresetsFromList({
       presets: [
         { id: "standard", isDefault: true, name: "标准模式", description: "完整编码 agent" },
         { id: "broken-one", isDefault: false, broken: "composition cannot be read" },
         { id: "minimal", isDefault: false },
+        { id: "cordis", isDefault: false },
+        { id: "chat", isDefault: false },
       ],
     }),
     {
       options: [
         { id: "standard", name: "标准模式", description: "完整编码 agent", isDefault: true },
         { id: "minimal" },
+        { id: "cordis" },
+        { id: "chat" },
       ],
       selectable: true,
+      legacy: true,
     },
-    "坏掉的预设组装不出会话，列进选择器只会把发现推迟到一次失败的会话上",
+    "旧服：坏掉的预设滤掉，聊天模式与内置 cordis 照旧列出",
   );
-  const newRoster = { presets: [{ id: "standard", isDefault: true }] };
+  const oldRoster = { presets: [{ id: "standard", isDefault: true }] };
   assert.deepStrictEqual(
-    agentPresetsFromList(newRoster),
-    { options: [{ id: "standard", isDefault: true }], selectable: true },
-    "缺省（读不到客户端偏好）按允许——官方 schema 的默认值就是 true",
-  );
-  assert.deepStrictEqual(
-    agentPresetsFromList(newRoster, true),
-    { options: [{ id: "standard", isDefault: true }], selectable: true },
+    agentPresetsFromList(oldRoster),
+    { options: [{ id: "standard", isDefault: true }], selectable: true, legacy: true },
+    "旧服缺省（读不到客户端偏好）按允许",
   );
   assert.deepStrictEqual(
-    agentPresetsFromList(newRoster, false),
-    { options: [], selectable: false },
-    "客户端关掉选择入口 = 目录给空表",
+    agentPresetsFromList(oldRoster, true),
+    { options: [{ id: "standard", isDefault: true }], selectable: true, legacy: true },
   );
-  // 已删除的 roster 策略字段不再读：即便旧服务端还带着它，也听客户端偏好
+  assert.deepStrictEqual(
+    agentPresetsFromList(oldRoster, false),
+    { options: [], selectable: false, legacy: true },
+    "旧服关掉选择入口 = 目录给空表",
+  );
   assert.deepStrictEqual(
     agentPresetsFromList({ presets: [{ id: "standard", isDefault: true }], modeSelectionEnabled: false }, true),
-    { options: [{ id: "standard", isDefault: true }], selectable: true },
+    { options: [{ id: "standard", isDefault: true }], selectable: true, legacy: true },
     "modeSelectionEnabled 已随兼容期限删除，不再影响目录",
   );
-  // id 是承重字段：没有它的行整条丢弃；其余字段类型不对按「没有」处理
   assert.deepStrictEqual(
     agentPresetsFromList({
       presets: [{ name: "没有 id" }, { id: 7 }, { id: "ok", name: 42, description: null }],
     }),
-    { options: [{ id: "ok" }], selectable: true },
-    "其余字段类型不对按「没有」处理",
+    { options: [{ id: "ok" }], selectable: true, legacy: true },
+    "id 是承重字段；其余字段类型不对按「没有」处理",
   );
-  // 形状认不出（没给目录 / 坏值）一律按「没有」处理：谈不上允许不允许，不拿客户端偏好去猜
+
+  // 7.14 新代 roster（0.4.1-alpha.1 起）：旧服字段不再是判据；内置聊天默认隐藏，
+  // 只有 chatEnabled === true 或它是默认模式才进菜单；隐藏项移进 unavailable 供历史回显。
+  const newRoster = {
+    presets: [
+      { id: "ptc", isDefault: true },
+      { id: "chat" },
+      { id: "custom", name: "我的模式", description: "只跑测试" },
+    ],
+    legacyEnabled: false,
+    legacyIds: ["standard", "cordis"],
+    unavailable: {
+      standard: { id: "standard" },
+      cordis: { id: "standard" },
+      minimal: { id: "minimal" },
+      brokenMeta: { id: 7 },
+    },
+  };
+  assert.deepStrictEqual(
+    agentPresetsFromList(newRoster, { chatSettingPresent: true }),
+    {
+      options: [
+        { id: "ptc", isDefault: true },
+        { id: "custom", name: "我的模式", description: "只跑测试" },
+      ],
+      selectable: true,
+      unavailable: {
+        chat: { id: "chat" },
+        standard: { id: "standard" },
+        cordis: { id: "standard" },
+        minimal: { id: "minimal" },
+      },
+      chatEnabled: false,
+      legacyEnabled: false,
+      legacyIds: ["standard", "cordis"],
+    },
+    "新代：内置聊天未启用又不作默认时隐藏；Host 的 unavailable 保留且坏条目丢弃",
+  );
+  assert.deepStrictEqual(
+    agentPresetsFromList(newRoster, { chatEnabled: true, chatSettingPresent: true }),
+    {
+      options: [
+        { id: "ptc", isDefault: true },
+        { id: "chat" },
+        { id: "custom", name: "我的模式", description: "只跑测试" },
+      ],
+      selectable: true,
+      unavailable: {
+        standard: { id: "standard" },
+        cordis: { id: "standard" },
+        minimal: { id: "minimal" },
+      },
+      chatEnabled: true,
+      legacyEnabled: false,
+      legacyIds: ["standard", "cordis"],
+    },
+    "新代：chatEnabled === true 时内置聊天进菜单",
+  );
+  assert.deepStrictEqual(
+    agentPresetsFromList(
+      { presets: [{ id: "ptc" }, { id: "chat", isDefault: true }] },
+      { chatSettingPresent: true, chatEnabled: false },
+    ),
+    {
+      options: [{ id: "ptc" }, { id: "chat", isDefault: true }],
+      selectable: true,
+      chatEnabled: true,
+    },
+    "默认模式是内置聊天时即使偏好关闭也保留（官方 visibleModes 同口径）",
+  );
+  const customChat = { presets: [{ id: "ptc", isDefault: true }, { id: "chat", name: "Custom chat" }] };
+  assert.deepStrictEqual(
+    agentPresetsFromList(customChat, { chatSettingPresent: true }),
+    {
+      options: [{ id: "ptc", isDefault: true }, { id: "chat", name: "Custom chat" }],
+      selectable: true,
+    },
+    "具名自定义 chat 不算内置聊天，不受 chatEnabled 过滤",
+  );
+  assert.deepStrictEqual(
+    agentPresetsFromList(newRoster, { selectionEnabled: false, chatSettingPresent: true }),
+    agentPresetsFromList(newRoster, { chatSettingPresent: true }),
+    "新代不再用 ui-settings.enabled 控制预设选择",
+  );
+  // 只有新字段、没有 chatSettingPresent 也判为新代（例如设置插件未部署但 roster 已是新形状）
+  assert.deepStrictEqual(
+    agentPresetsFromList({ presets: [{ id: "ptc", isDefault: true }, { id: "chat" }], legacyIds: ["standard"] }),
+    {
+      options: [{ id: "ptc", isDefault: true }],
+      selectable: true,
+      unavailable: { chat: { id: "chat" } },
+      chatEnabled: false,
+      legacyIds: ["standard"],
+    },
+  );
+  // 形状认不出（没给目录 / 坏值）一律按「没有」处理
   assert.deepStrictEqual(agentPresetsFromList(undefined), { options: [], selectable: false });
   assert.deepStrictEqual(agentPresetsFromList({ presets: "坏了" }), { options: [], selectable: false });
   assert.deepStrictEqual(agentPresetsFromList(undefined, true), { options: [], selectable: false });
 }
-console.log("projections: agentPreset 投影 + roster 目录（坏预设与选择可见性）✓");
+console.log("projections: agentPreset 投影 + 新旧 roster 目录（坏预设、聊天可见性与 unavailable）✓");
+
 
 // ---------- 8. GoalBar 内联编辑：冻结原 ref / 正文，按身份隔离草稿 ----------
 //

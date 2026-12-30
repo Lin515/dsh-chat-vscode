@@ -14,7 +14,7 @@ import {
 } from "../workspaceEntry";
 import { IconAgentPreset, IconCheck, IconChevronDown, IconFolder, IconWrench } from "../icons";
 import { splitPath } from "../pathDisplay";
-import { presetDisplayText } from "../presetDisplay";
+import { isCurrentPresetOnlyChoice, presetDisplayText, presetLabel } from "../presetDisplay";
 import { useTexts } from "../texts";
 import { Popover } from "./primitives";
 
@@ -42,7 +42,7 @@ export function EmptyMeta({
   sessionId?: string;
   /** 新会话的工作目录；拿不到（旧宿主）就不显示这一行。 */
   workspace?: WorkspaceView;
-  /** 部署提供的预设目录；空表 / 服务端未开放选择时整个下拉框不出现。 */
+  /** 部署提供的预设目录；空表 / 不可选择时整个下拉框不出现。 */
   agentPresets?: AgentPresetsView;
   /** 当前会话生效的预设 id；不知道是哪个时同样不渲染（官方 chip 同口径）。 */
   agentPreset?: string;
@@ -355,10 +355,11 @@ export function AgentPresetChip({
 }) {
   const texts = useTexts();
   const [open, setOpen] = useState(false);
-  if (!catalog || !catalog.selectable || catalog.options.length === 0 || !current) return null;
-  const chosen = catalog.options.find((option) => option.id === current);
-  // 目录里没有这一条（预设被删了、或服务端换了实现）时退回 id：它是唯一还认得出的身份
-  const label = chosen ? presetDisplayText(chosen, texts).name : current;
+  if (!catalog || !catalog.selectable || catalog.options.length === 0 || !current ||
+      isCurrentPresetOnlyChoice(catalog, current)) return null;
+  // 已记录但不在可选目录里的预设（隐藏 / legacy 关闭）由 unavailable 给展示元数据，
+  // 仍没有时按内置词典或 id 回退；与官方 currentPreset 同口径。
+  const label = presetLabel(catalog, current, texts);
   return (
     <>
       <button
@@ -377,7 +378,7 @@ export function AgentPresetChip({
         <div className="popover-section">{texts.agentPresetLabel}</div>
         {catalog.options.map((option) => {
           // 展示名与描述只有这一份折叠（随产品交付的走词典、用户写的用原文）
-          const text = presetDisplayText(option, texts);
+          const text = presetDisplayText(option, texts, catalog.legacy === true);
           const selected = option.id === current;
           return (
             <button

@@ -13,11 +13,13 @@ import {
   type GoalActivation,
   type GoalRefView,
   type GoalView,
+  type AgentPresetOptionView,
   type SubagentTimingView,
   type SubagentView,
   type TodoView,
   type WorkingDirectoryHostView,
 } from "../shared/chat";
+import { presetOptions, visibleModes } from "../vendor/ui-agent-preset/settings-store";
 
 /** workingDirectory 的线格式是 string | null；不按本机平台拒绝远端绝对路径。 */
 export function workingDirectoryFromProjection(value: unknown): string | undefined {
@@ -504,65 +506,112 @@ export function agentPresetFromProjection(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
+function readPresetMetadata(raw: unknown): AgentPresetOptionView | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const { id, name, description } = raw as Record<string, unknown>;
+  if (typeof id !== "string" || !id) return undefined;
+  return {
+    id,
+    ...(typeof name === "string" && name ? { name } : {}),
+    ...(typeof description === "string" && description ? { description } : {}),
+  };
+}
+
+/**
+ * 预设目录的两个客户端输入（来自 `settings/describe`）。
+ */
+export interface AgentPresetListPreferences {
+  /** 旧服的选择开关（`ui-settings.enabled`）；新代已不参与预设可见性，缺省按允许。 */
+  selectionEnabled?: boolean;
+  /** `ui-agent-preset.chatEnabled` 的当前值；未配置 / 读不到为 undefined。 */
+  chatEnabled?: boolean;
+  /** `settings/describe` 是否提供 `ui-agent-preset` 命名空间（新代设置载体）。 */
+  chatSettingPresent?: boolean;
+}
+
 /**
  * `agentPresets/list` 的 roster → 界面要的那个目录（纯函数，离线可断言）。
  *
- * 契约（`AgentPresetRoster`，当前形态）：
+ * 契约（`AgentPresetRoster`，0.4.1-alpha.1 起）：
  * ```
- * { presets: { id, isDefault, name?, description?, broken? }[] }
+ * { presets: { id, isDefault, name?, description?, broken? }[],
+ *   legacyEnabled?, legacyIds?, unavailable? }
  * ```
  * 「哪几个是随产品交付的内置预设」不是服务端字段：内置预设**不发布 `name`**，判定在
- * 客户端（见 `webview/presetDisplay.ts` 的 `isBuiltInPresetOption`，与官方
- * `isBuiltInPreset` 同口径）。旧的 `trust` 与 roster 的 `modeSelectionEnabled` 都已按
- * 兼容期限删除（见 `docs/dsh-compat.md`）。
+ * 客户端（`webview/presetDisplay.ts` 调官方 `isBuiltInPreset`）。
  *
- * **选择可见性**不在协议里：服务端只回目录，客户端自己决定
- * 要不要显示选择入口（官方前端的判据是「代码工作工具」开关，宿主持久化在 `ui-settings`
- * 命名空间）。所以第二个参数就是客户端这一侧的许可，由调用方从设置命名空间读出来传进来
- * ——判据仍然只有这一处实现，界面不自己判第二次。
+ * 新代口径（与官方 `ui-agent-preset` 的 `visibleModes` / `presetMetadata` 对齐）：
+ * - **坏掉的预设不进目录**（`broken` 非空）：它组装不出会话（官方 `presetOptions` 同口径）；
+ * - Host 已按 `legacyEnabled` 筛掉隐藏 / 未开启的 legacy 声明，客户端不再判断 legacy 可见性；
+ * - **内置聊天模式**默认隐藏：只有它是默认模式或 `chatEnabled === true` 才进菜单；被隐藏的
+ *   行移入 `unavailable`，历史回显仍拿得到名字，空壳修复也不会把它当成失效预设；
+ * - `unavailable` 按记录的预设 id 收 Host 给的展示元数据（含内置 `cordis` 别名）；
+ * - `ui-settings.enabled` 不再影响新代选择入口（官方 0.4.1-alpha.1 移除了这个耦合）。
  *
- * 三条口径：
- * - **坏掉的预设不进目录**（`broken` 非空）：它组装不出会话，列进去只会把
- *   「这个预设不可用」这件事推迟到一次失败的会话上（官方 `presetOptions` 同口径）；
- * - **选择入口是否出现只看客户端偏好**（`ui-settings.enabled`）；
- * - 不允许选择时目录给空表——界面据此什么都不渲染（可选性与目录合成一件事）。
+ * 旧服（没有新字段、也没有 `ui-agent-preset` 设置命名空间）维持原口径：`ui-settings.enabled`
+ * 关闭时目录为空，否则列出全部健康预设（含当时仍内置的 `cordis`）；返回 `legacy: true`
+ * 让界面使用上一版内置文案。
  *
- * 形状认不出（没给目录 / `presets` 不是数组）一律按「没有」处理，不猜，也不拿客户端
- * 偏好去把一份看不出形状的东西说成「可选」。
+ * 形状认不出（没给目录 / `presets` 不是数组）一律按「没有」处理，不猜。
  */
 export function agentPresetsFromList(
   value: unknown,
-  /** 客户端这一侧的许可（宿主 `ui-settings.enabled`）。缺省 / 读不到时按「允许」。 */
-  hostSelectionEnabled = true,
+  preferences: AgentPresetListPreferences | boolean = {},
 ): NonNullable<ChatState["agentPresets"]> {
-  const roster = (value ?? {}) as { presets?: unknown };
-  const rows = Array.isArray(roster.presets) ? roster.presets : [];
-  const options: NonNullable<ChatState["agentPresets"]>["options"] = [];
-  if (!Array.isArray(roster.presets)) return { options, selectable: false };
-  const selectable = hostSelectionEnabled;
-  if (!selectable) return { options, selectable };
-  for (const row of rows) {
-    const preset = row as {
-      id?: unknown;
-      isDefault?: unknown;
-      name?: unknown;
-      description?: unknown;
-      broken?: unknown;
-    };
-    const id = typeof preset.id === "string" ? preset.id : "";
-    // id 是承重字段（选中、切换、展示兜底都用它），没有就整条丢弃
-    if (!id) continue;
-    if (typeof preset.broken === "string" && preset.broken) continue;
-    options.push({
-      id,
-      ...(typeof preset.name === "string" && preset.name ? { name: preset.name } : {}),
-      ...(typeof preset.description === "string" && preset.description
-        ? { description: preset.description }
-        : {}),
-      ...(preset.isDefault === true ? { isDefault: true } : {}),
+  const prefs = typeof preferences === "boolean" ? { selectionEnabled: preferences } : preferences;
+  const roster = (value ?? {}) as {
+    presets?: unknown;
+    legacyEnabled?: unknown;
+    legacyIds?: unknown;
+    unavailable?: unknown;
+  };
+  if (!Array.isArray(roster.presets)) return { options: [], selectable: false };
+  const modern = prefs.chatSettingPresent === true ||
+    Object.hasOwn(roster, "legacyEnabled") ||
+    Object.hasOwn(roster, "legacyIds") ||
+    Object.hasOwn(roster, "unavailable");
+  if (!modern && prefs.selectionEnabled === false) return { options: [], selectable: false, legacy: true };
+  // 仅做线格式验形和默认项标记，选择与展示规则交给官方实现。
+  const rows: (AgentPresetOptionView & { isDefault: boolean; broken?: string })[] = [];
+  for (const raw of roster.presets) {
+    const option = readPresetMetadata(raw);
+    if (!option) continue;
+    rows.push({
+      ...option,
+      isDefault: raw.isDefault === true,
+      ...(typeof raw.broken === "string" ? { broken: raw.broken } : {}),
     });
   }
-  return { options, selectable };
+  const { rows: visible, chatEnabled } = modern
+    ? visibleModes({ value: { chatEnabled: prefs.chatEnabled }, status: "ready", writable: false }, rows)
+    : { rows, chatEnabled: undefined };
+  const defaultId = visible.find(row => row.isDefault)?.id;
+  const options = presetOptions(visible).map(option => option.id === defaultId ? { ...option, isDefault: true } : option);
+  if (!modern) return { options, selectable: true, legacy: true };
+
+  const historical = new Map<string, AgentPresetOptionView>();
+  if (roster.unavailable !== null && typeof roster.unavailable === "object" && !Array.isArray(roster.unavailable)) {
+    for (const [recordedId, raw] of Object.entries(roster.unavailable)) {
+      const option = readPresetMetadata(raw);
+      if (recordedId && option) historical.set(recordedId, option);
+    }
+  }
+  if (chatEnabled === false) {
+    const chat = presetOptions(rows).find(option => option.id === "chat");
+    if (chat) historical.set(chat.id, chat);
+  }
+  const legacyEnabled = typeof roster.legacyEnabled === "boolean" ? roster.legacyEnabled : undefined;
+  const legacyIds = Array.isArray(roster.legacyIds)
+    ? roster.legacyIds.filter((id): id is string => typeof id === "string" && id !== "")
+    : [];
+  return {
+    options,
+    selectable: true,
+    ...(historical.size > 0 ? { unavailable: Object.fromEntries(historical) } : {}),
+    ...(chatEnabled === undefined ? {} : { chatEnabled }),
+    ...(legacyEnabled === undefined ? {} : { legacyEnabled }),
+    ...(legacyIds.length > 0 ? { legacyIds } : {}),
+  };
 }
 
 /** `todos` 投影 → 待办列表。契约：`TodoItem[] | null`（`null` 与 `[]` 同义）。 */

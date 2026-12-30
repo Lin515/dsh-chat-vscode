@@ -392,6 +392,7 @@ const entries = {
   "build/session-activity.test.mjs": "scripts/sessionActivity.test.ts",
   "build/preset-display.test.mjs": "scripts/presetDisplay.test.ts",
   "build/preset-match.test.mjs": "scripts/presetMatch.test.ts",
+  "build/agent-preset-settings.test.mjs": "scripts/agentPresetSettings.test.ts",
   // 预设胶囊的连点（回帧前改主意，末次选择必须发出）：真实 React DOM，离线 jsdom
   "build/agent-preset-chip-browser.test.mjs": "scripts/agentPresetChipBrowser.test.ts",
   "build/composer-draft.test.mjs": "scripts/composerDraft.test.ts",

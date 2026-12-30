@@ -44,20 +44,22 @@ MIT 许可证全文见本文末「附录 A」。
 
 ### 1.1 `src/vendor/` 里的**源码逐字副本**（MIT）
 
-与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 32 份）：
+与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 34 份）：
 
 - 上游包：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-client-ui-primitives`、
   `@deepseek-ai/dsh-util-code-language`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-util-time`
 - 上述包版本：`0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`）。
 - 媒体来源包：`@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、
   `@deepseek-ai/dsh-experimental-client-ui-voice-input`，来自上游 tag `dsh-v0.4.0-rc.1`（commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`）。
-- 失败诊断：@deepseek-ai/dsh-client-ui-trajectory，来自上游 tag dsh-v0.4.1-alpha.1（commit c66d0951286d8351e85186dc50d660ae2703ba4c）。
+- 失败诊断与会话模式：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-agent-preset-registry`、`@deepseek-ai/dsh-client-ui-agent-preset`，来自上游 tag dsh-v0.4.1-alpha.1（commit c66d0951286d8351e85186dc50d660ae2703ba4c）。
 - 自动化选择器来源包：同一 tag 的 `@deepseek-ai/dsh-client-ui-schedule` 和 `@deepseek-ai/dsh-client-ui-primitives`。
 - 版权：Copyright (c) 2026 DeepSeek
 - 许可：MIT
 
 | 本仓库文件 | 上游文件 | 改动 |
 | --- | --- | --- |
+| `src/vendor/agent-preset-registry/display.ts` | `packages/preset/agent-preset-registry/src/display.ts` | 内联类型，展示函数与常量不变 |
+| `src/vendor/ui-agent-preset/settings-store.ts` | `packages/client/ui-agent-preset/src/client/settings-store.ts` | 摘录目录筛选与展示查询；内联类型，接入本地副本和只读设置快照 |
 | `src/vendor/ui-trajectory/display-failure.ts` | `trajectory-event-projection.ts` | 失败信息结构与过滤函数原样摘录 |
 | `src/vendor/ui-trajectory/trajectory-preview.ts` | 同名 | import 指向同仓库副本 |
 | `src/vendor/ui-trajectory/trajectory-record.ts` | 同名 | 抽掉 React / 附件 / conversation / locales 类型壳；函数体逐字相同 |

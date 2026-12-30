@@ -71,7 +71,7 @@ import { scanCommandLinks, useCommandLinks } from "../commandLinks";
 import { openAttachment } from "../attachmentOpen";
 import { usePickerFocus } from "../pickerFocus";
 import { filterModelGroups, modelRows } from "../modelSearch";
-import { presetDisplayText } from "../presetDisplay";
+import { isCurrentPresetOnlyChoice, presetLabel as presetDisplayLabel } from "../presetDisplay";
 import { AgentPresetChip } from "./EmptyMeta";
 import { bottomGap, type AutoScrollPort } from "../autoScroll";
 import { queueDisplayOrder, queueItemHasAttachments } from "../queueOrder";
@@ -134,9 +134,7 @@ interface PermissionSeat {
  * `permissionPresets/catalog.options` 里的那一档（宿主据此下发
  * `state.permissionAutoReview`）。所以它存在与否**只由 DSH 决定**，界面不自己猜。
  *
- * 七条文案（档位名 / EXP 标 / 描述 / 警告标题 / 警告正文 / 勾选 / 确认按钮）逐字抄
- * 官方 `ui-permission-presets`：连**中文词典里那一档的名字也是 `Auto review`**
- * （官方没有翻译它），所以这里也不给中文另起名字。
+ * 自动权限的中英文名称与新版一致，风险说明同时覆盖新旧审查策略。
  */
 function permissionMeta(
   texts: ReturnType<typeof useTexts>,
@@ -862,16 +860,12 @@ export function Composer({
   // 只有明确可选的历史主会话才把预设移到输入区上方，避免入口被窄栏工具栏折叠。
   const choosePreset = state.agentPresetChoice === "history" && state.session?.id && !state.running &&
     !state.subagent && state.messages.length > 0 && state.agentPreset && state.agentPresets?.selectable &&
-    state.agentPresets.options.length > 0;
+    state.agentPresets.options.length > 0 && !isCurrentPresetOnlyChoice(state.agentPresets, state.agentPreset);
   // 展示名的折叠与空态页共用 `presetDisplayText`（随产品交付的走词典、用户自写的用原文），
   // 认不出 id（预设被删）时退回 id：它是唯一还认得出的身份。
-  const presetOption = state.agentPresets?.options.find((item) => item.id === state.agentPreset);
-  const presetName =
-    state.agentPreset && state.agentPresets?.options.length
-      ? presetOption
-        ? presetDisplayText(presetOption, texts).name
-        : state.agentPreset
-      : undefined;
+  const presetName = state.agentPreset && state.agentPresets?.selectable
+    ? presetDisplayLabel(state.agentPresets, state.agentPreset, texts)
+    : undefined;
   const presetLabel =
     state.messages.length > 0 && !choosePreset && presetName ? (
       <span className="bar-preset" title={texts.agentPresetRunning(presetName)}>
@@ -1367,7 +1361,7 @@ export function Composer({
               >
                 <div className="popover-section">{texts.permission}</div>
                 {confirmSeat && confirmCard ? (
-                  /* 风险确认卡：文案逐字取官方（完全权限 + Auto review 两档各一套）。
+                  /* 风险确认卡：完全权限与自动权限各有一套提示。
                      Auto review 那一档多一道勾选（官方 `RiskConfirmation` 同款：
                      没勾选时确认按钮不可点），因为它不做沙箱隔离、还会花额外 token。 */
                   <div className="confirm-block">

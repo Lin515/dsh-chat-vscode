@@ -171,13 +171,14 @@ const SOURCE_EXTENSIONS = [".ts", ".tsx"] as const;
 /** 一条登记路径的形状：`src/vendor/` 下的 `.ts` / `.tsx`。 */
 const VENDOR_SOURCE_PATH = /\.(?:ts|tsx)$/;
 /** 包名与目录的前缀差异；实验性包目录有时保留 client-ui-，不能一起去掉。 */
-const PACKAGE_PATH = /^packages\/(client|util|experimental)\/([^/]+)\//;
+const PACKAGE_PATH = /^packages\/(client|util|experimental|preset)\/([^/]+)\//;
 
 function packageOwnsPath(packageName: string, path: string): boolean {
   const match = PACKAGE_PATH.exec(path);
   if (!match) return false;
   const [, group, dir] = match;
   const tail = packageName.slice(packageName.lastIndexOf("/") + 1);
+  if (group === "preset") return tail === `dsh-${dir}`;
   return group === "experimental"
     ? tail === `dsh-experimental-${dir}` || tail === `dsh-${dir}`
     : tail === `dsh-${group}-${dir}`;

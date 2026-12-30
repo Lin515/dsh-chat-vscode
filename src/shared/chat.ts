@@ -1682,8 +1682,9 @@ export interface AgentPresetOptionView {
    * 预设发布的展示名。
    *
    * **随产品交付的预设不发布它**：`name` 缺席正是「内置」的判据（官方
-   * `isBuiltInPreset`），那四个（standard / ptc / minimal / cordis）的名字与描述由
-   * 客户端按当前语言给；用户自己写的预设一定有 `name`，作者写下的字不翻译。
+   * `isBuiltInPreset`），内置预设（0.4.1-alpha.1 起为 standard / chat / ptc / minimal，
+   * 内置 cordis 已移除）的名字与描述由客户端按当前语言给；用户自己写的预设用发布的
+   * 名字，作者写下的字不翻译。
    */
   name?: string;
   /** 一句话说明这个预设是干什么的。 */
@@ -1703,10 +1704,27 @@ export interface AgentPresetsView {
   /**
    * 这一链路上是否允许选择预设。
    *
-   * 服务端只回目录，`dsh/projections.ts` 的 `agentPresetsFromList` 在目录形状有效时
-   * 按宿主的 `ui-settings.enabled` 偏好决定是否允许选择（偏好缺省时允许）。
+   * 新代服务端已按 `legacyEnabled` 等声明筛选可选项；`dsh/projections.ts` 的
+   * `agentPresetsFromList` 再按 `chatEnabled` 偏好隐藏内置聊天模式并折叠目录。
    */
   selectable: boolean;
+  /**
+   * Host 为不在可选目录里的声明提供的展示元数据：键是会话记录的预设 id，值是该 id
+   * 实际解析到的声明（内置 `cordis` 别名指向 `standard` 时 `id` 是 `standard`）。
+   * 界面只用它显示历史/隐藏预设的名字与描述，不把其中的条目放进选择菜单。
+   */
+  unavailable?: Record<string, AgentPresetOptionView>;
+  /** 内置聊天模式的有效可见性；没有内置聊天模式声明时缺省。 */
+  chatEnabled?: boolean;
+  /** Host 的 legacy 开关状态；没有 legacy 声明时缺省。 */
+  legacyEnabled?: boolean;
+  /** 受 legacy 开关控制的记录 id（含历史选择与内置 `cordis` 别名）。 */
+  legacyIds?: string[];
+  /**
+   * 旧服 roster（没有 0.4.1-alpha.1 的新字段，settings/describe 也没有 `ui-agent-preset`
+   * 命名空间）：选择入口沿用旧版 `ui-settings.enabled` 判据，展示用上一版内置文案。
+   */
+  legacy?: true;
 }
 
 /**

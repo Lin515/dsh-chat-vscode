@@ -93,7 +93,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [questionInput.ts](<questionInput.ts>) — 自定义回答输入框的自增高：最多 5 行，超出才出现垂直滚动条；手动拖拽可覆盖自动高度。
 - [questionDraft.ts](<questionDraft.ts>) — 问卷半填草稿的内存表：按会话 + 问卷 id 归档、上限淘汰、收场即清；只用于切会话恢复，不落盘。
 - [planReview.ts](<planReview.ts>) — 计划审阅识别与收窄。
-- [presetDisplay.ts](<presetDisplay.ts>) — 内置双语 / 自写原文与配置名称匹配。
+- [presetDisplay.ts](<presetDisplay.ts>) — 新代官方内置词典 / 旧服上一版词典、`unavailable` 历史回显、自写原文与配置名称匹配（含 `cordis` 别名）。
 
 ## 内容、附件、任务与队列
 

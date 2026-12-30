@@ -154,7 +154,7 @@ import {
   type SelectionFacts,
 } from "./selection";
 import { SelectionContext, type SelectionSubmission } from "./selectionContext";
-import { presetMatchNames } from "../webview/presetDisplay";
+import { presetMatchCandidates, presetMetadata } from "../webview/presetDisplay";
 import { resolveForVsCode } from "./hostText";
 import { allowsVoiceInput, OfficialMedia } from "./mediaFeatures";
 import { recordDesktopMicrophone } from "./nativeMicrophone";
@@ -1321,6 +1321,7 @@ export class ChatController implements vscode.Disposable {
   private connectionGeneration = 0;
   // 三类读取可并行，分别只采纳最后发起的请求。
   private settingsRead?: symbol;
+  private presetRosterRead?: symbol;
   private defaultsRead?: symbol;
   private modelsRead?: symbol;
   /**
@@ -1469,12 +1470,10 @@ export class ChatController implements vscode.Disposable {
    * 部署提供的 agent 预设目录（`agentPresets/list`），连上后取一次。
    *
    * 空表 = 这个部署没有预设（插件没装、或根目录里一个都没有），界面据此什么都不
-   * 渲染。允许不允许选择由 `agentPresetSelectable` 单独表示，两者合成界面上的那份
-   * 外观态。
+   * 渲染。允许不允许选择、聊天模式是否可见、历史声明的展示元数据都在这一份里。
    */
-  private agentPresetOptions: NonNullable<ChatState["agentPresets"]>["options"] = [];
-  private agentPresetSelectable = false;
-  /** roster 的**原始值**：可见性判据有两个输入，两条到齐再折算一次（见 `publishAgentPresets`）。 */
+  private agentPresetCatalog: NonNullable<ChatState["agentPresets"]> = { options: [], selectable: false };
+  /** roster 的**原始值**：折算要等 roster 与客户端偏好都到齐（见 `publishAgentPresets`）。 */
   private agentPresetRoster: unknown;
   /** 上一次折算结果的签名：两个输入各自到达时都折算，结果没变就不发帧。 */
   private agentPresetSignature = "";
@@ -1491,8 +1490,14 @@ export class ChatController implements vscode.Disposable {
    * 处理——官方 schema 的默认值就是 `true`，而官方前端在值到达前按 `false`；本扩展刻意
    * fail-open，免得连接初期那枚胶囊闪一下。0.1.7-rc.2 起服务端不再有选择策略，这个偏好
    * 就是唯一还读得到的信号。
+   * 0.4.1-alpha.1 起官方已不再用它控制预设选择；旧服仍按它决定是否给选择入口，
+   * 所以这里保留读取，只在旧代 roster 折算时消费。
    */
   private developerToolsEnabled: boolean | undefined;
+  /** `ui-agent-preset.chatEnabled` 的当前值；未配置 / 服务端不提供该命名空间时为 undefined。 */
+  private agentPresetChatEnabled: boolean | undefined;
+  /** `settings/describe` 是否有 `ui-agent-preset` 命名空间（新代设置载体）。 */
+  private agentPresetChatSettingPresent = false;
   /**
    * 服务端工作区注册表的**本地镜像**（`workspace/follow` 的 baseline + upsert/remove）。
    *
@@ -3070,7 +3075,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 部署的 agent 预设目录（外观态那一份；空表表示这个部署没有可选项）。 */
   private agentPresetsView(): NonNullable<ChatState["agentPresets"]> {
-    return { options: this.agentPresetOptions, selectable: this.agentPresetSelectable };
+    return this.agentPresetCatalog;
   }
 
   /**
@@ -3085,7 +3090,7 @@ export class ChatController implements vscode.Disposable {
   private configuredAgentPreset(): string | undefined {
     const raw = readAgentPreset();
     if (!raw) return undefined;
-    const candidates = this.agentPresetOptions.map((option) => ({ id: option.id, names: presetMatchNames(option) }));
+    const candidates = presetMatchCandidates(this.agentPresetCatalog);
     return matchPresetInput(raw, candidates) || undefined;
   }
 
@@ -3104,7 +3109,7 @@ export class ChatController implements vscode.Disposable {
     const configured = this.configuredAgentPreset();
     if (configured) return configured;
     // 服务端在 roster 里标了哪个是默认（`isDefault`）；认不出就不指定
-    return this.agentPresetOptions.find((option) => option.isDefault)?.id;
+    return this.agentPresetCatalog.options.find((option) => option.isDefault)?.id;
   }
 
   /**
@@ -4937,19 +4942,18 @@ export class ChatController implements vscode.Disposable {
    * - 其他失败只记日志、同样落成空目录：目录是**装饰性**的（拿不到就不给选择入口），
    *   为它打断连接流程或弹错误都不成比例。
    *
-   * 目录只是判据的一半（另一半是客户端的开发者工具偏好），所以这里只负责把原始值
+   * 目录只是判据的一半（另一半是客户端的模式偏好），所以这里只负责把原始值
    * 记下来，折算与发帧统一走 `publishAgentPresets`。
    */
   private async loadAgentPresets(): Promise<void> {
     const client = this.client;
     if (!client) return;
-    const generation = this.connectionGeneration;
-    this.agentPresetRoster = undefined;
+    const current = this.beginSettingsRead("presetRosterRead");
     let value: unknown;
     try {
       value = await client.listAgentPresets();
     } catch (error) {
-      if (client !== this.client || generation !== this.connectionGeneration) return;
+      if (!current()) return;
       if (error instanceof DshApiError && error.code === "gateway/invocation-unavailable") {
         // 插件没装 = 这个部署没有预设目录，按「空目录」折算（形状认不出时
         // `agentPresetsFromList` 给的正是 `{options: [], selectable: false}`）
@@ -4960,7 +4964,7 @@ export class ChatController implements vscode.Disposable {
       this.log(`[preset] 预设目录获取失败：${this.describeError(error)}`);
       return;
     }
-    if (client !== this.client || generation !== this.connectionGeneration) return;
+    if (!current()) return;
     this.agentPresetRoster = value;
     this.publishAgentPresets();
   }
@@ -5010,20 +5014,20 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 用当前的两个输入（roster 原始值 + 客户端偏好）折算预设目录，变了才推给窗口。
+   * 用当前输入（roster 原始值 + 设置命名空间里的偏好）折算预设目录，变了才推给窗口。
    *
-   * 两个输入**到达顺序不定**（目录在一次 RPC 之后、偏好在 `settings/describe` 之后，
-   * 两者都由连接流程并发发起），所以两边各自到达时都调这里；判据本身只有
+   * roster 与设置偏好**到达顺序不定**（目录在一次 RPC 之后、偏好在 `settings/describe`
+   * 之后，两者都由连接流程并发发起），所以两边各自到达时都调这里；判据本身只有
    * `agentPresetsFromList` 一处实现。折算结果没变就一个帧都不发——设置热重载
    * （`settings/document-updated` 会让偏好重新读一遍）不会无谓刷界面。
    */
   private publishAgentPresets(): void {
-    const view = agentPresetsFromList(this.agentPresetRoster, this.developerToolsEnabled !== false);
+    const view = agentPresetsFromList(this.agentPresetRoster, this.agentPresetListPreferences());
     const signature = JSON.stringify(view);
     if (signature === this.agentPresetSignature) return;
     this.agentPresetSignature = signature;
-    this.agentPresetOptions = view.options;
-    this.agentPresetSelectable = view.selectable;
+    this.agentPresetCatalog = view;
+    this.clearStagedPresets(view);
     this.log(
       `[preset] 预设目录：${
         view.selectable ? `${view.options.length} 个` : "不可选择（服务端策略或客户端偏好）"
@@ -5031,6 +5035,28 @@ export class ChatController implements vscode.Disposable {
     );
     this.emitAll({ type: "patch", patch: { agentPresets: this.agentPresetsView() } });
     this.pushPendingPresets();
+  }
+
+  /** 关闭内置聊天或 legacy 开关时清掉未绑定窗口暂存的新会话选择（与官方 seat-store 同口径）。 */
+  private clearStagedPresets(view: NonNullable<ChatState["agentPresets"]>): void {
+    for (const [viewId, id] of [...this.viewAgentPreset]) {
+      const hiddenChat = view.chatEnabled === false && id === "chat";
+      const hiddenLegacy = view.legacyEnabled === false && view.legacyIds?.includes(id) === true;
+      if (hiddenChat || hiddenLegacy) this.viewAgentPreset.delete(viewId);
+    }
+  }
+
+  /** 折算预设目录的客户端输入，与 `settings/describe` 的读取共用一份口径。 */
+  private agentPresetListPreferences(): {
+    selectionEnabled: boolean;
+    chatEnabled: boolean | undefined;
+    chatSettingPresent: boolean;
+  } {
+    return {
+      selectionEnabled: this.developerToolsEnabled !== false,
+      chatEnabled: this.agentPresetChatEnabled,
+      chatSettingPresent: this.agentPresetChatSettingPresent,
+    };
   }
 
   /**
@@ -5075,8 +5101,8 @@ export class ChatController implements vscode.Disposable {
    * （2026-12-14 复核发现的阻断级缺陷）。两件事必须分开存放，不能用一个 token 兼任。
    */
   private async selectAgentPreset(viewId: string, id: string, sessionId: string | null): Promise<void> {
-    if ((this.viewSessions.get(viewId) ?? null) !== sessionId || !this.agentPresetSelectable ||
-        !this.agentPresetOptions.some((option) => option.id === id)) return;
+    if ((this.viewSessions.get(viewId) ?? null) !== sessionId || !this.agentPresetCatalog.selectable ||
+        !this.agentPresetCatalog.options.some((option) => option.id === id)) return;
     const scope = this.scopeOfView(viewId);
     if (!scope) {
       if (sessionId !== null || this.agentPresetFor(viewId) === id) return;
@@ -5513,6 +5539,14 @@ export class ChatController implements vscode.Disposable {
     // 工作区注册 id 属于**上一条连接**的注册表（同一路径在另一台 Host 上是另一条记录）：
     // 世代号 +1 让全部缓存键失效，旧请求回来也写不回新连接。
     this.connectionGeneration = (this.connectionGeneration ?? 0) + 1;
+    // 模式目录与两代客户端偏好属于同一台 Host，不得与新连接的设置交叉折算。
+    this.agentPresetChatSettingPresent = false;
+    this.agentPresetChatEnabled = undefined;
+    this.developerToolsEnabled = undefined;
+    if (this.agentPresetRoster !== undefined) {
+      this.agentPresetRoster = undefined;
+      this.publishAgentPresets();
+    }
     this.workspaceRegistrations?.clear();
     this.workspaceRegistrationPending?.clear();
     // ready 会在历史候选为空时回退到 sessions。两份行和在途响应都不能跨客户端复用。
@@ -7764,8 +7798,11 @@ export class ChatController implements vscode.Disposable {
     const recorded = this.sessionPresets.get(id);
     if (!recorded || scope.running || !this.isBlankShell(id) || this.presetGeneration(scope) === undefined ||
         (scope.agentPreset && scope.agentPreset !== recorded)) return;
-    const roster = agentPresetsFromList(this.agentPresetRoster);
-    if (!roster.selectable || roster.options.some(option => option.id === recorded)) return;
+    const roster = agentPresetsFromList(this.agentPresetRoster, this.agentPresetListPreferences());
+    // Host 的隐藏 / legacy 声明仍在 unavailable（含 cordis 别名）里，是可用目录明确包含的
+    // 记录 id；只有彻底缺少声明（或声明坏掉）才认领回退。
+    const known = presetMetadata(roster, recorded) !== undefined || roster.legacyIds?.includes(recorded) === true;
+    if (!roster.selectable || known) return;
     return this.adoptBlankForScope(scope);
   }
 
@@ -11526,6 +11563,10 @@ export class ChatController implements vscode.Disposable {
       }
       if (frame.event === "plugin-manager/changed" || frame.event === "settings/document-updated"
         || frame.event === "llm/adapters-updated") this.media?.refresh();
+      // 传统模式的可选项由 Host 筛选；只重读设置无法恢复刚启用的选项。
+      if (frame.event === "settings/document-updated" && frame.args?.[0] === "agent-preset-registry") {
+        void this.loadAgentPresets();
+      }
       this.configChanges.handle(frame.event, frame.args ?? []);
       return;
     }
@@ -11714,7 +11755,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 旧 HTTP 响应可能晚于换线或同连接热刷新；把请求身份与它的校验绑定，避免校验错通道。 */
   private beginSettingsRead(
-    kind: "settingsRead" | "defaultsRead" | "modelsRead",
+    kind: "settingsRead" | "defaultsRead" | "modelsRead" | "presetRosterRead",
     round?: ConnectionRound,
   ): () => boolean {
     const client = this.client;
@@ -11789,8 +11830,11 @@ export class ChatController implements vscode.Disposable {
       // （本条修复来自审计结论，见 CHANGELOG）。设置面板已删除，入口只剩这一处。
       this.applyBusyEnter(described.namespaces ?? []);
       // 同一份结果再喂「开发者工具」偏好（预设选择入口的可见性判据，0.1.7-rc.2 起
-      // 服务端不再表态，只剩这一条来源）。它一变会重折算预设目录并推帧。
+      // 服务端不再表态，只剩这一条来源）。0.4.1-alpha.1 起它只管旧服的选择入口；
+      // 它一变会重折算预设目录并推帧。
       this.applyDeveloperTools(described.namespaces ?? []);
+      // 同一份结果再喂内置聊天模式的可见性偏好（`ui-agent-preset.chatEnabled`）。
+      this.applyChatPreference(described.namespaces ?? []);
       // 工作步骤展示（`ui-chat.transcriptView`）同样从这份设置命名空间读取，
       // 值一变就推外观帧，界面按四档策略重算折叠方式。
       this.applyTranscriptView(described.namespaces ?? []);
@@ -13986,6 +14030,22 @@ export class ChatController implements vscode.Disposable {
     const next = value.enabled === false ? false : true;
     if (next === this.developerToolsEnabled) return;
     this.developerToolsEnabled = next;
+    this.publishAgentPresets();
+  }
+
+  /**
+   * 读 `ui-agent-preset.chatEnabled`：内置聊天模式默认隐藏，除非它是默认模式或该偏好为
+   * true（官方 `visibleModes` 同口径）。命名空间本身是否存在也一起记下：它是新代设置
+   * 载体的证据，旧服没有这个命名空间。两者任一变化都重折算预设目录并推帧。
+   */
+  private applyChatPreference(settings: { ns?: string; value?: unknown }[]): void {
+    const section = settings.find((item) => item?.ns === "ui-agent-preset");
+    const value = (section?.value ?? {}) as { chatEnabled?: unknown };
+    const next = value.chatEnabled === true ? true : value.chatEnabled === false ? false : undefined;
+    const present = section !== undefined;
+    if (next === this.agentPresetChatEnabled && present === this.agentPresetChatSettingPresent) return;
+    this.agentPresetChatEnabled = next;
+    this.agentPresetChatSettingPresent = present;
     this.publishAgentPresets();
   }
 

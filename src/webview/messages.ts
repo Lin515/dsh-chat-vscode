@@ -354,8 +354,14 @@ export const MESSAGES = {
    * 必须逐字一致：同一个部署在官方 Web UI 与本扩展里该显示同一个名字**与描述**。
    * 用户自己写的预设不翻译；改文案时对照官方词典。
    */
-  presetStandardName: { zh: "标准模式", en: "Standard mode" },
+  presetStandardName: { zh: "传统模式", en: "Legacy mode" },
   presetStandardDescription: {
+    zh: "Agent 直接调用工具来检索资料、编辑文件和运行命令，适用于依赖直接调用工具的工作流。",
+    en: "The agent calls tools directly to search, edit files, and run commands. Use this mode for workflows that depend on direct tool calls.",
+  },
+  /** 旧服（0.4.1-alpha.1 之前）内置标准模式的展示名，旧服仍按旧模式语义显示。 */
+  presetStandardPreviousName: { zh: "标准模式", en: "Standard mode" },
+  presetStandardPreviousDescription: {
     zh: "处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。",
     en: "Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed.",
   },
@@ -364,6 +370,12 @@ export const MESSAGES = {
     zh: "接近 DeepSeek 网页端的对话体验：按需联网搜索、阅读链接后作答。不读写文件，也不运行命令。",
     en: "A conversation close to DeepSeek Chat on the web. It searches the web and reads links as needed, and does not read or change files or run commands.",
   },
+  presetAgentName: { zh: "智能体模式", en: "Agent Mode" },
+  presetAgentDescription: {
+    zh: "编写代码、撰写文档、分析数据。开启「自动电脑操作」后，智能体还可以操作你授权的应用。",
+    en: "Write code, draft documents, and analyze data. With Computer Use enabled, the agent can work in apps you authorize.",
+  },
+  /** 旧服（0.4.1-alpha.1 之前）内置 PTC 模式的展示名，旧服仍按旧模式语义显示。 */
   presetPtcName: { zh: "PTC 模式", en: "PTC mode" },
   presetPtcDescription: {
     zh: "包含标准模式的所有能力，更适合批量调用工具，并对结果进行筛选、整理、去重、统计或汇总的任务。",

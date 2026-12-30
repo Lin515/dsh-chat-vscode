@@ -73,7 +73,7 @@ interface Row {
  *
  * @param seed 预置的会话行（这里用来摆出「以前建的空壳」）。
  */
-function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string }[]) {
+function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string }[], rosterOverride?: unknown) {
   const rows: Row[] = seed.map((row, index) => ({
     sessionId: row.sessionId,
     cwd: CWD,
@@ -90,6 +90,9 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
   const methods = () => calls.map((call) => call.method);
   const rowOf = (sessionId: unknown) => rows.find((row) => row.sessionId === String(sessionId));
   let follow: { onItem(value: unknown): void; onError(error: unknown): void };
+  const rosterValue = () => rosterOverride ?? {
+    presets: ROSTER.map((id) => ({ id, ...(id === DEFAULT_PRESET ? { isDefault: true } : {}) })),
+  };
 
   return {
     get follow() { return follow; },
@@ -156,9 +159,7 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
     },
     /** 真客户端的专用方法：`agentPresetFor` 的 roster 默认档靠它（不是那条 `request` 路）。 */
     async listAgentPresets() {
-      return {
-        presets: ROSTER.map((id) => ({ id, ...(id === DEFAULT_PRESET ? { isDefault: true } : {}) })),
-      };
+      return rosterValue();
     },
     async prompt(sessionId: string) {
       calls.push({ method: "session/prompt", params: { sessionId, active: live.has(sessionId) } });
@@ -185,7 +186,7 @@ function fakeClient(seed: { sessionId: string; blank?: boolean; preset?: string 
         return { commandId: "cmd-1", result: { kind: "success", text: String(params?.line ?? "") } };
       }
       if (method === "agentPresets/list") {
-        return { presets: ROSTER.map((id) => ({ id, ...(id === DEFAULT_PRESET ? { isDefault: true } : {}) })) };
+        return rosterValue();
       }
       if (method === "agentPresets/select") return this.selectAgentPreset(String(params?.agentId), String(params?.agentPreset));
       if (method === "session/projections") return { values: {} };
@@ -277,7 +278,7 @@ interface ControllerInternals {
   handle(message: Record<string, unknown>, viewId: string): Promise<void>;
 }
 
-function makeController(seed: { sessionId: string; blank?: boolean; preset?: string }[]) {
+function makeController(seed: { sessionId: string; blank?: boolean; preset?: string }[], rosterOverride?: unknown) {
   const controller = new ChatController(
     fakeServer() as never,
     (line: string) => undefined,
@@ -292,7 +293,7 @@ function makeController(seed: { sessionId: string; blank?: boolean; preset?: str
     }
   ).subscribe((target, frame) => frames.push({ target, frame }));
   const c = controller as unknown as ControllerInternals;
-  const client = fakeClient(seed);
+  const client = fakeClient(seed, rosterOverride);
   c.client = client as never;
   c.connection = "connected";
   c.newSessionCwd = CWD;
@@ -396,6 +397,35 @@ console.log("blankPresetAdopt: 空壳记着的预设被删掉之后还切不切�
   assert.strictEqual(client.presetOf(SHELL), "ptc", "认领不许顺手改掉这条会话记着的预设");
   assert.ok(client.live.has(SHELL), "认领要激活 Agent");
   assert.strictEqual(c.viewSessions.get("v1"), SHELL, "窗口落在它上面");
+}
+
+// 隐藏 / 关闭 legacy 的预设仍在可用目录（unavailable / legacyIds）里：旧版把「不在可选
+// 目录里」当成已删除，会认领空壳并退回部署默认，丢掉会话记录的选择。
+{
+  const hiddenRoster = {
+    presets: [{ id: "ptc", isDefault: true }],
+    legacyEnabled: false,
+    legacyIds: ["standard", "cordis"],
+    unavailable: {
+      standard: { id: "standard" },
+      cordis: { id: "standard" },
+      minimal: { id: "minimal" },
+    },
+  };
+  const { c, client } = makeController([{ sessionId: SHELL, preset: "minimal" }], hiddenRoster);
+  c.bindView("v1");
+  await c.refreshSessions();
+  await c.openSession("v1", SHELL);
+  await settle();
+  await c.handle({ type: "send", text: "第一条", gesture: "enter" }, "v1");
+  await settle();
+  assert.ok(!client.methods().includes("session/create"), "隐藏预设不触发认领回退");
+  assert.strictEqual(client.presetOf(SHELL), "minimal", "unavailable 里的会话记录原样保留");
+  assert.deepStrictEqual(
+    client.calls.filter(call => call.method === "session/prompt").map(call => call.params),
+    [{ sessionId: SHELL, active: false }],
+    "直接向原会话提交，不创建新壳",
+  );
 }
 
 // ---------- 三、恢复失效预设；手动浏览历史不发创建请求 ----------
