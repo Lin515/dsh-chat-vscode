@@ -1620,6 +1620,7 @@ export interface Texts {
   workspaceErrFailed: string;
   workspaceErrExists: string;
   workspaceErrPartial: string;
+  workspaceErrInstallationDirectory: string;
   workspaceListLabel: string;
   workspaceFoldersListLabel: string;
 }

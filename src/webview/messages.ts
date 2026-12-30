@@ -2574,6 +2574,10 @@ export const MESSAGES = {
     zh: "名称已保存，但目录保存失败，请重试保存目录。",
     en: "The name was saved, but saving the folders failed. Try saving again.",
   },
+  workspaceErrInstallationDirectory: {
+    zh: "所选文件夹位于 DSH 安装目录内，未添加。",
+    en: "The selected folder is inside the DSH installation directory and was not added.",
+  },
   workspaceListLabel: { zh: "工作区列表", en: "Workspaces" },
   workspaceFoldersListLabel: { zh: "目录列表", en: "Folders" },
 } satisfies Record<string, LocalizedMessage>;

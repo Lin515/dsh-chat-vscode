@@ -266,6 +266,7 @@
 - [workspaceAccess.test.ts](<workspaceAccess.test.ts>) — 真实控制器的面板跳转、按页授权与撤回、保存后追加根目录、并发归属通知去重、连接世代、旧流隔离和预览投影。
 - [workspaceDecorations.test.ts](<workspaceDecorations.test.ts>) — 根目录角标的工作区归属、角色优先级与变化通知。
 - [workspaceManager.test.ts](<workspaceManager.test.ts>) — 环境镜像、冲突、并发保护与部分保存。
+- [workspaceInstallationDirectory.test.ts](<workspaceInstallationDirectory.test.ts>) — DSH 0.4.1-alpha.1 安装目录确认：明确错误与请求路径核对、注册 / 管理新建 / 环境更新三条链路、原生确认与接受后单次重试、取消 / 断线 / 切换客户端 / 换流不重试、多目录防误授权与旧版请求体兼容。
 - [workspaceIdentity.test.ts](<workspaceIdentity.test.ts>) — 同路径工作区的选择、建会话与空壳身份隔离；在途创建的成员撤销、并发回执、失败结算和账本上限。
 - [workspaceEntry.test.ts](<workspaceEntry.test.ts>) — 聊天工作区入口、根菜单与目录展示。
 - [workspacePanel.test.ts](<workspacePanel.test.ts>) — 工作区列表、草稿操作、目录检查、重选已有目录时的追加确认和保存。

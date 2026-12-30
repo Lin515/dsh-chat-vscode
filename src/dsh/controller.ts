@@ -174,8 +174,8 @@ import { DesktopCredentialError, DesktopStartError } from "./desktopAttach";
 import { DshTlsError } from "./transport";
 import { DshApiError, DshAuthError, DshClient, DshLoginUnavailableError, endpointAbsent, endpointRemoved, type SessionReferenceCandidateWire, type SessionSummaryWire } from "./client";
 import { createConnectionAttempts, type ConnectionAttempts, type ConnectionRound, type DshClientFactory } from "./connectionAttempts";
-import { WorkspaceAccess } from "./workspaceAccess";
-import { WorkspaceManager } from "./workspaceManager";
+import { WorkspaceAccess, confirmAddInsideInstallationDirectory } from "./workspaceAccess";
+import { WorkspaceManager, createWorkspaceWithConfirmation } from "./workspaceManager";
 import { SessionWorkspaceMembership } from "./sessionWorkspaceMembership";
 import { workspaceMembershipFingerprint, type WorkspaceMembership } from "./workspaceDecorations";
 import type { WorkspaceRequest, WorkspaceResult } from "../shared/workspaceManagement";
@@ -6925,7 +6925,10 @@ export class ChatController implements vscode.Disposable {
    *
    * 注册失败返回 undefined。只有旧版允许退回 cwd，新版不能把工作区目标改为未分组。
    */
-  private async ensureWorkspace(target: SessionTarget | undefined): Promise<string | undefined> {
+  private async ensureWorkspace(
+    target: SessionTarget | undefined,
+    allowInstallationDirectoryPrompt = true,
+  ): Promise<string | undefined> {
     if (!target?.registered) return undefined;
     const client = this.client;
     if (!client) return undefined;
@@ -6954,7 +6957,14 @@ export class ChatController implements vscode.Disposable {
     const registryRevision = this.sessionMembership.snapshotRevision;
     const request = (async (): Promise<string | undefined> => {
       try {
-        const value = await client.createWorkspace(target.path);
+        const value = await createWorkspaceWithConfirmation(
+          client,
+          target.path,
+          () => this.client === client && this.connection === "connected" &&
+            this.connectionGeneration === generation && stream === this.workspaceGeneration &&
+            this.sessionMembership.snapshotRevision === registryRevision,
+          allowInstallationDirectoryPrompt ? confirmAddInsideInstallationDirectory : undefined,
+        );
         // 请求期间换了连接：这份结果属于上一台 Host，丢掉
         if (this.client !== client || this.connectionGeneration !== generation || stream !== this.workspaceGeneration) return undefined;
         const id = value?.workspace?.workspaceId;
@@ -7486,7 +7496,7 @@ export class ChatController implements vscode.Disposable {
       const preset = this.agentPresetFor(viewId);
       const managed = this.managedWorkspaces();
       if (!managed && target.workspaceId) return undefined;
-      const workspaceId = await this.ensureWorkspace(target);
+      const workspaceId = await this.ensureWorkspace(target, !automaticBlank);
       if (!current()) return undefined;
       if (managed && target.registered && workspaceId === undefined) {
         // 新版：明确按 ID / 根目录已能确定是工作区时，身份失效不能静默改成未分组 cwd。

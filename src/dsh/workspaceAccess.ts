@@ -9,6 +9,28 @@ import type { DshClient } from "./client";
 import { isLocalDirectory } from "./localAccess";
 import type { WorkspaceManager } from "./workspaceManager";
 
+/**
+ * 原生模态警告：所选目录位于 DSH 安装目录内，更新 DSH 会替换整个安装目录。
+ *
+ * 只有用户明确点选「仍要添加」才返回 true；取消 / 关闭窗口返回 false。调用方必须先确认
+ * Host 的 `workspace/installation-directory` 拒绝且路径属于本次请求，并在询问后重新核对
+ * 连接、客户端与目录授权仍然有效，再决定是否带接受标志重试。
+ */
+export async function confirmAddInsideInstallationDirectory(path: string): Promise<boolean> {
+  const addLabel = vscode.l10n.t("Add Anyway");
+  const picked = await vscode.window.showWarningMessage(
+    vscode.l10n.t("Add “{0}” inside the DSH installation directory?", path),
+    {
+      modal: true,
+      detail: vscode.l10n.t(
+        "Updating DSH replaces the whole installation directory, so files saved in this folder may be lost.",
+      ),
+    },
+    addLabel,
+  );
+  return picked === addLabel;
+}
+
 /** 工作区管理不借用聊天的换根动作。选择器只授予本页向本次连接提交该路径的资格。 */
 export class WorkspaceAccess {
   private readonly chosen = new Set<string>();
@@ -172,7 +194,9 @@ export class WorkspaceAccess {
           // 外部已移除的目录不再有权写入：提示用户重新读取，而不是覆盖新的列表。
           return base ? stale : denied;
         }
-        return manager.run(client, request, current);
+        return manager.run(client, request, current, {
+          confirmInstallationDirectory: (path) => confirmAddInsideInstallationDirectory(path),
+        });
       }
       default: return { ...reply, error: "invalid" };
     }

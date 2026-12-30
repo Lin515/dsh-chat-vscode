@@ -36,7 +36,8 @@ export type WorkspaceFailureTextKey =
   | "workspaceErrDenied"
   | "workspaceErrFailed"
   | "workspaceErrExists"
-  | "workspaceErrPartial";
+  | "workspaceErrPartial"
+  | "workspaceErrInstallationDirectory";
 
 export type WorkspaceProblemTextKey =
   | WorkspaceFailureTextKey
@@ -408,6 +409,8 @@ export function workspaceFailureTextKey(failure: WorkspaceFailure): WorkspaceFai
       return "workspaceErrExists";
     case "partial":
       return "workspaceErrPartial";
+    case "installationDirectory":
+      return "workspaceErrInstallationDirectory";
     case "failed":
       return "workspaceErrFailed";
   }

@@ -49,7 +49,16 @@ export interface WorkspaceRequest {
   operation: WorkspaceOperation;
 }
 
-export type WorkspaceFailure = "stale" | "invalid" | "unavailable" | "denied" | "failed" | "exists" | "partial";
+export type WorkspaceFailure =
+  | "stale"
+  | "invalid"
+  | "unavailable"
+  | "denied"
+  | "failed"
+  | "exists"
+  | "partial"
+  /** 所选目录位于 Host 的 DSH 安装目录内，且用户没有确认接受。 */
+  | "installationDirectory";
 
 /** 只返回发起的聊天窗口；界面只接收在途请求的回执。取消选目录时不带 path。 */
 export interface WorkspaceResult {

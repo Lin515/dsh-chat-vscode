@@ -33,6 +33,7 @@ import {
   type DshClient,
   type WorkspaceDirectoryResource,
 } from "./client";
+import { directoryPathKey } from "../shared/workspacePath";
 import type {
   ManagedWorkspace,
   WorkspaceFailure,
@@ -141,6 +142,68 @@ function readCheckValue(value: unknown): string[] | undefined {
     unavailable.push(entry.path);
   }
   return unavailable;
+}
+
+/** `workspace/checkResources` 回包里位于安装目录内的目录路径；旧 Host / 没配置安装目录时缺失。 */
+function readInsideInstallationDirectory(value: unknown): string[] | undefined {
+  if (!isRecord(value) || !Array.isArray(value.insideInstallationDirectory)) return undefined;
+  const paths: string[] = [];
+  for (const entry of value.insideInstallationDirectory) {
+    if (!isRecord(entry) || entry.kind !== "dir" || !isNonEmptyString(entry.path)) return undefined;
+    paths.push(entry.path);
+  }
+  return paths;
+}
+
+function sameDirectory(left: string, right: string): boolean {
+  return directoryPathKey(left) === directoryPathKey(right);
+}
+
+/**
+ * `workspace/installation-directory` 明确拒绝所带的目录路径；其它错误或残缺 details 返回 undefined。
+ *
+ * 仅凭这个明确的错误码与字符串路径才进入安装目录确认流程；调用方还必须核对路径确实属于
+ * 本次请求新增的目录，不能用服务端给出的任意路径去报警或授权别的目录。
+ */
+export function installationDirectoryErrorPath(error: unknown): string | undefined {
+  if (!(error instanceof DshApiError) || error.code !== "workspace/installation-directory") return undefined;
+  if (!isRecord(error.details)) return undefined;
+  return isNonEmptyString(error.details.path) ? error.details.path : undefined;
+}
+
+/** `WorkspaceManager.run` 的宿主确认钩子。 */
+export interface WorkspaceRunOptions {
+  /**
+   * 仅在 Host 明确以 `workspace/installation-directory` 拒绝且路径已核对属于本次新增时调用；
+   * 只有真正返回 true（用户明确点选接受）才重试原请求一次。未提供则从不自动接受。
+   */
+  readonly confirmInstallationDirectory?: (path: string) => Promise<boolean>;
+}
+
+/** 用户取消、关闭对话框或宿主无法显示确认时均不授权。 */
+async function confirmed(path: string, confirm: NonNullable<WorkspaceRunOptions["confirmInstallationDirectory"]>): Promise<boolean> {
+  try {
+    return await confirm(path) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 工作区管理与会话注册共用同一道确认。后台注册不传 confirm，拒绝后不得自动接受。 */
+export async function createWorkspaceWithConfirmation(
+  client: DshClient,
+  path: string,
+  current: () => boolean,
+  confirm?: WorkspaceRunOptions["confirmInstallationDirectory"],
+) {
+  try {
+    return await client.createWorkspace(path);
+  } catch (error) {
+    const rejected = installationDirectoryErrorPath(error);
+    if (!confirm || rejected === undefined || !sameDirectory(path, rejected) || !current()) throw error;
+    if (!await confirmed(path, confirm) || !current()) throw error;
+    return client.createWorkspace(path, { acceptInstallationDirectory: true });
+  }
 }
 
 /** 目录列表：非空字符串；保存时还要求至少一项。路径按原样交给 DSH，不在这里做平台推断。 */
@@ -287,6 +350,7 @@ function failureOf(error: unknown): WorkspaceFailure {
   if (error instanceof DshAuthError) return "denied";
   if (error instanceof DshApiError) {
     if (isDeniedCode(error.code)) return "denied";
+    if (error.code === "workspace/installation-directory") return "installationDirectory";
     if (
       error.code === "workspace/invalid-path" ||
       error.code === "workspace/environment-resources-invalid" ||
@@ -397,7 +461,12 @@ export class WorkspaceManager {
    * 执行 `check` / `save`。`current()` 是请求仍属于当前连接 / 窗口的判据，每次
    * `await` 之后都会重问；失效即停手并返回 `stale`。
    */
-  async run(client: DshClient, request: WorkspaceRequest, connected: () => boolean): Promise<WorkspaceResult> {
+  async run(
+    client: DshClient,
+    request: WorkspaceRequest,
+    connected: () => boolean,
+    options: WorkspaceRunOptions = {},
+  ): Promise<WorkspaceResult> {
     // replace 也可能表示访问范围缩小，之前发出的请求不能用回包把不可见项写回来。
     const baseline = this.environments;
     const current = () => connected() && this.environments === baseline;
@@ -408,7 +477,7 @@ export class WorkspaceManager {
     if (!this.ready) return failed(parsed.requestId, "unavailable");
     const result = parsed.operation.kind === "check"
       ? await this.check(client, parsed.requestId, parsed.operation, current)
-      : await this.save(client, parsed.requestId, parsed.operation, current);
+      : await this.save(client, parsed.requestId, parsed.operation, current, options);
     // 内层返回到 run 恢复之间仍可能有帧 / 权限变化落地：失效后不能再交回 saved 或成功。
     if (!current()) return failed(parsed.requestId, "stale");
     return this.revalidateSaved(parsed.requestId, result);
@@ -437,12 +506,13 @@ export class WorkspaceManager {
     requestId: string,
     operation: SaveOperation,
     current: () => boolean,
+    options: WorkspaceRunOptions,
   ): Promise<WorkspaceResult> {
     const title = operation.title.trim();
     if (operation.base !== undefined) {
-      return await this.saveExisting(client, requestId, operation.base, title, operation.folders, current);
+      return await this.saveExisting(client, requestId, operation.base, title, operation.folders, current, options);
     }
-    return await this.saveNew(client, requestId, title, operation.folders, current);
+    return await this.saveNew(client, requestId, title, operation.folders, current, options);
   }
 
   /** 已有工作区：先对照草稿基线，再只写变化（先改名，后更新环境）。 */
@@ -453,6 +523,7 @@ export class WorkspaceManager {
     title: string,
     folders: readonly string[],
     current: () => boolean,
+    options: WorkspaceRunOptions = {},
     created = false,
   ): Promise<WorkspaceResult> {
     const installed = this.currentView(base.workspaceId);
@@ -485,7 +556,7 @@ export class WorkspaceManager {
         wrote = true;
       }
       if (!sameStrings(folders, saved.folders)) {
-        const outcome = await this.updateSaved(client, requestId, saved, environmentId, folders, current, wrote);
+        const outcome = await this.updateSaved(client, requestId, saved, environmentId, folders, current, wrote, options);
         if ("result" in outcome) return outcome.result;
         saved = outcome.view;
       }
@@ -502,13 +573,14 @@ export class WorkspaceManager {
     title: string,
     folders: readonly string[],
     current: () => boolean,
+    options: WorkspaceRunOptions,
   ): Promise<WorkspaceResult> {
     let value: unknown;
     try {
       // 已有封装是窄类型；这里把回包收作 unknown 再逐字段校验。
-      value = await client.createWorkspace(folders[0]);
+      value = await createWorkspaceWithConfirmation(client, folders[0], current, options.confirmInstallationDirectory);
     } catch (error) {
-      return failed(requestId, failureOf(error));
+      return current() ? failed(requestId, failureOf(error)) : failed(requestId, "stale");
     }
     if (!current()) return failed(requestId, "stale");
     const created = readCreateValue(value);
@@ -541,6 +613,7 @@ export class WorkspaceManager {
       title,
       [workspace.path, ...folders.slice(1)],
       current,
+      options,
       true,
     );
   }
@@ -587,17 +660,52 @@ export class WorkspaceManager {
     folders: readonly string[],
     current: () => boolean,
     partial: boolean,
+    options: WorkspaceRunOptions,
   ): Promise<StepOutcome> {
     let value: unknown;
     try {
       value = await client.workspaceUpdateEnvironment(environmentId, toResources(folders));
     } catch (error) {
-      if (!current()) return { result: failed(requestId, "stale") };
-      const latest = this.currentView(view.workspaceId);
-      if (!partial) {
-        return { result: latest === undefined ? failed(requestId, "stale") : failed(requestId, failureOf(error)) };
+      const failure = (cause: unknown): StepOutcome => {
+        if (!current()) return { result: failed(requestId, "stale") };
+        const latest = this.currentView(view.workspaceId);
+        if (partial) return { result: this.failedAfterWrite(requestId, view, latest) };
+        const reason = failureOf(cause);
+        // 未写入时保留原 RPC 错误；只有风险重试依赖核对过的草稿基线。
+        const stale = !latest || (reason === "installationDirectory" && !sameDraft(view, latest));
+        return { result: failed(requestId, stale ? "stale" : reason) };
+      };
+      // 增量推送不会更换连接或镜像容器。每次等待后都要核对草稿，不能覆盖另一窗口的修改。
+      const unchanged = () => {
+        const latest = this.currentView(view.workspaceId);
+        return current() && latest !== undefined && sameDraft(view, latest);
+      };
+      const rejected = installationDirectoryErrorPath(error);
+      const confirm = options.confirmInstallationDirectory;
+      if (!confirm || rejected === undefined || !unchanged()) return failure(error);
+      const added = folders.filter(folder => !view.folders?.some(held => sameDirectory(held, folder)));
+      const matched = added.find(folder => sameDirectory(folder, rejected));
+      if (matched === undefined) return failure(error);
+
+      // 接受标志覆盖整次更新；多目录只接受 Host 确认唯一风险项就是被拒目录的请求。
+      if (added.length > 1) {
+        let check: unknown;
+        try {
+          check = await client.workspaceCheckResources(toResources(added));
+        } catch {
+          return failure(error);
+        }
+        const inside = readInsideInstallationDirectory(check);
+        if (!unchanged() || inside?.length !== 1 || !sameDirectory(inside[0], matched)) return failure(error);
       }
-      return { result: this.failedAfterWrite(requestId, view, latest) };
+      if (!await confirmed(matched, confirm) || !unchanged()) return failure(error);
+      try {
+        value = await client.workspaceUpdateEnvironment(environmentId, toResources(folders), {
+          acceptInstallationDirectory: true,
+        });
+      } catch (retryError) {
+        return failure(retryError);
+      }
     }
     if (!current()) return { result: failed(requestId, "stale") };
     const environment = readEnvironmentValue(value);

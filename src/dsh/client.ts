@@ -642,8 +642,16 @@ export class DshClient {
    * 归一做唯一性）。扩展此前只按 cwd 建会话，于是服务端**从没把会话记进任何
    * 工作区**，同一批会话在 DSH Web 端全部落在「未分组」。
    */
-  createWorkspace(path: string): Promise<{ workspace?: { workspaceId?: string }; created?: boolean }> {
-    return this.request("workspace/create", { request: { path } });
+  createWorkspace(
+    path: string,
+    options: { readonly acceptInstallationDirectory?: boolean } = {},
+  ): Promise<{ workspace?: { workspaceId?: string }; created?: boolean }> {
+    return this.request("workspace/create", {
+      request: {
+        path,
+        ...(options.acceptInstallationDirectory === true ? { acceptInstallationDirectory: true } : {}),
+      },
+    });
   }
 
   /**
@@ -664,8 +672,15 @@ export class DshClient {
   workspaceUpdateEnvironment(
     environmentId: string,
     resources: readonly WorkspaceDirectoryResource[],
+    options: { readonly acceptInstallationDirectory?: boolean } = {},
   ): Promise<unknown> {
-    return this.request("workspace/updateEnvironment", { request: { environmentId, resources } });
+    return this.request("workspace/updateEnvironment", {
+      request: {
+        environmentId,
+        resources,
+        ...(options.acceptInstallationDirectory === true ? { acceptInstallationDirectory: true } : {}),
+      },
+    });
   }
 
   /**
