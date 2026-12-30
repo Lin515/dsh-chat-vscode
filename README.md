@@ -112,6 +112,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
 - 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
+- 将鼠标悬停在会话标题上可查看当前执行目录。如果创建目录不同，提示中会同时列出两个路径。使用远端执行主机时，提示中还会列出主机 ID。
 - 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，打开「更多操作 → 工作区管理」。VS Code 只打开一个文件夹时直接编辑对应工作区；打开多个文件夹时只列出这些文件夹对应的工作区；未打开文件夹时列出全部 DSH 工作区。
 - 在同一 VS Code 窗口中，「工作区管理」和「特殊配置」各自只打开一处。从编辑区、主侧栏或辅助栏再次打开同一面板，会跳转到原视图，保留当前草稿或页签。关闭后可在其他视图重新打开。
 - **保存默认只更新 DSH**，移除目录不会删除文件。点击目录旁的 `+`，或在「添加文件夹」后确认同时加入 VS Code，都会标记为「保存后加入 VS Code」。点击 `×` 可撤回标记，不会移除 DSH 目录。即使没有其他改动，也只有保存成功后才会将标记的目录追加为当前 VS Code 工作区的根目录。
@@ -322,6 +323,7 @@ Toolbar retention priority and file opening methods are not settings; manage the
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
 - The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
+- Hover over the chat title to see the current execution directory. If the chat was created in a different directory, both paths are shown. For remote sessions, the tooltip also shows the execution host ID.
 - With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open **More Actions → Workspace management**. With one folder open in VS Code, you go straight to its workspace editor. With multiple folders, the list shows only matching workspaces. With no folders open, it shows all DSH workspaces.
 - **Workspace management** and **Special Settings** each open in one chat view per VS Code window. Opening the same panel again from an editor or either sidebar takes you back to the original view, preserving your draft or selected tab. Close the panel to reopen it elsewhere.
 - **Saving updates DSH only by default**. Removing a folder does not delete files. Click `+` next to a folder or accept the VS Code prompt after **Add folder** to mark it for addition. Click `×` to undo without removing the folder from DSH. Marked folders become roots of the current VS Code workspace only after a successful save, even when there are no other changes.

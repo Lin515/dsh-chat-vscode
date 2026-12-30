@@ -10,7 +10,6 @@ import {
   workspaceAdditionalCount,
   workspaceRootChoices,
   workspaceRootSwitch,
-  type SessionWorkspaceAttribution,
 } from "../workspaceEntry";
 import { IconAgentPreset, IconCheck, IconChevronDown, IconFolder, IconWrench } from "../icons";
 import { splitPath } from "../pathDisplay";
@@ -26,8 +25,8 @@ import { Popover } from "./primitives";
  *
  * 工作目录行在空会话页才可改：打开着文件夹时把工作区根目录作为预设列出，
  * 并允许（宿主没禁用时）选一个工作区外目录；没有根目录列表的老宿主仍走原来的
- * 系统目录选择器。已有对话不会再渲染这里，标题栏那枚目录只是静态说明——目录是
- * 创建时定下的事实，扩展没有可用的接口改它。
+ * 系统目录选择器。已有对话不会再渲染这里——目录是创建时定下的事实，扩展没有
+ * 可用的接口改它；悬停会话标题可查看执行目录与主机信息。
  *
  * `workspace` / `agentPresets` 的可见性判据都在宿主侧定死（`ChatState` 的字段注释）：
  * 拿不到就整个不渲染，而不是渲染一个空壳。这里只做渲染与本地的展开态。
@@ -271,61 +270,6 @@ export function WorkspaceMenu({
         </>
       ) : null}
     </>
-  );
-}
-
-/**
- * 已有会话目录标签的只读详情：工作区标题、会话执行目录、同工作区其他目录，以及
- * 「管理当前工作区…」直达编辑。这里没有目录选择入口——已有会话的创建目录不可改。
- */
-export function WorkspaceDirDetails({
-  attribution,
-  onManage,
-}: {
-  attribution: SessionWorkspaceAttribution;
-  onManage: (workspaceId: string) => void;
-}) {
-  const texts = useTexts();
-  const title = attribution.workspace.title || attribution.workspace.path;
-  return (
-    <div className="workspace-dir-details">
-      <div className="popover-section">{texts.workspaceName}</div>
-      <div className="workspace-dir-title" title={title}>
-        {title}
-      </div>
-      <div className="workspace-dir-line" title={attribution.executionDirectory}>
-        {texts.sessionDir(attribution.executionDirectory)}
-      </div>
-      {attribution.otherFolders.length > 0 ? (
-        <>
-          <div className="popover-section">{texts.workspaceOtherFolders}</div>
-          <div className="workspace-dir-folders">
-            {attribution.otherFolders.map((folder) => (
-              <div key={folder} className="workspace-dir-folder" title={folder}>
-                <IconFolder size={12} />
-                <span>{folder}</span>
-              </div>
-            ))}
-          </div>
-        </>
-      ) : null}
-      {attribution.canManage ? (
-        <>
-          <div className="popover-sep" role="separator" />
-          <button
-            type="button"
-            className="popover-item workspace-dir-manage"
-            title={texts.workspaceManageCurrent}
-            onClick={() => onManage(attribution.workspace.workspaceId)}
-          >
-            <span className="popover-item-icon">
-              <IconWrench size={14} />
-            </span>
-            <span className="popover-item-main">{texts.workspaceManageCurrent}</span>
-          </button>
-        </>
-      ) : null}
-    </div>
   );
 }
 

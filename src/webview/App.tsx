@@ -7,7 +7,7 @@ import { installModifierHeld } from "./modifierHeld";
 import { useAutoScroll } from "./autoScroll";
 import { useReadingPort } from "./readingPlacement";
 import { Composer } from "./components/Composer";
-import { EmptyMeta, WorkspaceDirDetails } from "./components/EmptyMeta";
+import { EmptyMeta } from "./components/EmptyMeta";
 import { HistoryPanel } from "./components/History";
 import { ImagePreviewLayer } from "./components/Images";
 import { ContextMenuLayer } from "./components/ContextMenu";
@@ -22,7 +22,7 @@ import { TodoPanel } from "./components/TodoPanel";
 import { ToolbarPreferences } from "./components/ToolbarPreferences";
 import { FileOpenPromptLayer } from "./components/FileOpenDialog";
 import { WorkspacePanel } from "./components/WorkspacePanel";
-import { Popover, Spinner } from "./components/primitives";
+import { Spinner } from "./components/primitives";
 import { AppState, useAppState, type Action, type PanelKind } from "./state";
 import { FileOpenPolicyContext } from "./fileOpenPolicyContext";
 import { TODO_PANEL_DEFAULT, todosOpenIn, toggleTodos, type TodoPanelState } from "./todoPanel";
@@ -46,7 +46,7 @@ import {
   IconChat,
   IconChevronDown,
   IconChevronRight,
-  IconFolder,
+  IconGlobeOutline,
   IconHistory,
   IconJobs,
   IconKey,
@@ -67,12 +67,7 @@ import { schedulePickerSessions } from "./scheduleDestination";
 import { subagentRowFace } from "./subagentRow";
 import { subagentDetailNow, subagentTimingFace } from "./subagentTiming";
 import { subagentCurrentNode, subagentDescendants } from "./subagentTree";
-import { sessionDirBadge } from "./sessionDir";
-import {
-  managedSessionDirBadge,
-  managementHasMultipleDirectories,
-  sessionWorkspaceAttribution,
-} from "./workspaceEntry";
+import { sessionTitleTooltip } from "./sessionDir";
 import { SessionMark, sessionMarkKind } from "./sessionMark";
 import { LocaleContext, TextsContext, dictionaryFor, normalizeLocale, resolveText, textsLocale, useTexts } from "./texts";
 import { MediaContext } from "./mediaContext";
@@ -134,6 +129,9 @@ function useHeaderFit() {
  * 标题可点，展开「顶层会话 + 多层子代理树」，计数提示随宽度收起；没有子代理时
  * 标题保持纯文本。见 `SessionTitle`。
  *
+ * 远端执行主机只留轻量标识（占用 `workspace` 可选槽位，最先让位）；本地目录与主机
+ * 详情进入会话标题悬停，不再有标题目录按钮或详情弹层。
+ *
  * 这里曾经还有一颗**设置**按钮（自绘的 DSH 服务端设置面板）。它被删掉了：
  * Web 端的设置页是各功能插件自绘的页面组合（`settings.section` 槽），没有任何
  * 数据契约可以自绘复刻，而通用 schema 表单只能展示裸字段名。现在 Web 专属设置
@@ -174,6 +172,13 @@ function Header({
     </>
   ) : null;
   const inTrajectory = state.panel === "trajectory";
+  const hostId = state.workingDirectoryHost?.id;
+  const hostBody = hostId ? (
+    <>
+      <IconGlobeOutline size={12} />
+      <span className="header-host-name">{hostId}</span>
+    </>
+  ) : null;
 
   return (
     <div className="header" ref={ref}>
@@ -196,14 +201,15 @@ function Header({
       {countBody && shown.has("subagent-count") ? (
         <span className="header-subagent-count" title={countLabel}>{countBody}</span>
       ) : null}
-      {/* 只读的执行目录标签跟在标题（与子代理计数）之后。 */}
-      <HeaderDir
-        state={state}
-        shown={shown.has("workspace")}
-        onManageWorkspace={(workspaceId) =>
-          postUserAction({ type: "panel/open", panel: "workspaces", workspaceId })
-        }
-      />
+      {/* 远端执行主机只留轻量标识，不承担目录入口；目录详情在会话标题悬停里。 */}
+      {hostId ? (
+        <span className="header-fit-measure" aria-hidden="true">
+          <span className="header-host" data-header-fit="workspace">{hostBody}</span>
+        </span>
+      ) : null}
+      {hostId && shown.has("workspace") ? (
+        <span className="header-host" title={texts.sessionHost(hostId)}>{hostBody}</span>
+      ) : null}
       <span className="header-spacer" />
       <button data-header-fit="required" className="icon-btn" title={texts.newChat} onClick={() => postUserAction({ type: "newSession" })}>
         <IconPlus size={15} />
@@ -254,108 +260,6 @@ function Header({
         dispatch={dispatch}
       />
     </div>
-  );
-}
-
-/**
- * 标题后的目录标签。
- *
- * 远端执行主机、没有明确归属（`management.currentId` 缺失或指向已删除项）时保持
- * 静态说明，不猜工作区。已有会话归属明确时变成只读详情入口：列出工作区标题、
- * 会话执行目录、同工作区的其他目录，并直达「管理当前工作区…」——不提供更换目录。
- * 单根原本隐藏时，管理快照有多个目录 / 工作区也会显示，便于从标题直达管理。
- */
-function HeaderDir({
-  state,
-  shown,
-  onManageWorkspace,
-}: {
-  state: AppState;
-  shown: boolean;
-  onManageWorkspace?: (workspaceId?: string) => void;
-}) {
-  const texts = useTexts();
-  const [openKey, setOpenKey] = useState<string>();
-  const management = state.workspace?.management;
-  const existingSession = state.session?.blank === false || state.messages.length > 0;
-  const attribution = existingSession ? sessionWorkspaceAttribution(state) : undefined;
-  const baseBadge = sessionDirBadge(state);
-  const badge =
-    baseBadge ??
-    (attribution && managementHasMultipleDirectories(management)
-      ? managedSessionDirBadge(state)
-      : undefined);
-  const visible = shown && !!badge;
-  useEffect(() => {
-    if (!visible) setOpenKey(undefined);
-  }, [visible]);
-  if (!badge) return null;
-  const title = [
-    ...(badge.hostId ? [texts.sessionHost(badge.hostId)] : []),
-    ...(badge.directory ? [texts.sessionDir(badge.directory)] : []),
-    ...(badge.differentCreationDirectory
-      ? [texts.sessionCreationDir(badge.differentCreationDirectory)]
-      : []),
-  ].join("\n");
-  const body = (
-    <>
-      <IconFolder size={12} />
-      <span className="header-dir-name">{badge.name}</span>
-    </>
-  );
-  const face = (
-    <span className="header-fit-measure" aria-hidden="true">
-      {attribution && onManageWorkspace
-        ? <button type="button" className="header-dir" data-header-fit="workspace">{body}</button>
-        : <span className="header-dir" data-header-fit="workspace">{body}</span>}
-    </span>
-  );
-  if (!visible) return face;
-  if (!attribution || !onManageWorkspace) {
-    return (
-      <>
-        {face}
-        <span className="header-dir" title={title}>{body}</span>
-      </>
-    );
-  }
-  const popoverKey = [
-    state.session?.id ?? "",
-    attribution.workspace.workspaceId,
-    management?.generation ?? "",
-  ].join("\u0000");
-  const open = openKey === popoverKey;
-  return (
-    <>
-      {face}
-      <span className="anchor header-dir-anchor">
-        <button
-          type="button"
-          className={`header-dir${open ? " is-open" : ""}`}
-          title={title}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => setOpenKey(open ? undefined : popoverKey)}
-        >
-          {body}
-        </button>
-        <Popover
-          open={open}
-          onClose={() => setOpenKey(undefined)}
-          align="center"
-          drop="down"
-          className="header-dir-popover"
-        >
-          <WorkspaceDirDetails
-            attribution={attribution}
-            onManage={(workspaceId) => {
-              setOpenKey(undefined);
-              onManageWorkspace(workspaceId);
-            }}
-          />
-        </Popover>
-      </span>
-    </>
   );
 }
 
@@ -542,6 +446,8 @@ function SessionTitle({ state, tree }: { state: AppState; tree: SubagentTreeView
   // 拿不到才退回会话标题
   const title = sessionTitleOf(state, currentNode, texts.untitled);
   const switchable = !!tree && (tree.nodes.length > 0 || !!state.subagent);
+  // 标题悬停同时承载会话目录信息：可点标题保留切换提示，纯文本标题保留会话名。
+  const tooltip = sessionTitleTooltip(title, state, texts, switchable);
   // 计时时钟：只为一件事存在——菜单展开且确有运行行时每秒前进一次。关闭菜单、
   // 没有运行行或拿不到树就释放；已停止的行不读它（读投影的 through / settledMs）。
   const [now, setNow] = useState(() => Date.now());
@@ -599,7 +505,7 @@ function SessionTitle({ state, tree }: { state: AppState; tree: SubagentTreeView
           className={`header-title is-switcher${open ? " is-open" : ""}`}
           aria-haspopup="true"
           aria-expanded={open}
-          title={texts.switchSession(title)}
+          title={tooltip}
           onClick={() => {
             // 展开那一刻要最新的整棵树：会话列表补父子关系与自身身份，
             // 目录那条路补齐 label / activity
@@ -612,7 +518,7 @@ function SessionTitle({ state, tree }: { state: AppState; tree: SubagentTreeView
         </button>
       ) : (
         // 侧栏容器名已经是「DSH Chat」，这里只放会话名，不再重复产品名
-        <span className="header-title" title={title}>{title}</span>
+        <span className="header-title" title={tooltip}>{title}</span>
       )}
       {open && tree ? (
         <div className="subagent-menu" role="menu">

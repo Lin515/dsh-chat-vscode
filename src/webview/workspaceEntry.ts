@@ -1,14 +1,11 @@
-import type { SessionSummaryView, WorkspaceView, WorkingDirectoryHostView } from "../shared/chat";
 import type { ManagedWorkspace, WorkspaceManagement } from "../shared/workspaceManagement";
 import { directoryPathKey } from "../shared/workspacePath";
 import type { WorkspaceDirView } from "./composerDir";
 import { shortDirectoryLabels } from "./directoryLabel";
-import { directoryShortName } from "./sessionDir";
 import {
   workspaceAdditionalCount,
   workspaceAdditionalFolders,
   workspaceFoldersForDisplay as workspaceFolders,
-  workspaceInScope,
 } from "./workspaceEditor";
 
 export { workspaceAdditionalCount, workspaceAdditionalFolders, workspaceFolders };
@@ -21,18 +18,6 @@ export { workspaceAdditionalCount, workspaceAdditionalFolders, workspaceFolders 
  * 会话（或当前新会话目标）算好的身份；缺失、指向不存在的项或执行主机在远端时都
  * 不提供管理入口，避免把本机目录当成远端执行世界的工作区。
  */
-
-/**
- * 是否不止一个目录 / 工作区。单根原本隐藏目录标签，管理能力带来多目录时仍要显示
- * 标题目录标签（归属明确时才可点）；同路径多 ID 的工作区也算多个管理对象。
- */
-export function managementHasMultipleDirectories(
-  management: WorkspaceManagement | undefined,
-): boolean {
-  if (!management || management.items.length === 0) return false;
-  if (management.items.length > 1) return true;
-  return workspaceFolders(management.items[0]!).length > 1;
-}
 
 export function managedWorkspaceById(
   management: WorkspaceManagement | undefined,
@@ -175,83 +160,5 @@ export function workspaceRootSwitch(
     type: "switchRoot",
     path: choice.path,
     ...(choice.workspaceId === undefined ? {} : { workspaceId: choice.workspaceId }),
-  };
-}
-
-/** 已有会话的目录标签可弹出的只读归属信息。 */
-export interface SessionWorkspaceAttribution {
-  workspace: ManagedWorkspace;
-  /** 移出 VS Code 的工作区仍显示会话归属，但不提供直达编辑入口。 */
-  canManage: boolean;
-  /** 会话执行目录（本机）；远端主机不进入此结构。 */
-  executionDirectory: string;
-  /** 该工作区里除执行目录之外的已知目录（含主目录，如果执行目录不是主目录）。 */
-  otherFolders: string[];
-  /** 执行目录与创建目录不同时的创建目录。 */
-  differentCreationDirectory?: string;
-}
-
-/**
- * 已有会话的明确归属：必须同时有管理快照、`currentId` 指向存在的工作区、本机执行，
- * 且执行目录或创建目录可读。远端执行主机（`workingDirectoryHost`）不猜；缺
- * `currentId`、指向已删除项或没有目录时也不猜。
- */
-export function sessionWorkspaceAttribution(state: {
-  workspace?: WorkspaceView;
-  session?: SessionSummaryView;
-  workingDirectory?: string;
-  workingDirectoryHost?: WorkingDirectoryHostView;
-}): SessionWorkspaceAttribution | undefined {
-  const management = state.workspace?.management;
-  if (!management || state.workingDirectoryHost) return undefined;
-  const workspace = managedWorkspaceById(management, management.currentId);
-  if (!workspace) return undefined;
-  const creationValue = state.session?.cwd;
-  const creation =
-    creationValue !== undefined && creationValue.trim() !== "" ? creationValue : undefined;
-  const workingValue = state.workingDirectory;
-  const workingDirectory =
-    workingValue !== undefined && workingValue.trim() !== "" ? workingValue : undefined;
-  const executionDirectory = workingDirectory ?? creation ?? "";
-  if (!executionDirectory) return undefined;
-  const otherFolders = workspaceFolders(workspace).filter(
-    (folder) => directoryPathKey(folder) !== directoryPathKey(executionDirectory),
-  );
-  const differentCreationDirectory =
-    creation &&
-    directoryPathKey(creation) !== directoryPathKey(executionDirectory)
-      ? creation
-      : undefined;
-  return {
-    workspace,
-    canManage: workspaceInScope(workspace, state.workspace?.roots ?? []),
-    executionDirectory,
-    otherFolders,
-    ...(differentCreationDirectory === undefined ? {} : { differentCreationDirectory }),
-  };
-}
-
-/** 明确归属的已有会话目录标签（单根原本隐藏时由调用方按多目录判据决定是否显示）。 */
-export function managedSessionDirBadge(state: {
-  workspace?: WorkspaceView;
-  session?: SessionSummaryView;
-  workingDirectory?: string;
-  workingDirectoryHost?: WorkingDirectoryHostView;
-}):
-  | {
-      name: string;
-      directory: string;
-      hostId?: string;
-      differentCreationDirectory?: string;
-    }
-  | undefined {
-  const attribution = sessionWorkspaceAttribution(state);
-  if (!attribution) return undefined;
-  return {
-    name: directoryShortName(attribution.executionDirectory),
-    directory: attribution.executionDirectory,
-    ...(attribution.differentCreationDirectory === undefined
-      ? {}
-      : { differentCreationDirectory: attribution.differentCreationDirectory }),
   };
 }

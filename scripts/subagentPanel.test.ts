@@ -81,8 +81,9 @@ console.log("subagentPanel: 入口在标题上、计数保留、空树不可点 
   // 标题按钮的悬停提示与可点形态
   assert.ok(
     /className=\{`header-title is-switcher\$\{open \? " is-open" : ""\}`\}/.test(app) &&
-      /title=\{texts\.switchSession\(title\)\}/.test(app),
-    "标题要变成带开合态的可点按钮（提示走 switchSession）",
+      /title=\{tooltip\}/.test(app) &&
+      /sessionTitleTooltip\(title, state, texts, switchable\)/.test(app),
+    "标题要变成带开合态的可点按钮（悬停走带目录的 tooltip，可点标题含 switchSession）",
   );
   // 两组标题：顶层会话 / 子代理会话
   assert.ok(

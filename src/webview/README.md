@@ -61,7 +61,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 
 - [cacheHit.ts](<cacheHit.ts>) — 会话累计的缓存命中与 Token 用量总数口径；缺数据不返回读数。
 - [pathDisplay.ts](<pathDisplay.ts>) — 单行路径拆分与保文件名省略。
-- [sessionDir.ts](<sessionDir.ts>) — 标题栏执行目录标签：远端主机标识、短名、悬停路径与本地单根省略判据。
+- [sessionDir.ts](<sessionDir.ts>) — 会话标题悬停的目录信息：远端执行主机、完整执行目录、与执行目录不同的创建目录，以及可点 / 不可点标题的中英文组合。
 - [workspaceEntry.ts](<workspaceEntry.ts>) — 根目录菜单按工作区身份展开，解析当前工作区与附加目录。
 - [workspaceEditor.ts](<workspaceEditor.ts>) — 管理抽屉的候选筛选、目录草稿、编辑基线比较和目录是否已是 VS Code 根的判据。
 - [sessionMark.tsx](<sessionMark.tsx>) — 标题栏最左侧的会话类型标识：主会话保留单气泡星芒，子代理换为前后相叠的双气泡，两者同为中性色；类型只认窗口绑定的 `subagent` 上下文。

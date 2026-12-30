@@ -105,7 +105,7 @@ export function pickVariants<T extends ToolbarVariant>(
   return chosen;
 }
 
-/** 从高到低的显示优先级：优先保留轨迹入口，工作区最先让位。 */
+/** 从高到低的显示优先级：优先保留轨迹入口与子代理计数，`workspace` 槽位（远端主机标识）最先让位。 */
 const HEADER_DISPLAY_PRIORITY = ["trajectory", "subagent-count", "workspace"] as const;
 export type HeaderOption = (typeof HEADER_DISPLAY_PRIORITY)[number];
 

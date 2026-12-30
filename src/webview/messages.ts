@@ -316,7 +316,7 @@ export const MESSAGES = {
     zh: "当前环境不能选择其他工作目录",
     en: "Choosing another working directory is not available in this environment",
   },
-  /** 标题目录标签悬停详情。 */
+  /** 会话标题悬停里的目录与执行主机行。 */
   sessionDir: {
     zh: (path: string) => `执行目录：${path}`,
     en: (path: string) => `Execution directory: ${path}`,
@@ -2444,7 +2444,6 @@ export const MESSAGES = {
   // 工作区管理抽屉（WorkspacePanel）：多目录工作区的列表、编辑与错误文案。
   workspaceManage: { zh: "工作区管理", en: "Workspace management" },
   workspaceManageCurrent: { zh: "管理当前工作区…", en: "Manage current workspace…" },
-  workspaceOtherFolders: { zh: "附加目录", en: "Additional folders" },
   workspaceName: { zh: "工作区名称", en: "Workspace name" },
   workspaceMainFolder: { zh: "主目录", en: "Main folder" },
   workspaceVscodePending: {

@@ -4,7 +4,6 @@
  * 覆盖：
  * - 新会话目录菜单的 +N、同路径多 ID 工作区分别显示、switchRoot 携带 workspaceId；
  * - 菜单底部「管理当前工作区…」只在管理快照存在时出现，未注册根 / 歧义路径只开列表；
- * - 已有会话目录详情只在明确归属且非远端执行主机时可点，不提供更换目录；
  * - 工作区管理抽屉的 generation / initialId key、result 单槽与丢失能力关闭 / 恢复；
  * - 中英文文案都走词典。
  *
@@ -22,9 +21,6 @@ import { dictionaryFor, TextsContext } from "../src/webview/texts";
 import {
   currentManagedWorkspace,
   explicitManagedWorkspace,
-  managedSessionDirBadge,
-  managementHasMultipleDirectories,
-  sessionWorkspaceAttribution,
   workspaceAdditionalCount,
   workspaceAdditionalFolders,
   workspaceFolders,
@@ -56,7 +52,7 @@ import {
   removeEventListener: () => {},
   acquireVsCodeApi: () => ({ postMessage: () => {}, getState: () => undefined, setState: () => {} }),
 };
-const { EmptyMeta, WorkspaceDirDetails, WorkspaceMenu } = await import(
+const { EmptyMeta, WorkspaceMenu } = await import(
   "../src/webview/components/EmptyMeta"
 );
 
@@ -131,23 +127,6 @@ const summary = (over: Partial<SessionSummaryView> = {}): SessionSummaryView => 
     0,
     "同一目录的不同尾斜杠不算附加目录",
   );
-  assert.equal(managementHasMultipleDirectories(managementOf([full])), true, "一个工作区多目录也算多目录");
-  assert.equal(
-    managementHasMultipleDirectories(managementOf([workspaceOf("w5", "/work/alpha", "Alpha")])),
-    false,
-    "单个单目录工作区保持原单根隐藏行为",
-  );
-  assert.equal(
-    managementHasMultipleDirectories(
-      managementOf([
-        workspaceOf("w1", "/work/alpha", "Alpha"),
-        workspaceOf("w2", "/work/alpha", "Alpha 2"),
-      ]),
-    ),
-    true,
-    "同路径多 ID 也是多个管理对象",
-  );
-
   // POSIX 路径末尾空格是目录名的一部分：只拿 trim 判空，不拿它改身份或展示拼写。
   const spacedMain = workspaceOf("w6", "/work/alpha ", "Spaced", {
     folders: ["/work/alpha ", "/work/alpha", "/work/alpha  ", "/work/alpha/"],
@@ -442,117 +421,6 @@ const summary = (over: Partial<SessionSummaryView> = {}): SessionSummaryView => 
   );
 }
 
-// ---------- 4. 已有会话归属：只在明确、本机时给出详情 ----------
-{
-  const alpha = workspaceOf("w-alpha-1", "/work/alpha", "Alpha Main", {
-    folders: ["/work/alpha", "/work/alpha-docs"],
-  });
-  const management = managementOf([alpha], { currentId: "w-alpha-1" });
-  const view = workspaceView(management);
-  const attr = sessionWorkspaceAttribution({
-    workspace: view,
-    session: summary(),
-    workingDirectory: "/work/alpha/sub",
-  });
-  assert.ok(attr, "本机 + currentId 指向存在的工作区 = 明确归属");
-  assert.equal(attr.workspace.workspaceId, "w-alpha-1");
-  assert.equal(attr.executionDirectory, "/work/alpha/sub", "显示会话当前执行目录");
-  assert.deepEqual(attr.otherFolders, ["/work/alpha", "/work/alpha-docs"], "其他目录列出主目录与附加目录");
-  assert.equal(attr.differentCreationDirectory, "/work/alpha", "执行目录偏离创建目录时一并保留");
-  const badge = managedSessionDirBadge({
-    workspace: view,
-    session: summary(),
-    workingDirectory: "/work/alpha/sub",
-  });
-  assert.equal(badge?.name, "sub");
-  assert.equal(badge?.directory, "/work/alpha/sub");
-
-  assert.equal(
-    sessionWorkspaceAttribution({
-      workspace: workspaceView(managementOf([alpha])),
-      session: summary(),
-    }),
-    undefined,
-    "没有 currentId 不按路径猜归属",
-  );
-  assert.equal(
-    sessionWorkspaceAttribution({
-      workspace: workspaceView(managementOf([alpha], { currentId: "missing" })),
-      session: summary(),
-    }),
-    undefined,
-    "currentId 指向已删除项时不猜",
-  );
-  assert.equal(
-    sessionWorkspaceAttribution({
-      workspace: view,
-      session: summary(),
-      workingDirectory: "/work/alpha",
-      workingDirectoryHost: { id: "remote", cwd: "/work/alpha" },
-    }),
-    undefined,
-    "远端执行主机不猜本机工作区",
-  );
-  assert.equal(
-    sessionWorkspaceAttribution({ workspace: view, session: summary({ cwd: "" }) }),
-    undefined,
-    "执行目录与创建目录都未知时不猜",
-  );
-  const fromCreation = sessionWorkspaceAttribution({
-    workspace: view,
-    session: summary(),
-    workingDirectory: "  ",
-  });
-  assert.equal(fromCreation?.executionDirectory, "/work/alpha", "执行目录缺省回退创建目录");
-  assert.deepEqual(fromCreation?.otherFolders, ["/work/alpha-docs"], "执行目录在主目录时不再把它列为其他目录");
-  assert.equal(fromCreation?.differentCreationDirectory, undefined);
-
-  // POSIX 尾空格：cwd / workingDirectory 保留原样，只拿 trim 判空，不裁剪真实路径。
-  const spaced = workspaceOf("w-alpha-space", "/work/alpha ", "Spaced", {
-    folders: ["/work/alpha ", "/work/alpha-docs"],
-  });
-  const spacedManagement = managementOf([spaced], { currentId: "w-alpha-space" });
-  const spacedView = workspaceView(spacedManagement, {
-    path: "/work/alpha ",
-    roots: [dir("/work/alpha ")],
-  });
-  const spacedAttr = sessionWorkspaceAttribution({
-    workspace: spacedView,
-    session: summary({ cwd: "/work/alpha " }),
-    workingDirectory: "/work/alpha /sub ",
-  });
-  assert.ok(spacedAttr);
-  assert.equal(spacedAttr.executionDirectory, "/work/alpha /sub ", "执行目录保留 POSIX 尾空格");
-  assert.equal(spacedAttr.differentCreationDirectory, "/work/alpha ", "创建目录保留 POSIX 尾空格");
-  assert.deepEqual(
-    spacedAttr.otherFolders,
-    ["/work/alpha ", "/work/alpha-docs"],
-    "其他目录按保留空格的目录身份比较",
-  );
-  const spacedFallback = sessionWorkspaceAttribution({
-    workspace: spacedView,
-    session: summary({ cwd: "/work/alpha " }),
-    workingDirectory: "   ",
-  });
-  assert.equal(
-    spacedFallback?.executionDirectory,
-    "/work/alpha ",
-    "空白执行目录回退创建目录时保留原路径",
-  );
-  assert.equal(spacedFallback?.differentCreationDirectory, undefined);
-  assert.deepEqual(spacedFallback?.otherFolders, ["/work/alpha-docs"]);
-  const spacedDifferent = sessionWorkspaceAttribution({
-    workspace: spacedView,
-    session: summary({ cwd: "/work/alpha" }),
-    workingDirectory: "/work/alpha ",
-  });
-  assert.equal(
-    spacedDifferent?.differentCreationDirectory,
-    "/work/alpha",
-    "尾空格目录与无空格目录不是同一目录",
-  );
-}
-
 // ---------- 5. reducer：入口门禁、面板、回执、丢失能力与恢复 ----------
 {
   assert.ok((PANEL_KINDS as readonly string[]).includes("workspaces"), "PanelKind 登记 workspaces");
@@ -656,7 +524,7 @@ const summary = (over: Partial<SessionSummaryView> = {}): SessionSummaryView => 
   assert.equal(cleared.workspaceResult, undefined, "重新打开入口清掉上一轮回执");
 }
 
-// ---------- 6. 渲染：+N、多 ID、管理入口与只读详情，中英都走词典 ----------
+// ---------- 6. 渲染：+N、多 ID 与新会话管理入口，中英都走词典 ----------
 const alphaOne = workspaceOf("w-alpha-1", "/work/alpha", "Same", {
   folders: ["/work/alpha", "/work/alpha-docs"],
 });
@@ -709,13 +577,6 @@ for (const lang of ["zh", "en"] as const) {
     }),
   ));
   assert.ok(!outsideMenu.includes(esc(texts.workspaceManageCurrent)), `${lang}: 根外目录不误导到另一工作区`);
-  const outsideDetails = renderToStaticMarkup(createElement(TextsContext.Provider, { value: texts },
-    createElement(WorkspaceDirDetails, {
-      attribution: sessionWorkspaceAttribution({ workspace: outside, session: summary() })!, onManage: () => {},
-    }),
-  ));
-  assert.ok(outsideDetails.includes("/work/alpha-docs") && !outsideDetails.includes(esc(texts.workspaceManageCurrent)),
-    `${lang}: 移出根的工作区只显示目录详情`);
 
   const legacyMenu = renderToStaticMarkup(
     createElement(
@@ -759,37 +620,9 @@ for (const lang of ["zh", "en"] as const) {
     `${lang}: 未分组空壳不显示同路径工作区的 +N`,
   );
 
-  const attr = sessionWorkspaceAttribution({
-    workspace: view,
-    session: summary(),
-    workingDirectory: "/work/alpha/sub",
-  })!;
-  const details = renderToStaticMarkup(
-    createElement(
-      TextsContext.Provider,
-      { value: texts },
-      createElement(WorkspaceDirDetails, { attribution: attr, onManage: () => {} }),
-    ),
-  );
-  assert.ok(details.includes(esc("Same")), `${lang}: 目录详情显示工作区标题`);
-  assert.ok(
-    details.includes(esc(texts.sessionDir("/work/alpha/sub"))),
-    `${lang}: 目录详情显示会话执行目录`,
-  );
-  assert.ok(details.includes(esc(texts.workspaceOtherFolders)), `${lang}: 其他目录分组走词典`);
-  assert.ok(
-    details.includes("/work/alpha-docs") && details.includes("/work/alpha"),
-    `${lang}: 其他目录列出同工作区的其他目录`,
-  );
-  assert.ok(
-    details.includes(esc(texts.workspaceManageCurrent)),
-    `${lang}: 目录详情底部直达管理当前工作区`,
-  );
-  assert.ok(!details.includes(esc(texts.dirOtherFolder)), `${lang}: 已有会话详情不提供更换目录入口`);
-  assert.ok(!details.includes(esc(texts.dirSwitchRoot)), `${lang}: 已有会话详情没有根目录切换菜单`);
 }
 
-// ---------- 7. 源码接线：唯一抽屉、key、回执、只读详情不换目录 ----------
+// ---------- 7. 源码接线：唯一抽屉、key、回执、目录入口只在空态与新会话菜单 ----------
 {
   const app = read("src", "webview", "App.tsx");
   const empty = read("src", "webview", "components", "EmptyMeta.tsx");
@@ -808,30 +641,14 @@ for (const lang of ["zh", "en"] as const) {
     "更多操作入口仅在 management 存在时启用",
   );
   assert.equal(
-    app.split('postUserAction({ type: "panel/open", panel: "workspaces", workspaceId })').length - 1, 2,
-    "新会话目录菜单与已有会话详情均由宿主定位工作区面板",
+    app.split('postUserAction({ type: "panel/open", panel: "workspaces", workspaceId })').length - 1, 1,
+    "新会话目录菜单由宿主定位工作区面板",
   );
   for (const panel of ["workspaces", "toolbar-preferences"]) {
     assert.ok(app.includes(`post({ type: "panel/closed", panel: "${panel}" })`), `${panel} 关闭时通知宿主`);
   }
-  const headerDir = app.slice(app.indexOf("function HeaderDir"), app.indexOf("function SubagentCatalogRow"));
-  assert.match(headerDir, /align="center"\s+drop="down"\s+className="header-dir-popover"/, "目录详情居中向下展开");
-  assert.match(appCss, /\.header-dir-anchor > \.header-dir\s*\{[^}]*anchor-name:\s*--header-dir;/, "以执行目录按钮为锚点");
-  assert.match(
-    appCss,
-    /\.header-dir-popover\s*\{[^}]*left:\s*clamp\([^;]*anchor\(--header-dir center/,
-    "目录详情跟随按钮中心，窄栏限制在视口内",
-  );
-  assert.ok(
-    headerDir.includes("sessionWorkspaceAttribution(state)") &&
-      headerDir.includes("managementHasMultipleDirectories(management)") &&
-      headerDir.includes("managedSessionDirBadge(state)"),
-    "标题目录标签只在明确归属 / 多目录时显示为管理详情入口",
-  );
-  assert.ok(
-    !/type: "switchRoot"|pickWorkspace|pickOtherRoot|workspace\/manage/.test(headerDir),
-    "已有会话的目录详情不赋予更换目录能力，也不自己注册工作区",
-  );
+  assert.doesNotMatch(app, /HeaderDir|WorkspaceDirDetails|header-dir/, "标题栏目录组件与详情弹层已删除");
+  assert.doesNotMatch(appCss, /\.header-dir|\.workspace-dir/, "旧目录标签与详情样式已删除");
   assert.ok(
     empty.includes("currentManagedWorkspace(management, view.path)") &&
       empty.includes("onManage(current?.workspaceId)") &&

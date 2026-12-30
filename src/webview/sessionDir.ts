@@ -1,47 +1,77 @@
 import type { SessionSummaryView, WorkingDirectoryHostView, WorkspaceView } from "../shared/chat";
-import { basenameWorkspacePath, directoryPathKey, isWindowsStylePath } from "../shared/workspacePath";
+import { directoryPathKey } from "../shared/workspacePath";
+import type { Texts } from "./texts";
 
-/** 目录短名：盘根与 `/` 保留原拼写；POSIX 目录名里的反斜杠不当分隔符。 */
-export function directoryShortName(directory: string): string {
-  // POSIX 目录名可以包含反斜杠。盘根和 / 没有末段，保留根的原来拼写。
-  const windows = isWindowsStylePath(directory);
-  const trimmed = directory.replace(windows ? /[/\\]+$/u : /\/+$/u, "");
-  const name = windows
-    ? /^[A-Za-z]:$/u.test(trimmed) ? directory : basenameWorkspacePath(trimmed)
-    : trimmed.slice(trimmed.lastIndexOf("/") + 1);
-  return name || directory;
-}
+type DirectoryTexts = Pick<Texts, "sessionDir" | "sessionHost" | "sessionCreationDir">;
 
-/** 标题目录标签的视图数据；创建目录只有与执行目录不同时才进入详情。 */
-export function sessionDirBadge(state: {
+interface SessionDirectoryState {
   workspace?: WorkspaceView;
   session?: SessionSummaryView;
   workingDirectory?: string;
   workingDirectoryHost?: WorkingDirectoryHostView;
-}): { name: string; directory: string; hostId?: string; differentCreationDirectory?: string } | undefined {
-  const workspace = state.workspace;
+}
+
+/** 标题悬停里的会话目录信息：只描述当前有效执行目录、执行主机与不同的创建目录。 */
+export interface SessionDirectoryInfo {
+  /** 完整执行目录原样；远端主机目录缺失时省略。 */
+  directory?: string;
+  /** 远端执行主机句柄；本机时为 undefined。 */
+  hostId?: string;
+  /** 与执行目录不同的创建目录（远端与本机即使同名也分列）。 */
+  differentCreationDirectory?: string;
+}
+
+/**
+ * 会话标题悬停的目录来源。远端主机只信 `workingDirectoryHost`，不回退本机目录；
+ * 本机依次取执行目录、会话创建目录、新会话目标；缺失工作区帧也不丢弃已知目录，
+ * 三者都未知时不猜。
+ */
+export function sessionDirectoryInfo(state: SessionDirectoryState): SessionDirectoryInfo {
   const creation = state.session?.cwd;
-  // 远端执行主机不依赖本机工作区帧；即使 cwd 字符串与唯一根同名，也不能按本机根省略。
   if (state.workingDirectoryHost) {
     const host = state.workingDirectoryHost;
-    const directory = host.cwd;
     return {
-      name: directory ? `${host.id}:${directoryShortName(directory)}` : host.id,
-      directory,
       hostId: host.id,
+      ...(host.cwd ? { directory: host.cwd } : {}),
       ...(creation?.trim() ? { differentCreationDirectory: creation } : {}),
     };
   }
-  if (!workspace) return undefined;
-  const directory = [state.workingDirectory, creation, workspace.path].find((path) => path?.trim());
-  if (!directory) return undefined;
-  const key = directoryPathKey(directory);
-  const differentCreationDirectory = creation?.trim() && directoryPathKey(creation) !== key ? creation : undefined;
-  // workspace.path 是新会话目标，并不一定是 VS Code 根；仅在旧帧没有根清单时沿用 locked。
-  const soleRoot = workspace.roots
-    ? workspace.roots.length === 1 ? workspace.roots[0]?.path : undefined
-    : workspace.locked ? workspace.path : undefined;
-  if (soleRoot && key === directoryPathKey(soleRoot) && !differentCreationDirectory) return undefined;
+  const directory = [state.workingDirectory, creation, state.workspace?.path].find((path) => path?.trim());
+  if (!directory) return {};
+  const differentCreationDirectory =
+    creation?.trim() && directoryPathKey(creation) !== directoryPathKey(directory) ? creation : undefined;
+  return {
+    directory,
+    ...(differentCreationDirectory === undefined ? {} : { differentCreationDirectory }),
+  };
+}
 
-  return { name: directoryShortName(directory), directory, differentCreationDirectory };
+/** 标题悬停的目录行：执行主机、完整执行目录、不同的创建目录；顺序稳定便于阅读。 */
+export function sessionDirectoryLines(
+  info: SessionDirectoryInfo,
+  texts: DirectoryTexts,
+): string[] {
+  return [
+    ...(info.hostId ? [texts.sessionHost(info.hostId)] : []),
+    ...(info.directory ? [texts.sessionDir(info.directory)] : []),
+    ...(info.differentCreationDirectory
+      ? [texts.sessionCreationDir(info.differentCreationDirectory)]
+      : []),
+  ];
+}
+
+/**
+ * 会话标题的悬停文本。可点标题保留切换提示，不可点标题保留会话名，两者后面都接
+ * 目录信息；没有已知目录时与改动前逐字一致。
+ */
+export function sessionTitleTooltip(
+  title: string,
+  state: SessionDirectoryState,
+  texts: DirectoryTexts & Pick<Texts, "switchSession">,
+  switchable: boolean,
+): string {
+  return [
+    switchable ? texts.switchSession(title) : title,
+    ...sessionDirectoryLines(sessionDirectoryInfo(state), texts),
+  ].join("\n");
 }

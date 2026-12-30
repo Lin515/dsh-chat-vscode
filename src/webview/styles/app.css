@@ -63,14 +63,14 @@
   max-width: 40vw;
 }
 
-/* 目录按封顶后的实测宽度整项显隐；超长名称在标签内部省略。 */
-.header-dir {
+/* 远端执行主机标识按封顶后的实测宽度整项显隐；超长主机 ID 在内部省略。 */
+.header-host {
   display: inline-flex;
   align-items: center;
   gap: calc(4 * var(--dp));
   flex: none;
   min-width: 0;
-  max-width: calc(160 * var(--dp));
+  max-width: calc(120 * var(--dp));
   margin-inline-start: calc(4 * var(--dp));
   padding: calc(2 * var(--dp)) calc(5 * var(--dp));
   overflow: hidden;
@@ -79,104 +79,14 @@
   color: var(--description);
   font-size: var(--font-size-xs);
   line-height: 1.2;
+  white-space: nowrap;
 }
 
-.header-dir > svg {
+.header-host > svg {
   flex: 0 0 auto;
 }
 
-.header-dir-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 已有会话、归属明确时目录标签是只读详情入口（不是目录切换器）。详情浮层固定到视口内。 */
-.header-dir-anchor {
-  flex: none;
-  min-width: 0;
-  max-width: calc(160 * var(--dp));
-  margin-inline-start: calc(4 * var(--dp));
-}
-
-.header-dir-anchor > .header-dir {
-  anchor-name: --header-dir;
-  flex: 0 1 auto;
-  max-width: 100%;
-  margin-inline-start: 0;
-}
-
-button.header-dir:hover,
-button.header-dir.is-open {
-  background: var(--hover);
-  color: var(--fg);
-}
-
-.header-dir-anchor .popover.header-dir-popover {
-  --gutter: calc(8 * var(--dp));
-  --panel-width: min(calc(360 * var(--dp)), calc(100vw - 2 * var(--gutter)));
-  --edge: calc(var(--gutter) + var(--panel-width) / 2);
-  position: fixed;
-  top: calc(38 * var(--dp));
-  /* .popover.center 已平移半个面板宽度；只在靠近视口边缘时偏离按钮中心。 */
-  top: calc(anchor(--header-dir bottom) + 6 * var(--dp));
-  left: clamp(var(--edge), anchor(--header-dir center, 50%), calc(100vw - var(--edge)));
-  right: auto;
-  bottom: auto;
-  z-index: 29;
-  width: var(--panel-width);
-  min-width: 0;
-  max-height: min(60vh, calc(420 * var(--dp)));
-}
-
-.workspace-dir-details {
-  display: flex;
-  flex-direction: column;
-  gap: calc(4 * var(--dp));
-  min-width: 0;
-}
-
-.workspace-dir-title {
-  padding: 0 calc(6 * var(--dp)) calc(2 * var(--dp));
-  color: var(--fg);
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-dir-line {
-  padding: 0 calc(6 * var(--dp));
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-dir-folders {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.workspace-dir-folder {
-  display: flex;
-  align-items: center;
-  gap: calc(5 * var(--dp));
-  min-width: 0;
-  padding: calc(2 * var(--dp)) calc(6 * var(--dp));
-  color: var(--description);
-  font-size: var(--font-size-xs);
-}
-
-.workspace-dir-folder > svg {
-  flex: 0 0 auto;
-}
-
-.workspace-dir-folder > span {
+.header-host-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -344,7 +254,7 @@ button.header-title.is-switcher > svg.is-open {
 }
 
 /* 与底栏共用零尺寸裁切层；副本取自然宽度，不参与可见顶栏的布局。 */
-.header-fit-measure > :is(.header-title, .header-dir, .header-subagent-count) {
+.header-fit-measure > :is(.header-title, .header-host, .header-subagent-count) {
   display: inline-flex;
   width: max-content;
 }

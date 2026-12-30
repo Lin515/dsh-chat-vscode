@@ -99,9 +99,9 @@ export interface Texts {
   dirOtherFolder: string;
   /** 宿主明确禁用外部目录、又没有根目录列表时的静态说明。 */
   workspacePickDisabled: string;
-  /** 标题目录标签悬停详情。 */
+  /** 会话标题悬停里的目录与执行主机行。 */
   sessionDir: (path: string) => string;
-  /** 标题目录标签悬停详情：当前远端执行主机。 */
+  /** 会话标题悬停与顶栏主机标识：当前远端执行主机。 */
   sessionHost: (id: string) => string;
   sessionCreationDir: (path: string) => string;
   /** 预设下拉框的分组标题。 */
@@ -1570,7 +1570,6 @@ export interface Texts {
   /** 工作区管理抽屉（WorkspacePanel）：入口、列表、编辑、目录菜单与失败提示。 */
   workspaceManage: string;
   workspaceManageCurrent: string;
-  workspaceOtherFolders: string;
   workspaceName: string;
   workspaceMainFolder: string;
   workspaceVscodePending: string;

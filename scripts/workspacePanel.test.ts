@@ -126,8 +126,6 @@ const zh = dictionaryFor("zh");
   assert.ok(en.workspaceManage.length > 0);
   assert.ok(zh.workspaceManageCurrent.includes("管理当前工作区"));
   assert.ok(en.workspaceManageCurrent.includes("Manage current workspace"));
-  assert.ok(zh.workspaceOtherFolders.includes("附加目录"));
-  assert.ok(en.workspaceOtherFolders.includes("Additional folders"));
   assert.ok(zh.workspaceName.includes("工作区名称"));
   assert.ok(zh.workspaceMainFolder.includes("主目录"));
   assert.ok(zh.workspaceAdditionalCount(2).includes("2 个附加目录"));

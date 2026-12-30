@@ -208,7 +208,7 @@
 - [composerMention.test.ts](<composerMention.test.ts>) — 草稿引用镜像逐字还原、可解析目标上色与文本域排版一致。
 - [composerHeightBrowser.test.ts](<composerHeightBrowser.test.ts>) / [composerHeightBrowser.tsx](<composerHeightBrowser.tsx>) — jsdom 驱动生产输入框：宽度变化后重算高度且不重复观察循环；模拟镜像字框，核对草稿中不同引用的悬停提示、修饰键点击与发帧，不证明真实排版。
 - [editorColumn.test.ts](<editorColumn.test.ts>) — 打开聊天与会话引用的标签组落点；标题栏普通 / `Alt` 打开、面板实际激活、侧栏活动帧、后台消息和恢复对活动窗口的影响。
-- [sessionDir.test.ts](<sessionDir.test.ts>) — 标题栏执行主机及目录标签、悬停区别执行和创建目录、窄栏收缩与迷你模式收起。
+- [sessionDir.test.ts](<sessionDir.test.ts>) — 会话标题悬停里的执行主机、完整执行目录与不同的创建目录，可点 / 不可点标题的中英文组合，以及远端主机轻量标识与宽度分档。
 - [changesCard.test.ts](<changesCard.test.ts>) — 改动文件卡片三段链路（`workspace/changes` 事件 → `/api/changes.summary` → 渲染）。
 - [changesDiff.test.ts](<changesDiff.test.ts>) — 本轮快照对比（`/api/changes.diff`）的 hunk 校验、两侧文本拼装与「看改动」接线。
 - [produced.test.ts](<produced.test.ts>) — 「本轮产出文件」推导（`producedPath`，按成功的写类调用）。
