@@ -614,12 +614,14 @@ export interface SessionPromptRequest {
     readonly requestId: SessionRequestId;
     readonly sessionId: SessionId;
     readonly mode: 'queue' | 'steer';
-    /** At least one non-whitespace text part or attachment. */
+    /** 非空文本或附件；空数组用于可续跑的失败会话。 */
     readonly content: readonly PromptContentPart[];
     readonly clientTimeZone?: string;
 }
-export interface SessionPromptValue { readonly accepted: true; }
+export interface SessionPromptValue { readonly accepted: true; readonly admitted?: boolean; }
 ```
+
+`admitted: true` 表示直接进入步骤准入，未在待发队列中停留。`accepted` 只表示受理，不能据此认定轮次已开始。
 
 `PromptContentPart`（`⟨P⟩\dsh-api-session-controller\lib\types\types.d.ts:59-75`）：
 
@@ -982,7 +984,7 @@ POST /api/agentPresets/read      {"args":{"agentPreset":"standard"}}            
 
 `agent-preset-registry` 不提供 `copy` / `deletePreset`。`select` 更换当前会话的组装，不修改预设定义或部署默认值。
 
-`AgentPresetRoster` / `AgentPresetRow`（0.1.7-rc.2 的形状，`⟨P⟩\dsh-agent-preset-registry\lib\types\types.d.ts`）：
+`AgentPresetRoster` / `AgentPresetRow`（`0.4.1-alpha.1` 的 `dsh-agent-preset-registry` 类型声明）：
 
 ```ts
 export interface AgentPresetRow {
@@ -994,6 +996,9 @@ export interface AgentPresetRow {
 }
 export interface AgentPresetRoster {
     readonly presets: readonly AgentPresetRow[];
+    readonly legacyEnabled?: boolean;
+    readonly legacyIds?: readonly string[];
+    readonly unavailable?: Readonly<Record<string, PresetDisplaySource>>;
 }
 export interface AgentPresetDocument {
     readonly agentPreset: string;
@@ -1003,17 +1008,9 @@ export interface AgentPresetDocument {
 }
 ```
 
-> 版本差异（第 0.5 节）：0.1.6-alpha.2 及更早的 `AgentPresetRow` 带 `trust`、roster 带
-> `authorable` 与 `modeSelectionEnabled`；0.1.7-alpha.1 起只剩 `modeSelectionEnabled`；
-> 0.1.7-rc.2 起两个都删掉，**选择可见性改由客户端偏好决定**（宿主持久化命名空间
-> `ui-settings` 的 `enabled`）。本扩展两代都读（见 `docs/dsh-compat.md` 的兼容层登记）。
+`presets` 由 Host 按声明与传统模式开关筛选。`legacyIds` 包含受开关控制的历史 ID；`unavailable` 按记录 ID 给出实际声明的 `{id, name?, description?}`，仅用于回显，不加入选择菜单。`cordis` 无同名声明时由 Host 解析为 `standard`。
 
-> 展示名：随产品交付的那四个（`standard` / `ptc` / `minimal` / `cordis`）由**客户端**按当前
-> 语言给名与描述（官方 `dsh-agent-preset-registry/display` 的 `presetDisplayText` 走词典），
-> 行里的 `name` / `description` 是**不翻译**的文件元数据。**「哪几个是内置」的判据**：0.1.6-alpha.2
-> 及更早看行的 `trust === 'system'`，之后改用官方 `isBuiltInPreset`——**不发布 `name` 的已知 id
-> 就是内置**（否则用户自写的同名预设会被静默改名）。
-> 本扩展照这一条实现（`src/webview/presetDisplay.ts`）。
+内置 `ptc` 为智能体模式，`standard` 为传统模式。只有未发布 `name` 的已知内置 ID 使用客户端词典，作者提供的名称、描述不翻译。内置 `chat` 仅在作为默认项或 `ui-agent-preset.chatEnabled` 开启时可选。新版不依赖 `ui-settings.enabled`；旧版判据见[投影设计](<design-projections.md#agent-预设>)。
 
 **关键约束**：自 0.3.0-alpha.1 起，正在运行或已在记录的预设下启动过轮次时，`select` 返回 `agent-preset/locked`（details `{sessionId, agentPreset}`）。未记录预设的会话即使已有历史也能选择；首次按已记录预设开始轮次前仍可改选。`composed` 只读，不写入会话；在未记录预设的会话开始下一轮时，由服务端负责记录实际预设。旧服务端仅空白会话可改。
 
@@ -1059,8 +1056,8 @@ POST /api/permissionPresets/catalog
 → {"result":{"ok":true,"value":{
   "options":[{"value":"workspace-write","name":"workspace-write","description":"…"},
              {"value":"danger-full-access","name":"danger-full-access","description":"…"},
-             {"value":"auto","name":"auto"}],
-  "defaultOptions":[…同上，但没有 auto…],
+             {"value":"auto","name":"auto","requiresConfirmation":true}],
+  "defaultOptions":[…当前可用的默认候选，可包含 auto…],
   "defaultPreset":"workspace-write"}}}
 ```
 
@@ -1068,28 +1065,16 @@ POST /api/permissionPresets/catalog
 export interface PermissionCatalog {
     /** Every currently selectable preset, in contribution order. */
     readonly options: PresetOption[];
-    /** Configured presets eligible as defaults for future sessions. */
+    /** Currently available presets eligible as defaults for future sessions. */
     readonly defaultOptions: PresetOption[];
     /** Effective default when the Config field is omitted. */
     readonly defaultPreset: string;
 }
 ```
 
-三条口径：
-
-- **`options` 里出现 `auto` = 这个部署开着实验性的 Auto review 集成**。`options` 由
-  `PermissionPresetService.names` 推出，而 `names` = 配置表里的预设 + **在世时的 `auto`**
-  （`registerAuto()` 由 `dsh-experimental-auto-review` 在它自己的 effect 里调用）。
-  集成装上/卸下都会发一条**无载荷**的 `permission-presets/catalog-changed`（在转发
-  白名单里，见 §5.2），客户端收到要重读一次本端点；卸下时官方还会把停在 `auto` 上的
-  会话打回 `danger-full-access`。
-- **它是随安装交付的「可选 bundle」，默认关着**：`dsh-app-boot` 的 `OPTIONAL_BUNDLES`
-  里就有 `@deepseek-ai/dsh-experimental-auto-review`，要由用户把它加进 profile 的
-  `dsh.profile.bundles`（插件管理器里打开）才会组装。所以**同一个 DSH 版本，两个部署
-  的目录可以不一样**：开了的 `options` 里有 `auto`，全新 home 的默认 web profile 里没有
-  （实测：后者执行 `/permission auto` 会被拒成 `unknown preset "auto"`）。
-- **`defaultOptions` 永远不含 `auto`**：那是「新会话默认值」的白名单（`Config.defaultPreset`
-  必须是配置表里的键），拿它当「有没有这一档」的判据会在真正的 Auto 部署上漏掉那一档。
+- 当前会话可选档位以 `options` 为准，`permission-presets/catalog-changed` 广播后重读目录。是否有 `auto` 取决于部署，不能按版本推断。
+- `defaultOptions` 是新会话默认候选。新版允许包含 `auto`，旧版不包含。
+- `requiresConfirmation?: true` 表示选择前须确认风险。扩展为完全权限和自动权限提供独立确认，不因未收到字段而跳过已有警告。
 
 本扩展的读法：`src/dsh/projections.ts` 的 `permissionCatalogHasAuto`（纯函数，只认 `options`），
 宿主把结论下发给界面的 `permissionAutoReview`；老服务端没有这个端点（404）时按「没有这一档」
@@ -1112,9 +1097,7 @@ POST /api/commands/execute
 | `workspace-write` | `workspace-write` | `ask` |
 | `danger-full-access` | `danger-full-access` | `never` |
 
-`auto` **不在上面这张配置表里**，它的底座是写死在集成里的 `AUTO_PRESET_SPEC`：
-sandbox `danger-full-access` + approval `ask`（评审拒绝后走用户审批；早期版本这里是
-`never`，那样拒绝就是终局）。它**只能用于当前会话**，不会被写进 `defaultOptions`。
+`auto` 的 `AUTO_PRESET_SPEC` 为 sandbox `danger-full-access` + approval `ask`。新版按回复审查，符合安全规则的调用可免审；明确拒绝会阻止整批执行，不转人工。审查本身失败时，`ask` 才允许请求用户审批，`never` 不允许。
 
 ```ts
 export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';   // ⟨P⟩\dsh-sandbox\lib\types\index.d.ts:19
@@ -1243,10 +1226,10 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `session/attachment` | `{request:{sessionId, attachment: ImageAttachmentRef}}`（≤ 0.2.1-rc.3 为 `{sessionId, attachmentId}`） | 读 durable 图片，`{attachment, data: base64}` |
 | `desktopFiles/canOpen` | `{}` | `boolean`（≤ 0.2.3-alpha.3 叫 `session/canOpenWorkspacePath`） |
 | `desktopFiles/open` | `{request:{path, action?:'reveal'}}` | `{opened:true}`（旧名 `session/openWorkspacePath`） |
-| `workspace/create` | `{request:{path}}` | `{workspace: WorkspaceView, created: boolean}` |
+| `workspace/create` | `{request:{path, acceptInstallationDirectory?:boolean}}` | `{workspace: WorkspaceView, created: boolean}` |
 | `workspace/rename` | `{request:{workspaceId, title}}` | `{workspace}` |
-| `workspace/checkResources` | `{request:{resources}}` | `{unavailable}`，按提交顺序返回不可用资源 |
-| `workspace/updateEnvironment` | `{request:{environmentId, resources}}` | `{environment}`，包含规范化后的有序资源列表 |
+| `workspace/checkResources` | `{request:{resources}}` | `{unavailable, insideInstallationDirectory?}`，各按提交顺序列出不可用资源与安装目录内资源 |
+| `workspace/updateEnvironment` | `{request:{environmentId, resources, acceptInstallationDirectory?:boolean}}` | `{environment}`，包含规范化后的有序资源列表 |
 | `workspace/delete` | `{request:{workspaceId}}` | `{deleted:true}` |
 | `workspace/insertBefore` | `{request:{workspaceId, beforeWorkspaceId?}}` | `{workspaceIds}` |
 | `workspace/insertSessionBefore` | `{request:{workspaceId, sessionId, beforeSessionId?}}` | `{workspace}` |
@@ -1261,6 +1244,8 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `pluginInventory/list` | `{}` | 插件清单快照 |
 | `directoryPicker/list`/`pick`/`createDirectory` | 位置参数 | 目录选择器 |
 | `dynamicCordisRunner/*` | 见 §9.2 | 动态 Cordis 插件（一般客户端不需要） |
+
+> `workspace/installation-directory` 用 `details.path` 标明被拒目录。接受标志作用于整次请求，只在核实该路径且用户明确接受风险后重试一次，见[工作区管理](<design-sessions.md>)。
 
 > `subagents/list` 已在 0.1.7-alpha.1 删除：子代理目录由 `subagentCatalog` 投影（`session/follow` 开帧、`session/control` 基线及增量，或 `session/projections` 快照）与 `subagent/catalog` 事件提供，驻留状态由 `api-session/status` 中继补齐。
 
@@ -1456,9 +1441,7 @@ readonly displayReason?: { readonly en: string; readonly [locale: string]: strin
 
 **只用于展示、不改写日志**：审计事件里存的仍是英文的 `reason`。官方 `ui-approval` 的读法是
 「有它就用它、没有才用 `reason`」（`displayReason === undefined ? reason : resolveText(displayReason)`），
-按当前语言沿「完整标识 → 主语言 → `en`」取值。产生了它的两处 asker：沙箱升级
-（`Allow this operation with <mode> permissions: <理由>` / `允许本次操作使用 <mode> 权限：<理由>`）
-与 Auto 评审拒绝（`Auto review denied this call: <理由>` / `Auto review 拒绝了此调用：<理由>`）。
+按当前语言沿「完整标识 → 主语言 → `en`」取值。沙箱升级可提供本地化原因；新版自动审查明确拒绝不是用户审批请求。
 
 回答：
 
@@ -1741,6 +1724,8 @@ export type TurnEndReason =
 ```
 
 **没有独立的 `error` 会话事件**——错误一律走 `turn/end.reason.kind === 'error'`、`llm/retry.failure`、`compaction/end.error`。
+
+聊天与轨迹在生成视图状态前使用官方 `displayFailure` 过滤 `AUTH` 与 `ACCOUNT_TOKEN_INVALID` 的原始诊断，避免回显凭据。错误码仍可用于本地化提示，原始会话日志不改写。
 
 ### 6.3 插件扩展事件（客户端至少要能安全跳过）
 

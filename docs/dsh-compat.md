@@ -112,13 +112,18 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - 基准**单调向前**：它之前的官方版本不需要核对（从最早的 tag 补起会把二十多个历史版本变成待办）。
   要看两个历史版本之间的差异，用 `npm run dsh:diff -- <旧版本> <新版本>`。
 
-本扩展当前对齐：DSH `0.4.0-rc.1`（npm 预发布，非 latest；2026-12-27 核对）。<!-- dsh-compat:baseline -->
+本扩展当前对齐：DSH `0.4.1-alpha.1`（npm alpha，非 latest；2026-12-31 核对）。<!-- dsh-compat:baseline -->
 
 登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装。子代理目录显示累计耗时，有结束时间时才显示最近一轮结束时刻，见[投影设计](<design-projections.md>)。权限问卷使用[专用授权卡](<design-messages.md#问卷作答与会话切换>)。Host 投影诊断元数据、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
 
 已选择的执行主机按[执行目录](<design-projections.md#执行目录>)隔离。停止后唤醒已有队列与失败续跑是不同操作，见[队列续发](<design-draft.md#esc-后队列续发>)。提供方响应标识与截断上限见[请求诊断](<design-trajectory.md#请求诊断>)。
 
 `0.2.2-rc.2` 新增的失败续跑入口、工作区搜索接口及子代理名称显示仍暂缓（P1）；现有非空发送、文件访问和按会话 id 管理子代理的链路不依赖这些能力。`conversationContinuation` 与 `kind:'retry'` 的含义见[服务端契约](<dsh-server-api.md>)「后续版本的契约变更」。
+
+### 暂缓待办：0.4.1-alpha.1 的新增能力（P1）
+
+- 直接准入 `admitted`、`admitting` / `settled` 的过程展示与跨窗口对账。当前仍按收件箱投影和持久事件回显。
+- 聊天与传统模式的设置入口、权限跳过确认偏好、自动审查结果展示和其它失败码的完整本地化。目录可见性、风险警告与认证失败脱敏不依赖这些入口。
 
 ### 暂缓待办：0.4.0-alpha.1 的新增能力（P1）
 
@@ -179,27 +184,18 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 | `workspaceFiles/*` 的旧参数形状（平铺 `path`） | ≤ 0.4.0-alpha.1 | `src/dsh/remoteFiles.ts` 的 `HostFileAccess`（`requestWorkspaceFile` / `watch`） | 2026-12-27 | 2027-02-27 | 本机执行的请求与 `changes` 流优先 `location`，仅 `gateway/arguments-invalid` 可切换形状并记住成功侧，流仅在首帧前协商。显式远端执行主机只发 `location`，不去掉 `hostId` 重试。见[文件路径](<design-paths.md>) |
 | 会话全文搜索缺少流端点时保留标题筛选 | ≤ 0.4.0-alpha.1 | `src/dsh/historySearch.ts`、`src/webview/components/History.tsx` | 2026-12-27 | 2027-02-27 | 旧端没有 `session/searchStream`，不回退已移除的一元搜索。停止支持旧版后仍需处理新版未部署全文索引的情况，见[会话列表](<design-sessions.md>) |
 | 旧 Host 的 `workspaceFiles/stat` 非普通文件详情缺少 `details.kind` | 缺 `workspace-file/not-regular-file` 的 `details.kind` 的旧 Host（版本未核实，按能力判定） | `src/dsh/controller.ts` 的 `directoryTargetOf`（悬停 `resolveFileLinks`、`openFile` 与 `revealPath` 共用） | 2026-12-27 | 2027-02-27 | 新 Host 直接以 `kind: "directory"` 证明目录；只有缺详情时在确认的本机连接上用宿主目录检查补判，非回环外部连接只凭 Host 目录证据交 Host，不探测本机同名路径。详情为 `symlink` 时在本机执行世界解析到目录是现行有意行为，不属于这条旧版兼容，到期不应删除 |
+| 旧版模式目录、可见性与内置文案 | ≤ 0.4.0-rc.2 | `src/dsh/projections.ts` 的 `agentPresetsFromList`、`src/dsh/controller.ts` 的 `applyChatPreference`、`src/webview/presetDisplay.ts` | 2026-12-30 | 2027-02-28 | 旧版缺少传统模式目录字段和 `ui-agent-preset` 设置，仍按 `ui-settings.enabled` 控制选择；保留旧版内置 `cordis` 及改名前文案。新版以 Host 提供的可选项与历史元数据为准 |
+| 旧会话模式配置名 | ≤ 0.4.0-rc.2 保存的配置 | `src/webview/presetDisplay.ts` 的 `presetMatchCandidates`、`src/dsh/controller.ts` 的 `configuredAgentPreset` | 2026-12-30 | 2027-02-28 | 新旧中英显示名均可匹配，避免升级后把旧显示名误作 ID。移除前须确认用户配置迁移；历史 `cordis` 的实际声明和自定义同名优先级仍由 Host 解析 |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
 
-- **预设目录的客户端偏好刻意 fail-open**：目录可见性由 `agentPresetsFromList` 的第二个
-  参数（客户端偏好）决定，但**开关值到达之前本扩展按 `true`、官方按 `false`**——否则连接初期
-  那枚预设胶囊会闪一下。
+- **新建与新增工作区目录都不预授权**：首次请求不传 `acceptInstallationDirectory`，仅明确拒绝、路径核对且用户同意后重试一次。旧版无此拒绝；停止支持旧版后仍须保留确认。
 - **审批原因 `displayReason` 缺席时退回 `reason`**：这不是版本兼容——`displayReason` 在当前
   契约里仍是**可选**字段（asker 可以只给审计用的英文 `reason`），所以读取端永远按「有就用、
   没有退回」处理，与官方 `ApprovalPanel` 同口径。它没有移除期限。
-- **权限目录的 Auto review 档刻意 fail-closed**：有没有那一档只认
-  `permissionPresets/catalog` 的 `options`（`permissionCatalogHasAuto` 之外没有第二个判据）。
-  那一档来自 `dsh-app-boot` 的 `OPTIONAL_BUNDLES`（随安装交付、**默认关着**，由用户在
-  profile 的 `dsh.profile.bundles` 里打开），所以**同一版本不同部署的目录不一样**：实测
-  开着的部署 `options` 里有 `auto`，一次性新 home 的默认 web profile 里没有（后者执行
-  `/permission auto` 被服务端拒成 `unknown preset "auto"`）。老服务端没有这个端点（404）
-  或插件没装时**不列那一档**——宁可少一个入口，也不列出一个点了会被拒绝的档位；连续失败
-  里的「这次没拿到」（超时 / 断线 / 5xx）**不改结论**，只记日志。
-- **行为面变化工具看不见**：`permission-presets` 的 `AUTO_PRESET_SPEC.approval` 由 `never` 改成
-  `ask`（Auto 下评审拒绝会走用户审批）。本扩展本来就渲染 `approval/request`（拒绝那次询问照旧
-  弹卡），权限目录这一侧没有要跟着改的判据。
+- **自动权限以目录为准**：`permissionPresets/catalog.options` 明确含 `auto` 才提供该选项；当前会话已选用时仍显示。临时请求失败不改变已知结论。`defaultOptions` 不是当前会话的能力判据。
+- **审查拒绝与审查失败不同**：新版按回复审查，明确拒绝会阻止整批调用；审查失败时才可能按策略请求用户审批。确认前须说明无沙箱、自动放行和漏判风险。
 
 ---
 
