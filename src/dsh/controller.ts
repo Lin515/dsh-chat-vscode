@@ -116,6 +116,7 @@ import { completeDirectoryListing } from "./fileRefListing";
 import {
   isNativeAbsolutePath,
   isLocalDirectory,
+  localDirectoryKind,
   LocalFsBudget,
   probeExistence,
   unsupportedLocalPathForm,
@@ -16577,16 +16578,15 @@ export class ChatController implements vscode.Disposable {
     local: boolean,
   ): Promise<DirectoryTarget | undefined> {
     if (!(error instanceof HostFileError) || error.reason !== "not-file") return undefined;
-    const nonRegular = error.nonRegularKind;
     const localExecution = hostId === undefined && local;
-    const directory = nonRegular === "directory" ||
-      (localExecution && (nonRegular === undefined || nonRegular === "symlink") &&
-        await isLocalDirectory(absolutePath));
-    if (!directory) return undefined;
+    let kind = error.nonRegularKind;
+    if (localExecution && kind === undefined) kind = await localDirectoryKind(absolutePath);
+    else if (kind === "symlink" && (!localExecution || !(await isLocalDirectory(absolutePath)))) return undefined;
+    if (kind !== "directory" && kind !== "symlink") return undefined;
     return {
       workspaceFolder: localExecution ? this.localWorkspaceFolder(absolutePath) : undefined,
       // 目录链接的名字不能证明它最终指向普通目录。
-      desktop: nonRegular === "symlink" ? { action: "reveal" } : directoryDesktopTarget(absolutePath),
+      desktop: kind === "symlink" ? { action: "reveal" } : directoryDesktopTarget(absolutePath),
     };
   }
 

@@ -10,6 +10,7 @@
  * - 排队等槽的调用在预算耗尽或查询作废时**连底层操作都不启动**。
  */
 import { lstat, readdir, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 
 /**
  * 本地 FS 查询总预算（毫秒）。
@@ -323,6 +324,18 @@ export async function probeExistence(
   const outcome = await withinBudget(budget, () => fs.stat(path));
   if (outcome.ok) return "present";
   return outcome.reason === "error" ? classifyFsFailure(outcome.error) : "unknown";
+}
+
+/** 旧 Host 未报告类型时，按桌面端 resolve 后的路径查末段，避免尾斜杠或点段遮住目录链接。 */
+export async function localDirectoryKind(path: string): Promise<"directory" | "symlink" | undefined> {
+  if (!isNativeAbsolutePath(path)) return undefined;
+  const budget = new LocalFsBudget();
+  const target = resolve(path);
+  const entry = await withinBudget(budget, () => nodeFsProbe.lstat(target));
+  if (!entry.ok) return undefined;
+  if (!entry.value.isSymbolicLink()) return entry.value.isDirectory() ? "directory" : undefined;
+  const followed = await withinBudget(budget, () => nodeFsProbe.stat(target));
+  return followed.ok && followed.value.isDirectory() ? "symlink" : undefined;
 }
 
 /** 只检查用户要选择或定位的目录是否可用，不用它推断 DSH 在哪里。 */

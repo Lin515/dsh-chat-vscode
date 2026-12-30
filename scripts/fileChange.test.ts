@@ -136,7 +136,7 @@ console.log("fileChange: controller / provider 接线（无本机 stat / git 回
 
 // 动态 import：让 alias（esbuild 打包期）把 controller 依赖的 vscode 换成 stub。
 const { ChatController } = await import("../src/dsh/controller");
-const { mkdirSync, mkdtempSync } = await import("node:fs");
+const { mkdirSync, mkdtempSync, symlinkSync, unlinkSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 
 const REVEAL_SESSION = "session-reveal-root";
@@ -839,6 +839,22 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       }
 
       // 旧 Host 缺 kind 与符号链接：仅本机允许补判，悬停、文件链接与目录引用一致。
+      const bundle = join(CREATE, "Example.app");
+      const alias = join(EXEC, "alias");
+      mkdirSync(bundle);
+      symlinkSync(bundle, alias, process.platform === "win32" ? "junction" : "dir");
+      try {
+        for (const suffix of ["", "/", "/.", "/Contents/.."]) {
+          const path = alias + suffix;
+          const h = pathHarness({ ...folder, nonRegular: "legacy" });
+          await h.controller.handle({ type: "openFile", path, link: true, openDirectoryInOS: true }, "v1");
+          await h.controller.handle({ type: "revealPath", path, openDirectoryInOS: true }, "v1");
+          assert.deepStrictEqual(h.opened.map(({ action }) => action), ["reveal", "reveal"],
+            `旧 Host 缺类型：目录链接只可定位（${path}）`);
+        }
+      } finally {
+        unlinkSync(alias);
+      }
       const external = { ...folder, local: false, external: true };
       for (const nonRegular of ["legacy", "symlink"] as const) {
         for (const message of [
@@ -853,11 +869,9 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
           await local.controller.handle(message, "v1");
           assert.ok(executedCommands.slice(before).includes("revealInExplorer"));
           assert.deepStrictEqual(local.opened, []);
-          if (nonRegular === "symlink") {
-            await local.controller.handle({ ...message, openDirectoryInOS: true }, "v1");
-            assert.deepStrictEqual(local.opened.map(({ action }) => action), ["reveal"],
-              "目录符号链接即使看似普通目录，也只交给系统定位");
-          }
+          await local.controller.handle({ ...message, openDirectoryInOS: true }, "v1");
+          assert.deepStrictEqual(local.opened.map(({ action }) => action), [nonRegular === "symlink" ? "reveal" : "open"],
+            "明确的目录链接只定位，旧 Host 下的真实普通目录仍可打开");
           assert.strictEqual(local.notifications.pendingCount(), 0);
           const after = executedCommands.length;
           await remote.controller.handle(message, "v1");
