@@ -111,12 +111,20 @@ export interface ProjectionViewMap {
 export type ProjectionKey = keyof ProjectionViewMap;
 
 /**
+ * 收件箱的开帧回执截点由适配器统一处理；只有增量与控制流基线由投影处理器同步水位。
+ * 基线缺键也要同步清空，因此不能只看值或键是否存在。
+ */
+export type ProjectionSource = "snapshot" | "baseline" | "live";
+
+/**
  * 每个键的**效果**：写 `SessionScope` 的字段、发帧。
  *
  * 映射类型 ⇒ 少一个键编译不过；这就是「加一个投影键 = 改一处」的强制手段。
  *
+ * 三个参数要分清楚：
  * - `value` 是该键解析后的视图值；
- * - `present` 是**这个键此刻在不在 store 里**（`false` = 能力缺失／被 baseline 清掉了）。
+ * - `present` 是**这个键此刻在不在 store 里**（`false` = 能力缺失／被 baseline 清掉了）；
+ * - `source` 是这次派发的来路（见 `ProjectionSource`）。
  *
  * `present` 必须单独给：读取器对「没有值」的容忍度各不相同——`todos` 给空表、
  * `tokenUsage` 给四个 0（它本来永远给得出完整对象），后者照原样发出去就成了
@@ -128,6 +136,7 @@ export type ProjectionHandlers = {
     scope: SessionScope,
     value: ProjectionViewMap[K],
     present: boolean,
+    source: ProjectionSource,
   ) => void;
 };
 
@@ -189,9 +198,10 @@ function dispatch(
   handlers: ProjectionHandlers,
   scope: SessionScope,
   key: ProjectionKey,
+  source: ProjectionSource,
 ): void {
   const value = READERS[key](scope.projections.get(key)) as never;
-  handlers[key](scope, value, scope.projections.has(key));
+  handlers[key](scope, value, scope.projections.has(key), source);
 }
 
 /**
@@ -213,7 +223,7 @@ export function ingestProjection(
   // 形状坏的目录值**不入库**：让它占住 key 的水位，会让后面一份更低水位但可用的
   // 快照永远被拒，补抓也就永远修不好。坏值按「这一帧没有回答目录」处理。
   if (!applyValue(scope, key, value, seq)) return false;
-  if (isProjectionKey(key)) dispatch(handlers, scope, key);
+  if (isProjectionKey(key)) dispatch(handlers, scope, key, "live");
   return true;
 }
 
@@ -243,7 +253,7 @@ export function ingestProjectionFrame(
   visitProjectionChanges(frame, (key, value) => {
     if (applyValue(scope, key, value, frame.seq) && isProjectionKey(key)) touched.add(key);
   });
-  for (const key of touched) dispatch(handlers, scope, key);
+  for (const key of touched) dispatch(handlers, scope, key, "live");
 }
 
 /** 坏块不等于权威空集合，尤其不能交给替换型 baseline 清掉已有水位。 */
@@ -316,7 +326,7 @@ export function ingestFollowSnapshot(
     if (key === "subagentCatalog" && !complete) continue;
     if (applyValue(scope, key, value, cut) && isProjectionKey(key)) touched.push(key);
   }
-  for (const key of touched) dispatch(handlers, scope, key);
+  for (const key of touched) dispatch(handlers, scope, key, "snapshot");
   return touched;
 }
 
@@ -366,7 +376,7 @@ export function ingestControlBaseline(
     touched.delete("subagentCatalog");
   }
   const keys = [...touched].filter(isProjectionKey);
-  for (const key of keys) dispatch(handlers, scope, key);
+  for (const key of keys) dispatch(handlers, scope, key, "baseline");
   return keys;
 }
 

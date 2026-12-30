@@ -219,6 +219,21 @@ console.log("projectionIngest: 不消费的键入 store 但不派发 ✓");
 }
 console.log("projectionIngest: 跟随开帧逐键 apply、不清空 ✓");
 
+{
+  const scope = new SessionScope("inbox-source");
+  const { handlers } = recorder();
+  const deliveries: [string, boolean][] = [];
+  handlers.inbox = (_scope, _value, present, source) => deliveries.push([source, present]);
+  const inbox = { "next-turn": [] };
+  ingestFollowSnapshot(handlers, scope, { asOfSeq: 1, values: { inbox } });
+  ingestProjection(handlers, scope, "inbox", inbox, 2);
+  ingestProjectionFrame(handlers, scope, { seq: 3, changes: [{ key: "inbox", val: inbox }] });
+  ingestControlBaseline(handlers, scope, { asOfSeq: 4, values: {} });
+  assert.deepStrictEqual(deliveries, [
+    ["snapshot", true], ["live", true], ["live", true], ["baseline", false],
+  ], "收件箱区分跟随开帧、单键与批量增量、基线清空");
+}
+
 // ---------- 6. 替换型 baseline：truncate + seed，清掉的键也要派发 ----------
 
 {
