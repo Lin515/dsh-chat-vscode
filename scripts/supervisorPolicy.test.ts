@@ -379,6 +379,30 @@ try {
     manager.dispose();
   }
 
+  // 同一世代的竞争回收者相遇时双方让位；调用方下一次等待继续回收，不会永久卡住。
+  {
+    const group = "policy-contended-reap";
+    const directory = supervisorDirectory(group);
+    const exited = spawnSync(process.execPath, ["-e", ""], { windowsHide: true });
+    assert.ok(exited.pid > 0 && exited.status === 0);
+    mkdirSync(directory, { recursive: true });
+    const lockPath = join(directory, "supervisor.lock");
+    const stamp = Date.now();
+    writeFileSync(lockPath, `${exited.pid} ${stamp}`);
+    const blocker = `${lockPath}.reap-${exited.pid}-${stamp}.${process.pid}.0123456789abcdef`;
+    writeFileSync(blocker, "live peer marker");
+    const launcher = fakeLauncher(() => publishState(group, { baseUrl: background.baseUrl, token: "retry" }));
+    const manager = makeManager(group, false, launcher.launcher);
+    managers.push(manager);
+    const cancel = setTimeout(() => manager.cancelWaiting(), 3_000);
+    const clearBlocker = setTimeout(() => rmSync(blocker, { force: true }), 120);
+    const ready = await manager.ensure({ target: "internal", start: true }).then(() => true, () => false);
+    clearTimeout(clearBlocker);
+    clearTimeout(cancel);
+    check("回收声明竞争让位后，下一次等待重试完成回收与启动", ready && launcher.calls() === 1, `calls=${launcher.calls()}`);
+    manager.dispose();
+  }
+
   // 另一个窗口仍持锁时，取消等待不能释放它的锁；它发布后只能复用。
   {
     const group = "policy-live-start-lock";

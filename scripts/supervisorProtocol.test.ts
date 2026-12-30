@@ -8,7 +8,7 @@
  * 运行：npm test
  */
 import assert from "node:assert";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, sep } from "node:path";
 // 必须排在最前面：把会合根目录指到本次断言专用的临时目录（模块求值期读一次）
@@ -398,6 +398,82 @@ function stateOf(patch: Record<string, unknown> = {}) {
   // 锁不可识别时没有肯定的持有者退出证据。
   writeFileSync(join(dir, "supervisor.lock"), "", "utf8");
   check("内容坏掉 → 不误删", !dropStaleStartLock(dir, () => false) && !acquireStartLock(dir));
+
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// ---------- 6b. 回收声明崩溃后可恢复，且不误删新世代、不按年龄清理 ----------
+
+{
+  const dir = supervisorDirectory("lock-reap");
+  mkdirSync(dir, { recursive: true });
+  const lockPath = join(dir, "supervisor.lock");
+  const hasReapResidue = () => readdirSync(dir).some((name) => name.includes(".reap-"));
+
+  // 旧版回收者在建立固定硬链接声明后、删除旧锁前退出。
+  writeFileSync(lockPath, "999999 1700000000000", "utf8");
+  const legacyClaim = `${lockPath}.reap-999999-1700000000000`;
+  linkSync(lockPath, legacyClaim);
+  check(
+    "旧式固定声明残留不阻塞回收，且只在收回旧锁后清理",
+    dropStaleStartLock(dir, () => false) && lockHolder(dir) === undefined && !hasReapResidue(),
+  );
+
+  // 使用与生产相同的硬链接模拟取得回收权后崩溃的进程。
+  writeFileSync(lockPath, "888888 1700000000000", "utf8");
+  const deadClaim = `${lockPath}.reap-888888-1700000000000.777777.0123456789abcdef`;
+  linkSync(lockPath, deadClaim);
+  check(
+    "新式回收声明随其持有进程退出而失效并清理",
+    dropStaleStartLock(dir, () => false) && lockHolder(dir) === undefined && !hasReapResidue(),
+  );
+
+  // 另一位回收者仍存活：本轮让位，不删锁，也不动对方的声明，自己的声明在 finally 撤回。
+  writeFileSync(lockPath, "888888 1700000000000", "utf8");
+  const liveClaimName = "supervisor.lock.reap-888888-1700000000000.777777.0123456789abcdef";
+  linkSync(lockPath, join(dir, liveClaimName));
+  check(
+    "存活回收声明存在时让位，不删锁且只留下对方的声明",
+    !dropStaleStartLock(dir, (pid) => pid === 777777) &&
+      lockHolder(dir) === 888888 &&
+      readdirSync(dir).includes(liveClaimName) &&
+      readdirSync(dir).filter((name) => name.includes(".reap-")).length === 1,
+  );
+  check(
+    "声明持有进程退出后可立即接着回收（不依赖年龄）",
+    dropStaleStartLock(dir, () => false) && lockHolder(dir) === undefined && !hasReapResidue(),
+  );
+
+  // 无法从文件名判断持有者的同世代声明同样让位，不贸然删除旧锁。
+  writeFileSync(lockPath, "888888 1700000000000", "utf8");
+  const unknownClaim = `${lockPath}.reap-888888-1700000000000.unknown`;
+  writeFileSync(unknownClaim, "x", "utf8");
+  check(
+    "不明持有者的同世代声明存在时让位",
+    !dropStaleStartLock(dir, () => false) && lockHolder(dir) === 888888,
+  );
+  rmSync(unknownClaim, { force: true });
+
+  let queries = 0;
+  const removed = dropStaleStartLock(dir, () => {
+    if (++queries === 2) {
+      rmSync(lockPath);
+      writeFileSync(lockPath, "999999 1700000000001", "utf8");
+    }
+    return false;
+  });
+  check("最终复查期间锁换代，撤回声明且保留新锁",
+    !removed && queries === 2 && lockHolder(dir) === 999999 && !hasReapResidue());
+
+  // 新世代活锁期间不遍历目录、不提前碰旧式固定残留；旧世代声明不影响持有者。
+  writeFileSync(lockPath, "999999 1700000000001", "utf8");
+  const oldLegacy = `${lockPath}.reap-888888-1700000000000`;
+  writeFileSync(oldLegacy, "旧式残留", "utf8");
+  check(
+    "锁仍活着时不动旧式固定残留",
+    !dropStaleStartLock(dir, (pid) => pid === 999999) && lockHolder(dir) === 999999 && readdirSync(dir).includes("supervisor.lock.reap-888888-1700000000000"),
+  );
+  rmSync(oldLegacy, { force: true });
 
   rmSync(dir, { recursive: true, force: true });
 }

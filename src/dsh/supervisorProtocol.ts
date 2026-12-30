@@ -27,8 +27,8 @@
  * `\\.\pipe\…` 这个**全局命名空间**里的名字——只看分组的话，隔离目录里的探针会和
  * 用户正在用的那套撞名（见 `socketPathIn` 的 `isolatedScope`）。
  */
-import { createHash } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { dshHome } from "./dshLocks";
 
@@ -476,28 +476,60 @@ export function releaseStartLock(directory: string): void {
   }
 }
 
+/** 唯一回收声明的命名：`supervisor.lock.reap-<世代>.<pid>.<nonce>`。 */
+const REAP_CLAIM_SUFFIX = /^([1-9]\d{0,9})\.[0-9a-f]{16}$/;
+
 /**
  * 清掉**已经无效**的锁（持有者进程不在了）。
  *
- * 两个窗口可能同时看见同一把残留锁。以旧世代专用的硬链接串行回收，取得后再核对
- * 世代，防止后来的回收者把先到窗口新取得的启动锁一并删掉。回收不授予启动权。
+ * 两个窗口可能同时看见同一把残留锁。每个回收尝试先以唯一命名硬链接到旧锁，建立
+ * 一份带自身 PID 与随机后缀的声明，再查看同世代的其他声明：遇到存活或无法判断的
+ * 持有者立即撤回自己的声明让位；双方同时让位后由调用方下一次等待重试。只有胜出
+ * 者才继续核对并删除旧锁，删除后顺带清掉旧版固定命名的同世代残留。声明只凭文件名
+ * 里的 PID 判断存活，不读内容、不依赖年龄，也不再用另一层锁保护。回收不授予启动权。
  */
 export function dropStaleStartLock(directory: string, alive: (pid: number) => boolean): boolean {
+  const path = lockFileIn(directory);
   const lock = startLock(directory);
   if (!lock || alive(lock.pid)) return false;
-  const path = lockFileIn(directory);
-  const claim = `${path}.reap-${lock.generation.replace(" ", "-")}`;
+  const generationKey = lock.generation.replace(" ", "-");
+  const nonce = randomBytes(8).toString("hex");
+  const claimPath = `${path}.reap-${generationKey}.${process.pid}.${nonce}`;
+  const basePrefix = `${basename(path)}.reap-${generationKey}`;
+  let claimed = false;
   try {
-    linkSync(path, claim);
-    try {
-      if (startLock(directory)?.generation !== lock.generation) return false;
-      rmSync(path);
-      return true;
-    } finally {
-      try { rmSync(claim, { force: true }); } catch { /* 旧世代的标记不影响新锁。 */ }
+    linkSync(path, claimPath);
+    claimed = true;
+    const obsolete = [`${path}.reap-${generationKey}`];
+    for (const name of readdirSync(directory)) {
+      if (!name.startsWith(`${basePrefix}.`)) continue;
+      const filePath = join(directory, name);
+      if (filePath === claimPath) continue;
+      const match = REAP_CLAIM_SUFFIX.exec(name.slice(basePrefix.length + 1));
+      // 无法解析出 PID 的同世代声明按不明持有者处理。
+      if (!match) return false;
+      const pid = Number(match[1]);
+      if (pid > 0x7fffffff || alive(pid)) return false;
+      obsolete.push(filePath);
     }
+    // 最后一次进程查询后复核世代：查询期间若已换锁，绝不能删除后来者。
+    if (alive(lock.pid) || startLock(directory)?.generation !== lock.generation) return false;
+    rmSync(path);
+    // 收回旧锁后再清理同世代的旧式固定声明与已确认退出的回收者声明。
+    for (const stale of obsolete) {
+      try { rmSync(stale, { force: true }); } catch { /* 不阻塞新世代。 */ }
+    }
+    return true;
   } catch {
     return false;
+  } finally {
+    if (claimed) {
+      try {
+        rmSync(claimPath, { force: true });
+      } catch {
+        // 声明由本进程创建；删不掉时其 PID 退出后也会被后来者忽略。
+      }
+    }
   }
 }
 
