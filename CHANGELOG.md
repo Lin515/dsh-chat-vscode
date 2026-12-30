@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.21.2（2026-12-30）
+
+### 中文
+
+- 新增：文件打开方式新增「打开所在文件夹」，由 DSH Host 在系统文件管理器中定位目标，不会启动文件。
+- 改进：默认文件类型清单加入常见二进制产物与无后缀文件，二进制产物默认打开所在文件夹；在特殊配置中留空添加的类型为「无后缀」。
+- 改进：窄窗口下会话标题栏优先保留轨迹入口和子代理计数，空间不足时先收起执行目录标签。
+- 修复：回复操作栏的朗读按钮与其他操作图标垂直对齐。
+
+### English
+
+- Added: File opening gains **Open containing folder**, which locates the target in the DSH Host's system file manager without launching it.
+- Improved: The default file types now include common binary artifacts and extensionless files; binary artifacts default to **Open containing folder**, and leaving the type input blank in Special Settings adds **No extension**.
+- Improved: In narrow views the conversation header keeps the trajectory entry and subagent count first, hiding the execution directory badge first when space is short.
+- Fixed: The read-aloud button in the reply action bar aligns vertically with the other action icons.
+
 ## 0.21.1（2026-12-28）
 
 ### 中文
