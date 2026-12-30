@@ -946,6 +946,7 @@ function requestStatusLabel(request: TrajectoryRequest, texts: TrajectoryTexts):
  */
 function requestErrorMessage(request: TrajectoryRequest, texts: TrajectoryTexts): string | undefined {
   if (request.errorCode === "AUTH") return texts.detailsFailureAuth;
+  if (request.errorCode === "ACCOUNT_TOKEN_INVALID") return texts.detailsAccountTokenInvalid;
   return request.error;
 }
 

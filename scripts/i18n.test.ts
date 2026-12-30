@@ -63,6 +63,8 @@ const MARKERS: string[] = Object.keys(MESSAGES);
 const HOST_MARKERS: string[] = [
   // 轮次 / 流式
   "turnFailed",
+  "turnAuthFailed",
+  "turnAccountTokenInvalid",
   "interrupted",
   "stopped",
   "compacted",

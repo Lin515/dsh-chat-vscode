@@ -1,5 +1,5 @@
 /**
- * 「轨迹」视图的文案：**逐字取自官方**（`dsh-client-ui-trajectory` 的 locales，
+ * 「轨迹」视图的文案：以官方文案为主（`dsh-client-ui-trajectory` 的 locales，
  * key → 中文 / 英文），只收录本扩展当前真正渲染的那些——本文件就是唯一登记表
  * （时间 / 时长格式化口径见 `docs/design-trajectory.md` 的「文案」一节）。
  *
@@ -9,6 +9,7 @@
  * 带参数的写成函数（中英语序不同，拼字符串必然错）。
  */
 import type { TrajectoryCellKind } from "../shared/trajectory";
+import { MESSAGES } from "./messages";
 
 export interface TrajectoryTexts {
   /** 视图 / 工具栏 */
@@ -212,6 +213,7 @@ export interface TrajectoryTexts {
   detailsRetryDelay: string;
   /** 已知的提供方失败归类（官方 `details.failure.auth`）。 */
   detailsFailureAuth: string;
+  detailsAccountTokenInvalid: string;
   /**
    * 助手记录被中断时的错误正文（本扩展自有：宿主把这种记录标成 `@interrupted`）。
    *
@@ -438,6 +440,7 @@ const zh: TrajectoryTexts = {
   detailsScheduled: "已计划",
   detailsRetryDelay: "重试延迟",
   detailsFailureAuth: "API 密钥无效",
+  detailsAccountTokenInvalid: MESSAGES.turnAccountTokenInvalid.zh,
   detailsInterrupted: "回答在完成前被中断。",
   detailsHierarchy: "层级",
   detailsAssistantMessage: "助手消息",
@@ -626,6 +629,7 @@ const en: TrajectoryTexts = {
   detailsScheduled: "Scheduled",
   detailsRetryDelay: "Retry delay",
   detailsFailureAuth: "API key is invalid",
+  detailsAccountTokenInvalid: MESSAGES.turnAccountTokenInvalid.en,
   detailsInterrupted: "The answer was interrupted before it completed.",
   detailsHierarchy: "Hierarchy",
   detailsAssistantMessage: "Assistant message",

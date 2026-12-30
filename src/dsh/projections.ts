@@ -481,11 +481,8 @@ export function permissionFromProjection(value: unknown): string | undefined {
  *
  * - 官方的 `catalog()` 由 `names` 推出 `options`，而 `names` = 配置表里的预设 +
  *   **在世时的 `auto`**（`PermissionPresetService.names`；`registerAuto()` 由
- *   `dsh-experimental-auto-review` 在自己的 effect 里调）。Auto 集成卸下时
- *   `auto` 从 `options` 消失，官方还会把停在 `auto` 上的会话打回
- *   `danger-full-access`；
- * - **不看 `defaultOptions`**：那是「新会话默认值」的白名单，永远只列配置表
- *   （`auto` 不能被设为部署默认）。
+ *   `dsh-experimental-auto-review` 在自己的 effect 里调）。卸下后以新投影为准。
+ * - **不看 `defaultOptions`**：旧版不含 `auto`，新版可以包含；均用 `options` 判定当前会话。
  *
  * 形状认不出（没有 `options`、不是数组、元素不是对象）一律按「没有」处理：
  * 拿不到肯定证据就不把那一档摆上界面。

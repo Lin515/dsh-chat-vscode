@@ -2,7 +2,7 @@
  * M01：`src/vendor/**` 官方源码副本的**源锁**断言（零 token、不联网、不读用户目录）。
  *
  * 判据本体在 `scripts/vendorSourceLock.ts`，登记在 `scripts/vendorSourceLock.json`，
- * 上游那一侧的凭据是仓库内 30 份离线见证素材
+ * 上游那一侧的凭据是仓库内的离线见证素材
  * （`test/fixtures/vendor-sources/<tag>`，逐字节等于对应固定 tag 上的原文）。
  *
  * 这一份做三件事：①基线（真实磁盘副本 + 真实锁清单 + **全部素材**）必须无漂移；
@@ -42,7 +42,11 @@ const MEDIA_UPSTREAM = {
   tag: "dsh-v0.4.0-rc.1",
   sha: "a27af8b2726eccfcbdbffc1c79b5100248bb81bc",
 } as const;
-const EXPECTED_UPSTREAMS = [FIXED_UPSTREAM, MEDIA_UPSTREAM] as const;
+const ALIGNMENT_UPSTREAM = {
+  tag: "dsh-v0.4.1-alpha.1",
+  sha: "c66d0951286d8351e85186dc50d660ae2703ba4c",
+} as const;
+const EXPECTED_UPSTREAMS = [FIXED_UPSTREAM, MEDIA_UPSTREAM, ALIGNMENT_UPSTREAM] as const;
 
 /** 夹具是 `structuredClone` 出来的**可变**副本（判据只读它，突变只发生在这里）。 */
 type Mutable<T> = T extends readonly (infer U)[]
@@ -158,7 +162,7 @@ function mutateFixture(draft: Draft, upstreamPath: string, from: string, to: str
   draft.upstreamFiles[index].text = after;
 }
 
-// ---------- 1. 基线：真实磁盘副本 + 真实锁清单 + 两个版本的全部素材 ----------
+// ---------- 1. 基线：真实磁盘副本 + 真实锁清单 + 各版本的全部素材 ----------
 {
   const problems = vendorSourceProblems({
     lock: LOCK,
@@ -248,8 +252,8 @@ for (const name of ["rrule", "instant", "recurrence"]) {
 // ---------- 2. 登记与来源：形式、固定身份、分版本覆盖、已登记差异 ----------
 {
   assert.strictEqual(
-    Object.keys(LOCK.files).length, 31,
-    "锁清单固定登记 31 份官方副本（新增或移除必须同步素材、说明和声明）",
+    Object.keys(LOCK.files).length, 32,
+    "锁清单固定登记 32 份官方副本（新增或移除必须同步素材、说明和声明）",
   );
   assert.strictEqual(
     Object.values(LOCK.files).filter(({ upstream }) => upstream.tag === FIXED_UPSTREAM.tag).length, 22,
@@ -295,7 +299,7 @@ for (const name of ["rrule", "instant", "recurrence"]) {
       [...registered].sort(), `${tag} 的上游原文要与对应登记逐条对上`);
   }
   assert.strictEqual(FIXTURES.length, 21, "22 份副本固定覆盖 21 份独立原文，不允许漏掉共享见证");
-  assert.strictEqual(ALL_FIXTURES.length, 30, "媒体有五份、自动化选择器有四份独立原文");
+  assert.strictEqual(ALL_FIXTURES.length, 31, "上游原文含新版认证失败投影");
   for (const local of ["DatePicker.tsx", "ClockPicker.tsx", "PickerPopover.tsx", "useDismissOnOutsidePointer.ts"]) {
     const entry = required(LOCK.files[`src/vendor/ui-schedule/${local}`], local);
     assert.equal(entry.upstream.tag, "dsh-v0.4.0-rc.1", `${local} 固定于自动化界面的基准版本`);

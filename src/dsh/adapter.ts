@@ -62,6 +62,7 @@ import { includedAttachments } from "./attachments";
 import { assistantStreamFirstTokenTime, expandAssistantStream } from "./assistantStream";
 import { producedPaths } from "./produced";
 import { headerTools, type TrajectoryCallCatalog } from "./trajectory";
+import { displayFailure } from "../vendor/ui-trajectory/display-failure";
 import type { HostToWebview } from "../shared/ipc";
 import {
   isKnownEventType,
@@ -2057,8 +2058,11 @@ export class SessionAdapter {
         };
         const reason = data.reason as { kind?: string; error?: { message?: string } } | undefined;
         if (reason?.kind === "error") {
-          // 模型/服务端的原始报错原样透出；没有报文时用语言中立 key 交给界面翻译
-          message.error = reason.error?.message ?? "@turnFailed";
+          // 认证诊断可能含凭据片段，聊天与轨迹都必须在进入视图状态前过滤。
+          const failure = displayFailure(reason.error);
+          if (failure.code === "AUTH") message.error = "@turnAuthFailed";
+          else if (failure.code === "ACCOUNT_TOKEN_INVALID") message.error = "@turnAccountTokenInvalid";
+          else message.error = typeof reason.error?.message === "string" ? failure.message : "@turnFailed";
         } else if (reason?.kind === "aborted") {
           this.pushSegment(message, {
             kind: "notice",

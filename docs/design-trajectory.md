@@ -46,15 +46,15 @@ header 与结算身份分开：message.source 逐字段优先；后到 header �
 
 `loweredMaxTokens` 只取 `finish.reason.kind === "max-tokens"` 时 `reason.maxTokens` 的正数：这是 `LlmRuntime` 为适配上下文窗口把上限调低后实际交给适配器的输出上限；请求自己的 `maxTokens` 仍只在 `options` 里，不从它复制或反推。字段缺席表示响应没有携带，或写入记录的版本还没有该字段；不补默认值。
 
-带 `finish` 块的新响应证据整组替换三个字段（缺席即清除旧值）；`llm/retry` 整组换成该失败携带的标识并清掉截断上限；终态 `turn/end` 失败只在失败自带标识时成对覆盖，不清掉已记录的响应上限（终态失败不一定是提供方响应）。原始事件里的 `stream` / `failure` 不复制进轨迹模型，界面只显示这两个不透明标识与调低后的上限；`AUTH` 仍只清失败文案，不输出请求头、响应体或凭据。
+带 `finish` 块的新响应证据整组替换三个字段（缺席即清除旧值）；`llm/retry` 整组换成该失败携带的标识并清掉截断上限；终态 `turn/end` 失败只在失败自带标识时成对覆盖，不清掉已记录的响应上限（终态失败不一定是提供方响应）。原始事件里的 `stream` / `failure` 不复制进轨迹模型，界面只显示这两个不透明标识与调低后的上限；`AUTH` 与 `ACCOUNT_TOKEN_INVALID` 均只清失败文案，不输出请求头、响应体或凭据。
 
 ### 状态与重试
 
 非中断助手结算 → complete；中断助手结算 → error；没有最终节点时步骤 / 轮次边界 → error，否则 running。**retry 只带诊断、不参与状态**（官方 `assistantRequest()` 的状态分支不看 `state.retry`）；中断消息的账本行另有 `isError` / `@interrupted`。关闭边界补 completedAt，不覆写已有结算 / step 结束时刻。
 
-turn/end.reason 仅 kind=error 提供失败证据，不从文案 / 码反推；只作用该轮最后助手请求，不污染压缩。多次 turn/end 逐条积累，非失败不撤销既有失败，最后边界推进；AUTH 清除此前 retry 文案，空失败文案也替换旧文案。
+turn/end.reason 仅 kind=error 提供失败证据，不从文案 / 码反推；只作用该轮最后助手请求，不污染压缩。多次 turn/end 逐条积累，非失败不撤销既有失败，最后边界推进；认证失败清除此前 retry 文案，空失败文案也替换旧文案。
 
-llm/retry 重置请求结算时刻、诊断与身份，保首 token / 用量；状态按节点 / 边界重新判定（通常回到 running，边界已成立时仍是 error）。位置索引的 step/end / turn/end 闭合并不随 state 重置消失，step 边界优先于轮次边界。诊断整份替换（AUTH 保码清文案、无码清旧码），身份只用该请求最后有效 header 兜底。账本保每次历史结算，不随请求表回溯。
+llm/retry 重置请求结算时刻、诊断与身份，保首 token / 用量；状态按节点 / 边界重新判定（通常回到 running，边界已成立时仍是 error）。位置索引的 step/end / turn/end 闭合并不随 state 重置消失，step 边界优先于轮次边界。诊断整份替换（认证失败保码清文案、无码清旧码），身份只用该请求最后有效 header 兜底。账本保每次历史结算，不随请求表回溯。
 
 session/end-seed 将边界前未结算压缩置 error，合成码 trajectory.compaction-interrupted；当前三源没有仍开压缩的边界样本，此规则仅契约回归。
 
@@ -101,7 +101,7 @@ system diff 用 structuredPatch(context=3)，system / tools 分开比前后同�
 
 SourceBlocks 显原文与精确调用链接，纯工具目录变更用名字清单，无块退文本。统一 TrajectoryPre，默认 pre，可拨 pre-wrap + break-all；概述节里动作条并入标题行（复制 / 自动换行挂到标题右侧的插槽，正文紧贴标题），没有标题行的页签 / 工具目录 / 对照节里仍是正文上方独立一行；dsh.trajectory.jsonStringWrapping 仅拨动落盘、各段独立。
 
-trajectoryTexts.ts 唯一登记 zh / en，参数函数；缺时长为不可用，<1 秒整数毫秒、<10 秒两位小数、其余一位。绝对时刻切本地日期 / Unix 秒（3 位），时长不切。服务端错误原样、语义标记本地化，AUTH 经 displayFailure 清文案。
+trajectoryTexts.ts 唯一登记 zh / en，参数函数；缺时长为不可用，<1 秒整数毫秒、<10 秒两位小数、其余一位。绝对时刻切本地日期 / Unix 秒（3 位），时长不切。服务端错误原样、语义标记本地化，聊天和轨迹共用官方 displayFailure 清除认证失败原文。
 
 ## 验收与差异管理
 

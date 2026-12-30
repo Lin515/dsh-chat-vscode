@@ -53,7 +53,7 @@
 
 只解析 `currentValue`；菜单固定 read-only / workspace-write / danger-full-access，不消费投影 `options`。custom 或部署自定义选项可能回退到 workspace-write，不能宣称与服务端目录等价。
 
-Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放，不看 `defaultOptions`（auto 不能成为部署默认）。404 缺端点与暂时失败分开处理，瞬态错误不能抹掉已有能力结论；实验集成卸载会改变目录与命令缓存。目录证据与弹层行为见[工具栏设计](<design-composer.md>)。
+Auto review 只在 `permissionPresets/catalog.options` 明确含 auto 时开放，不看 `defaultOptions`（新版允许 auto 作为默认值，旧版不允许）。404 缺端点与暂时失败分开处理，瞬态错误不能抹掉已有能力结论；实验集成卸载会改变目录与命令缓存。目录证据与弹层行为见[工具栏设计](<design-composer.md>)。
 
 ## todos（任务清单）
 

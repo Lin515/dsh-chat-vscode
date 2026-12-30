@@ -172,7 +172,7 @@ export interface Texts {
   permConfirmBody: string;
   permConfirmEnable: string;
   /**
-   * 实验性的 Auto review 档（官方 `ui-permission-presets` 的 `auto.*` 七条，逐字）。
+   * 实验性自动权限档，包括启用前的风险提示。
    * 只有 DSH 装着 `dsh-experimental-auto-review`（目录里有 `auto`）时界面上才会
    * 用到它们，但词典两侧永远齐备。
    */
@@ -1101,6 +1101,8 @@ export interface Texts {
   /** 已确认当前服务端没有续发队列的端点（缺路由），与业务拒绝 / 传输失败分开说明。 */
   queueResumeUnsupported: string;
   turnFailed: string;
+  turnAuthFailed: string;
+  turnAccountTokenInvalid: string;
   interrupted: string;
   compacted: string;
   /** 模型调用失败后自动重试（第几次 / 共几次）。 */

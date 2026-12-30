@@ -27,6 +27,16 @@
         "@deepseek-ai/dsh-experimental-client-ui-voice-input"
       ],
       "fixtureDir": "test/fixtures/vendor-sources"
+    },
+    {
+      "repo": "https://github.com/deepseek-ai/deepseek-harness",
+      "tag": "dsh-v0.4.1-alpha.1",
+      "version": "0.4.1-alpha.1",
+      "sha": "c66d0951286d8351e85186dc50d660ae2703ba4c",
+      "packages": [
+        "@deepseek-ai/dsh-client-ui-trajectory"
+      ],
+      "fixtureDir": "test/fixtures/vendor-sources"
     }
   ],
   "normalization": {
@@ -47,6 +57,21 @@
     ]
   },
   "files": {
+    "src/vendor/ui-trajectory/display-failure.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.1",
+        "path": "packages/client/ui-trajectory/src/client/trajectory-event-projection.ts",
+        "bytes": 6015,
+        "sha256": "1468359bc5dff3ab663cb440d85cb10ec6027a286a3e82d5e1de40564a7976ae"
+      },
+      "upstreamNormalizedSha256": "33eb0853695375e7680beab93dab970adac8604995776890c2fd6541258886a3",
+      "vendorNormalizedSha256": "9f1c11040bb7db3afcc43705681dbd831ca614fa8ee1ef265647b5c31dfd9854",
+      "relation": "excerpt",
+      "upstreamExtract": "DisplayFailure / displayFailure",
+      "declaredEdits": [
+        "仅摘录显示安全的失败字段及转换函数；接口与函数体不改。"
+      ]
+    },
     "src/vendor/ui-trajectory/trajectory-record.ts": {
       "upstream": {
         "tag": "dsh-v0.2.2-rc.1",

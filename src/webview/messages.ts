@@ -439,30 +439,23 @@ export const MESSAGES = {
     en: "New sessions will skip most confirmations and may run sensitive operations, modify files or run external commands. Only use it when you trust the work that follows.",
   },
   permConfirmEnable: { zh: "启用完全权限", en: "Enable full access" },
-  /**
-   * 实验性的 Auto review 档（`permissions` 目录里出现 `auto` 时才列出来）。
-   *
-   * 七条**逐字抄官方** `ui-permission-presets` 的 `accessZh` / `accessEn`
-   * （`auto.label` / `auto.badge` / `auto.description` / `auto.confirm.*`）：
-   * 官方中文词典里这一档的名字**本身就不翻译**（仍是 `Auto review`），
-   * 只有周围的说明与警告是中文，所以这里也不自己起中文名。
-   */
-  permAutoReview: { zh: "Auto review", en: "Auto review" },
+  // 自动权限有新旧两种审查粒度；风险提示不假设审查模型、逐调用审查或人工复核。
+  permAutoReview: { zh: "自动", en: "Auto" },
   permAutoReviewBadge: { zh: "EXP", en: "EXP" },
   permAutoReviewDesc: {
-    zh: "无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。",
-    en: "Run without a sandbox after an experimental same-model review of every native tool call and PTC inner call.",
+    zh: "无沙箱运行，由模型自动评估操作风险。",
+    en: "Run without a sandbox and let a model assess the risks automatically.",
   },
-  permAutoReviewTitle: { zh: "确认启用 Auto review（实验）？", en: "Enable Auto review (experimental)?" },
+  permAutoReviewTitle: { zh: "确认启用自动权限（实验）？", en: "Enable Auto permission (experimental)?" },
   permAutoReviewBody: {
-    zh: "Auto review 不使用沙箱。每次原生工具调用和 PTC 内层调用前，都会由与当前 agent 相同的模型进行审查；审查拒绝的调用由你批准或拒绝。此功能仍属实验性，可能误放行或误拒绝，并会消耗额外 token。",
-    en: "Auto review runs without a sandbox. Before every native tool call and PTC inner call, the same model as the current agent reviews whether to allow it; you approve or reject each call it denies. This feature is experimental, can falsely allow or deny actions, and uses additional tokens.",
+    zh: "允许的操作可在没有沙箱和人工确认的情况下直接执行。自动审查可能漏判危险操作，并会消耗额外 token。新版 DSH 按回复合并审查，安全操作可能免审；任一调用被拒绝，整批调用都不会执行。",
+    en: "Allowed actions can run without a sandbox or your confirmation. Automated review may miss unsafe actions and uses additional tokens. Newer DSH versions review calls together per response and may skip review for safe actions. A denial blocks the entire batch.",
   },
   permAutoReviewAcknowledge: {
     zh: "我已了解这些风险，并愿意继续",
     en: "I understand these risks and want to continue",
   },
-  permAutoReviewEnable: { zh: "启用 Auto review", en: "Enable Auto review" },
+  permAutoReviewEnable: { zh: "启用自动模式", en: "Enable Auto" },
   enterPlanMode: { zh: "进入计划模式", en: "Enter plan mode" },
   exitPlanMode: { zh: "退出计划模式", en: "Exit plan mode" },
 
@@ -1905,6 +1898,8 @@ export const MESSAGES = {
   statsTitle: { zh: "会话统计（全日志累计）", en: "Session stats (whole log)" },
   markdownFootnotes: { zh: "脚注", en: "Footnotes" },
   turnFailed: { zh: "本轮执行失败", en: "This turn failed" },
+  turnAuthFailed: { zh: "模型服务认证失败，请检查 API 密钥。", en: "Model provider authentication failed. Check your API key." },
+  turnAccountTokenInvalid: { zh: "账号登录凭据无效，请重新登录。", en: "Your account token is invalid. Sign in again." },
   interrupted: { zh: "本轮被中断", en: "This turn was interrupted" },
   compacted: { zh: "上下文已压缩", en: "Context compacted" },
   llmRetry: {

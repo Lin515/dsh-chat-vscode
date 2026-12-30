@@ -53,11 +53,11 @@
 | 来源 | 档位 | 条件 |
 |---|---|---|
 | 客户端双语词典 | read-only / workspace-write / danger-full-access | 恒有 |
-| 服务端目录 | auto（Auto review，实验） | permissionAutoReview 为真，或当前值已是 auto |
+| 服务端目录 | auto（自动，实验） | permissionAutoReview 为真，或当前值已是 auto |
 
 Auto 能力与目录失败的判据统一见[投影设计的 permissions](<design-projections.md#permissions权限>)，版本与部署不能替代目录证据。界面当前已是 auto 必须能显示，不能因请求失败伪装成别档；目录变更事件触发重读。
 
-Auto 的七条文字逐字取官方 accessZh / accessEn；官方中文名也为 Auto review。自补 IconShieldReview 以满足最小图标档。danger-full-access / auto 都在弹层内确认，不弹系统模态；auto 必须勾选风险确认才可继续。关弹层 / 再点胶囊 / 换档复位确认态。
+自动权限的风险提示明确无沙箱、自动放行风险与新版整批拒绝，不承诺逐调用审查或拒绝后转人工。自补 IconShieldReview 以满足最小图标档。danger-full-access / auto 都在弹层内确认，不弹系统模态；auto 必须勾选风险确认才可继续。关弹层 / 再点胶囊 / 换档复位确认态。
 
 ## 模型弹层（搜索与焦点）
 

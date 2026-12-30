@@ -17,9 +17,10 @@
 | 轨迹、渲染和实用工具版本 | `0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`，commit `66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db`） |
 | 媒体、自动化选择器版本 | `0.4.0-rc.1`（上游 tag `dsh-v0.4.0-rc.1`，commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`） |
 | 媒体、自动化选择器来源包 | `@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、`@deepseek-ai/dsh-experimental-client-ui-voice-input`、`@deepseek-ai/dsh-client-ui-schedule`、`@deepseek-ai/dsh-client-ui-primitives` |
+| 失败诊断来源 | `@deepseek-ai/dsh-client-ui-trajectory`（tag `dsh-v0.4.1-alpha.1`，commit `c66d0951286d8351e85186dc50d660ae2703ba4c`） |
 | 上游仓库 | https://github.com/deepseek-ai/deepseek-harness |
 | 许可 | MIT（Copyright (c) 2026 DeepSeek）——归属说明见[第三方声明](<../../THIRD-PARTY-NOTICES.md>) |
-| 离线来源见证 | [30 份官方原文（覆盖 31 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
+| 离线来源见证 | [31 份官方原文（覆盖 32 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
 | 自动来源锁 | [登记](<../../scripts/vendorSourceLock.json>)、[校验模块](<../../scripts/vendorSourceLock.ts>)、[正式回归](<../../scripts/vendorSourceLock.test.ts>) |
 
 每份副本固定于实际核对过的上游版本。更新媒体来源时无需挪动其他版本的来源锚。

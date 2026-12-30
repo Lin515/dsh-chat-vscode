@@ -42,7 +42,7 @@
  *   **一条都没有**（438 份日志、3503 条助手消息全无），于是 `assistantMetrics.timingRecorded`
  *   恒为 false，计时页签永远只显示「未记录」。
  * - 重试来自 `llm/retry`（`retry` / `maxRetries` / `delayMs` / `failure`），
- *   失败文案经 `displayFailure()`，`AUTH` 码下清空。
+ *   失败文案经 `displayFailure()`，`AUTH` 和 `ACCOUNT_TOKEN_INVALID` 码下清空。
  * - 用量取结算帧 `assistant/message` 的 `usage`；**会话累计**按请求号顺序逐个相加
  *   （官方 `cumulativeUsage`）——收尾后统一算，不边折边加（结算帧到达顺序在
  *   overflow 恢复时序里与请求号顺序相反）。
@@ -71,6 +71,7 @@
  * 纯函数、不引 vscode：断言见 `scripts/trajectory.test.ts`。
  */
 import type { SessionWireEvent } from "./protocol";
+import { displayFailure } from "../vendor/ui-trajectory/display-failure";
 import { blocksToText } from "./adapter";
 import { displaySessionMentions } from "../shared/mentions";
 import { TRAJECTORY_COMPACTION_INTERRUPTED } from "../shared/trajectory";
@@ -615,23 +616,6 @@ function addRequestUsage(
 }
 
 /**
- * durable 的失败对象 → 可展示的 `{message, code}`（官方 `displayFailure()` 逐字）。
- *
- * `code === "AUTH"` 时**文案清空**：提供方的认证失败消息可能回显被掩码或部分保留
- * 的凭据，官方只在会话日志里留原始诊断，界面状态里一个字都不留。
- */
-function displayFailure(failure: unknown): { message: string; code?: string } {
-  if (failure === null || typeof failure !== "object") return { message: String(failure) };
-  const record = failure as { code?: unknown; message?: unknown };
-  const code = typeof record.code === "string" ? record.code : undefined;
-  if (code === "AUTH") return { code, message: "" };
-  return {
-    ...(code === undefined ? {} : { code }),
-    message: typeof record.message === "string" ? record.message : JSON.stringify(failure),
-  };
-}
-
-/**
  * 一条提供方响应的诊断标识（`finish` 块顶层或 `LlmFailure` 上的可选字段）。
  * 只认非空字符串：空串 / 非字符串是「没有记录」，不是可以拿去展示的标识。
  */
@@ -873,7 +857,7 @@ function headerConfig(header: unknown): EffectiveHeaderConfig {
  *     const failure = reason.kind === 'error' ? displayFailure(reason.error) : undefined
  *
  * 也就是「**只有 `kind === 'error'` 才算这一轮失败**」，`error` 是 `LlmFailure` 原文、
- * 要过 `displayFailure()`（`AUTH` 码下清空文案）；其余各 kind 都不是失败——`max-tokens`
+ * 要过 `displayFailure()`（认证失败时清空文案）；其余各 kind 都不是失败——`max-tokens`
  * 是「回答被输出上限截断」（官方折成单独的 `TurnMaxTokens` 节点），`aborted` / `blocked` /
  * `interrupted` / `forked` 也不是模型失败。
  *

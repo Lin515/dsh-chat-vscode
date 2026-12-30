@@ -15,6 +15,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionWireEvent } from "../src/dsh/protocol";
+import { SessionAdapter } from "../src/dsh/adapter";
 import { deriveTrajectoryModel, trajectorySummary } from "../src/dsh/trajectory";
 import { TRAJECTORY_COMPACTION_INTERRUPTED, trajectoryDomainPosition, trajectoryScreenFraction, trajectoryTurnCells } from "../src/shared/trajectory";
 import type { TrajectoryCell, TrajectoryGroup, TrajectoryModel, TrajectoryTurn } from "../src/shared/trajectory";
@@ -2621,12 +2622,12 @@ console.log("trajectory: retry 后同一步成功改判 complete ✓");
 }
 console.log("trajectory: 没有成功结算的请求仍是 error ✓");
 
-// ---------- 14l. AUTH 重试之后成功：complete，且失败文案不泄露（F04） ----------
+// ---------- 14l. 认证错误重试之后成功：complete，且失败文案不泄露（F04） ----------
 //
 // `displayFailure()` 对 `AUTH` 码全清文案（提供方的认证失败消息可能回显被掩码的凭据）。
 // 重试成功后状态按官方改成 complete，**清空的那份文案也不许被重新填回来**；错误码留着，
 // 界面按它取本地化文案。这条同时钉住「改判 complete 不等于把历史抹掉」。
-{
+for (const code of ["AUTH", "ACCOUNT_TOKEN_INVALID"]) {
   seq = 0;
   const events: SessionWireEvent[] = [
     event("step/start", { turn: 2, step: 1 }, 0),
@@ -2637,7 +2638,7 @@ console.log("trajectory: 没有成功结算的请求仍是 error ✓");
       maxRetries: 2,
       delayMs: 400,
       mode: "normal",
-      failure: { message: "invalid api key sk-abc123", code: "AUTH" },
+      failure: { message: "invalid api key sk-abc123", code },
     }, 1),
     event("assistant/message", {
       turn: 2,
@@ -2651,7 +2652,7 @@ console.log("trajectory: 没有成功结算的请求仍是 error ✓");
   const request = deriveTrajectoryModel(events, false).requests[0];
   assert.strictEqual(request?.status, "complete", "AUTH 之后重试成功 → complete");
   assert.strictEqual(request?.error, undefined, "AUTH 文案在 llm/retry 那一刻就清空，成功判不把它填回来");
-  assert.strictEqual(request?.errorCode, "AUTH", "错误码留着（界面按它显示本地化文案）");
+  assert.strictEqual(request?.errorCode, code, "错误码留着（界面按它显示本地化文案）");
   assert.deepStrictEqual(request?.retry, { attempt: 1, max: 2 }, "重试进度照旧保留");
   assert.strictEqual(request?.retryDelayMs, 400);
   assert.ok(
@@ -2854,7 +2855,7 @@ console.log("trajectory: 轮次边界收尾与成功枚举 ✓");
 // `displayFailure()` 对 `AUTH` 码清空文案（可能回显被掩码的凭据）。轮次错误同样要过它：
 // **空文案也是失败证据**——状态判 error、`errorCode` 留着（界面按它取本地化说法），
 // 但序列化后的模型里一个字都不许出现。
-{
+for (const code of ["AUTH", "ACCOUNT_TOKEN_INVALID"]) {
   seq = 0;
   const events: SessionWireEvent[] = [
     event("turn/start", { turn: 1 }, 0),
@@ -2868,13 +2869,18 @@ console.log("trajectory: 轮次边界收尾与成功枚举 ✓");
     event("step/end", { turn: 1, step: 1 }, 1),
     event("turn/end", {
       turn: 1,
-      reason: { kind: "error", error: { code: "AUTH", message: "invalid api key sk-turn-secret" } },
+      reason: { kind: "error", error: { code, message: "invalid api key sk-turn-secret" } },
     }, 2),
   ];
+  const frames: string[] = [];
+  const adapter = new SessionAdapter((frame) => frames.push(JSON.stringify(frame)));
+  for (const row of events) adapter.applyEvent(row);
+  assert.ok(!frames.join("").includes("sk-turn-secret"), "认证原文不进入聊天帧");
+  assert.ok(frames.some(frame => frame.includes(code === "AUTH" ? "@turnAuthFailed" : "@turnAccountTokenInvalid")));
   const model = deriveTrajectoryModel(events, false);
   const request = model.requests[0];
   assert.strictEqual(request?.status, "error", "AUTH 依然是失败（不是「没有文案就不算」）");
-  assert.strictEqual(request?.errorCode, "AUTH", "错误码留着，界面按它取本地化文案");
+  assert.strictEqual(request?.errorCode, code, "错误码留着，界面按它取本地化文案");
   assert.strictEqual(request?.error, undefined, "AUTH 文案清空，不落到请求上");
   assert.strictEqual(request?.completedAt, at(1), "已完成时刻不覆写");
   assert.ok(
