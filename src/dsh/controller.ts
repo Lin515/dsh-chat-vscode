@@ -1315,8 +1315,11 @@ export class ChatController implements vscode.Disposable {
    * 那里，可能比流帧新，不能吞掉成员帧。
    */
   private readonly workspaceRegistryUpdatedAt = new Map<string, string>();
-  /** 在飞的注册请求（同键合并，避免两个窗口同时为新根各发一次幂等请求）。 */
-  private readonly workspaceRegistrationPending = new Map<string, Promise<string | undefined>>();
+  /** 同一工作区流内合并注册；只有仍有效的显式动作能触发安装目录确认。 */
+  private readonly workspaceRegistrationPending = new Map<
+    string,
+    { result: Promise<string | undefined>; readonly explicit: Set<() => boolean> }
+  >();
   /** 连接世代：换 client 时 +1，参与工作区注册缓存的键（见上）。 */
   private connectionGeneration = 0;
   // 三类读取可并行，分别只采纳最后发起的请求。
@@ -1396,6 +1399,8 @@ export class ChatController implements vscode.Disposable {
       key: string;
       /** 这一趟是不是**冻结发送**（`target` 由调用方给，不按目录变化作废）。 */
       frozen: boolean;
+      /** 这一趟是不是后台自动路径（`start: false`，没有安装目录确认机会）。 */
+      automatic: boolean;
       /** 这一趟替**哪一次窗口动作**落壳（换目录路径带）；自动路径与发送没有动作。 */
       action?: { viewId: string; epoch: number };
       attempt: Promise<SessionScope | undefined>;
@@ -6975,6 +6980,7 @@ export class ChatController implements vscode.Disposable {
   private async ensureWorkspace(
     target: SessionTarget | undefined,
     allowInstallationDirectoryPrompt = true,
+    action?: { viewId: string; epoch: number },
   ): Promise<string | undefined> {
     if (!target?.registered) return undefined;
     const client = this.client;
@@ -6990,8 +6996,15 @@ export class ChatController implements vscode.Disposable {
     const key = this.workspaceRegistrationKey(target);
     const cached = this.workspaceRegistrations.get(key);
     if (!managed && cached !== undefined) return cached;
-    const pending = this.workspaceRegistrationPending.get(key);
-    if (pending) return await pending;
+    const generation = this.connectionGeneration;
+    const stream = this.workspaceGeneration;
+    const registryRevision = this.sessionMembership.snapshotRevision;
+    const pendingKey = `${key}|${stream}`;
+    const pending = this.workspaceRegistrationPending.get(pendingKey);
+    // 同一请求的等待者共用确认结果（包括取消）。只登记显式意图，后台请求本身不授权。
+    const explicit = pending?.explicit ?? new Set<() => boolean>();
+    if (allowInstallationDirectoryPrompt) explicit.add(() => !action || this.viewActionIsCurrent(action));
+    if (pending) return await pending.result;
     // 「按快照复用」：`workspace/follow` 已经给出这条目录的注册记录时不再发请求。判据只认
     // **当前连接**的注册表快照（换连接时它整体被清掉 / 重放）。
     const known = !managed && this.workspaces.find((row) => normalizePath(row.path) === target.key);
@@ -6999,18 +7012,16 @@ export class ChatController implements vscode.Disposable {
       this.workspaceRegistrations.set(key, known.workspaceId);
       return known.workspaceId;
     }
-    const generation = this.connectionGeneration;
-    const stream = this.workspaceGeneration;
-    const registryRevision = this.sessionMembership.snapshotRevision;
     const request = (async (): Promise<string | undefined> => {
       try {
         const value = await createWorkspaceWithConfirmation(
           client,
           target.path,
+          // 确认前后均须匹配原请求的快照，后来加入的动作不能替过期请求续期。
           () => this.client === client && this.connection === "connected" &&
             this.connectionGeneration === generation && stream === this.workspaceGeneration &&
-            this.sessionMembership.snapshotRevision === registryRevision,
-          allowInstallationDirectoryPrompt ? confirmAddInsideInstallationDirectory : undefined,
+            this.sessionMembership.snapshotRevision === registryRevision && [...explicit].some(check => check()),
+          confirmAddInsideInstallationDirectory,
         );
         // 请求期间换了连接：这份结果属于上一台 Host，丢掉
         if (this.client !== client || this.connectionGeneration !== generation || stream !== this.workspaceGeneration) return undefined;
@@ -7040,11 +7051,12 @@ export class ChatController implements vscode.Disposable {
         return undefined;
       }
     })();
-    this.workspaceRegistrationPending.set(key, request);
+    const entry = { result: request, explicit };
+    this.workspaceRegistrationPending.set(pendingKey, entry);
     try {
       return await request;
     } finally {
-      if (this.workspaceRegistrationPending.get(key) === request) this.workspaceRegistrationPending.delete(key);
+      if (this.workspaceRegistrationPending.get(pendingKey) === entry) this.workspaceRegistrationPending.delete(pendingKey);
     }
   }
 
@@ -7330,13 +7342,13 @@ export class ChatController implements vscode.Disposable {
     // **只并进判据相同的那一条**：冻结发送（不认目录变化）、自动路径（认目录变化）、某一次
     // 换目录动作（还认动作身份）各有一套作废判据，并错一条就会让冻结目录被自动路径顶掉，
     // 或让旧动作顺着新动作的壳写绑定。同一个目录里它们会并发进来，目录键相同还不够。
-    // 不并进也不会多建：建壳那一步有目录级的闸（`blankEnsures`）。
-    if (inflight && inflight.key === key && this.sameEnsureIntent(inflight, frozen, action)) {
-      // **显式请求要能把在飞的这条链升档**：在飞的多半是 `ready` 尾巴 / 补壳那条**自动路径**
-      // （`start: false`），它可能正卡在"等激活期那次自动连接"上。用户这时点「+」/发消息若只是
-      // 并进去，`ensureConnected({ start: true })` 与 `userChoseConnection` 都不会发生——
-      // `dshChat.autoConnect` 关着、或激活期探测还没落地时，这枚按钮就按不动了。
-      // 所以先把许可与连接落下来（与那条链的等待无关），会话落地仍由共享的那条链收口。
+    // 后台自动路径与显式动作也不合并（见 `sameEnsureIntent`）：显式动作要保留安装目录的
+    // 确认机会。不并进也不会多建：注册 pending 与建壳的目录级闸都会去重。
+    if (inflight && inflight.key === key && this.sameEnsureIntent(inflight, frozen, !options.start, action)) {
+      // 同判据的显式调用仍先把许可与连接落下来：共享的那条链若还在等连接，用户这一次点击
+      // 也要触发 `ensureConnected({ start: true })` 与 `userChoseConnection`，不能因为并进
+      // 在飞尝试就让 `dshChat.autoConnect` 关着 / 激活期探测未落地时按钮按不动。
+      // 自动路径与显式动作已在上面分流（见 `sameEnsureIntent`），这里只可能同为显式或同为自动。
       if (options.start) await this.ensureConnected({ start: true });
       // **同窗口共用一次尝试**（`@` 候选每敲一个字符重取、附件、自动补壳都会并发调到这里）：
       // 共享的那条链失败时不能变成 N 个等待者各建一次（那正好把合并承诺反过来了）。
@@ -7443,7 +7455,7 @@ export class ChatController implements vscode.Disposable {
       }
       return scope;
     })();
-    this.sessionEnsures.set(viewId, { key, frozen, action, attempt });
+    this.sessionEnsures.set(viewId, { key, frozen, automatic: !options.start, action, attempt });
     try {
       return await attempt;
     } finally {
@@ -7462,18 +7474,14 @@ export class ChatController implements vscode.Disposable {
       (target.workspaceId === undefined || this.targetWorkspaceId(current) === target.workspaceId);
   }
 
-  /**
-   * 两条落壳尝试是不是**同一套判据**：冻结与否相同，且动作身份相同（都没有，或都是同一次动作）。
-   *
-   * 只有判据相同才允许合并：冻结发送不能被自动路径的目录作废判据顶掉，旧动作也不能顺着
-   * 新动作的那条链写绑定。建壳仍由目录级的闸去重，所以判据不同时各走一趟不会多建。
-   */
+  /** 只合并冻结方式、启动意图、窗口动作都相同的尝试，避免显式操作丢失确认机会。 */
   private sameEnsureIntent(
-    inflight: { frozen: boolean; action?: { viewId: string; epoch: number } },
+    inflight: { frozen: boolean; automatic: boolean; action?: { viewId: string; epoch: number } },
     frozen: boolean,
+    automatic: boolean,
     action: { viewId: string; epoch: number } | undefined,
   ): boolean {
-    if (inflight.frozen !== frozen) return false;
+    if (inflight.frozen !== frozen || inflight.automatic !== automatic) return false;
     if (inflight.action === undefined) return action === undefined;
     return (
       action !== undefined &&
@@ -7543,7 +7551,7 @@ export class ChatController implements vscode.Disposable {
       const preset = this.agentPresetFor(viewId);
       const managed = this.managedWorkspaces();
       if (!managed && target.workspaceId) return undefined;
-      const workspaceId = await this.ensureWorkspace(target, !automaticBlank);
+      const workspaceId = await this.ensureWorkspace(target, !automaticBlank, action);
       if (!current()) return undefined;
       if (managed && target.registered && workspaceId === undefined) {
         // 新版：明确按 ID / 根目录已能确定是工作区时，身份失效不能静默改成未分组 cwd。

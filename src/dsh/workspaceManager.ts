@@ -189,7 +189,7 @@ async function confirmed(path: string, confirm: NonNullable<WorkspaceRunOptions[
   }
 }
 
-/** 工作区管理与会话注册共用同一道确认。后台注册不传 confirm，拒绝后不得自动接受。 */
+/** 管理与会话注册共用同一道确认。后台注册必须等有效的显式操作加入，才允许确认。 */
 export async function createWorkspaceWithConfirmation(
   client: DshClient,
   path: string,

@@ -849,6 +849,117 @@ await test("注册路径：reuseOrCreateBlank 对用户动作允许询问、后�
   }
 });
 
+await test("并发注册：后台在飞时显式动作接管，明确拒绝只确认一次、不重复写入", async () => {
+  const inside = "/inst/app";
+  const target = { path: inside, key: inside.toLowerCase(), registered: true };
+  const pendingRegistration = () => {
+    resetWarnings();
+    let reject!: (error: unknown) => void;
+    const first = new Promise<never>((_, fail) => { reject = fail; });
+    const h = makeController({
+      create: (_path, opts) => opts?.acceptInstallationDirectory === true
+        ? { workspace: { workspaceId: "ws-inside" } } : first,
+    });
+    return { ...h, refuse: () => reject(installationRejection(inside)) };
+  };
+
+  // 自动 + 显式、显式 + 显式都只发一次初始写入、一次确认、一次重试。
+  for (const explicitFirst of [false, true]) {
+    const h = pendingRegistration();
+    setWarningResponder((call) => chooseWarningItem(call, 0));
+    const one = h.c.ensureWorkspace(target, explicitFirst);
+    const two = h.c.ensureWorkspace(target, true);
+    assert.strictEqual(h.calls.length, 1);
+    h.refuse();
+    assert.deepStrictEqual(await Promise.all([one, two]), ["ws-inside", "ws-inside"]);
+    assert.strictEqual(warningCalls.length, 1);
+    assert.deepStrictEqual(h.calls, [
+      { path: inside },
+      { path: inside, options: { acceptInstallationDirectory: true } },
+    ]);
+  }
+
+  // 后台自动路径单独在飞：明确拒绝也不弹框、不重试。
+  {
+    const h = pendingRegistration();
+    setWarningResponder((call) => chooseWarningItem(call, 0));
+    const automatic = h.c.ensureWorkspace(target, false);
+    h.refuse();
+    assert.strictEqual(await automatic, undefined);
+    assert.strictEqual(warningCalls.length, 0);
+    assert.strictEqual(h.calls.length, 1);
+  }
+
+  // 取消后不重试、不重问；确认期间才加入的显式动作也共用这一次取消结果。
+  {
+    const h = pendingRegistration();
+    let late: Promise<string | undefined> | undefined;
+    setWarningResponder(() => {
+      late = h.c.ensureWorkspace(target, true);
+      return undefined;
+    });
+    const automatic = h.c.ensureWorkspace(target, false);
+    const explicit = h.c.ensureWorkspace(target, true);
+    h.refuse();
+    assert.strictEqual(await automatic, undefined);
+    assert.strictEqual(await explicit, undefined);
+    assert.ok(late, "确认期间加入的显式动作应已在飞");
+    assert.strictEqual(await late, undefined);
+    assert.strictEqual(warningCalls.length, 1, "取消只问一次，不因并发等待者重问");
+    assert.strictEqual(h.calls.length, 1, "取消不重试");
+  }
+
+  // 新快照到达后，即使另有显式操作加入，也不能用旧确认授权。
+  for (const change of ["stream", "client", "disconnect", "action", "snapshot"] as const) {
+    const h = pendingRegistration();
+    const action = h.c.beginViewAction("v1");
+    setWarningResponder((call) => {
+      if (change === "stream") h.c.workspaceGeneration += 1;
+      if (change === "client") h.c.client = {};
+      if (change === "disconnect") h.c.connection = "disconnected";
+      if (change === "action") h.c.beginViewAction("v1");
+      if (change === "snapshot") {
+        h.c.sessionMembership.invalidate();
+        void h.c.ensureWorkspace(target, true);
+      }
+      return chooseWarningItem(call, 0);
+    });
+    const pending = h.c.ensureWorkspace(target, true, action);
+    h.refuse();
+    assert.strictEqual(await pending, undefined, change);
+    assert.strictEqual(warningCalls.length, 1, change);
+    assert.strictEqual(h.calls.length, 1, `${change}：失效后不重试`);
+  }
+});
+
+await test("并发落壳：后台自动落壳在飞时，用户显式新建不并进自动链，保留安装目录确认机会", async () => {
+  const inside = "/inst/app";
+  const previousFolders = vscode.workspace.workspaceFolders;
+  vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(inside), index: 0, name: "app" }];
+  try {
+    let releaseReject!: (error: unknown) => void;
+    const first = new Promise<unknown>((_, reject) => { releaseReject = reject; });
+    const h = makeController({
+      create: (_path, opts) => {
+        if (opts?.acceptInstallationDirectory === true) return { workspace: { workspaceId: "ws-inside" } };
+        return first;
+      },
+    });
+    h.c.bindView("v1");
+    setWarningResponder(() => undefined);
+    const automatic = h.c.ensureSession("v1", { start: false, askDir: false });
+    const explicit = h.c.ensureSession("v1", { start: true, askDir: false });
+    assert.strictEqual(h.calls.length, 1, "自动与显式共用一次同目录注册写入");
+    releaseReject(installationRejection(inside));
+    assert.strictEqual(await automatic, undefined);
+    assert.strictEqual(await explicit, undefined);
+    assert.strictEqual(warningCalls.length, 1, "用户显式新建保留确认机会，只问一次");
+    assert.strictEqual(h.calls.length, 1, "取消后不重试");
+  } finally {
+    vscode.workspace.workspaceFolders = previousFolders;
+  }
+});
+
 // ---------- 6. 双语与界面失败文案 ----------
 
 await test("安装目录确认与失败提示均有中文译文，旧版失败映射不漂移", () => {
