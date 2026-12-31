@@ -23,6 +23,7 @@ import assert from "node:assert";
 import type { DshClient } from "../src/dsh/client";
 import type { ConnectionRound } from "../src/dsh/connectionAttempts";
 import { jsonSafeFrame, mergeWirePatch } from "../src/shared/wire";
+import { UNRESPONSIVE_AFTER_MISSES } from "../src/dsh/serverLiveness";
 
 const { ChatController } = await import("../src/dsh/controller");
 const { createConnectionAttempts } = await import("../src/dsh/connectionAttempts");
@@ -1039,6 +1040,61 @@ function moduleHarness() {
       h.internals.connectionDetail === "@tlsHostname",
     `${probesBefore} → ${h.externalProbes()} / ${h.internals.connection} / ${String(h.internals.connectionDetail)}`,
   );
+}
+
+// ---------- 14b. 已连接但服务卡死：连续多拍没有回应才提示，不断开、不重连、不动进程 ----------
+{
+  type Livable = { lastFrameAt?: number };
+  const unresponsive = (h: Harness) =>
+    (h.controller as unknown as { connectionPatch(): { serverUnresponsive?: boolean } }).connectionPatch().serverUnresponsive === true;
+  const h = makeHarness();
+  const pending = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await pending;
+  h.setConnectedEndpoint(INTERNAL_INFO.baseUrl);
+  const client = h.clients[0];
+
+  h.setProbeUrl(async () => false);
+  for (let beat = 1; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
+  check("前几拍没有回应：先不提示（可能只是抖动）", !unresponsive(h));
+  await h.heartbeat();
+  check(
+    "连续到数：标记无响应，连接状态与客户端原样保留",
+    unresponsive(h) && h.internals.connection === "connected" && h.internals.client === client && client.disposed === 0,
+    stateOf(h),
+  );
+  check(
+    "……不自动重启、不停止、不另起连接",
+    h.restartCalls.length === 0 && h.ensureCalls.length === 1 && !asksSupervisorToStop(h),
+    JSON.stringify({ restart: h.restartCalls, ensure: h.ensureCalls }),
+  );
+  h.setProbeUrl(async () => true);
+  await h.heartbeat();
+  check("服务回应一次就撤掉提示", !unresponsive(h) && h.internals.connection === "connected");
+
+  h.setProbeUrl(async () => false);
+  (client as Livable).lastFrameAt = Number.MAX_SAFE_INTEGER;
+  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES + 1; beat += 1) await h.heartbeat();
+  check("HTTP 没回应但仍在收 WebSocket 消息：不算无响应", !unresponsive(h));
+
+  (client as Livable).lastFrameAt = 0;
+  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
+  check("前置：再次无响应", unresponsive(h));
+  let releaseRestart!: () => void;
+  h.setRestart(() => new Promise((resolve) => { releaseRestart = () => resolve(undefined); }));
+  const restarting = h.controller.restart();
+  await flush();
+  check(
+    "点「重启内部 DSH」：提示让位给重启中的文案，请求真的发给守护进程",
+    !unresponsive(h) && h.restartCalls.length === 1 && h.internals.connectionDetail === "@restartingInternal",
+    stateOf(h),
+  );
+  releaseRestart();
+  await flush();
+  h.resolveEnsure(1, NEW_INTERNAL_INFO);
+  await restarting;
+  check("重启接上新服务后不残留提示", h.internals.connection === "connected" && !unresponsive(h), stateOf(h));
 }
 
 // ---------- 15. 已连接心跳的证书失败晚于停止 / 换目标：不许污染当前连接 ----------

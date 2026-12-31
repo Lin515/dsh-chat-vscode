@@ -6084,6 +6084,11 @@ textarea.composer-input {
   white-space: nowrap;
 }
 
+/* 服务没有响应：这句话写着接下来能做什么、会影响什么，窄侧栏下换行，不截断 */
+.conn-bar.is-unresponsive .conn-text {
+  white-space: normal;
+}
+
 .conn-bar .spacer {
   flex: 1 1 auto;
 }

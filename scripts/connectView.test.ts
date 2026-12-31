@@ -58,6 +58,10 @@ const TEXTS: ConnectTexts = {
   startDesktop: "startDesktop",
   connectDesktop: "connectDesktop",
   restartInternal: "restartInternal",
+  openDesktop: "openDesktop",
+  unresponsiveInternal: "unresponsiveInternal",
+  unresponsiveDesktop: "unresponsiveDesktop",
+  unresponsiveServer: "unresponsiveServer",
   externalDisabledHint: "externalDisabledHint",
   enterToken: "enterToken",
   stopReconnect: "stopReconnect",
@@ -95,6 +99,39 @@ function check(label: string, ok: boolean, detail = ""): void {
 {
   const ready = view({ connection: "ready", internalRunning: true, needsToken: true });
   check("ready → kind=hidden、没有文案、没有按钮", ready.kind === "hidden" && ready.text === "" && ids(ready) === "", JSON.stringify(ready));
+}
+
+// ---------- 1b. 已连接但服务没有响应：只给本窗口确实能做的恢复动作 ----------
+{
+  const internal = view({ connection: "ready", serverUnresponsive: true, internalControlled: true });
+  check(
+    "无响应 + 持有内部控制连接 → 说明 + 重启内部 DSH + 查看日志",
+    internal.kind === "unresponsive" && internal.text === TEXTS.unresponsiveInternal && ids(internal) === "restartInternal,showLogs",
+    JSON.stringify(internal),
+  );
+  const desktop = view({ connection: "ready", serverUnresponsive: true, desktopConnected: true, internalConfigured: false });
+  check(
+    "无响应 + 桌面端 → 请用户退出重开，只给「打开 DSH 桌面端」，不给重启",
+    desktop.kind === "unresponsive" && desktop.text === TEXTS.unresponsiveDesktop && ids(desktop) === "openDesktop,showLogs",
+    JSON.stringify(desktop),
+  );
+  for (const [label, patch] of [
+    ["外部 DSH", { externalState: "reachable" }],
+    ["没有控制连接的内部 DSH", { internalRunning: true }],
+    ["没配内部启动命令", { internalConfigured: false, internalControlled: true }],
+  ] as const) {
+    const other = view({ connection: "ready", serverUnresponsive: true, ...patch });
+    check(
+      `无响应 + ${label} → 只说明会自动继续，不给做不到的按钮`,
+      other.kind === "unresponsive" && other.text === TEXTS.unresponsiveServer && ids(other) === "showLogs",
+      JSON.stringify(other),
+    );
+  }
+  check(
+    "断线后由重连文案说话：连接中 / 按钮态不理会残留的无响应标记",
+    view({ connection: "connecting", serverUnresponsive: true }).kind === "connecting" &&
+      view({ connection: "stopped", serverUnresponsive: true }).kind === "stopped",
+  );
 }
 
 // ---------- 2. `connecting`：目标 + 阶段写在文案里，按钮**只有**停止 + 日志（矩阵） ----------
@@ -436,7 +473,7 @@ function check(label: string, ok: boolean, detail = ""): void {
     "App.tsx 不再有 statusText / connectingText 这两个局部判定",
     !/function (statusText|connectingText)\(/u.test(flat),
   );
-  for (const kind of ["startInternal", "connectInternal", "connectExternal", "startDesktop", "connectDesktop", "restartInternal"]) {
+  for (const kind of ["startInternal", "connectInternal", "connectExternal", "startDesktop", "connectDesktop", "restartInternal", "openDesktop"]) {
     check(
       `App.tsx 里「${kind}」这颗按钮仍然真的接了指令（别只在纯函数里存在）`,
       flat.includes(`type: "${kind}"`),

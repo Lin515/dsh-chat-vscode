@@ -126,6 +126,7 @@ export class DshClient {
   private disposed = false;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private retryDelay = 1_000;
+  private frameReceivedAt = 0;
   private subagentPromptFormat: "current" | "legacy" = "current";
   private subagentInterruptFormat: "current" | "legacy" = "current";
   /**
@@ -154,6 +155,11 @@ export class DshClient {
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.transport = new DshTransport(this.baseUrl, caFile, transportOptions);
+  }
+
+  /** 最近一次收到 WebSocket 消息的时刻（没收到过为 0）；心跳据此判断服务还在回应。 */
+  get lastFrameAt(): number {
+    return this.frameReceivedAt;
   }
 
   onDidChangeState(listener: (state: ConnectionState, error?: DshTlsError) => void): void {
@@ -565,6 +571,7 @@ export class DshClient {
     });
 
     ws.on("message", (data) => {
+      this.frameReceivedAt = Date.now();
       let frame: { type?: string; streamId?: string; value?: unknown; error?: RpcError };
       try {
         frame = JSON.parse(data.toString());

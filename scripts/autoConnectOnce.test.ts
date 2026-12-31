@@ -41,6 +41,7 @@
  * 运行：npm test（必须登记到 `esbuild.scripts.mjs` 的 entries，否则静默不跑）
  */
 import assert from "node:assert";
+import { UNRESPONSIVE_AFTER_MISSES } from "../src/dsh/serverLiveness";
 
 process.on("unhandledRejection", (error) => {
   console.error("[autoConnectOnce] 未处理的异步拒绝（当作失败）：", error);
@@ -229,6 +230,11 @@ interface Harness {
   setDesktopCookie(cookie: string): void;
   /** 让接下来第 `skip + 1` 次桌面端探测卡在闸门里（0 = 下一次）。 */
   holdDesktopProbeAfter(skip?: number): void;
+  /** 桌面端发现还能不能落到「可连接」。 */
+  setDesktopAttachable(value: boolean): void;
+  /** 直接问某个地址时有没有回应（桌面端发现失败后的确认）。 */
+  setUrlAnswering(value: boolean): void;
+  urlProbes: string[];
   releaseDesktopProbe(): void;
   /**
    * 给控制器一个"能用的工作目录"（`hasWorkspaceDir()` 只认打开的文件夹或 `newSessionCwd`）。
@@ -290,6 +296,8 @@ function makeHarness(
   let externalProbeCount = 0;
   const probeGates: Deferred[] = [];
   let desktopAttachable = options.desktopAttachable === true;
+  let urlAnswering = true;
+  const urlProbes: string[] = [];
   const desktopConfigured = options.desktopConfigured ?? (options.desktopAttachable === true);
   let desktopUrl = "http://127.0.0.1:7777/";
   let desktopCookie = "desktop-cookie";
@@ -311,6 +319,10 @@ function makeHarness(
     async probeExternal() {
       externalProbeCount += 1;
       return options.probeExternal ? options.probeExternal() : false;
+    },
+    async probeUrl(url: string, target: string) {
+      urlProbes.push(`${target} ${url}`);
+      return urlAnswering;
     },
     async probeDesktop() {
       // 结果代表发起时看到的端点与票：卡住时用户换了端口 / 票，旧探测回来仍是旧快照。
@@ -400,6 +412,13 @@ function makeHarness(
     },
     setDesktopCookie(cookie: string) {
       desktopCookie = cookie;
+    },
+    urlProbes,
+    setDesktopAttachable(value: boolean) {
+      desktopAttachable = value;
+    },
+    setUrlAnswering(value: boolean) {
+      urlAnswering = value;
     },
     holdDesktopProbeAfter(skip = 0) {
       desktopProbeHoldAfter = skip;
@@ -1163,6 +1182,32 @@ for (const [label, disconnected, oldCookie, newCookie] of [
       h.internals.connection === (disconnected ? "connecting" : "connected"),
     `connection=${h.internals.connection} disposed=${client.disposed} ensure=${JSON.stringify(h.ensureCalls)}`,
   );
+  h.controller.dispose();
+  await settle(2);
+}
+
+// 桌面端卡死：发现流程失败本身不算数，直接问那个地址也没有回应才计；扩展不拉起、不重连。
+{
+  const h = await connectedDesktopHarness("dsh-desktop-cookie-unresponsive");
+  const unresponsive = () =>
+    (h.controller as unknown as { connectionPatch(): { serverUnresponsive?: boolean } }).connectionPatch().serverUnresponsive === true;
+  h.setDesktopAttachable(false);
+  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES + 1; beat += 1) await h.heartbeat(20);
+  check(
+    "桌面端发现失败但地址仍有回应：不提示",
+    !unresponsive() && h.urlProbes.length > 0 && h.urlProbes.every((probe) => probe === "desktop http://127.0.0.1:7777"),
+    JSON.stringify(h.urlProbes),
+  );
+  h.setUrlAnswering(false);
+  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat(20);
+  check(
+    "桌面端地址持续没有回应：提示，且不重建、不断开、不拉起",
+    unresponsive() && h.internals.connection === "connected" && h.clients.length === 1 && h.clients[0].disposed === 0 && h.ensureCalls.length === 1,
+    `connection=${h.internals.connection} ensure=${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.setDesktopAttachable(true);
+  await h.heartbeat(20);
+  check("桌面端恢复：提示撤掉", !unresponsive());
   h.controller.dispose();
   await settle(2);
 }

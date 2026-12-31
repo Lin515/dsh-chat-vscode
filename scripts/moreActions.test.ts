@@ -34,8 +34,11 @@ const main = read("src", "webview", "main.tsx");
     !/texts\.openInEditor/.test(app) && !/<IconOpenInEditor\b/.test(app),
     "「在编辑器中打开」不再作为顶栏常驻按钮",
   );
+  // 连接条在桌面端没有响应时也有一颗「打开 DSH 桌面端」，它不是顶栏入口。
+  const outsideConnectionBar = app.replace(/const CONNECT_POST[\s\S]*?\n\};/u, "");
+  assert.notEqual(outsideConnectionBar, app, "找不到连接条的指令表");
   assert.ok(
-    !/type: "openInBrowser"|type: "openDesktop"/.test(app),
+    !/type: "openInBrowser"|type: "openDesktop"/.test(outsideConnectionBar),
     "顶栏 App.tsx 不再直接渲染浏览器 / 桌面端二选一按钮",
   );
   assert.ok(

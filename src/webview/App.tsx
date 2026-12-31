@@ -571,6 +571,7 @@ const CONNECT_POST: Record<ConnectButtonId, () => void> = {
   startDesktop: () => post({ type: "startDesktop" }),
   connectDesktop: () => post({ type: "connectDesktop" }),
   restartInternal: () => post({ type: "restartInternal" }),
+  openDesktop: () => post({ type: "openDesktop" }),
   enterToken: () => post({ type: "setToken" }),
   showLogs: () => post({ type: "showLogs" }),
 };
@@ -626,7 +627,7 @@ function ConnectionBar({ state }: { state: ChatState }) {
   if (view.kind === "hidden") return null;
   return (
     <div
-      className={`conn-bar${view.kind === "error" ? " is-error" : ""}${view.kind === "stopped" ? " is-stopped" : ""}`}
+      className={`conn-bar${view.kind === "error" ? " is-error" : ""}${view.kind === "stopped" ? " is-stopped" : ""}${view.kind === "unresponsive" ? " is-unresponsive" : ""}`}
     >
       {view.kind === "connecting" ? <Spinner size={11} /> : null}
       <span className="conn-text" title={view.text}>

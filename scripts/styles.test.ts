@@ -3033,10 +3033,13 @@ console.log(
   const browserIcon = menuIcon("openInBrowser");
   const desktopIcon = menuIcon("openDesktop");
   assert.ok(editorIcon && browserIcon && desktopIcon, "三颗「打开」入口都应当存在");
+  // 连接条在桌面端没有响应时也有一颗「打开 DSH 桌面端」，它不是顶栏入口。
+  const outsideConnectionBar = app.replace(/const CONNECT_POST[\s\S]*?\n\};/u, "");
+  assert.notEqual(outsideConnectionBar, app, "找不到连接条的指令表");
   assert.ok(
     /<MoreActions\b/.test(app) &&
       !/type: "openInBrowser"/.test(app) &&
-      !/type: "openDesktop"/.test(app) &&
+      !/type: "openDesktop"/.test(outsideConnectionBar) &&
       !/type: "openInEditor"/.test(app),
     "在编辑器 / 浏览器 / 桌面端打开入口都必须在 MoreActions 菜单里，不再单列在顶栏",
   );
