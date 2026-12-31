@@ -61,7 +61,7 @@
 
 - 执行命令或决定凭据去向的配置必须是 `machine` 作用域，禁止工作区覆盖；当前包括 `dshChat.command` 与 `dshChat.url`，由 `scripts/invariants.test.ts` 检查。
 - 外部输入逐字段验形状。删除会话目录同时检查 `isSafeSessionId` 与解析后的路径包含性；socket 状态由 `decodeServerMessage` 的 `checkState` 校验。
-- 进程操作只依据肯定证据（`=== true`）。端口清理先确认 `looksLikeDsh`，孤儿锁与 PID 复用同样验证身份；证据不足不操作。进程查询异步，避免同步调用阻塞扩展宿主。
+- 进程操作只依据肯定证据（`=== true`）。端口清理先确认 `looksLikeDsh`，孤儿锁与 PID 复用同样验证身份；证据不足不操作。进程查询须异步，仅允许用 `isProcessAlive` 同步检查已知 PID 是否存在。存活不代表身份。
 - 行缓冲必须有上限，超限断开；会话或事件索引的 Map 必须有清理路径。展示日志先经 `redactSecrets`，包括含启动令牌的 DSH stdout。
 - `ensure()` / `bringUp()` 等启动入口须幂等并合并并发调用，避免遗失重复启动的进程。
 
