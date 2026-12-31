@@ -332,6 +332,7 @@ const entries = {
   "build/supervisor-no-respawn.test.mjs": "scripts/supervisorNoRespawn.test.ts",
   "build/connect-snapshot.test.mjs": "scripts/connectSnapshot.test.ts",
   "build/connect-view.test.mjs": "scripts/connectView.test.ts",
+  "build/server-liveness.test.mjs": "scripts/serverLiveness.test.ts",
   "build/session-view.test.mjs": "scripts/sessionView.test.ts",
   "build/auto-scroll.test.mjs": "scripts/autoScroll.test.ts",
   // 阅读定位端口（一次阅读动作：先放跟随再落位 / 延期取历史 / 300 帧跟踪 / 过期作废）：必须登记，否则 npm test 静默不跑

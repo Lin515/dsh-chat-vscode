@@ -128,6 +128,7 @@ class FakeClient {
   }
 
   connect(): void {}
+  onDidReceiveFrame(): void {}
 
   onDidChangeState(listener: (state: string, error?: unknown) => void): void {
     this.listeners.push(listener);

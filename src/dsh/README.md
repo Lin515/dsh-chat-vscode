@@ -86,6 +86,7 @@
 - [runtimeResolve.ts](<runtimeResolve.ts>) — VS Code 自带 Node 定位，不依赖 PATH。
 - [connectTarget.ts](<connectTarget.ts>) — 激活选路：可达外部优先（外部 TLS 错误选外部且不回退），其后是 DSH TCP 可达的内部、可接入桌面端、仅存活内部守护进程，最后按内部到桌面端启动；目标粘性。`targetForOwnership` 映射连接归属，`caFileForTarget` / `TargetCaFiles` 选择自定义 CA（桌面端无 CA），`isLocalDsh` 按当前目标与外部回环地址判断是否为本机连接。
 - [connectionAttempts.ts](<connectionAttempts.ts>) — 轮次、客户端身份、收场意图与创建 seam；`newClient(target, baseUrl, token)` 按目标从 `caFiles` 取 CA，底层仍只用 `DshClientFactory`。
+- [serverLiveness.ts](<serverLiveness.ts>) — 已连接时「服务有没有回应」的记账：连续多拍心跳没有回应才判无响应，只供界面提示，不触发重连或进程操作。
 - [plaintextHttpConsent.ts](<plaintextHttpConsent.ts>) — 明文 HTTP + 自定义 CA 时发送凭据前的确认判据、生命周期内许可缓存与过期应答作废；不 import vscode，不落盘。
 - [browserSession.ts](<browserSession.ts>) — 自铸浏览器会话凭据（名字推导、票构造、密钥扫描）。
 - [desktopSession.ts](<desktopSession.ts>) — 桌面端内置服务的认人（命令行签名）与找口（回环端口）。
