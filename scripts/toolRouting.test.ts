@@ -89,6 +89,14 @@ function replayProgram() {
       isError: false, content: [{ type: "text", text: "ok" }],
     } });
   }
+  // 多文件补丁全部不可打开（相对路径与删除项）：修饰键点击仍不得切换详情。
+  const unopenableInput = ["*** Begin Patch", "*** Add File: relative/second.ts", "+new",
+    "*** Delete File: /exec/deleted.ts", "*** End Patch"].join("\n");
+  adapter.applyEvent({ type: "tool/ptc-dispatch", seq: 9, time: 162, data: {
+    rootCallId: callId, parentCallId: callId, subCallId: "patch-unopenable", name: "apply_patch",
+    arguments: { input: unopenableInput }, isError: false,
+    content: [{ type: "text", text: "ok" }],
+  } });
   return { active, done, files: snapshot() };
 }
 

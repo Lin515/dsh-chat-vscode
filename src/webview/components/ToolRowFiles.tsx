@@ -43,9 +43,11 @@ export function toolRowFiles(
   texts: Texts,
 ) {
   const target = modifierTargetOf(tool, tool.skillName ? skillPaths?.get(tool.skillName) : undefined);
-  const targets = tool.name === "apply_patch" && tool.status === "ok" && tool.fileTargets?.some(t => t.filePath !== undefined)
-    ? tool.fileTargets : undefined;
-  if (!target && !targets) return undefined;
+  // 多文件补丁的整行没有单一目标；即使所有行都不可打开，也要保留对象来消费修饰键点击，
+  // 避免回退到单目标动作或子调用详情。链接只渲染有可打开目标的那一份列表。
+  const patchTargets = tool.name === "apply_patch" ? tool.fileTargets : undefined;
+  if (!target && !patchTargets) return undefined;
+  const targets = tool.status === "ok" && patchTargets?.some(t => t.filePath !== undefined) ? patchTargets : undefined;
 
   const open = (event: MouseEvent<HTMLElement>, path: string, line?: number) => {
     post(fileOpenFrame(path, line, fileOpen.action(event, path), { diff: false }));
@@ -86,11 +88,13 @@ export function toolRowFiles(
     ),
     tryOpen(event: MouseEvent<HTMLElement>): boolean {
       if (!event.altKey && !event.ctrlKey && !event.metaKey) return false;
-      const path = targets && event.target instanceof HTMLElement ? event.target.dataset.rowFileTarget : undefined;
-      if (path !== undefined) open(event, path);
-      else if (single) single.activate(event);
-      else return false;
       event.preventDefault();
+      if (patchTargets) {
+        const path = targets && event.target instanceof HTMLElement ? event.target.dataset.rowFileTarget : undefined;
+        if (path !== undefined) open(event, path);
+      } else {
+        single?.activate(event);
+      }
       return true;
     },
   };

@@ -114,6 +114,22 @@ export function run(wire: string): void {
         check(message?.type === "openFile" && message.path === path && message.diff === false && message.real === (key === "altKey" ? true : undefined), "修饰键必须准确打开指定目标");
         check(head()?.getAttribute("aria-expanded") === "false" && !sent.length, "修饰键不开合且只发送一次");
       }
+      const misses = [
+        head()!.querySelector<HTMLElement>(".row-file-target-from"),
+        ...head()!.querySelectorAll<HTMLElement>(".row-file-target-static"),
+        head()!.querySelector<HTMLElement>(".row-file-targets"),
+        head()!,
+      ];
+      check(misses.length === 4 && misses.every((target) => target !== null),
+        "补丁行应同时呈现旧路径、删除项、分隔区和空白行头");
+      for (const target of misses) {
+        for (const key of ["ctrlKey", "metaKey", "altKey"] as const) {
+          sent.length = 0;
+          flushSync(() => target!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [key]: true })));
+          check(!sent.length && head()?.getAttribute("aria-expanded") === "false",
+            "多文件补丁修饰键未命中可打开目标不得打开文件或切换开合");
+        }
+      }
       flushSync(() => targets[0].click());
       check(host.querySelectorAll("button.tool-patch-link").length === 2 && !sent.length, "普通单击只展开，可用键盘访问目标");
       flushSync(() => head()?.click());
@@ -246,8 +262,44 @@ export function run(wire: string): void {
     skillPaths = new Map([["build", "/skills/build/SKILL.md"]]);
     flushSync(render);
     openFile(skill, { ctrlKey: true }, "/skills/build/SKILL.md");
-    openFile('[data-row-file-target="/exec/c.ts"]', { altKey: true }, "/exec/c.ts");
+    for (const key of ["ctrlKey", "metaKey", "altKey"] as const) {
+      openFile('[data-row-file-target="/exec/c.ts"]', { [key]: true }, "/exec/c.ts");
+    }
     check(host.querySelectorAll(".ptc-sub-row [data-row-file-target]").length === 1, "补丁的相对路径、旧路径与删除项不可打开");
+    const patchRow = '[data-ptc-subcall-id="apply_patch"]';
+    const patchStatics = [...host.querySelectorAll<HTMLElement>(`${patchRow} .row-file-target-static`)];
+    const patchMisses = [
+      host.querySelector<HTMLElement>(`${patchRow} .row-file-target-from`),
+      ...patchStatics,
+      host.querySelector<HTMLElement>(`${patchRow} .row-file-targets`),
+      host.querySelector<HTMLElement>(patchRow),
+    ];
+    check(patchStatics.length === 2 && patchMisses.every((target) => target !== null),
+      "单个可打开目标的多行补丁应呈现相对路径、旧路径、删除项、分隔区与行本身");
+    for (const target of patchMisses) {
+      for (const key of ["ctrlKey", "metaKey", "altKey"] as const) {
+        sent.length = 0;
+        flushSync(() => target!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [key]: true })));
+        check(!sent.length && host.querySelector(".ptc-sub-list") !== null && host.querySelector(".ptc-sub-back") === null,
+          "多行补丁修饰键未命中可打开目标不得打开文件或切换详情");
+      }
+    }
+    const allUnopenableSelector = '[data-ptc-subcall-id="patch-unopenable"]';
+    const unopenableRow = host.querySelector<HTMLElement>(allUnopenableSelector);
+    check(unopenableRow !== null && host.querySelector(`${allUnopenableSelector} [data-row-file-target]`) === null &&
+      !unopenableRow.classList.contains("is-file-openable"), "全部不可打开的多文件补丁没有文件入口也不声称可打开");
+    for (const key of ["ctrlKey", "metaKey", "altKey"] as const) {
+      sent.length = 0;
+      flushSync(() => unopenableRow!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [key]: true })));
+      check(!sent.length && host.querySelector(".ptc-sub-list") !== null && host.querySelector(".ptc-sub-back") === null,
+        "全部不可打开的多文件补丁修饰键不得打开文件或切换详情");
+    }
+    click(patchRow);
+    check(host.querySelector(".ptc-sub-back") !== null, "普通点击多行补丁子调用仍进入详情");
+    click(".ptc-sub-back");
+    click(allUnopenableSelector);
+    check(host.querySelector(".ptc-sub-back") !== null, "普通点击全部不可开补丁子调用仍进入详情");
+    click(".ptc-sub-back");
     click("button.row-head");
     check(!host.querySelector(".row-body"), "原有行头仍可收起程序");
 
