@@ -443,8 +443,10 @@ try {
 
     // 协议/版本不匹配与未逐条登记的 OpenSSL X509 校验失败都归 invalid；
     // 普通连接重置与超时属于网络错误，不得误判为 TLS。
-    const wrongVersion = Object.assign(new Error("wrong version number"), { code: "ERR_SSL_WRONG_VERSION_NUMBER" });
-    assert.strictEqual(asTlsError(wrongVersion)?.reason, "invalid", "ERR_SSL_WRONG_VERSION_NUMBER 归为 invalid");
+    // https 打到明文 HTTP 端口时，不同 OpenSSL 构建报的是这两个码之一。
+    for (const code of ["ERR_SSL_WRONG_VERSION_NUMBER", "ERR_SSL_PACKET_LENGTH_TOO_LONG"]) {
+      assert.strictEqual(asTlsError(Object.assign(new Error("protocol mismatch"), { code }))?.reason, "invalid", `${code} 归为 invalid`);
+    }
     // Node 24 / OpenSSL 3.5 改用 SSL/TLS_ALERT、TLSV13_ALERT 命名；旧版与旧 OpenSSL 的
     // SSLV3_ALERT、TLSV1_ALERT 仍要兼容。证书过期、未知 CA 保留各自原因，其余严格命中
     // alert 码格式的一律 invalid；普通网络/超时与宽泛 ERR_SSL_* 不得误判。

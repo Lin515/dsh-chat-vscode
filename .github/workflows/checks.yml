@@ -1,0 +1,51 @@
+# 每个 PR 与推到 master 的提交都跑一遍本地那三项：类型检查、离线断言、构建。
+#
+# 两个系统都要跑：路径、进程与端口处理按平台分叉，只在一边通过不能说明另一边没问题。
+# 断言全是离线的：不启动真实 DSH、不发送消息、不需要任何密钥。
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  # 同一个 PR 又推了新提交时，旧的那次不必跑完；master 上每次提交都留下完整结果。
+  group: checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: 检查（${{ matrix.os }}）
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      # 一边失败时另一边照常跑完，才分得清是平台差异还是普遍问题
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      # 某一项失败不挡后面的：一次运行就给出三项各自的结论
+      - name: 断言
+        if: ${{ !cancelled() }}
+        run: npm test
+
+      - name: 构建
+        if: ${{ !cancelled() }}
+        run: npm run build

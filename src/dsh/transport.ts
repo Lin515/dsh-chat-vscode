@@ -52,7 +52,8 @@ const TLS_ERROR_CODES = new Map<string, DshTlsErrorReason>(
       "ERR_OSSL_X509_V_ERR_PATH_LENGTH_EXCEEDED", "ERR_OSSL_X509_V_ERR_CERT_CHAIN_TOO_LONG",
       "ERR_OSSL_X509_V_ERR_EE_KEY_TOO_SMALL",
       "CA_MD_TOO_WEAK", "CA_KEY_TOO_SMALL", "ERR_SSL_WRONG_VERSION_NUMBER",
-      "ERR_SSL_UNSUPPORTED_PROTOCOL", "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
+      // 用 https 访问明文 HTTP 端口：部分 OpenSSL 构建报这个码，而不是 WRONG_VERSION_NUMBER。
+      "ERR_SSL_PACKET_LENGTH_TOO_LONG", "ERR_SSL_UNSUPPORTED_PROTOCOL", "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
     ]],
   ] as const).flatMap(([reason, codes]) => codes.map((code) => [code, reason] as const)),
 );
