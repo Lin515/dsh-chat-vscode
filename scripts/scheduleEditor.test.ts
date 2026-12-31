@@ -606,7 +606,10 @@ function buttonTag(html: string, aria: string): string {
   // 规则自己的时区读（官方 recordTimeZone → DeliveryHistory）。两处曾共用 storedZoneOf，
   // 列表会给读者看规则时区的钟点，rrule 又会丢掉 DTSTART 的 TZID。
   {
-    const instant = Date.UTC(new Date().getFullYear(), 5, 15, 12, 0, 0); // 本年度内，避免跨年带年份
+    // 固定「现在」：时间戳不在今年时会带上年份，而元旦前后同一刻在设备时区与东京可能分属两年。
+    const realNow = Date.now;
+    Date.now = () => Date.UTC(2026, 5, 20);
+    const instant = Date.UTC(2026, 5, 15, 12, 0, 0);
     const iso = new Date(instant).toISOString();
     const stampIn = (zone?: string): string =>
       new Intl.DateTimeFormat("en", {
@@ -655,6 +658,7 @@ function buttonTag(html: string, aria: string): string {
     if (recordStampIn("Asia/Tokyo") !== recordStampIn()) {
       assert.ok(!records.includes(recordStampIn()), "规则时区与设备时区不同时，记录不按设备时区显示");
     }
+    Date.now = realNow;
   }
 
   // 执行中：运行、删除、暂停都禁用，表单只读
