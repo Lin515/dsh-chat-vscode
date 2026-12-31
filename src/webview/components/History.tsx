@@ -6,6 +6,7 @@ import { dirKey } from "../composerDir";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import {
   highlightedSnippetParts,
+  historySearchFailure,
   mergeHistorySearchRows,
   useHistorySearch,
   type HistorySearchRow,
@@ -134,6 +135,7 @@ export function HistoryPanel({
     searchSnapshot.archived === searchArchived
       ? searchSnapshot.view
       : undefined;
+  const searchFailure = historySearchFailure(searchView);
   const awaitingSearch =
     normalizedQuery !== undefined &&
     connected &&
@@ -541,20 +543,13 @@ export function HistoryPanel({
             </select>
           </div>
         ) : null}
-        {normalizedQuery !== undefined ? (
-          searchView?.status === "unavailable" ? (
-            <div className="drawer-search-notice" role="status">
-              {texts.searchTitleOnlyUnavailable}
-            </div>
-          ) : searchView?.status === "error" || (searchView?.status === "ready" && !searchView.complete) ? (
-            <div className="drawer-search-notice" role={searchView.status === "error" ? "alert" : "status"}>
-              <span>{searchView.status === "error" ? texts.searchTitleOnlyError
-                : searchView.progress === "indexing" ? texts.searchIncompleteIndexing : texts.searchIncomplete}</span>
-              <button className="btn btn-ghost drawer-search-retry" onClick={historySearch.retry}>
-                {texts.searchRetry}
-              </button>
-            </div>
-          ) : null
+        {searchFailure ? (
+          <div className="drawer-search-notice" role="alert">
+            <span>{searchFailure === "request" ? texts.searchTitleOnlyError : texts.searchIndexFailed}</span>
+            <button className="btn btn-ghost drawer-search-retry" onClick={historySearch.retry}>
+              {texts.searchRetry}
+            </button>
+          </div>
         ) : null}
         <div className="drawer-body">
           {today.length > 0 || earlier.length > 0 ? (
@@ -562,7 +557,7 @@ export function HistoryPanel({
               {renderGroup(texts.today, today)}
               {renderGroup(texts.earlier, earlier)}
             </>
-          ) : awaitingSearch || searchView?.status === "error" ? null : (
+          ) : awaitingSearch || searchFailure ? null : (
             <div className="popover-empty">
               {sourceLength > 0 && normalizedQuery !== undefined
                 ? loadMoreVisible ? texts.searchMoreHint : texts.searchNoMatches

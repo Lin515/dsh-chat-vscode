@@ -17,12 +17,14 @@ import {
   decodeSessionSearchFrame,
   normalizeSessionSearchQuery,
   sessionSearchEndpointGone,
+  type SessionSearchResultFrame,
 } from "../src/shared/sessionSearch";
 import type { HostToWebview, WebviewToHost } from "../src/shared/ipc";
 import type { SessionSummaryView } from "../src/shared/chat";
 import {
   createHistorySearchController,
   highlightedSnippetParts,
+  historySearchFailure,
   mergeHistorySearchRows,
 } from "../src/webview/historySearch";
 
@@ -192,9 +194,23 @@ assert.equal(postSearch().length, 2);
 assert.deepEqual(postSearch().at(-1), { type: "searchSessions", searchId: 2, query: "needle", archived: "only" });
 push({ type: "search/result", searchId: 1, query: "needle", archived: "exclude", status: "ready", items: [hit], hasMore: false, complete: true, loadingMore: false });
 assert.equal(controller.getSnapshot().view, undefined, "旧代迟到帧不能落到新归档上");
-push({ type: "search/result", searchId: 2, query: "needle", archived: "only", status: "ready", items: [], hasMore: false, complete: false, progress: "indexing", loadingMore: false });
+const partial: SessionSearchResultFrame = {
+  type: "search/result", searchId: 2, query: "needle", archived: "only", status: "ready",
+  items: [hit], hasMore: false, complete: false, loadingMore: false,
+};
+push({ ...partial, progress: "indexing" });
 assert.equal(controller.getSnapshot().view?.complete, false);
 assert.equal(controller.getSnapshot().view?.progress, "indexing");
+assert.equal(historySearchFailure(controller.getSnapshot().view), undefined, "正在索引时不提示");
+assert.equal(historySearchFailure(partial), undefined, "没有进度不代表失败");
+assert.equal(historySearchFailure({ ...partial, progress: "settled" }), undefined);
+assert.equal(historySearchFailure({ ...partial, status: "unavailable" }), undefined);
+assert.equal(historySearchFailure({ ...partial, status: "loading", progress: "failed" }), undefined);
+assert.equal(historySearchFailure({ ...partial, complete: true, progress: "failed" }), undefined);
+assert.equal(historySearchFailure({ ...partial, status: "error" }), "request");
+push({ ...partial, progress: "failed" });
+assert.equal(historySearchFailure(controller.getSnapshot().view), "index");
+assert.deepEqual(controller.getSnapshot().view?.items, [hit], "索引失败仍保留已有命中");
 
 // 重试：取消旧号并立刻以同查询铸新号（不等去抖）。
 controller.retry();

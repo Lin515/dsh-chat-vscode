@@ -918,11 +918,9 @@ export interface Texts {
   searchSessions: string;
   searchMore: string;
   searchLoadingMore: string;
-  searchTitleOnlyUnavailable: string;
   searchTitleOnlyError: string;
   searchRetry: string;
-  searchIncompleteIndexing: string;
-  searchIncomplete: string;
+  searchIndexFailed: string;
   searchNoMatches: string;
   searchMoreHint: string;
   /** 历史抽屉的范围选择器（独立于归档切换）。 */

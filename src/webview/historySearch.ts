@@ -32,6 +32,13 @@ export interface HistorySearchSnapshot {
 
 const EMPTY_SNAPSHOT: HistorySearchSnapshot = { query: "", archived: "exclude", pending: false };
 
+/** 只有明确失败才提示重试；结果不完整本身不是错误。 */
+export function historySearchFailure(view: HistorySearchSnapshot["view"]): "request" | "index" | undefined {
+  if (view?.status === "error") return "request";
+  if (view?.status === "ready" && !view.complete && view.progress === "failed") return "index";
+  return undefined;
+}
+
 /** 可注入的端口：生产用 `bridge`，测试用假实现 + 手动时钟。 */
 export interface HistorySearchPorts {
   post(message: WebviewToHost): void;
@@ -47,7 +54,7 @@ export interface HistorySearchController {
   bind(input: { query: string; archived: SessionSearchArchived; connected: boolean } | undefined): void;
   /** 用户点「加载更多」：已有结果时续下一页。 */
   more(): void;
-  /** 网络失败 / 索引不完整时用户主动重试：同查询立刻铸新号重新搜。 */
+  /** 搜索请求或索引失败时用户主动重试：同查询立刻铸新号重新搜。 */
   retry(): void;
   dispose(): void;
 }

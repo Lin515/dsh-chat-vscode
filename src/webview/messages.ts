@@ -1717,22 +1717,14 @@ export const MESSAGES = {
   searchSessions: { zh: "搜索历史对话", en: "Search past sessions" },
   searchMore: { zh: "加载更多搜索结果", en: "Load more search results" },
   searchLoadingMore: { zh: "正在加载更多结果…", en: "Loading more results…" },
-  searchTitleOnlyUnavailable: {
-    zh: "此连接不支持全文搜索，仅显示标题匹配。",
-    en: "Full-text search is not available on this connection; showing title matches only.",
-  },
   searchTitleOnlyError: {
     zh: "全文搜索暂时失败，已显示的结果可能不完整。",
     en: "Full-text search failed temporarily; shown results may be incomplete.",
   },
   searchRetry: { zh: "重试", en: "Retry" },
-  searchIncompleteIndexing: {
-    zh: "会话索引仍在建立，结果可能不完整。",
-    en: "Session history is still being indexed; results may be incomplete.",
-  },
-  searchIncomplete: {
-    zh: "部分历史尚未索引，结果可能不完整。",
-    en: "Some history is not indexed yet; results may be incomplete.",
+  searchIndexFailed: {
+    zh: "会话索引建立失败，搜索结果可能不完整。",
+    en: "Session indexing failed. Search results may be incomplete.",
   },
   searchNoMatches: { zh: "没有匹配的会话", en: "No matching sessions" },
   searchMoreHint: {
