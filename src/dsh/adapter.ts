@@ -786,6 +786,8 @@ export class SessionAdapter {
    * 只是最后一步的速度，不能当整轮用。
    */
   private readonly turnMetrics = new Map<string, { decodeMs: number; decodeTokens: number; ttftMs?: number }>();
+  /** 最近一次请求实际用的模型（见 `noteModelInUse`）；随消息流一起重建。 */
+  private modelInUse: { provider: string; model: string } | undefined;
   /**
    * 当前活跃 attempt 的 turn/step。
    *
@@ -1805,6 +1807,7 @@ export class SessionAdapter {
     // 领取账本同样从头重建（它只吃 durable 事件，重放里就会走回同一个状态；
     // 留着旧窗口的集合会给新到达的消息定性）
     this.nextStepInbox = undefined;
+    this.modelInUse = undefined;
     // 重放期间静默：中间态会被调用方随后的 `messages/reset` 整体覆盖（见 `replaying`）。
     // 两个调用方（follow 开窗快照、settleHistory）都在重放之后立刻发 reset。
     this.replaying = true;
@@ -2412,6 +2415,7 @@ export class SessionAdapter {
         // 同步刷新 contextOccupancy（dsh web 客户端 `context-occupancy` 投影等价物）。
         const cw = typeof data.contextWindow === "number" ? data.contextWindow : undefined;
         const modelId = typeof data.model === "string" ? data.model : undefined;
+        this.noteModelInUse(data.provider, data.model, event);
         if (cw && modelId) {
           this.contextWindow = { tokens: cw, model: modelId };
           this.refreshOccupancy();
@@ -2526,12 +2530,14 @@ export class SessionAdapter {
       }
 
       case "compaction/summary": {
+        const summary = blocksToText(data.summary);
         const message = this.ensureAssistantMessage(event.time);
         this.pushSegment(message, {
           kind: "notice",
           id: `n${event.seq}`,
           level: "info",
           text: "@compacted",
+          mark: { kind: "compacted", ...(summary ? { summary } : {}) },
         });
         this.emit({ type: "message/upsert", message: { ...message } });
         break;
@@ -2725,6 +2731,9 @@ export class SessionAdapter {
     }
     if (wire?.source?.kind === "model" && typeof wire.source.model === "string") {
       message.model = wire.source.model;
+      // 正常情况下 `request/context` 已先到，这里不会再记；它兜的是窗口从中间开始、
+      // 只看得到回答的情形，让下一次切换有「上一次」可比
+      this.noteModelInUse(wire.source.provider, wire.source.model, event);
     }
     if (data.interrupted) message.error = "@interrupted";
     this.emit({ type: "message/upsert", message: { ...message } });
@@ -3128,6 +3137,7 @@ export class SessionAdapter {
     this.stepFirstTokenAt = undefined;
     // 领取账本随窗口作废：新窗口的记录会把 next-step 的插入 / 领取重新喂一遍
     this.nextStepInbox = undefined;
+    this.modelInUse = undefined;
     // 活跃 attempt 的身份同样作废：新开窗里它由开帧基线重新给出（没有基线就是
     // 「认不出」，见 `liveTurn`），留着上一次的 turn/step 会把新叠加层记到错的归属上
     this.liveTurn = undefined;
@@ -3180,6 +3190,35 @@ export class SessionAdapter {
     }
     this.currentSession = { id: "", title, updatedAt: Date.now(), running: false };
     return this.currentSession;
+  }
+
+  /**
+   * 记下请求实际用的模型；与上一次不同就在会话里留一条分界。
+   *
+   * 只认 `request/context`（请求发出前落盘）与 `assistant/message` 的来源，不认
+   * `model/selection`：那只是「下一次想用什么」，连着改几次、改回原样都会各记一条。
+   * 窗口里头一次见到的模型没有「上一次」可比，不算切换。
+   *
+   * 落点：本轮还没产出内容时挂在开启这一轮的用户消息上（线画在提问上方）；
+   * 轮次中途换的、或这一轮不是用户开启的，记成助手消息里的一段。
+   */
+  private noteModelInUse(provider: unknown, model: unknown, event: { seq: number; time: number }): void {
+    if (typeof provider !== "string" || typeof model !== "string") return;
+    const previous = this.modelInUse;
+    this.modelInUse = { provider, model };
+    if (!previous || (previous.provider === provider && previous.model === model)) return;
+    const mark = { kind: "model", provider, model } as const;
+    const assistant = this.currentAssistantMessage();
+    const prompt = assistant ? this.messages[this.messages.indexOf(assistant) - 1] : undefined;
+    const started = assistant?.segments.some((segment) => segment.kind !== "injected" && segment.kind !== "notice");
+    if (prompt?.role === "user" && !started) {
+      prompt.modelSwitch = mark;
+      this.emit({ type: "message/upsert", message: { ...prompt } });
+      return;
+    }
+    const message = this.ensureAssistantMessage(event.time);
+    this.pushSegment(message, { kind: "notice", id: `m${event.seq}`, level: "info", text: model, mark });
+    this.emit({ type: "message/upsert", message: { ...message } });
   }
 
   private ensureAssistantMessage(ts: number): MessageView {

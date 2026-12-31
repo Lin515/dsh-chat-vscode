@@ -593,7 +593,14 @@ export type Segment = { step?: number } & (
    * 完成），加载中会是空数组（宁可不占位，也不要先闪一个碎图图标）。
    */
   | { kind: "images"; id: string; images: string[] }
-  | { kind: "notice"; id: string; level: "info" | "warn" | "error"; text: string }
+  | {
+      kind: "notice";
+      id: string;
+      level: "info" | "warn" | "error";
+      text: string;
+      /** 会话里的分界（压缩、切换模型）：Claude Code 样式画成波浪分隔线。 */
+      mark?: ConversationMark;
+    }
   /**
    * **认不出的内容块**（官方渲染链的 default 分支：`JsonBlock` + 「未知内容块」）。
    *
@@ -732,6 +739,16 @@ export interface ChangesSummaryView {
   deleted: number;
 }
 
+/**
+ * 会话里的分界。
+ *
+ * - `compacted`：上下文压缩过；`summary` 是压缩摘要正文（markdown），没有就缺席；
+ * - `model`：从这里起换了模型。只有 Claude Code 样式显示它，默认样式不画。
+ */
+export type ConversationMark =
+  | { kind: "compacted"; summary?: string }
+  | { kind: "model"; provider: string; model: string };
+
 export interface MessageView {
   id: string;
   role: "user" | "assistant";
@@ -793,6 +810,8 @@ export interface MessageView {
    * 交互段。普通用户输入缺省不带此键。
    */
   steering?: boolean;
+  /** 从这条用户消息起换了模型（只有用户消息有；轮次中途换的记成 `notice` 段）。 */
+  modelSwitch?: Extract<ConversationMark, { kind: "model" }>;
   /**
    * **只对乐观回显行有意义**的发送状态（真实行没有这个键）。
    *

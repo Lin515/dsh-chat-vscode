@@ -1961,6 +1961,11 @@ export const MESSAGES = {
   turnAuthFailed: { zh: "模型服务认证失败，请检查 API 密钥。", en: "Model provider authentication failed. Check your API key." },
   turnAccountTokenInvalid: { zh: "账号登录凭据无效，请重新登录。", en: "Your account token is invalid. Sign in again." },
   interrupted: { zh: "本轮被中断", en: "This turn was interrupted" },
+  /** Claude Code 样式的分界线：从这里起换了模型（`服务商/模型`）。 */
+  modelSwitched: {
+    zh: (model: string) => `已切换到 ${model}`,
+    en: (model: string) => `Switched to ${model}`,
+  },
   compacted: { zh: "上下文已压缩", en: "Context compacted" },
   llmRetry: {
     argParts: 2, // 参数形如 `<第几次>:<共几次>`（两段都是数字，转换见 texts.ts 的 NUMERIC_ARG）

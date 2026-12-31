@@ -496,6 +496,83 @@
   background: none;
 }
 
+/* ---------------------------- 分界线 ---------------------------- */
+
+/* 压缩 / 切换模型：两侧波浪线夹一句话。波形用遮罩画，颜色跟随文字。 */
+:root[data-look="claude-code"] .conversation-mark {
+  align-self: stretch;
+  min-width: 0;
+  color: var(--cc-quiet);
+}
+
+:root[data-look="claude-code"] .msg-user > .conversation-mark {
+  padding: 0 calc(8 * var(--dp)) calc(20 * var(--dp));
+}
+
+:root[data-look="claude-code"] .segments > .conversation-mark {
+  margin: calc(6 * var(--dp)) 0;
+}
+
+:root[data-look="claude-code"] .conversation-mark-line {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--dp));
+}
+
+:root[data-look="claude-code"] .conversation-mark-wave {
+  flex: 1 1 0;
+  min-width: calc(24 * var(--dp));
+  height: calc(7 * var(--dp));
+  background: color-mix(in srgb, var(--fg) 38%, var(--bg));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 7'%3E%3Cpath d='M0 3.5Q3.5 0 7 3.5T14 3.5' fill='none' stroke='%23000'/%3E%3C/svg%3E")
+    left center / calc(14 * var(--dp)) calc(7 * var(--dp)) repeat-x;
+}
+
+:root[data-look="claude-code"] .conversation-mark-label {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-look="claude-code"] button.conversation-mark-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--dp));
+  cursor: pointer;
+}
+
+:root[data-look="claude-code"] button.conversation-mark-label:hover {
+  color: var(--fg);
+}
+
+:root[data-look="claude-code"] .conversation-mark-chevron {
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+:root[data-look="claude-code"] [aria-expanded="true"] > .conversation-mark-chevron {
+  transform: none;
+}
+
+/* 摘要可能很长：限高、自己滚动，不把会话顶走。 */
+:root[data-look="claude-code"] .conversation-mark-body {
+  max-height: calc(320 * var(--dp));
+  margin-top: calc(8 * var(--dp));
+  padding: calc(10 * var(--dp)) calc(12 * var(--dp));
+  overflow: auto;
+  border: 1px solid var(--cc-hairline);
+  border-radius: calc(8 * var(--dp));
+  color: var(--cc-ink);
+  font-size: var(--font-size);
+}
+
 /* ---------------------------- 回到最新 ---------------------------- */
 
 /* 圆形箭头按钮，少挡一点正文；文字留给读屏与悬停提示。 */

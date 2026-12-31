@@ -1117,6 +1117,8 @@ export interface Texts {
   turnAccountTokenInvalid: string;
   interrupted: string;
   compacted: string;
+  /** Claude Code 样式的分界线：从这里起换了模型。 */
+  modelSwitched: (model: string) => string;
   /** 模型调用失败后自动重试（第几次 / 共几次）。 */
   llmRetry: (attempt: number, max: number) => string;
   /** 同上，但服务端没给重试上限。 */

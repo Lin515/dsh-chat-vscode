@@ -13,7 +13,7 @@ import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { ImageGallery, LocalImageGallery, type ImageSource } from "./Images";
 import { formatClock, formatCompactDuration, formatFullClock, useSelectionFreeze } from "./primitives";
-import { ApprovalCard, CommandRow, FileChips, InjectedRow, MessageImages, NoticeRow, ProcessGroupHeader, QuestionCard, ThinkingRow, ToolRow, TurnProcessRow, TurnStatsButton, UnknownBlockRow } from "./Rows";
+import { ApprovalCard, CommandRow, ConversationMarkRow, FileChips, InjectedRow, MessageImages, NoticeRow, ProcessGroupHeader, QuestionCard, ThinkingRow, ToolRow, TurnProcessRow, TurnStatsButton, UnknownBlockRow } from "./Rows";
 import { openMentionTarget } from "../mentionOpen";
 import { scanCommandLinks, useCommandLinks, type CommandLinksPort } from "../commandLinks";
 import { canOpenAttachment, openAttachment } from "../attachmentOpen";
@@ -316,11 +316,14 @@ function UserBubble({
   );
 }
 
+const isModelMark = (segment: Segment): boolean => segment.kind === "notice" && segment.mark?.kind === "model";
+
 /** 单条消息。用户消息是输入框样式的块，助手消息是无气泡正文。 */
 export const Message = memo(function Message({
-  message,
+  message: received,
   diffLayout,
   interfaceStyle,
+  modelName,
   fileKinds,
   questionBatch,
   transcriptView,
@@ -345,6 +348,8 @@ export const Message = memo(function Message({
    * 用户图片的标签），其余外观在样式表里。
    */
   interfaceStyle?: InterfaceStyle;
+  /** 模型显示名（`服务商/模型`），给切换模型的分界线用；缺省直接写标识。 */
+  modelName?: (provider: string, model: string) => string;
   /** 文件芯片的种类表（宿主按执行世界的文件状态整表下发；缺省不标记号）。 */
   fileKinds?: Record<string, FileChangeKind>;
   /** 问卷一次展开几道题（`dshChat.questionBatch`；缺省用默认阈值）。 */
@@ -427,6 +432,10 @@ export const Message = memo(function Message({
 }) {
   const texts = useTexts();
   const claudeCodeLook = interfaceStyle === "claude-code";
+  // 切换模型的分界只有 Claude Code 样式画；默认样式要当它不存在，否则会把过程切成两组。
+  const message = claudeCodeLook || !received.segments.some(isModelMark)
+    ? received
+    : { ...received, segments: received.segments.filter((segment) => !isModelMark(segment)) };
   // 折叠节点的展开态，**按段 id 记在这里**（不在各行里）：过程折叠会把整段成员卸载，
   // 状态放行里就丢了；而「这一段有没有用户点开过的节点」也只有消息能判定
   // （用户 2026-09-21 口径）。口径与纯逻辑见 `../nodeOpen.ts`。
@@ -537,6 +546,9 @@ export const Message = memo(function Message({
         className={`msg msg-user${message.sendState === "failed" ? " is-failed" : ""}`}
         data-msg-id={message.id}
       >
+        {claudeCodeLook && message.modelSwitch ? (
+          <ConversationMarkRow mark={message.modelSwitch} modelName={modelName} />
+        ) : null}
         <UserBubble
           text={message.text ?? ""}
           expanded={bubbleOpen}
@@ -767,7 +779,11 @@ export const Message = memo(function Message({
       case "command":
         return <CommandRow key={segment.id} node={node} command={segment.command} />;
       case "notice":
-        return <NoticeRow key={segment.id} level={segment.level} text={segment.text} />;
+        return claudeCodeLook && segment.mark ? (
+          <ConversationMarkRow key={segment.id} mark={segment.mark} modelName={modelName} />
+        ) : (
+          <NoticeRow key={segment.id} level={segment.level} text={segment.text} />
+        );
       case "images":
         return <MessageImages key={segment.id} images={segment.images} />;
       case "unknown":

@@ -36,6 +36,7 @@
 - [thinkingStream.test.ts](<thinkingStream.test.ts>) — 流式与持久化消息的合并和结算；朗读不回落到只有流式正文之前的持久化消息。
 - [renderOrder.test.ts](<renderOrder.test.ts>) — 段顺序：活路径（真流式）与离线重放必须给出同一个顺序。
 - [steeringPlacement.test.ts](<steeringPlacement.test.ts>) — 用户消息落位：本轮提问（插到轮首）与生成中插话（追加 + 切段）的分界只看 next-step 的**本次领取**，子代理开轮的会话里插话不得被抬到本轮顶部。
+- [conversationMark.test.ts](<conversationMark.test.ts>) — 会话分界线（压缩 / 切换模型）：以请求实际用的模型判断切换、落点与重放一致，默认样式不画。
 - [toolView.test.ts](<toolView.test.ts>) — 工具行打开目标的运行/结算/失败/嵌套矩阵：相对参数只在成功结算的根调用上可用，绝对记录值优先；技能名只从参数取，不构造本机路径。
 - [workspacePath.test.ts](<workspacePath.test.ts>) — 跨平台路径纯字符串判据：绝对形态（POSIX / 盘符 / UNC）、只拼接不规范的相对解析、记录值只认绝对字符串、身份键不转小写/不消点、终端标签的点段与 UNC 根折叠。
 - [toolPath.test.ts](<toolPath.test.ts>) — 工具行 / 产物 / 终端目录三套独立判据：流式完整 `file_path` 与 `path` 的边界、`mutationResultPath` 三档、`meta.cwd` 原样与运行/嵌套/terminal_send 分档。

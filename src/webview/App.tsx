@@ -1141,6 +1141,15 @@ export function App() {
    * 变红并给出重发 / 撤回。插装位置由 `pendingPlacement` **一处**给出：还在等承认的那些
    * 插在「真实行将来落在哪」，失败那些插回提交那一刻的锚点行之后（见它的注释）。
    */
+  /** 切换模型分界线上的名字：与输入框里模型胶囊同一写法，目录里没有就写标识。 */
+  const modelName = useCallback(
+    (provider: string, model: string) => {
+      const group = state.models.find((entry) => entry.id === provider);
+      const name = group?.models.find((entry) => entry.id === model)?.name ?? model;
+      return `${group?.name ?? provider}/${name}`;
+    },
+    [state.models],
+  );
   const messageRows = useMemo(() => {
     const rows: { key: string; message: MessageView; canBranch: boolean }[] = [];
     const pushMessage = (message: MessageView, canBranch: boolean): void => {
@@ -1297,6 +1306,7 @@ export function App() {
                         message={row.message}
                         diffLayout={state.diffLayout}
                         interfaceStyle={state.interfaceStyle}
+                        modelName={modelName}
                         fileKinds={state.fileKinds}
                         questionBatch={state.questionBatch}
                         transcriptView={state.transcriptView}

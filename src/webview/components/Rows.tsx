@@ -8,6 +8,7 @@ import type {
   ApprovalView,
   ChangedFileView,
   CommandRunView,
+  ConversationMark,
   DiffLayout,
   FileChangeKind,
   InjectedSourceView,
@@ -2370,6 +2371,50 @@ export function NoticeRow({ level, text }: { level: "info" | "warn" | "error"; t
         <span className="notice-copy">
           <CopyButton text={content} />
         </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * 会话里的分界线（Claude Code 样式）：两侧波浪线夹一句话。
+ *
+ * 切换模型只有这一句；压缩带着摘要时整句可点，展开看摘要正文。
+ */
+export function ConversationMarkRow({ mark, modelName }: {
+  mark: ConversationMark;
+  /** 模型的显示名（`服务商/模型`）；缺省直接写标识。 */
+  modelName?: (provider: string, model: string) => string;
+}) {
+  const texts = useTexts();
+  const [open, setOpen] = useState(false);
+  const summary = mark.kind === "compacted" ? mark.summary : undefined;
+  const label = mark.kind === "compacted"
+    ? texts.compacted
+    : texts.modelSwitched(modelName?.(mark.provider, mark.model) ?? `${mark.provider}/${mark.model}`);
+  return (
+    <div className="conversation-mark" data-mark={mark.kind}>
+      <div className="conversation-mark-line">
+        <span className="conversation-mark-wave" aria-hidden="true" />
+        {summary === undefined ? (
+          <span className="conversation-mark-label" title={label}>{label}</span>
+        ) : (
+          <button
+            type="button"
+            className="conversation-mark-label"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {label}
+            <IconChevronDown size={12} className="conversation-mark-chevron" />
+          </button>
+        )}
+        <span className="conversation-mark-wave" aria-hidden="true" />
+      </div>
+      {open && summary !== undefined ? (
+        <div className="conversation-mark-body">
+          <Markdown text={summary} phase="settled" />
+        </div>
       ) : null}
     </div>
   );
