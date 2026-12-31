@@ -846,6 +846,12 @@ export interface Texts {
   connectDesktop: string;
   /** 连接条按钮：让守护进程把内部 dsh 重起一个（仅本窗口持有控制连接时出现）。 */
   restartInternal: string;
+  /** 连接条（已连接但服务不回应）：内部 DSH，本窗口可以重启它。 */
+  unresponsiveInternal: string;
+  /** 同上：桌面端内置服务，只能由用户在桌面端里退出重开。 */
+  unresponsiveDesktop: string;
+  /** 同上：外部 DSH 或本窗口无权重启的内部 DSH，只能等。 */
+  unresponsiveServer: string;
   /** 「连接外部 DSH」置灰时的悬停提示（没配 `dshChat.url`）。 */
   externalDisabledHint: string;
   /** 连接条：正在**拉起**一套内部后台。 */
