@@ -235,8 +235,8 @@
 - [trajectory.test.ts](<trajectory.test.ts>) — 轨迹宿主侧折叠断言（配对、压缩生命周期、轮次分组、请求编号、**请求表**——选项 / 用量含会话累计 / 请求计时 / 重试与认证失败口径 / 响应标识与截断上限、时间线接线与官方语义）。
 - [trajectoryDisplay.test.ts](<trajectoryDisplay.test.ts>) — 轨迹「一行显示什么」的逐条判据（官方 `recordDisplayText` / `isToolCallOnly` 的等价物）。
 - [trajectoryVendor.test.ts](<trajectoryVendor.test.ts>) — `src/vendor/` 里那几份官方纯决策模块的判据（预览投影语法、`recordId` 回退链、搜索分词 AND、时间线并发区间与模式语义、PTC 代码程序）。
-- [trajectoryVirtual.test.ts](<trajectoryVirtual.test.ts>) — 账本虚拟化的窗口算术（阈值 100 / overscan 12 / 行高估计、首帧与坏输入、垫行守恒、记录下标 → 行位置的换算）。
-- [trajectoryLedgerRows.test.ts](<trajectoryLedgerRows.test.ts>) — 账本布局行投影（flatten／搜索优先过滤／两种折叠／每 section 起点）的离线判据。
+- [trajectoryVirtual.test.ts](<trajectoryVirtual.test.ts>) — 账本虚拟化的窗口算术（阈值 100 / overscan 12 / 行高估计、首帧与坏输入、垫行守恒、记录下标 → 行位置的换算），以及真组件的按需构造、重叠行复用和请求标记。
+- [trajectoryLedgerRows.test.ts](<trajectoryLedgerRows.test.ts>) — 账本布局行投影（flatten／搜索优先过滤／两种折叠／轮次与请求起点）的离线判据。
 - [trajectoryInteraction.test.ts](<trajectoryInteraction.test.ts>) — 真实交互端口的离线判据（选择互斥／reveal 消费与收尾／pending ack／手势与清理）；模拟生命周期绿不替代首次真实 DOM 几何。
 - [inspectCall.test.ts](<inspectCall.test.ts>) — 跨视图跳转「在轨迹里查看这次调用」（工具行那颗按钮的渲染与入参、轨迹侧按 `callId` 的落点判据、两端接线）。
 - [localizedText.test.ts](<localizedText.test.ts>) — 服务端本地化文案的形状校验与按语言取值。

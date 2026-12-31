@@ -372,6 +372,24 @@ const NO_FOLD = new Set<string>();
   assert.deepStrictEqual(trajectoryCollapsibleCalls(onlyOne), [], "后面没有工具行就不可折");
 }
 
+// 请求起点在完整投影上计算：摘要与无号行不抢标记，搜索则按过滤后的首条重算。
+{
+  const cells = [
+    cell(1, "message", 1, { requestNumber: 3 }),
+    cell(2, "tool", 1, { requestNumber: 3 }),
+    cell(3, "context", 1),
+    cell(4, "message", 1, { requestNumber: 3 }),
+    cell(5, "context", 1, { requestOnly: true, requestNumber: 4 }),
+    cell(6, "message", 1, { requestNumber: 4 }),
+  ];
+  const starts = (matchIndexes: Set<number> | null) => trajectoryLedgerRows({
+    turns: [{ turn: 1, groups: [{ title: { kind: "message" }, cells }] }],
+    collapsedTurns: NONE, collapsedCalls: new Set([trajectoryCellRecordId(cells[0]!)]), matchIndexes,
+  }).filter(row => row.requestStart !== undefined).map(row => [row.cellIndex, row.requestStart]);
+  assert.deepStrictEqual(starts(null), [[1, 3], [5, 4]]);
+  assert.deepStrictEqual(starts(new Set([2, 4, 5, 6])), [[2, 3], [6, 4]]);
+}
+
 // ---------- 7. 组件真的用这份投影（接线，不是行为判据） ----------
 //
 // 行为判据在模块这一层（上面六段）与主代理的真实 DOM 验收里；这里只防「算了但没接」，

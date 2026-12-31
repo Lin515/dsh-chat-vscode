@@ -20,7 +20,7 @@
  *   的首次装载与 refresh（真实 React commit）、真实账本容器的连续滚动窗口 / 垫行 / 帧间隔、
  *   rAF 帧健康采样。
  * - **组件内部归因**（私有 onLoad 打点，本次已实现）：`view.timeline` / `view.vendorTurns` /
- *   `view.ledgerRows` / `view.allRows` / `view.commitLayoutEffect` / `vendor.searchIndex.update`
+ *   `view.ledgerRows` / `view.allRows` / `view.renderEntry` / `view.commitLayoutEffect` / `vendor.searchIndex.update`
  *   ——这些是**组件自己那次调用**的读数。每个锚点必须**恰好命中一次**：缺命中或多命中
  *   直接让 emit 失败（打点没折进去的 bundle 不许被当成「已归因」）。
  * - **对照（control）**：harness 自己发起的生产纯函数调用（`control.harnessInvoked`）**不是**
@@ -241,7 +241,7 @@ export const PROBE_RUNTIME_SOURCE = `globalThis.__M06_PROBE__ = (() => {
 /**
  * **归因时间窗口与滚动/虚拟窗口判据**（runner 与 Node 侧红/绿对照**共用同一段源码**）。
  *
- * 为什么单独抽出来：同步阶段（timeline / vendorTurns / ledgerRows / allRows / commit layout
+ * 为什么单独抽出来：同步阶段（timeline / vendorTurns / ledgerRows / allRows / renderEntry / commit layout
  * effect）在 11 份 refresh 样本里每次都会跑，而 vendor 搜索索引的更新是**生产 3 秒节流**的
  * 异步批次——把它塞进同一个「11 次同步样本」窗口要求，等于拿一个异步事实去满足同步判据：
  * 真实浏览器首跑就是这样误报的（`internal-probes` 红、而 `search-throttle` 绿）。
@@ -258,7 +258,7 @@ export const PROBE_RUNTIME_SOURCE = `globalThis.__M06_PROBE__ = (() => {
  * - **滚动**：每个 sweep **内部**判真实 `applied` 非递减；跨 sweep 回到 step1 是协议自身的
  *   正常回落，只记诊断（`crossSweepResets`），某 sweep 内倒退必须红。
  * - **虚拟窗口**：`logicalLedgerRows`（`trajectoryLedgerRows` 的组件内返回值）与
- *   `logicalAllRows`（组件 `allRows.length`）同单位；DOM 的 `tr.trajectory-row` 计数
+ *   `logicalAllRows`（绘制计划中的记录行与垫行代表的行数之和）同单位；DOM 的 `tr.trajectory-row` 计数
  *   （initial / min / max）与 `logicalAllRows` 比较。窗口真的切片（有垫行、渲染数严格小于
  *   逻辑总量、容器真的能滚）才通过；缺逻辑见证 / 渲染全量 / 无垫行 / 不滚动一律红。
  *   低于虚拟化阈值的短模型**明示 N/A**（只核零垫行 + 全量渲染一致），不当虚拟化性能证明。
@@ -266,7 +266,7 @@ export const PROBE_RUNTIME_SOURCE = `globalThis.__M06_PROBE__ = (() => {
  * 阶段名与阈值也由这份源码给出：runner 与测试不许各写一份。
  */
 export const PROBE_WINDOW_VERDICT_SOURCE = `var m06ProbeStages = {
-  sync: ["view.timeline", "view.vendorTurns", "view.ledgerRows", "view.allRows", "view.commitLayoutEffect"],
+  sync: ["view.timeline", "view.vendorTurns", "view.ledgerRows", "view.allRows", "view.renderEntry", "view.commitLayoutEffect"],
   index: "vendor.searchIndex.update",
   // 组件内部投影的**行数见证**阶段名（runner 从这里取，不许再手写一份）。
   ledgerRowsStage: "view.ledgerRows",
@@ -740,17 +740,23 @@ export const INSTRUMENTATION_POINTS: readonly InstrumentationPoint[] = [
   {
     id: "view.allRows.begin",
     file: "src/webview/components/Trajectory.tsx",
-    anchor: "  const allRows: LedgerRow[] = ledgerRows.map((row) => ({",
+    anchor: "  const plan = trajectoryWindowPlan({",
     replacement:
-      '  const __m06AllRows = globalThis.__M06_PROBE__.begin("view.allRows");\n  const allRows: LedgerRow[] = ledgerRows.map((row) => ({',
+      '  const __m06Plan = globalThis.__M06_PROBE__.begin("view.allRows");\n  const plan = trajectoryWindowPlan({',
   },
   {
     id: "view.allRows.end",
     file: "src/webview/components/Trajectory.tsx",
-    anchor:
-      "        : renderRow(row.record as TrajectoryCell, turns[row.section], row.turnStart),\n  }));",
+    // 保留原阶段名表示整本逻辑行数；由真实绘制计划独立核算，不能回填 ledgerRows.length。
+    anchor: "    pinned: pinnedPositions,\n  });",
     replacement:
-      "        : renderRow(row.record as TrajectoryCell, turns[row.section], row.turnStart),\n  }));\n  globalThis.__M06_PROBE__.end(__m06AllRows, allRows.length);",
+      '    pinned: pinnedPositions,\n  });\n  globalThis.__M06_PROBE__.end(__m06Plan, plan.items.reduce((sum, item) => sum + (item.kind === "pad" ? item.rows : 1), 0));',
+  },
+  {
+    id: "view.renderEntry",
+    file: "src/webview/components/Trajectory.tsx",
+    anchor: "  return renderEntry(row);",
+    replacement: '  return globalThis.__M06_PROBE__.sync("view.renderEntry", () => renderEntry(row));',
   },
   {
     id: "view.commitLayoutEffect",
@@ -1163,7 +1169,7 @@ async function refreshOnce(wire) {
  * 它逐 sweep 判真实 applied 非递减（跨 sweep 回到 step1 只作诊断），并用**组件自己
  * 投影的**逻辑行数与同一渲染窗口的 DOM tr.trajectory-row 计数做同单位比较。
  *
- * @param virtualizedExpected - 生产组件会不会走窗口化（hasOlder || allRows.length > 阈值）。
+ * @param virtualizedExpected - 生产组件会不会走窗口化（hasOlder || ledgerRows.length > 阈值）。
  * @param harnessLedgerRows - harness 另调同一条生产纯函数的交叉校验值（不是组件内部测量）。
  */
 async function scrollProtocol(virtualizedExpected, harnessLedgerRows) {
@@ -1226,7 +1232,7 @@ async function scrollProtocol(virtualizedExpected, harnessLedgerRows) {
     // 墙钟与 CPU 不是一回事：帧间隔是 rAF 墙钟（含 vsync / 合成 / 标签页节流），
     // commit 的 actualDurationMs 才是 React 自己的 CPU 时间。
     wallVsCpu: "frameIntervalsStats is rAF wall-clock spacing; commit.actualDurationMs is React CPU time. Never compare them directly.",
-    renderedRowsUnit: "tr.trajectory-row count in the DOM window; compared against the component's own allRows.length (logicalAllRows), NOT cellCount",
+    renderedRowsUnit: "tr.trajectory-row count in the DOM window; compared against the window plan including rows represented by spacers (logicalAllRows), NOT cellCount",
     initialRenderedRows: initialRenderedRows,
     logicalLedgerRows: logicalLedgerRows,
     logicalAllRows: logicalAllRows,
@@ -1385,7 +1391,7 @@ async function measureFixture(entry, index, total) {
       vendorTurns: { turns: controlTurns.length, ms: controlVendorMs },
     };
 
-    // 生产组件的虚拟化触发条件：hasOlder || allRows.length > VIRTUALIZATION_THRESHOLD。
+    // 生产组件的虚拟化触发条件：hasOlder || ledgerRows.length > VIRTUALIZATION_THRESHOLD。
     // 逻辑行数取自**组件自己**的投影见证（view.allRows），不是 harness 的镜象。
     var witnessNow = probe.snapshot();
     var logicalLedgerRows = stageValue(witnessNow, LEDGER_STAGE);
@@ -1479,8 +1485,8 @@ async function main() {
   out.coverage.measuredHere = [
     "JSON string frame parse (same shape as the host {type:'trajectory', json} frame)",
     "production TrajectoryView first load and same-content refresh, measured through React commits",
-    "component-internal probes injected by esbuild onLoad (timeline / vendorTurns / ledgerRows / allRows / commit layout effect / search index update)",
-    "component-internal logical row witnesses (trajectoryLedgerRows length + allRows.length) compared in the same unit with the DOM tr.trajectory-row window",
+    "component-internal probes injected by esbuild onLoad (timeline / vendorTurns / ledgerRows / window plan / renderEntry / commit layout effect / search index update)",
+    "component-internal logical row witnesses (trajectoryLedgerRows length + logical rows in the window plan) compared in the same unit with the DOM tr.trajectory-row window",
     "production search-index throttle witness: setTimeout schedule -> callback fire -> searchIndex.update returned true, paired by nonce/timer id",
     "real ledger container continuous scrolling: per-sweep applied monotonicity, window plan, pad rows, frame intervals",
     "rAF frame-health sampling",
@@ -1986,7 +1992,7 @@ function readmeText(): string {
     "真实测得：JSON 字符串帧解析、生产 TrajectoryView 首次装载与同内容 refresh（真实 React commit）、",
     "          真实账本连续滚动（窗口计划 / 垫行 / 帧间隔）、rAF 帧健康采样。",
     "组件内部归因：esbuild onLoad 在内存里折入私有打点（view.timeline / view.vendorTurns /",
-    "          view.ledgerRows / view.allRows / view.commitLayoutEffect / vendor.searchIndex.update）；",
+    "          view.ledgerRows / view.allRows / view.renderEntry / view.commitLayoutEffect / vendor.searchIndex.update）；",
     "          每个锚点必须恰好命中一次，见证在 browser-witness.json 的 instrumentation。",
     "对照不是归因：control.harnessInvoked 由 harness 自己发起，不是组件内部那一次调用。",
     "样式：tokens.css 与 app.css 是**同字节生产副本**；vscode-bridge.css 是**离线桥**（主题变量 + 13px），",

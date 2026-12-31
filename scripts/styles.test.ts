@@ -2932,7 +2932,7 @@ console.log("styles: 轨迹顶条光标 = 框选 I 字，手掌光标与 is-zoom
      * （行投影独占搜索优先折叠、轮次/调用折叠与轮次标签落点）——判据一个字没动。
      */
     const at = ledgerRows.indexOf("const summaryAfter");
-    const until = ledgerRows.indexOf("markTurnStarts(rows)", at);
+    const until = ledgerRows.indexOf("markRowStarts(rows)", at);
     const collapsed = at >= 0 && until > at ? ledgerRows.slice(at, until) : "";
     assert.ok(collapsed.length > 0, "trajectoryLedgerRows.ts 里找不到折叠一轮那个分支");
     assert.ok(

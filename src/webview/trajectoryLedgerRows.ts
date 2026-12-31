@@ -59,6 +59,8 @@ export interface TrajectoryLedgerRow {
   record?: TrajectoryCell;
   /** 这一行是否顶着所属段的轮次标签（官方 `turnStart`）；摘要布局行恒为假。 */
   turnStart: boolean;
+  /** 在折叠、搜索后的完整行序中确定，窗口首行不一定是请求起点。 */
+  requestStart?: number;
   /**
    * 折叠摘要**布局行**的种类（官方 `collapsedSummaryKind`）。
    *
@@ -133,7 +135,7 @@ export function trajectoryLedgerRows(input: TrajectoryLedgerRowsInput): Trajecto
     // 内容行 ≤ 1 的轮次**不出摘要行**（官方 `contentRecords.length <= 1` 直接原样返回）：
     // 那些行本来就一条没少，再补一枚「0 步 · 0 个工具调用」只是噪音。
   }
-  markTurnStarts(rows);
+  markRowStarts(rows);
   return rows;
 }
 
@@ -230,10 +232,17 @@ function assistantSummaryRow(
  * 摘要行不顶标签——两种摘要行都不算「像样的记录」：轮摘要行没有记录，助手摘要行
  * 共享的那条记录已经排在自己前面（且它自己的起点在更早的行上）。
  */
-function markTurnStarts(rows: readonly TrajectoryLedgerRow[]): void {
+function markRowStarts(rows: readonly TrajectoryLedgerRow[]): void {
   const started = new Set<number>();
+  let lastRequest: number | undefined;
   for (const row of rows) {
     if (row.record === undefined || row.summary !== undefined) continue;
+    // 摘要和没有请求号的记录均不打断同一请求，强留行与视口之间也可能跳过若干请求。
+    const number = row.record.requestNumber;
+    if (number !== undefined && number !== lastRequest) {
+      row.requestStart = number;
+      lastRequest = number;
+    }
     row.turnStart = !started.has(row.section) && trajectoryTurnStartsLabel(row.record, row.turn);
     if (row.turnStart) started.add(row.section);
   }

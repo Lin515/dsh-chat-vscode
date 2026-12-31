@@ -30,7 +30,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [trajectoryResult.ts](<trajectoryResult.ts>) — 结果页 live 观察 hook；序号 / watchId / 连接隔离，可用性与合法空 JSON 值分开。
 - [trajectoryPromptDiff.ts](<trajectoryPromptDiff.ts>) — 系统提示词 / 工具目录行级差分。
 - [trajectoryPre.ts](<trajectoryPre.ts>) — 原文换行偏好，只在用户切换时写存储。
-- [trajectoryLedgerRows.ts](<trajectoryLedgerRows.ts>) — 查询优先折叠、摘要与工具隐藏的共享行投影。
+- [trajectoryLedgerRows.ts](<trajectoryLedgerRows.ts>) — 查询优先折叠、摘要、工具隐藏与请求起点的共享行投影。
 - [trajectoryInteraction.ts](<trajectoryInteraction.ts>) — ledger / plot 的唯一交互端口、定位回执与资源清理。
 - [trajectoryVirtual.ts](<trajectoryVirtual.ts>) — 原位 pin、垫行守恒与一次消费定位。
 

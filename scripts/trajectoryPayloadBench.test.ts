@@ -689,7 +689,7 @@ try {
   {
     // 每个打点 id 都必须被 runner 需要的阶段名覆盖（begin/end 合成同一个阶段）。
     const declaredStages = new Set(INSTRUMENTATION_POINTS.map((point) => point.id.replace(/\.(begin|end)$/, "")));
-    for (const stage of ["view.timeline", "view.vendorTurns", "view.ledgerRows", "view.allRows", "view.commitLayoutEffect", "vendor.searchIndex.update", "vendor.searchIndex.schedule"]) {
+    for (const stage of ["view.timeline", "view.vendorTurns", "view.ledgerRows", "view.allRows", "view.renderEntry", "view.commitLayoutEffect", "vendor.searchIndex.update", "vendor.searchIndex.schedule"]) {
       assert.ok(declaredStages.has(stage), `打点清单缺阶段：${stage}`);
     }
     // 当前生产源码：每个锚点必须恰好命中一次（S04 等作者改了源码时这里必须红，不许静默）。
@@ -729,6 +729,7 @@ try {
       "view.vendorTurns": { calls: 1, totalMs: 0.2 },
       "view.ledgerRows": { calls: 1, totalMs: 0.3 },
       "view.allRows": { calls: 1, totalMs: 0.4 },
+      "view.renderEntry": { calls: 24, totalMs: 2 },
       "view.commitLayoutEffect": { calls: 1, totalMs: 0 },
     });
     const refreshProbes = Array.from({ length: 11 }, () => syncProbe());

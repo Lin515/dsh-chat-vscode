@@ -8,6 +8,8 @@
  * 运行：npm test
  */
 import assert from "node:assert";
+import { createRequire } from "node:module";
+import type { TrajectoryCell } from "../src/shared/trajectory";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -257,7 +259,7 @@ const base = { rowCount: 10, hasOlder: false, scrollTop: 0, viewportHeight: 600,
 {
   const view = readFileSync(join(process.cwd(), "src", "webview", "components", "Trajectory.tsx"), "utf8");
   assert.ok(/trajectoryWindowPlan\(\{/.test(view), "组件要按绘制计划画，不许自带一份窗口实现");
-  assert.ok(/trajectoryRowPositions\(allRows, pinnedIndexes\)/.test(view), "强留行先按记录下标换算成行位置");
+  assert.ok(/trajectoryRowPositions\(ledgerRows, pinnedIndexes\)/.test(view), "强留行先按记录下标换算成行位置");
   assert.ok(
     /tr\.trajectory-row:not\(\.trajectory-virtual-pad\)/.test(view),
     "行高实测要跳过垫行（它们只是高度占位，量进去会把估计越拉越偏）",
@@ -269,7 +271,68 @@ const base = { rowCount: 10, hasOlder: false, scrollTop: 0, viewportHeight: 600,
   );
 }
 
+// 真组件：仅统计行展示层读取的附件摘要；时间线与搜索索引需要遍历全量，不能误计。
+{
+  const { JSDOM } = createRequire(import.meta.url)("jsdom") as typeof import("jsdom");
+  const dom = new JSDOM("<!doctype html><body></body>", { url: "https://trajectory.test.invalid/" });
+  const { window } = dom;
+  Object.assign(globalThis, {
+    window, document: window.document, HTMLElement: window.HTMLElement,
+    getComputedStyle: window.getComputedStyle.bind(window), IS_REACT_ACT_ENVIRONMENT: true,
+    acquireVsCodeApi: () => ({ postMessage() {}, setState() {} }),
+  });
+  Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { get: () => 300 });
+  const { act, createElement } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { TrajectoryView } = await import("../src/webview/components/Trajectory");
+  const reads = new Set<number>();
+  let readCount = 0;
+  const cells = Array.from({ length: 160 }, (_, i): TrajectoryCell => ({
+    index: i + 1, kind: "message", turn: 1, seq: i + 1, time: i * 1000,
+    timeSeconds: null, startedAt: null, text: `message ${i + 1}`, requestNumber: i < 90 ? 1 : 2,
+    get attachments() { reads.add(i + 1); readCount++; return undefined; },
+  }));
+  const container = window.document.createElement("div");
+  window.document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(createElement(TrajectoryView, {
+      model: {
+        turns: [{ turn: 1, groups: [{ title: { kind: "message" }, cells }] }],
+        requests: [], cellCount: cells.length, totalSeconds: 160, firstStartedAt: null, hasOlder: false,
+      },
+      sessionId: "virtual", locale: "en", loadingEarlier: false, onLoadEarlier() {},
+    }));
+  });
+  const ledger = container.querySelector<HTMLElement>(".trajectory-ledger")!;
+  const rendered = () => [...ledger.querySelectorAll<HTMLElement>("[data-cell-index]")].map(row => Number(row.dataset.cellIndex));
+  assert.ok(reads.has(1) && !reads.has(160), `首屏不应构造远端记录，实际读取 ${reads.size} 行`);
+  const scroll = async (top: number) => {
+    reads.clear();
+    readCount = 0;
+    await act(async () => {
+      ledger.scrollTop = top;
+      ledger.dispatchEvent(new window.Event("scroll"));
+    });
+  };
+  await scroll(2100);
+  const middle = rendered();
+  assert.ok(middle.includes(91) && !middle.includes(1), "窗口已进入同一请求的中间，并跨入下一请求");
+  assert.deepStrictEqual(reads, new Set(middle), "大幅滚动只构造新窗口中的记录");
+  assert.deepStrictEqual([...ledger.querySelectorAll(".trajectory-request-marker")].map(button =>
+    button.closest("tr")?.dataset.cellIndex), ["91"], "窗口首行不冒充请求起点");
+  await scroll(2190);
+  const added = rendered().filter(index => !middle.includes(index));
+  assert.ok(added.length > 0 && added.length < middle.length);
+  assert.deepStrictEqual(reads, new Set(added), "连续滚动不重复解析重叠窗口的正文");
+  assert.strictEqual(readCount, added.length, "新增行的正文与读屏标签共用一次预览");
+  await act(async () => root.unmount());
+  window.close();
+}
+
 console.log(`trajectoryVirtual: 窗口算术（阈值 ${VIRTUALIZATION_THRESHOLD} / overscan ${VIRTUAL_OVERSCAN_ROWS} / 行高 ${VIRTUAL_ROW_HEIGHT}） ✓`);
 console.log("trajectoryVirtual: 首帧、坏输入、分段垫行守恒与组件接线 ✓");
 
 console.log("\ntrajectoryVirtual: all assertions passed");
+// DOM 已关闭，显式退出以释放调度器保留的 MessageChannel。
+process.exit(0);

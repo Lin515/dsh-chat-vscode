@@ -174,17 +174,19 @@ export function trajectoryAssistantSummary(
  * @param cell - 该行记录。
  * @param texts - 当前语言的轨迹词典。
  * @param requestNumber - 该行要念的请求号；没有就不念（官方传的是 `request ?? ''`）。
+ * @param displayText - 与内容列共用的预览，尚未套用列表的空值文案。
  * @returns 整行的无障碍名字。
  */
 export function trajectoryRowLabel(
   cell: TrajectoryCell,
   texts: TrajectoryTexts,
   requestNumber: number | undefined,
+  displayText?: string,
 ): string {
   const request = requestNumber === undefined ? "" : String(requestNumber);
   if (cell.requestOnly === true) return texts.requestRowAriaCompaction(request);
   const prefix = requestNumber === undefined ? "" : texts.requestRowPrefix(requestNumber);
-  const content = trajectoryDisplayText(cell, texts);
+  const content = displayText ?? trajectoryDisplayText(cell, texts);
   return texts.requestRowAria(prefix, kindLabel(cell.kind, texts), content === "" ? texts.recordNoContent : content);
 }
 
@@ -389,6 +391,7 @@ export interface TrajectoryRowContent {
 export function trajectoryCellContent(
   cell: TrajectoryCell,
   texts: TrajectoryTexts,
+  displayText?: string,
 ): TrajectoryRowContent {
   switch (cell.kind) {
     case "system": {
@@ -427,16 +430,11 @@ export function trajectoryCellContent(
         return { text: texts.recordToolCallOnly, toolCallOnly: true };
       }
       // 官方列表的兜底是 `displayText || '—'`（`request.noContent` 只用在 aria 上）
-      return { text: trajectoryDisplayText(cell, texts) || "—" };
+      return { text: (displayText ?? trajectoryDisplayText(cell, texts)) || "—" };
     }
     default: {
       const result = trajectoryResultText(cell, texts);
-      // PTC 调用（官方 `recordDisplayText` 的代码程序分支，在预览那一支之前）
-      const program = trajectoryCodeProgram(cell);
-      if (program !== undefined) {
-        return { text: trajectoryProgramText(program), ...(result === undefined ? {} : { result }) };
-      }
-      const text = trajectoryDisplayText(cell, texts);
+      const text = displayText ?? trajectoryDisplayText(cell, texts);
       return {
         // 官方工具行的兜底是 `displayText || '—'`（`request.noContent`）
         text: text || "—",

@@ -21,7 +21,7 @@
  * 时间线的交互与官方同款（滚轮以光标为锚缩放、右键拖动平移、双击复位，见
  * `TrajectoryTimeline`）。
  */
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   trajectoryTurnCells,
   type TrajectoryCell,
@@ -40,11 +40,11 @@ import { SourceBlocks } from "./SourceBlocks";
 import { TrajectoryPre } from "./TrajectoryPre";
 import { TrajectorySection } from "./TrajectorySection";
 import { useTexts } from "../texts";
-import { trajectoryAssistantRequestNumber, trajectoryAssistantSummary, trajectoryCallCellIndex, trajectoryCellContent, trajectoryCellError, trajectoryCodeProgram, trajectoryGroupTitle, trajectoryRecordGenerationTime, trajectoryRecordThroughput, trajectoryRecordTotalTime, trajectoryRecordTtft, trajectoryRequestCallCounts, trajectoryRequestCells, trajectoryRequestResultCell, trajectoryResultText, trajectoryRowLabel, trajectorySectionLabel, trajectoryToolUpdateParams, trajectoryTurnSummary, trajectoryUsesSourceBlocks, type TrajectoryRequestCallCounts } from "../trajectoryDisplay";
+import { trajectoryAssistantRequestNumber, trajectoryAssistantSummary, trajectoryCallCellIndex, trajectoryCellContent, trajectoryCellError, trajectoryCodeProgram, trajectoryDisplayText, trajectoryGroupTitle, trajectoryRecordGenerationTime, trajectoryRecordThroughput, trajectoryRecordTotalTime, trajectoryRecordTtft, trajectoryRequestCallCounts, trajectoryRequestCells, trajectoryRequestResultCell, trajectoryResultText, trajectoryRowLabel, trajectorySectionLabel, trajectoryToolUpdateParams, trajectoryTurnSummary, trajectoryUsesSourceBlocks, type TrajectoryRequestCallCounts } from "../trajectoryDisplay";
 import { useTrajectoryResult, useTrajectoryScopeGeneration } from "../trajectoryResult";
 import { trajectoryRowPositions, trajectoryWindowPlan, VIRTUALIZATION_THRESHOLD, VIRTUAL_ROW_HEIGHT } from "../trajectoryVirtual";
-import { trajectoryCollapsibleCalls, trajectoryCollapsibleTurns, trajectoryLedgerRows } from "../trajectoryLedgerRows";
-import { useTrajectoryInteraction, type TrajectoryRequestTab } from "../trajectoryInteraction";
+import { trajectoryCollapsibleCalls, trajectoryCollapsibleTurns, trajectoryLedgerRows, type TrajectoryLedgerRow } from "../trajectoryLedgerRows";
+import { useTrajectoryInteraction, type TrajectoryInteraction, type TrajectoryRequestTab } from "../trajectoryInteraction";
 import { TrajectoryTimeline } from "./TrajectoryTimeline";
 import { deriveTrajectoryTimeline } from "../trajectoryTimeline";
 import { trajectoryCellRecordId, vendorTurns } from "../trajectoryVendor";
@@ -1331,7 +1331,7 @@ export function TrajectoryView({
     seenScopeGeneration.current = scopeGeneration;
     port.clearSelection();
   }, [scopeGeneration, port]);
-  const { record, request, requestTab, range, query, collapsedTurns, collapsedCalls, reveal } = port.state;
+  const { record, request, requestTab, range, query, collapsedTurns, collapsedCalls } = port.state;
   /**
    * 时间线模式：官方工具栏「时长」开关（`sequence` ⇄ `duration`），**跨会话持久化**。
    *
@@ -1668,26 +1668,24 @@ export function TrajectoryView({
     return () => port.selectRequest(number, "timing");
   };
 
-  /** 上一行渲染过的请求编号（连续同一个请求只画一条边界小标记）。 */
-  let lastRequest: number | undefined;
-
-  /**
-   * 画一行账本。
-   *
-   * 入口只有一处（整本账本 + 搜索命中的过滤视图都由行投影给出），免得三处各写一份。
-   */
-  const renderRow = (cell: TrajectoryCell, turn: TrajectoryTurn, showTurnLabel: boolean) => {
+  // 与官方 renderedRecords 一样，只有窗口和强留行会进入正文与摘要解析。
+  const renderEntry = (row: TrajectoryLedgerRow) => {
+    if (row.summary === "turn") return renderTurnSummary(turns[row.section], row.turn, tt);
+    if (row.summary === "assistant") return renderAssistantSummary(row.record as TrajectoryCell, row.collapsedCalls ?? [], tt);
+    const cell = row.record;
+    const turn = turns[row.section];
+    if (!cell || !turn) return null;
     const turnId = turn.turn;
-    const showRequest = cell.requestNumber !== undefined && cell.requestNumber !== lastRequest;
-    lastRequest = cell.requestNumber ?? lastRequest;
-    const content = trajectoryCellContent(cell, tt);
+    const requestNumber = row.requestStart;
+    // 官方 RecordPresentation 的正文与读屏标签共用原始预览，各自保留不同的空值文案。
+    const displayText = trajectoryDisplayText(cell, tt);
+    const content = trajectoryCellContent(cell, tt, displayText);
     const isMatch = matchIndexes !== null && matchIndexes.has(cell.index);
     /**
      * 请求边界小标记（官方 `requestBoundaryControl`）：**只画在请求的第一行**，
      * 绝对定位在事件列左端、行与行之间——它是请求级检查器的唯一入口，所以必须是
      * 一个真的 `<button>`（键盘可达、有 `aria-pressed`），而不是装饰。
      */
-    const requestNumber = showRequest ? cell.requestNumber : undefined;
     const requestInfo = requestNumber === undefined ? undefined : requestsByNumber.get(requestNumber);
     const requestStatus = requestInfo?.status ?? (cell.status === "error" ? "error" : undefined);
     const requestSelected = requestNumber !== undefined && requestNumber === request;
@@ -1703,7 +1701,7 @@ export function TrajectoryView({
      * 整行的无障碍名字（官方 `request.rowAria` 一族）：取值在
      * `trajectoryDisplay.ts` 的 `trajectoryRowLabel()`（「一行显示什么」的唯一出处）。
      */
-    const rowLabelText = trajectoryRowLabel(cell, tt, requestNumber);
+    const rowLabelText = trajectoryRowLabel(cell, tt, requestNumber, displayText);
     /**
      * 键盘可达性（官方同一处的 `tabIndex`）：请求锚点行与「工具目录只变了一项」那种
      * 说明行官方都设成 `-1`——它们点开也没有检查器内容。
@@ -1718,13 +1716,13 @@ export function TrajectoryView({
       );
     return (
       <tr
-        key={trajectoryCellRecordId(cell)}
+        key={row.key}
         // 时间线上的点选 / 框选按这个属性找行（落点对齐读的也是它）
         data-cell-index={cell.index}
         className={`trajectory-row${cell.status === "error" ? " is-error" : ""}${
           record === cell.index ? " is-selected" : ""
         }${inRange?.has(cell.index) ? " is-in-range" : ""}${isMatch ? " is-match" : ""}${
-          showTurnLabel ? " is-turn-start" : ""
+          row.turnStart ? " is-turn-start" : ""
         }`}
         aria-label={rowLabelText}
         aria-selected={record === cell.index}
@@ -1747,7 +1745,7 @@ export function TrajectoryView({
         }}
       >
         <td className="trajectory-event">
-          {showTurnLabel ? (
+          {row.turnStart ? (
             /**
              * 轮次标签（官方 `turnLabel`）：绝对定位在事件格左上角，**不占行高**。
              * 全宽那枚是正经文案（`第 N 轮` / `Turn N`），紧凑那枚只有 `#N`。
@@ -1795,11 +1793,7 @@ export function TrajectoryView({
           ) : null}
         </td>
         <td className="trajectory-content">
-          {showRequest ? (
-            <span className="trajectory-request">
-              {cell.kind === "compacted" ? tt.requestLabelCompaction(cell.requestNumber as number) : tt.requestLabel(cell.requestNumber as number)}
-            </span>
-          ) : null}
+          {requestLabel !== undefined ? <span className="trajectory-request">{requestLabel}</span> : null}
           <span
             className={content.toolCallOnly ? "trajectory-text is-tool-call-only" : "trajectory-text"}
             title={[content.text, content.result].filter(Boolean).join(" → ")}
@@ -1818,27 +1812,6 @@ export function TrajectoryView({
       </tr>
     );
   };
-
-  /**
-   * 账本的一行（绘制计划的输入）：React key、它对应的**记录下标**（折叠摘要行是 `-1`）、
-   * 以及要画的元素。
-   */
-  interface LedgerRow {
-    key: string;
-    cellIndex: number;
-    node: ReactNode;
-  }
-
-  const allRows: LedgerRow[] = ledgerRows.map((row) => ({
-    key: row.key,
-    cellIndex: row.cellIndex,
-    node:
-      row.summary === "turn"
-        ? renderTurnSummary(turns[row.section], row.turn, tt)
-        : row.summary === "assistant"
-          ? renderAssistantSummary(row.record as TrajectoryCell, row.collapsedCalls ?? [], tt)
-          : renderRow(row.record as TrajectoryCell, turns[row.section], row.turnStart),
-  }));
 
   /**
    * 一轮收起时那一枚摘要行（官方 `request.collapsedSummary`）。
@@ -1930,6 +1903,154 @@ export function TrajectoryView({
     );
   }
 
+  return (
+    <div className="trajectory-view" role="region" aria-label={tt.title}>
+      <div className="trajectory-toolbar" role="toolbar" aria-label={tt.toolbarAria}>
+        <div className="trajectory-toolbar-actions">
+          {/* 时长开关：官方 `toolbar.duration`（按下 = 按真实耗时成条，未按下 = 等宽） */}
+          <button
+            className="btn btn-ghost"
+            aria-pressed={mode !== "sequence"}
+            title={mode === "sequence" ? tt.toolbarUseActualDuration : tt.toolbarUseEqualWidth}
+            onClick={() => {
+              const next: TrajectoryTimelineMode = mode === "sequence" ? "duration" : "sequence";
+              setMode(next);
+              writeDurationPreference(next);
+              // 换模式会换掉整套域坐标，旧选区在新坐标里没有意义（官方同款）
+              port.setRange(null);
+            }}
+          >
+            {tt.toolbarDuration}
+          </button>
+          <button
+            className="btn btn-ghost"
+            title={allTurnsCollapsed ? tt.toolbarExpandTurns : tt.toolbarCollapseTurns}
+            aria-pressed={allTurnsCollapsed}
+            disabled={collapsibleTurns.length === 0}
+            onClick={() => port.toggleAllTurns(collapsibleTurns)}
+          >
+            {tt.toolbarTurns}
+          </button>
+          <button
+            className="btn btn-ghost"
+            title={allCallsCollapsed ? tt.toolbarExpandCalls : tt.toolbarCollapseCalls}
+            aria-pressed={allCallsCollapsed}
+            disabled={collapsibleCalls.length === 0}
+            onClick={() => port.toggleAllCalls(collapsibleCalls)}
+          >
+            {tt.toolbarCalls}
+          </button>
+        </div>
+        <span className="trajectory-search">
+          <IconSearch size={12} />
+          <input
+            type="search"
+            aria-label={tt.toolbarSearch}
+            placeholder={tt.toolbarSearchPlaceholder}
+            value={query}
+            onChange={(event) => port.setQuery(event.target.value)}
+          />
+        </span>
+      </div>
+
+      {/*
+        时间线**无条件渲染**（官方 `TrajectoryView` 里它就是 `<TrajectoryTimeline>`，
+        不看有没有记录）：一条记录都没有时那是一条空态概览条——三条泳道与
+        「没有计时数据」那句提示还在，左端的「加载更早」也照旧按历史决定出不出。
+      */}
+      {model !== undefined ? (
+        <TrajectoryTimeline
+          port={port}
+          timeline={timeline}
+          mode={mode}
+          matchIndexes={matchIndexes}
+          hasOlder={model.hasOlder}
+          loadingEarlier={loadingEarlier}
+          onLoadEarlier={onLoadEarlier}
+          texts={tt}
+        />
+      ) : null}
+
+      <div className="trajectory-body">
+        <LedgerWindow
+          port={port}
+          ledgerRows={ledgerRows}
+          hasOlder={model?.hasOlder ?? false}
+          emptyText={model === undefined ? tt.loading : turns.length === 0 ? texts.trajectoryEmpty : undefined}
+          renderEntry={renderEntry}
+          historyRow={model?.hasOlder ? (
+            <tr className="trajectory-history-row">
+              <td colSpan={2}>
+                <button
+                  type="button"
+                  className="trajectory-history-load"
+                  disabled={loadingEarlier}
+                  title={loadingEarlier ? tt.loadingEarlier : tt.loadEarlier}
+                  onClick={onLoadEarlier}
+                >
+                  {loadingEarlier ? <Spinner size={11} /> : null}
+                  <span>{loadingEarlier ? tt.loadingEarlier : tt.loadEarlier}</span>
+                </button>
+              </td>
+            </tr>
+          ) : null}
+        />
+        {selectedCell && selectedRequestInfo === undefined ? (
+          <Inspector
+            cell={selectedCell}
+            texts={tt}
+            location={selectedLocation}
+            width={inspectorWidth}
+            onWidth={setInspectorWidth}
+            onClose={() => port.clearSelection()}
+            hierarchy={hierarchyFor(selectedCell)}
+            onOpenCall={openCallRecord}
+            onOpenRequestTiming={openRequestTimingFor(selectedCell)}
+          />
+        ) : null}
+        {selectedRequestInfo !== undefined ? (
+          <RequestInspector
+            // 换一个请求就重挂：页签态（含 `initialTab` 与 `hasOptions` 的回落）在组件内，
+            // 不重挂的话「请求计时」跳过来时那个初值不会重新采样
+            key={selectedRequestInfo.number}
+            request={selectedRequestInfo}
+            assistant={assistantForRequest(selectedRequestInfo)}
+            anchor={anchorCellForRequest(selectedRequestInfo)}
+            callCounts={trajectoryRequestCallCounts(requestCellsAll, selectedRequestInfo.number)}
+            texts={tt}
+            width={inspectorWidth}
+            onWidth={setInspectorWidth}
+            onClose={() => port.clearSelection()}
+            onOpenRecord={resultForRequest(selectedRequestInfo)}
+            initialTab={requestTab}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** 父视图更新时更换 renderEntry；仅滚动时复用重叠行，移出窗口即释放。 */
+const LedgerEntry = memo(function LedgerEntry({ row, renderEntry }: {
+  row: TrajectoryLedgerRow;
+  renderEntry: (row: TrajectoryLedgerRow) => ReactNode;
+}) {
+  return renderEntry(row);
+});
+
+/** 滚动和测量只更新账本，不让时间线和已打开的检查器跟着每一帧重绘。 */
+function LedgerWindow({
+  port, ledgerRows, hasOlder, emptyText, historyRow, renderEntry,
+}: {
+  port: TrajectoryInteraction;
+  ledgerRows: readonly TrajectoryLedgerRow[];
+  hasOlder: boolean;
+  emptyText: string | undefined;
+  historyRow: ReactNode;
+  renderEntry: (row: TrajectoryLedgerRow) => ReactNode;
+}) {
+  const uiScale = useUiScale();
+  const { reveal, record } = port.state;
   /**
    * 虚拟化（官方 `TrajectoryTable` 的同一套触发条件）：`records.length > 100`，或者
    * 上面还有更早的历史（那时滚动位置本来就不稳，索性一起走窗口）。
@@ -1938,7 +2059,7 @@ export function TrajectoryView({
    * 「窗口那一段 + 必须强留的行」按**位次**排好、用分段垫行补齐空隙，所以 DOM 里的
    * `data-cell-index` 严格递增、`scrollHeight` 与账本行数恒等。
    */
-  const virtualized = (model?.hasOlder ?? false) || allRows.length > VIRTUALIZATION_THRESHOLD;
+  const virtualized = hasOlder || ledgerRows.length > VIRTUALIZATION_THRESHOLD;
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   /**
@@ -1960,14 +2081,13 @@ export function TrajectoryView({
    * 绘制计划里——否则消费的那一刻目标行从 DOM 里消失，视口上方的布局突然少一行，
    * 用户会看到内容一跳。分段垫行保证它排在真实位次上，留着不花任何额外代价。
    */
-  const pinnedIndexes = useMemo(
-    () => [reveal?.index, record].filter((value): value is number => value !== undefined),
-    [reveal?.index, record],
-  );
-  const pinnedPositions = trajectoryRowPositions(allRows, pinnedIndexes);
+  const pinnedPositions = useMemo(() => {
+    const pinnedIndexes = [reveal?.index, record].filter((value): value is number => value !== undefined);
+    return trajectoryRowPositions(ledgerRows, pinnedIndexes);
+  }, [ledgerRows, reveal?.index, record]);
   const plan = trajectoryWindowPlan({
-    rowCount: allRows.length,
-    hasOlder: model?.hasOlder ?? false,
+    rowCount: ledgerRows.length,
+    hasOlder,
     scrollTop,
     viewportHeight,
     rowHeight: rowHeightPx,
@@ -1988,8 +2108,7 @@ export function TrajectoryView({
     const observer = new ResizeObserver(measure);
     observer.observe(ledger);
     return () => observer.disconnect();
-    // 账本容器在「没有记录」时整块不渲染，所以它出现 / 消失都要重挂观察
-  }, [port, turns.length === 0]);
+  }, [port]);
 
   /**
    * 按**实测**的行高校正估计值（窗口宽度与垫行高度都按它算）。
@@ -2060,161 +2179,35 @@ export function TrajectoryView({
   }, [scrollTop, port]);
 
   return (
-    <div className="trajectory-view" role="region" aria-label={tt.title}>
-      <div className="trajectory-toolbar" role="toolbar" aria-label={tt.toolbarAria}>
-        <div className="trajectory-toolbar-actions">
-          {/* 时长开关：官方 `toolbar.duration`（按下 = 按真实耗时成条，未按下 = 等宽） */}
-          <button
-            className="btn btn-ghost"
-            aria-pressed={mode !== "sequence"}
-            title={mode === "sequence" ? tt.toolbarUseActualDuration : tt.toolbarUseEqualWidth}
-            onClick={() => {
-              const next: TrajectoryTimelineMode = mode === "sequence" ? "duration" : "sequence";
-              setMode(next);
-              writeDurationPreference(next);
-              // 换模式会换掉整套域坐标，旧选区在新坐标里没有意义（官方同款）
-              port.setRange(null);
-            }}
-          >
-            {tt.toolbarDuration}
-          </button>
-          <button
-            className="btn btn-ghost"
-            title={allTurnsCollapsed ? tt.toolbarExpandTurns : tt.toolbarCollapseTurns}
-            aria-pressed={allTurnsCollapsed}
-            disabled={collapsibleTurns.length === 0}
-            onClick={() => port.toggleAllTurns(collapsibleTurns)}
-          >
-            {tt.toolbarTurns}
-          </button>
-          <button
-            className="btn btn-ghost"
-            title={allCallsCollapsed ? tt.toolbarExpandCalls : tt.toolbarCollapseCalls}
-            aria-pressed={allCallsCollapsed}
-            disabled={collapsibleCalls.length === 0}
-            onClick={() => port.toggleAllCalls(collapsibleCalls)}
-          >
-            {tt.toolbarCalls}
-          </button>
-        </div>
-        <span className="trajectory-search">
-          <IconSearch size={12} />
-          <input
-            type="search"
-            aria-label={tt.toolbarSearch}
-            placeholder={tt.toolbarSearchPlaceholder}
-            value={query}
-            onChange={(event) => port.setQuery(event.target.value)}
-          />
-        </span>
-      </div>
-
-      {/*
-        时间线**无条件渲染**（官方 `TrajectoryView` 里它就是 `<TrajectoryTimeline>`，
-        不看有没有记录）：一条记录都没有时那是一条空态概览条——三条泳道与
-        「没有计时数据」那句提示还在，左端的「加载更早」也照旧按历史决定出不出。
-      */}
-      {model !== undefined ? (
-        <TrajectoryTimeline
-          port={port}
-          timeline={timeline}
-          mode={mode}
-          matchIndexes={matchIndexes}
-          hasOlder={model.hasOlder}
-          loadingEarlier={loadingEarlier}
-          onLoadEarlier={onLoadEarlier}
-          texts={tt}
-        />
-      ) : null}
-
-      <div className="trajectory-body">
-        {/*
-          账本滚动容器。`onScroll` 只记一个数（窗口按它算），**不做节流**：一次滚动里
-          真正贵的是下面那一堆行的重建，而它本来就跟着窗口切片走——节流反而会让
-          「滚到哪儿了」与「画的是哪一段」错开一帧，出现一片空白。
-        */}
-        <div
-          className="trajectory-ledger"
-          ref={port.ledger}
-          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-        >
-          {model === undefined ? (
-            <div className="popover-empty">{tt.loading}</div>
-          ) : turns.length === 0 ? (
-            <div className="popover-empty">{texts.trajectoryEmpty}</div>
-          ) : (
-            <table className="trajectory-table">
-              <colgroup>
-                <col className="trajectory-col-event" />
-                <col className="trajectory-col-content" />
-              </colgroup>
-              <tbody>
-                {/* 「加载更早的历史」：官方把这一行放在账本**最上面**，与时间线左端
-                    那个 `…` 是同一个动作——两者都走会话页那条取历史的链路。 */}
-                {model.hasOlder ? (
-                  <tr className="trajectory-history-row">
-                    <td colSpan={2}>
-                      <button
-                        type="button"
-                        className="trajectory-history-load"
-                        disabled={loadingEarlier}
-                        title={loadingEarlier ? tt.loadingEarlier : tt.loadEarlier}
-                        onClick={onLoadEarlier}
-                      >
-                        {loadingEarlier ? <Spinner size={11} /> : null}
-                        <span>{loadingEarlier ? tt.loadingEarlier : tt.loadEarlier}</span>
-                      </button>
-                    </td>
+    <div
+      className="trajectory-ledger"
+      ref={port.ledger}
+      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+    >
+      {emptyText !== undefined ? (
+        <div className="popover-empty">{emptyText}</div>
+      ) : (
+        <table className="trajectory-table">
+          <colgroup>
+            <col className="trajectory-col-event" />
+            <col className="trajectory-col-content" />
+          </colgroup>
+          <tbody>
+            {historyRow}
+            {plan.items.map((item, position) => {
+              if (item.kind === "pad") {
+                return (
+                  <tr key={`pad-${position}`} className="trajectory-virtual-pad" aria-hidden>
+                    <td colSpan={2} style={{ height: item.rows * rowHeightPx }} />
                   </tr>
-                ) : null}
-                {/* 绘制计划：行按位次升序，被切掉的那几段各垫一行（高度 = 行数 × 行高）。
-                    垫行是空的高度占位，不带任何交互，也不带 `data-cell-index`。 */}
-                {plan.items.map((item, position) =>
-                  item.kind === "pad" ? (
-                    <tr key={`pad-${position}`} className="trajectory-virtual-pad" aria-hidden>
-                      <td colSpan={2} style={{ height: item.rows * rowHeightPx }} />
-                    </tr>
-                  ) : (
-                    <Fragment key={allRows[item.index]?.key ?? `row-${item.index}`}>
-                      {allRows[item.index]?.node}
-                    </Fragment>
-                  ),
-                )}
-              </tbody>
-            </table>
-          )}
-        </div>
-        {selectedCell && selectedRequestInfo === undefined ? (
-          <Inspector
-            cell={selectedCell}
-            texts={tt}
-            location={selectedLocation}
-            width={inspectorWidth}
-            onWidth={setInspectorWidth}
-            onClose={() => port.clearSelection()}
-            hierarchy={hierarchyFor(selectedCell)}
-            onOpenCall={openCallRecord}
-            onOpenRequestTiming={openRequestTimingFor(selectedCell)}
-          />
-        ) : null}
-        {selectedRequestInfo !== undefined ? (
-          <RequestInspector
-            // 换一个请求就重挂：页签态（含 `initialTab` 与 `hasOptions` 的回落）在组件内，
-            // 不重挂的话「请求计时」跳过来时那个初值不会重新采样
-            key={selectedRequestInfo.number}
-            request={selectedRequestInfo}
-            assistant={assistantForRequest(selectedRequestInfo)}
-            anchor={anchorCellForRequest(selectedRequestInfo)}
-            callCounts={trajectoryRequestCallCounts(requestCellsAll, selectedRequestInfo.number)}
-            texts={tt}
-            width={inspectorWidth}
-            onWidth={setInspectorWidth}
-            onClose={() => port.clearSelection()}
-            onOpenRecord={resultForRequest(selectedRequestInfo)}
-            initialTab={requestTab}
-          />
-        ) : null}
-      </div>
+                );
+              }
+              const row = ledgerRows[item.index];
+              return row && <LedgerEntry key={row.key} row={row} renderEntry={renderEntry} />;
+            })}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
