@@ -29,8 +29,8 @@
  */
 import type { ChatState } from "../shared/chat";
 
-/** 连接条的四种形态：三类状态 + 「整条不渲染」。 */
-export type ConnectKind = "hidden" | "connecting" | "stopped" | "error";
+/** 连接条的五种形态：三类状态、「已连接但服务没有响应」、「整条不渲染」。 */
+export type ConnectKind = "hidden" | "unresponsive" | "connecting" | "stopped" | "error";
 
 /**
  * 连接条上可能出现的按钮（**顺序即渲染顺序**，由 `connectViewOf` 排好）。
@@ -46,6 +46,7 @@ export type ConnectButtonId =
   | "startDesktop"
   | "connectDesktop"
   | "restartInternal"
+  | "openDesktop"
   | "enterToken"
   | "showLogs";
 
@@ -103,6 +104,11 @@ export interface ConnectTexts {
   /** 已在跑 → 「连接 DSH 桌面端」。 */
   connectDesktop: string;
   restartInternal: string;
+  /** 服务没有响应时：把桌面端窗口叫到前面，让用户在那里退出重开。 */
+  openDesktop: string;
+  unresponsiveInternal: string;
+  unresponsiveDesktop: string;
+  unresponsiveServer: string;
   externalDisabledHint: string;
   enterToken: string;
   stopReconnect: string;
@@ -115,6 +121,11 @@ export interface ConnectTexts {
  */
 function internalAlive(state: ChatState): boolean {
   return state.internalRunning === true || state.internalControlled === true;
+}
+
+/** 重启会中断所有共享窗口的任务，单靠进程探测不能授权。 */
+function canRestartInternal(state: ChatState): boolean {
+  return state.internalConfigured !== false && state.internalControlled === true;
 }
 
 /** 连接条那行字：按钮态的**两轴短语**（「内部 DSH：未运行 · 外部 DSH：可达」）。 */
@@ -156,9 +167,36 @@ function connectingText(state: ChatState, texts: ConnectTexts, detail: string | 
 }
 
 /**
+ * 已连接但服务没有响应：按「这条连接是谁家的、本窗口能对它做什么」给动作。
+ *
+ * - 本窗口持有内部控制连接 → 可以重启（与按钮态同一条门禁）；
+ * - 桌面端 → 扩展不管它的进程，只能把它的窗口叫到前面，由用户退出重开；
+ * - 其余（外部、没有控制连接的内部）→ 没有可做的，只说明会自动继续。
+ */
+function unresponsiveView(state: ChatState, texts: ConnectTexts, logButton: ConnectButton): ConnectView {
+  if (canRestartInternal(state)) {
+    return {
+      kind: "unresponsive",
+      text: texts.unresponsiveInternal,
+      buttons: [{ id: "restartInternal", label: texts.restartInternal, icon: "refresh", variant: "primary" }, logButton],
+    };
+  }
+  if (state.desktopConnected === true) {
+    return {
+      kind: "unresponsive",
+      text: texts.unresponsiveDesktop,
+      buttons: [{ id: "openDesktop", label: texts.openDesktop, icon: null, variant: "plain" }, logButton],
+    };
+  }
+  return { kind: "unresponsive", text: texts.unresponsiveServer, buttons: [logButton] };
+}
+
+/**
  * 连接条的全部结论：**三类状态 + 文案 + 按钮集合**（见文件头的口径）。
  *
  * - `ready`（连上了）→ `kind: "hidden"`：整条不渲染（就绪时不该占位置）；
+ *   唯一的例外是服务持续没有响应（`serverUnresponsive`）→ `kind: "unresponsive"`：
+ *   连接没断，所以不给连接 / 停止按钮，只给本窗口确实能做的恢复动作 + 查看日志；
  * - `connecting`（首轮、掉线重试、外部地址的等待）→ 目标 + 阶段写在文案里，
  *   有详情时详情优先；按钮只有「停止连接」+「查看日志」；
  * - `error`（启动类 / 认证类失败，**要用户动作**）与 `stopped`（按钮态：没连也没在试）
@@ -172,14 +210,6 @@ export function connectViewOf(
   texts: ConnectTexts,
   resolve: (text: string) => string,
 ): ConnectView {
-  if (state.connection === "ready") return { kind: "hidden", text: "", buttons: [] };
-
-  const connecting = state.connection === "connecting";
-  const internalRunning = internalAlive(state);
-  const externalConfigured = state.externalState !== "unconfigured";
-  // 详情优先：`error` 或是连接中被判定"连不上"时，原因是用户最需要看的东西
-  const detail = state.connectionDetail ? resolve(state.connectionDetail) : undefined;
-  const text = connecting ? connectingText(state, texts, detail) : (detail ?? statusText(state, texts));
   // **恒显**的日志入口：每一档都可能是"连不上但说不清"
   const logButton: ConnectButton = {
     id: "showLogs",
@@ -188,6 +218,19 @@ export function connectViewOf(
     variant: "ghost",
     miniHide: true,
   };
+
+  if (state.connection === "ready") {
+    return state.serverUnresponsive === true
+      ? unresponsiveView(state, texts, logButton)
+      : { kind: "hidden", text: "", buttons: [] };
+  }
+
+  const connecting = state.connection === "connecting";
+  const internalRunning = internalAlive(state);
+  const externalConfigured = state.externalState !== "unconfigured";
+  // 详情优先：`error` 或是连接中被判定"连不上"时，原因是用户最需要看的东西
+  const detail = state.connectionDetail ? resolve(state.connectionDetail) : undefined;
+  const text = connecting ? connectingText(state, texts, detail) : (detail ?? statusText(state, texts));
 
   if (connecting) {
     // 连接中**唯一**的主动作：停下来由用户说了算（重连没有总超时）。
@@ -261,8 +304,7 @@ export function connectViewOf(
           },
     );
   }
-  // 重启会打断所有共享窗口；单靠进程探测不能授权。
-  if (internalConfigured && state.internalControlled === true) {
+  if (canRestartInternal(state)) {
     buttons.push({ id: "restartInternal", label: texts.restartInternal, icon: "refresh", variant: "plain" });
   }
   buttons.push(logButton);
