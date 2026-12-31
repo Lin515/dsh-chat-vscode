@@ -716,3 +716,35 @@
     animation: none;
   }
 }
+
+/* ---------- 选中正文后的横排小条 ---------- */
+
+/* 视口定位：正文会滚、会裁，小条挂在根部，坐标由 `SelectionBar.tsx` 给。 */
+:root[data-look="claude-code"] .selection-bar {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  gap: calc(1 * var(--dp));
+  max-width: calc(100vw - 8 * var(--dp));
+  padding: calc(2 * var(--dp));
+  border: 1px solid var(--cc-hairline-strong);
+  border-radius: calc(8 * var(--dp));
+  background: var(--vscode-menu-background, var(--editor-bg));
+  color: var(--vscode-menu-foreground, var(--fg));
+  box-shadow: 0 calc(2 * var(--dp)) calc(8 * var(--dp)) var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+  user-select: none;
+}
+
+:root[data-look="claude-code"] .selection-bar-item {
+  min-width: 0;
+  padding: calc(3 * var(--dp)) calc(10 * var(--dp));
+  border-radius: calc(6 * var(--dp));
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-look="claude-code"] .selection-bar-item:is(:hover, :focus-visible) {
+  background: var(--cc-hairline);
+}

@@ -827,6 +827,8 @@ export interface Texts {
   copied: string;
   /** 正文右键菜单第二项：把选中文字以引用块插进输入框（引用自己占整行）。 */
   quoteSelection: string;
+  /** 选中正文后的横排小条的无障碍名。 */
+  selectionActions: string;
   /** 复制图片失败（跨域图污染画布 / 剪贴板写不进去）——界面自产的提示。 */
   imageCopyFailed: string;
   /** 图片右键菜单第二项：另存到用户选的路径（宿主弹保存对话框）。 */

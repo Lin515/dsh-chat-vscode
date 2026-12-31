@@ -221,6 +221,7 @@ const entries = {
   "build/picker-focus.test.mjs": "scripts/pickerFocus.test.ts",
   "build/model-search.test.mjs": "scripts/modelSearch.test.ts",
   "build/path-insert.test.mjs": "scripts/pathInsert.test.ts",
+  "build/selection-bar.test.mjs": "scripts/selectionBar.test.ts",
   "build/context-menu.test.mjs": "scripts/contextMenu.test.ts",
   "build/image-files.test.mjs": "scripts/imageFiles.test.ts",
   "build/path-display.test.mjs": "scripts/pathDisplay.test.ts",

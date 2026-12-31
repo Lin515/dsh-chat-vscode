@@ -160,6 +160,7 @@
 - [moreActions.test.ts](<moreActions.test.ts>) — 顶栏更多操作菜单的入口、路由与键盘交互回归。
 - [moreActionsBrowser.tsx](<moreActionsBrowser.tsx>) — 在离线浏览器中挂载更多操作菜单并记录动作。
 - [connectView.test.ts](<connectView.test.ts>) — 连接条三类状态、文案与按钮矩阵。
+- [selectionBar.test.ts](<selectionBar.test.ts>) — Claude Code 样式的选区小条：落点、选区比较、右键去向与挂载条件。
 - [contextMenu.test.ts](<contextMenu.test.ts>) — 会话右键菜单判据、「引用」落点算术、保存建议文件名；真实快捷复制处理器覆盖 Ctrl / Cmd、跨消息空白换行保真、编辑焦点、修饰键、组字、重复与已处理事件、选区包含性和空选区让路。
 - [nodeCopy.test.ts](<nodeCopy.test.ts>) / [nodeCopyBrowser.tsx](<nodeCopyBrowser.tsx>) — 独立 jsdom realm 点击生产节点按钮，核验思考 / 注入 / 技能 / 命令 / 提示 / 未知块、审批 / 待答问卷 / 计划 / 计划记录的复制载荷、空内容让路、助手只在轮尾复制最后一段正文（中间正文不挂按钮、不跨工具拼接）、用户整条复制与流式选区冻结渲染。可同入口在 Chromium 运行；不连接真实 DSH、不验证系统剪贴板。
 - [copyFeedback.test.ts](<copyFeedback.test.ts>) — 复制反馈收口：`copy` 帧只有一个发射点、所有复制按钮都走同一个 `CopyButton`（图标按钮、无文字标签）并逐文件清点数量（含助手轮尾、内容节点、交互卡与既有工具 / diff / 代码入口）、1s 状态机只在 `copyFeedback.ts`；非按钮入口（右键菜单 / 选区快捷键）提示的落点、替换、自动消失与样式约束（提示层只闪对勾、不抢指针、压过右键菜单、动画时长等于 `COPIED_MS`、成功态特异性能压过容器的 Muted 色）。

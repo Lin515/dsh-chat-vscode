@@ -5,6 +5,7 @@ import { copyText, flashCopied } from "./copyFeedback";
 import { copyImageElement } from "./imageClipboard";
 import { imageCopyFailureSession, reportImageCopyFailure } from "./imageCopyFailure";
 import { resetImagePreviewView } from "./imagePreview";
+import { openSelectionBar } from "./selectionBar";
 import type { Action } from "./state";
 import type { Texts } from "./texts";
 
@@ -35,7 +36,8 @@ import type { Texts } from "./texts";
  *    吃掉它等于把粘贴删掉）；
  * 2. **图片**（缩略图 / 原图浮层 / 正文与子代理记录里的图）→ 自绘「复制 / 保存」；
  *    原图浮层里再加一条「复原」（把缩放与平移清零，见 `imagePreview.ts`）；
- * 3. **会话正文区里有选中的文字** → 自绘「复制 / 引用」；
+ * 3. **会话正文区里有选中的文字** → 自绘「复制 / 引用」（Claude Code 样式改开
+ *    选区上方的横排小条，见 `selectionBar.ts`）；
  * 4. **右键落点压在选中的文字上** → 放行原生菜单（那里有真正有用的 Copy）；
  * 5. 其余一切（正文区里没选区、头部、历史抽屉、子代理 / 后台任务面板、轨迹页……）
  *    → 拦掉，什么都不弹。
@@ -301,6 +303,12 @@ export function usePageContextMenu(dispatch: (action: Action) => void, texts: Te
             },
           ],
         });
+        return;
+      }
+
+      // Claude Code 样式：右键与选中后自动弹出的是同一个横排小条
+      if (openSelectionBar(event.clientX)) {
+        closeContextMenu();
         return;
       }
 

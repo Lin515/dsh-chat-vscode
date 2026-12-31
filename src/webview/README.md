@@ -80,6 +80,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [subagentTiming.ts](<subagentTiming.ts>) — 子代理累计耗时与最近一轮边界（运行用当前时刻、停止只到 `through`、旧版缺字段只说累计）；悬停提示的详情时钟可与行尾分开（`detailNow`），见目录行 `SubagentCatalogRow`。
 - [subagentTree.ts](<subagentTree.ts>) — 标题清单的界面读法：当前会话的多层后代计数与当前节点定位。
 - [contextMenu.ts](<contextMenu.ts>) — 原生 / 自绘右键判据与会话选区 Ctrl+C / Cmd+C 的宿主复制桥；编辑区快捷键让路，复制成功在触发点闪一条提示，见[右键设计](<../../docs/design-context-menu.md>)。
+- [selectionBar.ts](<selectionBar.ts>) — Claude Code 样式的选区小条：落点计算、选区比较与右键接入口，见[右键设计](<../../docs/design-context-menu.md>)。
 - [nodeOpen.ts](<nodeOpen.ts>) — 消息持有的节点展开态。
 - [writePreview.ts](<writePreview.ts>) — 仅 write 参数的增量 JSON 语法与原文解码投影；身份／参数替换重置，无效参数安全回退，保留原始输入。
 - [modifierHeld.ts](<modifierHeld.ts>) — 全局 Alt / Ctrl / Cmd 按住状态 → 根元素 `is-modifier-held` 类（可打开文件节点的路径下划线提示）；指针事件补键盘焦点缺席，失焦 / 页面隐藏清理。

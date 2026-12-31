@@ -16,13 +16,22 @@ contextMenuKind 按下表优先级判断：
 |---|---|
 | input / textarea / contenteditable | 放原生菜单；自绘不能替代粘贴 |
 | 图片（缩略图、原图、正文或子代理记录） | 自绘「复制 / 保存」；原图浮层另加「复原」 |
-| 会话正文区内有选中文字 | 自绘「复制 / 引用」 |
+| 会话正文区内有选中文字 | 自绘「复制 / 引用」；Claude Code 样式改开选区小条（见下） |
 | 其它区域的落点压在自己的选区上 | 放原生菜单，允许复制选区 |
 | 其余 | preventDefault，不弹菜单 |
 
 正文选区必须两端都在 `.chat-scroll`（chatSelectionText）。其它区域用 selectionCovers(target) / Range.intersectsNode 判断落点，不能因正文别处有选区就放行。选区文本按原生 `Selection.toString()` 读取；公式的 MathML / annotation 副本可能进入文本，属本次接受的边界，不做数学选区去重。
 
 「引用」由 composerCompletion.quoteBlock 把选区插成整行 Markdown 引用块，不自动发送：需要时前补换行，后补换行使光标落在块外。
+
+## 选区小条（Claude Code 样式）
+
+`dshChat.interfaceStyle` 为 `claude-code` 时，选完正文就在选区上方弹出横排的「引用 / 复制」，右键开的也是它；默认样式不挂载，仍是上面的右键菜单。浮层见[SelectionBar.tsx](<../src/webview/components/SelectionBar.tsx>)，落点与右键接入口见[selectionBar.ts](<../src/webview/selectionBar.ts>)。
+
+- **出现**：松开鼠标左键，或 Shift + 方向键选完松开 Shift。选区与按下鼠标前相同则不出现：点按钮不会清掉选区，不该每点一次又弹一次。单击已有选区时浏览器在 mouseup 之后才清掉它，因此晚一拍再读。
+- **落点**：上方优先，放不下到下方，两头都放不下时贴正文区上沿；横向以鼠标居中并推回正文区内。
+- **收起**：点别处、滚轮、选区变化、ESC、改窗口大小、窗口失焦。流式输出的自动跟随也会触发 scroll，那时只重算位置，选区滚出正文区才收起。
+- 不抢焦点、不清选区；选区范围仍由 `chatSelectionText` 判断，动作与右键菜单相同。
 
 ## 会话选区快捷复制
 
@@ -72,6 +81,7 @@ contextMenuKind 按下表优先级判断：
 
 ## 回归
 
+- [selectionBar.test.ts](<../scripts/selectionBar.test.ts>)：小条落点、选区比较、两种样式的右键去向与挂载条件。
 - [contextMenu.test.ts](<../scripts/contextMenu.test.ts>)：判定矩阵、引用落点、建议文件名；调用真实快捷复制处理器，覆盖 Ctrl / Cmd、跨消息空白换行保真、编辑焦点、组合键、组字、重复事件、选区包含性与空选区让路。
 - [copyFeedback.test.ts](<../scripts/copyFeedback.test.ts>)：`copy` 帧唯一发射点、复制按钮与 `CopyButton` / `IconCopyButton` 的清点、状态机只有一份，以及非按钮入口提示的落点、替换与自动消失。
 - [nodeCopy.test.ts](<../scripts/nodeCopy.test.ts>) / [nodeCopyBrowser.tsx](<../scripts/nodeCopyBrowser.tsx>)：在离线 DOM 中点击生产组件，核验新增节点、待答卡、计划记录、工具前后两段正文、用户整条与流式选区冻结快照的 copy 帧；不声称验证系统剪贴板。

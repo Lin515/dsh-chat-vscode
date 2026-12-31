@@ -1587,6 +1587,8 @@ export const MESSAGES = {
   copied: { zh: "已复制到剪贴板", en: "Copied to clipboard" },
   // 会话正文右键菜单的两条（自绘，见 `webview/contextMenu.ts`）
   quoteSelection: { zh: "引用", en: "Quote" },
+  /** 选中正文后的横排小条（Claude Code 样式）的无障碍名。 */
+  selectionActions: { zh: "选中的文字", en: "Selected text" },
   // 复制图片失败：跨域图污染画布、剪贴板被占、浏览器不给写——都在界面里判，宿主不知情
   imageCopyFailed: { zh: "复制图片失败", en: "Could not copy the image" },
   // 图片右键菜单的「保存」与它的失败提示（成功不提示：路径是用户自己选的）
