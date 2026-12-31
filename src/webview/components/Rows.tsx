@@ -62,7 +62,7 @@ import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
 import { ToolDetails } from "./ToolDetails";
 import { ExtraToolBody } from "./ExtraTools";
 import { IoSection, ToolSection } from "./ToolLayout";
-import { ProgramCallBody, latestRunningSubCall, subCallProgress, subCallTitle } from "./PtcProgram";
+import { ProgramCallBody, subCallProgress, subCallTitle } from "./PtcProgram";
 import {
   describeToolName,
   genericToolRow,
@@ -71,7 +71,7 @@ import {
   toolRowTitle,
   toolTodoDetail,
 } from "../toolRowDisplay";
-import { sharedSubCallActivity } from "../../shared/ptcActivity";
+import { isToolActive, latestRunningTool, sharedSubCallActivity } from "../../shared/ptcActivity";
 import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
@@ -202,7 +202,7 @@ function ToolRowContent({
   const { body: fileOpen } = useFileOpenPorts();
   const { icon: defaultIcon, iconClass, verb } = describeToolName(tool.name, texts);
   const outputRef = useRef<HTMLDivElement>(null);
-  const running = tool.status === "running" || tool.status === "pending";
+  const running = isToolActive(tool);
   const stopped = tool.status === "stopped";
   // 运行中：每秒跳一次的实时耗时（协议没有工具进度事件，这是「还在跑」的唯一活证据）
   const elapsed = useElapsed(tool.startedAt ?? tool.endedAt, running);
@@ -457,7 +457,9 @@ function ToolRowContent({
   );
   const programActivity = isProgram ? sharedSubCallActivity(directSubCalls) : undefined;
   const programProgress = isProgram ? subCallProgress(directSubCalls) : undefined;
-  const runningSub = isProgram && running && !open ? latestRunningSubCall(directSubCalls) : undefined;
+  const runningSub = isProgram && running && !open
+    ? directSubCalls.reduce<ToolCallView | undefined>(latestRunningTool, undefined)
+    : undefined;
   const runningSubTitle = runningSub ? subCallTitle(runningSub, texts) : undefined;
   const rowTitleNode = isProgram && programProgress ? (
     <>
@@ -738,20 +740,15 @@ function ToolRowContent({
   // PTC 子调用详情只拿工具正文分区，外层提供唯一的 `.row-body.tool-detail`。
   if (sectionsOnly) return bodySections;
 
-  const subDetailNode: NodeOpenPort = {
-    open: true,
-    openedWhileActive: node.openedWhileActive,
-    setOpen: () => {},
-  };
   const programBody = isProgram ? (
     <ProgramCallBody
       subCalls={subCalls}
       filesFor={filesFor}
-      renderDetail={(sub) => (
+      renderDetail={(sub, openedWhileActive) => (
         <ToolRow
           key={sub.id}
           tool={sub}
-          node={subDetailNode}
+          node={{ open: true, openedWhileActive, setOpen: () => {} }}
           sectionsOnly
           questionBatch={questionBatch}
           sessionId={sessionId}

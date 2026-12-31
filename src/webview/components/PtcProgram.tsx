@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ToolCallView } from "../../shared/chat";
+import { isToolActive } from "../../shared/ptcActivity";
 import { consumeEscape } from "../escapeOwner";
 import { splitPath } from "../pathDisplay";
 import { useTexts, type Texts } from "../texts";
@@ -28,19 +29,9 @@ export function subCallProgress(subCalls: readonly ToolCallView[]): SubCallProgr
   let failed = 0;
   for (const sub of subCalls) {
     if (sub.status === "error") failed += 1;
-    if (sub.status !== "running" && sub.status !== "pending") completed += 1;
+    if (!isToolActive(sub)) completed += 1;
   }
   return { total: subCalls.length, completed, failed };
-}
-
-/** 并发子树按先序排列，清单末项不一定是最后启动的调用。 */
-export function latestRunningSubCall(subCalls: readonly ToolCallView[]): ToolCallView | undefined {
-  let latest: ToolCallView | undefined;
-  for (const sub of subCalls) {
-    if (sub.status !== "running" && sub.status !== "pending") continue;
-    if (!latest || (sub.startedAt ?? 0) >= (latest.startedAt ?? 0)) latest = sub;
-  }
-  return latest;
 }
 
 function firstLine(text: string): string {
@@ -65,7 +56,7 @@ export function subCallTitle(sub: ToolCallView, texts: Texts) {
 }
 
 function statusOf(sub: ToolCallView, texts: Texts): { text: string; tone: "running" | "error" | "stopped" } | undefined {
-  if (sub.status === "running" || sub.status === "pending") return { text: texts.ptcStatusRunning, tone: "running" };
+  if (isToolActive(sub)) return { text: texts.ptcStatusRunning, tone: "running" };
   if (sub.status === "error") return { text: texts.ptcStatusFailed, tone: "error" };
   if (sub.status === "stopped") return { text: texts.ptcStatusStopped, tone: "stopped" };
   return undefined;
@@ -85,7 +76,7 @@ function SubTarget({ value, title = value }: { value: string; title?: string }) 
 function metaOf(sub: ToolCallView, now: number): string {
   if (sub.readLines !== undefined) return `${sub.readLines.start}–${sub.readLines.end}`;
   if (sub.startedAt !== undefined && sub.endedAt !== undefined) return formatDuration(sub.endedAt - sub.startedAt);
-  if (sub.startedAt !== undefined && (sub.status === "running" || sub.status === "pending")) {
+  if (sub.startedAt !== undefined && isToolActive(sub)) {
     return formatDuration(Math.max(0, now - sub.startedAt));
   }
   return "";
@@ -98,10 +89,12 @@ export function ProgramCallBody({
 }: {
   subCalls: readonly ToolCallView[];
   filesFor: (subCall: ToolCallView) => ToolRowFiles;
-  renderDetail: (subCall: ToolCallView) => ReactNode;
+  renderDetail: (subCall: ToolCallView, openedWhileActive: boolean) => ReactNode;
 }) {
   const texts = useTexts();
-  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  // 每次进入详情重新判断贴底意图；子调用结算只更新正文，不改变打开时的意图。
+  const [selection, setSelection] = useState<{ id: string; openedWhileActive: boolean }>();
+  const selectedId = selection?.id;
   const selectedIndex = selectedId === undefined ? -1 : subCalls.findIndex((sub) => sub.id === selectedId);
   const selected = selectedIndex >= 0 ? subCalls[selectedIndex] : undefined;
   const listRef = useRef<HTMLDivElement>(null);
@@ -119,7 +112,7 @@ export function ProgramCallBody({
     if (selectedId === undefined) return;
     focusRowIdRef.current = selectedId;
     restoreScrollRef.current = savedScrollRef.current;
-    setSelectedId(undefined);
+    setSelection(undefined);
   };
 
   useEffect(() => {
@@ -150,16 +143,18 @@ export function ProgramCallBody({
     }
   }, [selected]);
 
-  const openDetail = (id: string) => {
-    savedScrollRef.current = listRef.current?.scrollTop ?? 0;
-    focusBackRef.current = true;
-    setSelectedId(id);
+  const openDetail = (sub: ToolCallView) => {
+    if (listRef.current) {
+      savedScrollRef.current = listRef.current.scrollTop;
+      focusBackRef.current = true;
+    }
+    setSelection({ id: sub.id, openedWhileActive: isToolActive(sub) });
   };
 
   const stepDetail = (delta: number) => {
     const next = subCalls[selectedIndex + delta];
     if (selectedIndex < 0 || next === undefined) return;
-    setSelectedId(next.id);
+    openDetail(next);
   };
 
   const selectedTitle = models[selectedIndex];
@@ -171,7 +166,7 @@ export function ProgramCallBody({
       {selectedTitle?.target ? <SubTarget value={selectedTitle.target} title={title} /> : null}
     </>
   );
-  return selected ? (
+  return selected && selection ? (
     <>
       <div
         className="ptc-sub-detail-bar"
@@ -222,7 +217,7 @@ export function ProgramCallBody({
           <IconChevronRight size={14} />
         </button>
       </div>
-      {renderDetail(selected)}
+      {renderDetail(selected, selection.openedWhileActive)}
     </>
   ) : (
     <ToolSection className="ptc-sub-list-section" bodyClassName="ptc-sub-list-body" bodyRef={listRef}>
@@ -234,7 +229,7 @@ export function ProgramCallBody({
           const single = files?.single;
           const status = statusOf(sub, texts);
           const meta = metaOf(sub, now);
-          const rowRunning = sub.status === "running" || sub.status === "pending";
+          const rowRunning = isToolActive(sub);
           return (
             <li key={sub.id}>
               <button
@@ -244,7 +239,7 @@ export function ProgramCallBody({
                 data-ptc-subcall-id={sub.id}
                 data-ptc-subcall-status={sub.status}
                 onClick={(event) => {
-                  if (!files?.tryOpen(event)) openDetail(sub.id);
+                  if (!files?.tryOpen(event)) openDetail(sub);
                 }}
               >
                 <span className={`ptc-sub-icon node-icon ${model.iconClass}${rowRunning ? " icon-glow" : ""}`} aria-hidden="true">

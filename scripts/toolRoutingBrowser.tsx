@@ -187,12 +187,13 @@ export function run(wire: string): void {
     const { active, done } = samples.program;
     const texts = dictionaryFor(locale);
     let open = false;
+    let openedWhileActive = false;
     let tool = active;
     let skillPaths: ReadonlyMap<string, string> | undefined;
     function render() {
       root.render(<LocaleContext.Provider value={locale}><TextsContext.Provider value={texts}>
-        <ToolRow key={tool.id} tool={tool} skillPaths={skillPaths} node={{ open, openedWhileActive: false,
-          setOpen: next => { open = next; render(); },
+        <ToolRow key={tool.id} tool={tool} skillPaths={skillPaths} node={{ open, openedWhileActive,
+          setOpen: (next, running) => { open = next; openedWhileActive = next && !!running; render(); },
         }} />
       </TextsContext.Provider></LocaleContext.Provider>);
     }
@@ -208,6 +209,30 @@ export function run(wire: string): void {
       host.querySelectorAll(".row-body.tool-detail").length === 1, "子调用不能再套一个工具节点");
     flushSync(render);
     check(host.textContent?.includes("b.ts") && !host.querySelector(".row-body"), "收起时仍显示当前动作");
+    // jsdom 不做布局，赋予非零滚动高度来区分分区的初始置顶与贴底。
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: () => 500 });
+    try {
+      click("button.row-head");
+      click(".ptc-sub-row");
+      const readTop = () => host.querySelector<HTMLElement>(".tool-card.is-read .tool-card-body")?.scrollTop;
+      const outputTop = () => [...host.querySelectorAll<HTMLElement>(".io-body")]
+        .find(body => body.textContent?.includes("missing source"))?.scrollTop;
+      check(openedWhileActive && readTop() === 0, "程序运行中打开，已完成的子项仍从顶部读起");
+      // 模拟强制展开时根节点没有手动打开记录，切到在途子项后仍要记住贴底。
+      openedWhileActive = false;
+      flushSync(render);
+      click(".ptc-sub-next");
+      tool = done;
+      flushSync(render);
+      check(outputTop() === 500, "切到在途子项，结算后新出现的输出贴底");
+      click(".ptc-sub-prev");
+      click(".ptc-sub-next");
+      check(outputTop() === 0, "重新进入已完成的子项时重置贴底意图");
+      click("button.row-head");
+    } finally {
+      Object.defineProperty(Element.prototype, "scrollHeight", height);
+    }
     tool = done;
     flushSync(render);
     check(tool.status === "ok" && host.textContent?.includes("Inspect sources"), "子调用失败不覆盖程序描述或状态");

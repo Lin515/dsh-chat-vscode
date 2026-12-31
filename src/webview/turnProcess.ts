@@ -1,4 +1,5 @@
 import type { MessageView, Segment, ToolCallView } from "../shared/chat";
+import { latestRunningTool } from "../shared/ptcActivity";
 import { completeToolArgs } from "../shared/toolCard";
 import {
   stepRunsGrouped,
@@ -282,11 +283,8 @@ export function summarizeProcess(
 ): ProcessActivitySummary {
   const counts = new Map<ProcessActivity, number>();
   const seenCalls = new Set<string>();
-  let running: RunningProcessActivity | undefined;
-  let preparing = false;
   let runningDetail = "";
   let liveTool: ToolCallView | undefined;
-  let runningTime = -Infinity;
   let toolCount = 0;
   let contextCount = 0;
 
@@ -296,17 +294,7 @@ export function summarizeProcess(
     toolCount += 1;
     const kind = processActivityOf(tool.name);
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
-    if (tool.status === "running" || tool.status === "pending") {
-      const startedAt = typeof tool.startedAt === "number" && Number.isFinite(tool.startedAt)
-        ? tool.startedAt
-        : -Infinity;
-      if (startedAt >= runningTime) {
-        running = kind;
-        preparing = tool.status === "pending";
-        liveTool = tool;
-        runningTime = startedAt;
-      }
-    }
+    if (!closed) liveTool = latestRunningTool(liveTool, tool);
   };
 
   for (const segment of segments) {
@@ -329,14 +317,13 @@ export function summarizeProcess(
     .sort((left, right) => right.count - left.count);
   if (closed) return { counts: sorted, runningDetail: "" };
   if (includeLiveDetail) {
-    if (liveTool !== undefined) runningDetail = liveToolDetail(liveTool);
-    else if (running === undefined) runningDetail = liveReasoningDetail(segments);
+    runningDetail = liveTool ? liveToolDetail(liveTool) : liveReasoningDetail(segments);
   }
   return {
     counts: sorted,
     runningDetail,
-    ...(running === undefined ? {} : { running }),
-    ...(preparing ? { preparing: true } : {}),
+    ...(liveTool && { running: processActivityOf(liveTool.name) }),
+    ...(liveTool?.status === "pending" ? { preparing: true } : {}),
   };
 }
 

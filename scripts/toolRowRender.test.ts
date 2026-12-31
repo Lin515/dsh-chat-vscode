@@ -1002,6 +1002,20 @@ console.log("toolRowRender: 无 description 的绝对 cwd 一次性 shell / 超�
   assert.ok(head.includes(texts.ptcProgress(texts.toolRead, "current.ts", 2)), "最新动作和完成数仅取直接调用");
   assert.ok(head.includes(">Inspect sources<") && !head.includes("second line"));
   assert.strictEqual(subCallTitle(program, texts).action, "Inspect sources");
+  // 让行头与过程组消费同一批候选，隔离两者刻意不同的后代筛选范围。
+  const { summarizeProcess } = await import("../src/webview/turnProcess");
+  for (const [first, second, expected] of [
+    [0, undefined, "first.ts"], [NaN, 20, "second.ts"], [20, Infinity, "first.ts"],
+    [10, 10, "second.ts"], [undefined, undefined, "second.ts"],
+  ] as const) {
+    const pair: ToolCallView = { ...program, subCalls: [
+      { ...read, id: "one", status: "running", detail: "first.ts", startedAt: first },
+      { ...read, id: "two", status: "pending", detail: "second.ts", startedAt: second },
+    ] };
+    assert.ok(closed(pair).includes(texts.ptcProgress(texts.toolRead, expected, 0)), `行头：${first}, ${second}`);
+    const summary = summarizeProcess([{ kind: "tool", id: "tool:root", tool: pair }], false);
+    assert.strictEqual(summary.runningDetail, expected, `过程组：${first}, ${second}`);
+  }
   const opened = render(program);
   assert.ok(opened.includes(texts.ptcSummary("read", 3, 1)));
   assert.deepStrictEqual([...opened.matchAll(/data-ptc-subcall-id="([^"]+)"/g)].map(m => m[1]),
