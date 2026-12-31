@@ -172,7 +172,7 @@ export function foldedSegmentIds(
 }
 
 /** 工具名 → 活动类别（官方 `process-activity.ts` 的 `activity()` 逐条对应）。 */
-export function processActivityOf(name: string): ProcessActivity {
+export function processActivityOf(name: string): RunningProcessActivity {
   if (name === "read") return "read";
   if (name === "read_image") return "readImage";
   if (name === "grep" || name === "glob" || name.endsWith("_inspect")) return "search";
@@ -268,6 +268,10 @@ function liveReasoningDetail(segments: readonly Segment[]): string {
 /**
  * 一个过程组 → 活动摘要。
  *
+ * 工具段把根调用与 `tool.subCalls`（官方先序平铺的全部后代，不再递归）一起
+ * 送入归类，并以 callId 在全组去重；运行中活动按 `startedAt` 取最新（相等取后，
+ * 未提供时沿用出现顺序取后）。关闭的组或不需要实时详情时不解析参数全文。
+ *
  * @param segments 组内段（按原序）。
  * @param closed 组是否已结束；结束的组不再有运行中活动或实时详情。
  */
@@ -282,8 +286,28 @@ export function summarizeProcess(
   let preparing = false;
   let runningDetail = "";
   let liveTool: ToolCallView | undefined;
+  let runningTime = -Infinity;
   let toolCount = 0;
   let contextCount = 0;
+
+  const visit = (tool: ToolCallView): void => {
+    if (seenCalls.has(tool.id)) return;
+    seenCalls.add(tool.id);
+    toolCount += 1;
+    const kind = processActivityOf(tool.name);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    if (tool.status === "running" || tool.status === "pending") {
+      const startedAt = typeof tool.startedAt === "number" && Number.isFinite(tool.startedAt)
+        ? tool.startedAt
+        : -Infinity;
+      if (startedAt >= runningTime) {
+        running = kind;
+        preparing = tool.status === "pending";
+        liveTool = tool;
+        runningTime = startedAt;
+      }
+    }
+  };
 
   for (const segment of segments) {
     if (segment.kind === "injected") {
@@ -291,17 +315,8 @@ export function summarizeProcess(
       continue;
     }
     if (segment.kind !== "tool") continue;
-    const tool = segment.tool;
-    if (seenCalls.has(tool.id)) continue;
-    seenCalls.add(tool.id);
-    toolCount += 1;
-    const kind = processActivityOf(tool.name);
-    counts.set(kind, (counts.get(kind) ?? 0) + 1);
-    if (tool.status === "running" || tool.status === "pending") {
-      running = kind as RunningProcessActivity;
-      preparing = tool.status === "pending";
-      liveTool = tool;
-    }
+    visit(segment.tool);
+    for (const subCall of segment.tool.subCalls ?? []) visit(subCall);
   }
 
   // 官方只在「整组都是 Context」时记 context（计成员数）；夹在工具之间的注入不计数。

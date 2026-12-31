@@ -1,4 +1,5 @@
 import type { CuaActionKind, CuaScrollDirection, TimelineTaskStatus } from "../shared/extraTools";
+import type { SubCallActivity } from "../shared/ptcActivity";
 import type { ProcessActivity } from "./turnProcess";
 
 /**
@@ -245,6 +246,26 @@ const TIMELINE_STATUS_LABELS: Readonly<Record<"zh" | "en", Readonly<Record<Timel
     done: "Done",
     retired: "Removed from plan",
   },
+};
+
+/** PTC 子调用活动名（`sharedSubCallActivity` 的取值）：行头活动计数用。 */
+const PTC_ACTIVITY_LABELS: Record<SubCallActivity, { zh: string; en: string }> = {
+  read: { zh: "读取", en: "Read" },
+  search: { zh: "搜索", en: "Search" },
+  edit: { zh: "编辑", en: "Edit" },
+  commands: { zh: "命令", en: "Commands" },
+  web: { zh: "网页", en: "Web" },
+  agents: { zh: "子代理", en: "Agents" },
+  plan: { zh: "计划", en: "Plan" },
+  questions: { zh: "提问", en: "Questions" },
+  tasks: { zh: "任务", en: "Tasks" },
+  sessions: { zh: "会话", en: "Sessions" },
+  computer: { zh: "桌面", en: "Computer" },
+  browser: { zh: "浏览器", en: "Browser" },
+  messages: { zh: "消息", en: "Messages" },
+  skills: { zh: "技能", en: "Skills" },
+  deliverables: { zh: "交付", en: "Deliverables" },
+  plugins: { zh: "插件", en: "Plugins" },
 };
 
 export const MESSAGES = {
@@ -1977,6 +1998,37 @@ export const MESSAGES = {
   toolCode: { zh: "代码", en: "Code" },
   /** 程序调用展开体里源码行的标题（官方 `tool.title.code`）。 */
   toolSourceCode: { zh: "源代码", en: "Source code" },
+  /** PTC 程序调用行头的活动计数：活动名 + 调用总数，失败时补失败数。 */
+  ptcSummary: {
+    zh: (activity: SubCallActivity | undefined, total: number, failed: number) => {
+      const label = activity && PTC_ACTIVITY_LABELS[activity]?.zh;
+      const count = label ? `${label} ×${total}` : `${total} 次调用`;
+      return failed > 0 ? `${count} · ${failed} 次失败` : count;
+    },
+    en: (activity: SubCallActivity | undefined, total: number, failed: number) => {
+      const label = activity && PTC_ACTIVITY_LABELS[activity]?.en;
+      const count = label ? `${label} ×${total}` : `${total} ${total === 1 ? "call" : "calls"}`;
+      return failed > 0 ? `${count} · ${failed} failed` : count;
+    },
+  },
+  /** PTC 运行中收起态的最新动作与已完成数；完成数在前，窄栏截断时仍可见。 */
+  ptcProgress: {
+    zh: (action: string, target: string, done: number) =>
+      `已完成 ${done} · ${action}${target === "" ? "" : ` · ${target}`}`,
+    en: (action: string, target: string, done: number) =>
+      `${done} completed · ${action}${target === "" ? "" : ` · ${target}`}`,
+  },
+  /** PTC 子调用行的运行状态。 */
+  ptcStatusRunning: { zh: "运行中", en: "Running" },
+  ptcStatusFailed: { zh: "失败", en: "Failed" },
+  ptcStatusStopped: { zh: "已停止", en: "Stopped" },
+  /** 子调用详情顶部的返回、前后切换与位置。 */
+  ptcDetailBarLabel: { zh: "子调用导航", en: "Sub-call navigation" },
+  ptcDetailBack: { zh: "返回", en: "Back" },
+  ptcDetailPrev: { zh: "上一项", en: "Previous" },
+  ptcDetailNext: { zh: "下一项", en: "Next" },
+  ptcDetailPosition: { zh: (index: number, total: number) => `${index} / ${total}`, en: (index: number, total: number) => `${index} / ${total}` },
+  ptcSubListLabel: { zh: "子调用列表", en: "Sub-call list" },
   /** `skill` 工具节点自有标题（官方 `SkillRow` 的 `row.title`）。 */
   toolSkill: { zh: "加载技能", en: "Skill" },
   /** `apply_patch` 的自有标题（官方 `tool.title.applyPatch`）。 */

@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { CuaActionKind, CuaScrollDirection, TimelineTaskStatus } from "../shared/extraTools";
+import type { SubCallActivity } from "../shared/ptcActivity";
 import { asMessageTable, MESSAGES } from "./messages";
 import type { Marker } from "./messages";
 import type { ProcessActivity } from "./turnProcess";
@@ -1627,6 +1628,19 @@ export interface Texts {
   workspaceErrInstallationDirectory: string;
   workspaceListLabel: string;
   workspaceFoldersListLabel: string;
+  /** PTC 程序调用行头的活动计数与运行中收起态的进度摘要。 */
+  ptcSummary: (activity: SubCallActivity | undefined, total: number, failed: number) => string;
+  ptcProgress: (action: string, target: string, done: number) => string;
+  /** PTC 子调用行状态与详情导航。 */
+  ptcStatusRunning: string;
+  ptcStatusFailed: string;
+  ptcStatusStopped: string;
+  ptcDetailBarLabel: string;
+  ptcDetailBack: string;
+  ptcDetailPrev: string;
+  ptcDetailNext: string;
+  ptcDetailPosition: (index: number, total: number) => string;
+  ptcSubListLabel: string;
 }
 
 /**

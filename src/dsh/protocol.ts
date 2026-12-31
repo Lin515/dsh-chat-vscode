@@ -566,9 +566,9 @@ export const RENDERED_EVENT_TYPES: ReadonlySet<string> = new Set([
  * `CONSUMED_EVENT_TYPES`（那些要读内容、只是不出节点）。0.1.5-rc.1 **之后**内核新增的
  * 类型逐个追加在下面，每条注明引入版本与官方出处——对齐版本时的词汇核对规矩见
  * `docs/dsh-compat.md` 的「词汇漂移」一节。
- * 其中 `llm/retry*`、`command/*`、`tool/ptc-dispatch*` 官方 web 端是有界面的
- * （重试提示、斜杠命令节点、`run_code` 子派发卡片），这里先静默，属于待补的
- * 功能缺口，而非永久决定。
+ * 其中 `llm/retry*`、`command/*` 官方 web 端是有界面的（重试提示、斜杠命令节点），
+ * 这里先静默，属于待补的功能缺口，而非永久决定。`tool/ptc-dispatch*` 由适配器
+ * 折进父工具行的 `subCalls`，因此归入 `CONSUMED_EVENT_TYPES`。
  */
 export const SILENT_EVENT_TYPES: ReadonlySet<string> = new Set([
   // inbox 队列簿记：插入 / 编辑 / 领取 / 取消（每条用户消息至少两条）
@@ -633,9 +633,6 @@ export const SILENT_EVENT_TYPES: ReadonlySet<string> = new Set([
   "team/message/delivered",
   "team/message/queued",
   "team/task",
-  // run_code 子派发（官方 web 端渲染卡片）
-  "tool/ptc-dispatch",
-  "tool/ptc-dispatch-start",
   // 工作流工具
   "tool-workflow/agent-end",
   "tool-workflow/agent-start",
@@ -657,6 +654,10 @@ export const SILENT_EVENT_TYPES: ReadonlySet<string> = new Set([
 export const CONSUMED_EVENT_TYPES: ReadonlySet<string> = new Set([
   // 父会话的子代理建立事实：读它注册目录（不发聊天节点）
   "subagent/catalog",
+  // PTC 子派发：并入父工具行的 `subCalls`，不另建顶层工具段（官方 web 端同样挂在
+  // `run_code` 行下，不单独出节点）
+  "tool/ptc-dispatch",
+  "tool/ptc-dispatch-start",
 ]);
 
 /**

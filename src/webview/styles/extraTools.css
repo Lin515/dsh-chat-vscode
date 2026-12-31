@@ -319,3 +319,282 @@
     display: none;
   }
 }
+
+/* 程序标题先省略描述，保留计数与耗时。执行进度独占第二行。 */
+.row-head:has(.ptc-heading) {
+  height: auto;
+  align-items: flex-start;
+}
+
+/* 行头按顶部对齐后，16dp 的行首图标要落在 24dp 首行的垂直中心：顶部补 4dp，
+   不能跟着多行进度块一起从顶边起算。 */
+.row-head:has(.ptc-heading) .row-leading {
+  margin-top: calc(4 * var(--dp));
+}
+
+.row-head:has(.ptc-heading) .row-title {
+  flex: 1 1 auto;
+}
+
+.row-head:has(.ptc-heading) .row-meta {
+  flex: none;
+  margin-left: calc(8 * var(--dp));
+  line-height: calc(24 * var(--dp));
+}
+
+.ptc-heading {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--dp));
+}
+
+.ptc-description, .ptc-summary, .ptc-progress {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ptc-summary, .ptc-progress {
+  font-size: var(--font-size-2xs);
+  line-height: 1.5;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ptc-summary {
+  flex: none;
+  max-width: 70%;
+  margin-left: auto;
+}
+
+.ptc-progress {
+  display: block;
+  padding-bottom: calc(4 * var(--dp));
+}
+
+/* 子调用列表：占满分区宽度的整行按钮，行间只用细分隔线。 */
+.ptc-sub-list-body {
+  padding: calc(2 * var(--dp)) 0;
+  white-space: normal;
+}
+
+.ptc-sub-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ptc-sub-list > li + li {
+  border-top: 0.5px solid color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+.ptc-sub-row {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  width: 100%;
+  min-width: 0;
+  min-height: calc(30 * var(--dp));
+  padding: calc(5 * var(--dp)) calc(12 * var(--dp));
+  color: var(--description);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  text-align: left;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.ptc-sub-row:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.ptc-sub-row:focus-visible {
+  outline-offset: calc(-1 * var(--dp));
+}
+
+.ptc-sub-icon {
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
+}
+
+.ptc-sub-icon svg {
+  flex: none;
+  width: calc(13 * var(--dp));
+  height: calc(13 * var(--dp));
+}
+
+.ptc-sub-action,
+.ptc-sub-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ptc-sub-action {
+  flex: 0 1 auto;
+  max-width: 50%;
+  color: var(--description);
+}
+
+.ptc-sub-row:hover .ptc-sub-action {
+  color: var(--fg);
+}
+
+.ptc-sub-target {
+  flex: 1 1 0;
+  color: var(--muted);
+}
+
+.ptc-sub-target.is-path {
+  display: flex;
+}
+
+.ptc-sub-target .row-detail-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 耗时 / 行号与状态不参与压缩：窄侧栏优先保住编号、耗时与状态。 */
+.ptc-sub-meta {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ptc-sub-status {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  white-space: nowrap;
+}
+
+.ptc-sub-status.is-running {
+  color: var(--info);
+}
+
+.ptc-sub-status.is-error {
+  color: var(--error);
+}
+
+.ptc-sub-status.is-stopped {
+  color: var(--warning);
+}
+
+/* 返回与翻页分列两侧，标题让位于位置和导航按钮。 */
+.ptc-sub-detail-bar {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--dp));
+  min-width: 0;
+  padding: calc(4 * var(--dp)) calc(8 * var(--dp));
+  color: var(--description);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.ptc-sub-back,
+.ptc-sub-nav {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(24 * var(--dp));
+  border-radius: calc(4 * var(--dp));
+  color: var(--description);
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.ptc-sub-back {
+  gap: calc(1 * var(--dp));
+  padding: 0 calc(6 * var(--dp)) 0 calc(2 * var(--dp));
+}
+
+.ptc-sub-back-text {
+  font-size: var(--font-size-2xs);
+  white-space: nowrap;
+}
+
+.ptc-sub-nav {
+  width: calc(24 * var(--dp));
+}
+
+.ptc-sub-back:hover,
+.ptc-sub-nav:not(.is-disabled):hover {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--fg);
+}
+
+.ptc-sub-back svg,
+.ptc-sub-nav svg {
+  flex: none;
+}
+
+.ptc-sub-nav.is-disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ptc-sub-position {
+  flex: none;
+  margin-left: calc(2 * var(--dp));
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ptc-sub-detail-title {
+  display: flex;
+  align-items: baseline;
+  gap: calc(6 * var(--dp));
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: calc(4 * var(--dp));
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ptc-sub-detail-title .ptc-sub-action {
+  flex: 0 1 auto;
+  max-width: 55%;
+  color: var(--description);
+}
+
+.ptc-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--dp));
+  white-space: normal;
+}
+
+/* 以聊天栏实际宽度和字号切换紧凑导航，返回按钮保留可访问名称。 */
+@container (max-width: calc(360em / 13)) {
+  .ptc-sub-back {
+    width: calc(24 * var(--dp));
+    padding: 0;
+  }
+
+  .ptc-sub-back-text {
+    display: none;
+  }
+
+  .ptc-sub-row {
+    gap: calc(5 * var(--dp));
+    padding-inline: calc(10 * var(--dp));
+  }
+
+  .ptc-sub-detail-bar {
+    padding-inline: calc(6 * var(--dp));
+  }
+
+  .ptc-sub-detail-title {
+    gap: calc(4 * var(--dp));
+    margin-left: calc(2 * var(--dp));
+  }
+}

@@ -20,6 +20,7 @@ import {
   terminalFailed,
   toolTitleKey,
 } from "../src/shared/toolMeta";
+import { sharedSubCallActivity } from "../src/shared/ptcActivity";
 
 // ---------- 1. TOOL_VARIANTS 是**精确名表**，不是子串启发 ----------
 
@@ -183,5 +184,22 @@ console.log("toolMeta: 持久 shell 的标记词汇刻意不匹配 ✓");
   assert.strictEqual(terminalFailed({ running: true, exitCode: 1 }), false);
 }
 console.log("toolMeta: terminalFailed 把非零退出升级为失败 ✓");
+
+// ---------- 6. PTC 程序调用的子调用活动分类（官方 sharedSubCallActivity） ----------
+
+// 分类表本身由来源锁逐语句对拍；这里只覆盖面向工具行的归类边界。
+{
+  const activity = (...names: string[]) => sharedSubCallActivity(names.map(name => ({ name })));
+  assert.equal(activity(), undefined);
+  assert.equal(activity("read", "read_image"), "read");
+  assert.equal(activity("grep", "glob", "grep"), "search");
+  assert.equal(activity("pwsh", "terminal_send"), "commands");
+  assert.equal(activity("subagent", "subagent_reviewer"), "agents");
+  assert.equal(activity("read", "glob"), undefined);
+  for (const name of ["", "my_custom_tool", "Read", "subagentX", "toString", "constructor", "__proto__"]) {
+    assert.equal(activity(name), undefined, name);
+    assert.equal(activity("read", name), undefined, name);
+  }
+}
 
 console.log("\ntoolMeta: all assertions passed");

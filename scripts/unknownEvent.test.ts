@@ -375,3 +375,17 @@ console.log("unknownEvent: subagent/catalog 被消费：注册 + 不告警 ✓")
   assert.deepStrictEqual(local, ["local-seed-own"], "本地种子末尾不是继承切点");
 }
 console.log("unknownEvent: 继承前缀的目录事实被忽略（本地种子末尾不误伤）✓");
+
+// ---------- 9. PTC 子派发：被消费并入父工具行，不再属于知情静默 ----------
+{
+  for (const type of ["tool/ptc-dispatch", "tool/ptc-dispatch-start"]) {
+    assert.strictEqual(CONSUMED_EVENT_TYPES.has(type), true, `${type} 要被适配器消费`);
+    assert.strictEqual(SILENT_EVENT_TYPES.has(type), false, `${type} 不再是原样忽略的静默事件`);
+    assert.strictEqual(RENDERED_EVENT_TYPES.has(type), false, `${type} 不另建顶层聊天节点`);
+  }
+  const { adapter, toasts, lines } = harness();
+  adapter.applyEvent(wire("tool/ptc-dispatch-start", { data: {} }) as never);
+  assert.deepStrictEqual(toasts, [], "已消费的 PTC 事件不弹未知告警");
+  assert.deepStrictEqual(lines, [], "已消费的 PTC 事件不进未知事件日志");
+}
+console.log("unknownEvent: PTC 子派发为消费事件（并入父工具行，不静默忽略）✓");

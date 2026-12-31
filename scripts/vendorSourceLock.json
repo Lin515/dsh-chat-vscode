@@ -36,7 +36,9 @@
       "packages": [
         "@deepseek-ai/dsh-agent-preset-registry",
         "@deepseek-ai/dsh-client-ui-agent-preset",
-        "@deepseek-ai/dsh-client-ui-trajectory"
+        "@deepseek-ai/dsh-client-ui-trajectory",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-chat"
       ],
       "fixtureDir": "test/fixtures/vendor-sources"
     }
@@ -307,6 +309,36 @@
       "declaredEdits": [],
       "upstreamNormalizedSha256": "faeaa3f026c95b104816bc0d36ff5cc9ac1a3f72f4517c5306d71202ed73df65",
       "vendorNormalizedSha256": "faeaa3f026c95b104816bc0d36ff5cc9ac1a3f72f4517c5306d71202ed73df65"
+    },
+    "src/vendor/ui-tool/sub-call-activity.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.1",
+        "path": "packages/client/ui-tool/src/client/tool/models/sub-call-activity.ts",
+        "bytes": 4584,
+        "sha256": "78c3aa75c672ff9d385641774a64dbc8e8309d69d450f343627370753d2a5e0e"
+      },
+      "upstreamNormalizedSha256": "c7c6b34c831befec21c02dc96c2d90762beaad8029609cebe83e37c40979cae0",
+      "vendorNormalizedSha256": "7bb14ac2235c353c5a7f4914c0995287962164a4308562e7fe7be4ac0c289df3",
+      "relation": "verbatim",
+      "declaredEdits": [
+        "去掉 `@deepseek-ai/dsh-client-ui-chat/client` 的 `ToolCallBlock` 类型 import，就地声明只读取 `name` 的最小结构；工具分组表、前缀规则与函数体逐字相同。"
+      ]
+    },
+    "src/vendor/ui-chat/ptc-edge.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.1",
+        "path": "packages/client/ui-chat/src/client/conversation-nodes/tool.ts",
+        "bytes": 16063,
+        "sha256": "44f4dc9d4d65b829cb428161861d811909c10fbab2308ca46329150e10e2a402"
+      },
+      "upstreamNormalizedSha256": "6d2cbaa024bbc062890ba2ecb93356d3e6e5434f76b17f6620364cafe1a52827",
+      "vendorNormalizedSha256": "cf75581737d8cd5165e13ea63fb91a7bdd1831b32d76a2d9ca63165844333cd0",
+      "relation": "excerpt",
+      "upstreamExtract": "MAX_DEPTH 与 acceptsEdge 函数",
+      "declaredEdits": [
+        "摘录：只搬 MAX_DEPTH 与 acceptsEdge，不搬其余工具节点分发与投影逻辑",
+        "导出 MAX_DEPTH / acceptsEdge；ToolState 换成本地最小结构类型壳（只含函数读取的 calls.parents / calls.children）"
+      ]
     },
     "src/vendor/ui-tool/terminal-status.ts": {
       "upstream": {

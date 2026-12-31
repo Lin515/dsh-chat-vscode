@@ -240,6 +240,15 @@ export interface ToolCallView {
    */
   parentCallId?: string;
   /**
+   * 归属这个 `run_code` 根调用的实际子调用（PTC 子派发）。
+   *
+   * 无子调用时省略；有则按首次挂接顺序平铺列出全部后代（先序：父在子前），
+   * 每项的 `id` 是 `subCallId`，`parentCallId` 保留事件里的父调用 id，
+   * 嵌套关系由此重建。子调用复用同一套工具行 / 卡片 / diff 投影，但不产生
+   * 独立顶层工具段，也不登记根产物。
+   */
+  subCalls?: ToolCallView[];
+  /**
    * `skill` 工具加载的技能名（参数里的 `name`）。
    *
    * 技能文件路径**不在**这里：它只能来自服务端 `skills/list` 的 `path`（文件系统

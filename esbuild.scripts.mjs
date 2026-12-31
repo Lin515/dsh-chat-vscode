@@ -234,6 +234,8 @@ const entries = {
   "build/tool-path.test.mjs": "scripts/toolPath.test.ts",
   // 适配器把 parentCallId、meta、seq、turn 透传到上述判据（实时与重放同路）：必须登记
   "build/path-adapter.test.mjs": "scripts/pathAdapter.test.ts",
+  // PTC 子派发接入聊天视图（实时 / 历史 / 去重 / 并发顺序 / 失败停止 / 根子隔离）：必须登记
+  "build/ptc-calls.test.mjs": "scripts/ptcCalls.test.ts",
   // 改动清单坐标关联（根内相对 / 根外绝对 / 规范化根只做确定关联）：必须登记
   "build/changes-path.test.mjs": "scripts/changesPath.test.ts",
   "build/file-links.test.mjs": "scripts/fileLinks.test.ts",

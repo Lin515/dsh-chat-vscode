@@ -40,6 +40,44 @@ function replay(name: string, args: object, output: string | string[], isError =
   );
 }
 
+/** 程序捕获子调用错误后正常返回；保留调用正在进行时的过线快照。 */
+function replayProgram(): { active: ToolCallView; done: ToolCallView } {
+  let current: ToolCallView | undefined;
+  const adapter = new SessionAdapter((frame) => {
+    if (frame.type === "message/segment" && frame.segment.kind === "tool") {
+      assert.equal(frame.segment.tool.id, "program", "子调用不能占用独立聊天行");
+      current = frame.segment.tool;
+    }
+  });
+  const snapshot = (): ToolCallView => {
+    assert.ok(current);
+    return JSON.parse(JSON.stringify(current));
+  };
+  const callId = "program";
+  const code = 'inspect(await tools.read({file_path:"a.ts"})); try {await tools.read({file_path:"b.ts"})} catch {}';
+  adapter.applyEvent({ type: "tool/call", seq: 1, time: 100, data: {
+    callId, name: "run_code", arguments: JSON.stringify({ description: "Inspect sources", code }),
+  } });
+  const read = (file_path: string) => ({
+    rootCallId: callId, parentCallId: callId, subCallId: `${callId}:${file_path}`, name: "read", arguments: { file_path },
+  });
+  adapter.applyEvent({ type: "tool/ptc-dispatch-start", seq: 2, time: 110, data: read("a.ts") });
+  adapter.applyEvent({ type: "tool/ptc-dispatch", seq: 3, time: 120, data: {
+    ...read("a.ts"), isError: false, content: [{ type: "text", text: "1: const marker = 42;" }],
+    meta: { path: "a.ts", offset: 1, lines: [{ number: 1, text: "const marker = 42;" }], totalLines: 5, lang: "typescript" },
+  } });
+  adapter.applyEvent({ type: "tool/ptc-dispatch-start", seq: 4, time: 130, data: read("b.ts") });
+  const active = snapshot();
+  adapter.applyEvent({ type: "tool/ptc-dispatch", seq: 5, time: 140, data: {
+    ...read("b.ts"), isError: true, content: [{ type: "text", text: "missing source" }],
+  } });
+  adapter.applyEvent({ type: "tool/result", seq: 6, time: 150, data: {
+    message: { role: "tool", toolCallId: callId, source: { kind: "tool", callId }, isError: false,
+      content: [{ type: "text", text: "program result" }] },
+  } });
+  return { active, done: snapshot() };
+}
+
 function replayTodo(): ToolCallView {
   let tool: ToolCallView | undefined;
   const adapter = new SessionAdapter((frame) => {
@@ -196,6 +234,10 @@ const cases = {
     truncated: false,
   }),
   runCode: replay("run_code", { description: "calc", code: "return 1 + 1;" }, "2"),
+  program: replayProgram(),
+  question: replay("ask_user_question", {
+    questions: [{ id: "notes", question: "要不要同时补测试？", header: "回归", options: [{ label: "要" }, { label: "不要" }] }],
+  }, JSON.stringify({ answers: [{ id: "notes", selected: ["要"] }] })),
   editError: replay("edit", { file_path: "a.ts", old_string: "old", new_string: "new" }, "boom", true),
   editErrorWithDiff: replay("edit", { file_path: "a.ts", old_string: "old", new_string: "new" }, "boom", true, {
     diffs: [{ path: "a.ts", oldText: "before", newText: "partially applied" }],

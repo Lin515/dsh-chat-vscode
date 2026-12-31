@@ -63,6 +63,9 @@ import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
 import { ToolDetails, detailsHeading } from "./ToolDetails";
 import { ExtraToolBody, extraHeading } from "./ExtraTools";
 import { IoSection, ToolSection } from "./ToolLayout";
+import { ProgramCallBody, latestRunningSubCall, subCallProgress, subCallTitle } from "./PtcProgram";
+import { describeToolName } from "../toolRowDisplay";
+import { sharedSubCallActivity } from "../../shared/ptcActivity";
 import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
 import { pickLocalizedText } from "../../shared/localizedText";
@@ -91,6 +94,7 @@ import {
 } from "../icons";
 
 type CompleteJsonValue = { ok: true; value: unknown } | { ok: false };
+const NO_SUB_CALLS: readonly ToolCallView[] = [];
 
 /** 完整 JSON 值（对象 / 数组 / 标量）才解析；半截参数不做全文 JSON.parse。 */
 function completeJsonValue(raw: string): CompleteJsonValue {
@@ -114,72 +118,6 @@ function completeJsonValue(raw: string): CompleteJsonValue {
   } catch {
     return { ok: false };
   }
-}
-
-/**
- * 工具名 → 图标与标题。
- *
- * 分类走**官方的精确名表**（`shared/toolMeta`），不再用子串启发：
- * `includes("web")` 会把任何名字里带 web 的自定义工具误判成网页工具。
- * 变体决定图标，`TOOL_TITLE_KEYS` 里列出的工具用自己的标题（`pwsh`→「Pwsh」、
- * `read_image`→「读取图片」），与官方 `toolRowModel` 的 titleKey 选择一致。
- */
-function useDescribeTool(): (name: string) => { icon: JSX.Element; iconClass: string; verb: string } {
-  const texts = useTexts();
-  return (name: string) => {
-    const variant = classifyTool(name);
-    const titleKey = toolTitleKey(name);
-    // 工具自有标题优先（官方 TOOL_TITLE_KEYS → VARIANT_TITLE_KEYS 的回退顺序）
-    const verb = titleKey
-      ? (texts as unknown as Record<string, string>)[titleKey] ?? name
-      : variant === "search"
-        ? texts.toolSearch
-        : variant === "read"
-          ? texts.toolRead
-          : variant === "bash"
-            ? texts.toolRun
-            : variant === "write"
-              ? texts.toolWrite
-              : variant === "edit"
-                ? texts.toolEdit
-                : variant === "code"
-                  ? texts.toolCode
-                  : name || texts.toolGeneric;
-    // 行首图形统一走官方 SVG（`toolRowIcon`，16px 视窗、1px 描边）。
-    const icon = toolRowIcon(name);
-    // 变体 → 专属节点色（.node-*，tokens.css 的 --node-*）：完成态静态彩色，
-    // 运行中由 .icon-glow 以同色呼吸发光
-    return { icon, iconClass: toolIconClass(name, variant), verb };
-  };
-}
-
-/** 原有 12 项（加 read_image）：沿用各自变体的节点色。 */
-const EXISTING_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "bash",
-  "pwsh",
-  "read",
-  "read_image",
-  "write",
-  "edit",
-  "grep",
-  "glob",
-  "web_search",
-  "web_fetch",
-  "run_code",
-  "skill",
-  "ask_user_question",
-]);
-
-/**
- * 节点色：原有 12 项沿用各自的变体色；新接入的 43 项里，文件 / 编辑 / 代码族
- * 跟同族保持同色，其余 Details / 待办 / 交付 / 时间线用中性色（官方工具图标本身
- * 是单色，`.node-detail` 取主题的次要文字色，亮暗主题都可读）。
- */
-function toolIconClass(name: string, variant: ReturnType<typeof classifyTool>): string {
-  if (name === "apply_patch") return "node-edit";
-  if (name === "cua_run_code") return "node-code";
-  if (name.startsWith("document_") || name.startsWith("office_")) return "node-read";
-  return EXISTING_TOOL_NAMES.has(name) ? `node-${variant}` : "node-detail";
 }
 
 /**
@@ -207,15 +145,10 @@ export function modifierTargetOf(
   return line === undefined ? { path: tool.filePath } : { path: tool.filePath, line };
 }
 
-export function ToolRow({
-  tool,
-  diffLayout,
-  patchRoot,
-  node,
-  forceOpen = false,
-  skillPath,
-  onInspectCall,
-}: {
+interface ToolRowProps {
+  /** 单步问卷和程序内的问卷记录采用相同的分页设置与会话身份。 */
+  questionBatch?: number;
+  sessionId?: string;
   tool: ToolCallView;
   diffLayout?: DiffLayout;
   /**
@@ -229,6 +162,11 @@ export function ToolRow({
    * 只影响显示，不改写节点自己的开合状态；离开该档后恢复用户原来的选择。
    */
   forceOpen?: boolean;
+  /**
+   * 只渲染展开区正文分区（PTC 子调用详情复用）：不画行头、外层阅读框与页脚，
+   * 由外层唯一的 `.row-body.tool-detail` 承接。
+   */
+  sectionsOnly?: boolean;
   /**
    * 技能节点的 `SKILL.md` 路径，来自服务端 `skills/list` 的 `path`（当前会话的
    * 命令目录）。缺席 = 服务端没给路径（或目录还没到）：不挂 Ctrl/Cmd 单击动作，
@@ -247,14 +185,42 @@ export function ToolRow({
    * 也不要给一颗点了没反应的按钮。
    */
   onInspectCall?: (callId: string) => void;
-}) {
+}
+
+/** 只读问卷取自持久化的调用参数与结果；待答交互仍由输入区接管。 */
+export function ToolRow({ tool, node, ...props }: ToolRowProps) {
+  const question = tool.question;
+  if (question && question.state !== "waiting") {
+    return (
+      <QuestionCard
+        question={question}
+        batch={props.questionBatch}
+        sessionId={props.sessionId}
+        sectionsOnly={props.sectionsOnly}
+      />
+    );
+  }
+  return <ToolRowContent tool={tool} node={node} {...props} />;
+}
+
+function ToolRowContent({
+  tool,
+  diffLayout,
+  patchRoot,
+  node,
+  forceOpen = false,
+  sectionsOnly = false,
+  skillPath,
+  onInspectCall,
+  questionBatch,
+  sessionId,
+}: ToolRowProps) {
   // 工具调用默认收起（不自动展开），用户手动开合优先；完全展开档的程序调用行强制展开。
   const open = forceOpen || (node.open ?? false);
-  const describeTool = useDescribeTool();
   const texts = useTexts();
   const { body: fileOpen } = useFileOpenPorts();
   const altKeyLabel = altLabel();
-  const { icon: defaultIcon, iconClass, verb } = describeTool(tool.name);
+  const { icon: defaultIcon, iconClass, verb } = describeToolName(tool.name, texts);
   const outputRef = useRef<HTMLDivElement>(null);
   const running = tool.status === "running" || tool.status === "pending";
   const stopped = tool.status === "stopped";
@@ -466,6 +432,9 @@ export function ToolRow({
   const showIoCard =
     !specialized && !isSkill && !isPresent && !hasImageCard && !hasDiff && !hasCard && !hasTodoChanges &&
     (showInput || showOutput || hasImages);
+  // 仅 `run_code` 带扁平子调用；无子调用（含旧投影）保持原有行头与展开体。
+  const subCalls = tool.subCalls ?? NO_SUB_CALLS;
+  const isProgram = subCalls.length > 0;
   // 每个分区（`.tool-section-body`）自己持有滚动 ref 与贴底规则，见 ToolLayout.tsx。
   // 展开区只显示「解析后的有价值信息」：编辑类给 diff，其余给 IN/OUT 两段
   // （读取出的文本 / 运行输出 / 搜索结果等）。
@@ -477,6 +446,7 @@ export function ToolRow({
   // 的节点，那条路正好把图片彻底锁死（比难看严重得多）。
   const hasBody =
     hasInspectAction ||
+    isProgram ||
     (extra
       ? extraExpandable(extra)
       : Boolean(details) ||
@@ -506,6 +476,26 @@ export function ToolRow({
   const generic = !heading && !tool.title && tool.name !== "todo_write" &&
     classifyTool(tool.name) === "others" && !toolTitleKey(tool.name);
   const rowTitle = heading?.title ?? (tool.name === "todo_write" ? texts.toolTodoTitle : generic ? texts.toolGeneric : tool.title || verb);
+  // PTC 程序调用：行头保留原描述标题，追加活动计数；运行中收起时再追加最新子动作与已完成数。
+  const programActivity = isProgram ? sharedSubCallActivity(subCalls) : undefined;
+  const programProgress = isProgram ? subCallProgress(subCalls) : undefined;
+  const runningSub = isProgram && running && !open ? latestRunningSubCall(subCalls) : undefined;
+  const runningSubTitle = runningSub ? subCallTitle(runningSub, texts) : undefined;
+  const rowTitleNode = isProgram && programProgress ? (
+    <>
+      <span className="ptc-heading">
+        <span className="ptc-description" title={rowTitle}>{rowTitle}</span>
+        <span className="ptc-summary">
+          {texts.ptcSummary(programActivity, programProgress.total, programProgress.failed)}
+        </span>
+      </span>
+      {runningSubTitle ? (
+        <span className="ptc-progress">
+          {texts.ptcProgress(runningSubTitle.action, runningSubTitle.target, programProgress.completed)}
+        </span>
+      ) : null}
+    </>
+  ) : rowTitle;
   const rowDetail = heading ? heading.detail : todo
     ? [texts.toolTodoProgress(todo.done, todo.total), todo.active].filter(Boolean).join(" · ")
     : generic ? [tool.name, tool.detail].filter(Boolean).join(" · ") : tool.detail;
@@ -579,6 +569,244 @@ export function ToolRow({
         )),
       };
 
+  // 展开区正文分区：普通行放进 `.row-body.tool-detail`；PTC 子调用详情（sectionsOnly）
+  // 只复用这些分区，直接挂在外层唯一的阅读框下，不重复行头、外框与页脚。
+  const bodySections = (
+    <>
+      {extra ? (
+        <ExtraToolBody view={extra} tool={tool} openedWhileActive={node.openedWhileActive} />
+      ) : details ? (
+        <ToolDetails view={details} />
+      ) : null}
+      {runningBody ? (
+        <ToolSection
+          className="row-running-section"
+          headClassName="row-running-head"
+          head={
+            <>
+              {/* 与思考节点同一个发光标记：一眼看出「还在跑」
+                  （.icon-brand 提供鲸鱼的独属蓝，.icon-glow 只负责呼吸） */}
+              <span className="icon-glow icon-brand" aria-hidden>
+                <IconDsh size={11} />
+              </span>
+              <span>{fill(texts.toolRunning, { duration: formatDuration(elapsed) })}</span>
+            </>
+          }
+          bodyClassName="row-running-body"
+          active={running}
+          openedWhileActive={node.openedWhileActive}
+        >
+          {tool.command ? <div className="row-running-command">{tool.command}</div> : null}
+          <div className="row-running-hint">{texts.toolRunningHint}</div>
+        </ToolSection>
+      ) : null}
+      {showWriteBody ? (
+        <WriteBody key={`${tool.id}:${tool.name}`} preview={writePreview} diff={hasDiff ? diff : undefined}
+          layout={diffLayout} active={running} openedWhileActive={node.openedWhileActive} path={tool.filePath} />
+      ) : null}
+      {hasTodoChanges && todoChanges ? <TodoChanges changes={todoChanges} /> : null}
+      {/* 文件目标列表属于节点导航，先于 diff / IN-OUT 阅读内容；官方把它放在行头摘要，
+          本扩展在展开体里保留同一份可键盘访问的列表。 */}
+      {openableTargets ? (
+        <ToolSection className="patch-targets-section" bodyClassName="tool-patch-targets-body">
+          <PatchTargets targets={openableTargets} jump={patchDiff} />
+        </ToolSection>
+      ) : null}
+      {hasDiff && diff && !showWriteBody ? (
+        /* 写入节点固化单栏：整篇新建，双栏会有一整列是空的（用户 2026-09-16 口径） */
+        <DiffView
+          hunks={diff}
+          layout={diffLayout}
+          unified={classifyTool(tool.name) === "write"}
+          phase={running ? "streaming" : "settled"}
+          fallbackLang={languageForPath(tool.filePath)}
+          sectionRef={patchDiff.sectionRef}
+          active={running}
+          openedWhileActive={node.openedWhileActive}
+        />
+      ) : null}
+      {/* 工具卡（官方 `ToolRow` 的 card 槽）：读取 / 搜索 / 终端 / 网页。
+          有卡片时**不渲染 IN/OUT**——参数 JSON 就此不再出现在展开区，这与用户
+          2026-09-16 的口径一致（工具的展开区重在与可读性 + 输出内容）。 */}
+      {hasCard && card ? <ToolCardBody card={card} openedWhileActive={node.openedWhileActive} /> : null}
+      {hasImageCard && imageCard ? <ImageToolCard card={imageCard} images={tool.images} /> : null}
+      {hasPresentCard && presentCard ? (
+        <ToolSection
+          className="present-section"
+          actions={<CopyButton text={presentCard.details} title={texts.toolCopyOutput} />}
+          bodyClassName="present-body"
+          active={running}
+          openedWhileActive={node.openedWhileActive}
+        >
+          <PresentBody details={presentCard.details} />
+        </ToolSection>
+      ) : null}
+      {/* `run_code` 与 workflow：正文是代码块；`run_code` 下面照旧给 OUT
+          （官方对 code 变体只省掉 IN），workflow 的其余参数仍走 IN。 */}
+      {codeSource ? (
+        <CodeBlock
+          toolSection
+          title={texts.toolSourceCode}
+          lang={codeSource.lang}
+          code={codeSource.code}
+          active={running}
+          openedWhileActive={node.openedWhileActive}
+        />
+      ) : null}
+      {/* 技能节点：只要 SKILL 正文——不渲染参数（IN），也不给「输出」标题。
+          与官方 `SkillRow` 的「说明」区同义，但用户口径是**直接给内容**。 */}
+      {showSkill ? (
+        <ToolSection
+          className="skill-section"
+          actions={skillText.trim() !== "" ? <CopyButton text={skillText} /> : undefined}
+          bodyClassName="skill-body"
+          active={running}
+          openedWhileActive={node.openedWhileActive}
+        >
+          <span className={`io-text${tool.status === "error" ? " is-error" : ""}`}>{skillText}</span>
+        </ToolSection>
+      ) : null}
+      {/* 通用工具（官方 GenericToolCard）的展开体按 IN/OUT 两段呈现：
+          「输入」= 模型实际传的参数（缩进后的 JSON，官方 `formatToolBody` 同义），
+          「输出」= 工具返回的正文（出错时整段染红）。
+          官方对 diff 类工具直接给 DiffBlock、对上面那些给了卡片的工具也给各自的卡，
+          所以这里只在**两者都没有**时渲染——否则同一份内容会出现两次；
+          `run_code` 例外：它的输入已经是上面的代码块（官方同样不再渲染 IN）。 */}
+      {showIoCard ? (
+        <>
+          {showInput && inputText ? (
+            <IoSection
+              label={texts.toolInput}
+              copyText={inputText}
+              copyTitle={texts.toolCopyInput}
+              active={running}
+              openedWhileActive={node.openedWhileActive}
+            >
+              {/* 复制的是原文——即便 OUT 被着色成 JSON，也不从 token 反向拼。 */}
+              <CodeText
+                className="io-text mono"
+                text={inputText}
+                lang={jsonInput ? "json" : undefined}
+                active={jsonInput}
+              />
+            </IoSection>
+          ) : null}
+          {showOutput || hasImages ? (
+            <IoSection
+              label={texts.toolOutput}
+              /* 只有真的输出了正文才给复制：纯图片的 OUT 没有可复制的文本 */
+              copyText={showOutput ? shownOutput : undefined}
+              copyTitle={texts.toolCopyOutput}
+              bodyRef={outputRef}
+              bodyClassName={hasImages ? "is-media" : undefined}
+              active={running}
+              openedWhileActive={node.openedWhileActive}
+            >
+              {showOutput ? (
+                <CodeText
+                  className={`io-text mono${tool.status === "error" ? " is-error" : ""}`}
+                  text={shownOutput}
+                  lang={jsonOutput ? "json" : undefined}
+                  active={jsonOutput}
+                />
+              ) : null}
+              {/* 图直接接在输出正文下方，**同一条**阅读框里（用户 2026-11-02 口径：
+                  不要再为图片单独开一个块） */}
+              {hasImages ? (
+                <ImageGallery
+                  alt={texts.toolImageAlt}
+                  sources={(tool.images ?? []).map((src) => ({ src }))}
+                />
+              ) : null}
+            </IoSection>
+          ) : null}
+        </>
+      ) : null}
+      {hasDiff && showOutput ? (
+        <IoSection
+          label={texts.toolOutput}
+          copyText={shownOutput}
+          copyTitle={texts.toolCopyOutput}
+          bodyRef={outputRef}
+          active={running}
+          openedWhileActive={node.openedWhileActive}
+        >
+          <CodeText
+            className={`io-text mono${tool.status === "error" ? " is-error" : ""}`}
+            text={shownOutput}
+            active={false}
+          />
+        </IoSection>
+      ) : null}
+      {/* 退出状态单独一行：只有非零退出码 / 信号才出现，正常退出不占位置。
+          终端卡自己带状态胶囊（官方 `TerminalBlock` 的 status pill），
+          所以有卡时不再重复画这一行。 */}
+      {exitMeta && card?.kind !== "terminal" ? (
+        <div className={`tool-detail-exit${tool.status === "error" ? " is-error" : ""}`}>{exitMeta}</div>
+      ) : null}
+      {/* 结果里的图：**只在展开态渲染**（用户 2026-09-21 口径）。
+          这里挂的是 `Row` 的 children，`Row` 只在展开时渲染 children，所以「收起不渲染」
+          是结构本身保证的，不靠额外的条件判断——也正因为如此，收起态连 `<img>` 都不存在，
+          不会替一个看不见的盒子解码图片（`read_image` 多的会话里这是几十张图）。
+          来源含 `read_image`、截图等任何工具回带的 image 块（`tool.images`）。
+
+          **有 IN/OUT 卡时图已经接在上面「输出」正文下方**（同一条阅读框）：这段只在
+          卡片 / diff / 代码 / 技能正文这些非 IN/OUT 形态里兜底（实际只有卡片类工具
+          回带 image 块才走得到）。`.is-media` 只解除图片所在分区的限高，图文混合
+          时正文自己限高滚动，图片不裁切。 */}
+      {hasImages && !showIoCard && !hasImageCard && !extra ? (
+        <ToolSection bodyClassName="is-media">
+          <ImageGallery alt={texts.toolImageAlt} sources={(tool.images ?? []).map((src) => ({ src }))} />
+        </ToolSection>
+      ) : null}
+      {tool.files?.length ? (
+        <ToolSection bodyClassName="tool-files-body">
+          {tool.files.map((file) => (
+            <button
+              key={file.path}
+              className="lump-btn"
+              title={fileOpen.title(undefined, file.path)}
+              onClick={(event) => post(fileOpenFrame(
+                file.path,
+                undefined,
+                fileOpen.action(event, file.path),
+                { diff: false },
+              ))}
+            >
+              <IconExternal size={12} />
+              {file.path}
+            </button>
+          ))}
+        </ToolSection>
+      ) : null}
+    </>
+  );
+  // PTC 子调用详情只拿工具正文分区，外层提供唯一的 `.row-body.tool-detail`。
+  if (sectionsOnly) return bodySections;
+
+  const subDetailNode: NodeOpenPort = {
+    open: true,
+    openedWhileActive: node.openedWhileActive,
+    setOpen: () => {},
+  };
+  const programBody = isProgram ? (
+    <ProgramCallBody
+      subCalls={subCalls}
+      renderDetail={(sub) => (
+        <ToolRow
+          key={sub.id}
+          tool={sub}
+          node={subDetailNode}
+          sectionsOnly
+          questionBatch={questionBatch}
+          sessionId={sessionId}
+          diffLayout={diffLayout}
+          patchRoot={patchRoot}
+        />
+      )}
+    />
+  ) : undefined;
+
   const row = (
     <Row
       // 运行中的节点：行首图标呼吸发光（.icon-glow，与思考鲸鱼同节奏），
@@ -592,7 +820,7 @@ export function ToolRow({
       tone={tone}
       // 节点名（动词）完整显示，路径/命令/查询等次要标题进 detail 列，
       // 过长时由 CSS 省略——思考/工具/用量行同一布局
-      title={rowTitle}
+      title={rowTitleNode}
       detailPrefix={presentStatus}
       fileTargets={openableTargets}
       plainDetail={Boolean(todo || generic || details || isPresent || isApplyPatch)}
@@ -615,223 +843,18 @@ export function ToolRow({
     >
       {hasBody ? (
         <div className="row-body tool-detail">
-          {extra ? (
-            <ExtraToolBody view={extra} tool={tool} openedWhileActive={node.openedWhileActive} />
-          ) : details ? (
-            <ToolDetails view={details} />
-          ) : null}
-          {runningBody ? (
-            <ToolSection
-              className="row-running-section"
-              headClassName="row-running-head"
-              head={
-                <>
-                  {/* 与思考节点同一个发光标记：一眼看出「还在跑」
-                      （.icon-brand 提供鲸鱼的独属蓝，.icon-glow 只负责呼吸） */}
-                  <span className="icon-glow icon-brand" aria-hidden>
-                    <IconDsh size={11} />
-                  </span>
-                  <span>{fill(texts.toolRunning, { duration: formatDuration(elapsed) })}</span>
-                </>
-              }
-              bodyClassName="row-running-body"
-              active={running}
-              openedWhileActive={node.openedWhileActive}
-            >
-              {tool.command ? <div className="row-running-command">{tool.command}</div> : null}
-              <div className="row-running-hint">{texts.toolRunningHint}</div>
-            </ToolSection>
-          ) : null}
-          {showWriteBody ? (
-            <WriteBody key={`${tool.id}:${tool.name}`} preview={writePreview} diff={hasDiff ? diff : undefined}
-              layout={diffLayout} active={running} openedWhileActive={node.openedWhileActive} path={tool.filePath} />
-          ) : null}
-          {hasTodoChanges && todoChanges ? <TodoChanges changes={todoChanges} /> : null}
-          {/* 文件目标列表属于节点导航，先于 diff / IN-OUT 阅读内容；官方把它放在行头摘要，
-              本扩展在展开体里保留同一份可键盘访问的列表。 */}
-          {openableTargets ? (
-            <ToolSection className="patch-targets-section" bodyClassName="tool-patch-targets-body">
-              <PatchTargets targets={openableTargets} jump={patchDiff} />
-            </ToolSection>
-          ) : null}
-          {hasDiff && diff && !showWriteBody ? (
-            /* 写入节点固化单栏：整篇新建，双栏会有一整列是空的（用户 2026-09-16 口径） */
-            <DiffView
-              hunks={diff}
-              layout={diffLayout}
-              unified={classifyTool(tool.name) === "write"}
-              phase={running ? "streaming" : "settled"}
-              fallbackLang={languageForPath(tool.filePath)}
-              sectionRef={patchDiff.sectionRef}
-              active={running}
-              openedWhileActive={node.openedWhileActive}
-            />
-          ) : null}
-          {/* 工具卡（官方 `ToolRow` 的 card 槽）：读取 / 搜索 / 终端 / 网页。
-              有卡片时**不渲染 IN/OUT**——参数 JSON 就此不再出现在展开区，这与用户
-              2026-09-16 的口径一致（工具的展开区重在与可读性 + 输出内容）。 */}
-          {hasCard && card ? <ToolCardBody card={card} openedWhileActive={node.openedWhileActive} /> : null}
-          {hasImageCard && imageCard ? <ImageToolCard card={imageCard} images={tool.images} /> : null}
-          {hasPresentCard && presentCard ? (
-            <ToolSection
-              className="present-section"
-              actions={<CopyButton text={presentCard.details} title={texts.toolCopyOutput} />}
-              bodyClassName="present-body"
-              active={running}
-              openedWhileActive={node.openedWhileActive}
-            >
-              <PresentBody details={presentCard.details} />
-            </ToolSection>
-          ) : null}
-          {/* `run_code` 与 workflow：正文是代码块；`run_code` 下面照旧给 OUT
-              （官方对 code 变体只省掉 IN），workflow 的其余参数仍走 IN。 */}
-          {codeSource ? (
-            <CodeBlock
-              toolSection
-              title={texts.toolSourceCode}
-              lang={codeSource.lang}
-              code={codeSource.code}
-              active={running}
-              openedWhileActive={node.openedWhileActive}
-            />
-          ) : null}
-          {/* 技能节点：只要 SKILL 正文——不渲染参数（IN），也不给「输出」标题。
-              与官方 `SkillRow` 的「说明」区同义，但用户口径是**直接给内容**。 */}
-          {showSkill ? (
-            <ToolSection
-              className="skill-section"
-              actions={skillText.trim() !== "" ? <CopyButton text={skillText} /> : undefined}
-              bodyClassName="skill-body"
-              active={running}
-              openedWhileActive={node.openedWhileActive}
-            >
-              <span className={`io-text${tool.status === "error" ? " is-error" : ""}`}>{skillText}</span>
-            </ToolSection>
-          ) : null}
-          {/* 通用工具（官方 GenericToolCard）的展开体按 IN/OUT 两段呈现：
-              「输入」= 模型实际传的参数（缩进后的 JSON，官方 `formatToolBody` 同义），
-              「输出」= 工具返回的正文（出错时整段染红）。
-              官方对 diff 类工具直接给 DiffBlock、对上面那些给了卡片的工具也给各自的卡，
-              所以这里只在**两者都没有**时渲染——否则同一份内容会出现两次；
-              `run_code` 例外：它的输入已经是上面的代码块（官方同样不再渲染 IN）。 */}
-          {showIoCard ? (
-            <>
-              {showInput && inputText ? (
-                <IoSection
-                  label={texts.toolInput}
-                  copyText={inputText}
-                  copyTitle={texts.toolCopyInput}
-                  active={running}
-                  openedWhileActive={node.openedWhileActive}
-                >
-                  {/* 复制的是原文——即便 OUT 被着色成 JSON，也不从 token 反向拼。 */}
-                  <CodeText
-                    className="io-text mono"
-                    text={inputText}
-                    lang={jsonInput ? "json" : undefined}
-                    active={jsonInput}
-                  />
-                </IoSection>
-              ) : null}
-              {showOutput || hasImages ? (
-                <IoSection
-                  label={texts.toolOutput}
-                  /* 只有真的输出了正文才给复制：纯图片的 OUT 没有可复制的文本 */
-                  copyText={showOutput ? shownOutput : undefined}
-                  copyTitle={texts.toolCopyOutput}
-                  bodyRef={outputRef}
-                  bodyClassName={hasImages ? "is-media" : undefined}
-                  active={running}
-                  openedWhileActive={node.openedWhileActive}
-                >
-                  {showOutput ? (
-                    <CodeText
-                      className={`io-text mono${tool.status === "error" ? " is-error" : ""}`}
-                      text={shownOutput}
-                      lang={jsonOutput ? "json" : undefined}
-                      active={jsonOutput}
-                    />
-                  ) : null}
-                  {/* 图直接接在输出正文下方，**同一条**阅读框里（用户 2026-11-02 口径：
-                      不要再为图片单独开一个块） */}
-                  {hasImages ? (
-                    <ImageGallery
-                      alt={texts.toolImageAlt}
-                      sources={(tool.images ?? []).map((src) => ({ src }))}
-                    />
-                  ) : null}
-                </IoSection>
-              ) : null}
-            </>
-          ) : null}
-          {hasDiff && showOutput ? (
-            <IoSection
-              label={texts.toolOutput}
-              copyText={shownOutput}
-              copyTitle={texts.toolCopyOutput}
-              bodyRef={outputRef}
-              active={running}
-              openedWhileActive={node.openedWhileActive}
-            >
-              <CodeText
-                className={`io-text mono${tool.status === "error" ? " is-error" : ""}`}
-                text={shownOutput}
-                active={false}
-              />
-            </IoSection>
-          ) : null}
-          {/* 退出状态单独一行：只有非零退出码 / 信号才出现，正常退出不占位置。
-              终端卡自己带状态胶囊（官方 `TerminalBlock` 的 status pill），
-              所以有卡时不再重复画这一行。 */}
-          {exitMeta && card?.kind !== "terminal" ? (
-            <div className={`tool-detail-exit${tool.status === "error" ? " is-error" : ""}`}>{exitMeta}</div>
-          ) : null}
-          {/* 结果里的图：**只在展开态渲染**（用户 2026-09-21 口径）。
-              这里挂的是 `Row` 的 children，`Row` 只在展开时渲染 children，所以「收起不渲染」
-              是结构本身保证的，不靠额外的条件判断——也正因为如此，收起态连 `<img>` 都不存在，
-              不会替一个看不见的盒子解码图片（`read_image` 多的会话里这是几十张图）。
-              来源含 `read_image`、截图等任何工具回带的 image 块（`tool.images`）。
-
-              **有 IN/OUT 卡时图已经接在上面「输出」正文下方**（同一条阅读框）：这段只在
-              卡片 / diff / 代码 / 技能正文这些非 IN/OUT 形态里兜底（实际只有卡片类工具
-              回带 image 块才走得到）。`.is-media` 只解除图片所在分区的限高，图文混合
-              时正文自己限高滚动，图片不裁切。 */}
-          {hasImages && !showIoCard && !hasImageCard && !extra ? (
-            <ToolSection bodyClassName="is-media">
-              <ImageGallery alt={texts.toolImageAlt} sources={(tool.images ?? []).map((src) => ({ src }))} />
-            </ToolSection>
-          ) : null}
-          {tool.files?.length ? (
-            <ToolSection bodyClassName="tool-files-body">
-              {tool.files.map((file) => (
-                <button
-                  key={file.path}
-                  className="lump-btn"
-                  title={fileOpen.title(undefined, file.path)}
-                  onClick={(event) => post(fileOpenFrame(
-                    file.path,
-                    undefined,
-                    fileOpen.action(event, file.path),
-                    { diff: false },
-                  ))}
-                >
-                  <IconExternal size={12} />
-                  {file.path}
-                </button>
-              ))}
-            </ToolSection>
-          ) : null}
+          {programBody ?? bodySections}
           {/*
             跨视图跳转：在轨迹里查看**这次调用**（官方 `row.inspect`「查看 / Inspect」）。
 
-            判据是「这一行的 `callId` 解得出轨迹记录」——不是所有行都有：调用在窗口之外、
-            只有结果那种补出来的行没有 `callId`，没有它就无从定位，所以那时**不给按钮**
-            （官方 `inspectCall` 在没有检查型视图时也是 `undefined`，按钮整颗不渲染；
-            这里是「宿主没给 id」这一半，另一半是 `onInspectCall` 没传）。
+              判据是「这一行的 `callId` 解得出轨迹记录」——不是所有行都有：调用在窗口之外、
+              只有结果那种补出来的行没有 `callId`，没有它就无从定位，所以那时**不给按钮**
+              （官方 `inspectCall` 在没有检查型视图时也是 `undefined`，按钮整颗不渲染；
+              这里是「宿主没给 id」这一半，另一半是 `onInspectCall` 没传）。
 
-            挂在展开体底部而不是收起态：官方那颗按钮就长在展开区底部，收起态的行整行可点，
-            再塞一颗按钮进去会让「点行展开」与「点按钮跳转」两个动作挤在同一小片区域上。
-          */}
+              挂在展开体底部而不是收起态：官方那颗按钮就长在展开区底部，收起态的行整行可点，
+              再塞一颗按钮进去会让「点行展开」与「点按钮跳转」两个动作挤在同一小片区域上。
+            */}
           {tool.id && onInspectCall ? (
             <div className="tool-detail-footer">
               <button
@@ -1633,8 +1656,8 @@ export function pendingQuestionCopyText(
  * 问卷卡片（`ask_user_question`）。
  *
  * **记录形态现在挂在工具节点上**（用户 2026-09-24 口径：答案与问卷合并成一个节点）：
- * 适配器从调用参数取题目、从工具结果取答案，折进 `tool.question`，由 `Message` 直接
- * 用这个组件把那个 `ask_user_question` 节点画成记录卡（见 `Message.renderSegment`）。
+ * 适配器从调用参数取题目、从工具结果取答案，折进 `tool.question`。`ToolRow` 复用
+ * 记录卡渲染单步工具和程序内的问卷，后者只取正文。
  * 组件本身不区分「谁来渲染」——独立那条 `question` 段现在只剩两种用途：**等待回答**
  * 时由输入区接管的那张交互卡，以及计划审阅（`exit_plan_mode`）的记录（它的题目只在
  * waterfall 里，durable 参数里没有，所以不参与合并）。
@@ -1672,6 +1695,7 @@ export function pendingQuestionCopyText(
 export function QuestionCard(props: {
   question: QuestionView;
   batch?: number;
+  sectionsOnly?: boolean;
   /**
    * 卡片所属会话（草稿表按会话 + 问卷 id 归档）。
    *
@@ -1690,10 +1714,12 @@ function QuestionCardState({
   question,
   batch,
   sessionId,
+  sectionsOnly,
 }: {
   question: QuestionView;
   batch?: number;
   sessionId?: string;
+  sectionsOnly?: boolean;
 }) {
   const texts = useTexts();
   const draftKey = questionDraftKey(sessionId, question.requestId);
@@ -2095,6 +2121,14 @@ function QuestionCardState({
   // 有题目就给按钮，这条判据与旧版一致。
   const recordCopy = items.length > 0 ? <CopyButton text={recordCopyText} /> : undefined;
   if (!waiting) {
+    // 复制整份记录，入口只放在第一道可见题目的题头。
+    const recordBody = (
+      <>
+        {shown.map((item, index) => renderItem(item, index === 0 ? recordCopy : undefined))}
+        {pager ? <div className="question-footer">{pager}</div> : null}
+      </>
+    );
+    if (sectionsOnly) return <ToolSection bodyClassName="ptc-question-body">{recordBody}</ToolSection>;
     // 记录可能含跳过的题目。只统计已保存的答案，不把尚未提交的草稿算进去。
     const answered = question.answers ? items.filter(({ id }) => {
       const answer = question.answers?.[id];
@@ -2117,16 +2151,7 @@ function QuestionCardState({
         open={expanded}
         onToggle={() => setExpanded(!expanded)}
       >
-        <div className="question is-record">
-          {/* 复制按钮落在**当前首个可见题头行的右端**，载荷始终为完整问卷：
-              行头（`Row` 那一行）整体是开合按钮，
-              不能嵌按钮；题头行是普通元素，可以安全地放在同一行的行尾——不再另起
-              一行让一枚图标白占高度。 */}
-          {shown.map((item, index) =>
-            renderItem(item, index === 0 ? recordCopy : undefined),
-          )}
-          {pager ? <div className="question-footer">{pager}</div> : null}
-        </div>
+        <div className="question is-record">{recordBody}</div>
       </Row>
     );
   }

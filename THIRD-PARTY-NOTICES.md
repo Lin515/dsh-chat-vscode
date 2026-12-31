@@ -44,14 +44,14 @@ MIT 许可证全文见本文末「附录 A」。
 
 ### 1.1 `src/vendor/` 里的**源码逐字副本**（MIT）
 
-与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 34 份）：
+与上面的「协议类型取自官方」不同，这一部分是**搬入上游源码或声明过的纯函数 / 类型摘录**（共 36 份）：
 
 - 上游包：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-client-ui-primitives`、
   `@deepseek-ai/dsh-util-code-language`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-util-time`
 - 上述包版本：`0.2.2-rc.1`（上游 tag `dsh-v0.2.2-rc.1`）。
 - 媒体来源包：`@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、
   `@deepseek-ai/dsh-experimental-client-ui-voice-input`，来自上游 tag `dsh-v0.4.0-rc.1`（commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`）。
-- 失败诊断与会话模式：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-agent-preset-registry`、`@deepseek-ai/dsh-client-ui-agent-preset`，来自上游 tag dsh-v0.4.1-alpha.1（commit c66d0951286d8351e85186dc50d660ae2703ba4c）。
+- 失败诊断、会话模式、PTC 子调用活动与 PTC 派发边：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-agent-preset-registry`、`@deepseek-ai/dsh-client-ui-agent-preset`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-client-ui-chat`，来自上游 tag dsh-v0.4.1-alpha.1（commit c66d0951286d8351e85186dc50d660ae2703ba4c）。
 - 自动化选择器来源包：同一 tag 的 `@deepseek-ai/dsh-client-ui-schedule` 和 `@deepseek-ai/dsh-client-ui-primitives`。
 - 版权：Copyright (c) 2026 DeepSeek
 - 许可：MIT
@@ -77,6 +77,8 @@ MIT 许可证全文见本文末「附录 A」。
 | `src/vendor/ui-primitives/markdown/highlight.ts` | 同名 | 逐字搬入客户端语法高亮核心；仅文件头补来源说明，别名表、引擎选项与 token 样式不变 |
 | `src/vendor/ui-primitives/markdown/windows-path-destinations.ts` | 同名 | 原文搬入 Windows 目标保真扩展；仅补来源头 |
 | `src/vendor/ui-tool/terminal-status.ts` | `terminal-card-model.ts` 的两个纯函数摘录 | 函数体逐字相同；导出解析函数，模型改为最小本地类型壳 |
+| `src/vendor/ui-tool/sub-call-activity.ts` | `sub-call-activity.ts` | 去掉跨包类型 import，就地声明只读取 `name` 的 `ToolCallBlock` 最小结构；分组表、前缀规则与函数体逐字相同（dsh-v0.4.1-alpha.1） |
+| `src/vendor/ui-chat/ptc-edge.ts` | `conversation-nodes/tool.ts` 的 `MAX_DEPTH` / `acceptsEdge` 摘录 | 仅导出两者并就地声明最小 `ToolState` 类型壳；函数体逐字相同（dsh-v0.4.1-alpha.1） |
 | `src/vendor/util-time/cron-fields.ts` | `cron.ts` 的字段解析闭包摘录 | 函数体 / 常量逐字相同，仅导出解析入口、调整错误类型 import；不搬时区算术 |
 | `src/vendor/util-time/recurrence-error.ts` | `recurrence.ts` 的错误类型 / 类摘录 | 定义逐字相同 |
 | `src/vendor/dsh-util-time/rrule.ts` | `packages/util/time/src/rrule.ts` | 完整 RRULE 解析与有界发生时刻引擎；去掉相对 import 的 `.ts` 后缀，并把 `rrule` 默认导入改为同名导出的命名空间导入以兼容 esbuild；函数体 / 常量不变 |

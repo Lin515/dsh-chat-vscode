@@ -590,7 +590,7 @@ console.log("todoAdapter: 会话隔离 / reset 清理 ✓");
   ];
   const live = harness();
   for (const event of events) live.adapter.applyEvent(event);
-  assert.strictEqual(live.tool("nested"), undefined, "嵌套 todo_write 不另建聊天工具卡");
+  assert.strictEqual(live.tool("nested"), undefined, "嵌套 todo_write 不另建顶层聊天工具行");
   assert.strictEqual(live.tool("after")?.todoChanges?.caption, "compare");
   assert.deepStrictEqual(live.tool("after")?.todoChanges?.counts, { added: 0, updated: 0, removed: 0 }, "嵌套写入成为后续根调用的上一份清单");
 

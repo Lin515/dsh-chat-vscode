@@ -43,6 +43,7 @@ import {
 } from "../shared/toolQuestion";
 import { approvalIntentOf } from "../shared/questionIntent";
 import { isRecord } from "../shared/jsonValue";
+import { parsePtcDispatchData, PtcDispatchTree } from "./ptcDispatch";
 import { isAbsoluteWorkspacePath } from "../shared/workspacePath";
 import { readRangeFromMeta, readRangeFromOutput } from "./readRange";
 import { applyNextStepSplice, claimedByNextStep, type InboxState } from "./inboxClaim";
@@ -679,6 +680,8 @@ export class SessionAdapter {
   private messages: MessageView[] = [];
   private readonly byId = new Map<string, MessageView>();
   private readonly toolSegments = new Map<string, { messageId: string; segmentId: string }>();
+  /** PTC 子派发树：rootCallId → 按首次挂接顺序的子调用。 */
+  private readonly ptcTrees = new Map<string, PtcDispatchTree>();
   /**
    * 只在聊天流里隐藏的命令（commandId → 已见到的命令身份）。
    *
@@ -1414,7 +1417,7 @@ export class SessionAdapter {
    *
    * 与 `snapshotMessages()` 的区别：那个是给聊天流用的「人类转写」，这里的原始
    * 事件包含聊天流**刻意忽略**的那些（`request/header`、`system/message` 的
-   * 面替换、`compaction/*`、`tool/ptc-dispatch*`、`session/end-seed`）——
+   * 面替换、`compaction/*`、`session/end-seed`）——
    * 轨迹账本正是靠它们才成立（官方也是同一份事件的第二套折叠，见
    * `src/dsh/trajectory.ts` 的文件头与 `docs/design-trajectory.md`）。
    *
@@ -1790,6 +1793,7 @@ export class SessionAdapter {
     this.messages = [];
     this.byId.clear();
     this.toolSegments.clear();
+    this.ptcTrees.clear();
     this.suppressedCommands.clear();
     this.todoHistory.clear();
     this.liveSegments.clear();
@@ -1819,6 +1823,8 @@ export class SessionAdapter {
         if (typeof event.seq === "number") this.seedEndSeq = Math.max(this.seedEndSeq, event.seq);
       }
       for (const event of events) this.applyEvent(event);
+      // 历史批次只在末尾展开一次，避免每个子事件都重建完整的清单和过线副本。
+      for (const root of this.ptcTrees.keys()) this.refreshPtcRoot(root);
       this.projectedHasMore = this.hasMore;
     } finally {
       this.replaying = false;
@@ -2276,6 +2282,12 @@ export class SessionAdapter {
         // 到来的本次 `todo/write` 才不会被当成自己的「上一次」。
         if (name === "todo_write") this.todoHistory.recordCall(callId, event.seq);
         this.upsertToolCall(event.time, callId, name, argsRaw, undefined, parentCallId);
+        break;
+      }
+
+      case "tool/ptc-dispatch-start":
+      case "tool/ptc-dispatch": {
+        this.applyPtcDispatch(event, data);
         break;
       }
 
@@ -3111,6 +3123,7 @@ export class SessionAdapter {
     this.messages = [];
     this.byId.clear();
     this.toolSegments.clear();
+    this.ptcTrees.clear();
     this.suppressedCommands.clear();
     this.todoHistory.clear();
     this.liveSegments.clear();
@@ -3538,23 +3551,8 @@ export class SessionAdapter {
     }
   }
 
-  private upsertToolCall(
-    ts: number,
-    callId: string,
-    name: string,
-    argsRaw: string,
-    messageId?: string,
-    parentCallId?: string,
-  ): void {
-    const message = (messageId ? this.byId.get(messageId) : undefined) ?? this.ensureAssistantMessage(ts);
+  private runningTool(callId: string, name: string, argsRaw: string, ts: number, parentCallId?: string): ToolCallView {
     const summary = summarizeTool(name, argsRaw);
-    const existing = this.toolSegments.get(callId);
-    const existingSegment = existing
-      ? this.byId.get(existing.messageId)?.segments.find((segment) => segment.id === existing.segmentId)
-      : undefined;
-    // 流式补全的后续 tool/call 可能没带 parentCallId；已经记下的身份不能被覆盖掉。
-    const effectiveParentCallId =
-      parentCallId ?? (existingSegment?.kind === "tool" ? existingSegment.tool.parentCallId : undefined);
     // 打开目标与参数摘要分开：运行中的相对参数还不是可证明的历史目标，只有绝对参数
     // 能直接给动作；记录值要等结算结果（官方 `toolRowModel`）。
     const filePath = toolRowFilePath({
@@ -3562,7 +3560,7 @@ export class SessionAdapter {
       argsRaw,
       settled: false,
       isError: false,
-      parentCallId: effectiveParentCallId,
+      parentCallId,
     });
     // 运行中也要算卡片：终端类在跑的时候官方就画「命令 + 运行中」（`terminalCardModel`
     // 的 running 分支），`run_code` 的参数也在同一刻就能给出代码正文。
@@ -3572,51 +3570,11 @@ export class SessionAdapter {
       isError: false,
       interrupted: false,
       settled: false,
-      parentCallId: effectiveParentCallId,
+      parentCallId,
       sessionCwd: this.sessionCwd,
     };
     const extra = extraToolOf(facts);
     const runningCard = extra ? undefined : toolCardOf(facts);
-    if (existing) {
-      const target = this.byId.get(existing.messageId);
-      const segment = target?.segments.find((s) => s.id === existing.segmentId);
-      if (target && segment && segment.kind === "tool") {
-        // 这一路是 durable / 名称变化 / 专用视图的完整重算：参数可能被整体替换，
-        // 丢掉旧的增量扫描状态，下一次流式增量按新累计串重建。
-        this.toolArgsReaders.delete(segment.tool);
-        segment.tool.name = name;
-        segment.tool.parentCallId = effectiveParentCallId;
-        segment.tool.detail = summary.detail;
-        segment.tool.command = summary.command;
-        segment.tool.input = argsRaw;
-        // 已结算的失败 / 中断 edit 不重新挂上参数推导的预览（那会再次遮住原参数）；
-        // 已有的 diff 只可能是真实结果带来的，必须保留。运行中 / 成功仍随参数刷新。
-        const keepSettledEditDiff =
-          (segment.tool.status === "error" || segment.tool.status === "stopped") &&
-          isEditArgDiffTool(name);
-        if (!keepSettledEditDiff) segment.tool.diff = summary.diff;
-        segment.tool.todo = summary.todo;
-        segment.tool.filePath = filePath;
-        segment.tool.fileTargets = name !== "apply_patch" ? undefined : applyPatchTargetsOf({
-          argsRaw,
-          settled: false,
-          isError: false,
-          parentCallId: effectiveParentCallId,
-        });
-        segment.tool.skillName = summary.skillName;
-        // 唯一在这里能拿到运行中卡片的时刻：结算时会按结果重算（可能变成 undefined，
-        // 例如带 description 的 bash 调用出错 → 官方退回通用 IN/OUT）
-        segment.tool.card = runningCard;
-        segment.tool.extra = extra;
-        segment.tool.details = undefined;
-        // 参数可能这一帧才补全（流式期是半截 JSON）：问卷记录跟着重算——尚未收场的
-        // 那次提问，只有 `localQuestionVerdicts` 里有本地判定时才会给出记录
-        this.applyToolQuestion(segment.tool, { settled: false, failed: false, interrupted: false });
-        this.emit({ type: "message/segment", messageId: target.id, segment: { ...segment } });
-      }
-      return;
-    }
-    const segmentId = `tool:${callId}`;
     const tool: ToolCallView = {
       id: callId,
       name,
@@ -3633,19 +3591,65 @@ export class SessionAdapter {
         argsRaw,
         settled: false,
         isError: false,
-        parentCallId: effectiveParentCallId,
+        parentCallId,
       }),
-      parentCallId: effectiveParentCallId,
+      parentCallId,
       skillName: summary.skillName,
       card: runningCard,
       extra,
       startedAt: ts,
     };
+    return tool;
+  }
+
+  private upsertToolCall(
+    ts: number,
+    callId: string,
+    name: string,
+    argsRaw: string,
+    messageId?: string,
+    parentCallId?: string,
+  ): void {
+    const message = (messageId ? this.byId.get(messageId) : undefined) ?? this.ensureAssistantMessage(ts);
+    const existing = this.toolSegments.get(callId);
+    const existingSegment = existing
+      ? this.byId.get(existing.messageId)?.segments.find((segment) => segment.id === existing.segmentId)
+      : undefined;
+    // 流式补全的后续 tool/call 可能没带 parentCallId；已经记下的身份不能被覆盖掉。
+    const effectiveParentCallId =
+      parentCallId ?? (existingSegment?.kind === "tool" ? existingSegment.tool.parentCallId : undefined);
+    const tool = this.runningTool(callId, name, argsRaw, ts, effectiveParentCallId);
+    if (existing) {
+      const target = this.byId.get(existing.messageId);
+      const segment = target?.segments.find((s) => s.id === existing.segmentId);
+      if (target && segment && segment.kind === "tool") {
+        // 这一路是 durable / 名称变化 / 专用视图的完整重算：参数可能被整体替换，
+        // 丢掉旧的增量扫描状态，下一次流式增量按新累计串重建。
+        this.toolArgsReaders.delete(segment.tool);
+        const current = segment.tool;
+        // 迟到的调用不能覆盖失败现场的真实差异或已结算状态。
+        const keepSettledEditDiff = (current.status === "error" || current.status === "stopped") && isEditArgDiffTool(name);
+        Object.assign(current, tool, {
+          status: current.status, startedAt: current.startedAt,
+          diff: keepSettledEditDiff ? current.diff : tool.diff, details: undefined,
+        });
+        // 参数可能这一帧才补全（流式期是半截 JSON）：问卷记录跟着重算——尚未收场的
+        // 那次提问，只有 `localQuestionVerdicts` 里有本地判定时才会给出记录
+        this.applyToolQuestion(segment.tool, { settled: false, failed: false, interrupted: false });
+        this.attachPtcSubCalls(segment.tool, callId);
+        this.emitToolSegment(target, segment);
+      }
+      return;
+    }
+    const segmentId = `tool:${callId}`;
     this.applyToolQuestion(tool, { settled: false, failed: false, interrupted: false });
+    this.attachPtcSubCalls(tool, callId);
     const segment: Segment = { kind: "tool", id: segmentId, tool };
     this.pushSegment(message, segment);
     this.toolSegments.set(callId, { messageId: message.id, segmentId });
-    this.emit({ type: "message/append", messageId: message.id, segment: { ...segment, tool: { ...tool } } as Segment });
+    const appendTool: ToolCallView = { ...tool };
+    if (appendTool.subCalls !== undefined) appendTool.subCalls = appendTool.subCalls.map((sub) => ({ ...sub }));
+    this.emit({ type: "message/append", messageId: message.id, segment: { ...segment, tool: appendTool } as Segment });
   }
 
   /** 这次工具调用的工具名（结果到达时用来判定「是不是问卷工具」）。 */
@@ -3727,6 +3731,44 @@ export class SessionAdapter {
     } = {},
   ): void {
     const tool = segment.tool;
+    const settled = this.settleToolView(tool, ts, output, isError, meta, options);
+    if (settled.imageRefs.length > 0) {
+      // 先占位再替换：段落在这一帧就要带上 images（界面据此展开图库位），
+      // 字节到达后由回调再发一次 message/segment 覆盖。
+      tool.images = settled.imageRefs.map(() => "");
+      this.loadImagesThrottled(settled.imageRefs, (dataUrls) => {
+        tool.images = dataUrls;
+        this.emitToolSegment(message, segment);
+      });
+    }
+    // 问卷记录：题目取自参数、答案取自结果，两份都是 durable 事件（见 applyToolQuestion）。
+    // 折出记录之后，原本那张独立问卷段（只由 waterfall 建、重载折不出来）就没用了——
+    // 摘掉它，让这次提问只剩工具节点这一个节点。**只有真折出记录才摘**：失败码不属于
+    // 「没人回答」时工具节点上没有记录（错误原文要留在通用行里），那条段也不能丢。
+    if (tool.question) this.dropPromotedQuestionCard(tool.question.items);
+    this.attachPtcSubCalls(tool, tool.id);
+    this.emitToolSegment(message, segment);
+    this.rememberProduced(message, tool, settled.failedRow, meta, options.seq, options.turn);
+  }
+
+  /**
+   * 工具结算的公共投影（根调用与 PTC 子调用共用）：摘要、终端退出状态、卡片、
+   * 详情、diff 与打开目标都从同一份事实重算。子调用由调用方负责挂回根段，
+   * 不登记根产物、不触发根级交互副作用。
+   */
+  private settleToolView(
+    tool: ToolCallView,
+    ts: number,
+    output: string,
+    isError: boolean,
+    meta: unknown,
+    options: {
+      interrupted?: boolean;
+      content?: unknown;
+      errorCode?: string;
+      errorName?: string;
+    } = {},
+  ): { failedRow: boolean; imageRefs: ImageRef[] } {
     // 结算时用完整参数重算摘要 / diff / 待办 / 技能名：即使没有先收到 durable
     // tool/call（只有流式增量直接结算），标题与展开内容也不能停在半截参数上。
     const summary = summarizeTool(tool.name, tool.input ?? "");
@@ -3771,7 +3813,8 @@ export class SessionAdapter {
       !Array.isArray(meta) &&
       (meta as Record<string, unknown>).stopped === true;
     const failedRow = failed || stoppedPatch;
-    tool.status = options.interrupted ? "stopped" : failedRow ? "error" : "ok";
+    const interruptedRow = options.interrupted === true;
+    tool.status = interruptedRow ? "stopped" : failedRow ? "error" : "ok";
     // 只对成功结算的待办，比较调用起点之前的快照。
     tool.todoChanges = this.todoChangesOf(tool);
     // 打开目标按结算后的完整事实重算：记录值优先，且**只覆盖已有的参数路径**。
@@ -3802,7 +3845,7 @@ export class SessionAdapter {
       exitCode: terminal?.exitCode,
       signal: terminal?.signal,
       isError,
-      interrupted: options.interrupted === true,
+      interrupted: interruptedRow,
       errorName: options.errorName,
       errorCode: options.errorCode,
       settled: true,
@@ -3812,53 +3855,102 @@ export class SessionAdapter {
     tool.extra = extraToolOf(facts);
     tool.details = toolDetailsOf(facts);
     tool.card = tool.extra || tool.details ? undefined : toolCardOf(facts);
-    // 结果里的真实 hunk（3 行上下文，由工具自己算）优先于参数推导的预览
+    // 展示差异和行号不授予文件动作；后者只认上面按 parentCallId 校验的目标。
     const fromMeta = hunksFromMeta(meta);
     if (fromMeta) tool.diff = fromMeta;
-    else if ((failedRow || options.interrupted) && isEditArgDiffTool(tool.name)) {
+    else if ((failedRow || interruptedRow) && isEditArgDiffTool(tool.name)) {
       // 失败 / 中断且没有真实结果 diff：edit 的 old/new 推导只是成功前的预览，
       // 不能当作结果 diff 遮住原参数与错误。write 的参数预览保持既有行为。
       tool.diff = undefined;
     }
-    // 读取节点：只读了一段时把行号记下来，界面缀在文件名后（整篇读取不标注）
-    if (!failed && !options.interrupted) tool.readLines = readLinesOf(tool, output, meta);
-    // 图片结果：`read_image` 回带一个 image 内容块，`attachment` 是**不透明句柄**
-    // （不是路径也不是 URL），此前整块被 `blocksToText` 丢掉 → 图完全看不到。
-    // 句柄要换成可显示的 data URL，需要一次 RPC，所以回调出去异步补。
+    if (!failed && !interruptedRow) tool.readLines = readLinesOf(tool, output, meta);
+    this.applyToolQuestion(tool, { settled: true, failed, interrupted: interruptedRow, errorCode: options.errorCode });
+    tool.endedAt = ts;
+    // 图片结果：`read_image` 回带一个 image 内容块，句柄由调用方异步换字节。
     // Office 行只显示文本，不为隐藏的页面图发起读取或运输图片字节。
-    const refs = tool.extra?.kind === "office" ? [] : imageAttachments(options.content);
-    if (refs.length > 0) {
-      // 先占位再替换：段落在这一帧就要带上 images（界面据此展开图库位），
-      // 字节到达后由回调再发一次 message/segment 覆盖。
-      tool.images = refs.map(() => "");
-      this.loadImagesThrottled(refs, (dataUrls) => {
-        tool.images = dataUrls;
-        this.emit({
-          type: "message/segment",
-          messageId: message.id,
-          segment: { ...segment, tool: { ...tool } } as Segment,
-        });
+    const imageRefs = tool.extra?.kind === "office" ? [] : imageAttachments(options.content);
+    return { failedRow, imageRefs };
+  }
+
+  /** 发一条工具段更新；子调用列表用新数组与浅拷贝子项，避免后续变更改写已发帧。 */
+  private emitToolSegment(message: MessageView, segment: Extract<Segment, { kind: "tool" }>): void {
+    if (this.replaying) return;
+    const tool: ToolCallView = { ...segment.tool };
+    if (tool.subCalls !== undefined) tool.subCalls = tool.subCalls.map((sub) => ({ ...sub }));
+    this.emit({ type: "message/segment", messageId: message.id, segment: { ...segment, tool } as Segment });
+  }
+
+  private attachPtcSubCalls(tool: ToolCallView, rootCallId: string): void {
+    const subCalls = this.ptcTrees.get(rootCallId)?.list(rootCallId);
+    if (subCalls?.length) tool.subCalls = subCalls;
+    else delete tool.subCalls;
+  }
+
+  private refreshPtcRoot(rootCallId: string): void {
+    const entry = this.toolSegments.get(rootCallId);
+    if (!entry) return;
+    const message = this.byId.get(entry.messageId);
+    const segment = message?.segments.find((candidate) => candidate.id === entry.segmentId);
+    if (!message || !segment || segment.kind !== "tool") return;
+    this.attachPtcSubCalls(segment.tool, rootCallId);
+    this.emitToolSegment(message, segment);
+  }
+
+  /** 网络事件和历史重放共用。只更新根段；子调用永远不走根产物登记。 */
+  private applyPtcDispatch(event: SessionWireEvent, data: Record<string, unknown>): void {
+    const settled = event.type === "tool/ptc-dispatch";
+    const fields = parsePtcDispatchData(data, settled);
+    if (!fields) return;
+    const { rootCallId, parentCallId, subCallId, name, argsRaw, content } = fields;
+    const tree = this.ptcTrees.get(rootCallId) ?? new PtcDispatchTree();
+    const previous = tree.get(parentCallId, subCallId);
+    if (previous ? !settled : !tree.accepts(parentCallId, subCallId)) return;
+    this.ptcTrees.set(rootCallId, tree);
+    if (!settled) {
+      if (name === "todo_write") this.todoHistory.recordCall(subCallId, event.seq);
+      const tool = this.runningTool(subCallId, name, argsRaw, event.time, parentCallId);
+      this.applyToolQuestion(tool, { settled: false, failed: false, interrupted: false });
+      tree.attach(parentCallId, tool);
+      if (!this.replaying) this.refreshPtcRoot(rootCallId);
+      return;
+    }
+
+    const tool: ToolCallView = {
+      id: subCallId, parentCallId, name, title: "", status: "running",
+      input: argsRaw, startedAt: previous?.startedAt,
+    };
+    const { imageRefs } = this.settleToolView(tool, event.time, blocksToText(content), fields.isError, fields.meta, {
+      content, errorCode: fields.errorCode, errorName: fields.errorName,
+      interrupted: fields.errorCode === "interrupted",
+    });
+    tree.attach(parentCallId, tool);
+    if (imageRefs.length) {
+      tool.images = imageRefs.map(() => "");
+      this.loadImagesThrottled(imageRefs, (images) => {
+        // 同一 id 可能已被新结果或另一轮历史重折替换；旧图片不能写回新记录。
+        if (this.ptcTrees.get(rootCallId)?.get(parentCallId, subCallId) !== tool) return;
+        tool.images = images;
+        if (!this.replaying) this.refreshPtcRoot(rootCallId);
       });
     }
-    tool.endedAt = ts;
-    // 问卷记录：题目取自参数、答案取自结果，两份都是 durable 事件（见 applyToolQuestion）。
-    // 折出记录之后，原本那张独立问卷段（只由 waterfall 建、重载折不出来）就没用了——
-    // 摘掉它，让这次提问只剩工具节点这一个节点。**只有真折出记录才摘**：失败码不属于
-    // 「没人回答」时工具节点上没有记录（错误原文要留在通用行里），那条段也不能丢。
-    const questionItems = questionItemsFromArgs(tool.input ?? "");
-    this.applyToolQuestion(tool, {
-      settled: true,
-      failed,
-      interrupted: options.interrupted === true,
-      errorCode: options.errorCode,
-    });
-    if (questionItems && tool.question) this.dropPromotedQuestionCard(questionItems);
-    this.emit({
-      type: "message/segment",
-      messageId: message.id,
-      segment: { ...segment, tool: { ...tool } } as Segment,
-    });
-    this.rememberProduced(message, tool, failedRow, meta, options.seq, options.turn);
+    if (!this.replaying) this.refreshPtcRoot(rootCallId);
+    if (name === "ask_user_question" && tool.output) this.applyQuestionAnswers(tool.output);
+  }
+
+  /** 仅扫描在途子调用，不在每次轮尾重走全部历史子树。 */
+  private interruptPtcSubcalls(ts: number): Set<string> {
+    const touched = new Set<string>();
+    for (const [id, tree] of this.ptcTrees) {
+      if (!tree.running.size) continue;
+      for (const tool of tree.running) {
+        this.settleToolView(tool, ts, "", true, undefined, {
+          interrupted: true, errorCode: "interrupted", errorName: "Interrupted",
+        });
+      }
+      tree.running.clear();
+      touched.add(id);
+    }
+    return touched;
   }
 
   /**
@@ -3882,16 +3974,17 @@ export class SessionAdapter {
     // 只遍历一次消息 / 段落（不按 toolSegments 逐条 find，避免长会话退化成 O(n²)）。
     for (const message of this.messages) {
       for (const segment of message.segments) {
-        if (segment.kind !== "tool" || segment.tool.name !== "todo_write" || segment.tool.status !== "ok") continue;
-        const next = this.todoChangesOf(segment.tool);
-        if (JSON.stringify(next) === JSON.stringify(segment.tool.todoChanges)) continue;
-        if (next === undefined) delete segment.tool.todoChanges;
-        else segment.tool.todoChanges = next;
-        this.emit({
-          type: "message/segment",
-          messageId: message.id,
-          segment: { ...segment, tool: { ...segment.tool } } as Segment,
-        });
+        if (segment.kind !== "tool") continue;
+        let changed = false;
+        for (const tool of [segment.tool, ...(segment.tool.subCalls ?? [])]) {
+          if (tool.name !== "todo_write" || tool.status !== "ok") continue;
+          const next = this.todoChangesOf(tool);
+          if (JSON.stringify(next) === JSON.stringify(tool.todoChanges)) continue;
+          tool.todoChanges = next;
+          changed = true;
+        }
+        if (!changed) continue;
+        this.emitToolSegment(message, segment);
       }
     }
     this.projectedHasMore = this.hasMore;
@@ -3927,6 +4020,7 @@ export class SessionAdapter {
       output: parseToolResult(output),
       startedAt: ts,
     };
+    this.attachPtcSubCalls(tool, callId);
     const segment: Segment = { kind: "tool", id: `tool:${callId}`, tool };
     this.pushSegment(message, segment);
     this.toolSegments.set(callId, { messageId: message.id, segmentId: segment.id });
@@ -3951,11 +4045,14 @@ export class SessionAdapter {
    */
   private synthesizeInterrupted(ts: number): boolean {
     let changed = false;
+    const touched = this.interruptPtcSubcalls(ts);
+    const settledRoots = new Set<string>();
     for (const [, entry] of this.toolSegments) {
       const message = this.byId.get(entry.messageId);
       const segment = message?.segments.find((s) => s.id === entry.segmentId);
       if (!message || !segment || segment.kind !== "tool") continue;
       if (segment.tool.status !== "running" && segment.tool.status !== "pending") continue;
+      settledRoots.add(segment.tool.id);
       this.settleTool(message, segment as Extract<Segment, { kind: "tool" }>, ts, "", true, undefined, {
         interrupted: true,
         // 官方合成的中断结果带 `{ name: "Interrupted", code: "interrupted" }`：
@@ -3963,6 +4060,13 @@ export class SessionAdapter {
         errorName: "Interrupted",
         errorCode: "interrupted",
       });
+      changed = true;
+    }
+    for (const rootCallId of touched) {
+      if (settledRoots.has(rootCallId)) continue;
+      const entry = this.toolSegments.get(rootCallId);
+      if (!entry) continue;
+      this.refreshPtcRoot(rootCallId);
       changed = true;
     }
     return changed;
@@ -4279,15 +4383,24 @@ export class SessionAdapter {
    */
   private askUserToolOwning(
     items: readonly { id: string }[],
-  ): { message: MessageView; segment: Extract<Segment, { kind: "tool" }> } | undefined {
+  ): { message: MessageView; segment: Extract<Segment, { kind: "tool" }>; child?: ToolCallView } | undefined {
     const wanted = questionKeyOf(items);
+    const matches = (tool: ToolCallView): boolean => {
+      if (tool.name !== "ask_user_question") return false;
+      const owned = questionItemsFromArgs(tool.input ?? "");
+      return owned !== undefined && questionKeyOf(owned) === wanted;
+    };
     for (let index = this.messages.length - 1; index >= 0; index -= 1) {
       const message = this.messages[index];
       for (let at = message.segments.length - 1; at >= 0; at -= 1) {
         const segment = message.segments[at];
-        if (segment.kind !== "tool" || segment.tool.name !== "ask_user_question") continue;
-        const owned = questionItemsFromArgs(segment.tool.input ?? "");
-        if (owned && questionKeyOf(owned) === wanted) return { message, segment };
+        if (segment.kind !== "tool") continue;
+        if (matches(segment.tool)) return { message, segment };
+        const subCalls = segment.tool.subCalls ?? [];
+        for (let subAt = subCalls.length - 1; subAt >= 0; subAt -= 1) {
+          const child = subCalls[subAt];
+          if (matches(child)) return { message, segment, child };
+        }
       }
     }
     return undefined;
@@ -4310,7 +4423,7 @@ export class SessionAdapter {
   ): boolean {
     const owner = this.askUserToolOwning(items);
     if (!owner) return false;
-    const tool = owner.segment.tool;
+    const tool = owner.child ?? owner.segment.tool;
     if (tool.status === "running" || tool.status === "pending") {
       this.localQuestionVerdicts.set(tool.id, {
         state: verdict.state,
@@ -4323,11 +4436,7 @@ export class SessionAdapter {
         state: verdict.state,
         ...(verdict.answers ? { answers: verdict.answers } : {}),
       };
-      this.emit({
-        type: "message/segment",
-        messageId: owner.message.id,
-        segment: { ...owner.segment, tool: { ...tool } } as Segment,
-      });
+      this.emitToolSegment(owner.message, owner.segment);
     }
     // 只有一个**确实带着记录**的工具节点才能替这条段发言：已结算却是别的失败
     // （例如 `DELEGATED_CALLER`）时工具节点上没有记录，摘掉段就等于把这次提问
@@ -4410,7 +4519,8 @@ export class SessionAdapter {
     // 只认「节点上确实有记录」，不看题目 id 集合本身：节点还在跑说明这是**新的一次**
     // 提问（题目 id 恰好与前一次重合），那一次该照常建卡接管输入区。
     const key = questionKeyOf(question.items);
-    const owned = this.askUserToolOwning(question.items)?.segment.tool.question;
+    const owner = this.askUserToolOwning(question.items);
+    const owned = owner?.child ? owner.child.question : owner?.segment.tool.question;
     if (owned && owned.state !== "waiting") {
       this.answeredQuestions.delete(key);
       return;

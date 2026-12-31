@@ -1707,7 +1707,7 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
   );
   assert.match(
     rowsSrc,
-    /\{showOutput \|\| hasImages \? \([\s\S]{0,1200}?<ImageGallery/,
+    /\{showOutput \|\| hasImages \? \(\s*<IoSection[\s\S]{0,1200}?<ImageGallery/,
     "图要渲染在「输出」这一节里（输出正文之后），而不是另起一个阅读框",
   );
   assert.match(
@@ -3938,9 +3938,11 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
     if (name === "extraTools.css") {
       assert.deepStrictEqual(
         conditions,
-        ["max-width: calc(600em / 13)", "max-width: calc(360em / 13)"],
-        "时间线容器的两档宽度断点必须保留，并随字号联动",
+        ["max-width: calc(600em / 13)", "max-width: calc(360em / 13)", "max-width: calc(360em / 13)"],
+        "时间线两档与程序导航一档均须保留，并随字号联动",
       );
+      const compact = masked.split("@container (max-width: calc(360em / 13))")[1];
+      assert.ok(compact?.includes(".ptc-sub-back-text"), "程序返回文字只在聊天窄栏隐藏");
     }
 
     // 几何属性上的裸 px：除白名单（线宽、0、视口/容器量）外一律判失败。
@@ -4046,6 +4048,13 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   const leading = rule(".row-leading");
   assert.strictEqual(designPx(/width:\s*([^;]+);/.exec(leading)?.[1]), 16, "leading 槽位宽 16dp");
   assert.strictEqual(designPx(/height:\s*([^;]+);/.exec(leading)?.[1]), 16, "leading 槽位高 16dp");
+  const extraCss = readFileSync(join(process.cwd(), "src", "webview", "styles", "extraTools.css"), "utf8");
+  const ptcLeading = /\.row-head:has\(\.ptc-heading\)\s+\.row-leading\s*\{([^}]*)\}/.exec(extraCss)?.[1] ?? "";
+  assert.match(
+    ptcLeading,
+    /margin-top:\s*calc\(4 \* var\(--dp\)\)/,
+    "程序行首图标在 24dp 首行内垂直居中（顶部 4dp + 16dp 槽位）",
+  );
   const chevron = rule(".row-chevron");
   assert.match(chevron, /position:\s*absolute/, "悬停 / 展开箭头与图标共用 leading 槽位，不另占一列");
   assert.match(chevron, /opacity:\s*0/, "未悬停时箭头隐藏，图标常驻");

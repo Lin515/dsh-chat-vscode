@@ -10,6 +10,7 @@
 - [sessionWorkspaceMembership.ts](<sessionWorkspaceMembership.ts>) — 会话的权威成员优先，新建回执的临时归属、在途成员撤销与回执结算、快照和换流失效。
 - [workspaceDecorations.ts](<workspaceDecorations.ts>) — 资源管理器根目录的「根工作区 / 子工作区」角标装饰（按 DSH 工作区目录归属判断，不改根结构）。
 - [adapter.ts](<adapter.ts>) — durable 事件折为聊天 MessageView；工具打开目标、本轮产物与终端目录按 `shared/toolPath` 的独立判据结算，并保留参数别名与事件坐标；交付申报按事件累积，同一路径的显示去重在界面侧完成。执行主机切换时立即清除并重分芯片标记，有效空表可发布，过期整批丢弃。
+- [ptcDispatch.ts](<ptcDispatch.ts>) — 校验程序子调用事件，复用官方挂接判据，按根调用隔离在途记录并生成执行清单。
 - [client.ts](<client.ts>) — RPC / WebSocket 流；业务、认证与端点不存在的错误分类，WSS 证书错误终结连接并上报安全分类。
 - [transport.ts](<transport.ts>) — DSH 后端专用传输：HTTPS / WSS 信任列表（运行时默认根、可关闭的系统证书库、分目标额外 CA）、证书错误分类、HTTP 探活与局部 dispatcher 释放。
 - [protocol.ts](<protocol.ts>) — 客户端消费的线格式类型。

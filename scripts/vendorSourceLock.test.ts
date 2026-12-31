@@ -203,10 +203,10 @@ for (const name of ["rrule", "instant", "recurrence"]) {
 }
 
 // 新增纯函数摘录还要与独立原文直接对拍，不能仅靠双方登记摘要自洽。
-for (const path of ["src/vendor/ui-tool/terminal-status.ts", "src/vendor/util-time/cron-fields.ts", "src/vendor/util-time/recurrence-error.ts"]) {
+for (const path of ["src/vendor/ui-tool/terminal-status.ts", "src/vendor/ui-tool/sub-call-activity.ts", "src/vendor/ui-chat/ptc-edge.ts", "src/vendor/util-time/cron-fields.ts", "src/vendor/util-time/recurrence-error.ts"]) {
   const local = required(VENDOR_FILES.find(file => file.path === path), path);
   const entry = required(LOCK.files[path], path);
-  const original = required(FIXTURES.find(file => file.path === entry.upstream.path), entry.upstream.path);
+  const original = required(ALL_FIXTURES.find(file => file.tag === entry.upstream.tag && file.path === entry.upstream.path), entry.upstream.path);
   const parse = (text: string) => ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const nameOf = (node: Statement): string | undefined => {
     if (ts.isVariableStatement(node)) {
@@ -220,7 +220,10 @@ for (const path of ["src/vendor/ui-tool/terminal-status.ts", "src/vendor/util-ti
   for (const node of parse(local.text).statements) {
     if (ts.isImportDeclaration(node)) continue;
     const name = nameOf(node);
-    if (name === "TerminalCardModel") continue; // 唯一获准的本地模型类型壳。
+    // 每份副本仅允许跳过其声明过的本地类型壳。
+    if (path.endsWith("/terminal-status.ts") && name === "TerminalCardModel") continue;
+    if (path.endsWith("/sub-call-activity.ts") && name === "ToolCallBlock") continue;
+    if (path.endsWith("/ptc-edge.ts") && name === "ToolState") continue;
     const peer = required(upstream.statements.find(candidate => nameOf(candidate) === name), `${path}:${name}`);
     const body = (statement: Statement) => statement.getText().replace(/^export\s+/, "");
     assert.strictEqual(body(node), body(peer), `${path}:${name} 必须是官方原文，仅允许补 export`);
@@ -252,8 +255,8 @@ for (const name of ["rrule", "instant", "recurrence"]) {
 // ---------- 2. 登记与来源：形式、固定身份、分版本覆盖、已登记差异 ----------
 {
   assert.strictEqual(
-    Object.keys(LOCK.files).length, 34,
-    "锁清单固定登记 34 份官方副本（新增或移除必须同步素材、说明和声明）",
+    Object.keys(LOCK.files).length, 36,
+    "锁清单固定登记 36 份官方副本（新增或移除必须同步素材、说明和声明）",
   );
   assert.strictEqual(
     Object.values(LOCK.files).filter(({ upstream }) => upstream.tag === FIXED_UPSTREAM.tag).length, 22,
@@ -299,7 +302,7 @@ for (const name of ["rrule", "instant", "recurrence"]) {
       [...registered].sort(), `${tag} 的上游原文要与对应登记逐条对上`);
   }
   assert.strictEqual(FIXTURES.length, 21, "22 份副本固定覆盖 21 份独立原文，不允许漏掉共享见证");
-  assert.strictEqual(ALL_FIXTURES.length, 33, "上游原文含新版认证失败投影与会话模式");
+  assert.strictEqual(ALL_FIXTURES.length, 35, "上游原文含新版认证失败投影、会话模式、PTC 子调用活动与 PTC 派发边判定");
   for (const local of ["DatePicker.tsx", "ClockPicker.tsx", "PickerPopover.tsx", "useDismissOnOutsidePointer.ts"]) {
     const entry = required(LOCK.files[`src/vendor/ui-schedule/${local}`], local);
     assert.equal(entry.upstream.tag, "dsh-v0.4.0-rc.1", `${local} 固定于自动化界面的基准版本`);

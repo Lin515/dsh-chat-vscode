@@ -166,6 +166,89 @@ export function run(wire: string): void {
     check(head()?.getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "再次单击应收起正文");
     return body;
   }
+  /** 程序从在途到结算始终只有一个节点；清单与单项详情共用阅读框。 */
+  function inspectProgram(locale: Locale): void {
+    const { active, done } = samples.program;
+    const texts = dictionaryFor(locale);
+    let open = false;
+    let tool = active;
+    function render() {
+      root.render(<LocaleContext.Provider value={locale}><TextsContext.Provider value={texts}>
+        <ToolRow key={tool.id} tool={tool} node={{ open, openedWhileActive: false,
+          setOpen: next => { open = next; render(); },
+        }} />
+      </TextsContext.Provider></LocaleContext.Provider>);
+    }
+    function check(ok: unknown, why: string) {
+      if (!ok) throw new Error(`PTC (${locale}) ${why}：${host.textContent}`);
+    }
+    const click = (selector: string) => {
+      const button = host.querySelector<HTMLButtonElement>(selector);
+      if (!button || button.disabled) throw new Error(`PTC (${locale}) 找不到可用按钮 ${selector}`);
+      flushSync(() => button.click());
+    };
+    const singleFrame = () => check(host.querySelectorAll(".row-head").length === 1 &&
+      host.querySelectorAll(".row-body.tool-detail").length === 1, "子调用不能再套一个工具节点");
+    flushSync(render);
+    check(host.textContent?.includes("b.ts") && !host.querySelector(".row-body"), "收起时仍显示当前动作");
+    tool = done;
+    flushSync(render);
+    check(tool.status === "ok" && host.textContent?.includes("Inspect sources"), "子调用失败不覆盖程序描述或状态");
+    check(host.querySelector(".ptc-summary")?.textContent === texts.ptcSummary("read", 2, 1), "同类动作计数和失败数");
+    click("button.row-head");
+    singleFrame();
+    check(!host.querySelector("[role=tablist], [role=tab], .code-block, .io-section") &&
+      !host.textContent?.includes("program result"), "直接显示清单，不显示栏目栏、程序源码或总输出");
+    check(host.querySelectorAll(".ptc-sub-row").length === 2 &&
+      host.querySelector('[data-ptc-subcall-status="error"]')?.textContent?.includes("b.ts"), "清单保留失败项");
+    const list = host.querySelector<HTMLElement>(".ptc-sub-list-body")!;
+    list.scrollTop = 25;
+    click(".ptc-sub-row");
+    singleFrame();
+    check(auditFrame("PTC read").querySelector(".tool-card.is-read")?.textContent?.includes("marker"), "读取详情复用读取卡");
+    click(".ptc-sub-next");
+    check(host.textContent?.includes("missing source") && !host.querySelector(".tool-card.is-read"), "下一项仅展示出错详情");
+    click(".ptc-sub-prev");
+    click(".ptc-sub-back");
+    check(host.querySelector<HTMLElement>(".ptc-sub-list-body")?.scrollTop === 25 &&
+      document.activeElement === host.querySelector(".ptc-sub-row"), "返回后恢复滚动位置和焦点");
+    click(".ptc-sub-row");
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    flushSync(() => { host.querySelector(".ptc-sub-back")!.dispatchEvent(escape); });
+    check(escape.defaultPrevented && host.querySelector(".ptc-sub-list"), "详情导航消费 Esc 并返回清单");
+    click("button.row-head");
+    check(!host.querySelector(".row-body"), "原有行头仍可收起程序");
+
+    // 同一份投影分别单步展开和嵌入程序，比较可见正文及复制内容。
+    check(samples.question.question?.state === "answered", "问卷样本应投影出已回答记录");
+    for (const sample of [samples.readCard, samples.terminalCard, samples.writeDiff, samples.readImage,
+      samples.editError, samples.skill, samples.question]) {
+      const content = (nested: boolean) => {
+        tool = nested ? { ...done, subCalls: [sample] } : sample;
+        open = true;
+        flushSync(render);
+        if (nested) {
+          click(".ptc-sub-row");
+          singleFrame();
+        } else if (sample.question) click("button.row-head");
+        const body = host.querySelector<HTMLElement>(sample.question && !nested
+          ? ".question.is-record" : ".row-body.tool-detail")!;
+        const parts = body.querySelectorAll(sample.question ? ".question-item" : ".tool-section");
+        check(parts.length > 0, `${sample.name} 应显示实际正文`);
+        if (sample.question) check(body.querySelector(".question-option.is-selected")?.textContent?.includes("要"), "显示已选答案");
+        sent.length = 0;
+        for (const part of parts) {
+          for (const button of part.querySelectorAll<HTMLButtonElement>("button.icon-btn")) {
+            if ([texts.copy, texts.toolCopyInput, texts.toolCopyOutput].includes(button.title)) {
+              flushSync(() => button.click());
+            }
+          }
+        }
+        return JSON.stringify({ text: [...parts].map(part => part.textContent), copied: sent.splice(0) });
+      };
+      check(content(false) === content(true), `${sample.name} 单步与子调用正文、复制载荷不同`);
+    }
+  }
   function copyCheck(
     tool: ToolCallView,
     locale: Locale,
@@ -461,6 +544,7 @@ export function run(wire: string): void {
       inspect(samples.webSearch, locale, dedicatedBody(".tool-card.is-web-search"), "答案是 X");
       inspect(samples.webFetch, locale, dedicatedBody(".tool-card.is-web-fetch"), "https://example.com/a");
       inspect(samples.runCode, locale, dedicatedBody(".tool-section.code-block", "toolOutput"), "return 1 + 1;");
+      inspectProgram(locale);
       inspect(samples.editError, locale, genericBody, "boom");
       inspect(samples.editErrorWithDiff, locale, dedicatedBody(".tool-section.diff", "toolOutput"), "partially applied");
       inspect(samples.skill, locale, dedicatedBody(".skill-section"), "# Build");

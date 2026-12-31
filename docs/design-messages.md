@@ -78,6 +78,12 @@ Host 只给 hunk，两侧文本由 `changesDiff.ts` 拼：整份新建 / 删除 
 - **终端卡不替无退出状态的 shell 结果下结论**。`bash` / `pwsh` 有 `description` 的调用，以及没有 `description` 但已结算结果带绝对 `meta.cwd` 的调用，才按一次性命令展示输出与退出状态；其余无 `description` 的调用按持久 shell 走通用 IN/OUT。spill 预览与前台超时后继续为后台任务的结果（输出末尾为 `[still running after <n>ms; moved to background job <id>]`）无法据此确定退出状态，同样走通用 IN/OUT：适配器不写推断的 `exitCode` / `signal`，界面不显示“已完成”或退出码。
 - **保留行壳交互**。工具行默认收起，节点开合端口由消息持有；专用组件不另建开合账本。摘要省略时仍保留文件名、行号、计数等尾部信息。工具调用与结果经宿主、JSON 传输和浏览器端点击的双语回归见 `scripts/toolRouting.test.ts`。
 
+### 程序调用的执行明细
+
+聊天流以 `run_code` 为一个工具节点。`tool/ptc-dispatch-start` 和 `tool/ptc-dispatch` 按 `rootCallId` 归到这个节点，以 `subCallId` 配对，保留 `parentCallId`。同级调用按首次出现的顺序展示，子调用失败与程序最终状态分开。过程组按官方 `processActivity` 口径统计根和所有子调用，以调用 ID 去重，按次数降序、首次出现顺序取前三类；运行中选最近启动且仍在运行的工具。
+
+有子调用时，节点保留程序描述，按官方 `sharedSubCallActivity` 显示共同活动和次数，混合或未知活动只显示次数。展开后直接显示清单，选择子调用在原框内复用单步工具正文，支持前后切换和返回清单，不重复行头、外框和页脚。没有子调用时保留原有的源码与输出分区。
+
 ## 工作步骤展示与折叠
 
 「工作步骤展示」读取 DSH Host 设置 `ui-chat.transcriptView`、`ui-chat.collapseTiming`、`ui-chat.foldedReplies`（`settings/describe` 的 `ui-chat` 命名空间，`settings/document-updated` 触发重读），四档策略与两项独立设置的组合统一在 `shared/transcriptView.ts`，界面只消费策略。未保存、`null` 或无效值时按官方默认：Desktop `standard`，非 Desktop Web `detailed`；收起时机 `completion`（回答结束后），收起后显示的回复 `all`（全部回复）；旧值 `normal`、`expanded` 按 `detailed` 展示且不回写。旧的 `dshChat.turnProcessThreshold` 已移除：过程是否折叠由档位、轮次状态与设置决定，不再按工具调用次数计阈值。

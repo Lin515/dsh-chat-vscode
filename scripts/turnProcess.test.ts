@@ -724,4 +724,70 @@ console.log("turnProcess: 完整查询 / 数组详情保留，无需详情时跳
 }
 console.log("turnProcess: ToolRow 半截参数不解析全文，完整参数大小 / 行标题保留 ✓");
 
+// ---------- 15. PTC 子调用：根与平铺 subCalls 一起归类、全组去重、运行态按 startedAt ----------
+{
+  const view = (
+    id: string,
+    name: string,
+    status: ToolCallView["status"] = "ok",
+    extra: Partial<ToolCallView> = {},
+  ): ToolCallView => ({ id, name, title: "", detail: "", status, ...extra });
+
+  // 多种子工具按次数取前三类；同次数按首次出现顺序。
+  const mixed = tool("root", "run_code", "ok", { subCalls: [
+    view("read-1", "read"), view("read-2", "read"),
+    view("search-1", "grep"), view("search-2", "glob"),
+    view("cmd-1", "pwsh"), view("cmd-2", "bash"), view("edit", "edit"),
+  ] });
+  const summary = summarizeProcess([mixed, mixed, tool("read-1", "read")], true);
+  assert.strictEqual(countsOf(summary), "read:2,search:2,commands:2,code:1,edit:1", "根、子与跨段调用全组去重");
+  assert.strictEqual(processSummaryTitle(summary, zh), "已读取文件，已搜索代码，执行了命令等");
+  assert.strictEqual(processSummaryTitle(summary, en), "Read files, searched code, ran commands, etc.");
+  assert.strictEqual(countsOf(summarizeProcess([tool("r", "run_code", "ok", { subCalls: [] })], true)), "code:1");
+
+  // 根、子调用一起参与运行态选择。并发时按时间，不按先序位置；同一时间取后者。
+  const live = (rootTime?: number, readTime?: number, commandTime?: number) => {
+    const root = tool("program", "run_code", "running", {
+      startedAt: rootTime, detail: "program", subCalls: [
+        view("file", "read", "pending", { startedAt: readTime, detail: "a.ts" }),
+        view("cmd", "pwsh", "running", { startedAt: commandTime, command: "npm test" }),
+      ],
+    });
+    const { running, runningDetail, preparing } = summarizeProcess([root], false);
+    return [running, runningDetail, preparing];
+  };
+  assert.deepStrictEqual(live(100, 300, 200), ["read", "a.ts", true]);
+  assert.deepStrictEqual(live(300, 100, 200), ["code", "program", undefined]);
+  assert.deepStrictEqual(live(100, 200, 200), ["commands", "npm test", undefined]);
+  assert.deepStrictEqual(live(), ["commands", "npm test", undefined]);
+
+  // 关闭 / 简洁档不解析子调用参数；只解析最终选中的运行子调用一次。
+  const hiddenRaw = '{"file_path":"src/' + "x".repeat(3000) + '.ts"}';
+  const hiddenSub = tool("hidden-root", "run_code", "ok", {
+    subCalls: [view("hidden-read", "read", "running", { startedAt: 200, input: hiddenRaw })],
+  });
+  const closedSub = countFullParses(() => summarizeProcess([hiddenSub], true));
+  assert.strictEqual(fullParsesOf(closedSub.parsed, hiddenRaw), 0, "已结束组不解析子调用完整参数");
+  assert.strictEqual(closedSub.value.runningDetail, "");
+  const compactSub = countFullParses(() => summarizeProcess([hiddenSub], false, false));
+  assert.strictEqual(fullParsesOf(compactSub.parsed, hiddenRaw), 0, "不需要实时详情时不解析子调用完整参数");
+  assert.strictEqual(compactSub.value.runningDetail, "");
+  const loserRaw = '{"file_path":"src/' + "y".repeat(3000) + '.ts"}';
+  const winnerRaw = '{"description":"winner detail"}';
+  const runningSubs = tool("live-root", "run_code", "running", {
+    startedAt: 100,
+    input: '{"description":"根"}',
+    subCalls: [
+      view("live-loser", "read", "running", { startedAt: 200, input: loserRaw }),
+      view("live-winner", "write", "running", { startedAt: 300, input: winnerRaw }),
+    ],
+  });
+  const livePlan = countFullParses(() => planTurnProcess([runningSubs], false, presentationPolicyFor("standard")));
+  assert.strictEqual(fullParsesOf(livePlan.parsed, loserRaw), 0, "非最新运行子调用的完整参数不解析");
+  assert.strictEqual(fullParsesOf(livePlan.parsed, winnerRaw), 1, "最新运行子调用只解析一次完整参数");
+  assert.strictEqual(livePlan.value.groups[0]?.summary.running, "write");
+  assert.strictEqual(livePlan.value.groups[0]?.summary.runningDetail, "winner detail");
+}
+console.log("turnProcess: PTC 子调用归类、去重与运行态 ✓");
+
 console.log("\nturnProcess: all assertions passed");
