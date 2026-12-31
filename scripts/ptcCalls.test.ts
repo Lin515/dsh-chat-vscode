@@ -383,4 +383,125 @@ console.log("ptcCalls: 畸形事件安全忽略 ✓");
 }
 console.log("ptcCalls: 增量定位 / 整项替换 / 传输量上限 ✓");
 
+// 结算字段按 0.4.1-alpha.1 契约逐字段校验：畸形事件实时与重放都安全跳过。
+{
+  const root = { rootCallId: "root", parentCallId: "root" };
+  const badBase = { ...root, subCallId: "bad", name: "read", arguments: { file_path: "bad.ts" } };
+  const pendingBase = { ...root, subCallId: "pending", name: "read", arguments: { file_path: "pending.ts" } };
+  const malformed: unknown[] = [
+    { ...badBase, isError: "true", content: [{ type: "text", text: "x" }] },
+    { ...badBase, isError: "false", content: [{ type: "text", text: "x" }] },
+    { ...badBase, isError: 0, content: [] },
+    { ...badBase, content: [] },
+    { ...badBase, isError: false, content: "not-array" },
+    { ...badBase, isError: false, content: { type: "text", text: "x" } },
+    { ...badBase, isError: false, content: null },
+    { ...badBase, isError: false },
+    { ...badBase, isError: false, content: [{ type: "text", text: { toString: "invalid" } }] },
+    { ...badBase, isError: false, content: [{ type: "text", text: 42 }] },
+    { ...badBase, isError: false, content: [{ type: "reasoning", text: null }] },
+    { ...badBase, isError: false, content: [null] },
+    { ...badBase, isError: false, content: ["text"] },
+    { ...badBase, isError: false, content: [{ text: "missing type" }] },
+    { ...badBase, isError: false, content: [{ type: 42, text: "x" }] },
+    { ...badBase, isError: false, content: [{ type: "image" }] },
+    { ...badBase, isError: false, content: [{ type: "image", attachment: { attachmentId: "x" } }] },
+    { ...badBase, isError: false, content: [{ type: "image", attachment: { attachmentId: 42, mediaType: "image/png" } }] },
+    { ...badBase, isError: false, content: [{ type: "image", attachment: { attachmentId: "x", mediaType: "image/png", bytes: "1" } }] },
+    { ...badBase, isError: false, content: [{ type: "image", attachment: { attachmentId: "x", mediaType: "image/png", width: 0 } }] },
+    { ...badBase, isError: false, content: [{ type: "image", attachment: { attachmentId: "x", mediaType: "image/png", originalDimensions: { width: 1 } } }] },
+    { ...badBase, isError: false, content: [{ type: "image", offloaded: false, attachment: { attachmentId: "x", mediaType: "image/png" } }] },
+    { ...badBase, isError: false, content: [{ type: "image", attachment: { attachmentId: "x", mediaType: "text/html" } }] },
+    { ...badBase, isError: false, content: [{ type: "file", attachment: { attachmentId: "x", name: 42 } }] },
+    { ...badBase, isError: false, content: [{ type: "file", attachment: { attachmentId: "x", name: "a.bin", bytes: -1 } }] },
+    { ...badBase, isError: false, content: [{ type: "tool-call", id: "x", name: "bash" }] },
+    { ...badBase, isError: false, content: [], error: "boom" },
+    { ...badBase, isError: false, content: [], error: null },
+    { ...badBase, isError: false, content: [], error: {} },
+    { ...badBase, isError: false, content: [], error: { name: "X" } },
+    { ...badBase, isError: false, content: [], error: { name: "X", code: 1 } },
+    { ...badBase, isError: false, content: [], error: { name: "X", code: "Y", reason: 1 } },
+    { ...badBase, isError: false, content: [], arguments: undefined },
+  ];
+  const events = [
+    wire("turn/start", { turn: 1 }),
+    wire("tool/call", { turn: 1, step: 1, callId: "root", name: "run_code", arguments: JSON.stringify({ code: "x" }) }),
+    wire("tool/ptc-dispatch-start", pendingBase),
+    ...malformed.map((data) => wire("tool/ptc-dispatch", data)),
+    wire("tool/ptc-dispatch", { ...pendingBase, isError: "true", content: [{ type: "text", text: "should not settle" }] }),
+    wire("tool/ptc-dispatch", { ...pendingBase, isError: false, content: [{ type: "text", text: { broken: true } }] }),
+    wire("tool/ptc-dispatch-start", { ...root, subCallId: "bad-start", name: "read" }),
+    wire("tool/ptc-dispatch-start", { ...root, subCallId: "bad-start", name: "read", arguments: () => {} }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "no-start-error", name: "bash", arguments: { command: "x", description: "x" },
+      isError: true, error: { name: "ToolError", code: "DENIED", reason: "denied detail" }, content: [],
+    }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "plain-error", name: "read", arguments: { file_path: "plain.ts" },
+      isError: true, content: [{ type: "text", text: "plain failure" }],
+    }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "empty", name: "read", arguments: { file_path: "empty.ts" },
+      isError: false, content: [],
+    }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "interrupted", name: "read", arguments: { file_path: "stop.ts" },
+      isError: true, error: { name: "Interrupted", code: "interrupted" }, content: [],
+    }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "image-ok", name: "read_image", arguments: { file_path: "shot.png" },
+      isError: false, meta: [1, "x", null],
+      content: [{
+        type: "image",
+        attachment: {
+          attachmentId: "sha256:img", mediaType: "image/png", bytes: 3, width: 1, height: 1,
+          name: "shot.png", originalDimensions: { width: 2, height: 2 }, coordinateSpace: { width: 1, height: 1 },
+        },
+      }],
+    }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "file-ok", name: "read", arguments: { file_path: "a.bin" },
+      isError: false, content: [{ type: "file", attachment: { attachmentId: "sha256:f", name: "a.bin", bytes: 3 } }],
+    }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "reasoning-ok", name: "read", arguments: { file_path: "r.ts" },
+      isError: false, content: [{ type: "reasoning", text: "thinking" }],
+    }),
+    wire("tool/ptc-dispatch", {
+      ...root, subCallId: "future-ok", name: "read", arguments: { file_path: "future.ts" },
+      isError: false, content: [{ type: "future-block", payload: { nested: true } }],
+    }),
+  ];
+  const live = harness();
+  assert.doesNotThrow(() => { for (const event of events) live.adapter.applyEvent(event); });
+  const replay = harness();
+  const lastSeq = events[events.length - 1].seq;
+  assert.doesNotThrow(() => replay.adapter.applyFrame({
+    type: "snapshot", header: { version: 1, id: "ptc-invalid", createdAt: 1 }, cursor: lastSeq, hasMore: false,
+    records: events.map((event) => ({ type: "event", event })), projections: { asOfSeq: lastSeq, values: {} },
+  }));
+  const liveSubs = live.tool("root")?.subCalls ?? [];
+  const byId = new Map(liveSubs.map((sub) => [sub.id, sub]));
+  assert.strictEqual(byId.has("bad"), false, "畸形结算不建立子调用");
+  assert.strictEqual(byId.has("bad-start"), false, "畸形 start 不建立子调用");
+  assert.strictEqual(byId.get("pending")?.status, "running", "畸形结算不改写在途子调用");
+  assert.strictEqual(byId.get("pending")?.output, undefined, "畸形结算不写入输出");
+  assert.strictEqual(byId.get("no-start-error")?.status, "error", "无 start 的合法错误仍挂入");
+  assert.strictEqual(byId.get("no-start-error")?.output, "", "空内容错误正文为空");
+  assert.strictEqual(byId.get("plain-error")?.status, "error", "无 error 对象的合法 isError 仍成立");
+  assert.strictEqual(byId.get("plain-error")?.output, "plain failure");
+  assert.strictEqual(byId.get("empty")?.status, "ok", "空内容合法");
+  assert.strictEqual(byId.get("empty")?.output, "");
+  assert.strictEqual(byId.get("interrupted")?.status, "stopped", "合法中断错误仍按 stopped 呈现");
+  assert.strictEqual(byId.get("image-ok")?.status, "ok", "合法图片与可选字段不被误杀");
+  assert.strictEqual(byId.get("file-ok")?.status, "ok", "合法文件块不被误杀");
+  assert.strictEqual(byId.get("reasoning-ok")?.status, "ok", "合法思考块不被误杀");
+  assert.strictEqual(byId.get("future-ok")?.status, "ok", "扩展词汇表的未知内容块仍合法");
+  assert.deepStrictEqual(replay.tool("root")?.subCalls, live.tool("root")?.subCalls,
+    "历史重放对畸形过滤与实时一致");
+  live.assertSynced();
+  replay.assertSynced();
+}
+console.log("ptcCalls: 结算字段结构校验 / 实时与重放拒绝畸形 ✓");
+
 console.log("\nptcCalls: all assertions passed");

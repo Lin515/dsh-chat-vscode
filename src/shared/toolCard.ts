@@ -133,12 +133,12 @@ function presentDetailsOf(facts: ToolCardFacts): string {
 // ---------- read_image ----------
 
 /** 结果图片块可能声明的媒体类型；其它值一律让整张卡退回通用路径。 */
-const IMAGE_MEDIA_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+export const IMAGE_MEDIA_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 /** `read_image` 写给模型的信封（官方 `imageCardModel.IMAGE_ENVELOPE`）。 */
 const IMAGE_ENVELOPE = /^<path>[^\n]*<\/path>\n<type>image<\/type>\n<content>\n[\s\S]*\n<\/content>$/u;
 
-function imagePositiveInteger(value: unknown): value is number {
+export function imagePositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
