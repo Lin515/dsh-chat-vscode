@@ -1,5 +1,5 @@
 /**
- * PTC（`run_code`）子派发接入聊天视图的宿主离线断言。
+ * PTC（`run_code`）子派发接入聊天视图：宿主投影 → JSON 过线 → 生产 reducer。
  *
  * 口径来自官方 0.4.1-alpha.1 `ui-chat` 的 tool-call 折叠：子调用按首次挂接顺序
  * 平铺挂在根 `run_code` 的 `subCalls` 下，id = subCallId、parentCallId 保留；
@@ -13,11 +13,20 @@ import assert from "node:assert";
 import { SessionAdapter } from "../src/dsh/adapter";
 import type { MessageView, ToolCallView } from "../src/shared/chat";
 import type { HostToWebview } from "../src/shared/ipc";
+import { jsonSafeFrame } from "../src/shared/wire";
+import { initialState, reducer } from "../src/webview/state";
 
 function harness() {
   const frames: HostToWebview[] = [];
-  const adapter = new SessionAdapter((frame) => frames.push(structuredClone(frame) as HostToWebview));
+  let state = initialState;
+  const adapter = new SessionAdapter((frame) => {
+    const received = JSON.parse(JSON.stringify(jsonSafeFrame(frame))) as HostToWebview;
+    frames.push(received);
+    state = reducer(state, received);
+  });
   const messages = () => adapter.snapshotMessages();
+  const assertSynced = () => assert.deepStrictEqual(state.messages, JSON.parse(JSON.stringify(messages())),
+    "界面经 JSON 增量归约后必须与宿主完整快照一致");
   const tool = (callId: string): ToolCallView | undefined => {
     for (const message of messages()) {
       for (const segment of message.segments) {
@@ -31,7 +40,7 @@ function harness() {
     assert.ok(found, `应存在消息 ${id}`);
     return found;
   };
-  return { adapter, frames, messages, tool, message };
+  return { adapter, frames, messages, tool, message, assertSynced, view: () => state };
 }
 
 let seq = 0;
@@ -87,7 +96,7 @@ function dispatchResult(
 
 // ---------- 1. 实时：子调用挂进根 subCalls，不改成根状态，也不另建顶层段 ----------
 {
-  const { adapter, frames, tool, message } = harness();
+  const { adapter, frames, tool, message, assertSynced } = harness();
   adapter.applyEvent(wire("turn/start", { turn: 1 }));
   call(adapter, "root", "run_code", { code: "return 1", description: "Run program" });
   const rootRef = tool("root")!;
@@ -104,10 +113,10 @@ function dispatchResult(
   assert.strictEqual(sub.status, "ok");
   assert.strictEqual(sub.output, "demo.txt");
   assert.ok(sub.card && sub.card.kind === "terminal", "复用终端卡投影");
-  assert.ok(
-    frames.some((f) => f.type === "message/segment" && f.segment.kind === "tool" && f.segment.id === "tool:root" && f.segment.tool.subCalls?.length === 1),
-    "子调用变化要发根工具段更新帧",
-  );
+  assert.deepStrictEqual(frames.filter(f => f.type === "message/subCalls")
+    .map(f => [f.segmentId, f.index, f.insert, f.subCalls[0].status]),
+    [["tool:root", 0, true, "running"], ["tool:root", 0, false, "ok"]]);
+  assertSynced();
   result(adapter, "root");
   assert.strictEqual(tool("root")!.status, "ok");
   assert.strictEqual(tool("root")!.subCalls?.length, 1, "根结果结算保留子调用");
@@ -115,6 +124,7 @@ function dispatchResult(
   assert.strictEqual(tool("root")!.status, "ok", "根已结算后到达的子调用不污染根状态");
   assert.strictEqual(tool("root")!.subCalls?.length, 2, "根已结算后到达的子调用仍挂入");
   assert.strictEqual(message().segments.filter((s) => s.kind === "tool").length, 1);
+  assertSynced();
 }
 console.log("ptcCalls: 实时子调用挂载 / 根状态隔离 / 根结果后到达 ✓");
 
@@ -147,12 +157,18 @@ console.log("ptcCalls: 实时子调用挂载 / 根状态隔离 / 根结果后到
   prepend.adapter.applyFrame({ type: "snapshot", header: { version: 1, id: "ptc", createdAt: 1 }, cursor: seq, hasMore: true, records: events.map((event) => ({ type: "event", event })), projections: { asOfSeq: seq, values: {} } });
   prepend.adapter.prependRecords([{ type: "event", event: { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } } }], false);
   assert.strictEqual(prepend.tool("root")?.subCalls?.length, 1, "整体重折保留子调用");
+  for (const h of [live, replay, prepend]) {
+    assert.ok(!h.frames.some(f => f.type === "message/subCalls"), "无根时暂存，历史重放不逐项过线");
+    h.assertSynced();
+    dispatchStart(h.adapter, "root", "root", "late", "read", { file_path: "late.ts" });
+    h.assertSynced();
+  }
 }
 console.log("ptcCalls: 无 start 结果 / 缺根 call / 历史重放与重折 ✓");
 
 // ---------- 3. 重放去重、首次挂接顺序、并发与嵌套身份 ----------
 {
-  const { adapter, tool } = harness();
+  const { adapter, tool, assertSynced } = harness();
   call(adapter, "root", "run_code", { code: "x" });
   dispatchStart(adapter, "root", "root", "a", "read", { file_path: "a" });
   dispatchStart(adapter, "root", "root", "b", "read", { file_path: "b" });
@@ -169,12 +185,13 @@ console.log("ptcCalls: 无 start 结果 / 缺根 call / 历史重放与重折 �
   assert.strictEqual(subs[0].output, "a final", "重复 result 覆盖同一子调用");
   assert.strictEqual(subs[2].output, "b second");
   assert.strictEqual(subs.length, 3, "重复 start 不重复挂接");
+  assertSynced();
 }
 console.log("ptcCalls: 去重 / 先序并发顺序 / 嵌套身份 ✓");
 
 // ---------- 4. 环与改挂拒绝、游离子树后续收养 ----------
 {
-  const { adapter, tool } = harness();
+  const { adapter, tool, frames, assertSynced } = harness();
   call(adapter, "root", "run_code", { code: "x" });
   dispatchStart(adapter, "root", "root", "a", "read", { file_path: "a" });
   dispatchStart(adapter, "root", "a", "b", "read", { file_path: "b" });
@@ -188,12 +205,16 @@ console.log("ptcCalls: 去重 / 先序并发顺序 / 嵌套身份 ✓");
   dispatchStart(adapter, "root", "root", "detached", "bash", { command: "ls", description: "list" });
   assert.deepStrictEqual(tool("root")!.subCalls!.map((s) => s.id), ["a", "b", "detached", "d"], "收养时保留已挂好的子树");
   assert.strictEqual(tool("root")!.subCalls![3].status, "ok");
+  const adoption = frames.at(-1);
+  assert.ok(adoption?.type === "message/subCalls" && adoption.insert && adoption.index === 2);
+  assert.deepStrictEqual(adoption.subCalls.map(s => s.id), ["detached", "d"]);
+  assertSynced();
 }
 console.log("ptcCalls: 环 / 改挂拒绝与游离子树收养 ✓");
 
 // ---------- 5. 失败 / 取消 / 停止，根与子互不污染 ----------
 {
-  const { adapter, tool } = harness();
+  const { adapter, tool, assertSynced } = harness();
   adapter.applyEvent(wire("turn/start", { turn: 1 }));
   call(adapter, "root", "run_code", { code: "x" });
   dispatchStart(adapter, "root", "root", "a", "read", { file_path: "a" });
@@ -206,6 +227,7 @@ console.log("ptcCalls: 环 / 改挂拒绝与游离子树收养 ✓");
   assert.strictEqual(tool("root")!.subCalls![0].status, "error", "已失败子调用不被中断覆盖");
   assert.strictEqual(tool("root")!.subCalls![1].status, "stopped", "未结算子调用随轮次收成 stopped");
   assert.ok(tool("root")!.subCalls![1].endedAt, "合成中断带结束时刻");
+  assertSynced();
 }
 {
   const { adapter, tool } = harness();
@@ -267,8 +289,10 @@ console.log("ptcCalls: 畸形事件安全忽略 ✓");
 
 // 同一子调用的图片可同步命中缓存，也可能在新结果之后才返回。
 {
-  const { adapter, tool } = harness();
+  const { adapter, tool, frames, assertSynced } = harness();
   call(adapter, "root", "run_code", { code: "x" });
+  dispatchResult(adapter, "root", "root", "other", "read", {}, { text: "other body" });
+  frames.length = 0;
   const image = (id: string) => adapter.applyEvent(wire("tool/ptc-dispatch", {
     rootCallId: "root", parentCallId: "root", subCallId: "img", name: "read_image",
     arguments: { file_path: "shot.png" }, isError: false,
@@ -280,8 +304,83 @@ console.log("ptcCalls: 畸形事件安全忽略 ✓");
   adapter.loadImages = (_, done) => done(["data:image/png;base64,Yg=="]);
   image("second");
   pending[0](["data:image/png;base64,YQ=="]);
-  assert.deepStrictEqual(tool("root")?.subCalls?.[0]?.images, ["data:image/png;base64,Yg=="], "旧回调不能覆盖新结果");
+  assert.deepStrictEqual(tool("root")?.subCalls?.[1]?.images, ["data:image/png;base64,Yg=="], "旧回调不能覆盖新结果");
   assert.strictEqual(tool("root")?.images, undefined);
+  assert.strictEqual(frames.length, 2, "同步图片不重复发帧，过期回调不发帧");
+  assertSynced();
+  adapter.loadImages = (_, done) => pending.push(done);
+  image("third");
+  assertSynced();
+  pending[1](["data:image/png;base64,Yw=="]);
+  assert.strictEqual(frames.length, 4);
+  assert.ok(frames.every(f => f.type === "message/subCalls" && f.index === 1 && f.subCalls.length === 1),
+    "图片占位和回填都不能重发其他子项");
+  assertSynced();
 }
+
+// 插入子树会移动后续兄弟的位置。过线后按新位置整项替换，不能把旧结果的可选字段留下。
+{
+  const { adapter, frames, view, assertSynced } = harness();
+  call(adapter, "root", "run_code", { code: "x" });
+  dispatchStart(adapter, "root", "root", "a", "run_code", {});
+  const args = { file_path: "relative.ts" };
+  dispatchResult(adapter, "root", "root", "b", "read", args, { meta: { path: "/exec/b.ts" } });
+  const children = () => {
+    const root = view().messages[0].segments[0];
+    assert.ok(root.kind === "tool" && root.tool.subCalls);
+    return root.tool.subCalls;
+  };
+  const before = children();
+  dispatchStart(adapter, "root", "a", "nested", "read", args);
+  assertSynced();
+  assert.strictEqual(before.length, 2, "不能修改旧状态的清单");
+  assert.strictEqual(children()[2], before[1], "插入时复用未变化的兄弟");
+  dispatchResult(adapter, "root", "root", "b", "read", args, { isError: true, text: "failed" });
+  assertSynced();
+  assert.strictEqual(children()[2].filePath, undefined);
+  assert.strictEqual(before[1].filePath, "/exec/b.ts");
+  const update = frames.at(-1);
+  assert.ok(update?.type === "message/subCalls" && !update.insert && update.index === 2);
+  for (const invalid of [{ index: 0 }, { index: -1 }, { index: 3 }, { index: 4, insert: true },
+    { messageId: "missing" }, { segmentId: "missing" }]) {
+    const state = view();
+    assert.deepStrictEqual(reducer(state, { ...update, ...invalid }).messages, state.messages,
+      "错误位置或目标不能修改其他子项");
+  }
+}
+
+// 本地问卷判定原地更新子项；应在独立问卷卡摘除前送达，不依赖后续整条消息刷新。
+{
+  const { adapter, frames, assertSynced } = harness();
+  call(adapter, "root", "run_code", { code: "x" });
+  const items = [{ id: "q", question: "Pick", options: [{ label: "A" }] }];
+  dispatchStart(adapter, "root", "root", "ask", "ask_user_question", { questions: items });
+  adapter.addQuestion({ requestId: "req", items, state: "waiting" });
+  frames.length = 0;
+  adapter.resolveQuestion("req", { q: { selected: ["A"] } });
+  const answer = frames[0];
+  assert.ok(answer?.type === "message/subCalls" && !answer.insert && answer.subCalls[0].question?.state === "answered");
+  assertSynced();
+}
+
+// 固定正文尺寸，只计子调用阶段；不能将累计正文、根程序输入或其他子项随帧重复发送。
+{
+  const { adapter, frames, assertSynced } = harness();
+  call(adapter, "root", "run_code", { code: "x".repeat(8192) });
+  frames.length = 0;
+  const text = "a".repeat(8192);
+  const count = 20;
+  for (let i = 0; i < count; i++) {
+    const args = { file_path: `${i}.ts` };
+    dispatchStart(adapter, "root", "root", `r${i}`, "read", args);
+    dispatchResult(adapter, "root", "root", `r${i}`, "read", args, { text });
+  }
+  assert.strictEqual(frames.length, 2 * count);
+  assert.ok(frames.every(f => f.type === "message/subCalls" && f.subCalls.length === 1));
+  const bytes = Buffer.byteLength(JSON.stringify(frames));
+  assert.ok(bytes < 2 * count * text.length, `增量过线不应超过有效正文两倍，实际 ${bytes} 字节`);
+  assertSynced();
+}
+console.log("ptcCalls: 增量定位 / 整项替换 / 传输量上限 ✓");
 
 console.log("\nptcCalls: all assertions passed");

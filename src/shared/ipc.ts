@@ -5,6 +5,7 @@ import type {
   JobItemView,
   SessionRefView,
   SubagentView,
+  ToolCallView,
 } from "./chat";
 import type { ToolbarPreference, ToolbarPreferenceAction } from "./toolbarPreference";
 import type {
@@ -102,6 +103,11 @@ export type HostToWebview =
   | { type: "message/delta"; messageId: string; segmentId: string; delta: string }
   /** 整体替换某个段落（工具状态变化、审批结果等）。 */
   | { type: "message/segment"; messageId: string; segment: Segment }
+  /**
+   * 程序执行清单的连续增量。index 为先序清单中的零基位置；新增时可连同刚挂接的
+   * 后代一起插入，更新时按原位置等长替换同 ID 的完整子项，不合并可选字段。
+   */
+  | { type: "message/subCalls"; messageId: string; segmentId: string; index: number; insert: boolean; subCalls: ToolCallView[] }
   /** 会话列表（历史抽屉）。 */
   | { type: "sessions"; sessions: SessionSummaryView[] }
   /**

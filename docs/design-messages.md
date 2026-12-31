@@ -84,6 +84,8 @@ Host 只给 hunk，两侧文本由 `changesDiff.ts` 拼：整份新建 / 删除 
 
 有子调用时，节点保留程序描述，按官方 `sharedSubCallActivity` 显示共同活动和次数，混合或未知活动只显示次数。展开后直接显示清单，选择子调用在原框内复用单步工具正文，支持前后切换和返回清单，不重复行头、外框和页脚。没有子调用时保留原有的源码与输出分区。
 
+宿主保留完整调用树和根工具的先序清单。实时子调用通过扩展内部 `message/subCalls` 帧按位置插入或替换，不随每次派发重发程序源码、其他子调用的正文和图片。先到达的游离后代随父项一起插入；结算和图片回填替换同 ID 的整个子项，旧字段不残留。首次连接、历史重折和根工具整段更新仍使用完整投影，不依赖此前的增量。
+
 ## 工作步骤展示与折叠
 
 「工作步骤展示」读取 DSH Host 设置 `ui-chat.transcriptView`、`ui-chat.collapseTiming`、`ui-chat.foldedReplies`（`settings/describe` 的 `ui-chat` 命名空间，`settings/document-updated` 触发重读），四档策略与两项独立设置的组合统一在 `shared/transcriptView.ts`，界面只消费策略。未保存、`null` 或无效值时按官方默认：Desktop `standard`，非 Desktop Web `detailed`；收起时机 `completion`（回答结束后），收起后显示的回复 `all`（全部回复）；旧值 `normal`、`expanded` 按 `detailed` 展示且不回写。旧的 `dshChat.turnProcessThreshold` 已移除：过程是否折叠由档位、轮次状态与设置决定，不再按工具调用次数计阈值。

@@ -3886,14 +3886,40 @@ export class SessionAdapter {
     else delete tool.subCalls;
   }
 
-  private refreshPtcRoot(rootCallId: string): void {
+  /** 单项更新也保留完整宿主快照；历史重放末尾和整批中断没有单独的变更项。 */
+  private refreshPtcRoot(rootCallId: string, changed?: ToolCallView): void {
+    if (this.replaying && changed) return;
     const entry = this.toolSegments.get(rootCallId);
     if (!entry) return;
     const message = this.byId.get(entry.messageId);
     const segment = message?.segments.find((candidate) => candidate.id === entry.segmentId);
     if (!message || !segment || segment.kind !== "tool") return;
+    const previousLength = segment.tool.subCalls?.length ?? 0;
     this.attachPtcSubCalls(segment.tool, rootCallId);
-    this.emitToolSegment(message, segment);
+    if (!changed) {
+      this.emitToolSegment(message, segment);
+      return;
+    }
+    const calls = segment.tool.subCalls;
+    const index = calls?.indexOf(changed) ?? -1;
+    if (!calls || index < 0) return; // 游离子树随尚未到达的祖先一起发布。
+    // 挂接只新增一条边，不移动已有项。先序清单的新增部分一定是从该项开始的连续子树。
+    this.emitPtcSubCalls(message, segment, index, calls.length - previousLength);
+  }
+
+  private emitPtcSubCalls(
+    message: MessageView,
+    segment: Extract<Segment, { kind: "tool" }>,
+    index: number,
+    inserted = 0,
+  ): void {
+    const calls = segment.tool.subCalls;
+    if (!calls || index < 0) return;
+    this.emit({
+      type: "message/subCalls", messageId: message.id, segmentId: segment.id, index,
+      insert: inserted > 0,
+      subCalls: calls.slice(index, index + (inserted || 1)).map(sub => ({ ...sub })),
+    });
   }
 
   /** 网络事件和历史重放共用。只更新根段；子调用永远不走根产物登记。 */
@@ -3911,7 +3937,7 @@ export class SessionAdapter {
       const tool = this.runningTool(subCallId, name, argsRaw, event.time, parentCallId);
       this.applyToolQuestion(tool, { settled: false, failed: false, interrupted: false });
       tree.attach(parentCallId, tool);
-      if (!this.replaying) this.refreshPtcRoot(rootCallId);
+      this.refreshPtcRoot(rootCallId, tool);
       return;
     }
 
@@ -3924,16 +3950,19 @@ export class SessionAdapter {
       interrupted: fields.errorCode === "interrupted",
     });
     tree.attach(parentCallId, tool);
+    let published = false;
     if (imageRefs.length) {
       tool.images = imageRefs.map(() => "");
       this.loadImagesThrottled(imageRefs, (images) => {
         // 同一 id 可能已被新结果或另一轮历史重折替换；旧图片不能写回新记录。
         if (this.ptcTrees.get(rootCallId)?.get(parentCallId, subCallId) !== tool) return;
         tool.images = images;
-        if (!this.replaying) this.refreshPtcRoot(rootCallId);
+        // 同步命中时本次结果帧已经带上图像，不重复下发同一项。
+        if (published) this.refreshPtcRoot(rootCallId, tool);
       });
     }
-    if (!this.replaying) this.refreshPtcRoot(rootCallId);
+    this.refreshPtcRoot(rootCallId, tool);
+    published = true;
     if (name === "ask_user_question" && tool.output) this.applyQuestionAnswers(tool.output);
   }
 
@@ -3975,16 +4004,15 @@ export class SessionAdapter {
     for (const message of this.messages) {
       for (const segment of message.segments) {
         if (segment.kind !== "tool") continue;
-        let changed = false;
-        for (const tool of [segment.tool, ...(segment.tool.subCalls ?? [])]) {
+        const tools = [segment.tool, ...(segment.tool.subCalls ?? [])];
+        for (const [i, tool] of tools.entries()) {
           if (tool.name !== "todo_write" || tool.status !== "ok") continue;
           const next = this.todoChangesOf(tool);
           if (JSON.stringify(next) === JSON.stringify(tool.todoChanges)) continue;
           tool.todoChanges = next;
-          changed = true;
+          if (i === 0) this.emitToolSegment(message, segment);
+          else this.emitPtcSubCalls(message, segment, i - 1);
         }
-        if (!changed) continue;
-        this.emitToolSegment(message, segment);
       }
     }
     this.projectedHasMore = this.hasMore;
@@ -4436,7 +4464,11 @@ export class SessionAdapter {
         state: verdict.state,
         ...(verdict.answers ? { answers: verdict.answers } : {}),
       };
-      this.emitToolSegment(owner.message, owner.segment);
+      if (owner.child) {
+        this.emitPtcSubCalls(owner.message, owner.segment, owner.segment.tool.subCalls?.indexOf(tool) ?? -1);
+      } else {
+        this.emitToolSegment(owner.message, owner.segment);
+      }
     }
     // 只有一个**确实带着记录**的工具节点才能替这条段发言：已结算却是别的失败
     // （例如 `DELEGATED_CALLER`）时工具节点上没有记录，摘掉段就等于把这次提问

@@ -289,9 +289,30 @@ function mapMessage(
 ): AppState {
   const index = state.messages.findIndex((m) => m.id === messageId);
   if (index < 0) return state;
+  const next = update(state.messages[index]);
+  if (next === state.messages[index]) return state;
   const messages = state.messages.slice();
-  messages[index] = update(messages[index]);
+  messages[index] = next;
   return { ...state, messages };
+}
+
+/**
+ * 把一批完整子调用增量并入根工具；定位失败、越界或替换 id 不符时原样返回消息，
+ * 不在部分校验后改动任何子项。未替换的子项与其余段落、消息都保留原引用。
+ */
+function mergeSubCalls(message: MessageView, frame: Extract<HostToWebview, { type: "message/subCalls" }>): MessageView {
+  const segment = message.segments.find(s => s.id === frame.segmentId);
+  if (segment?.kind !== "tool") return message;
+  const { index, insert, subCalls: incoming } = frame;
+  const current = segment.tool.subCalls ?? [];
+  if (!Number.isSafeInteger(index) || index < 0 || index > current.length ||
+      typeof insert !== "boolean" || !Array.isArray(incoming) || !incoming.length ||
+      incoming.some(sub => typeof sub?.id !== "string" || !sub.id)) return message;
+  if (!insert && incoming.some((sub, offset) => current[index + offset]?.id !== sub.id)) return message;
+
+  const subCalls = current.slice();
+  subCalls.splice(index, insert ? 0 : incoming.length, ...incoming);
+  return replaceSegment(message, { ...segment, tool: { ...segment.tool, subCalls } });
 }
 
 export type Action =
@@ -430,6 +451,9 @@ export function reducer(state: AppState, action: Action): AppState {
 
     case "message/segment":
       return mapMessage(state, action.messageId, (m) => replaceSegment(m, action.segment));
+
+    case "message/subCalls":
+      return mapMessage(state, action.messageId, (m) => mergeSubCalls(m, action));
 
     case "sessions":
       return { ...state, sessions: action.sessions };

@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { SessionAdapter } from "../src/dsh/adapter";
 import type { ToolCallView } from "../src/shared/chat";
+import { jsonSafeFrame } from "../src/shared/wire";
+import { initialState, reducer } from "../src/webview/state";
 
 function replayWithContent(
   name: string,
@@ -42,16 +44,15 @@ function replay(name: string, args: object, output: string | string[], isError =
 
 /** 程序捕获子调用错误后正常返回；保留调用正在进行时的过线快照。 */
 function replayProgram() {
-  let current: ToolCallView | undefined;
+  let state = initialState;
   const adapter = new SessionAdapter((frame) => {
-    if (frame.type === "message/segment" && frame.segment.kind === "tool") {
-      assert.equal(frame.segment.tool.id, "program", "子调用不能占用独立聊天行");
-      current = frame.segment.tool;
-    }
+    state = reducer(state, JSON.parse(JSON.stringify(jsonSafeFrame(frame))));
   });
   const snapshot = (): ToolCallView => {
-    assert.ok(current);
-    return JSON.parse(JSON.stringify(current));
+    const tools = state.messages.flatMap(m => m.segments).filter(s => s.kind === "tool");
+    assert.equal(tools.length, 1, "子调用不能占用独立聊天行");
+    assert.equal(tools[0].tool.id, "program");
+    return tools[0].tool;
   };
   const callId = "program";
   const code = 'inspect(await tools.read({file_path:"a.ts"})); try {await tools.read({file_path:"b.ts"})} catch {}';
