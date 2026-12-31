@@ -634,8 +634,8 @@ interface CarriedLiveOverlay {
     segment: Segment;
     /** 正文/思考：`liveSegments` 的键与归属（后续增量与 durable 结算都靠它）。 */
     live?: { key: string; turn: number | undefined; step: number | undefined };
-    /** 工具行：`toolSegments` 的键（`tool:<callId>`，结算时要按它找回这一行）。 */
-    callId?: string;
+    /** 在飞工具重折后仍按原调用的轮次与步骤收场。 */
+    tool?: { callId: string; turn?: number; step?: number };
   }[];
   /** 折完要补回 `streaming` 的消息（鲸鱼发光与过程段折不折都看它）。 */
   streaming: { id: string; ts: number }[];
@@ -692,9 +692,11 @@ export class SessionAdapter {
   managesSessionTitle = true;
   private messages: MessageView[] = [];
   private readonly byId = new Map<string, MessageView>();
-  private readonly toolSegments = new Map<string, { messageId: string; segmentId: string }>();
+  private readonly toolSegments = new Map<string, { messageId: string; segmentId: string; turn?: number; step?: number }>();
   /** PTC 子派发树：rootCallId → 按首次挂接顺序的子调用。 */
   private readonly ptcTrees = new Map<string, PtcDispatchTree>();
+  /** 只追踪仍有在途子调用的根，步骤关闭时不遍历全部历史。根本身可能已经结算。 */
+  private readonly ptcRunningRoots = new Set<string>();
   /**
    * 只在聊天流里隐藏的命令（commandId → 已见到的命令身份）。
    *
@@ -1807,6 +1809,7 @@ export class SessionAdapter {
     this.byId.clear();
     this.toolSegments.clear();
     this.ptcTrees.clear();
+    this.ptcRunningRoots.clear();
     this.answeredQuestions.clear();
     this.suppressedCommands.clear();
     this.todoHistory.clear();
@@ -1864,7 +1867,7 @@ export class SessionAdapter {
       message: MessageView,
       index: number,
       segment: Segment,
-      extra: { live?: NonNullable<CarriedLiveOverlay["entries"][number]["live"]>; callId?: string },
+      extra: Pick<CarriedLiveOverlay["entries"][number], "live" | "tool">,
     ): void => {
       entries.push({ messageId: message.id, ts: message.ts, index, segment, ...extra });
       if (message.streaming === true) streaming.set(message.id, message.ts);
@@ -1889,7 +1892,7 @@ export class SessionAdapter {
       // 只搬**还在跑**的工具行：已结算的行 durable 事件折得回来，在跑的（参数还在流里）
       // durable 里还没有，不搬就整行消失
       if (segment.kind !== "tool" || segment.tool.status !== "running") continue;
-      carry(found.message, found.index, segment, { callId });
+      carry(found.message, found.index, segment, { tool: { callId, turn: value.turn, step: value.step } });
     }
     entries.sort((left, right) => left.index - right.index);
     return {
@@ -1929,8 +1932,9 @@ export class SessionAdapter {
             step: entry.live.step,
           });
         }
-        if (entry.callId !== undefined) {
-          this.toolSegments.set(entry.callId, { messageId: message.id, segmentId: entry.segment.id });
+        if (entry.tool) {
+          const { callId, turn, step } = entry.tool;
+          this.toolSegments.set(callId, { messageId: message.id, segmentId: entry.segment.id, turn, step });
         }
       }
       for (const item of carried.streaming) {
@@ -2140,6 +2144,16 @@ export class SessionAdapter {
         this.stepStartedAt = event.time;
         break;
 
+      case "step/end": {
+        // 官方 projectBlock 按所属步骤中断未结算的后代。缺失边界不能猜成当前步骤。
+        const { turn, step } = data;
+        if (!Number.isSafeInteger(turn) || !Number.isSafeInteger(step)) break;
+        const touched = this.interruptPtcSubcalls(event.time, { turn, step });
+        // 重折时所有树统一在末尾挂接。
+        if (!this.replaying) for (const id of touched) this.refreshPtcRoot(id);
+        break;
+      }
+
       /**
        * inbox 队列簿记：插入 / 编辑 / 领取 / 取消。
        *
@@ -2310,6 +2324,12 @@ export class SessionAdapter {
         // 到来的本次 `todo/write` 才不会被当成自己的「上一次」。
         if (name === "todo_write") this.todoHistory.recordCall(callId, event.seq);
         this.upsertToolCall(event.time, callId, name, argsRaw, undefined, parentCallId);
+        // 历史窗口可能缺少 step/start，流式占位也可能早于正式调用。以调用坐标为准。
+        const entry = this.toolSegments.get(callId);
+        if (entry && !parentCallId) {
+          if (Number.isSafeInteger(data.turn)) entry.turn = data.turn;
+          if (Number.isSafeInteger(data.step)) entry.step = data.step;
+        }
         break;
       }
 
@@ -3148,6 +3168,7 @@ export class SessionAdapter {
     this.byId.clear();
     this.toolSegments.clear();
     this.ptcTrees.clear();
+    this.ptcRunningRoots.clear();
     this.suppressedCommands.clear();
     this.todoHistory.clear();
     this.liveSegments.clear();
@@ -3670,7 +3691,7 @@ export class SessionAdapter {
     this.attachPtcSubCalls(tool, callId);
     const segment: Segment = { kind: "tool", id: segmentId, tool };
     this.pushSegment(message, segment);
-    this.toolSegments.set(callId, { messageId: message.id, segmentId });
+    this.toolSegments.set(callId, { messageId: message.id, segmentId, turn: this.currentTurn, step: segment.step });
     const appendTool: ToolCallView = { ...tool };
     if (appendTool.subCalls !== undefined) appendTool.subCalls = appendTool.subCalls.map((sub) => ({ ...sub }));
     this.emit({ type: "message/append", messageId: message.id, segment: { ...segment, tool: appendTool } as Segment });
@@ -3946,6 +3967,7 @@ export class SessionAdapter {
       const tool = this.runningTool(subCallId, name, argsRaw, event.time, parentCallId);
       this.applyToolQuestion(tool, { settled: false, failed: false, interrupted: false });
       tree.attach(parentCallId, tool);
+      this.ptcRunningRoots.add(rootCallId);
       this.refreshPtcRoot(rootCallId, tool);
       return;
     }
@@ -3959,6 +3981,7 @@ export class SessionAdapter {
       interrupted: fields.errorCode === "interrupted",
     });
     tree.attach(parentCallId, tool);
+    if (!tree.running.size) this.ptcRunningRoots.delete(rootCallId);
     let published = false;
     if (imageRefs.length) {
       tool.images = imageRefs.map(() => "");
@@ -3974,11 +3997,17 @@ export class SessionAdapter {
     published = true;
   }
 
-  /** 仅扫描在途子调用，不在每次轮尾重走全部历史子树。 */
-  private interruptPtcSubcalls(ts: number): Set<string> {
+  /** 步骤关闭时只收所属子树；轮尾仍兜底收掉没有根坐标的游离调用。 */
+  private interruptPtcSubcalls(ts: number, owner?: { turn: number; step: number }): Set<string> {
     const touched = new Set<string>();
-    for (const [id, tree] of this.ptcTrees) {
-      if (!tree.running.size) continue;
+    for (const id of this.ptcRunningRoots) {
+      if (owner) {
+        const entry = this.toolSegments.get(id);
+        if (entry?.turn !== owner.turn || entry.step !== owner.step) continue;
+      }
+      this.ptcRunningRoots.delete(id);
+      const tree = this.ptcTrees.get(id);
+      if (!tree) continue;
       for (const tool of tree.running) {
         this.settleToolView(tool, ts, "", true, undefined, {
           interrupted: true, errorCode: "interrupted", errorName: "Interrupted",
@@ -4059,7 +4088,7 @@ export class SessionAdapter {
     this.attachPtcSubCalls(tool, callId);
     const segment: Segment = { kind: "tool", id: `tool:${callId}`, tool };
     this.pushSegment(message, segment);
-    this.toolSegments.set(callId, { messageId: message.id, segmentId: segment.id });
+    this.toolSegments.set(callId, { messageId: message.id, segmentId: segment.id, turn: turn ?? this.currentTurn, step: segment.step });
     this.emit({ type: "message/append", messageId: message.id, segment });
     this.settleTool(message, segment as Extract<Segment, { kind: "tool" }>, ts, output, isError, meta, {
       content,

@@ -94,6 +94,10 @@ function dispatchResult(
   }));
 }
 
+function subcall(h: ReturnType<typeof harness>, root: string, id: string): ToolCallView | undefined {
+  return h.tool(root)?.subCalls?.find((sub) => sub.id === id);
+}
+
 // ---------- 1. 实时：子调用挂进根 subCalls，不改成根状态，也不另建顶层段 ----------
 {
   const { adapter, frames, tool, message, assertSynced } = harness();
@@ -415,12 +419,13 @@ console.log("ptcCalls: 增量定位 / 整项替换 / 传输量上限 ✓");
     { ...badBase, isError: false, content: [{ type: "file", attachment: { attachmentId: "x", name: 42 } }] },
     { ...badBase, isError: false, content: [{ type: "file", attachment: { attachmentId: "x", name: "a.bin", bytes: -1 } }] },
     { ...badBase, isError: false, content: [{ type: "tool-call", id: "x", name: "bash" }] },
-    { ...badBase, isError: false, content: [], error: "boom" },
-    { ...badBase, isError: false, content: [], error: null },
-    { ...badBase, isError: false, content: [], error: {} },
-    { ...badBase, isError: false, content: [], error: { name: "X" } },
-    { ...badBase, isError: false, content: [], error: { name: "X", code: 1 } },
-    { ...badBase, isError: false, content: [], error: { name: "X", code: "Y", reason: 1 } },
+    { ...badBase, isError: true, content: [], error: "boom" },
+    { ...badBase, isError: true, content: [], error: null },
+    { ...badBase, isError: true, content: [], error: {} },
+    { ...badBase, isError: true, content: [], error: { name: "X" } },
+    { ...badBase, isError: true, content: [], error: { name: "X", code: 1 } },
+    { ...badBase, isError: true, content: [], error: { name: "X", code: "Y", reason: 1 } },
+    { ...badBase, isError: false, content: [], error: { name: "ToolError", code: "DENIED" } },
     { ...badBase, isError: false, content: [], arguments: undefined },
   ];
   const events = [
@@ -429,6 +434,7 @@ console.log("ptcCalls: 增量定位 / 整项替换 / 传输量上限 ✓");
     wire("tool/ptc-dispatch-start", pendingBase),
     ...malformed.map((data) => wire("tool/ptc-dispatch", data)),
     wire("tool/ptc-dispatch", { ...pendingBase, isError: "true", content: [{ type: "text", text: "should not settle" }] }),
+    wire("tool/ptc-dispatch", { ...pendingBase, isError: false, content: [], error: { name: "Interrupted", code: "interrupted" } }),
     wire("tool/ptc-dispatch", { ...pendingBase, isError: false, content: [{ type: "text", text: { broken: true } }] }),
     wire("tool/ptc-dispatch-start", { ...root, subCallId: "bad-start", name: "read" }),
     wire("tool/ptc-dispatch-start", { ...root, subCallId: "bad-start", name: "read", arguments: () => {} }),
@@ -503,5 +509,142 @@ console.log("ptcCalls: 增量定位 / 整项替换 / 传输量上限 ✓");
   replay.assertSynced();
 }
 console.log("ptcCalls: 结算字段结构校验 / 实时与重放拒绝畸形 ✓");
+
+// ---------- step/end 只中断所属 turn+step 的在途 PTC 子调用；实时与重放同路 ----------
+{
+  const before = [
+    wire("turn/start", { turn: 1 }),
+    wire("step/start", { turn: 1, step: 1 }),
+    wire("tool/call", {
+      turn: 1, step: 1, callId: "root1", name: "run_code", arguments: JSON.stringify({ code: "r1" }),
+    }),
+    wire("tool/ptc-dispatch-start", {
+      rootCallId: "root1", parentCallId: "root1", subCallId: "r1:read", name: "read",
+      arguments: { file_path: "a.ts" },
+    }),
+    wire("tool/ptc-dispatch", {
+      rootCallId: "root1", parentCallId: "root1", subCallId: "r1:ok", name: "read",
+      arguments: { file_path: "b.ts" }, isError: false, content: [{ type: "text", text: "valid" }],
+    }),
+    wire("tool/call", {
+      turn: 1, step: 1, callId: "plain", name: "read", arguments: JSON.stringify({ file_path: "plain.ts" }),
+    }),
+    // 故意不发 step/start：根归属必须取 tool/call 自带的 turn/step，而不是当前 step 记忆。
+    wire("tool/call", {
+      turn: 1, step: 2, callId: "root2", name: "run_code", arguments: JSON.stringify({ code: "r2" }),
+    }),
+    wire("tool/ptc-dispatch-start", {
+      rootCallId: "root2", parentCallId: "root2", subCallId: "r2:read", name: "read",
+      arguments: { file_path: "c.ts" },
+    }),
+    wire("turn/start", { turn: 2 }),
+    wire("step/start", { turn: 2, step: 1 }),
+    wire("tool/call", {
+      turn: 2, step: 1, callId: "root3", name: "run_code", arguments: JSON.stringify({ code: "r3" }),
+    }),
+    wire("tool/ptc-dispatch-start", {
+      rootCallId: "root3", parentCallId: "root3", subCallId: "r3:read", name: "read",
+      arguments: { file_path: "d.ts" },
+    }),
+  ];
+  const endFirst = wire("step/end", { turn: 1, step: 1 });
+  const endSecond = wire("step/end", { turn: 1, step: 2 });
+  const live = harness();
+  for (const event of before) live.adapter.applyEvent(event);
+  live.frames.length = 0;
+  live.adapter.applyEvent(wire("step/end", { turn: 2 }));
+  live.adapter.applyEvent(wire("step/end", { turn: "2", step: 1 }));
+  assert.strictEqual(live.frames.length, 0, "畸形步骤边界不能误停当前在途调用");
+  live.adapter.applyEvent(endFirst);
+
+  assert.strictEqual(subcall(live, "root1", "r1:read")?.status, "stopped", "所属步骤的在途子调用收成 stopped");
+  assert.ok(subcall(live, "root1", "r1:read")?.endedAt, "合成中断带结束时刻");
+  assert.strictEqual(subcall(live, "root1", "r1:ok")?.status, "ok", "已有效结算的子调用不被改写");
+  assert.strictEqual(subcall(live, "root1", "r1:ok")?.output, "valid");
+  assert.strictEqual(subcall(live, "root2", "r2:read")?.status, "running", "其他步骤的在途子调用保持运行");
+  assert.strictEqual(subcall(live, "root3", "r3:read")?.status, "running", "其他轮次的在途子调用保持运行");
+  assert.strictEqual(live.tool("plain")?.status, "running", "无关的非 PTC 根行为不变");
+  assert.strictEqual(live.tool("root1")?.status, "running", "step/end 不结算顶层根行");
+  assert.strictEqual(live.frames.length, 1, "只为受影响的根发一条更新帧");
+  const update = live.frames[0];
+  assert.ok(update?.type === "message/segment");
+  assert.strictEqual(update.messageId, "a:1");
+  assert.strictEqual(update.segment.id, "tool:root1");
+  assert.ok(update.segment.kind === "tool");
+  assert.deepStrictEqual(update.segment.tool.subCalls?.map((sub) => [sub.id, sub.status]),
+    [["r1:read", "stopped"], ["r1:ok", "ok"]], "更新帧带完整最新子调用快照");
+  live.assertSynced();
+
+  const replay = harness();
+  replay.adapter.applyFrame({
+    type: "snapshot", header: { version: 1, id: "ptc-step", createdAt: 1 }, cursor: endFirst.seq, hasMore: true,
+    records: [...before, endFirst].map((event) => ({ type: "event", event })),
+    projections: { asOfSeq: endFirst.seq, values: {} },
+  });
+  for (const id of ["root1", "root2", "root3", "plain"]) {
+    assert.deepStrictEqual(replay.tool(id), live.tool(id), `${id} 步骤中断实时和重放一致`);
+  }
+  // 加载更早历史后再次重折，后续 step/end 仍应定位到正确的在途根。
+  replay.adapter.prependRecords([
+    { type: "event", event: { type: "turn/start", seq: 1, time: 1, data: { turn: 0 } } },
+  ], false);
+  assert.strictEqual(subcall(replay, "root1", "r1:read")?.status, "stopped");
+  assert.strictEqual(subcall(replay, "root2", "r2:read")?.status, "running");
+  replay.assertSynced();
+
+  // 重复结束不重复结算、不再发帧；迟到结果仍能覆盖中断投影。
+  live.frames.length = 0;
+  live.adapter.applyEvent(wire("step/end", { turn: 1, step: 1 }));
+  assert.strictEqual(live.frames.length, 0, "重复 step/end 无更新帧");
+  assert.strictEqual(subcall(live, "root1", "r1:read")?.status, "stopped", "重复 step/end 不改已有中断");
+  dispatchResult(live.adapter, "root1", "root1", "r1:read", "read", { file_path: "a.ts" }, { text: "late" });
+  assert.strictEqual(subcall(live, "root1", "r1:read")?.status, "ok", "迟到结果覆盖中断状态");
+  assert.strictEqual(subcall(live, "root1", "r1:read")?.output, "late");
+  live.adapter.applyEvent(wire("step/end", { turn: 1, step: 1 }));
+  assert.strictEqual(subcall(live, "root1", "r1:read")?.status, "ok", "迟到有效结果不再被重复结束改写");
+
+  live.adapter.applyEvent(endSecond);
+  replay.adapter.applyEvent(endSecond);
+  assert.strictEqual(subcall(live, "root2", "r2:read")?.status, "stopped", "第二步只收所属步骤的子调用");
+  assert.strictEqual(subcall(live, "root3", "r3:read")?.status, "running", "第二步不影响下一轮");
+  assert.strictEqual(subcall(replay, "root2", "r2:read")?.status, "stopped", "重放同样按步骤收尾");
+  assert.strictEqual(subcall(replay, "root3", "r3:read")?.status, "running");
+  live.assertSynced();
+  replay.assertSynced();
+}
+console.log("ptcCalls: step/end 步骤隔离 / 重放 / 重复结束与迟到结果 ✓");
+
+// ---------- 根已错误结算，缺失结果的子 read 跨 step 不再 running ----------
+{
+  const { adapter, tool, frames, assertSynced } = harness();
+  adapter.applyEvent(wire("turn/start", { turn: 1 }));
+  adapter.applyEvent(wire("step/start", { turn: 1, step: 1 }));
+  call(adapter, "root", "run_code", { code: "x" });
+  dispatchStart(adapter, "root", "root", "missing", "read", { file_path: "missing.ts" });
+  dispatchResult(adapter, "root", "root", "done", "read", { file_path: "done.ts" }, { text: "ok" });
+  result(adapter, "root", { isError: true });
+  assert.strictEqual(tool("root")!.status, "error", "根错误结算成立");
+  assert.strictEqual(tool("root")!.subCalls![0].status, "running", "根错误已结算但子调用仍可运行");
+  frames.length = 0;
+  adapter.applyEvent(wire("step/end", { turn: 1, step: 1 }));
+  assert.strictEqual(tool("root")!.status, "error", "根错误状态不被步骤中断改写");
+  assert.strictEqual(tool("root")!.subCalls![0].status, "stopped", "缺结果的子 read 随所属步骤收成 stopped");
+  assert.ok(tool("root")!.subCalls![0].endedAt);
+  assert.strictEqual(tool("root")!.subCalls![1].status, "ok", "同根有效子结果保持不变");
+  assert.strictEqual(tool("root")!.subCalls![1].output, "ok");
+  const update = frames[0];
+  assert.ok(update?.type === "message/segment" && update.segment.kind === "tool");
+  assert.strictEqual(update.segment.tool.status, "error");
+  assert.deepStrictEqual(update.segment.tool.subCalls?.map((sub) => [sub.id, sub.status]),
+    [["missing", "stopped"], ["done", "ok"]], "更新帧反映根错误与子停态");
+  adapter.applyEvent(wire("step/start", { turn: 1, step: 2 }));
+  adapter.applyEvent(wire("step/end", { turn: 1, step: 2 }));
+  assert.strictEqual(tool("root")!.subCalls![0].status, "stopped", "跨 step 后不再 running");
+  adapter.applyEvent(wire("turn/end", { turn: 1, reason: { kind: "error" } }));
+  assert.strictEqual(tool("root")!.subCalls![0].status, "stopped", "轮尾兜底不改已中断子调用");
+  assert.strictEqual(tool("root")!.subCalls![1].status, "ok");
+  assertSynced();
+}
+console.log("ptcCalls: 根错误已结算 / 缺结果子 read 跨 step / 更新帧 ✓");
 
 console.log("\nptcCalls: all assertions passed");

@@ -83,9 +83,10 @@ export function parsePtcDispatchData(data: Record<string, unknown>, settled: boo
   const { isError, content, meta, error } = data;
   if (typeof isError !== "boolean" || !Array.isArray(content) || !content.every(isContentBlock)) return undefined;
   if (error === undefined) return { ...call, content, meta, isError };
-  if (!isRecord(error) || typeof error.name !== "string" || typeof error.code !== "string" ||
+  // 成功帧不能同时携带错误，尤其不能让矛盾的中断码提前结束在途调用。
+  if (!isError || !isRecord(error) || typeof error.name !== "string" || typeof error.code !== "string" ||
       (error.reason !== undefined && typeof error.reason !== "string")) return undefined;
-  return { ...call, content, meta, isError: true, errorName: error.name, errorCode: error.code };
+  return { ...call, content, meta, isError, errorName: error.name, errorCode: error.code };
 }
 
 type Child = { callId: string; tool: ToolCallView };
