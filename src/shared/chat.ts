@@ -1769,6 +1769,13 @@ export interface ChatState {
   /** 连接失败/服务器异常时的说明文本。 */
   connectionDetail?: string;
   /**
+   * 已连接，但服务连续多拍心跳都没有任何回应（进程可能卡死）。
+   *
+   * 只在 `connection === "ready"` 时才可能为真。连接没有断，界面据此显示提示与可用的恢复
+   * 动作；一有回应就清除。判定见 `src/dsh/serverLiveness.ts`。
+   */
+  serverUnresponsive?: boolean;
+  /**
    * 内部后台（守护进程）此刻是不是在跑。
    *
    * 与 `connection` 正交：按钮态 + `internalRunning` 表示"内部那套在跑，但本窗口没连，

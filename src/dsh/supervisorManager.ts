@@ -776,10 +776,12 @@ export class SupervisorManager {
    * `force` 为真时不命中这份完成结论，但已有在途探测时仍与它合并，并发冷探测只发现、
    * 验票一次。没配可执行文件时**一次系统查询都不做**，直接给 `not-running`。
    */
-  async probeDesktop(force = false): Promise<DesktopAttachResult> {
+  async probeDesktop(force = false): Promise<DesktopAttachResult & { cached?: true }> {
     if (!this.desktopConfigured) return { kind: "not-running" };
     const cached = this.desktopProbe;
-    if (!force && cached && this.desktop.now() - cached.at < DESKTOP_PROBE_TTL_MS) return cached.result;
+    if (!force && cached && this.desktop.now() - cached.at < DESKTOP_PROBE_TTL_MS) {
+      return { ...cached.result, cached: true };
+    }
     if (this.desktopProbeInFlight) return this.desktopProbeInFlight;
     const promise = attachDesktopHost(this.desktop)
       .then((result) => {

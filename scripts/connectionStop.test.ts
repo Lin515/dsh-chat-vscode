@@ -280,23 +280,22 @@ function check(label: string, ok: boolean, detail = ""): void {
 // "一直正在连接…"，没有任何报错。所以：未连接那一档与**已连接那一档**都要重新发现。
 {
   const heartbeat = bodyOf("handleHeartbeat");
+  // 按分支边界取已连接路径，不依赖注释和守卫的字符数。
+  const connected = /^    if \(this\.connection === "connected"\) \{([\s\S]*?)^    \}/mu.exec(heartbeat)?.[1] ?? "";
+  const desktop = /^      if \(this\.target\?\.kind === "desktop"\) \{([\s\S]*?)^      \}/mu.exec(connected)?.[1] ?? "";
   check(
-    "心跳对桌面端目标重新发现端点（不是拿管理器那份旧 status.info 比）",
-    /probeDesktop\(false\)/u.test(heartbeat) && /sameEndpoint\(current\.baseUrl, this\.client\.baseUrl\)/u.test(heartbeat),
-    "少了它：宿主被替换（端口变了）之后永远判「端点没变」",
+    "已连接时重新发现桌面端，并对照本次心跳观察的客户端端点",
+    desktop.includes("this.server.probeDesktop(false)") && desktop.includes("sameEndpoint(current.baseUrl, watchedClient.baseUrl)"),
+  );
+  const attached = /^        if \(current\.kind === "attached"\) \{([\s\S]*?)^        \}/mu.exec(desktop)?.[1] ?? "";
+  check(
+    "只有发现可连接的桌面端才按原目标重建连接",
+    /reconnectPeer\(\{ baseUrl: current\.baseUrl, owned: false, ownership: "desktop" \}\)/u.test(attached),
   );
   check(
-    "「已连接」那一档也覆盖桌面端（否则替换宿主之后客户端会一直重连死端口）",
-    /this\.connection === "connected"[\s\S]{0,600}?this\.target\?\.kind === "desktop"[\s\S]{0,900}?probeDesktop\(false\)/u.test(heartbeat),
-    "桌面端的重发现必须排在那条分支里（连上的时候也要能发现宿主换了）",
-  );
-  check(
-    "桌面端可连接时按原目标重建连接（走 reconnectPeer → ensure，重新发现 + 重新签票）",
-    /reconnectPeer\(\{ baseUrl: current\.baseUrl, owned: false, ownership: "desktop" \}\)/u.test(heartbeat),
-  );
-  check(
-    "桌面端这一刻连不上就什么都不发起（不自行拉起，也不改重连意图）",
-    /current\.kind !== "attached"\) return;/u.test(heartbeat),
+    "发现失败只补探当前地址，不拉起、不重连、不改重连意图",
+    desktop.includes('this.server.probeUrl(watchedClient.baseUrl, "desktop")') &&
+      !/reconnectPeer|ensureConnected|attempts\./u.test(desktop.replace(attached, "")),
   );
 }
 

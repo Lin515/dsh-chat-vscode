@@ -253,6 +253,7 @@ import { NotificationQueue, type NoticeInput, type NoticeRecord } from "./notifi
 import { deriveTrajectoryModel } from "./trajectory";
 import { backfillTrajectorySchemas, missingSchemaAnchor } from "./trajectoryBackfill";
 import { activeRootIndex, historyIsMixed, historyRowsForScope, normalizePath, parseHistoryScope, upperDriveLetter, visibleForView, visibleForWorkspaceViews, visibleSessionCandidates, visibleSessionRows } from "./sessionList";
+import { ServerLiveness } from "./serverLiveness";
 import { decodeSessionActivity } from "./sessionActivity";
 import { acceptSessionStatus, decodeSessionStatus } from "./sessionStatus";
 import { orderSubagentEntries } from "./subagentOrder";
@@ -803,6 +804,8 @@ interface ConnectionFieldsInput {
     phase: ConnectPhase;
     target: DshTarget | undefined;
     needsToken: boolean;
+    /** 心跳连续多拍没有回应（见 `serverLiveness.ts`）。 */
+    unresponsive: boolean;
   };
   /** 当前客户端连着的地址（连上时界面兜底文案用）。 */
   serverUrl: string | undefined;
@@ -816,6 +819,7 @@ type ConnectionFields = Pick<
   ChatState,
   | "connection"
   | "connectionDetail"
+  | "serverUnresponsive"
   | "internalRunning"
   | "internalConfigured"
   | "internalControlled"
@@ -880,6 +884,8 @@ function connectionFieldsOf(input: ConnectionFieldsInput): ConnectionFields {
             ? "stopped"
             : "connecting",
     connectionDetail: round.detail,
+    /** 只修饰「已连接」：断线后由重连流程自己说话。 */
+    serverUnresponsive: (round.connection === "connected" && round.unresponsive) || undefined,
     /** 内部后台在不在跑：按钮态据此给「启动内部 DSH」还是「连接内部 DSH」。 */
     internalRunning: facts.internalRunning || undefined,
     /**
@@ -984,6 +990,8 @@ export class ChatController implements vscode.Disposable {
    * ——那会跑在参数属性赋值之前。
    */
   private readonly attempts: ConnectionAttempts;
+  /** 已连接时服务有没有回应（心跳记账，只用于提示）。 */
+  private serverLiveness?: ServerLiveness;
   /**
    * 明文 HTTP 下发送凭据的确认账本（只在内存，不落盘）。
    *
@@ -2225,8 +2233,12 @@ export class ChatController implements vscode.Disposable {
       // 那条连接，迟到的失败（尤其是证书错误）不许改写新的连接状态。
       const targetKind = this.target?.kind;
       const watchedClient = this.client;
+      // 同一客户端也会断线重连，旧探测不能计入新连接。
+      const liveness = this.serverLiveness;
+      const finishProbe = liveness?.beginProbe();
       const stale = () =>
         this.connection !== "connected" ||
+        this.serverLiveness !== liveness ||
         this.client !== watchedClient ||
         this.target?.kind !== targetKind;
       // **桌面端目标**：它的端点每次启动都变（安装更新还会替换宿主，端口与凭据一起换），
@@ -2236,18 +2248,28 @@ export class ChatController implements vscode.Disposable {
       if (this.target?.kind === "desktop") {
         const current = await this.server.probeDesktop(false);
         if (stale()) return;
-        // 这一刻探不到（正在启动 / 刚被关掉）：什么都不发起，下个心跳重探；手里那条
-        // 客户端自己退避重连（它连的正是刚消失的那个端点）
-        if (current.kind !== "attached") return;
-        if (this.client && sameEndpoint(current.baseUrl, this.client.baseUrl)) {
-          // 票临近过期时管理器会重签；同端点探测带回的新票只原地更新当前客户端
-          // （未来 HTTP 请求与 ws 重连都读它），不重建这条连接。
-          this.refreshDesktopCookie(this.client, current.cookie);
-          return;
+        if (current.kind === "attached") {
+          if (!watchedClient || !sameEndpoint(current.baseUrl, watchedClient.baseUrl)) {
+            if (this.attempts.retryable) {
+              await this.reconnectPeer({ baseUrl: current.baseUrl, owned: false, ownership: "desktop" });
+            }
+            return;
+          }
+          // 同端点的新票只原地更新，不重建客户端。只有本次验票才能证明服务刚刚回应过。
+          this.refreshDesktopCookie(watchedClient, current.cookie);
+          if (!current.cached) {
+            finishProbe?.(true);
+            return;
+          }
         }
-        if (!this.attempts.retryable) return;
-        // 只借它那句"按原目标重建"：`ensure()` 会在桌面端那一支重新发现、重新签票
-        await this.reconnectPeer({ baseUrl: current.baseUrl, owned: false, ownership: "desktop" });
+        // 缓存命中或发现失败都不能判断此刻是否有回应，直接探测当前地址（不带票）。
+        if (!watchedClient) return;
+        try {
+          const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop");
+          if (!stale()) finishProbe?.(answered);
+        } catch (error) {
+          this.log(`[connect] 桌面端回应检查异常（这一拍不计）：${this.describeError(error)}`);
+        }
         return;
       }
       let probe: { alive: boolean; info?: ServerInfo };
@@ -2263,10 +2285,11 @@ export class ChatController implements vscode.Disposable {
         return;
       }
       if (stale()) return;
+      if (this.client && probe.info && sameEndpoint(probe.info.baseUrl, this.client.baseUrl)) {
+        finishProbe?.(probe.alive);
+        return;
+      }
       if (probe.alive || !probe.info) return;
-      // 端点没变：手里这条 ws 才是权威（这一次 HTTP 可能只是抖），让它自己退避重连恢复；
-      // 这里再 ensure 一轮等于把一条还在重试的连接 dispose 掉、另起第二个。
-      if (this.client && sameEndpoint(probe.info.baseUrl, this.client.baseUrl)) return;
       // 端点变了：通常是守护进程把 dsh 重起了（端口与令牌都换了），必须重建。
       // 这里**只接上**（start:false）——后台是守护进程在管，扩展不负责起它。
       if (!this.attempts.retryable) return;
@@ -4360,6 +4383,9 @@ export class ChatController implements vscode.Disposable {
         round.discard(client);
         return;
       }
+      client.onDidReceiveFrame(() => {
+        if (round.isCurrent(client) && this.connection === "connected") this.serverLiveness?.respond();
+      });
       client.onDidChangeState((state, error) => {
         // **旧 client 的回调不许写全局状态**：被换掉的那个客户端自己也带着无限重连，
         // 它的 connecting/disconnected 会把界面反复拉回"连接中"（2026-09-19 实测）。
@@ -5379,6 +5405,7 @@ export class ChatController implements vscode.Disposable {
         phase: this.connectPhase,
         target: this.target?.kind,
         needsToken: this.needsToken,
+        unresponsive: this.serverLiveness?.unresponsive === true,
       },
       serverUrl: this.client?.baseUrl,
     });
@@ -5406,6 +5433,12 @@ export class ChatController implements vscode.Disposable {
       this.resetWorkspaceManagement();
       // 搜索流不属于下一条连接：断线即收，界面在重连后按当前查询重新发起（新号）。
       this.historySearches?.cancelAll();
+    }
+    if (state !== this.connection) {
+      this.serverLiveness = state === "connected" ? new ServerLiveness((unresponsive) => {
+        this.log(unresponsive ? "[connect] 服务持续没有响应（连接未断开）" : "[connect] 服务已恢复响应");
+        this.emitConnection();
+      }) : undefined;
     }
     this.connection = state;
     this.connectionDetail = detail;

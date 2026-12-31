@@ -126,6 +126,7 @@ export class DshClient {
   private disposed = false;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private retryDelay = 1_000;
+  private frameListener: (() => void) | undefined;
   private subagentPromptFormat: "current" | "legacy" = "current";
   private subagentInterruptFormat: "current" | "legacy" = "current";
   /**
@@ -154,6 +155,11 @@ export class DshClient {
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.transport = new DshTransport(this.baseUrl, caFile, transportOptions);
+  }
+
+  /** 数据消息和官方网关的 Ping 均可证明当前连接有回应；Pong 仍由 ws 自动发送。 */
+  onDidReceiveFrame(listener: () => void): void {
+    this.frameListener = listener;
   }
 
   onDidChangeState(listener: (state: ConnectionState, error?: DshTlsError) => void): void {
@@ -564,7 +570,12 @@ export class DshClient {
       for (const item of pending) this.sendOpen(item.streamId, item.endpoint, item.args);
     });
 
+    const received = () => {
+      if (this.ws === ws) this.frameListener?.();
+    };
+    ws.on("ping", received);
     ws.on("message", (data) => {
+      received();
       let frame: { type?: string; streamId?: string; value?: unknown; error?: RpcError };
       try {
         frame = JSON.parse(data.toString());
