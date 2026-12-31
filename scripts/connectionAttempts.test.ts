@@ -162,6 +162,7 @@ class FakeClient {
 }
 
 interface Internals {
+  connectionPatch(): { serverUnresponsive?: boolean; internalControlled?: boolean };
   promptForToken: () => Promise<string>;
   needsToken: boolean;
   connection: string;
@@ -331,6 +332,11 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     setConnectedEndpoint(url: string, ownership: "self" | "peer" | "external" = "self") {
       server.activeBaseUrl = url;
       statusInfo = { baseUrl: url, token: "start-token", ownership };
+    },
+    /** 模拟守护进程退场后管理器清掉端点快照：status.info 与派生出的 activeBaseUrl 一起缺失。 */
+    clearEndpointSnapshot() {
+      server.activeBaseUrl = undefined;
+      statusInfo = undefined;
     },
     setProbeUrl(fn: (url: string, target?: string) => Promise<boolean>) {
       probeUrlImpl = fn;
@@ -1049,8 +1055,7 @@ function moduleHarness() {
 
 // ---------- 14b. 已连接但服务卡死：连续多拍没有回应才提示，不断开、不重连、不动进程 ----------
 {
-  const unresponsive = (h: Harness) =>
-    (h.controller as unknown as { connectionPatch(): { serverUnresponsive?: boolean } }).connectionPatch().serverUnresponsive === true;
+  const unresponsive = (h: Harness) => h.internals.connectionPatch().serverUnresponsive === true;
   const h = makeHarness();
   const pending = h.controller.connectInternal();
   await flush();
@@ -1113,6 +1118,56 @@ function moduleHarness() {
   h.resolveEnsure(1, NEW_INTERNAL_INFO);
   await restarting;
   check("重启接上新服务后不残留提示", h.internals.connection === "connected" && !unresponsive(h), stateOf(h));
+}
+
+// 管理器已无端点快照，WS 仍在：只探测原客户端，不重连、不提升权限。
+for (const target of ["internal", "external"] as const) {
+  const h = makeHarness();
+  const internal = target === "internal";
+  const pending = internal ? h.controller.connectInternal() : h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, internal ? INTERNAL_INFO : EXTERNAL_INFO);
+  await pending;
+  const client = h.clients[0];
+  h.setConnectedEndpoint(client.baseUrl, internal ? "self" : "external");
+  h.setConnected(false);
+  h.clearEndpointSnapshot();
+  if (internal) h.controller.onServerStatus({ state: "stopped", cause: "gone" });
+  const patch = () => h.internals.connectionPatch();
+  check(`${target}：控制已断开，客户端仍在线`, h.internals.connection === "connected" && !patch().internalControlled);
+  const stops = h.stopCalls.length;
+  const expectWarning = async () => {
+    const before = h.probeUrlCalls.length;
+    h.setProbeUrl(async () => false);
+    for (let beat = 1; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
+    check(`${target}：未满连续失败拍数不提示`, !patch().serverUnresponsive);
+    await h.heartbeat();
+    check(`${target}：每拍按原地址和目标体检，满额提示`,
+      h.probeUrlCalls.length === before + UNRESPONSIVE_AFTER_MISSES &&
+      h.probeUrlCalls.every(call => call.url === client.baseUrl && call.target === target) &&
+      patch().serverUnresponsive === true, JSON.stringify(h.probeUrlCalls));
+  };
+  await expectWarning();
+  if (internal) {
+    check("缺少控制权时不能停止", !await h.controller.stopServer());
+    await h.controller.restart();
+    check("体检不授予内部控制权", !patch().internalControlled && h.controller.internalAction !== "stop");
+  }
+  h.setProbeUrl(async () => true);
+  await h.heartbeat();
+  check(`${target}：收到 HTTP 回应立即撤掉提示`, !patch().serverUnresponsive);
+  const delayed = deferred<boolean>();
+  h.setProbeUrl(() => delayed.promise);
+  await h.heartbeat();
+  client.emit("disconnected");
+  client.emit("connected");
+  delayed.resolve(false);
+  await flush();
+  await expectWarning(); // 旧连接迟到的失败不计入新连接。
+  check(`${target}：只提示，不重启、不停止、不更换客户端`,
+    h.internals.connection === "connected" && h.internals.client === client && client.disposed === 0 &&
+    h.ensureCalls.length === 1 && h.restartCalls.length === 0 && h.stopCalls.length === stops, stateOf(h));
+  h.controller.dispose();
 }
 
 // ---------- 15. 已连接心跳的证书失败晚于停止 / 换目标：不许污染当前连接 ----------

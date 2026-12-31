@@ -2265,9 +2265,15 @@ export class ChatController implements vscode.Disposable {
         }
         return;
       }
-      let probe: { alive: boolean; info?: ServerInfo };
+      // 管理器可能已换代，优先按同一份快照选地址与 CA。控制连接失联但 WS 仍在时，
+      // 只对原客户端无凭据探活，不凭它推断新端点或控制权。
+      const info = this.server.snapshot().status.info;
+      const url = info?.baseUrl ?? watchedClient?.baseUrl;
+      const target = info ? targetForOwnership(info.ownership) : targetKind;
+      if (!url || !target) return;
+      let alive: boolean;
       try {
-        probe = await this.probeConnection(this.server.activeBaseUrl);
+        alive = await this.server.probeUrl(url, target);
       } catch (error) {
         if (stale()) return;
         if (error instanceof DshTlsError) {
@@ -2278,15 +2284,15 @@ export class ChatController implements vscode.Disposable {
         return;
       }
       if (stale()) return;
-      if (this.client && probe.info && sameEndpoint(probe.info.baseUrl, this.client.baseUrl)) {
-        finishProbe?.(probe.alive);
+      if (!info || (watchedClient && sameEndpoint(info.baseUrl, watchedClient.baseUrl))) {
+        finishProbe?.(alive);
         return;
       }
-      if (probe.alive || !probe.info) return;
+      if (alive) return;
       // 端点变了：通常是守护进程把 dsh 重起了（端口与令牌都换了），必须重建。
       // 这里**只接上**（start:false）——后台是守护进程在管，扩展不负责起它。
       if (!this.attempts.retryable) return;
-      await this.reconnectPeer(probe.info);
+      await this.reconnectPeer(info);
       return;
     }
     // 未连接：只有"用户没叫停 + 这一轮还能接着试 + 目标已定"才继续。
@@ -2411,26 +2417,6 @@ export class ChatController implements vscode.Disposable {
       desktopAttachable,
       externalTlsReason,
     };
-  }
-
-  /**
-   * 心跳用的连接体检（**纯 HTTP，不碰 WS / 不断开任何东西**）。
-   *
-   * 刻意这么轻：它每 5 秒跑一次，任何"顺手重连一下"的动作都会变成风暴。
-   * 未授权（401/403）也算活着——我们只判断"这个地址上有没有服务器"。
-   *
-   * 新形态下它比旧实现简单得多：**地址只有一个来源**（supervisor 的会合文件，
-   * 由 manager 通过长连接推给我们），不再需要"去租约里找别的窗口的后台"。
-   */
-  private async probeConnection(active: string | undefined): Promise<{ alive: boolean; info?: ServerInfo }> {
-    // 后台那一份信息读**快照**（与 `connectionPatch` 同一个来源：不再有第二条读法）
-    const info = this.server.snapshot().status.info;
-    if (!active || !info) return { alive: false };
-    // 归属到目标只走 connectTarget.targetForOwnership；不能只看粘性目标——切换与重启
-    // 期间 status.info 可能刚换代，而 client 还指着上一条连接。
-    const target = targetForOwnership(info.ownership);
-    // 与选路 / 外部等待共用传输：证书异常按 `DshTlsError` 抛出，由心跳转进错误按钮态。
-    return { alive: await this.server.probeUrl(active, target), info: { ...info } };
   }
 
   /**
