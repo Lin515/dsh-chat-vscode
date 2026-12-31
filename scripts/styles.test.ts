@@ -1670,7 +1670,9 @@ console.log("styles: 节点展开后——进行中的贴底、已结束的置�
   const exitRow = /\.tool-detail-exit,\s*\.tool-detail-footer\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(exitRow, /flex:\s*none/, "退出状态行不参与外框伸缩，不被正文挤压");
   assert.ok(!/overflow-y:\s*(?:auto|scroll)/.test(exitRow), "退出状态行不单独滚动");
-  assert.match(exitRow, /padding:\s*calc\(8 \* var\(--dp\)\) calc\(16 \* var\(--dp\)\)/, "退出状态行沿用页脚内边距");
+  assert.match(rule(".tool-detail-exit"), /padding:\s*calc\(8 \* var\(--dp\)\) calc\(16 \* var\(--dp\)\)/, "退出状态行沿用页脚内边距");
+  assert.match(rule(".row-body.tool-detail > .tool-detail-footer"), /padding:\s*calc\(4 \* var\(--dp\)\) calc\(16 \* var\(--dp\)\)/, "带跳转轨迹按钮的页脚收紧上下留白");
+  assert.match(rule(".btn.row-inspect"), /height:\s*calc\(22 \* var\(--dp\)\)/, "跳转轨迹按钮比通用按钮略矮一档");
 
   // ② 工具卡 / 节点代码卡：唯一阅读框归外层 .row-body
   const toolCard = rule(".tool-card");

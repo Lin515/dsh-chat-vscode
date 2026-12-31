@@ -1212,11 +1212,17 @@ button.header-title.is-switcher > svg.is-open {
 .tool-detail-footer {
   flex: none;
   min-width: 0;
-  padding: calc(8 * var(--dp)) calc(16 * var(--dp));
 }
 
 .tool-detail-exit {
+  padding: calc(8 * var(--dp)) calc(16 * var(--dp));
   color: var(--warning);
+}
+
+/* 展开体底部的「查看」页脚只放一颗跳转轨迹按钮：收紧上下留白，按钮自身也略矮一档，
+   让带跳转按钮的节点整体更紧凑。退出状态行保留原页脚内边距，不随此收紧。 */
+.row-body.tool-detail > .tool-detail-footer {
+  padding: calc(4 * var(--dp)) calc(16 * var(--dp));
 }
 
 .tool-detail-exit.is-error {
@@ -2715,6 +2721,11 @@ body.vscode-high-contrast-light .md-code-surface {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 比通用 `.btn` 的 24dp 略矮一档；`.btn` 规则在后，必须带上 `.btn` 提高特异性。 */
+.btn.row-inspect {
+  height: calc(22 * var(--dp));
 }
 
 /* 运行中的节点展开区：还没有结果，显示「还在跑」的状态、完整命令与计时。
