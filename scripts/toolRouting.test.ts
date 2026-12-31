@@ -41,7 +41,7 @@ function replay(name: string, args: object, output: string | string[], isError =
 }
 
 /** 程序捕获子调用错误后正常返回；保留调用正在进行时的过线快照。 */
-function replayProgram(): { active: ToolCallView; done: ToolCallView } {
+function replayProgram() {
   let current: ToolCallView | undefined;
   const adapter = new SessionAdapter((frame) => {
     if (frame.type === "message/segment" && frame.segment.kind === "tool") {
@@ -63,8 +63,8 @@ function replayProgram(): { active: ToolCallView; done: ToolCallView } {
   });
   adapter.applyEvent({ type: "tool/ptc-dispatch-start", seq: 2, time: 110, data: read("a.ts") });
   adapter.applyEvent({ type: "tool/ptc-dispatch", seq: 3, time: 120, data: {
-    ...read("a.ts"), isError: false, content: [{ type: "text", text: "1: const marker = 42;" }],
-    meta: { path: "a.ts", offset: 1, lines: [{ number: 1, text: "const marker = 42;" }], totalLines: 5, lang: "typescript" },
+    ...read("a.ts"), isError: false, content: [{ type: "text", text: "3: const marker = 42;" }],
+    meta: { path: "/exec/a.ts", offset: 3, lines: [{ number: 3, text: "const marker = 42;" }], totalLines: 5, lang: "typescript" },
   } });
   adapter.applyEvent({ type: "tool/ptc-dispatch-start", seq: 4, time: 130, data: read("b.ts") });
   const active = snapshot();
@@ -75,7 +75,20 @@ function replayProgram(): { active: ToolCallView; done: ToolCallView } {
     message: { role: "tool", toolCallId: callId, source: { kind: "tool", callId }, isError: false,
       content: [{ type: "text", text: "program result" }] },
   } });
-  return { active, done: snapshot() };
+  const done = snapshot();
+  // 迟到的子调用仍通过 PTC 投影；不能用根工具的相对补丁路径代替嵌套目标。
+  const input = ["*** Begin Patch", "*** Add File: relative.ts", "+new", "*** Update File: /exec/b.ts",
+    "*** Move to: /exec/c.ts", "@@", "-before", "+after", "*** Delete File: /exec/d.ts", "*** End Patch"].join("\n");
+  for (const [index, call] of [
+    { name: "skill", arguments: { name: "build" } },
+    { name: "apply_patch", arguments: { input } },
+  ].entries()) {
+    adapter.applyEvent({ type: "tool/ptc-dispatch", seq: 7 + index, time: 160 + index, data: {
+      rootCallId: callId, parentCallId: callId, subCallId: call.name, ...call,
+      isError: false, content: [{ type: "text", text: "ok" }],
+    } });
+  }
+  return { active, done, files: snapshot() };
 }
 
 function replayTodo(): ToolCallView {

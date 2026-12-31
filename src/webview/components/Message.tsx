@@ -649,9 +649,6 @@ export const Message = memo(function Message({
           />
         );
       case "tool":
-        const skillPath = segment.tool.skillName
-          ? skillPaths?.get(segment.tool.skillName)
-          : undefined;
         return (
           <ToolRow
             key={segment.id}
@@ -662,7 +659,7 @@ export const Message = memo(function Message({
             diffLayout={diffLayout}
             {...(patchRoot === undefined ? {} : { patchRoot })}
             forceOpen={policy.programCallsOpen && isProgramCall(segment.tool.name)}
-            {...(skillPath === undefined ? {} : { skillPath })}
+            skillPaths={skillPaths}
             {...(onInspectCall === undefined ? {} : { onInspectCall })}
           />
         );

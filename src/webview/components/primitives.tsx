@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,14 +8,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { ChatState, ToolFileTargetView } from "../../shared/chat";
-import { PATCH_TARGET_MOVE } from "../../shared/toolPath";
-import { post } from "../bridge";
+import type { ChatState } from "../../shared/chat";
+import type { ToolRowFiles } from "./ToolRowFiles";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import { IconChevronDownOutline } from "../icons";
-import { fileOpenFrame } from "../fileOpenPort";
-import { useFileOpenPorts } from "../fileOpenPolicyContext";
-import { altLabel } from "../modifierLabel";
 import { splitPath } from "../pathDisplay";
 import { selectionIntersectsElement } from "../selectionRange";
 import { textsLocale, useTexts, type Locale, type Texts } from "../texts";
@@ -65,23 +60,6 @@ function useClipped(ref: RefObject<HTMLElement>, content: string | undefined): b
 }
 
 /**
- * 行头的修饰键动作：与文件链接共用同一份打开分派（特殊类型 Ctrl/Cmd 走系统默认
- * 程序、Alt 本机原件，其余文件 Ctrl/Cmd 只读、Alt 本机原件）。
- *
- * 动作与悬停说明住在**同一个端口对象**里：对象在，动作与提示就都在；对象缺席，
- * Row 既不拦截修饰键也不提示——调用方不必再单独维护「有没有动作」的第二份判据。
- * 悬停说明给**两行**（Ctrl/Cmd 档在前、Alt 本机原件在后），由文件打开端口按目标
- * 产出：同一份说明也挂在 detail 上。行头普通单击只开合节点、不打开文件，所以两档
- * 提示都保留，不随单击配置隐藏。
- */
-export interface RowModifierAction {
-  /** 带修饰键的单击：按文件链接分派真正打开文件（不要 diff）。 */
-  activate: (event: ReactMouseEvent<HTMLElement>) => void;
-  /** 修饰键动作的悬停说明（多行），与动作同生共死。 */
-  hint: string;
-}
-
-/**
  * 可点击的行摘要端口：动作与完整悬停标题一起给出，避免两边各自判断。
  *
  * 工具行摘要文件链接由 `fileOpenPort.ts` 的入口端口同时产出点击动作与标题。
@@ -101,10 +79,9 @@ export function Row({
   detail,
   plainDetail = false,
   detailSuffix,
-  fileTargets,
+  files,
   diffStat,
   detailAction,
-  modifier,
   meta,
   open,
   onToggle,
@@ -129,16 +106,8 @@ export function Row({
    * 拼在末尾的内容在窄侧栏会被一起截掉——那恰好是这个后缀要传达的信息。
    */
   detailSuffix?: string;
-  /**
-   * `apply_patch` 等多目标折叠行头的逐文件目标（官方 `fileTargets`）：
-   * 可打开的目标常驻点状下划线；Ctrl/Cmd 与 Alt 按文件链接分派打开文件（特殊类型
-   * Ctrl/Cmd 走系统默认程序），普通点击仍开合行。普通单击与修饰键不同，两档提示
-   * 都保留；移动只把目标做成可打开，删除保持纯文本。
-   *
-   * 行头本身是 `<button>`，这里用带 `data-row-file-target` 的 `<span>` 加点击委托，
-   * 不嵌套交互元素；展开区里的 `PatchTargets` 仍是独立可聚焦按钮。
-   */
-  fileTargets?: ToolFileTargetView[];
+  /** 单目标修饰键动作或补丁的逐文件入口；普通单击继续开合。 */
+  files?: ToolRowFiles;
   /**
    * 改动统计（编辑类工具折叠行右侧的 `+N -M`，官方 `diffTotals`）。
    *
@@ -154,14 +123,6 @@ export function Row({
    * 保住键盘可达，点击时 `stopPropagation` 免得顺手把行展开了。
    */
   detailAction?: RowDetailAction;
-  /**
-   * 行头的修饰键动作：按文件链接分派打开文件（特殊类型 Ctrl/Cmd 走系统默认程序）。
-   *
-   * 缺席 = 这一行没有可打开目标：不挂 `is-file-openable`、不设 `title`，单击照旧
-   * 只开合节点。动作与悬停说明捆在同一个对象里（见 `RowModifierAction`），
-   * 不会出现「有提示没动作」或反之。
-   */
-  modifier?: RowModifierAction;
   meta?: ReactNode;
   open: boolean;
   onToggle: () => void;
@@ -180,10 +141,8 @@ export function Row({
   const dirRef = useRef<HTMLSpanElement>(null);
   const dirClipped = useClipped(dirRef, parts?.dir);
   // 只有真有动作时才挂类名与提示：没有可打开目标的节点不该出现「按住 Ctrl 打开」。
+  const modifier = files?.single;
   const openable = modifier !== undefined;
-  const showTargets = fileTargets !== undefined && fileTargets.length > 0;
-  const texts = useTexts();
-  const { body: fileOpen } = useFileOpenPorts();
   const detailTitle = openable
     ? `${detail}\n${modifier.hint}`
     : detailAction?.title ?? detail;
@@ -193,24 +152,7 @@ export function Row({
         className={`row-head${openable ? " is-file-openable" : ""}${expandable ? "" : " is-static"}`}
         title={modifier?.hint}
         onClick={(event) => {
-          // 多目标行头：修饰键点击按文件链接分派只打开指针下的那个目标；普通点击继续走开合。
-          const targetPath = showTargets && event.target instanceof HTMLElement ? event.target.dataset.rowFileTarget : undefined;
-          if (targetPath !== undefined && (event.altKey || event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            post(fileOpenFrame(
-              targetPath,
-              undefined,
-              fileOpen.action(event, targetPath),
-              { diff: false },
-            ));
-            return;
-          }
-          // 修饰键档按文件链接分派打开文件；其余单击照旧开合。
-          if (openable && (event.altKey || event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            modifier.activate(event);
-            return;
-          }
+          if (files?.tryOpen(event)) return;
           if (expandable) onToggle();
         }}
         aria-expanded={open}
@@ -238,29 +180,7 @@ export function Row({
         {detailPrefix ? <span className="row-detail-prefix">{detailPrefix}</span> : null}
         {/* detail 过长时会被裁掉，所以补 title：即使截断，悬停仍能看到完整内容。
             路径类 detail 若带 detailAction，则整块变成可点的文件链接。 */}
-        {showTargets ? (
-          <span className="row-file-targets">
-            {fileTargets.map((target, index) => (
-              <Fragment key={target.id}>
-                {index > 0 ? ", " : null}
-                {target.from !== undefined ? (
-                  <span className="row-file-target-from">{`${target.from}${PATCH_TARGET_MOVE}`}</span>
-                ) : null}
-                {target.filePath === undefined ? (
-                  <span className="row-file-target-static">{target.label}</span>
-                ) : (
-                  <span
-                    className="row-file-target"
-                    data-row-file-target={target.filePath}
-                    title={`${target.filePath}\n${fileOpen.modifierHints(target.filePath, texts.toolOpenFileHint(altLabel()))}`}
-                  >
-                    {target.label}
-                  </span>
-                )}
-              </Fragment>
-            ))}
-          </span>
-        ) : parts ? (
+        {files?.labels ? files.labels : parts ? (
           // detail 自己的 title 会盖住行头的 title：把修饰键动作的说明追加在这里，
           // 悬停在路径上（正是用户最想去点的地方）也能看到它。
           <span className="row-detail" title={detailTitle}>

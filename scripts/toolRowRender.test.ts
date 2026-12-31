@@ -28,7 +28,8 @@ import { altLabel, modifierLabel } from "../src/webview/modifierLabel";
   removeEventListener: () => {},
 };
 
-const { ToolRow, modifierTargetOf } = await import("../src/webview/components/Rows");
+const { ToolRow } = await import("../src/webview/components/Rows");
+const { modifierTargetOf } = await import("../src/webview/components/ToolRowFiles");
 const { TextsContext, dictionaryFor } = await import("../src/webview/texts");
 const { SessionAdapter } = await import("../src/dsh/adapter");
 const alt = altLabel();
@@ -54,7 +55,7 @@ function render(
       createElement(ToolRow, {
         tool,
         node: openNode,
-        ...(skillPath === undefined ? {} : { skillPath }),
+        skillPaths: skillPath && tool.skillName ? new Map([[tool.skillName, skillPath]]) : undefined,
         ...(onInspectCall === undefined ? {} : { onInspectCall }),
       }),
     ),

@@ -28,7 +28,6 @@ import {
   Popover,
   Row,
   type RowDetailAction,
-  type RowModifierAction,
   useElapsed,
   useSelectionFreeze,
   useStickyBody,
@@ -73,7 +72,7 @@ import { resolvedFilePath } from "../linkHovers";
 import { useFileOpenPorts } from "../fileOpenPolicyContext";
 import { fileOpenFrame } from "../fileOpenPort";
 import { usePatchDiffPort } from "../patchDiffJump";
-import { altLabel } from "../modifierLabel";
+import { toolRowFiles } from "./ToolRowFiles";
 import { basenameChangePath, changeIndexForPath, resolveChangePath } from "../../shared/changesSummary";
 import { basenameWorkspacePath } from "../../shared/workspacePath";
 import type { NodeOpenPort } from "../nodeOpen";
@@ -120,31 +119,6 @@ function completeJsonValue(raw: string): CompleteJsonValue {
   }
 }
 
-/**
- * 按住 Ctrl/Cmd 单击这一行要打开什么：可打开的文件路径，读取节点再带上起始行。
- *
- * - 技能节点只用服务端 `skills/list` 给的 `SKILL.md` 路径（`skillPath`），
- *   没有就是 undefined——绝不按技能名拼本机路径；
- * - 其它节点用 `tool.filePath`（路径为 `undefined` 时同样没有打开目标）；
- * - 只有读取节点在本次读取带了行号区间（`tool.readLines`，1 基）时才带上
- *   `line: start`。编辑节点的调用与结果里都没有行号，**不猜**行号：只打开文件。
- */
-export function modifierTargetOf(
-  tool: ToolCallView,
-  skillPath?: string,
-): { path: string; line?: number } | undefined {
-  if (tool.name === "skill") {
-    return skillPath ? { path: skillPath } : undefined;
-  }
-  if (tool.extra?.kind === "office") {
-    return tool.extra.filePath ? { path: tool.extra.filePath } : undefined;
-  }
-  if (!tool.filePath) return undefined;
-  const line =
-    classifyTool(tool.name) === "read" && tool.readLines ? tool.readLines.start : undefined;
-  return line === undefined ? { path: tool.filePath } : { path: tool.filePath, line };
-}
-
 interface ToolRowProps {
   /** 单步问卷和程序内的问卷记录采用相同的分页设置与会话身份。 */
   questionBatch?: number;
@@ -172,7 +146,7 @@ interface ToolRowProps {
    * 命令目录）。缺席 = 服务端没给路径（或目录还没到）：不挂 Ctrl/Cmd 单击动作，
    * 也不按名字拼本机路径。
    */
-  skillPath?: string;
+  skillPaths?: ReadonlyMap<string, string>;
   /**
    * 展开态与展开意图（由 `Message` 持有，见 `../nodeOpen.ts`）：**不在行里自持**，
    * 否则过程折叠把这一段卸载后状态就丢了。
@@ -210,7 +184,7 @@ function ToolRowContent({
   node,
   forceOpen = false,
   sectionsOnly = false,
-  skillPath,
+  skillPaths,
   onInspectCall,
   questionBatch,
   sessionId,
@@ -219,7 +193,6 @@ function ToolRowContent({
   const open = forceOpen || (node.open ?? false);
   const texts = useTexts();
   const { body: fileOpen } = useFileOpenPorts();
-  const altKeyLabel = altLabel();
   const { icon: defaultIcon, iconClass, verb } = describeToolName(tool.name, texts);
   const outputRef = useRef<HTMLDivElement>(null);
   const running = tool.status === "running" || tool.status === "pending";
@@ -279,10 +252,9 @@ function ToolRowContent({
   const hasCard = Boolean(card) && codeCard === undefined && presentCard === undefined && imageCard === undefined;
   const hasImageCard = imageCard !== undefined;
   const hasPresentCard = isPresent && presentCard !== undefined && presentCard.details !== "";
-  const openableTargets =
-    isApplyPatch && tool.status === "ok" && tool.fileTargets?.some((target) => target.filePath !== undefined) === true
-      ? tool.fileTargets
-      : undefined;
+  const filesFor = (call: ToolCallView) => toolRowFiles(call, skillPaths, fileOpen, texts);
+  const files = filesFor(tool);
+  const openableTargets = files?.targets;
   /**
    * 展开体底部的「在轨迹里查看这次调用」：只有同时拿到调用 id 与落点回调才是
    * 有效动作。它本身没有别的正文，必须无条件算进 `hasBody`（专用体没有可展示
@@ -528,31 +500,7 @@ function ToolRowContent({
     : tool.readLines ? `:${tool.readLines.start}-${tool.readLines.end}`
     : rowDetail && mutationSize !== undefined ? `\u00a0${texts.toolContentSize(Math.ceil(mutationSize / 1024))}` : undefined;
 
-  /**
-   * 行头的修饰键文件动作：与文件链接共用同一份分派。文件类节点用参数里的路径，
-   * 技能节点用服务端 `skills/list` 给的 `SKILL.md` 路径；读取节点在本次读取带
-   * 行号区间时打开到起始行（编辑节点没有行号数据，只打开文件，见
-   * `modifierTargetOf`）。没有可打开目标就不构造端口对象——行头既没有修饰键动作，
-   * 也没有悬停说明（见 `RowModifierAction`）。普通单击只开合节点，两档提示不随
-   * 单击配置隐藏。
-   */
-  const openTarget = modifierTargetOf(tool, skillPath);
-  const modifier: RowModifierAction | undefined = openTarget
-    ? {
-        activate: (event) => {
-          post(fileOpenFrame(
-            openTarget.path,
-            openTarget.line,
-            fileOpen.action(event, openTarget.path),
-            { diff: false },
-          ));
-        },
-        hint: fileOpen.modifierHints(
-          openTarget.path,
-          isSkill ? texts.toolOpenSkillHint(altKeyLabel) : texts.toolOpenFileHint(altKeyLabel),
-        ),
-      }
-    : undefined;
+  const modifier = files?.single;
   const detailPath =
     !heading && !generic && !todo && !isPresent && !isApplyPatch && tool.detail && !tool.command && !modifier
       ? tool.detail
@@ -792,6 +740,7 @@ function ToolRowContent({
   const programBody = isProgram ? (
     <ProgramCallBody
       subCalls={subCalls}
+      filesFor={filesFor}
       renderDetail={(sub) => (
         <ToolRow
           key={sub.id}
@@ -822,7 +771,7 @@ function ToolRowContent({
       // 过长时由 CSS 省略——思考/工具/用量行同一布局
       title={rowTitleNode}
       detailPrefix={presentStatus}
-      fileTargets={openableTargets}
+      files={files}
       plainDetail={Boolean(todo || generic || details || isPresent || isApplyPatch)}
       detail={rowDetail}
       // 只读了一段时把行号缀在文件名后；待办行则是「其余 N 条进行中」。该片段
@@ -833,7 +782,6 @@ function ToolRowContent({
       // 这里只在路径确实存在（不是命令行/查询串）时才挂动作与标题——`tool.command`
       // 类的 detail 点了会去打开一个不存在的文件。
       detailAction={detailAction}
-      {...(modifier === undefined ? {} : { modifier })}
       meta={meta}
       open={open}
       expandable={hasBody && !forceOpen}

@@ -32,6 +32,7 @@
 - `Images.tsx` — 会话图片的统一呈现（用户 / 模型 / 工具 / 正文引用三处合成一套）+ 图片预览层。预览层支持滚轮以光标为锚点缩放、放大后左键拖动，右键菜单「复原」把倍率与平移清零；几何在 `../imagePreview.ts`。ESC 按 `../escapeOwner.ts` 的 `ESC_LAYER.imagePreview` 登记（右键菜单压过它）。
 - `ChangesCard.tsx` — 轮尾改动文件卡片：读取 `/api/changes.summary`，按清单原始下标显示、折展与预热对比；文件行使用 `changes` 端口，普通单击看 diff，其余修饰键档按文件链接分派打开文件，交互见[文件路径设计](<../../../docs/design-paths.md#文件打开入口的点击与悬停>)。
 - `TodoPanel.tsx` — 会话底部的「任务清单」面板（`todo_write` 投影）：抬头带进度、可折叠，展开 / 收起走同一段行渲染；收起只留当前执行项（没有在执行的则留最后执行过的那条），抬头箭头展开朝下、收起朝上；开合态由 `App` 按会话记账（见 `../todoPanel.ts`）。
+- [ToolRowFiles.tsx](<ToolRowFiles.tsx>) — 独立工具行与程序子调用共用的文件目标、修饰键动作和悬停提示，包括读取定位、技能目录与多文件补丁。
 - [PtcProgram.tsx](<PtcProgram.tsx>) — 程序调用的执行清单与原地详情导航，返回时恢复焦点与滚动位置。详情与单步工具共用 `ToolRow` 的正文和只读问卷分支。
 - [Trajectory.tsx](<Trajectory.tsx>) — 轨迹装配与账本／两个互斥检查器；折叠与搜索规则委托[行投影模块](<../trajectoryLedgerRows.ts>)，所有选择、focus、range、定位与视口通过[同一交互端口](<../trajectoryInteraction.ts>)。请求概述展示提供方响应诊断、分别计工具／子工具，结果链接定位到助手消息或压缩记录。
 - [TrajectoryTimeline.tsx](<TrajectoryTimeline.tsx>) — 时间线呈现层：只接收一个完整交互端口（含 plot ref），负责 ResizeObserver 与归一化跨度绘制，不另持有一套选择／手势状态。绘图区聚焦时的 ESC 由 `timelineEscape` 清选区与选中，并经 `../escapeOwner.ts` 的 `consumeEscape` 消费（不许落到「停止生成」兜底）。

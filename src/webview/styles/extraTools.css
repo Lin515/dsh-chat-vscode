@@ -452,6 +452,19 @@
   display: flex;
 }
 
+.ptc-sub-row .row-file-targets {
+  flex: 1 1 0;
+  margin-left: 0;
+  line-height: inherit;
+}
+
+.ptc-sub-row.is-file-openable:hover .ptc-sub-target,
+.is-modifier-held .ptc-sub-row.is-file-openable .ptc-sub-target,
+button.ptc-sub-detail-title:hover .ptc-sub-target {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
 .ptc-sub-target .row-detail-name {
   max-width: 100%;
   overflow: hidden;
@@ -558,6 +571,12 @@
   margin-left: calc(4 * var(--dp));
   overflow: hidden;
   white-space: nowrap;
+}
+
+button.ptc-sub-detail-title {
+  text-align: left;
+  font: inherit;
+  color: inherit;
 }
 
 .ptc-sub-detail-title .ptc-sub-action {

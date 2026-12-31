@@ -14,6 +14,7 @@ import { useTexts, type Texts } from "../texts";
 import { IconChevronLeft, IconChevronRight } from "../icons";
 import { describeToolName } from "../toolRowDisplay";
 import { formatDuration } from "./primitives";
+import type { ToolRowFiles } from "./ToolRowFiles";
 import { ToolSection } from "./ToolLayout";
 import { detailsHeading } from "./ToolDetails";
 import { extraHeading } from "./ExtraTools";
@@ -79,11 +80,11 @@ function statusOf(sub: ToolCallView, texts: Texts): { text: string; tone: "runni
   return undefined;
 }
 
-function SubTarget({ value }: { value: string }) {
+function SubTarget({ value, title = value }: { value: string; title?: string }) {
   const path = splitPath(value);
-  if (!path?.name) return <span className="ptc-sub-target" title={value}>{value}</span>;
+  if (!path?.name) return <span className="ptc-sub-target" title={title}>{value}</span>;
   return (
-    <span className="ptc-sub-target is-path" title={value}>
+    <span className="ptc-sub-target is-path" title={title}>
       <span className="row-detail-dir">{path.dir}</span>
       <span className="row-detail-name">{path.name}</span>
     </span>
@@ -101,9 +102,11 @@ function metaOf(sub: ToolCallView, now: number): string {
 
 export function ProgramCallBody({
   subCalls,
+  filesFor,
   renderDetail,
 }: {
   subCalls: readonly ToolCallView[];
+  filesFor: (subCall: ToolCallView) => ToolRowFiles;
   renderDetail: (subCall: ToolCallView) => ReactNode;
 }) {
   const texts = useTexts();
@@ -169,6 +172,14 @@ export function ProgramCallBody({
   };
 
   const selectedTitle = models[selectedIndex];
+  const file = selected && filesFor(selected)?.single;
+  const title = file?.title();
+  const heading = selected && (
+    <>
+      <span className="ptc-sub-action">{selectedTitle?.action}</span>
+      {selectedTitle?.target ? <SubTarget value={selectedTitle.target} title={title} /> : null}
+    </>
+  );
   return selected ? (
     <>
       <div
@@ -192,10 +203,12 @@ export function ProgramCallBody({
           <IconChevronLeft size={14} />
           <span className="ptc-sub-back-text">{texts.ptcDetailBack}</span>
         </button>
-        <span className="ptc-sub-detail-title">
-          <span className="ptc-sub-action">{selectedTitle?.action}</span>
-          {selectedTitle?.target ? <SubTarget value={selectedTitle.target} /> : null}
-        </span>
+        {file ? (
+          <button type="button" className="ptc-sub-detail-title" title={title}
+            aria-label={texts.openFileAria(file.path)} onClick={file.activate}>
+            {heading}
+          </button>
+        ) : <span className="ptc-sub-detail-title">{heading}</span>}
         <button
           type="button"
           className={`ptc-sub-nav ptc-sub-prev${selectedIndex <= 0 ? " is-disabled" : ""}`}
@@ -226,6 +239,8 @@ export function ProgramCallBody({
         {subCalls.map((sub, index) => {
           const model = models[index];
           if (model === undefined) return null;
+          const files = filesFor(sub);
+          const single = files?.single;
           const status = statusOf(sub, texts);
           const meta = metaOf(sub, now);
           const rowRunning = sub.status === "running" || sub.status === "pending";
@@ -233,16 +248,21 @@ export function ProgramCallBody({
             <li key={sub.id}>
               <button
                 type="button"
-                className={`ptc-sub-row${status === undefined ? "" : ` is-${status.tone}`}`}
+                className={`ptc-sub-row${single ? " is-file-openable" : ""}${status === undefined ? "" : ` is-${status.tone}`}`}
+                title={single?.hint}
                 data-ptc-subcall-id={sub.id}
                 data-ptc-subcall-status={sub.status}
-                onClick={() => openDetail(sub.id)}
+                onClick={(event) => {
+                  if (!files?.tryOpen(event)) openDetail(sub.id);
+                }}
               >
                 <span className={`ptc-sub-icon node-icon ${model.iconClass}${rowRunning ? " icon-glow" : ""}`} aria-hidden="true">
                   {model.icon}
                 </span>
                 <span className="ptc-sub-action">{model.action}</span>
-                <SubTarget value={model.target} />
+                {files?.labels ?? (
+                  <SubTarget value={model.target} title={single && `${single.path}\n${single.hint}`} />
+                )}
                 {meta === "" ? null : <span className="ptc-sub-meta">{meta}</span>}
                 {status === undefined ? null : <span className={`ptc-sub-status is-${status.tone}`}>{status.text}</span>}
               </button>

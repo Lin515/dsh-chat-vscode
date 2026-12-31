@@ -172,9 +172,10 @@ export function run(wire: string): void {
     const texts = dictionaryFor(locale);
     let open = false;
     let tool = active;
+    let skillPaths: ReadonlyMap<string, string> | undefined;
     function render() {
       root.render(<LocaleContext.Provider value={locale}><TextsContext.Provider value={texts}>
-        <ToolRow key={tool.id} tool={tool} node={{ open, openedWhileActive: false,
+        <ToolRow key={tool.id} tool={tool} skillPaths={skillPaths} node={{ open, openedWhileActive: false,
           setOpen: next => { open = next; render(); },
         }} />
       </TextsContext.Provider></LocaleContext.Provider>);
@@ -203,11 +204,28 @@ export function run(wire: string): void {
       host.querySelector('[data-ptc-subcall-status="error"]')?.textContent?.includes("b.ts"), "清单保留失败项");
     const list = host.querySelector<HTMLElement>(".ptc-sub-list-body")!;
     list.scrollTop = 25;
+    const openFile = (selector: string, modifiers: MouseEventInit, path: string, line?: number) => {
+      sent.length = 0;
+      const target = host.querySelector<HTMLElement>(selector);
+      if (!target) throw new Error(`PTC 缺少文件入口 ${selector}`);
+      flushSync(() => target.dispatchEvent(new MouseEvent("click", { bubbles: true, ...modifiers })));
+      const message = sent.pop() as { type: string; path: string; line?: number; real?: boolean; diff?: boolean } | undefined;
+      check(message?.type === "openFile" && message.path === path && message.line === line && message.diff === false &&
+        message.real === (modifiers.altKey ? true : undefined) && !sent.length, `${selector} 应仅打开 ${path} 的指定位置`);
+    };
+    check(done.subCalls?.[0]?.filePath === "/exec/a.ts", "过线后保留子调用绝对路径");
+    openFile(".ptc-sub-row", { ctrlKey: true }, "/exec/a.ts", 3);
+    openFile(".ptc-sub-target", { metaKey: true }, "/exec/a.ts", 3);
+    openFile(".ptc-sub-row", { altKey: true }, "/exec/a.ts", 3);
+    check(list.isConnected && list.scrollTop === 25 && list.querySelector(".ptc-sub-target")?.getAttribute("title")?.includes("\n"),
+      "修饰键不改变清单位置，文件名悬停也提示打开动作");
     click(".ptc-sub-row");
     singleFrame();
     check(auditFrame("PTC read").querySelector(".tool-card.is-read")?.textContent?.includes("marker"), "读取详情复用读取卡");
+    openFile("button.ptc-sub-detail-title", {}, "/exec/a.ts", 3);
     click(".ptc-sub-next");
     check(host.textContent?.includes("missing source") && !host.querySelector(".tool-card.is-read"), "下一项仅展示出错详情");
+    check(!host.querySelector("button.ptc-sub-detail-title"), "无可靠目标的详情不沿用上一项动作");
     click(".ptc-sub-prev");
     click(".ptc-sub-back");
     check(host.querySelector<HTMLElement>(".ptc-sub-list-body")?.scrollTop === 25 &&
@@ -216,6 +234,20 @@ export function run(wire: string): void {
     const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     flushSync(() => { host.querySelector(".ptc-sub-back")!.dispatchEvent(escape); });
     check(escape.defaultPrevented && host.querySelector(".ptc-sub-list"), "详情导航消费 Esc 并返回清单");
+    const failed = host.querySelector<HTMLElement>('[data-ptc-subcall-status="error"]')!;
+    check(!failed.title, "相对参数不能产生嵌套文件提示");
+    flushSync(() => failed.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })));
+    check(!sent.length && host.textContent?.includes("missing source"), "无目标时只进入详情");
+    click(".ptc-sub-back");
+    tool = samples.program.files;
+    flushSync(render);
+    const skill = '[data-ptc-subcall-id="skill"]';
+    check(!host.querySelector(`${skill}.is-file-openable`), "技能目录未到时不推测路径");
+    skillPaths = new Map([["build", "/skills/build/SKILL.md"]]);
+    flushSync(render);
+    openFile(skill, { ctrlKey: true }, "/skills/build/SKILL.md");
+    openFile('[data-row-file-target="/exec/c.ts"]', { altKey: true }, "/exec/c.ts");
+    check(host.querySelectorAll(".ptc-sub-row [data-row-file-target]").length === 1, "补丁的相对路径、旧路径与删除项不可打开");
     click("button.row-head");
     check(!host.querySelector(".row-body"), "原有行头仍可收起程序");
 
