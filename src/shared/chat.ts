@@ -144,6 +144,12 @@ export interface DiffHunkView {
 export type DiffLayout = "auto" | "unified" | "split";
 
 /**
+ * 聊天界面的样式（`dshChat.interfaceStyle`）：`dsh` 是默认外观；`claude-code` 参照
+ * Claude Code 的对话排版，只换样式，不改变内容、动作与数据语义。
+ */
+export type InterfaceStyle = "dsh" | "claude-code";
+
+/**
  * 文件芯片的改动种类（只问 Host 执行世界的当前存在性，见 dsh/fileChange.ts）。
  *
  * 执行世界只能证明**当前不是普通文件**，不能证明它变过：
@@ -1868,6 +1874,8 @@ export interface ChatState {
   agentPresetChoice?: "blank" | "history" | "locked";
   /** 编辑类节点的 diff 排版（对应 dshChat.diffLayout）。 */
   diffLayout?: DiffLayout;
+  /** 聊天界面的样式（对应 dshChat.interfaceStyle）；缺席按默认外观。 */
+  interfaceStyle?: InterfaceStyle;
   /**
    * 文件芯片的改动种类表（键 = 芯片上的原样路径，值 = 宿主按执行世界判定的种类）。
    *

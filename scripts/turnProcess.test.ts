@@ -27,9 +27,12 @@ import {
   latestInteractionStart,
   planTurnProcess,
   processActivityOf,
+  processGroupStatus,
   processGroupTitle,
   processSummaryTitle,
+  stepReplyIds,
   summarizeProcess,
+  turnActivityTitle,
   turnProcessOutcome,
   type ProcessActivity,
 } from "../src/webview/turnProcess";
@@ -723,5 +726,50 @@ console.log("turnProcess: 完整查询 / 数组详情保留，无需详情时跳
   assert.ok(scalarHtml.includes("100"), "完整标量 IN 仍格式化，不降级为原文");
 }
 console.log("turnProcess: ToolRow 半截参数不解析全文，完整参数大小 / 行标题保留 ✓");
+
+// 过程组圆点的状态：有在跑的就是运行中，全部成功才给绿；有失败 / 停止或没有工具不下结论。
+{
+  const of = (...statuses: ToolCallView["status"][]) =>
+    processGroupStatus(statuses.map((status, index) => tool(`dot-${index}`, "bash", status)));
+  assert.strictEqual(of("ok", "ok"), "ok");
+  assert.strictEqual(of("ok", "running"), "running");
+  assert.strictEqual(of("pending"), "running");
+  assert.strictEqual(of("ok", "error"), undefined, "有失败不能给绿");
+  assert.strictEqual(of("ok", "stopped"), undefined, "被停止不能给绿");
+  assert.strictEqual(of(), undefined, "没有工具不给绿");
+}
+console.log("turnProcess: 过程组圆点状态 ✓");
+
+// 过程中说的话与最后的回答：只看整条消息的段，与过程此刻收起还是展开无关。
+{
+  const ids = (...segments: Segment[]) => [...stepReplyIds(segments)];
+  assert.deepStrictEqual(
+    ids(text("a", "先查", 1), tool("1", "bash"), text("b", "再看", 2), tool("2", "read"), text("c", "结论", 3)),
+    ["b", "a"],
+    "后面还有过程的正文算过程，最后的回答不算",
+  );
+  assert.deepStrictEqual(ids(text("a", "你好", 1)), [], "没有过程的一问一答全是回答");
+  assert.deepStrictEqual(ids(text("a", "结论", 1), images("img")), [], "回答后面只跟着图片仍是回答");
+  assert.deepStrictEqual(ids(text("a", "结论", 1), notice("n")), [], "轮级提示不算过程");
+}
+console.log("turnProcess: 过程中说的话与最后的回答分开 ✓");
+
+// 整轮做了什么（Claude Code 样式）：带数量，同一个文件只算一次。
+{
+  const segments = [
+    tool("r1", "read", "ok", { filePath: "/w/a.ts" }),
+    tool("r2", "read", "ok", { filePath: "/w/a.ts" }),
+    text("mid", "再看"),
+    tool("r3", "read", "ok", { filePath: "/w/b.ts" }),
+    tool("c1", "bash"), tool("c2", "bash"), tool("c3", "pwsh"),
+  ];
+  assert.strictEqual(turnActivityTitle(segments, zh), "执行了 3 条命令，读取了 2 个文件");
+  assert.strictEqual(turnActivityTitle(segments, en), "Ran 3 commands, read 2 files");
+  assert.strictEqual(turnActivityTitle([tool("e", "edit")], en), "Edited 1 file", "单数不加 s");
+  assert.strictEqual(turnActivityTitle([think("t", "想")], zh), "已完成分析", "只有思考时沿用类别摘要");
+  const many = [tool("1", "bash"), tool("2", "read"), tool("3", "grep"), tool("4", "edit")];
+  assert.strictEqual(turnActivityTitle(many, zh), "执行了 1 条命令，读取了 1 个文件，搜索了 1 次代码等", "最多写三类");
+}
+console.log("turnProcess: 整轮做了什么的摘要 ✓");
 
 console.log("\nturnProcess: all assertions passed");

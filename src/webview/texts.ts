@@ -234,6 +234,8 @@ export interface Texts {
   stepProcessRunning: (kind: ProcessActivity) => string;
   stepProcessPrepare: (kind: ProcessActivity) => string;
   stepProcessDone: (kind: ProcessActivity) => string;
+  /** Claude Code 样式的整轮控件：某一类活动做了多少。 */
+  turnActivityCount: (kind: ProcessActivity, count: number) => string;
   stepProcessThinkingNext: (title: string) => string;
   stepProcessJoinTwo: (first: string, second: string) => string;
   stepProcessComma: string;
@@ -246,6 +248,7 @@ export interface Texts {
   turnProcessTook: (duration: string) => string;
   turnProcessFailed: string;
   /** 轮尾的用时与速度（`TurnStatsView` 的展示文案）。 */
+  turnSummary: (clock: string, duration: string, speed: string) => string;
   turnRanFor: (duration: string) => string;
   /** 用时胶囊点开后的明细（官方 `message.turnTime.*`）。 */
   turnTimeTitle: string;
@@ -296,6 +299,8 @@ export interface Texts {
   openChangesAria: (name: string) => string;
   /** 助手消息里图片块的无障碍文本（工具结果图片另有一份，见 `toolImageAlt`）。 */
   messageImageAlt: string;
+  /** Claude Code 样式里用户图片缩略图后面的标签。 */
+  messageImageLabel: string;
   /** 点开原图（缩略图的悬停说明与浮层的无障碍标题）。 */
   imagePreview: string;
   /** 关闭原图浮层。 */

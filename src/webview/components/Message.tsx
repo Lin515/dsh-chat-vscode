@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import type { ChangesSummaryView, DiffLayout, FileChangeKind, MessageSessionRef, MessageView, Segment } from "../../shared/chat";
+import type { ChangesSummaryView, DiffLayout, FileChangeKind, InterfaceStyle, MessageSessionRef, MessageView, Segment } from "../../shared/chat";
 import { changesTurnRoot } from "../../shared/changesSummary";
 import { localImageMediaType } from "../../shared/imageRef";
 import { readingTarget } from "../../shared/readingTarget";
@@ -12,7 +12,7 @@ import { ReadAloudButton } from "../readAloud";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { ImageGallery, LocalImageGallery, type ImageSource } from "./Images";
-import { formatClock, useSelectionFreeze } from "./primitives";
+import { formatClock, formatCompactDuration, formatFullClock, useSelectionFreeze } from "./primitives";
 import { ApprovalCard, CommandRow, FileChips, InjectedRow, MessageImages, NoticeRow, ProcessGroupHeader, QuestionCard, ThinkingRow, ToolRow, TurnProcessRow, TurnStatsButton, UnknownBlockRow } from "./Rows";
 import { openMentionTarget } from "../mentionOpen";
 import { scanCommandLinks, useCommandLinks, type CommandLinksPort } from "../commandLinks";
@@ -36,7 +36,10 @@ import {
   isProgramCall,
   lastTextSegment,
   planTurnProcess,
+  processGroupStatus,
   processGroupTitle,
+  stepReplyIds,
+  turnActivityTitle,
   turnProcessOutcome,
   type ProcessGroup,
 } from "../turnProcess";
@@ -58,11 +61,14 @@ import { ChangesCard } from "./ChangesCard";
 function StreamText({
   text,
   streaming,
+  step = false,
   fileLinks,
   cwd,
 }: {
   text: string;
   streaming: boolean;
+  /** 过程中说的话（见 `stepReplyIds`）：只供 Claude Code 样式和最终回答分开。 */
+  step?: boolean;
   fileLinks?: FileLinkPort;
   cwd?: string;
 }) {
@@ -73,7 +79,7 @@ function StreamText({
   );
   const shown = useSelectionFreeze(ref, snapshot);
   return (
-    <div ref={ref} className="md-wrapper">
+    <div ref={ref} className={`md-wrapper${step ? " is-step" : ""}`}>
       <Markdown text={shown.text} phase={shown.phase} fileLinks={fileLinks} cwd={cwd} />
     </div>
   );
@@ -190,7 +196,14 @@ function renderMentionText(
  * 还没到 / 取不回来、以及文件附件，退回文件名芯片——用户至少能确认「我发出去的是
  * 哪些东西」，而不是一片空白或一个碎图图标。
  */
-function UserMedia({ attachments }: { attachments: NonNullable<MessageView["attachments"]> }) {
+function UserMedia({
+  attachments,
+  labelled,
+}: {
+  attachments: NonNullable<MessageView["attachments"]>;
+  /** 图片画成「小缩略图 + 标签」（Claude Code 样式）。 */
+  labelled: boolean;
+}) {
   const texts = useTexts();
   if (!attachments.length) return null;
   // 图片缩略图单击出来的是**原图浮层**（`ImageGallery` 的默认动作，与助手消息、工具行、
@@ -231,7 +244,13 @@ function UserMedia({ attachments }: { attachments: NonNullable<MessageView["atta
           )}
         </div>
       ) : null}
-      {images.length ? <ImageGallery alt={texts.messageImageAlt} sources={images} /> : null}
+      {images.length ? (
+        <ImageGallery
+          alt={texts.messageImageAlt}
+          sources={images}
+          label={labelled ? texts.messageImageLabel : undefined}
+        />
+      ) : null}
     </div>
   );
 }
@@ -301,6 +320,7 @@ function UserBubble({
 export const Message = memo(function Message({
   message,
   diffLayout,
+  interfaceStyle,
   fileKinds,
   questionBatch,
   transcriptView,
@@ -320,6 +340,11 @@ export const Message = memo(function Message({
   message: MessageView;
   /** 编辑类节点的 diff 排版（来自设置；缺省自适应）。 */
   diffLayout?: DiffLayout;
+  /**
+   * 界面样式（`dshChat.interfaceStyle`）：只决定几处内容的写法（消息时间、整轮控件文案、
+   * 用户图片的标签），其余外观在样式表里。
+   */
+  interfaceStyle?: InterfaceStyle;
   /** 文件芯片的种类表（宿主按执行世界的文件状态整表下发；缺省不标记号）。 */
   fileKinds?: Record<string, FileChangeKind>;
   /** 问卷一次展开几道题（`dshChat.questionBatch`；缺省用默认阈值）。 */
@@ -401,6 +426,7 @@ export const Message = memo(function Message({
   onInspectCall?: (callId: string) => void;
 }) {
   const texts = useTexts();
+  const claudeCodeLook = interfaceStyle === "claude-code";
   // 折叠节点的展开态，**按段 id 记在这里**（不在各行里）：过程折叠会把整段成员卸载，
   // 状态放行里就丢了；而「这一段有没有用户点开过的节点」也只有消息能判定
   // （用户 2026-09-21 口径）。口径与纯逻辑见 `../nodeOpen.ts`。
@@ -517,7 +543,7 @@ export const Message = memo(function Message({
           sessionRefs={message.sessionRefs}
           cwd={workingDirectory ?? cwd}
           textRef={bubbleTextRef}
-          media={attachments.length ? <UserMedia attachments={attachments} /> : undefined}
+          media={attachments.length ? <UserMedia attachments={attachments} labelled={claudeCodeLook} /> : undefined}
         />
         {/* 用户消息也有操作行：官方 `MessageIconActions` 是用户与助手**共用**的，
             用户那一支给「时钟（start）+ 复制」、**没有分支**（分支必须锚在
@@ -536,7 +562,9 @@ export const Message = memo(function Message({
               {failedReason}
             </span>
           ) : null}
-          <span className="msg-time">{formatClock(message.ts)}</span>
+          <span className="msg-time">
+            {claudeCodeLook ? formatFullClock(message.ts, texts) : formatClock(message.ts)}
+          </span>
           <CopyButton
             text={readableMentionText(message.text ?? "")}
             title={texts.copy}
@@ -619,8 +647,24 @@ export const Message = memo(function Message({
     ?? (message.endedAt !== undefined ? message.endedAt - message.ts : undefined);
   const turnLabel = outcome === "stopped" ? texts.stopped
     : outcome === "failed" ? texts.turnProcessFailed
+      // 用时已在轮尾小结里，这里改说做了什么
+      : claudeCodeLook ? turnActivityTitle(message.segments, texts)
       : turnDuration === undefined ? texts.turnProcessWorked
         : texts.turnProcessTook(texts.turnClock(Math.max(1000, turnDuration)));
+
+  // Claude Code 样式的轮尾小结：「周四 26/12/31 22:26:45，用时：7m34s · 71 tok/s」。
+  // 与整轮控件同一份用时；没有计时 / 速度数据（如历史窗口缺起点）就少写那一项。
+  const speed = message.turnStats?.tokensPerSecond;
+  const turnSummary = texts.turnSummary(
+    formatFullClock(message.endedAt ?? message.ts, texts),
+    turnDuration === undefined ? "" : formatCompactDuration(turnDuration),
+    speed === undefined ? "" : texts.tokensPerSecond(String(Math.round(speed))),
+  );
+
+  const stepReplies = stepReplyIds(message.segments);
+  // Claude Code 样式里，正常结束又没有过程的一问一答不画整轮控件：没有「做了什么」可说。
+  const showTurnProcess = turnClosed
+    && !(claudeCodeLook && outcome === "completed" && !processPlan.hasFoldableContent);
 
   const renderSegment = (segment: Segment) => {
     // 每一行都接**同一个端口对象**（展开态与「点开时在不在跑」都由消息持有，
@@ -633,6 +677,7 @@ export const Message = memo(function Message({
             key={segment.id}
             text={segment.text}
             streaming={message.streaming === true}
+            step={stepReplies.has(segment.id)}
             fileLinks={fileLinks}
             cwd={workingDirectory ?? cwd}
           />
@@ -736,11 +781,12 @@ export const Message = memo(function Message({
   // 过程段，回复与轮级提示照常留在原位；展开后过程段按策略以过程组头承载或平铺。
   // 待处理的审批 / 提问卡由输入区接管，renderSegment 里直接渲染成 null。
   const rendered: ReactNode[] = [];
-  if (turnClosed) {
+  if (showTurnProcess) {
     rendered.push(
       <TurnProcessRow
         key="turn-process"
         label={turnLabel}
+        outcome={outcome}
         open={turnOpen}
         foldable={foldable}
         onToggle={toggleTurn}
@@ -757,6 +803,7 @@ export const Message = memo(function Message({
         <div className="process-group" key={`process-group-${group.anchorId}`}>
           <ProcessGroupHeader
             label={processGroupTitle(group, policy, texts)}
+            status={processGroupStatus(group.segments)}
             open={open}
             onToggle={() => toggleGroup(group)}
           />
@@ -855,7 +902,14 @@ export const Message = memo(function Message({
           收尾时刻（跟随窗口从一轮中间开始）才回落到消息自己的 `ts`。 */}
       {!message.streaming ? (
         <div className="msg-actions">
-          <span className="msg-time">{formatClock(message.endedAt ?? message.ts)}</span>
+          {/* Claude Code 样式把时刻、用时与速度并成一句，占时间的位置；有明细时可点开。 */}
+          {claudeCodeLook && message.turnStats ? (
+            <TurnStatsButton stats={message.turnStats} summary={turnSummary} />
+          ) : (
+            <span className="msg-time" title={claudeCodeLook ? turnSummary : undefined}>
+              {claudeCodeLook ? turnSummary : formatClock(message.endedAt ?? message.ts)}
+            </span>
+          )}
           {/* 分支：复制按钮**左侧**（用户指定）。运行中不能分支——`session/fork`
               的锚点必须落在 `turn/end` 上，开放轮里锚定会被宿主拒绝而不是往前裁剪。 */}
           <button
@@ -876,7 +930,7 @@ export const Message = memo(function Message({
           {/* 轮尾「用时 X」胶囊：官方把它挂在操作条的 usageAction 槽里（最新一轮常显、
               其余轮悬停出现），点开是「本轮总用时 / 输出速度 / 首 token 用时」明细。
               只在轮次结束后有数据（`turnStats` 由 turn/end 写入）。 */}
-          {message.turnStats ? <TurnStatsButton stats={message.turnStats} /> : null}
+          {message.turnStats && !claudeCodeLook ? <TurnStatsButton stats={message.turnStats} /> : null}
         </div>
       ) : null}
     </div>

@@ -371,6 +371,7 @@ export function sessionPatch<K extends keyof SessionView>(
 export interface AppearanceView {
   locale?: ChatState["locale"];
   diffLayout?: ChatState["diffLayout"];
+  interfaceStyle?: ChatState["interfaceStyle"];
   fontSizePx?: ChatState["fontSizePx"];
   questionBatch?: ChatState["questionBatch"];
   /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
@@ -393,6 +394,7 @@ export type AppearanceViewSource = Record<keyof AppearanceView, () => unknown>;
 export const APPEARANCE_VIEW_KEYS = [
   "locale",
   "diffLayout",
+  "interfaceStyle",
   "fontSizePx",
   "questionBatch",
   "transcriptView",
@@ -411,6 +413,9 @@ type AppearanceFields = FieldTable<AppearanceView, AppearanceViewSource>;
 export const APPEARANCE_FIELDS = {
   locale: { read: (source) => source.locale?.() as AppearanceView["locale"] },
   diffLayout: { read: (source) => source.diffLayout?.() as AppearanceView["diffLayout"] },
+  interfaceStyle: {
+    read: (source) => source.interfaceStyle?.() as AppearanceView["interfaceStyle"],
+  },
   fontSizePx: { read: (source) => source.fontSizePx?.() as AppearanceView["fontSizePx"] },
   questionBatch: { read: (source) => source.questionBatch?.() as AppearanceView["questionBatch"] },
   transcriptView: {

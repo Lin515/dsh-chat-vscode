@@ -1,0 +1,568 @@
+/*
+ * 「Claude Code」界面样式（`dshChat.interfaceStyle` = `claude-code`）。
+ *
+ * 只在根元素带 `data-look="claude-code"` 时生效，默认外观不经过这里的任何一条规则。
+ * 参照的是 Claude Code 对话的排版口径，颜色仍全部取自本项目 token（跟随 VS Code 主题）：
+ *   - 用户消息靠右、宽度随内容、无边框；回答通栏，两者右缘对齐；
+ *   - 过程行以状态圆点开头，展开箭头在文字之后；
+ *   - 操作行安静：图标在左、时间在右，用户消息的操作悬停才出现。
+ *
+ * 只写样式。结构、文案与交互由组件决定，两种外观共用同一套 DOM。
+ */
+
+:root[data-look="claude-code"] {
+  /* 次要文字：比 `--muted` 清楚一档，过程行要能读，又不与回答抢。 */
+  --cc-quiet: color-mix(in srgb, var(--fg) 68%, var(--bg));
+  --cc-hairline: color-mix(in srgb, var(--fg) 11%, transparent);
+  --cc-hairline-strong: color-mix(in srgb, var(--fg) 19%, transparent);
+  --cc-bubble: color-mix(in srgb, var(--fg) 7%, transparent);
+  /* 圆点与竖轨。成功 / 失败 / 进行中三色照 Claude Code 的取值固定下来：主题的测试色、
+     图表色彼此差得太远，换主题后「绿点、红点、橙点」就不再是同一套语言。
+     竖轨用实色：相邻两段会重叠，半透明会叠出深浅不一。 */
+  --cc-ink: color-mix(in srgb, var(--fg) 86%, var(--bg));
+  --cc-dot: color-mix(in srgb, var(--fg) 45%, var(--bg));
+  --cc-dot-ok: #5fb983;
+  --cc-dot-error: #e5686a;
+  --cc-dot-working: #d97757;
+  --cc-rail: color-mix(in srgb, var(--fg) 17%, var(--bg));
+  /* 圆点列的总宽：圆点居左，文字从这里起排；展开体与它对齐。 */
+  --cc-gutter: calc(20 * var(--dp));
+  --cc-row: calc(24 * var(--dp));
+  --cc-row-gap: calc(6 * var(--dp));
+  --radius: calc(10 * var(--dp));
+}
+
+:root[data-look="claude-code"] :is(body.vscode-light, body.vscode-high-contrast-light) {
+  --cc-dot-ok: #2b9459;
+  --cc-dot-error: #c93b3b;
+  --cc-dot-working: #c15f3c;
+}
+
+/* 编辑器标签页里底色跟随编辑器（侧栏里仍是侧栏底色）。 */
+:root[data-look="claude-code"][data-editor-tab] {
+  --bg: var(--vscode-editor-background, #1e1e1e);
+  --fg: var(--vscode-editor-foreground, #e6e6e6);
+}
+
+/* ---------------------------- 顶栏 ---------------------------- */
+
+:root[data-look="claude-code"] .header {
+  height: calc(38 * var(--dp));
+  border-bottom-color: var(--cc-hairline);
+}
+
+:root[data-look="claude-code"] .header-title {
+  color: var(--fg);
+  font-size: var(--font-size);
+  font-weight: 600;
+}
+
+/* ---------------------------- 用户消息 ---------------------------- */
+
+/* 靠右、随内容收窄。左侧至少空出两个正文字宽：短消息自然离得更远，长消息到上限为止
+   也不会与回答齐平。右缘与回答正文对齐（两边同取 8dp）。 */
+:root[data-look="claude-code"] .msg-user {
+  align-items: flex-end;
+  padding-top: calc(20 * var(--dp));
+  padding-bottom: 0;
+}
+
+/* 操作行平时是空的，和回答自己的上边距叠在一起会空出一大截。 */
+:root[data-look="claude-code"] .msg-user + .msg-assistant {
+  padding-top: 0;
+}
+
+:root[data-look="claude-code"] .msg-user .bubble {
+  width: fit-content;
+  max-width: min(85%, calc(100% - 16 * var(--dp) - 2 * var(--font-size-body)));
+  margin-right: calc(8 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(12 * var(--dp));
+  border-color: transparent;
+  border-radius: calc(12 * var(--dp));
+  background: var(--cc-bubble);
+}
+
+/* 附件在正文上方。图片收成「小缩略图 + 标签」，点开看原图。 */
+:root[data-look="claude-code"] .msg-user .msg-media {
+  order: -1;
+  min-width: 0;
+}
+
+:root[data-look="claude-code"] .msg-user .image-thumb {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  max-width: 100%;
+  padding: calc(3 * var(--dp)) calc(8 * var(--dp)) calc(3 * var(--dp)) calc(3 * var(--dp));
+  border: 1px solid var(--cc-hairline-strong);
+  border-radius: calc(6 * var(--dp));
+  color: var(--cc-ink);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+}
+
+:root[data-look="claude-code"] .msg-user .image-thumb:hover {
+  background: var(--cc-hairline);
+}
+
+:root[data-look="claude-code"] .msg-user .image-thumb img {
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border-radius: calc(4 * var(--dp));
+  object-fit: cover;
+}
+
+:root[data-look="claude-code"] .image-thumb-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-look="claude-code"] .msg-user .msg-actions {
+  align-self: stretch;
+  height: calc(22 * var(--dp));
+  margin-top: 0;
+}
+
+/* 失败态仍须一眼可见：红框不能随素色气泡一起消失。 */
+:root[data-look="claude-code"] .msg-user.is-failed .bubble {
+  border-color: var(--error);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+}
+
+/* 重发 / 撤回跟着靠右的气泡走，不留在远处的左端。 */
+:root[data-look="claude-code"] .msg-failed-actions {
+  margin-right: calc(4 * var(--dp));
+}
+
+/* 能悬停的设备上，时间与复制悬停或键盘聚焦才出现；「展开」与失败行的动作始终可见。
+   位置一直占着，出现时下文不跳。 */
+@media (hover: hover) {
+  :root[data-look="claude-code"] .msg-user:not(.is-failed) .msg-actions > :not(.msg-expand) {
+    opacity: 0;
+    transition: opacity 100ms ease;
+  }
+
+  :root[data-look="claude-code"] .msg-user:is(:hover, :focus-within) .msg-actions > :not(.msg-expand) {
+    opacity: 1;
+  }
+}
+
+/* ---------------------------- 回答 ---------------------------- */
+
+:root[data-look="claude-code"] .msg-assistant .segments {
+  gap: var(--cc-row-gap);
+  /* 竖轨垫在圆点与文字之下（`z-index: -1`），这里给它一个层叠上下文。 */
+  isolation: isolate;
+}
+
+:root[data-look="claude-code"] .segments > .md-wrapper {
+  margin: calc(6 * var(--dp)) 0;
+}
+
+/* 过程中间说的话也是过程的一步：灰点 + 缩进，挂在竖轨上。最后的回答才通栏。哪些话算
+   过程由组件标出（`is-step`），步骤收起后同样成立。
+   首行的中线与各行的圆点同高（都在 12dp 处），竖轨因此能按同一个偏移连接。 */
+:root[data-look="claude-code"] .segments > .md-wrapper.is-step {
+  position: relative;
+  margin: 0;
+  padding: calc(12 * var(--dp) - 0.8em) 0 0 var(--cc-gutter);
+}
+
+/* 轮尾操作行：图标在左、与正文左缘对齐，时间与用时靠右。 */
+:root[data-look="claude-code"] .msg-assistant .msg-actions {
+  justify-content: flex-start;
+  height: calc(24 * var(--dp));
+  margin-top: calc(4 * var(--dp));
+}
+
+:root[data-look="claude-code"] .msg-assistant .msg-actions > .icon-btn:first-of-type {
+  margin-left: calc(-4 * var(--dp));
+}
+
+:root[data-look="claude-code"] .msg-assistant .msg-actions .icon-btn,
+:root[data-look="claude-code"] .turn-stats-trigger,
+:root[data-look="claude-code"] .msg-time {
+  color: var(--cc-quiet);
+}
+
+:root[data-look="claude-code"] .msg-assistant .msg-actions > :is(.msg-time, .turn-stats.is-summary) {
+  order: 1;
+  min-width: 0;
+  margin: 0 0 0 auto;
+}
+
+/* 时刻 + 用时 + 速度并成的一句：窄栏里从末尾省略（悬停看全文），图标不被挤走。 */
+:root[data-look="claude-code"] .turn-stats.is-summary .turn-stats-trigger {
+  min-width: 0;
+  max-width: 100%;
+  padding-right: 0;
+}
+
+:root[data-look="claude-code"] .turn-stats.is-summary .turn-stats-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-look="claude-code"] .turn-stats.is-summary .turn-stats-trigger:hover {
+  background: none;
+}
+
+/* 时间带星期与秒，比默认写法长：窄栏里不折行，放不下时自己省略，不挤走图标。 */
+:root[data-look="claude-code"] .msg-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 发送失败的那一行先压缩原因（悬停可看全文），时间保持完整。 */
+:root[data-look="claude-code"] .msg-user.is-failed .msg-time {
+  flex: none;
+}
+
+/* ---------------------------- 过程行：圆点 + 文字 + 箭头 ---------------------------- */
+
+/* 三种过程行（整轮、过程组、单个节点）同一副骨架：圆点列 + 文字 + 紧随其后的箭头。 */
+:root[data-look="claude-code"] .turn-process,
+:root[data-look="claude-code"] .process-group-head,
+:root[data-look="claude-code"] .row-head {
+  gap: 0;
+  height: var(--cc-row);
+  margin: 0;
+  padding: 0;
+  border-radius: calc(4 * var(--dp));
+  color: var(--cc-quiet);
+  font-size: var(--font-size);
+  line-height: var(--cc-row);
+}
+
+:root[data-look="claude-code"] :is(.turn-process, .process-group-head) {
+  position: relative;
+  color: var(--cc-ink);
+}
+
+:root[data-look="claude-code"] .turn-process {
+  align-self: flex-start;
+  width: auto;
+  max-width: 100%;
+  border-bottom: 0;
+}
+
+:root[data-look="claude-code"] .process-group-head:hover {
+  background: none;
+}
+
+:root[data-look="claude-code"] .turn-process:not(:disabled):hover,
+:root[data-look="claude-code"] .process-group-head:hover,
+:root[data-look="claude-code"] .row-head:not(.is-static):hover {
+  color: var(--fg);
+}
+
+/* 圆点。单个节点的圆点画在原图标的盒子里（图标隐藏），状态点沿用原有元素。
+   外面一圈底色把竖轨在圆点前后断开。 */
+:root[data-look="claude-code"] .segments > .md-wrapper.is-step::before,
+:root[data-look="claude-code"] .turn-process::before,
+:root[data-look="claude-code"] .process-group-head::before,
+:root[data-look="claude-code"] .row-icon > :is(.node-icon, .icon-brand, .node-injected)::before {
+  content: "";
+  flex: none;
+  width: calc(7 * var(--dp));
+  height: calc(7 * var(--dp));
+  border-radius: 50%;
+  background: var(--cc-dot);
+  box-shadow: 0 0 0 calc(4 * var(--dp)) var(--bg);
+}
+
+:root[data-look="claude-code"] .segments > .md-wrapper.is-step::before {
+  position: absolute;
+  left: calc(3 * var(--dp));
+  top: calc(8.5 * var(--dp));
+}
+
+:root[data-look="claude-code"] .row-icon-status > .dot {
+  box-shadow: 0 0 0 calc(4 * var(--dp)) var(--bg);
+}
+
+:root[data-look="claude-code"] .turn-process::before,
+:root[data-look="claude-code"] .process-group-head::before {
+  margin: 0 calc(10 * var(--dp)) 0 calc(3 * var(--dp));
+}
+
+:root[data-look="claude-code"] .turn-process[data-outcome="completed"]::before,
+:root[data-look="claude-code"] .process-group-head[data-status="ok"]::before,
+:root[data-look="claude-code"] .row-icon > .node-icon:not(.icon-glow, .node-others)::before {
+  background: var(--cc-dot-ok);
+}
+
+:root[data-look="claude-code"] .turn-process[data-outcome="stopped"]::before {
+  background: var(--warning);
+}
+
+:root[data-look="claude-code"] .turn-process[data-outcome="failed"]::before {
+  background: var(--cc-dot-error);
+}
+
+/* 运行中：橙点 + 光圈，光圈一明一暗。活性信号，与默认外观同一条规矩：不受减少动画偏好
+   影响。原来的呼吸光是 `drop-shadow`，会连外圈底色一起发光、糊成两层，所以这里换掉。 */
+@keyframes cc-dot-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 calc(2.5 * var(--dp)) color-mix(in srgb, var(--cc-dot-working) 42%, var(--bg)),
+      0 0 0 calc(4.5 * var(--dp)) var(--bg);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 calc(2.5 * var(--dp)) color-mix(in srgb, var(--cc-dot-working) 14%, var(--bg)),
+      0 0 0 calc(4.5 * var(--dp)) var(--bg);
+  }
+}
+
+:root[data-look="claude-code"] .row-icon > .icon-glow {
+  animation: none;
+  filter: none;
+}
+
+:root[data-look="claude-code"] .process-group-head[data-status="running"]::before,
+:root[data-look="claude-code"] .row-icon > .icon-glow::before,
+:root[data-look="claude-code"] .dot-running {
+  background: var(--cc-dot-working);
+  box-shadow: 0 0 0 calc(2.5 * var(--dp)) color-mix(in srgb, var(--cc-dot-working) 35%, var(--bg));
+  animation: cc-dot-pulse 1.6s ease-in-out infinite;
+}
+
+/* 停下来的「当前步骤」仍不呼吸（见默认外观的 `.dot-running.is-idle`）。 */
+:root[data-look="claude-code"] .dot-running.is-idle {
+  animation: none;
+}
+
+/* 任务清单、子代理目录等处的状态点用同一套颜色。 */
+:root[data-look="claude-code"] .dot-ok {
+  background: var(--cc-dot-ok);
+}
+
+:root[data-look="claude-code"] .dot-error {
+  background: var(--cc-dot-error);
+}
+
+:root[data-look="claude-code"] .row-icon > :is(.node-icon, .icon-brand, .node-injected) {
+  display: inline-flex;
+}
+
+:root[data-look="claude-code"] .row-icon > :is(.node-icon, .icon-brand, .node-injected) > * {
+  display: none;
+}
+
+/* 图标槽拆开：圆点留在行首，箭头排到文字之后；悬停与展开都不再用箭头顶掉圆点。 */
+:root[data-look="claude-code"] .row-leading {
+  display: contents;
+}
+
+:root[data-look="claude-code"] .row-head .row-icon {
+  justify-content: flex-start;
+  width: var(--cc-gutter);
+  min-width: var(--cc-gutter);
+  padding-left: calc(3 * var(--dp));
+  opacity: 1;
+}
+
+/* 箭头：收起朝右、展开朝下。 */
+:root[data-look="claude-code"] .turn-process-chevron,
+:root[data-look="claude-code"] .process-group-chevron,
+:root[data-look="claude-code"] .row-head .row-chevron {
+  flex: none;
+  margin: 0 0 0 calc(4 * var(--dp));
+  color: var(--cc-quiet);
+  transform: rotate(-90deg);
+}
+
+:root[data-look="claude-code"] .turn-process[aria-expanded="true"] .turn-process-chevron,
+:root[data-look="claude-code"] .process-group-head[aria-expanded="true"] .process-group-chevron,
+:root[data-look="claude-code"] .row.is-open > .row-head:not(.is-static) .row-chevron {
+  transform: none;
+}
+
+:root[data-look="claude-code"] .row-head .row-chevron {
+  position: static;
+  order: 1;
+  opacity: 1;
+}
+
+:root[data-look="claude-code"] .row-head .row-chevron svg {
+  width: calc(12 * var(--dp));
+  height: calc(12 * var(--dp));
+}
+
+:root[data-look="claude-code"] .row-meta {
+  order: 2;
+  padding-left: calc(8 * var(--dp));
+}
+
+/* 动作名安静，目标（文件名 / 命令）是要读的那一段。 */
+:root[data-look="claude-code"] .row-head .row-detail-name {
+  color: var(--fg);
+}
+
+:root[data-look="claude-code"] .row-detail {
+  margin-left: calc(6 * var(--dp));
+}
+
+/* 竖轨：把一轮的过程从头到尾串成一条。每一步从自己的圆点画到下一步的圆点；所有圆点的
+   中心都在各自顶边下 12dp 处，所以只需要同一组偏移。展开的过程组两段都画：组头到组内
+   各行，以及整组到下一步。 */
+:root[data-look="claude-code"] .process-group-body {
+  gap: var(--cc-row-gap);
+  padding-top: var(--cc-row-gap);
+}
+
+:root[data-look="claude-code"] :is(.row, .process-group) {
+  position: relative;
+}
+
+:root[data-look="claude-code"] :is(.turn-process, .process-group, .row, .segments > .md-wrapper.is-step):has(
+    + :is(.process-group, .row, .md-wrapper.is-step)
+  )::after,
+:root[data-look="claude-code"] .process-group-head[aria-expanded="true"]::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: calc(6 * var(--dp));
+  top: calc(12 * var(--dp));
+  bottom: calc(-12 * var(--dp) - var(--cc-row-gap));
+  border-left: 1px solid var(--cc-rail);
+  pointer-events: none;
+}
+
+/* 展开体与文字列对齐。 */
+:root[data-look="claude-code"] .row-body,
+:root[data-look="claude-code"] .question.is-record {
+  margin: calc(4 * var(--dp)) 0 calc(8 * var(--dp)) var(--cc-gutter);
+  border-color: var(--cc-hairline);
+  border-radius: calc(8 * var(--dp));
+}
+
+/* ---------------------------- 正文 ---------------------------- */
+
+:root[data-look="claude-code"] .md p {
+  margin: calc(8 * var(--dp)) 0;
+}
+
+:root[data-look="claude-code"] .md > :first-child:not(.code-block) {
+  margin-top: 0;
+}
+
+:root[data-look="claude-code"] .md > :last-child:not(.code-block) {
+  margin-bottom: 0;
+}
+
+:root[data-look="claude-code"] .md :not(pre) > code {
+  border-radius: calc(4 * var(--dp));
+  background: var(--cc-bubble);
+}
+
+:root[data-look="claude-code"] .md .code-block {
+  border-color: var(--cc-hairline);
+  border-radius: calc(8 * var(--dp));
+}
+
+:root[data-look="claude-code"] .md blockquote {
+  border-left-color: var(--cc-hairline-strong);
+  color: var(--fg);
+}
+
+:root[data-look="claude-code"] .md hr {
+  border-top-color: var(--cc-hairline-strong);
+}
+
+/* 表格：只留外框与行间线。 */
+:root[data-look="claude-code"] .md table {
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--cc-hairline);
+  border-radius: calc(8 * var(--dp));
+}
+
+:root[data-look="claude-code"] .md :is(th, td) {
+  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
+  border: 0;
+  border-top: 1px solid var(--cc-hairline);
+}
+
+:root[data-look="claude-code"] .md th {
+  border-top: 0;
+  background: none;
+}
+
+/* ---------------------------- 回到最新 ---------------------------- */
+
+/* 圆形箭头按钮，少挡一点正文；文字留给读屏与悬停提示。 */
+:root[data-look="claude-code"] .jump-latest {
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  padding: 0;
+  border-color: var(--cc-hairline-strong);
+  border-radius: 50%;
+  background: var(--bg);
+  font-size: var(--font-size-body);
+  line-height: 1;
+}
+
+:root[data-look="claude-code"] .jump-latest-label {
+  position: absolute;
+  width: calc(1 * var(--dp));
+  height: calc(1 * var(--dp));
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---------------------------- 输入框 ---------------------------- */
+
+:root[data-look="claude-code"] :is(.composer-shell, .composer-box) {
+  border-radius: calc(12 * var(--dp));
+}
+
+:root[data-look="claude-code"] .composer-box {
+  border-color: var(--cc-hairline-strong);
+}
+
+:root[data-look="claude-code"] .composer-box:focus-within {
+  border-color: var(--border-focus);
+}
+
+:root[data-look="claude-code"] .send-btn {
+  height: calc(24 * var(--dp));
+  border-radius: calc(6 * var(--dp));
+}
+
+/* 空闲时画成向上箭头；按钮文字仍在，读屏与悬停提示不变。 */
+:root[data-look="claude-code"] .send-btn[data-idle] {
+  position: relative;
+  width: calc(24 * var(--dp));
+  padding: 0;
+  overflow: hidden;
+  text-indent: calc(-100 * var(--dp));
+}
+
+:root[data-look="claude-code"] .send-btn[data-idle]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: calc(12 * var(--dp));
+  height: calc(12 * var(--dp));
+  margin: auto;
+  background: currentColor;
+  clip-path: polygon(50% 0, 96% 46%, 84% 58%, 58% 32%, 58% 100%, 42% 100%, 42% 32%, 16% 58%, 4% 46%);
+}
+
+/* 底部运行状态：与「进行中」的圆点同一个颜色。 */
+:root[data-look="claude-code"] .running-whale {
+  color: var(--cc-dot-working);
+}
+
+:root[data-look="claude-code"] .running-line {
+  font-size: var(--font-size-xs);
+}

@@ -1383,6 +1383,10 @@
           // `?font=16` 直接看某一个字号下的整套尺度——走的是真实通路：宿主下发的就是
           // 这个字段，界面自己据此写 `--font-size` 并推算倍率（见 src/webview/uiScale.ts）。
           fontSizePx: fontKnob(),
+          // 界面样式（`dshChat.interfaceStyle`）：`?look=claude-code` 看 Claude Code 样式。
+          interfaceStyle: query.get("look") === "claude-code" ? "claude-code" : "dsh",
+          // `?tab=1`：按编辑器标签页打开（Claude Code 样式的底色跟随编辑器）。
+          inEditorTab: flag("tab"),
           // 「加载更早」：跟随窗口只带 60 条，更早的内容从没进过客户端
           hasMoreHistory: true,
           // 轮次大纲（`turnOutline` 投影）：右侧轮次横条的数据源，形状按契约

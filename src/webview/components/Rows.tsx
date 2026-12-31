@@ -2189,24 +2189,31 @@ export function MessageImages({ images }: { images: string[] }) {
  * 为什么不做成时时跳动的秒表：工具行本来就各自显示实时耗时（那是本扩展的信息增量），
  * 轮次总用时只在**轮次结束时**才有意义——进行中算不出总数，跳动的数字也只是噪音。
  */
-export function TurnStatsButton({ stats }: { stats: TurnStatsView }) {
+export function TurnStatsButton({
+  stats,
+  summary,
+}: {
+  stats: TurnStatsView;
+  /** 整句小结（Claude Code 样式）：给了就代替「用时 X」胶囊的图标与文字，明细不变。 */
+  summary?: string;
+}) {
   const texts = useTexts();
   const [open, setOpen] = useState(false);
   const speed =
     stats.tokensPerSecond !== undefined ? formatTps(stats.tokensPerSecond) : undefined;
   const duration = texts.turnClock(stats.ranForMs);
   return (
-    <span className="turn-stats">
+    <span className={`turn-stats${summary === undefined ? "" : " is-summary"}`}>
       <button
         type="button"
         className="turn-stats-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={texts.turnTimeTitle}
+        title={summary ?? texts.turnTimeTitle}
         onClick={() => setOpen(!open)}
       >
-        <IconClock size={12} />
-        <span className="turn-stats-label">{texts.turnRanFor(duration)}</span>
+        {summary === undefined ? <IconClock size={12} /> : null}
+        <span className="turn-stats-label">{summary ?? texts.turnRanFor(duration)}</span>
       </button>
       <Popover open={open} onClose={() => setOpen(false)} align="right">
         <div className="turn-stats-panel" role="dialog" aria-label={texts.turnTimeTitle}>
@@ -2248,11 +2255,14 @@ export function formatTps(value: number): string {
  */
 export function TurnProcessRow({
   label,
+  outcome,
   open,
   foldable = true,
   onToggle,
 }: {
   label: string;
+  /** 收场性质：只供 Claude Code 样式给行首圆点选色（文案已由 `label` 说清）。 */
+  outcome?: "completed" | "stopped" | "failed";
   open: boolean;
   /** 这一轮的过程是否可以整轮折叠（官方 `canCollapse`）。 */
   foldable?: boolean;
@@ -2262,13 +2272,14 @@ export function TurnProcessRow({
     <button
       type="button"
       className="turn-process"
+      data-outcome={outcome}
       aria-expanded={foldable ? open : undefined}
       disabled={!foldable}
       onClick={() => {
         if (foldable) onToggle();
       }}
     >
-      <span className="turn-process-label">{label}</span>
+      <span className="turn-process-label" title={label}>{label}</span>
       {foldable ? <IconChevronDown size={14} className="turn-process-chevron" /> : null}
     </button>
   );
@@ -2283,15 +2294,18 @@ export function TurnProcessRow({
  */
 export function ProcessGroupHeader({
   label,
+  status,
   open,
   onToggle,
 }: {
   label: string;
+  /** 组内工具的合并状态：只供 Claude Code 样式给行首圆点选色，见 `processGroupStatus`。 */
+  status?: "running" | "ok";
   open: boolean;
   onToggle: () => void;
 }) {
   return (
-    <button type="button" className="process-group-head" aria-expanded={open} onClick={onToggle}>
+    <button type="button" className="process-group-head" data-status={status} aria-expanded={open} onClick={onToggle}>
       <span className="process-group-label">{label}</span>
       <IconChevronDown size={14} className="process-group-chevron" />
     </button>

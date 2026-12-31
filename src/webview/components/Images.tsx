@@ -54,7 +54,16 @@ export interface ImageSource {
 }
 
 /** 缩略图图库。空 `src`（字节还没回来）不占位——先闪一个碎图图标更难看。 */
-export function ImageGallery({ sources, alt }: { sources: ImageSource[]; alt: string }) {
+export function ImageGallery({
+  sources,
+  alt,
+  label,
+}: {
+  sources: ImageSource[];
+  alt: string;
+  /** 给了就在每张缩略图后面跟一个文字标签（Claude Code 样式的用户图片）。 */
+  label?: string;
+}) {
   const texts = useTexts();
   const [failed, setFailed] = useState<Record<number, true>>({});
   const [loaded, setLoaded] = useState<Record<number, true>>({});
@@ -97,6 +106,7 @@ export function ImageGallery({ sources, alt }: { sources: ImageSource[]; alt: st
               onLoad={() => setLoaded((prev) => (prev[index] ? prev : { ...prev, [index]: true }))}
               onError={() => setFailed((prev) => ({ ...prev, [index]: true }))}
             />
+            {label === undefined ? null : <span className="image-thumb-label">{label}</span>}
           </button>
         ),
       )}

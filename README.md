@@ -90,6 +90,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 | 键 | 默认 | 作用 |
 |---|---|---|
+| `dshChat.interfaceStyle` | `dsh` | 界面样式：DSH 默认，或参照 Claude Code 排版的 `claude-code`；改后立即生效 |
 | `dshChat.diffLayout` | `auto` | 编辑 diff：窄单栏 / 宽双栏，或固定 `unified` / `split` |
 | `dshChat.language` | `auto` | 聊天语言：跟随 VS Code，或 `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | 整数 px；`0` 跟随 VS Code，非零值最小 8 px，基准为 13px。字体会直接使用设定值，整个界面会根据设定值与基准值的比例进行缩放 |
@@ -302,6 +303,7 @@ In a Remote-SSH window the extension runs in the remote extension host. Configur
 
 | Key | Default | Purpose |
 |---|---|---|
+| `dshChat.interfaceStyle` | `dsh` | Look of the chat UI: the DSH default, or `claude-code` for a layout modeled on Claude Code; takes effect immediately |
 | `dshChat.diffLayout` | `auto` | Narrow unified / wide split diff, or fixed `unified` / `split` |
 | `dshChat.language` | `auto` | Follow VS Code, or use `zh-cn` / `en` |
 | `dshChat.fontSize` | `0` | Integer px; `0` follows VS Code, nonzero values are at least 8 px, baseline 13px. The font uses the value directly and the whole UI scales by its ratio to the baseline |

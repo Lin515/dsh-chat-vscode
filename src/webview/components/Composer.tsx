@@ -949,6 +949,9 @@ export function Composer({
     ) : (
       <button
         className="send-btn"
+        // 空闲时只有「发送」一种含义，Claude Code 样式据此画成箭头；生成中文案会区分
+        // 排队 / 引导，那时仍显示文字。
+        data-idle={state.running ? undefined : ""}
         disabled={sendView.disabled}
         title={sendView.disabled ? undefined : sendView.title}
         onClick={clickGestureHandler(send)}

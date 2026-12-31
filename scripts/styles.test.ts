@@ -4305,3 +4305,41 @@ console.log("styles: 整轮过程控件底部横线分隔与单行标签 ✓");
 console.log("styles: 过程组头短标题自然宽度、长标签单行省略、箭头保留 ✓");
 
 console.log("\nstyles: all assertions passed");
+
+// 「Claude Code」界面样式：整份规则只在根元素带标记时生效，默认外观不受任何影响；
+// 气泡靠右且边框比回答至少退两个正文字宽，竖轨把相邻步骤的圆点连起来。
+{
+  const look = readFileSync(join(process.cwd(), "src", "webview", "styles", "claudeCode.css"), "utf8");
+  const root = ':root[data-look="claude-code"]';
+  const plain = look
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@keyframes [\w-]+\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, "");
+  const selectors = [...plain.matchAll(/([^{}]+)\{/g)]
+    .map((match) => match[1].trim())
+    .filter((selector) => !selector.startsWith("@"));
+  assert.ok(selectors.length > 40, "claudeCode.css 应解析出全部规则");
+  for (const selector of selectors) {
+    assert.ok(selector.startsWith(root), `每条规则都要挂在 ${root} 下，现在有 "${selector}"`);
+    for (const part of selector.split(/,\s*(?=:root)/u)) {
+      assert.ok(part.startsWith(root), `逗号分组里也不能漏掉作用域："${part}"`);
+    }
+  }
+  const lookRule = (selector: string): string => {
+    const at = look.indexOf(`${root} ${selector} {`);
+    assert.ok(at >= 0, `claudeCode.css 里找不到 ${selector}`);
+    return look.slice(at, look.indexOf("}", at));
+  };
+  assert.match(lookRule(".msg-user"), /align-items:\s*flex-end/, "用户消息靠右");
+  const bubble = lookRule(".msg-user .bubble");
+  assert.match(bubble, /width:\s*fit-content/, "气泡宽度随内容");
+  assert.match(bubble, /max-width:[^;]*2 \* var\(--font-size-body\)/, "长消息的左缘仍比回答退两个正文字宽");
+  assert.match(look, /\+ :is\(\.process-group, \.row, \.md-wrapper\.is-step\)/, "过程中间的正文也接在竖轨上");
+  assert.doesNotMatch(plain, /\.md-wrapper:has\(~/, "过程正文由组件标出，不靠后面还有没有节点（步骤收起后就没有了）");
+  assert.doesNotMatch(plain, /:has\([^()]*(?:\([^()]*\)[^()]*)*:has\(/, ":has() 不能嵌套，否则整条规则失效");
+  assert.match(lookRule(".dot-running.is-idle"), /animation:\s*none/, "停下来的当前步骤不呼吸");
+
+  const main = readFileSync(join(process.cwd(), "src", "webview", "main.tsx"), "utf8");
+  const imports = [...main.matchAll(/import "\.\/styles\/(\w+)\.css"/g)].map((match) => match[1]);
+  assert.strictEqual(imports.at(-1), "claudeCode", "样式覆盖层最后引入");
+}
+console.log("styles: Claude Code 界面样式的作用域、气泡与竖轨 ✓");

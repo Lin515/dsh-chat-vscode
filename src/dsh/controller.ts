@@ -15,6 +15,7 @@ import type {
   CommandView,
   ConnectPhase,
   DiffLayout,
+  InterfaceStyle,
   DirectoryOption,
   DshTarget,
   FileChangeKind,
@@ -429,6 +430,12 @@ const SCHEDULE_HISTORY_PAGE = 20;
 function readDiffLayout(): DiffLayout {
   const value = vscode.workspace.getConfiguration("dshChat").get<string>("diffLayout");
   return value === "unified" || value === "split" ? value : "auto";
+}
+
+/** 读取聊天界面的样式设置；坏值回退默认外观。 */
+function readInterfaceStyle(): InterfaceStyle {
+  const value = vscode.workspace.getConfiguration("dshChat").get<string>("interfaceStyle");
+  return value === "claude-code" ? value : "dsh";
 }
 
 /** 严格校验 webview 的 `openWith` 枚举；其它值一律视为未请求外部动作。 */
@@ -3425,6 +3432,7 @@ export class ChatController implements vscode.Disposable {
     return {
       locale: () => readLanguage(),
       diffLayout: () => readDiffLayout(),
+      interfaceStyle: () => readInterfaceStyle(),
       /** 界面字号（px）；undefined = auto，跟随 VS Code 注入的字号。 */
       fontSizePx: () => readFontSize(),
       /** 问卷一次展开几道题（多于它就依次问答；0 = 始终全部展开）。 */
@@ -4843,9 +4851,9 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 配置里改了语言、字号或问卷一次展开的题数：推给界面。
+   * 配置里改了界面样式、语言、字号或问卷一次展开的题数：推给界面。
    *
-   * 它们都**不需要**重载 webview：语言是纯词典切换（界面用 `locale` 选字典），
+   * 它们都**不需要**重载 webview：界面样式只切根元素标记，语言是纯词典切换（界面用 `locale` 选字典），
    * 其余是数字。重载会丢掉滚动位置与展开状态，代价不成比例。
    * 工作步骤展示来自 Host 设置，由 `applyTranscriptView` 推帧。
    */
@@ -4854,6 +4862,7 @@ export class ChatController implements vscode.Disposable {
       type: "patch",
       patch: {
         locale: readLanguage(),
+        interfaceStyle: readInterfaceStyle(),
         /** 0（auto）时为 undefined，过线成 null，界面清掉 `--font-size` 回到 VS Code 字号 */
         fontSizePx: readFontSize(),
         questionBatch: readQuestionBatch(),

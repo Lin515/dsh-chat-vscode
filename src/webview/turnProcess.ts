@@ -153,6 +153,23 @@ export function finalAnswerSegmentIds(segments: readonly Segment[]): ReadonlySet
 }
 
 /**
+ * 过程中说的话（Claude Code 样式里带圆点、挂在竖轨上的正文）：后面还有过程段、
+ * 且不属于最终回答的那些 `text`。按整条消息的段判断，与过程此刻收起还是展开无关——
+ * 收起后这些话仍留在流里，靠它才能和最后的回答分开。
+ */
+export function stepReplyIds(segments: readonly Segment[]): ReadonlySet<string> {
+  const finalIds = finalAnswerSegmentIds(segments);
+  const ids = new Set<string>();
+  let processAfter = false;
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index];
+    if (isProcessSegment(segment)) processAfter = true;
+    else if (processAfter && segment.kind === "text" && !finalIds.has(segment.id)) ids.add(segment.id);
+  }
+  return ids;
+}
+
+/**
  * 整轮收起时会被隐藏的段：全部过程段；`foldedReplies: "final"` 时还包括不是最终
  * 回答的正文（阶段回复）。轮级提示与最终回答始终留在折叠之外。
  */
@@ -453,6 +470,43 @@ export function processSummaryTitle(summary: ProcessActivitySummary, texts: Text
   return summary.counts.length > 3 ? texts.stepProcessMore(title) : title;
 }
 
+/** 按文件计数的类别：同一个文件读、写、改几次都只算一个。 */
+const FILE_ACTIVITIES: ReadonlySet<ProcessActivity> = new Set(["read", "readImage", "write", "edit"]);
+
+/**
+ * 整轮做了什么（Claude Code 样式的整轮控件）：「读取了 3 个文件，执行了 10 条命令」。
+ *
+ * 类别、排序与「最多三类」沿用 `summarizeProcess` / `processSummaryTitle`，只是带上数量。
+ * 没有工具调用时退回类别摘要（「已完成分析」）。
+ */
+export function turnActivityTitle(segments: readonly Segment[], texts: Texts): string {
+  const summary = summarizeProcess(segments, true);
+  if (summary.counts.length === 0 || summary.counts[0].kind === "context") {
+    return processSummaryTitle(summary, texts);
+  }
+  const files = new Map<ProcessActivity, Set<string>>();
+  for (const segment of segments) {
+    if (segment.kind !== "tool") continue;
+    const { tool } = segment;
+    const kind = processActivityOf(tool.name);
+    if (!FILE_ACTIVITIES.has(kind)) continue;
+    const seen = files.get(kind) ?? new Set<string>();
+    if (tool.fileTargets?.length) for (const target of tool.fileTargets) seen.add(target.filePath ?? target.label);
+    else seen.add(tool.filePath ?? tool.command ?? tool.id);
+    files.set(kind, seen);
+  }
+  const labels = summary.counts
+    .map(({ kind, count }) => ({ kind, count: files.get(kind)?.size ?? count }))
+    .sort((left, right) => right.count - left.count)
+    .slice(0, 3)
+    .map(({ kind, count }, index) => {
+      const label = texts.turnActivityCount(kind, count);
+      return index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1);
+    });
+  const title = labels.join(texts.stepProcessComma);
+  return summary.counts.length > 3 ? texts.stepProcessMore(title) : title;
+}
+
 /** 运行中、没有运行工具时的组标题（官方 `thinkingTitle`）。 */
 function thinkingProcessTitle(summary: ProcessActivitySummary, texts: Texts): string {
   const first = summary.counts[0];
@@ -478,6 +532,16 @@ export function processGroupTitle(group: ProcessGroup, policy: ChatPresentationP
       : texts.stepProcessRunning(activity);
   const detail = policy.liveProcessDetail ? summary.runningDetail : "";
   return detail === "" ? label : `${label}${texts.stepProcessSeparator}${detail}`;
+}
+
+/**
+ * 过程组的合并状态（Claude Code 样式的行首圆点）：有工具在跑为 `running`，
+ * 全部成功为 `ok`；没有工具、或有失败 / 被停止的成员时不下结论，圆点保持中性色。
+ */
+export function processGroupStatus(segments: readonly Segment[]): "running" | "ok" | undefined {
+  const statuses = segments.flatMap((segment) => (segment.kind === "tool" ? [segment.tool.status] : []));
+  if (statuses.some((status) => status === "pending" || status === "running")) return "running";
+  return statuses.length > 0 && statuses.every((status) => status === "ok") ? "ok" : undefined;
 }
 
 /** 轮次收场的性质（决定整轮控件文案与能否折叠）。 */

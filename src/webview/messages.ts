@@ -507,6 +507,13 @@ export const MESSAGES = {
       return parts.join(" ");
     },
   },
+  /** Claude Code 样式的轮尾小结：完整时刻 + 用时 + 输出速度；缺哪项就不写哪项。 */
+  turnSummary: {
+    zh: (clock: string, duration: string, speed: string) =>
+      `${clock}${duration ? `，用时：${duration}` : ""}${speed ? ` · ${speed}` : ""}`,
+    en: (clock: string, duration: string, speed: string) =>
+      `${clock}${duration ? `, took ${duration}` : ""}${speed ? ` · ${speed}` : ""}`,
+  },
   turnRanFor: { zh: (duration: string) => `用时 ${duration}`, en: (duration: string) => `Ran for ${duration}` },
   // 过程组标题（官方 `message.stepProcess.*`）：按活动类别的运行中 / 准备中 / 已结束文案。
   stepProcessRunning: {
@@ -616,6 +623,47 @@ export const MESSAGES = {
       tools: "Called tools",
       context: "Injected context",
     })[kind] ?? "",
+  },
+  /** Claude Code 样式的整轮控件：某一类活动做了多少（见 `turnActivityTitle`）。 */
+  turnActivityCount: {
+    zh: (kind: ProcessActivity, count: number) => ({
+      thinking: "已完成分析",
+      read: `读取了 ${count} 个文件`,
+      readImage: `读取了 ${count} 张图片`,
+      write: `写入了 ${count} 个文件`,
+      search: `搜索了 ${count} 次代码`,
+      edit: `修改了 ${count} 个文件`,
+      commands: `执行了 ${count} 条命令`,
+      code: `运行了 ${count} 次代码`,
+      webSearch: `搜索了 ${count} 次网页`,
+      webFetch: `访问了 ${count} 次网页`,
+      subagents: `协调了 ${count} 次子智能体`,
+      plan: `更新了 ${count} 次计划`,
+      questions: `提问了 ${count} 次`,
+      tools: `调用了 ${count} 次工具`,
+      context: "已注入上下文",
+    })[kind] ?? "",
+    en: (kind: ProcessActivity, count: number) => {
+      const times = count === 1 ? "once" : `${count} times`;
+      const plural = (word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+      return ({
+        thinking: "Analysis completed",
+        read: `Read ${plural("file")}`,
+        readImage: `Read ${plural("image")}`,
+        write: `Wrote ${plural("file")}`,
+        search: `Searched code ${times}`,
+        edit: `Edited ${plural("file")}`,
+        commands: `Ran ${plural("command")}`,
+        code: `Ran code ${times}`,
+        webSearch: `Searched the web ${times}`,
+        webFetch: `Visited web pages ${times}`,
+        subagents: `Coordinated subagents ${times}`,
+        plan: `Updated the plan ${times}`,
+        questions: `Asked questions ${times}`,
+        tools: `Called tools ${times}`,
+        context: "Injected context",
+      })[kind] ?? "";
+    },
   },
   stepProcessThinkingNext: {
     zh: (title: string) => `${title}，正在思考下一步`,
@@ -2010,6 +2058,8 @@ export const MESSAGES = {
   toolInspectCall: { zh: "查看", en: "Inspect" },
   toolInspectCallTitle: { zh: "在轨迹里查看这次调用", en: "Inspect this call in the trajectory" },
   toolImageAlt: { zh: "工具返回的图片", en: "Image returned by the tool" },
+  /** Claude Code 样式里用户图片的小标签（跟在缩略图后面）。 */
+  messageImageLabel: { zh: "图片", en: "Image" },
   messageImageAlt: { zh: "消息里的图片", en: "Image in the message" },
   imagePreview: { zh: "查看原图", en: "View original" },
   imagePreviewClose: { zh: "关闭原图预览", en: "Close original image preview" },

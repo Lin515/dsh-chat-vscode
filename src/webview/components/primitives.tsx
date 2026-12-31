@@ -834,6 +834,38 @@ export function formatClock(ts: number, now: Date = new Date()): string {
   return `${date.getFullYear()}-${monthDay} ${time}`;
 }
 
+/**
+ * 完整时刻：`周四 26/12/31 20:17:09`（英文 `Thu 26/12/31 20:17:09`）。
+ *
+ * Claude Code 样式的消息时间用它：始终带星期、日期与秒，不随离「现在」的远近变化。
+ */
+export function formatFullClock(ts: number, texts: Texts): string {
+  const date = new Date(ts);
+  // `getDay()` 以周日为 0，词典按 1 = 周一 … 7 = 周日登记
+  const weekday = [
+    texts.scheduleWeekday7,
+    texts.scheduleWeekday1,
+    texts.scheduleWeekday2,
+    texts.scheduleWeekday3,
+    texts.scheduleWeekday4,
+    texts.scheduleWeekday5,
+    texts.scheduleWeekday6,
+  ][date.getDay()];
+  const day = [date.getFullYear() % 100, date.getMonth() + 1, date.getDate()].map(pad2).join("/");
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad2).join(":");
+  return `${weekday} ${day} ${time}`;
+}
+
+/** 紧凑用时：`5s` / `7m34s` / `1h2m3s`，按整秒、不补零，不足一秒算一秒。 */
+export function formatCompactDuration(ms: number): string {
+  const total = Math.max(1, Math.round(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (hours > 0) return `${hours}h${minutes}m${seconds}s`;
+  return minutes > 0 ? `${minutes}m${seconds}s` : `${seconds}s`;
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }

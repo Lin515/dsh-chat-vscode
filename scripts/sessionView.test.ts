@@ -89,6 +89,7 @@ const EXPECTED_SESSION_KEYS = [
 const EXPECTED_APPEARANCE_KEYS = [
   "locale",
   "diffLayout",
+  "interfaceStyle",
   "fontSizePx",
   "questionBatch",
   "transcriptView",
@@ -257,6 +258,7 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
   const source: AppearanceViewSource = {
     locale: () => "zh-cn",
     diffLayout: () => "auto",
+    interfaceStyle: () => "claude-code",
     fontSizePx: () => undefined,
     questionBatch: () => 0,
     transcriptView: () => "compact",
@@ -274,6 +276,7 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
     "外观态的键集合必须等于声明的清单",
   );
   assert.strictEqual(view.locale, "zh-cn");
+  assert.strictEqual(view.interfaceStyle, "claude-code", "界面样式按字符串过线");
   assert.strictEqual(view.fontSizePx, null, "字号 0（auto）过线成 null，界面清掉 CSS 变量");
   assert.strictEqual(view.questionBatch, 0, "0 是真值（不是「没有值」）");
   assert.strictEqual(view.transcriptView, "compact", "工作步骤展示档位按字符串过线");

@@ -293,6 +293,24 @@
         "title": "%config.section.chatInterface%",
         "order": 30,
         "properties": {
+          "dshChat.interfaceStyle": {
+            "order": 5,
+            "type": "string",
+            "enum": [
+              "dsh",
+              "claude-code"
+            ],
+            "enumItemLabels": [
+              "%config.interfaceStyle.dsh.label%",
+              "Claude Code"
+            ],
+            "default": "dsh",
+            "enumDescriptions": [
+              "%config.interfaceStyle.dsh%",
+              "%config.interfaceStyle.claudeCode%"
+            ],
+            "markdownDescription": "%config.interfaceStyle%"
+          },
           "dshChat.diffLayout": {
             "order": 10,
             "type": "string",

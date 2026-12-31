@@ -991,6 +991,15 @@ export function App() {
   useInsertionEffect(() => {
     document.documentElement.lang = normalizeLocale(state.locale);
   }, [state.locale]);
+  // 界面样式同样标在根元素上：图片浮层与右键菜单挂在 `.app` 之外，也要跟着换。
+  // 默认外观不写标记，`styles/claudeCode.css` 的规则因此整份不生效。
+  // 编辑器标签页另记一笔：那里的底色跟随编辑器，侧栏里仍跟随侧栏。
+  useInsertionEffect(() => {
+    const root = document.documentElement;
+    if (state.interfaceStyle === "claude-code") root.dataset.look = "claude-code";
+    else delete root.dataset.look;
+    root.toggleAttribute("data-editor-tab", state.inEditorTab === true);
+  }, [state.interfaceStyle, state.inEditorTab]);
   const closePanel = () => dispatch({ type: "ui/setPanel", panel: "none" });
   // 归档证据（自动化任务的运行 / 编辑提示要用）：只认宿主归档列表，不从「不在活跃
   // 列表里」推断——目标会话可能只是属于别的目录。
@@ -1287,6 +1296,7 @@ export function App() {
                         key={row.key}
                         message={row.message}
                         diffLayout={state.diffLayout}
+                        interfaceStyle={state.interfaceStyle}
                         fileKinds={state.fileKinds}
                         questionBatch={state.questionBatch}
                         transcriptView={state.transcriptView}
@@ -1330,9 +1340,15 @@ export function App() {
                 点击回底并重新贴上（恢复跟随）；贴底时永不出现。锚在只包滚动区的
                 .chat-pane 上——待办面板在 .chat-area 里更靠下，不能让胶囊叠上去。 */}
             {chatScroll.showJump ? (
-              <button type="button" className="jump-latest" onClick={chatScroll.jumpToLatest}>
+              <button
+                type="button"
+                className="jump-latest"
+                // Claude Code 样式只画箭头：文字收起来，悬停时由 title 说明
+                title={state.interfaceStyle === "claude-code" ? texts.jumpToLatest : undefined}
+                onClick={chatScroll.jumpToLatest}
+              >
                 <span aria-hidden="true">↓</span>
-                {texts.jumpToLatest}
+                <span className="jump-latest-label">{texts.jumpToLatest}</span>
               </button>
             ) : null}
           </div>
