@@ -612,9 +612,9 @@ function ConnectButtonNode({ button }: { button: ConnectButton }) {
 }
 
 /**
- * 连接条：**未就绪时**显示在所有内容上方（就绪时不占位置）。
+ * 连接条：未就绪或已连接但服务无响应时显示在所有内容上方。
  *
- * 三档状态、那行文案、按钮集合**全部由 `connectViewOf` 判定**（纯函数，见
+ * 连接条形态、文案、按钮集合**全部由 `connectViewOf` 判定**（纯函数，见
  * `connectView.ts` 的文件头）——这里只渲染它的结论：`kind` 决定配色与转圈、`text` 直接
  * 落字、`buttons` 按序渲染。判定为什么搬出去：这套矩阵是用户口径
  * （`docs/design-supervisor.md`「连接条按钮矩阵」），从前它散在这个组件、`statusText` /

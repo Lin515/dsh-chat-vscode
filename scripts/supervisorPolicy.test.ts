@@ -1058,6 +1058,7 @@ try {
     const lab = probeLab("policy-desktop-forced", { port: () => port });
     const first = await lab.manager.probeDesktop(false);
     const cached = await lab.manager.probeDesktop(false);
+    check("只有命中 TTL 的结论标记缓存，不能当成本拍的 HTTP 回应", !first.cached && cached.cached === true);
     check("TTL 内普通探测复用完成结论，不重新验票",
       first.kind === "attached" && cached.kind === "attached" && cached.cookie === first.cookie && lab.headers.length === 1,
       `headers=${lab.headers.length}`);

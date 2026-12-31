@@ -109,6 +109,11 @@ class FakeClient {
 
   connect(): void {}
 
+  receiveFrame = (): void => {};
+  onDidReceiveFrame(listener: () => void): void {
+    this.receiveFrame = listener;
+  }
+
   onDidChangeState(listener: (state: string, error?: unknown) => void): void {
     this.listeners.push(listener);
   }
@@ -1044,7 +1049,6 @@ function moduleHarness() {
 
 // ---------- 14b. 已连接但服务卡死：连续多拍没有回应才提示，不断开、不重连、不动进程 ----------
 {
-  type Livable = { lastFrameAt?: number };
   const unresponsive = (h: Harness) =>
     (h.controller as unknown as { connectionPatch(): { serverUnresponsive?: boolean } }).connectionPatch().serverUnresponsive === true;
   const h = makeHarness();
@@ -1069,16 +1073,30 @@ function moduleHarness() {
     h.restartCalls.length === 0 && h.ensureCalls.length === 1 && !asksSupervisorToStop(h),
     JSON.stringify({ restart: h.restartCalls, ensure: h.ensureCalls }),
   );
+  client.receiveFrame();
+  check("两次心跳之间收到 WebSocket 消息：立即撤掉提示，不等下一拍", !unresponsive(h));
+  h.setProbeUrl(async () => false);
+  for (let beat = 1; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
+  client.receiveFrame();
+  await h.heartbeat();
+  check("两拍之间的消息会中断连续失败", !unresponsive(h));
+
+  const delayed = deferred<boolean>();
+  h.setProbeUrl(() => delayed.promise);
+  await h.heartbeat();
+  client.emit("disconnected");
+  client.emit("connected");
+  delayed.resolve(false);
+  await flush();
+  h.setProbeUrl(async () => false);
+  for (let beat = 1; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
+  check("同一客户端断线重连：旧探测迟到不算新连接的一拍", !unresponsive(h));
+  await h.heartbeat();
+  check("新连接独立计满后提示", unresponsive(h));
   h.setProbeUrl(async () => true);
   await h.heartbeat();
-  check("服务回应一次就撤掉提示", !unresponsive(h) && h.internals.connection === "connected");
-
+  check("HTTP 回应一次就撤掉提示", !unresponsive(h));
   h.setProbeUrl(async () => false);
-  (client as Livable).lastFrameAt = Number.MAX_SAFE_INTEGER;
-  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES + 1; beat += 1) await h.heartbeat();
-  check("HTTP 没回应但仍在收 WebSocket 消息：不算无响应", !unresponsive(h));
-
-  (client as Livable).lastFrameAt = 0;
   for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
   check("前置：再次无响应", unresponsive(h));
   let releaseRestart!: () => void;

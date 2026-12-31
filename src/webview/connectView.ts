@@ -123,6 +123,11 @@ function internalAlive(state: ChatState): boolean {
   return state.internalRunning === true || state.internalControlled === true;
 }
 
+/** 重启会中断所有共享窗口的任务，单靠进程探测不能授权。 */
+function canRestartInternal(state: ChatState): boolean {
+  return state.internalConfigured !== false && state.internalControlled === true;
+}
+
 /** 连接条那行字：按钮态的**两轴短语**（「内部 DSH：未运行 · 外部 DSH：可达」）。 */
 function statusText(state: ChatState, texts: ConnectTexts): string {
   // 内部那半句是**三态**：没配命令（整条轴关闭）与"配了但没在跑"必须在界面上分得开
@@ -169,7 +174,7 @@ function connectingText(state: ChatState, texts: ConnectTexts, detail: string | 
  * - 其余（外部、没有控制连接的内部）→ 没有可做的，只说明会自动继续。
  */
 function unresponsiveView(state: ChatState, texts: ConnectTexts, logButton: ConnectButton): ConnectView {
-  if (state.internalConfigured !== false && state.internalControlled === true) {
+  if (canRestartInternal(state)) {
     return {
       kind: "unresponsive",
       text: texts.unresponsiveInternal,
@@ -299,8 +304,7 @@ export function connectViewOf(
           },
     );
   }
-  // 重启会打断所有共享窗口；单靠进程探测不能授权。
-  if (internalConfigured && state.internalControlled === true) {
+  if (canRestartInternal(state)) {
     buttons.push({ id: "restartInternal", label: texts.restartInternal, icon: "refresh", variant: "plain" });
   }
   buttons.push(logButton);

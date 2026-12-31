@@ -1386,6 +1386,12 @@ console.log("styles: 工具栏按实测宽度分配、测量层约束完整 ✓"
     "连接条说明文字超长时出省略号（长 URL / 长错误文本不能顶破一行）",
   );
 
+  assert.match(
+    rule(".conn-bar.is-unresponsive .conn-text"),
+    /white-space:\s*normal/,
+    "服务无响应时必须完整显示重启影响，不能沿用普通连接说明的单行省略",
+  );
+
   // 「没在跑」不是错误：不该用错误色（红色会让用户以为出事了）
   assert.ok(/\.conn-bar\.is-stopped/.test(css), "连接条要有 is-stopped 的中性色一档（没启动 ≠ 失败）");
   // 极小宽度下先收起「查看日志」（命令面板里还有同一个入口）

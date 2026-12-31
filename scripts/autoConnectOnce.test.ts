@@ -110,6 +110,7 @@ class FakeClient {
     this.cookieUses.push(cookie);
   }
   connect(): void {}
+  onDidReceiveFrame(): void {}
   onDidChangeState(listener: (state: string) => void): void {
     this.listeners.push(listener);
   }
@@ -231,7 +232,7 @@ interface Harness {
   /** 让接下来第 `skip + 1` 次桌面端探测卡在闸门里（0 = 下一次）。 */
   holdDesktopProbeAfter(skip?: number): void;
   /** 桌面端发现还能不能落到「可连接」。 */
-  setDesktopAttachable(value: boolean): void;
+  setDesktopAttachable(value: boolean, cached?: boolean): void;
   /** 直接问某个地址时有没有回应（桌面端发现失败后的确认）。 */
   setUrlAnswering(value: boolean): void;
   urlProbes: string[];
@@ -296,6 +297,7 @@ function makeHarness(
   let externalProbeCount = 0;
   const probeGates: Deferred[] = [];
   let desktopAttachable = options.desktopAttachable === true;
+  let desktopCached = false;
   let urlAnswering = true;
   const urlProbes: string[] = [];
   const desktopConfigured = options.desktopConfigured ?? (options.desktopAttachable === true);
@@ -326,7 +328,7 @@ function makeHarness(
     },
     async probeDesktop() {
       // 结果代表发起时看到的端点与票：卡住时用户换了端口 / 票，旧探测回来仍是旧快照。
-      const result = desktopAttachable ? { kind: "attached", baseUrl: desktopUrl, cookie: desktopCookie } : { kind: "not-running" };
+      const result = desktopAttachable ? { kind: "attached", baseUrl: desktopUrl, cookie: desktopCookie, cached: desktopCached } : { kind: "not-running" };
       if (desktopProbeHoldAfter !== undefined && desktopProbeHoldAfter-- === 0) {
         desktopProbeHoldAfter = undefined;
         const gate = deferred();
@@ -414,8 +416,9 @@ function makeHarness(
       desktopCookie = cookie;
     },
     urlProbes,
-    setDesktopAttachable(value: boolean) {
+    setDesktopAttachable(value: boolean, cached = false) {
       desktopAttachable = value;
+      desktopCached = cached;
     },
     setUrlAnswering(value: boolean) {
       urlAnswering = value;
@@ -1199,9 +1202,12 @@ for (const [label, disconnected, oldCookie, newCookie] of [
     JSON.stringify(h.urlProbes),
   );
   h.setUrlAnswering(false);
-  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat(20);
+  h.setDesktopAttachable(true, true);
+  await h.heartbeat(20);
+  h.setDesktopAttachable(false);
+  for (let beat = 1; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat(20);
   check(
-    "桌面端地址持续没有回应：提示，且不重建、不断开、不拉起",
+    "桌面端缓存的成功不算本拍回应：连续失败到数即提示，不重建、不断开、不拉起",
     unresponsive() && h.internals.connection === "connected" && h.clients.length === 1 && h.clients[0].disposed === 0 && h.ensureCalls.length === 1,
     `connection=${h.internals.connection} ensure=${JSON.stringify(h.ensureCalls)}`,
   );

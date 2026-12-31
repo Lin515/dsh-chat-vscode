@@ -1557,12 +1557,12 @@ export const MESSAGES = {
   connectDesktop: { zh: "连接 DSH 桌面端", en: "Connect to the DSH desktop app" },
   restartInternal: { zh: "重启内部 DSH", en: "Restart internal DSH" },
   unresponsiveInternal: {
-    zh: "内部 DSH 没有响应。可以等它恢复，或重启它（会中断所有窗口里正在进行的任务）",
-    en: "The internal DSH is not responding. Wait for it to recover, or restart it (this interrupts running tasks in every window)",
+    zh: "内部 DSH 没有响应。可等待恢复或重启内部 DSH。重启将中断所有窗口中正在运行的任务。",
+    en: "Internal DSH is not responding. Wait for recovery or restart it. Restarting interrupts running tasks in all windows.",
   },
   unresponsiveDesktop: {
-    zh: "DSH 桌面端没有响应。可以等它恢复，或完全退出桌面端后重新打开",
-    en: "The DSH desktop app is not responding. Wait for it to recover, or quit it completely and open it again",
+    zh: "DSH 桌面端没有响应。可等待恢复，或完全退出桌面端后重新打开。",
+    en: "The DSH desktop app is not responding. Wait for it to recover, or quit the app completely and reopen it.",
   },
   unresponsiveServer: {
     zh: "DSH 服务没有响应，恢复后会自动继续",
