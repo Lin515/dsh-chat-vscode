@@ -433,9 +433,12 @@ export const Message = memo(function Message({
   const texts = useTexts();
   const claudeCodeLook = interfaceStyle === "claude-code";
   // 切换模型的分界只有 Claude Code 样式画；默认样式要当它不存在，否则会把过程切成两组。
-  const message = claudeCodeLook || !received.segments.some(isModelMark)
-    ? received
-    : { ...received, segments: received.segments.filter((segment) => !isModelMark(segment)) };
+  const message = useMemo(
+    () => claudeCodeLook || !received.segments.some(isModelMark)
+      ? received
+      : { ...received, segments: received.segments.filter((segment) => !isModelMark(segment)) },
+    [claudeCodeLook, received],
+  );
   // 折叠节点的展开态，**按段 id 记在这里**（不在各行里）：过程折叠会把整段成员卸载，
   // 状态放行里就丢了；而「这一段有没有用户点开过的节点」也只有消息能判定
   // （用户 2026-09-21 口径）。口径与纯逻辑见 `../nodeOpen.ts`。

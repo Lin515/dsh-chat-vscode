@@ -57,6 +57,18 @@
   font-weight: 600;
 }
 
+/* ---------------------------- 对话末尾 ---------------------------- */
+
+/* 最后一条与输入框之间留一段空白，连同消息自己的下边距共 40dp。空会话页不留，免得滚动。 */
+:root[data-look="claude-code"] .chat-list:has(> .msg) {
+  padding-bottom: calc(36 * var(--dp));
+}
+
+/* 默认样式给最后一条垫的最小高度这里不要：末尾已有留白，运行行出现、消失时正文也不会跳。 */
+:root[data-look="claude-code"] .chat-list > .msg:last-child {
+  min-height: 0;
+}
+
 /* ---------------------------- 用户消息 ---------------------------- */
 
 /* 靠右、随内容收窄。左侧至少空出两个正文字宽：短消息自然离得更远，长消息到上限为止
@@ -640,6 +652,67 @@
   color: var(--cc-dot-working);
 }
 
-:root[data-look="claude-code"] .running-line {
-  font-size: var(--font-size-xs);
+/* 运行状态接在正文末尾：图标落在圆点列，文字与各步骤对齐。 */
+:root[data-look="claude-code"] .running-line.is-inline {
+  gap: calc(6 * var(--dp));
+  min-width: 0;
+  height: var(--cc-row);
+  margin: calc(4 * var(--dp)) 0 0;
+  padding: 0 calc(14 * var(--dp));
+  color: var(--cc-quiet);
+  font-size: var(--font-size);
+  white-space: nowrap;
+}
+
+:root[data-look="claude-code"] .running-line.is-inline .running-text {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* 六个点逐个出现；整段宽度先占好，后面的用时不跟着左右晃。 */
+:root[data-look="claude-code"] .running-line.is-inline .ellipsis {
+  display: inline-grid;
+  margin-left: calc(-6 * var(--dp));
+  color: var(--fg);
+}
+
+:root[data-look="claude-code"] .running-line.is-inline .ellipsis::before,
+:root[data-look="claude-code"] .running-line.is-inline .ellipsis::after {
+  content: "......";
+  grid-area: 1 / 1;
+}
+
+:root[data-look="claude-code"] .running-line.is-inline .ellipsis::before {
+  visibility: hidden;
+}
+
+:root[data-look="claude-code"] .running-line.is-inline .ellipsis::after {
+  width: 100%;
+  animation: cc-ellipsis 2s steps(6, start) infinite;
+}
+
+@keyframes cc-ellipsis {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0);
+  }
+}
+
+:root[data-look="claude-code"] .running-time {
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-look="claude-code"] .running-line.is-inline .lump-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="claude-code"] .running-line.is-inline .ellipsis::after {
+    animation: none;
+  }
 }

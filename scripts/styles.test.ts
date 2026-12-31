@@ -4336,6 +4336,20 @@ console.log("\nstyles: all assertions passed");
   assert.match(look, /\+ :is\(\.process-group, \.row, \.md-wrapper\.is-step\)/, "过程中间的正文也接在竖轨上");
   assert.doesNotMatch(plain, /\.md-wrapper:has\(~/, "过程正文由组件标出，不靠后面还有没有节点（步骤收起后就没有了）");
   assert.doesNotMatch(plain, /:has\([^()]*(?:\([^()]*\)[^()]*)*:has\(/, ":has() 不能嵌套，否则整条规则失效");
+  assert.match(lookRule(".chat-list:has(> .msg)"), /padding-bottom:\s*calc\(36 \* var\(--dp\)\)/, "对话末尾与输入框之间留白");
+  // 运行状态：这个样式接在正文末尾，输入框上方不再画第二份
+  const appSource = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
+  const composerSource = readFileSync(join(process.cwd(), "src", "webview", "components", "Composer.tsx"), "utf8");
+  assert.match(
+    appSource,
+    /interfaceStyle === "claude-code" && state\.running && !pending \? \(\s*<RunningLine state=\{state\} inline \/>/,
+    "运行状态接在消息列表末尾",
+  );
+  assert.match(
+    composerSource,
+    /state\.running && !pending && state\.interfaceStyle !== "claude-code" \? \(\s*<RunningLine state=\{state\} \/>/,
+    "输入框上方只在默认样式画",
+  );
   assert.match(lookRule(".conversation-mark-wave"), /mask:\s*url\("data:image\/svg\+xml/, "分界线两侧是波浪线");
   assert.match(lookRule(".conversation-mark-body"), /overflow:\s*auto/, "压缩摘要自己滚动");
   assert.match(lookRule(".dot-running.is-idle"), /animation:\s*none/, "停下来的当前步骤不呼吸");

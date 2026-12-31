@@ -49,6 +49,7 @@ import {
   contextNumbers,
   formatDuration,
   formatTokens,
+  formatCompactDuration,
   useElapsed,
 } from "./primitives";
 import { ApprovalCard, PlanReviewCard, QuestionCard, formatTps } from "./Rows";
@@ -1127,18 +1128,10 @@ export function Composer({
           提示文案跟着 ESC 的实际行为走：有排队消息时 ESC 还会把队首发出去。
           判据是 `!pending`（**等价于**原来的「没有 waiting 的审批且没有 waiting 的提问」）：
           选举只认 `waiting` 的审批 / 提问，存在任何一张就必被选中，所以「没有待处理交互」
-          与「没有 waiting 的审批/提问」是同一件事——这里不再自己 `.some(...)` 推第三遍。 */}
-      {state.running && !pending ? (
-        <div className="running-line">
-          {/* 官方 running-whale 的 60 帧 APNG，遮罩取字形、按鲸鱼蓝上色；
-              动画由图片自身的时间轴驱动（见 `.running-whale`）。 */}
-          <span className="running-whale" aria-hidden />
-          <RunClock startedAt={state.runStartedAt} />
-          <Ellipsis />
-          <span className="lump-hint">
-            {state.queueItems.length > 0 ? texts.runningHintQueue : texts.runningHint}
-          </span>
-        </div>
+          与「没有 waiting 的审批/提问」是同一件事——这里不再自己 `.some(...)` 推第三遍。
+          Claude Code 样式把它接在正文末尾（见 App.tsx），这里就不画。 */}
+      {state.running && !pending && state.interfaceStyle !== "claude-code" ? (
+        <RunningLine state={state} />
       ) : null}
 
       {/* 触发词候选弹层（`@` / `/`）：规则与 JSX 都在 composerCompletion.tsx。 */}
@@ -1840,6 +1833,35 @@ const RunClock = memo(function RunClock({ startedAt }: { startedAt: number | und
     ? texts.running
     : texts.runningElapsed(texts.turnClock(Math.max(1000, elapsed)));
   return <span className="running-text">{label}</span>;
+});
+
+/**
+ * 运行状态那一行。默认样式在输入框上方；Claude Code 样式（`inline`）接在正文末尾，
+ * 写成「深度求索中...... 5m3s 按 ESC 可中止」。显示条件由两处调用方各自判断，口径相同：
+ * 在跑、且没有待处理的审批 / 提问。
+ */
+export function RunningLine({ state, inline = false }: { state: AppState; inline?: boolean }) {
+  const texts = useTexts();
+  return (
+    <div className={`running-line${inline ? " is-inline" : ""}`}>
+      {/* 官方 running-whale 的 60 帧 APNG，遮罩取字形、按鲸鱼蓝上色；
+          动画由图片自身的时间轴驱动（见 `.running-whale`）。 */}
+      <span className="running-whale" aria-hidden />
+      {inline ? <span className="running-text">{texts.running}</span> : <RunClock startedAt={state.runStartedAt} />}
+      <Ellipsis />
+      {inline ? <CompactRunClock startedAt={state.runStartedAt} /> : null}
+      <span className="lump-hint">
+        {state.queueItems.length > 0 ? texts.runningHintQueue : texts.runningHint}
+      </span>
+    </div>
+  );
+}
+
+/** 只有数字的计时（`5m3s`）；认不出起点时不画，理由同 `RunClock`。 */
+const CompactRunClock = memo(function CompactRunClock({ startedAt }: { startedAt: number | undefined }) {
+  const elapsed = useElapsed(startedAt, startedAt !== undefined);
+  if (startedAt === undefined) return null;
+  return <span className="running-time">{formatCompactDuration(Math.floor(elapsed / 1000) * 1000)}</span>;
 });
 
 /**

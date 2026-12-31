@@ -6,7 +6,7 @@ import { persistIdentity, post, postUserAction, subscribe, watchHostConnection }
 import { installModifierHeld } from "./modifierHeld";
 import { useAutoScroll } from "./autoScroll";
 import { useReadingPort } from "./readingPlacement";
-import { Composer } from "./components/Composer";
+import { Composer, RunningLine } from "./components/Composer";
 import { EmptyMeta } from "./components/EmptyMeta";
 import { HistoryPanel } from "./components/History";
 import { ImagePreviewLayer } from "./components/Images";
@@ -1134,13 +1134,6 @@ export function App() {
     () => pendingVisible(state.messages, state.pendingMessages),
     [state.messages, state.pendingMessages],
   );
-  /**
-   * 消息流的**行序列**：真实消息 + 乐观回显，一处拼装、下面只 map 一次。
-   *
-   * 回显行的渲染与真实行完全共用（同一个 `Message`），只有 `sendState` 让失败那行
-   * 变红并给出重发 / 撤回。插装位置由 `pendingPlacement` **一处**给出：还在等承认的那些
-   * 插在「真实行将来落在哪」，失败那些插回提交那一刻的锚点行之后（见它的注释）。
-   */
   /** 切换模型分界线上的名字：与输入框里模型胶囊同一写法，目录里没有就写标识。 */
   const modelName = useCallback(
     (provider: string, model: string) => {
@@ -1150,6 +1143,13 @@ export function App() {
     },
     [state.models],
   );
+  /**
+   * 消息流的**行序列**：真实消息 + 乐观回显，一处拼装、下面只 map 一次。
+   *
+   * 回显行的渲染与真实行完全共用（同一个 `Message`），只有 `sendState` 让失败那行
+   * 变红并给出重发 / 撤回。插装位置由 `pendingPlacement` **一处**给出：还在等承认的那些
+   * 插在「真实行将来落在哪」，失败那些插回提交那一刻的锚点行之后（见它的注释）。
+   */
   const messageRows = useMemo(() => {
     const rows: { key: string; message: MessageView; canBranch: boolean }[] = [];
     const pushMessage = (message: MessageView, canBranch: boolean): void => {
@@ -1341,6 +1341,10 @@ export function App() {
                         onInspectCall={inspectCall}
                       />
                     ))}
+                    {/* Claude Code 样式：运行状态接在正文后面、跟着一起滚 */}
+                    {state.interfaceStyle === "claude-code" && state.running && !pending ? (
+                      <RunningLine state={state} inline />
+                    ) : null}
                   </>
                 )}
               </div>
