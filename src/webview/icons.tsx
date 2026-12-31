@@ -1152,7 +1152,8 @@ const EDIT_TOOL_NAMES: ReadonlySet<string> = new Set(["write", "edit", "apply_pa
 const CODE_TOOL_NAMES: ReadonlySet<string> = new Set(["run_code", "cua_run_code"]);
 
 /**
- * 工具行行首的官方图标（16px 视窗、1px 描边的原始 SVG 图形）。
+ * 工具行行首的官方图标（16px 视窗、1px 描边的原始 SVG 图形）。`size` 为设计像素，
+ * 默认 14，PTC 子调用清单按原样式传 13；尺寸经组件参数落到 SVG 内联样式。
  *
  * 口径来自 DSH `0.3.0-rc.4` 的官方工具视图：变体图标取 `GenericToolCard`，
  * 专用行取各自 toolview 的固定图标（read-family / office → browse、file-mutation →
@@ -1162,30 +1163,30 @@ const CODE_TOOL_NAMES: ReadonlySet<string> = new Set(["run_code", "cua_run_code"
  * 这里保留官方通用工具行的 sparkle 兜底；未识别的工具同样给 sparkle（官方
  * `GenericToolCard` 的 `others` 变体）。
  */
-export function toolRowIcon(name: string) {
-  if (name === "bash" || name === "pwsh") return <IconApiOutline size={14} />;
-  if (BROWSE_TOOL_NAMES.has(name)) return <IconBrowseOutline size={14} />;
-  if (SEARCH_TOOL_NAMES.has(name)) return <IconSearchOutline size={14} />;
-  if (EDIT_TOOL_NAMES.has(name)) return <IconEditOutline size={14} />;
-  if (CODE_TOOL_NAMES.has(name)) return <IconCodeOutline size={14} />;
-  if (name === "web_search") return <IconGlobeOutline size={14} />;
-  if (name === "skill") return <IconSkillOutline size={14} />;
-  if (name === "ask_user_question") return <IconQuestionOutline size={14} />;
-  if (name === "todo_write") return <IconChecklistOutline size={14} />;
-  if (name === "present") return <IconDeliverDocOutline size={14} />;
-  if (name === "timeline_tasks") return <IconTimelineOutline size={14} />;
+export function toolRowIcon(name: string, size = 14) {
+  if (name === "bash" || name === "pwsh") return <IconApiOutline size={size} />;
+  if (BROWSE_TOOL_NAMES.has(name)) return <IconBrowseOutline size={size} />;
+  if (SEARCH_TOOL_NAMES.has(name)) return <IconSearchOutline size={size} />;
+  if (EDIT_TOOL_NAMES.has(name)) return <IconEditOutline size={size} />;
+  if (CODE_TOOL_NAMES.has(name)) return <IconCodeOutline size={size} />;
+  if (name === "web_search") return <IconGlobeOutline size={size} />;
+  if (name === "skill") return <IconSkillOutline size={size} />;
+  if (name === "ask_user_question") return <IconQuestionOutline size={size} />;
+  if (name === "todo_write") return <IconChecklistOutline size={size} />;
+  if (name === "present") return <IconDeliverDocOutline size={size} />;
+  if (name === "timeline_tasks") return <IconTimelineOutline size={size} />;
   if (name === "cordis_inspect" || name.startsWith("cordis_inspect_")) {
-    return <IconCordisPluginOutline size={14} />;
+    return <IconCordisPluginOutline size={size} />;
   }
   if (name === "cordis_package_inspect" || name === "cordis_runtime_inspect") {
-    return <IconBrowseOutline size={14} />;
+    return <IconBrowseOutline size={size} />;
   }
-  if (name.startsWith("schedule_")) return <IconClockOutline size={14} />;
-  if (name.endsWith("_goal")) return <IconGoalOutline size={14} />;
-  if (name.startsWith("terminal_")) return <IconCodeOutline size={14} />;
-  if (name.startsWith("session_")) return <IconSearchOutline size={14} />;
-  if (name.startsWith("job_")) return <IconTerminalOutline size={14} />;
-  if (name.startsWith("team_task_")) return <IconChecklistOutline size={14} />;
-  if (AGENT_TOOL_NAMES.has(name)) return <IconAgentsOutline size={14} />;
-  return <IconSparkleOutline size={14} />;
+  if (name.startsWith("schedule_")) return <IconClockOutline size={size} />;
+  if (name.endsWith("_goal")) return <IconGoalOutline size={size} />;
+  if (name.startsWith("terminal_")) return <IconCodeOutline size={size} />;
+  if (name.startsWith("session_")) return <IconSearchOutline size={size} />;
+  if (name.startsWith("job_")) return <IconTerminalOutline size={size} />;
+  if (name.startsWith("team_task_")) return <IconChecklistOutline size={size} />;
+  if (AGENT_TOOL_NAMES.has(name)) return <IconAgentsOutline size={size} />;
+  return <IconSparkleOutline size={size} />;
 }

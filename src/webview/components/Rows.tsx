@@ -17,7 +17,7 @@ import type {
   ToolCallView,
   TurnStatsView,
 } from "../../shared/chat";
-import { classifyTool, toolTitleKey } from "../../shared/toolMeta";
+import { classifyTool } from "../../shared/toolMeta";
 import { completeToolArgs } from "../../shared/toolCard";
 import { isCompleteJsonObject } from "../../shared/toolPath";
 import { skillInstructions } from "../../shared/skill";
@@ -59,11 +59,18 @@ import { ImageGallery } from "./Images";
 import { ToolCardBody } from "./ToolCards";
 import { TodoChanges, todoChangesSummary } from "./TodoChanges";
 import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
-import { ToolDetails, detailsHeading } from "./ToolDetails";
-import { ExtraToolBody, extraHeading } from "./ExtraTools";
+import { ToolDetails } from "./ToolDetails";
+import { ExtraToolBody } from "./ExtraTools";
 import { IoSection, ToolSection } from "./ToolLayout";
 import { ProgramCallBody, latestRunningSubCall, subCallProgress, subCallTitle } from "./PtcProgram";
-import { describeToolName } from "../toolRowDisplay";
+import {
+  describeToolName,
+  genericToolRow,
+  programTitle,
+  toolRowHeading,
+  toolRowTitle,
+  toolTodoDetail,
+} from "../toolRowDisplay";
 import { sharedSubCallActivity } from "../../shared/ptcActivity";
 import { extraExpandable } from "../../shared/extraTools";
 import { fill, useLocale, useTexts, resolveText } from "../texts";
@@ -200,15 +207,10 @@ function ToolRowContent({
   // 运行中：每秒跳一次的实时耗时（协议没有工具进度事件，这是「还在跑」的唯一活证据）
   const elapsed = useElapsed(tool.startedAt ?? tool.endedAt, running);
   const { extra, details } = tool;
-  const extraHead = extra && extraHeading(tool, texts, open);
-  const icon = extraHead?.icon ?? defaultIcon;
-  // 不能直接把 detail 当程序标题：缺 description 时通用摘要可能是源码首行。
-  const programTitle = useMemo(() => {
-    if (tool.name !== "run_code") return undefined;
-    const description = completeToolArgs(tool.input ?? "")?.description;
-    return typeof description === "string" ? description.split(/\r?\n/, 1)[0].trim() : undefined;
-  }, [tool.name, tool.input]);
-  const heading = extraHead ?? detailsHeading(tool, texts, open) ?? (programTitle ? { title: programTitle, detail: undefined } : undefined);
+  // 子调用增量会替换根工具对象，但不应为此重新解析整段程序源码。
+  const description = useMemo(() => programTitle(tool.name, tool.input), [tool.name, tool.input]);
+  const heading = toolRowHeading(tool, texts, open, description);
+  const icon = heading?.icon ?? defaultIcon;
   const specialized = Boolean(extra || details);
   // 编辑类工具：结构化 diff（结果里的 hunk，或结果未回时参数推导的预览）
   const diff = useMemo(
@@ -445,13 +447,17 @@ function ToolRowContent({
   // 标题只认工具名：`todo_write` 即使参数坏到折不出进度，官方 `TodoRow` 仍显示
   // 节点名「更新任务清单」，不会退回原始工具 id。
   // 官方通用行将工具名放在摘要开头；保留显式标题与专用行，不把工具 id 当文件链接。
-  const generic = !heading && !tool.title && tool.name !== "todo_write" &&
-    classifyTool(tool.name) === "others" && !toolTitleKey(tool.name);
-  const rowTitle = heading?.title ?? (tool.name === "todo_write" ? texts.toolTodoTitle : generic ? texts.toolGeneric : tool.title || verb);
-  // PTC 程序调用：行头保留原描述标题，追加活动计数；运行中收起时再追加最新子动作与已完成数。
-  const programActivity = isProgram ? sharedSubCallActivity(subCalls) : undefined;
-  const programProgress = isProgram ? subCallProgress(subCalls) : undefined;
-  const runningSub = isProgram && running && !open ? latestRunningSubCall(subCalls) : undefined;
+  const generic = genericToolRow(tool, heading);
+  const rowTitle = generic ? texts.toolGeneric : toolRowTitle(tool, texts, heading, verb);
+  // PTC 程序调用：行头保留原描述标题，追加直接子调用的活动与计数（官方 `ProgramCallRow`
+  // 读的是递归的直接子调用）；`subCalls` 里的嵌套后代仍全部留在清单与过程组里。
+  const directSubCalls = useMemo(
+    () => (isProgram ? subCalls.filter((sub) => sub.parentCallId === tool.id) : NO_SUB_CALLS),
+    [isProgram, subCalls, tool.id],
+  );
+  const programActivity = isProgram ? sharedSubCallActivity(directSubCalls) : undefined;
+  const programProgress = isProgram ? subCallProgress(directSubCalls) : undefined;
+  const runningSub = isProgram && running && !open ? latestRunningSubCall(directSubCalls) : undefined;
   const runningSubTitle = runningSub ? subCallTitle(runningSub, texts) : undefined;
   const rowTitleNode = isProgram && programProgress ? (
     <>
@@ -469,7 +475,7 @@ function ToolRowContent({
     </>
   ) : rowTitle;
   const rowDetail = heading ? heading.detail : todo
-    ? [texts.toolTodoProgress(todo.done, todo.total), todo.active].filter(Boolean).join(" · ")
+    ? toolTodoDetail(todo, texts)
     : generic ? [tool.name, tool.detail].filter(Boolean).join(" · ") : tool.detail;
   const todoSuffix = todo && todoChanges
     ? [todoChangesSummary(todoChanges, texts), todo.extra ? `+${todo.extra}` : undefined]

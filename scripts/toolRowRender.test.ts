@@ -979,4 +979,56 @@ console.log("toolRowRender: 无 description 的绝对 cwd 一次性 shell / 超�
   }
 }
 
+// 程序行头只统计直接子调用，清单仍按先序显示全部后代。
+{
+  const { subCallTitle } = await import("../src/webview/components/PtcProgram");
+  const texts = dictionaryFor("zh");
+  const closed = (tool: ToolCallView) => renderToStaticMarkup(createElement(TextsContext.Provider,
+    { value: texts }, createElement(ToolRow, { tool, node: { ...openNode, open: false } })));
+  const read = { name: "read", title: "", parentCallId: "root" };
+  const program: ToolCallView = {
+    id: "root", name: "run_code", title: "", status: "running",
+    input: JSON.stringify({ description: "  Inspect sources\nsecond line" }),
+    subCalls: [
+      { ...read, id: "a", status: "error" },
+      { ...read, id: "nested-error", parentCallId: "a", name: "grep", status: "error" },
+      { ...read, id: "b", status: "ok" },
+      { ...read, id: "c", status: "running", detail: "current.ts", startedAt: 50 },
+      { ...read, id: "nested", parentCallId: "c", name: "grep", status: "running", startedAt: 100 },
+    ],
+  };
+  const head = closed(program);
+  assert.ok(head.includes(texts.ptcSummary("read", 3, 1)), "嵌套调用不改变活动、总数和失败数");
+  assert.ok(head.includes(texts.ptcProgress(texts.toolRead, "current.ts", 2)), "最新动作和完成数仅取直接调用");
+  assert.ok(head.includes(">Inspect sources<") && !head.includes("second line"));
+  assert.strictEqual(subCallTitle(program, texts).action, "Inspect sources");
+  const opened = render(program);
+  assert.ok(opened.includes(texts.ptcSummary("read", 3, 1)));
+  assert.deepStrictEqual([...opened.matchAll(/data-ptc-subcall-id="([^"]+)"/g)].map(m => m[1]),
+    ["a", "nested-error", "b", "c", "nested"]);
+  const icon = renderToStaticMarkup(subCallTitle(program.subCalls![0], texts).icon);
+  assert.ok(icon.includes("width:calc(13 * var(--dp))") && icon.includes("height:calc(13 * var(--dp))"));
+  assert.ok(opened.includes(icon), "子调用图标由组件渲染为 13dp");
+
+  // 专用标题和待办摘要共用派生；未知工具仅在独立行使用通用标题。
+  const base = { id: "s", title: "", status: "ok" } as const;
+  const agent = { ...base, name: "subagent", input: JSON.stringify({ description: "Review code\nmore" }) };
+  const todo = { ...base, name: "todo_write", todo: { done: 2, total: 5, active: "Ship", extra: 1 } };
+  for (const [tool, action, target] of [
+    [agent, texts.toolTitleSubagent, "Review code"],
+    [todo, texts.toolTodoTitle, `${texts.toolTodoProgress(2, 5)} · Ship`],
+  ] as const) {
+    const model = subCallTitle(tool, texts);
+    assert.strictEqual(model.action, action);
+    assert.strictEqual(model.target, target);
+    const row = closed(tool);
+    assert.ok(row.includes(action) && row.includes(target));
+  }
+  const custom = { ...base, name: "my_custom_tool", detail: "raw target" };
+  assert.strictEqual(subCallTitle(custom, texts).action, custom.name);
+  const generic = closed(custom);
+  assert.ok(generic.includes(`>${texts.toolGeneric}<`) && generic.includes("my_custom_tool · raw target"));
+}
+console.log("toolRowRender: 程序行头按直接子调用统计，清单保留后代、图标尺寸与标题语义 ✓");
+
 console.log("\ntoolRowRender: all assertions passed");

@@ -248,25 +248,25 @@ const TIMELINE_STATUS_LABELS: Readonly<Record<"zh" | "en", Readonly<Record<Timel
   },
 };
 
-/** PTC 子调用活动名（`sharedSubCallActivity` 的取值）：行头活动计数用。 */
-const PTC_ACTIVITY_LABELS: Record<SubCallActivity, { zh: string; en: string }> = {
-  read: { zh: "读取", en: "Read" },
-  search: { zh: "搜索", en: "Search" },
-  edit: { zh: "编辑", en: "Edit" },
-  commands: { zh: "命令", en: "Commands" },
-  web: { zh: "网页", en: "Web" },
-  agents: { zh: "子代理", en: "Agents" },
-  plan: { zh: "计划", en: "Plan" },
-  questions: { zh: "提问", en: "Questions" },
-  tasks: { zh: "任务", en: "Tasks" },
-  sessions: { zh: "会话", en: "Sessions" },
-  computer: { zh: "桌面", en: "Computer" },
-  browser: { zh: "浏览器", en: "Browser" },
-  messages: { zh: "消息", en: "Messages" },
-  skills: { zh: "技能", en: "Skills" },
-  deliverables: { zh: "交付", en: "Deliverables" },
-  plugins: { zh: "插件", en: "Plugins" },
-};
+/** 活动名仍由 MESSAGES 登记，已存在的工具动词和命令标签直接复用。 */
+const PTC_ACTIVITY_KEYS = {
+  read: "toolRead",
+  search: "toolSearch",
+  edit: "toolEdit",
+  commands: "commands",
+  web: "ptcActivityWeb",
+  agents: "ptcActivityAgents",
+  plan: "ptcActivityPlan",
+  questions: "ptcActivityQuestions",
+  tasks: "ptcActivityTasks",
+  sessions: "ptcActivitySessions",
+  computer: "ptcActivityComputer",
+  browser: "ptcActivityBrowser",
+  messages: "ptcActivityMessages",
+  skills: "ptcActivitySkills",
+  deliverables: "ptcActivityDeliverables",
+  plugins: "ptcActivityPlugins",
+} as const satisfies Record<SubCallActivity, string>;
 
 export const MESSAGES = {
   // 官方 dsh-client-ui-commands 0.2.1-alpha.2 的 description 词条，保持原文。
@@ -1990,15 +1990,27 @@ export const MESSAGES = {
   toolCode: { zh: "代码", en: "Code" },
   /** 程序调用展开体里源码行的标题（官方 `tool.title.code`）。 */
   toolSourceCode: { zh: "源代码", en: "Source code" },
+  ptcActivityWeb: { zh: "网页", en: "Web" },
+  ptcActivityAgents: { zh: "子代理", en: "Agents" },
+  ptcActivityPlan: { zh: "计划", en: "Plan" },
+  ptcActivityQuestions: { zh: "提问", en: "Questions" },
+  ptcActivityTasks: { zh: "任务", en: "Tasks" },
+  ptcActivitySessions: { zh: "会话", en: "Sessions" },
+  ptcActivityComputer: { zh: "桌面", en: "Computer" },
+  ptcActivityBrowser: { zh: "浏览器", en: "Browser" },
+  ptcActivityMessages: { zh: "消息", en: "Messages" },
+  ptcActivitySkills: { zh: "技能", en: "Skills" },
+  ptcActivityDeliverables: { zh: "交付", en: "Deliverables" },
+  ptcActivityPlugins: { zh: "插件", en: "Plugins" },
   /** PTC 程序调用行头的活动计数：活动名 + 调用总数，失败时补失败数。 */
   ptcSummary: {
-    zh: (activity: SubCallActivity | undefined, total: number, failed: number) => {
-      const label = activity && PTC_ACTIVITY_LABELS[activity]?.zh;
+    zh: (activity: SubCallActivity | undefined, total: number, failed: number): string => {
+      const label = activity && MESSAGES[PTC_ACTIVITY_KEYS[activity]]?.zh;
       const count = label ? `${label} ×${total}` : `${total} 次调用`;
       return failed > 0 ? `${count} · ${failed} 次失败` : count;
     },
-    en: (activity: SubCallActivity | undefined, total: number, failed: number) => {
-      const label = activity && PTC_ACTIVITY_LABELS[activity]?.en;
+    en: (activity: SubCallActivity | undefined, total: number, failed: number): string => {
+      const label = activity && MESSAGES[PTC_ACTIVITY_KEYS[activity]]?.en;
       const count = label ? `${label} ×${total}` : `${total} ${total === 1 ? "call" : "calls"}`;
       return failed > 0 ? `${count} · ${failed} failed` : count;
     },

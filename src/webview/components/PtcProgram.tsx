@@ -7,17 +7,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ToolCallView } from "../../shared/chat";
-import { completeToolArgs } from "../../shared/toolCard";
 import { consumeEscape } from "../escapeOwner";
 import { splitPath } from "../pathDisplay";
 import { useTexts, type Texts } from "../texts";
 import { IconChevronLeft, IconChevronRight } from "../icons";
-import { describeToolName } from "../toolRowDisplay";
+import { describeToolName, toolRowHeading, toolRowTitle, toolTodoDetail } from "../toolRowDisplay";
 import { formatDuration } from "./primitives";
 import type { ToolRowFiles } from "./ToolRowFiles";
 import { ToolSection } from "./ToolLayout";
-import { detailsHeading } from "./ToolDetails";
-import { extraHeading } from "./ExtraTools";
 
 export interface SubCallProgress {
   total: number;
@@ -53,24 +50,18 @@ function firstLine(text: string): string {
 
 /** 一个子调用的动作标题与目标摘要（行头运行提示与明细列表共用）。 */
 export function subCallTitle(sub: ToolCallView, texts: Texts) {
-  const described = describeToolName(sub.name, texts);
-  const extra = extraHeading(sub, texts, false);
-  const details = extra === undefined ? detailsHeading(sub, texts, false) : undefined;
-  let description: string | undefined;
-  if (sub.name === "run_code") {
-    const raw = completeToolArgs(sub.input ?? "")?.description;
-    if (typeof raw === "string") description = firstLine(raw).trim() || undefined;
-  }
-  const heading = extra ?? details ?? (description === undefined ? undefined : { title: description });
-  const action = heading?.title ?? (sub.name === "todo_write" ? texts.toolTodoTitle : sub.title || described.verb);
+  // 子调用图标按组件尺寸参数落到 13dp，不能靠样式覆盖 SVG 的内联尺寸。
+  const described = describeToolName(sub.name, texts, 13);
+  const heading = toolRowHeading(sub, texts, false);
+  const action = toolRowTitle(sub, texts, heading, described.verb);
   let target = heading?.detail ?? "";
   if (target === "" && sub.name === "todo_write" && sub.todo !== undefined) {
-    target = [texts.toolTodoProgress(sub.todo.done, sub.todo.total), sub.todo.active].filter(Boolean).join(" · ");
+    target = toolTodoDetail(sub.todo, texts);
   }
   if (target === "") target = sub.detail ?? "";
   if (target === "" && sub.command !== undefined) target = firstLine(sub.command);
   if (target === "" && sub.filePath !== undefined) target = sub.filePath;
-  return { action, target, icon: extra?.icon ?? described.icon, iconClass: described.iconClass };
+  return { action, target, icon: heading?.icon ?? described.icon, iconClass: described.iconClass };
 }
 
 function statusOf(sub: ToolCallView, texts: Texts): { text: string; tone: "running" | "error" | "stopped" } | undefined {

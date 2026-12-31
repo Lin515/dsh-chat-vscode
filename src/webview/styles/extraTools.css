@@ -419,12 +419,6 @@
   height: calc(16 * var(--dp));
 }
 
-.ptc-sub-icon svg {
-  flex: none;
-  width: calc(13 * var(--dp));
-  height: calc(13 * var(--dp));
-}
-
 .ptc-sub-action,
 .ptc-sub-target {
   min-width: 0;
