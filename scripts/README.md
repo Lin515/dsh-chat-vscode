@@ -46,7 +46,7 @@
 - [unknownEvent.test.ts](<unknownEvent.test.ts>) — 「不认识的事件」告警的边界：已知但不渲染的簿记事件不得告警。
 - [injected.test.ts](<injected.test.ts>) — 自动载入提示词节点（`system/message`、插件注入）的正确呈现。
 - [injectedSource.test.ts](<injectedSource.test.ts>) — 上下文注入条目 `source` 的按 form 分派解析（全有或全无）。
-- [interactionSync.test.ts](<interactionSync.test.ts>) — 多窗口下问卷 / 审批的收场判据（`$events` 的 `cancel` 帧）与 `@` 对话引用接线。
+- [interactionSync.test.ts](<interactionSync.test.ts>) — 多窗口问卷 / 审批的收场判据、子问卷跨轮复用题号与重放、`@` 对话引用接线。
 - [composerDraft.test.ts](<composerDraft.test.ts>) — 草稿在「提交」链路上的顺序契约（界面乐观清空与宿主草稿表时序）。
 - [composerSessionDraft.test.ts](<composerSessionDraft.test.ts>) — 会话标题投影、同名区间绑定、编辑失效与完整标题重匹配、真实补全事件写回和 Ctrl 目标；斜杠扫描不侵入会话标题，镜像与打开目标区间一致；纯离线覆盖中英界面。
 - [pendingEcho.test.ts](<pendingEcho.test.ts>) — 乐观回显行为级回归、原队列自动与手动续发、同会话去重、重连隔离和旧版重发回滚。

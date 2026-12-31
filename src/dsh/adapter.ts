@@ -106,6 +106,19 @@ function isUnansweredQuestionCode(code: string | undefined): boolean {
   return code === "ASK_CANCELLED" || code === "ASK_ABORTED" || code === "interrupted";
 }
 
+/** 请求早于调用到达时没有可绑定的调用 ID。题号复用时还要核对题干和选项。 */
+function matchesQuestion(tool: ToolCallView, items: readonly QuestionItemView[], callId?: string): boolean {
+  if (tool.name !== "ask_user_question" || items.some(item => item.intent)) return false;
+  if (callId !== undefined) return tool.id === callId;
+  const owned = tool.question?.items ?? questionItemsFromArgs(tool.input ?? "");
+  if (!owned || owned.length !== items.length) return false;
+  return owned.every(item => {
+    const request = items.find(candidate => candidate.id === item.id);
+    return request?.question === item.question && request.options.length === item.options.length &&
+      request.options.every((option, index) => option.label === item.options[index].label);
+  });
+}
+
 /** 从内容块里取出纯文本。 */
 export function blocksToText(content: unknown): string {
   if (!Array.isArray(content)) return "";
@@ -922,7 +935,7 @@ export class SessionAdapter {
    * 按锚点补回消息流——见 `restoreInteractionCards`。**结算过的不再留在表里**：
    * 审批卡摘掉时连同这份副本一起删（见 `dropApprovalCard`），否则重折又会把它补回来。
    */
-  private readonly interactionCards = new Map<string, { segment: Segment; messageId: string }>();
+  private readonly interactionCards = new Map<string, { segment: Segment; messageId: string; questionCallId?: string }>();
 
   /**
    * 重放期间**不发帧**（见 `refold`）。
@@ -1794,6 +1807,7 @@ export class SessionAdapter {
     this.byId.clear();
     this.toolSegments.clear();
     this.ptcTrees.clear();
+    this.answeredQuestions.clear();
     this.suppressedCommands.clear();
     this.todoHistory.clear();
     this.liveSegments.clear();
@@ -1953,10 +1967,11 @@ export class SessionAdapter {
    * 只能靠这份副本重建。收场（答复 / 撤回）时同样走这里刷新，记录里才不会
    * 留下「已答完却又变回等待」的卡片。
    */
-  private rememberInteraction(segment: Segment, messageId: string): void {
+  private rememberInteraction(segment: Segment, messageId: string, questionCallId?: string): void {
     this.interactionCards.set(segment.id, {
       segment: { ...segment } as Segment,
       messageId,
+      questionCallId: questionCallId ?? this.interactionCards.get(segment.id)?.questionCallId,
     });
   }
 
@@ -1973,7 +1988,17 @@ export class SessionAdapter {
    * 一点偏差，换的是「重折之后卡片一定还在」，这个取舍是有意的。
    */
   private restoreInteractionCards(): void {
-    for (const { segment, messageId } of this.interactionCards.values()) {
+    for (const entry of this.interactionCards.values()) {
+      const { segment, messageId } = entry;
+      // 子调用在重折末尾才挂齐。此时再核对承载者，不能用先重放的同题号旧记录摘掉新卡。
+      if (segment.kind === "question") {
+        const owner = this.askUserToolOwning(segment.question.items, entry.questionCallId);
+        if (owner?.tool.question) {
+          this.interactionCards.delete(segment.id);
+          continue;
+        }
+        if (owner) entry.questionCallId = owner.tool.id;
+      }
       const waiting = isWaitingInteraction(segment);
       const target = this.byId.get(messageId) ?? (waiting ? this.ensureAssistantMessage(Date.now()) : undefined);
       if (!target) continue;
@@ -2013,7 +2038,10 @@ export class SessionAdapter {
     switch (event.type) {
       case "turn/start": {
         // 新轮次：显示分段归位。轮号没变时（同轮重复事件）不动分段。
-        if (data.turn !== this.currentTurn) this.turnPart = 1;
+        if (data.turn !== this.currentTurn) {
+          this.turnPart = 1;
+          this.answeredQuestions.clear();
+        }
         this.currentTurn = typeof data.turn === "number" ? data.turn : this.currentTurn;
         this.currentStep = 0;
         // TTFT 的基准：本 step 从这里开始算（官方 timing.stepStartTime 同义）
@@ -2309,13 +2337,9 @@ export class SessionAdapter {
           typeof (data.error as { name?: unknown } | undefined)?.name === "string"
             ? (data.error as { name: string }).name
             : undefined;
-        const toolName = this.toolNameOf(callId);
         const turn =
           typeof data.turn === "number" && Number.isInteger(data.turn) ? data.turn : undefined;
         this.finishToolCall(event.time, callId, text, isError, event.seq, data.meta, parts.content, errorCode, turn, errorName);
-        // 问卷的**权威收场信号**：结果里就是用户答案（不论哪个窗口答的）。
-        // 权限审批不需要在这里处理：它有专门的 `approval/decided` 审计事件。
-        if (toolName === "ask_user_question") this.applyQuestionAnswers(text);
         break;
       }
 
@@ -3652,16 +3676,6 @@ export class SessionAdapter {
     this.emit({ type: "message/append", messageId: message.id, segment: { ...segment, tool: appendTool } as Segment });
   }
 
-  /** 这次工具调用的工具名（结果到达时用来判定「是不是问卷工具」）。 */
-  private toolNameOf(callId: string): string | undefined {
-    const entry = this.toolSegments.get(callId);
-    if (!entry) return undefined;
-    const segment = this.byId
-      .get(entry.messageId)
-      ?.segments.find((candidate) => candidate.id === entry.segmentId);
-    return segment?.kind === "tool" ? segment.tool.name : undefined;
-  }
-
   /** 取这个流式工具行的增量读取器；没有就建一个（随工具对象回收，不建全局账本）。 */
   private toolArgsReaderOf(tool: ToolCallView): ToolArgsReader {
     let reader = this.toolArgsReaders.get(tool);
@@ -3741,11 +3755,6 @@ export class SessionAdapter {
         this.emitToolSegment(message, segment);
       });
     }
-    // 问卷记录：题目取自参数、答案取自结果，两份都是 durable 事件（见 applyToolQuestion）。
-    // 折出记录之后，原本那张独立问卷段（只由 waterfall 建、重载折不出来）就没用了——
-    // 摘掉它，让这次提问只剩工具节点这一个节点。**只有真折出记录才摘**：失败码不属于
-    // 「没人回答」时工具节点上没有记录（错误原文要留在通用行里），那条段也不能丢。
-    if (tool.question) this.dropPromotedQuestionCard(tool.question.items);
     this.attachPtcSubCalls(tool, tool.id);
     this.emitToolSegment(message, segment);
     this.rememberProduced(message, tool, settled.failedRow, meta, options.seq, options.turn);
@@ -3754,7 +3763,7 @@ export class SessionAdapter {
   /**
    * 工具结算的公共投影（根调用与 PTC 子调用共用）：摘要、终端退出状态、卡片、
    * 详情、diff 与打开目标都从同一份事实重算。子调用由调用方负责挂回根段，
-   * 不登记根产物、不触发根级交互副作用。
+   * 不登记根产物。问卷的记录和交互卡收场由两种调用共用。
    */
   private settleToolView(
     tool: ToolCallView,
@@ -3963,7 +3972,6 @@ export class SessionAdapter {
     }
     this.refreshPtcRoot(rootCallId, tool);
     published = true;
-    if (name === "ask_user_question" && tool.output) this.applyQuestionAnswers(tool.output);
   }
 
   /** 仅扫描在途子调用，不在每次轮尾重走全部历史子树。 */
@@ -4276,8 +4284,7 @@ export class SessionAdapter {
       if (at < 0) continue;
       const [removed] = message.segments.splice(at, 1);
       // `interactionCards` 里那份副本是 `refold()` 末尾用来把卡片补回消息流的：
-      // 不清的话下一次重折（翻页 / 重连 / 跟随快照）又把它补回来
-      // （与 `dropPromotedQuestionCard` 同一课）
+      // 不清的话下一次重折（翻页 / 重连 / 跟随快照）又把它补回来。
       if (removed) this.interactionCards.delete(removed.id);
       if (this.hasVisibleContent(message)) {
         this.emit({ type: "message/upsert", message: { ...message } });
@@ -4350,7 +4357,8 @@ export class SessionAdapter {
       const segments = this.messages[index].segments;
       for (let at = segments.length - 1; at >= 0; at -= 1) {
         const segment = segments[at];
-        if (segment.kind !== "question" || segment.question.answers) continue;
+        if (segment.kind !== "question" || segment.question.answers || segment.question.items.some(item => item.intent)) continue;
+        if (this.interactionCards.get(segment.id)?.questionCallId !== undefined) continue;
         if (segment.question.items.every((item) => wanted.has(item.id))) return segment;
       }
     }
@@ -4376,7 +4384,11 @@ export class SessionAdapter {
   ): void {
     if (tool.name !== "ask_user_question") return;
     const items = questionItemsFromArgs(tool.input ?? "");
-    if (!items) return;
+    if (!items) {
+      // 参数缺失时没有工具记录可承载答案，才需要按题号回填独立卡。
+      if (facts.settled && !facts.failed && tool.output) this.applyQuestionAnswers(tool.output);
+      return;
+    }
     if (facts.settled) {
       // durable 事实到了：本地那份判定退休（同一个 callId 只会结算一次）
       this.localQuestionVerdicts.delete(tool.id);
@@ -4386,6 +4398,8 @@ export class SessionAdapter {
         : facts.failed && (facts.interrupted || isUnansweredQuestionCode(facts.errorCode))
           ? { requestId: tool.id, items, state: "cancelled" }
           : undefined;
+      // 只在确有记录时摘卡。重放时交互卡暂不在消息流中，留到 restoreInteractionCards 对位。
+      if (tool.question && !this.replaying) this.dropPromotedQuestionCard(tool);
       return;
     }
     // 已经结算过的节点不再被「运行中」的事实改写：迟到的 `tool/call` 重放（或流式
@@ -4402,32 +4416,21 @@ export class SessionAdapter {
       : undefined;
   }
 
-  /**
-   * 这组题目由哪个 `ask_user_question` 工具调用承载（从后往前找最近的）。
-   *
-   * 提问请求里没有 callId（`ask_user_question` 那条路只传 questions），所以只能按
-   * **题目 id 集合**对上——与 `answeredQuestions` 同一种匹配口径。同一组 id 被问了
-   * 两次时取最近的那个；模型的提问 id 本应每题稳定，实践中同一会话里重问会换 id。
-   */
+  /** 请求不带调用 ID。首次按题目匹配最近的调用，一旦认领就只跟随那次调用。 */
   private askUserToolOwning(
-    items: readonly { id: string }[],
-  ): { message: MessageView; segment: Extract<Segment, { kind: "tool" }>; child?: ToolCallView } | undefined {
-    const wanted = questionKeyOf(items);
-    const matches = (tool: ToolCallView): boolean => {
-      if (tool.name !== "ask_user_question") return false;
-      const owned = questionItemsFromArgs(tool.input ?? "");
-      return owned !== undefined && questionKeyOf(owned) === wanted;
-    };
+    items: readonly QuestionItemView[],
+    callId?: string,
+  ): { message: MessageView; segment: Extract<Segment, { kind: "tool" }>; tool: ToolCallView } | undefined {
     for (let index = this.messages.length - 1; index >= 0; index -= 1) {
       const message = this.messages[index];
       for (let at = message.segments.length - 1; at >= 0; at -= 1) {
         const segment = message.segments[at];
         if (segment.kind !== "tool") continue;
-        if (matches(segment.tool)) return { message, segment };
+        if (matchesQuestion(segment.tool, items, callId)) return { message, segment, tool: segment.tool };
         const subCalls = segment.tool.subCalls ?? [];
         for (let subAt = subCalls.length - 1; subAt >= 0; subAt -= 1) {
           const child = subCalls[subAt];
-          if (matches(child)) return { message, segment, child };
+          if (matchesQuestion(child, items, callId)) return { message, segment, tool: child };
         }
       }
     }
@@ -4446,12 +4449,13 @@ export class SessionAdapter {
    * 还在跑才写本地那份判定，并记进 `localQuestionVerdicts` 供重折复原。
    */
   private promoteQuestionToTool(
-    items: readonly QuestionItemView[],
+    question: QuestionView,
     verdict: { state: "answered" | "cancelled"; answers?: Record<string, QuestionAnswerView> },
   ): boolean {
-    const owner = this.askUserToolOwning(items);
+    const { items, requestId } = question;
+    const owner = this.askUserToolOwning(items, this.interactionCards.get(`q:${requestId}`)?.questionCallId);
     if (!owner) return false;
-    const tool = owner.child ?? owner.segment.tool;
+    const { tool } = owner;
     if (tool.status === "running" || tool.status === "pending") {
       this.localQuestionVerdicts.set(tool.id, {
         state: verdict.state,
@@ -4464,7 +4468,7 @@ export class SessionAdapter {
         state: verdict.state,
         ...(verdict.answers ? { answers: verdict.answers } : {}),
       };
-      if (owner.child) {
+      if (tool !== owner.segment.tool) {
         this.emitPtcSubCalls(owner.message, owner.segment, owner.segment.tool.subCalls?.indexOf(tool) ?? -1);
       } else {
         this.emitToolSegment(owner.message, owner.segment);
@@ -4474,32 +4478,15 @@ export class SessionAdapter {
     // （例如 `DELEGATED_CALLER`）时工具节点上没有记录，摘掉段就等于把这次提问
     // 从界面上抹掉——宁可留着独立那段。
     if (!tool.question) return false;
-    this.dropPromotedQuestionCard(items);
+    this.dropDecisionCard(segment => segment.kind === "question" && segment.question.requestId === requestId);
     return true;
   }
 
-  /**
-   * 摘掉一条已经由工具节点承载的问卷段。
-   *
-   * 两处都要清：消息流里那一段（`message/upsert` 整条替换，界面照单接收）与
-   * `interactionCards` 里那份副本——后者是 `refold()` 末尾用来补回卡片的，不清的话
-   * 下一次重折又把独立段补回来，同一份问卷就成了两个节点。
-   */
-  private dropPromotedQuestionCard(items: readonly { id: string }[]): void {
-    const wanted = questionKeyOf(items);
-    for (const [id, entry] of [...this.interactionCards]) {
-      if (entry.segment.kind !== "question") continue;
-      if (questionKeyOf(entry.segment.question.items) === wanted) this.interactionCards.delete(id);
-    }
-    for (const message of this.messages) {
-      const index = message.segments.findIndex(
-        (segment) => segment.kind === "question" && questionKeyOf(segment.question.items) === wanted,
-      );
-      if (index < 0) continue;
-      message.segments.splice(index, 1);
-      this.emit({ type: "message/upsert", message: { ...message } });
-      return;
-    }
+  /** 已认领的卡按调用 ID 收场；请求早于工具到达时，才用题目匹配。 */
+  private dropPromotedQuestionCard(tool: ToolCallView): void {
+    if (!this.interactionCards.size) return;
+    this.dropDecisionCard(segment => segment.kind === "question" &&
+      matchesQuestion(tool, segment.question.items, this.interactionCards.get(segment.id)?.questionCallId));
   }
 
   /**
@@ -4524,9 +4511,7 @@ export class SessionAdapter {
       this.resolveQuestion(target.question.requestId, answers);
       return;
     }
-    // 没有待收场的卡：这份答案已经由 `settleTool` 折进对应的工具节点了（记录态的
-    // 唯一落点），不必再记一份「待补建」的答案。
-    if (this.askUserToolOwning(ids.map((id) => ({ id })))) return;
+    // 没有可承载结果的工具记录，也没有待收场的卡；仅供迟到的独立请求使用。
     this.answeredQuestions.set(questionKeyOf(ids.map((id) => ({ id }))), answers);
   }
 
@@ -4552,22 +4537,21 @@ export class SessionAdapter {
     // 提问（题目 id 恰好与前一次重合），那一次该照常建卡接管输入区。
     const key = questionKeyOf(question.items);
     const owner = this.askUserToolOwning(question.items);
-    const owned = owner?.child ? owner.child.question : owner?.segment.tool.question;
-    if (owned && owned.state !== "waiting") {
+    if (owner?.tool.question) {
       this.answeredQuestions.delete(key);
       return;
     }
     // 会话监听已经判定这次提问答过了（服务端重投递 waterfall 与本窗口收到
     // 工具结果有先后）：直接建成「已答完」，别再把输入区占住。
-    const known = this.answeredQuestions.get(key);
+    const known = owner || question.items.some(item => item.intent) ? undefined : this.answeredQuestions.get(key);
     const resolved: QuestionView = known
       ? { ...question, state: "answered", answers: known }
       : question;
-    if (known) this.answeredQuestions.delete(key);
+    this.answeredQuestions.delete(key);
     const message = this.ensureAssistantMessage(Date.now());
     const segment: Segment = { kind: "question", id, question: resolved };
     this.pushSegment(message, segment);
-    this.rememberInteraction(segment, message.id);
+    this.rememberInteraction(segment, message.id, owner?.tool.id);
     this.emit({ type: "message/append", messageId: message.id, segment });
   }
 
@@ -4603,7 +4587,7 @@ export class SessionAdapter {
       // 这组题目由某个 `ask_user_question` 工具节点承载时，记录写进那个节点、这条
       // 独立段退出消息流（用户 2026-09-24 口径：答案与问卷合并成一个节点，而且
       // 重载后工具节点还折得回来）。承载者不在（计划审阅、调用落在窗口外）就照旧。
-      if (this.promoteQuestionToTool(segment.question.items, { state: "answered", answers })) return;
+      if (this.promoteQuestionToTool(segment.question, { state: "answered", answers })) return;
       // 记录「已经答过」也要进那份副本：重折补回来的必须是记录，
       // 不能又变成一张等着答复的卡（见 `interactionCards`）
       this.rememberInteraction(updated, message.id);
@@ -4646,7 +4630,7 @@ export class SessionAdapter {
         const updated = { ...segment, question: { ...segment.question } } as Segment;
         // 与答复同一条口径：工具节点承载的问卷并进那个节点（撤回收场在这里就落定，
         // 随后工具结果回来时按 durable 事实再纠正一次——另一个窗口答完的顺序正是这样）
-        if (this.promoteQuestionToTool(segment.question.items, { state: "cancelled" })) return;
+        if (this.promoteQuestionToTool(segment.question, { state: "cancelled" })) return;
         this.rememberInteraction(updated, message.id);
         this.emit({
           type: "message/segment",

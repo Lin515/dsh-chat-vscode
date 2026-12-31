@@ -21,45 +21,20 @@ import { join } from "node:path";
 import { SessionAdapter } from "../src/dsh/adapter";
 import { PendingInteractions, type HeldInteraction } from "../src/dsh/pendingInteractions";
 import type { MessageView, QuestionAnswerView, Segment } from "../src/shared/chat";
-import type { HostToWebview } from "../src/shared/ipc";
+import { jsonSafeFrame } from "../src/shared/wire";
+import { initialState, reducer } from "../src/webview/state";
 import { resolveInteractions } from "../src/webview/pendingInteraction";
 import { dictionaryFor } from "../src/webview/texts";
 
 const DRAFT = "src/webview/components/Composer.tsx";
 
-/** 把帧折进一份消息列表（与 webview 的 reducer 同一批帧类型，够用即可）。 */
+/** 走实际 JSON 与界面归约路径，保持测试所持消息数组的引用。 */
 function harness() {
   const messages: MessageView[] = [];
-  const adapter = new SessionAdapter((original) => {
-    const frame = structuredClone(original) as HostToWebview;
-    if (frame.type === "messages/reset") {
-      messages.length = 0;
-      messages.push(...frame.messages);
-      return;
-    }
-    if (frame.type === "message/upsert") {
-      const index = messages.findIndex((m) => m.id === frame.message.id);
-      if (index < 0) messages.push(frame.message);
-      else messages[index] = frame.message;
-      return;
-    }
-    if (frame.type === "message/remove") {
-      const index = messages.findIndex((m) => m.id === frame.messageId);
-      if (index >= 0) messages.splice(index, 1);
-      return;
-    }
-    const applySegment = (messageId: string, segment: Segment) => {
-      const target = messages.find((m) => m.id === messageId);
-      if (!target) return;
-      const index = target.segments.findIndex((s) => s.id === segment.id);
-      if (index < 0) target.segments = [...target.segments, segment];
-      else {
-        target.segments = target.segments.slice();
-        target.segments[index] = segment;
-      }
-    };
-    if (frame.type === "message/append") applySegment(frame.messageId, frame.segment);
-    else if (frame.type === "message/segment") applySegment(frame.messageId, frame.segment);
+  let state = initialState;
+  const adapter = new SessionAdapter((frame) => {
+    state = reducer(state, JSON.parse(JSON.stringify(jsonSafeFrame(frame))));
+    messages.splice(0, messages.length, ...state.messages);
   });
   return { adapter, messages };
 }
@@ -388,10 +363,6 @@ console.log("interactionSync: 审批卡摘掉后只剩空壳的消息一并去�
 
   const adapter = readFileSync(join(process.cwd(), "src", "dsh", "adapter.ts"), "utf8");
   assert.ok(/case "approval\/decided":/.test(adapter), "adapter 要消费 approval/decided");
-  assert.ok(
-    /if \(toolName === "ask_user_question"\) this\.applyQuestionAnswers\(text\)/.test(adapter),
-    "adapter 要在问卷工具的结果上取答案",
-  );
 }
 console.log("interactionSync: 宿主侧接线正确 ✓");
 
@@ -984,6 +955,72 @@ console.log("interactionSync: 计划审阅记录行为不变 ✓");
   );
 }
 console.log("interactionSync: 同一组题目 id 的第二次提问不被旧记录挡掉 ✓");
+
+// `run_code` 的子问卷在历史重放末尾才可见，交互卡则独立于日志。
+{
+  const turn = { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } };
+  const root = toolCall("root", "run_code", 2);
+  const data = { rootCallId: "root", parentCallId: "root", subCallId: "ask",
+    name: "ask_user_question", arguments: { questions: ASK_QUESTIONS } };
+  const start = { type: "tool/ptc-dispatch-start", seq: 3, time: 3, data };
+  const answered = { type: "tool/ptc-dispatch", seq: 4, time: 4, data: { ...data,
+    isError: false, content: [{ type: "text", text: askAnswers(ASK_RESULT) }] } };
+  const snapshot = (adapter: SessionAdapter, events: object[]) => adapter.applyFrame({
+    type: "snapshot", cursor: events.length, hasMore: false,
+    records: events.map(event => ({ type: "event", event })),
+  } as never);
+  const running = [turn, root, start];
+  const end = { type: "turn/end", seq: 5, time: 5, data: { turn: 1, reason: { kind: "aborted" } } };
+  const cancelled = { ...answered, data: { ...data, isError: true, content: [],
+    error: { name: "UserQuestionError", code: "ASK_CANCELLED" } } };
+  const record = (messages: MessageView[]) => toolSegmentById(messages, "tool:root")?.tool.subCalls?.[0].question;
+  for (const finish of [answered, cancelled, end]) {
+    for (const replay of [false, true]) {
+      const { adapter, messages } = harness();
+      snapshot(adapter, running);
+      askCard(adapter, "req");
+      assert.strictEqual(resolveInteractions(messages).pending?.kind, "question");
+      if (replay) snapshot(adapter, [...running, finish]);
+      else adapter.applyEvent(finish as never);
+      assert.strictEqual(record(messages)?.state, finish === answered ? "answered" : "cancelled");
+      assert.strictEqual(questionSegment(messages), undefined, "结果、取消和中断无需另等撤回");
+      assert.strictEqual(resolveInteractions(messages).pending, undefined);
+      snapshot(adapter, running);
+      assert.strictEqual(questionSegment(messages), undefined, "重折不能复活已摘的独立卡");
+    }
+  }
+
+  const { adapter, messages } = harness();
+  const first = [...running, answered, toolResult("root", "ok", 5),
+    { ...end, seq: 6, data: { turn: 1, reason: { kind: "completed" } } }];
+  snapshot(adapter, first);
+  const second = [{ ...turn, seq: 7, data: { turn: 2 } }, toolCall("next", "run_code", 8),
+    { ...start, seq: 9, data: { ...data, rootCallId: "next", parentCallId: "next", subCallId: "again" } }];
+  for (const event of second) adapter.applyEvent(event as never);
+  askCard(adapter, "again-req");
+  const assertWaiting = () => {
+    assert.strictEqual(questionSegment(messages)?.question.state, "waiting", "历史结果不能代答新问卷");
+    assert.strictEqual(questionSegment(messages)?.question.answers, undefined);
+    assert.strictEqual(resolveInteractions(messages).pending?.kind, "question");
+  };
+  assertWaiting();
+  snapshot(adapter, [...first, ...second]);
+  assertWaiting();
+  adapter.applyEvent({ ...answered, seq: 10 } as never);
+  assertWaiting();
+  adapter.cancelEvent("again-req");
+  assert.strictEqual(record(messages)?.state, "answered");
+  assert.strictEqual(toolSegmentById(messages, "tool:next")?.tool.subCalls?.[0].question?.state, "cancelled");
+  assert.strictEqual(resolveInteractions(messages).pending, undefined);
+
+  // 请求先到、工具事件尚未到账时，题号相同也不能拿旧题的记录代替新题。
+  const items = ASK_QUESTIONS.map(({ id }) => ({ id, question: "New question", options: [{ label: "Other" }] }));
+  adapter.addQuestion({ requestId: "before-call", items, state: "waiting" });
+  assertWaiting();
+  snapshot(adapter, first);
+  assertWaiting();
+}
+console.log("interactionSync: 子问卷重放、跨轮复用题号、撤回与中断 ✓");
 
 // ---------- 12. 授权意图（`intent.kind = approval`）答复 / 撤回后整段摘卡 ----------
 //
