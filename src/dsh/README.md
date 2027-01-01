@@ -4,7 +4,7 @@
 
 ## 会话主链路
 
-- [controller.ts](<controller.ts>) — 会话域生命周期、IPC 接线、跨视图面板定位、状态合流、单流失败重开与回调身份守卫；`captureWorldFileRequest` 统一捕获执行世界文件请求的连接、会话域、主机世代及可选视图绑定，各入口决定过期后的回帧与附加条件。只读资源仍只按原 URI 的连接身份查找访问器。
+- [controller.ts](<controller.ts>) — 会话域生命周期、IPC 接线、跨视图面板定位、状态合流、单流失败重开与回调身份守卫；`captureWorldFileRequest` 统一捕获执行世界文件请求的连接、会话域、主机世代及可选视图绑定，各入口决定过期后的回帧与附加条件。只读资源仍只按原 URI 的连接身份查找访问器。连接控制面另提供 `controlPanelState` / `refreshControlPanel()`（实际连接、实际地址与三轴事实的只读汇总，强制复核不连接/切换）、`serviceSettingsChanged()`（热配置只改后续启动/连接，不重载、不打断）、`explicitSwitch()`（切换前只读预检、外部归属强复核、运行中任务模态确认、失败保留原连接）、`stopReconnect()`（含已连接态断开本窗）以及 `stopServer()` / `restart()` 的共享影响确认与原生回执；`setToken()` 只在当前目标为外部且同一实际地址（或待认证续连）时重连，其余只保存凭据。
 - [workspaceAccess.ts](<workspaceAccess.ts>) — 单页目录选择、定位、环境写入的路径校验、安装目录覆盖风险的原生确认，以及保存后追加 VS Code 根目录的授权与撤回。
 - [workspaceManager.ts](<workspaceManager.ts>) — 工作区和默认环境镜像、草稿基线校验、目录检查、分步保存与安装目录确认后的单次重试边界。
 - [sessionWorkspaceMembership.ts](<sessionWorkspaceMembership.ts>) — 会话的权威成员优先，新建回执的临时归属、在途成员撤销与回执结算、快照和换流失效。

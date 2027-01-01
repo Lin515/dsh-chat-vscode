@@ -230,7 +230,8 @@ function makeHarness(options: HarnessOptions = {}) {
     probeRunning: async () => ({ supervisorAlive: true, serverAlive: true }),
     probeExternal: async () => {
       externalProbes += 1;
-      return false;
+      // 显式切换外部前会做可达预检：假外部服务默认可达。
+      return true;
     },
     probeUrl: (url: string, target?: string) => {
       probeUrlCalls.push({ url, target });
@@ -1164,8 +1165,11 @@ for (const ownership of ["self", "peer"] as const) {
   );
 }
 
-// ---------- 8g. setToken 尚无 target 且选路为外部：同一外部端点只问一次，不误授权其它目标 ----------
-{
+// ---------- 8g. setToken 尚无 target：只校验保存凭据，不自动连任何目标（用户 2027 口径） ----------
+for (const [label, externalReachable] of [
+  ["外部可达", true],
+  ["外部不可达、内部已就绪", false],
+] as const) {
   resetWarnings();
   allowWarningByDefault();
   const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
@@ -1175,59 +1179,26 @@ for (const ownership of ["self", "peer"] as const) {
   h.internals.facts.internalRunning = true;
   h.internals.facts.internalReady = true;
   h.internals.facts.internalConfigured = true;
-  h.internals.facts.externalReachable = true;
-  const pending = h.controller.setToken();
-  await waitFor(() => h.ensureCalls.length === 1, "setToken 按选路重连外部");
-  check(
-    "尚无 target 且内部已就绪时，优先重连可达的外部端点",
-    h.ensureCalls[0].target === "external" && h.ensureCalls[0].start === true,
-    JSON.stringify(h.ensureCalls[0]),
-  );
-  h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
-  await pending;
+  h.internals.facts.externalReachable = externalReachable;
+  const key = `dshChat.session.${EXTERNAL_HTTP}`;
+  await h.controller.setToken();
   await flush();
-  const consent = h.internals.consent();
   check(
-    "验证成功后立即同外部端点重连复用本次许可：只问一次",
-    warningCalls.length === 1 && h.internals.connection === "connected" && h.clients.length === 2,
-    `warnings=${warningCalls.length} clients=${h.clients.length} ${h.internals.connection}`,
+    `8g ${label}：尚无目标时令牌校验成功只保存会话凭据，不按选路自动连接`,
+    h.secretStore.get(key) === "issued-cookie" &&
+      h.ensureCalls.length === 0 &&
+      h.internals.connection === "stopped" &&
+      h.internals.target === undefined &&
+      h.clients.length === 1 &&
+      h.clients[0].disposed === 1,
+    `secret=${String(h.secretStore.get(key))} ensures=${h.ensureCalls.length} ${h.internals.connection} clients=${h.clients.length}`,
   );
   check(
-    "交接的许可只覆盖已选外部端点，不授权内部或其它外部 origin",
-    consent.isAuthorized({ target: "external", origin: "http://external.example" }) &&
-      !consent.isAuthorized({ target: "internal", origin: "http://external.example" }) &&
-      !consent.isAuthorized({ target: "external", origin: "http://other.example" }),
-  );
-}
-
-{
-  resetWarnings();
-  allowWarningByDefault();
-  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
-  h.internals.promptForToken = async () => "entered";
-  h.internals.target = undefined;
-  h.internals.connection = "stopped";
-  h.internals.facts.internalRunning = true;
-  h.internals.facts.internalReady = true;
-  h.internals.facts.internalConfigured = true;
-  h.internals.facts.externalReachable = false;
-  const pending = h.controller.setToken();
-  await waitFor(() => h.ensureCalls.length === 1, "setToken 按选路重连内部");
-  check(
-    "尚无 target 且最近一次外部探测不可达时，重连已就绪的内部端点",
-    h.ensureCalls[0].target === "internal",
-    JSON.stringify(h.ensureCalls[0]),
-  );
-  h.resolveEnsure(0, INTERNAL_HTTPS_INFO);
-  await pending;
-  await flush();
-  const consent = h.internals.consent();
-  check(
-    "选路不是外部时不把外部明文许可写入连接账本",
+    `8g ${label}：只问一次明文确认，未把许可写入任何连接账本`,
     warningCalls.length === 1 &&
-      !consent.isAuthorized({ target: "external", origin: "http://external.example" }) &&
-      !consent.isAuthorized({ target: "internal", origin: "http://external.example" }),
-    `warnings=${warningCalls.length} external=${consent.isAuthorized({ target: "external", origin: "http://external.example" })} internal=${consent.isAuthorized({ target: "internal", origin: "http://external.example" })}`,
+      !h.internals.consent().isAuthorized({ target: "external", origin: "http://external.example" }) &&
+      !h.internals.consent().isAuthorized({ target: "internal", origin: "http://external.example" }),
+    `warnings=${warningCalls.length}`,
   );
 }
 

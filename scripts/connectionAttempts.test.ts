@@ -24,12 +24,17 @@ import type { DshClient } from "../src/dsh/client";
 import type { ConnectionRound } from "../src/dsh/connectionAttempts";
 import { jsonSafeFrame, mergeWirePatch } from "../src/shared/wire";
 import { UNRESPONSIVE_AFTER_MISSES } from "../src/dsh/serverLiveness";
+import { setWarningResponder } from "./vscodeTestStub";
 
 const { ChatController } = await import("../src/dsh/controller");
 const { createConnectionAttempts } = await import("../src/dsh/connectionAttempts");
 const { DshApiError, DshAuthError, DshLoginUnavailableError } = await import("../src/dsh/client");
 const { DshTlsError } = await import("../src/dsh/transport");
 const { WaitCancelledError } = await import("../src/dsh/supervisorManager");
+
+// 停止/重启/有任务时切换的模态确认统一在 controller：这里自动点唯一的确认按钮。
+// 明文 HTTP 的授权确认有两个以上按钮，不在本文件里，仍由默认取消处理。
+setWarningResponder((call) => (call.options?.modal === true && call.items.length === 1 ? call.items[0] : undefined));
 
 type StopCall = { release?: boolean; cancelWait?: boolean; askSupervisor?: boolean };
 
@@ -194,7 +199,8 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   let teardowns = 0;
   let nextHold: Promise<void> | undefined;
   let probeUrlImpl: (url: string, target?: string) => Promise<boolean> = async () => true;
-  let probeExternalImpl: () => Promise<boolean> = async () => false;
+  // 显式切换外部前会做可达预检：默认让假外部服务可达，避免换目标用例被预检拦下。
+  let probeExternalImpl: () => Promise<boolean> = async () => true;
   let statusInfo: unknown;
   let connected = false;
   let restartImpl: (options: { target?: string }) => Promise<unknown> = async () => undefined;

@@ -221,6 +221,10 @@ interface Harness {
   pendingDesktopProbes(): number;
   /** 外部 HTTP 探测被执行了几次。 */
   externalProbeCalls(): number;
+  /** 每次 `probeRunning()` 收到的参数（归属复核 cached/force 的判据）。 */
+  probeRunningCalls: unknown[];
+  /** 改内部是否占用外部地址（模拟内部退场、其它外部服务接管同一端口）。 */
+  setExternalIsInternal(value: boolean): void;
   resolveEnsure(index: number, info: unknown): void;
   setSupervisorAlive(value: boolean): void;
   /** 只改内部服务端口是否 TCP 可达，不改守护进程存活。 */
@@ -297,6 +301,8 @@ function makeHarness(
   let desktopProbeHoldAfter: number | undefined;
   const desktopProbeGates: Deferred[] = [];
   let externalProbeCount = 0;
+  let externalIsInternal = options.externalIsInternal === true;
+  const probeRunningCalls: unknown[] = [];
   const probeGates: Deferred[] = [];
   let desktopAttachable = options.desktopAttachable === true;
   let desktopCached = false;
@@ -310,15 +316,16 @@ function makeHarness(
     externalUrl: options.externalUrl,
     commandConfigured: options.commandConfigured ?? true,
     desktopConfigured,
-    async probeRunning() {
+    async probeRunning(probeOptions?: unknown) {
       probeCount += 1;
+      probeRunningCalls.push(probeOptions);
       if (holdNextProbe) {
         holdNextProbe = false;
         const gate = deferred();
         probeGates.push(gate);
         await gate.promise;
       }
-      return { hasState: supervisorAlive, supervisorAlive, serverAlive, starting: false, externalIsInternal: options.externalIsInternal };
+      return { hasState: supervisorAlive, supervisorAlive, serverAlive, starting: false, externalIsInternal };
     },
     async probeExternal() {
       externalProbeCount += 1;
@@ -394,6 +401,10 @@ function makeHarness(
     probeCalls: () => probeCount,
     pendingDesktopProbes: () => desktopProbeGates.length,
     externalProbeCalls: () => externalProbeCount,
+    probeRunningCalls,
+    setExternalIsInternal(value: boolean) {
+      externalIsInternal = value;
+    },
     resolveEnsure(index: number, info: unknown) {
       const ownership = (info as { ownership?: unknown } | undefined)?.ownership;
       connected = ownership === "self" || ownership === "peer";
@@ -1194,7 +1205,7 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
   void h.controller.connectExternal();
   await settle();
   check("命令面板不能绕过外部停用状态", h.ensureCalls.length === 0 && !h.internals.target);
-  options.externalIsInternal = false;
+  h.setExternalIsInternal(false);
   h.setSupervisorAlive(false);
   await h.heartbeat();
   check("其它程序接管端口后恢复外部入口，不自动换目标",
@@ -1267,7 +1278,8 @@ for (const disconnected of [false, true]) {
   const label = disconnected ? "断线重连" : "已连接";
   const oldCookie = `dsh-desktop-cookie-issued-${disconnected ? "retry" : "connected"}-switch`;
   const renewedCookie = `dsh-desktop-cookie-for-external-${disconnected ? "retry" : "connected"}`;
-  const h = await connectedDesktopHarness(oldCookie, { externalUrl: "http://127.0.0.1:7777/" });
+  // 切换预检要求外部地址可达：这里让匿名探活成功，才能进入真正的切换（旧桌面探测迟到）。
+  const h = await connectedDesktopHarness(oldCookie, { externalUrl: "http://127.0.0.1:7777/", probeExternal: async () => true });
   const oldClient = h.clients[0];
   if (disconnected) { oldClient.emit("disconnected"); await settle(12); }
   h.setDesktopCookie(renewedCookie);
@@ -1345,6 +1357,134 @@ for (const disconnected of [false, true]) {
   h.controller.dispose();
   await settle(2);
 }
+// ---------- 十七、F1：配置与归属分离；内部退出、外部接管后不因旧缓存拒连 ----------
+{
+  const externalReachable = true;
+  const h = makeHarness({
+    supervisorAlive: true,
+    serverAlive: true,
+    externalUrl: "http://127.0.0.1:3080/",
+    externalIsInternal: true,
+    desktopConfigured: true,
+    desktopAttachable: true,
+    probeExternal: async () => externalReachable,
+  });
+  const activation = h.controller.autoConnect(true);
+  await settle(2);
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await activation;
+  await settle();
+  check(
+    "F1 前置：内部占用外部地址时连内部，外部入口停用",
+    h.internals.connection === "connected" && h.controller.connectTarget === "internal" && h.internals.facts.externalConfigured === false,
+    `connection=${h.internals.connection} target=${h.controller.connectTarget} externalConfigured=${h.internals.facts.externalConfigured}`,
+  );
+  // 用户显式切到桌面端
+  const switching = h.controller.connectDesktop();
+  await settle(2);
+  h.resolveEnsure(1, { baseUrl: "http://127.0.0.1:7777/", cookie: "desktop-cookie", ownership: "desktop" });
+  await switching;
+  await settle(20);
+  check(
+    "F1 前置：已切到桌面端（内部仍占着外部地址）",
+    h.controller.connectTarget === "desktop" && h.internals.connection === "connected",
+    `target=${h.controller.connectTarget} connection=${h.internals.connection}`,
+  );
+  // 内部退场、其它外部服务接管原 3080
+  h.setSupervisorAlive(false);
+  h.setServerAlive(false);
+  h.setExternalIsInternal(false);
+  const desktopClient = h.internals.client;
+  const ensuresBefore = h.ensureCalls.length;
+  const hasRefresh = typeof (h.controller as unknown as { refreshControlPanel?: () => Promise<void> }).refreshControlPanel === "function";
+  if (hasRefresh) await h.controller.refreshControlPanel();
+  await settle(6);
+  const state = (h.controller as unknown as { controlPanelState?: { externalIsInternal: boolean; externalReachable: boolean } }).controlPanelState;
+  check(
+    "F1 打开/刷新面板强制复核归属：内部退出、外部接管后 externalIsInternal=false、外部可达",
+    hasRefresh && state?.externalIsInternal === false && state?.externalReachable === true,
+    JSON.stringify(state),
+  );
+  check(
+    "F1 刷新只读：不新增 ensure、不改目标、不打断桌面连接",
+    h.ensureCalls.length === ensuresBefore && h.controller.connectTarget === "desktop" &&
+      h.internals.connection === "connected" && desktopClient !== undefined && desktopClient.disposed === 0 && h.internals.client === desktopClient,
+    `ensure=${JSON.stringify(h.ensureCalls)} target=${h.controller.connectTarget} connection=${h.internals.connection}`,
+  );
+  const connect = h.controller.connectExternal();
+  await settle(6);
+  check(
+    "F1 显式连接外部不再被旧归属缓存拒绝（发出外部 ensure）",
+    h.ensureCalls.length === ensuresBefore + 1 && h.ensureCalls[ensuresBefore]?.target === "external",
+    JSON.stringify(h.ensureCalls),
+  );
+  h.resolveEnsure(ensuresBefore, { baseUrl: "http://127.0.0.1:3080/", ownership: "external" });
+  await connect;
+  await settle();
+  check(
+    "F1 外部接管后成功连上外部，实际地址不是配置冒充",
+    h.controller.connectTarget === "external" && h.internals.connection === "connected" &&
+      (h.controller as unknown as { controlPanelState?: { target?: string; baseUrl?: string } }).controlPanelState?.baseUrl === "http://127.0.0.1:3080",
+    `target=${h.controller.connectTarget} connection=${h.internals.connection} state=${JSON.stringify((h.controller as unknown as { controlPanelState?: unknown }).controlPanelState)}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+// F1b：从未选过目标（autoConnect 关闭、旧事实缓存外部被内部占用）时，显式连接外部也必须先复核归属。
+{
+  const externalReachable = true;
+  const h = makeHarness({
+    supervisorAlive: false,
+    serverAlive: false,
+    externalUrl: "http://127.0.0.1:3080/",
+    externalIsInternal: true,
+    probeExternal: async () => externalReachable,
+  });
+  await h.controller.autoConnect(false);
+  check("F1b 前置：外部被内部分配占用，外部入口停用", !h.internals.facts.externalConfigured && h.externalProbeCalls() === 0);
+  h.setExternalIsInternal(false);
+  const connecting = h.controller.connectExternal();
+  await settle(6);
+  check(
+    "F1b 无目标时显式连接外部强制复核归属后发起连接",
+    h.ensureCalls.length === 1 && h.ensureCalls[0]?.target === "external",
+    JSON.stringify(h.ensureCalls),
+  );
+  h.resolveEnsure(0, { baseUrl: "http://127.0.0.1:3080/", ownership: "external" });
+  await connecting;
+  await settle();
+  check("F1b 外部接管后连上外部", h.internals.connection === "connected" && h.controller.connectTarget === "external");
+  h.controller.dispose();
+  await settle(2);
+}
+
+// ---------- 十八、已连接态的「断开本窗口」：只交还本窗，不请求后台停止 ----------
+{
+  const h = makeHarness({ supervisorAlive: true, serverAlive: true });
+  const activation = h.controller.autoConnect(true);
+  await settle(2);
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await activation;
+  await settle();
+  const client = h.internals.client;
+  check("前置：已连接内部", h.internals.connection === "connected" && client !== undefined);
+  const stopsBefore = h.stopCalls.length;
+  h.controller.stopReconnect();
+  await settle(6);
+  check(
+    "已连接态断开本窗口：收掉当前客户端、回按钮态、置闸不再自动重连，只交还本窗占用",
+    h.internals.connection === "stopped" && h.internals.client === undefined && client!.disposed >= 1 &&
+      !h.internals.attempts.autoReconnect && !h.internals.attempts.retryable &&
+      h.stopCalls.length === stopsBefore + 2 && h.stopCalls[stopsBefore]?.cancelWait === true &&
+      h.stopCalls[stopsBefore + 1]?.release === true && h.stopCalls[stopsBefore + 1]?.askSupervisor !== true,
+    `connection=${h.internals.connection} disposed=${client?.disposed} auto=${h.internals.attempts.autoReconnect} stops=${JSON.stringify(h.stopCalls)}`,
+  );
+  check("断开后不新增 ensure、不拉起任何东西", h.ensureCalls.length === 1, JSON.stringify(h.ensureCalls));
+  h.controller.dispose();
+  await settle(2);
+}
+
 if (failures > 0) {
   console.error(`\n✗ 自动连接只在扩展启动时做一次：${failures} 项未通过`);
   process.exitCode = 1;

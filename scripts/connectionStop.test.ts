@@ -123,7 +123,7 @@ function check(label: string, ok: boolean, detail = ""): void {
   check(
     "stopServer 用共享判据门禁（内部目标 + 已配置命令 + 实际控制连接），通过后交给无参 `stopInternal()`",
     stopBody.includes('this.internalAction !== "stop"') &&
-      /return this\.attempts\.stopInternal\(\)/u.test(stopBody) &&
+      /this\.attempts\.stopInternal\(\)/u.test(stopBody) &&
       !/stopInternal\([^)]/u.test(stopBody),
     "失效调用必须是纯 no-op：不转发非内部目标的停止请求，不改等待 / 客户端 / 目标",
   );

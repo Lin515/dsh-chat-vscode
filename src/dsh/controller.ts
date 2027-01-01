@@ -1955,6 +1955,16 @@ export class ChatController implements vscode.Disposable {
   private connectionDetail: string | undefined;
   /** 上次连接因缺少/拒绝令牌失败：界面据此给出「输入令牌」入口（本窗口的鉴权状态）。 */
   private needsToken = false;
+  /** 外部地址是否由本组内部服务占用（归属结论，与配置分开；只读探测维护）。 */
+  private externalIsInternal = false;
+  /** 归属结论对应的外部配置地址：地址一变旧结论立即作废，必须重新复核。 */
+  private ownershipExternalUrl: string | undefined;
+  /** 只读探测世代号：新探测或配置变化后，迟到的旧结果一律丢弃。 */
+  private probeSerial = 0;
+  /** 强制复核在飞的探测数：缓存心跳在它期间不启动、不覆盖它的结论。 */
+  private forceProbesInFlight = 0;
+  /** 显式控制动作在飞计数（controlPanelState.busy 的判据）。 */
+  private controlActions = 0;
   /** 仅供外部登录 503 后向原地址重试一次；不落盘，不跨停止或显式换目标。 */
   private loginRetry?: { baseUrl: string; token: string };
   /** 心跳触发的共享后台切换正在跑（去重，见 `reconnectPeer`）。 */
@@ -2231,8 +2241,10 @@ export class ChatController implements vscode.Disposable {
    * 钩子只负责叫起这一轮，结论由这里自己消化。
    */
   private async handleHeartbeat(): Promise<void> {
-    const facts = await this.probeFacts();
-    this.setFacts(facts);
+    // 正常心跳只做缓存归属复核（管理器按世代/地址/配置键缓存，不每拍查进程树）；
+    // 强制复核（打开/刷新面板、配置变化、显式连接外部、设置令牌）会作废迟到的缓存结果。
+    if (!(await this.applyFactsProbe({ ownership: "cached" }, 1))) return;
+    const facts = this.facts;
     // 发起重启的窗口由 restart 等待新端点。心跳仍刷新探测结果，但不能抢先接回旧地址。
     if (this.target?.restarting) return;
     if (this.connection === "connected") {
@@ -2376,17 +2388,28 @@ export class ChatController implements vscode.Disposable {
    * `desktopRunning`（认人成功，只给按钮文案用）与 `desktopAttachable`（鉴权也通过，
    * 选路看它）。
    */
-  private async probeFacts(): Promise<TargetFacts> {
-    // 新启动的内部服务可能刚占用了外部地址。确认重合后，连接期间沿用结论，
-    // 不在每次心跳查进程树；断开后重新核实，允许真正的外部服务接管原地址。
-    const checkExternal = this.connection !== "connected" || (this.target?.kind === "internal" && this.facts.externalConfigured);
-    const snapshot = await this.server.probeRunning(checkExternal);
-    if (snapshot.externalIsInternal && this.facts.externalConfigured) {
+  private async probeFacts(options: {
+    ownership?: "cached" | "force";
+    /** 已连接时也做一次匿名外部可达探测（打开/刷新面板与配置变化用）；正常心跳不传。 */
+    probeExternalWhenConnected?: boolean;
+    /** 桌面端发现是否强制重探（只有显式刷新传 force）。 */
+    desktop?: "cached" | "force";
+  } = {}): Promise<{ facts: TargetFacts; externalIsInternal: boolean }> {
+    // 归属由管理器按「目录 + 外部地址 + 内部世代 + 端点」缓存：正常心跳传 cached（键不变时
+    // 不查进程树）；打开/刷新面板、配置变化、显式连接外部与设置令牌前传 force 复核。
+    const ownership = options.ownership ?? "cached";
+    // 管理器新签名接受选项对象；旧管理器/旧测试假件只有布尔参数，运行时按对象传入。
+    const snapshot = await (this.server.probeRunning as (arg?: unknown) => ReturnType<SupervisorManager["probeRunning"]>)({
+      checkExternal: true,
+      ownership,
+    });
+    const externalIsInternal = snapshot.externalIsInternal === true;
+    const configuredByUser = this.server.externalUrl !== undefined;
+    if (externalIsInternal && configuredByUser) {
       this.log("[connect] 外部地址由本组内部守护进程管理，不作为独立的外部目标");
     }
-    const externalConfigured = checkExternal
-      ? this.server.externalUrl !== undefined && !snapshot.externalIsInternal
-      : this.facts.externalConfigured;
+    // 配置与归属分开：externalConfigured 只表示「当前可用作独立外部目标」。
+    const externalConfigured = configuredByUser && !externalIsInternal;
     let externalReachable = externalConfigured && this.facts.externalReachable;
     let externalTlsReason = externalConfigured ? this.facts.externalTlsReason : undefined;
     // 只在"已经选了外部、且当前错误详情就是 TLS 标记"时暂停打同一个不受信端点。判据
@@ -2397,7 +2420,11 @@ export class ChatController implements vscode.Disposable {
       this.connection === "error" &&
       this.target?.kind === "external" &&
       isTlsConnectionDetail(this.connectionDetail);
-    if (externalConfigured && this.connection !== "connected" && !externalProbeSuspended) {
+    if (
+      externalConfigured &&
+      (this.connection !== "connected" || options.probeExternalWhenConnected === true) &&
+      !externalProbeSuspended
+    ) {
       try {
         externalReachable = await this.server.probeExternal();
         // 证书错误一旦明确，普通网络抖动（false）不能把它抹掉；只有真正拿到 HTTP 应答才清。
@@ -2420,25 +2447,141 @@ export class ChatController implements vscode.Disposable {
     const desktopConfigured = this.server.desktopConfigured;
     let desktopRunning = this.facts.desktopRunning;
     let desktopAttachable = this.facts.desktopAttachable;
-    if (desktopConfigured && this.connection !== "connected") {
-      const probe = await this.server.probeDesktop(false);
+    if (desktopConfigured && (this.connection !== "connected" || options.desktop === "force")) {
+      const probe = await this.server.probeDesktop(options.desktop === "force");
       desktopRunning = probe.kind !== "not-running";
       desktopAttachable = probe.kind === "attached";
     }
     return {
-      // 没配启动命令 = 没有内部那一轴，**恒为假**（探测层已经短路，这里是第二道：
-      // 界面据此不给那两颗按钮，选路据此不选内部）
-      internalRunning: this.server.commandConfigured && snapshot.supervisorAlive,
-      internalReady:
-        this.server.commandConfigured && snapshot.supervisorAlive && snapshot.serverAlive,
-      internalConfigured: this.server.commandConfigured,
-      externalConfigured,
-      externalReachable,
-      desktopConfigured,
-      desktopRunning,
-      desktopAttachable,
-      externalTlsReason,
+      externalIsInternal,
+      facts: {
+        // 没配启动命令 = 没有内部那一轴，**恒为假**（探测层已经短路，这里是第二道：
+        // 界面据此不给那两颗按钮，选路据此不选内部）
+        internalRunning: this.server.commandConfigured && snapshot.supervisorAlive,
+        internalReady:
+          this.server.commandConfigured && snapshot.supervisorAlive && snapshot.serverAlive,
+        internalConfigured: this.server.commandConfigured,
+        externalConfigured,
+        externalReachable,
+        desktopConfigured,
+        desktopRunning,
+        desktopAttachable,
+        externalTlsReason,
+      },
     };
+  }
+
+  /** 一次只读探测的世代与事实来源：迟到结果按此核对后丢弃。 */
+  private beginFactsProbe(): {
+    serial: number;
+    externalUrl: string | undefined;
+    generation: string | undefined;
+    target: DshTarget | undefined;
+    connection: string;
+  } {
+    this.probeSerial += 1;
+    return {
+      serial: this.probeSerial,
+      externalUrl: this.server.externalUrl,
+      generation: this.server.generation,
+      target: this.target?.kind,
+      connection: this.connection,
+    };
+  }
+
+  /** 这趟探测的结论还属于当前配置、目标、连接与内部世代吗。 */
+  private factsProbeCurrent(owner: ReturnType<ChatController["beginFactsProbe"]>): boolean {
+    if (this.disposed) return false;
+    return (
+      owner.serial === this.probeSerial &&
+      owner.externalUrl === this.server.externalUrl &&
+      owner.generation === this.server.generation &&
+      owner.target === this.target?.kind &&
+      owner.connection === this.connection
+    );
+  }
+
+  /**
+   * 跑一趟只读探测，并在结论仍属于当前配置/目标/世代时应用。绝不连接、启动、切换或接管。
+   *
+   * 返回 false = 迟到、被更新的探测取代，或强复核在飞；调用方不得据此改状态。
+   * 强制复核启动时递增世代，使更早的缓存心跳结果作废；它自己期间缓存心跳直接跳过。
+   */
+  private async applyFactsProbe(
+    options: {
+      ownership?: "cached" | "force";
+      probeExternalWhenConnected?: boolean;
+      desktop?: "cached" | "force";
+    } = {},
+    attempts = 1,
+  ): Promise<boolean> {
+    const forced = options.ownership === "force";
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (!forced && this.forceProbesInFlight > 0) return false;
+      if (forced) this.forceProbesInFlight += 1;
+      const owner = this.beginFactsProbe();
+      try {
+        let outcome: { facts: TargetFacts; externalIsInternal: boolean };
+        try {
+          outcome = await this.probeFacts(options);
+        } catch (error) {
+          this.log(`[connect] 三轴探测失败：${this.describeError(error)}`);
+          return false;
+        }
+        if (!this.factsProbeCurrent(owner)) continue;
+        this.externalIsInternal = outcome.externalIsInternal;
+        this.ownershipExternalUrl = owner.externalUrl;
+        this.setFacts(outcome.facts);
+        return true;
+      } finally {
+        if (forced) this.forceProbesInFlight = Math.max(0, this.forceProbesInFlight - 1);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 强制只读复核外部地址是否仍由本组内部服务占用（显式连接外部 / 设置令牌 / 配置变化前用）。
+   * 返回 true/false 为复核结论；undefined = 期间地址/世代/目标又变了或探测失败，调用方应放弃。
+   */
+  private async refreshOwnershipNow(): Promise<boolean | undefined> {
+    this.forceProbesInFlight += 1;
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const owner = this.beginFactsProbe();
+        let snapshot: Awaited<ReturnType<SupervisorManager["probeRunning"]>>;
+        try {
+          // 管理器只认布尔或选项：这里传选项对象要求强制重算归属，绝不用缓存拒连。
+          snapshot = await (this.server.probeRunning as (arg: unknown) => ReturnType<SupervisorManager["probeRunning"]>)({
+            checkExternal: true,
+            ownership: "force",
+          });
+        } catch (error) {
+          this.log(`[connect] 外部归属复核失败：${this.describeError(error)}`);
+          return undefined;
+        }
+        if (!this.factsProbeCurrent(owner)) continue;
+        const owned = snapshot.externalIsInternal === true;
+        const internalConfigured = this.server.commandConfigured;
+        const configured = owner.externalUrl !== undefined;
+        this.externalIsInternal = owned;
+        this.ownershipExternalUrl = owner.externalUrl;
+        this.setFacts({
+          ...this.facts,
+          internalConfigured,
+          internalRunning: internalConfigured && snapshot.supervisorAlive,
+          internalReady: internalConfigured && snapshot.supervisorAlive && snapshot.serverAlive,
+          desktopConfigured: this.server.desktopConfigured,
+          externalConfigured: configured && !owned,
+          externalReachable: configured && !owned && this.facts.externalReachable,
+          externalTlsReason: configured && !owned ? this.facts.externalTlsReason : undefined,
+        });
+        return owned;
+      }
+      return undefined;
+    } finally {
+      this.forceProbesInFlight = Math.max(0, this.forceProbesInFlight - 1);
+    }
   }
 
   /**
@@ -4771,7 +4914,7 @@ export class ChatController implements vscode.Disposable {
    * 「重新建立会话」——用户只需在令牌刷新后输一次。
    */
   async setToken(): Promise<void> {
-    const baseUrl = this.facts.externalConfigured ? this.server.externalUrl : undefined;
+    const baseUrl = this.server.externalUrl;
     if (!baseUrl) {
       void vscode.window.showInformationMessage(
         vscode.l10n.t(
@@ -4785,6 +4928,17 @@ export class ChatController implements vscode.Disposable {
     const lifecycle = this.consent().revision;
     const stale = () =>
       this.disposed || this.consent().revision !== lifecycle || !this.facts.externalConfigured || this.server.externalUrl !== baseUrl;
+    // 设置令牌前强制复核外部归属：地址此刻由本组内部服务占用时，不把外部令牌发给它。
+    const ownedBeforePrompt = await this.withControlAction(() => this.refreshOwnershipNow());
+    if (this.disposed) return;
+    if (this.server.externalUrl !== baseUrl) {
+      this.log("[auth] 归属复核期间外部地址已变化：放弃这次手动令牌校验");
+      return;
+    }
+    if (ownedBeforePrompt !== false) {
+      this.log("[auth] 外部地址当前由本组内部服务占用或归属未复核完成：不进行外部令牌校验");
+      return;
+    }
     const entered = await this.promptForToken(baseUrl, this.needsToken);
     if (!entered) return;
     if (stale()) {
@@ -4854,18 +5008,26 @@ export class ChatController implements vscode.Disposable {
     }
     // 显式确认与校验都成功，且仍是同一外部目标 / 生命周期 / 端点：把本次许可交给随后
     // 立即发起的同端点重连复用；失败、取消、过期与其它目标都不写连接许可。
-    // 尚无粘性目标（autoConnect 关闭）时按即刻选路结果判断：只有随后确实连外部才交接，
-    // 不能把这次外部确认写进内部或其它目标的许可。
-    const reconnectTarget = this.target?.kind ?? this.preferredTarget();
-    if (risk && reconnectTarget === "external") {
+    // 只有当前目标就是外部且实际客户端地址与本次校验地址相同（或尚无客户端、处于待认证
+    // 续连）才重连；其它目标或已换到别处的外部连接只保存凭据，绝不打断现有连接。
+    const reconnectToExternal =
+      this.target?.kind === "external" && (this.client === undefined || sameEndpoint(this.client.baseUrl, baseUrl));
+    if (risk && reconnectToExternal) {
       this.consent().grantExplicit(risk, baseUrl, lifecycle);
+    }
+    if (!reconnectToExternal) {
+      this.log("[auth] 令牌已校验并保存：当前目标或实际外部地址不同，不重连、不打断现有连接");
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t("Token verified and saved. The current connection was not changed."),
+      );
+      return;
     }
 
     // 已建立的连接带着旧会话，重新走一遍连接流程（**用户显式动作**：允许拉起后台）
     // 收跟随流 + 收客户端是同一个动作（顺序由 `ConnectionAttempts.detach` 定）
     this.attempts.detach();
     this.connection = "connecting";
-    await this.ensureConnected({ start: true });
+    await this.ensureConnected({ start: true, target: "external" });
   }
 
   private setNeedsToken(needed: boolean): void {
@@ -5565,6 +5727,17 @@ export class ChatController implements vscode.Disposable {
       this.log("[server] 本窗口无权重启内部 DSH，忽略请求");
       return;
     }
+    // 重启会中断所有共用这套内部 DSH 的窗口：始终先模态确认（取消静默返回，不当作无权/失败）。
+    const confirmed = await this.withControlAction(() => this.confirmRestartInternal());
+    if (!confirmed) {
+      this.log("[server] 用户取消重启内部 DSH");
+      return;
+    }
+    if (this.internalAction !== "stop") {
+      this.log("[server] 重启确认期间已失去内部 DSH 控制连接，取消重启");
+      return;
+    }
+    await this.withControlAction(async () => {
     this.userChoseConnection = true;
     const restartTarget = { kind: "internal" as const, mayStart: true, restarting: true };
     this.target = restartTarget;
@@ -5600,7 +5773,10 @@ export class ChatController implements vscode.Disposable {
       }
       // 只清理本次重启的等待提示，不覆盖管理器已发出的具体错误。
       if (this.connection === "connecting") this.setConnection("connecting");
-      throw error;
+      void vscode.window.showErrorMessage(
+        vscode.l10n.t("Could not restart the internal DSH: {0}", resolveForVsCode(this.describeError(error))),
+      );
+      return;
     } finally {
       restartTarget.restarting = false;
     }
@@ -5623,6 +5799,7 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     vscode.window.showInformationMessage(vscode.l10n.t("The DSH server has been restarted."));
+    });
   }
 
   /** 服务器状态变化时同步给界面。 */
@@ -5793,12 +5970,20 @@ export class ChatController implements vscode.Disposable {
     this.attempts.reopen();
     // 激活期的这一轮同样先作废可能还在飞的那一轮：只此一次，旧轮的结果不许再写状态
     this.attempts.retarget();
-    const facts = await this.probeFacts();
+    const owner = this.beginFactsProbe();
+    const outcome = await this.probeFacts({ ownership: "force", desktop: "force" });
     if (!this.activationConnectStillWanted()) {
       this.log("[connect] 探测期间用户已经自己动过连接，激活期的自动选路让位");
       return;
     }
-    this.setFacts(facts);
+    if (!this.factsProbeCurrent(owner)) {
+      this.log("[connect] 激活期探测期间配置、目标或连接已变化，迟到的选路结论丢弃");
+      return;
+    }
+    this.externalIsInternal = outcome.externalIsInternal;
+    this.ownershipExternalUrl = owner.externalUrl;
+    this.setFacts(outcome.facts);
+    const facts = outcome.facts;
     if (!autoConnect) {
       this.target = undefined;
       this.attempts.markRetry(false);
@@ -5900,16 +6085,12 @@ export class ChatController implements vscode.Disposable {
    * （`supervisor/main.ts`），扩展只要连上它的 socket 并等就绪（见 `bringUpWith`）。
    */
   async startInternal(): Promise<void> {
-    if (!this.internalAxisExists("启动内部 DSH")) return;
-    this.beginConnect("internal", true, "starting");
-    await this.ensureConnected({ start: true, target: "internal" });
+    await this.explicitSwitch("internal", true, "starting", "启动内部 DSH");
   }
 
   /** 「连接内部 DSH」：有就接上、没有就起一套——与「启动内部 DSH」同一套逻辑（见上）。 */
   async connectInternal(): Promise<void> {
-    if (!this.internalAxisExists("连接内部 DSH")) return;
-    this.beginConnect("internal", true, "connecting");
-    await this.ensureConnected({ start: true, target: "internal" });
+    await this.explicitSwitch("internal", true, "connecting", "连接内部 DSH");
   }
 
   /**
@@ -5934,18 +6115,7 @@ export class ChatController implements vscode.Disposable {
    * 把界面留在按钮态——而不是随便找个别的东西连。
    */
   async connectExternal(): Promise<void> {
-    if (!this.facts.externalConfigured && this.server.externalUrl !== undefined) {
-      this.log("[connect] 外部地址由当前内部守护进程管理，忽略连接外部的请求");
-      return;
-    }
-    if (this.server.externalUrl === undefined) {
-      this.log("[connect] 没有配置 dshChat.url，「连接外部 DSH」无从连起");
-      this.attempts.markRetry(false);
-      this.setConnection("stopped");
-      return;
-    }
-    this.beginConnect("external", false, "connecting");
-    await this.ensureConnected({ start: false, target: "external" });
+    await this.explicitSwitch("external", false, "connecting", "连接外部 DSH");
   }
 
   /**
@@ -5957,26 +6127,247 @@ export class ChatController implements vscode.Disposable {
    * 没发生"。**扩展不关停桌面端**：它的进程生死归它自己（见 `docs/design-desktop.md`）。
    */
   async startDesktop(): Promise<void> {
-    if (!this.server.desktopConfigured) {
-      this.log("[connect] 没有配置 dshChat.desktopExecutable，「启动 DSH 桌面端」无从拉起");
-      this.attempts.markRetry(false);
-      this.setConnection("stopped");
-      return;
-    }
-    this.beginConnect("desktop", true, "starting");
-    await this.ensureConnected({ start: true, target: "desktop" });
+    await this.explicitSwitch("desktop", true, "starting", "启动 DSH 桌面端");
   }
 
   /** 「连接 DSH 桌面端」：有就接上、没有就拉起一个——与「启动 DSH 桌面端」同一套逻辑（见上）。 */
   async connectDesktop(): Promise<void> {
-    if (!this.server.desktopConfigured) {
-      this.log("[connect] 没有配置 dshChat.desktopExecutable，「连接 DSH 桌面端」无从连起");
+    await this.explicitSwitch("desktop", true, "connecting", "连接 DSH 桌面端");
+  }
+
+  /**
+   * 显式切换/连接一个目标的统一入口（面板、连接条、命令面板共用）。
+   *
+   * 切换前只做只读预检：外部先强制复核归属（绝不用旧缓存拒连），已连接时再预检新目标
+   * 可达/凭据；预检失败只提示并保留原连接，不 retarget、不动客户端。当前窗口仍有运行中
+   * 任务时先模态确认，无任务不打扰。确认后才走 `beginConnect`。
+   */
+  private async explicitSwitch(kind: DshTarget, mayStart: boolean, phase: ConnectPhase, action: string): Promise<void> {
+    if (kind === "internal" && !this.internalAxisExists(action)) return;
+    if (kind === "external" && this.server.externalUrl === undefined) {
+      this.log("[connect] 没有配置 dshChat.url，「连接外部 DSH」无从连起");
       this.attempts.markRetry(false);
       this.setConnection("stopped");
       return;
     }
-    this.beginConnect("desktop", true, "connecting");
-    await this.ensureConnected({ start: true, target: "desktop" });
+    if (kind === "desktop" && !this.server.desktopConfigured) {
+      this.log(
+        kind === "desktop" && phase === "starting"
+          ? "[connect] 没有配置 dshChat.desktopExecutable，「启动 DSH 桌面端」无从拉起"
+          : "[connect] 没有配置 dshChat.desktopExecutable，「连接 DSH 桌面端」无从连起",
+      );
+      this.attempts.markRetry(false);
+      this.setConnection("stopped");
+      return;
+    }
+    const proceed = await this.withControlAction(async () => {
+      if (kind === "external") {
+        // 配置与归属分开：显式连接外部前强制复核，迟到的旧缓存结论不得拒连，也不得用旧结论放行。
+        const owned = await this.refreshOwnershipNow();
+        if (owned === undefined) {
+          this.log("[connect] 外部归属复核期间配置/目标/世代已变化，放弃这次连接外部");
+          return false;
+        }
+        if (owned) {
+          this.log("[connect] 外部地址由当前内部守护进程管理，忽略连接外部的请求");
+          return false;
+        }
+      }
+      const switching = this.target !== undefined && this.target.kind !== kind;
+      const connected = this.connection === "connected" && this.client !== undefined;
+      if (!switching || !connected) return true;
+      if (kind === "external" && !(await this.precheckExternalSwitch())) return false;
+      if (kind === "desktop" && !(await this.precheckDesktopSwitch())) return false;
+      if (this.hasRunningTasks()) {
+        const confirmed = await this.confirmTaskSwitch();
+        if (!confirmed) {
+          this.log("[connect] 用户取消切换目标（当前窗口仍有任务运行）：保留原连接");
+          return false;
+        }
+      }
+      return true;
+    });
+    if (!proceed) return;
+    this.beginConnect(kind, mayStart, phase);
+    await this.ensureConnected({ start: mayStart, target: kind });
+  }
+
+  /** 记录控制动作在飞（面板据此显示 busy）；不吞异常。 */
+  private async withControlAction<T>(run: () => Promise<T>): Promise<T> {
+    this.controlActions += 1;
+    try {
+      return await run();
+    } finally {
+      this.controlActions = Math.max(0, this.controlActions - 1);
+    }
+  }
+
+  /** 当前窗口有没有运行中的任务（发送在飞或任一已载入会话正在生成）。 */
+  private hasRunningTasks(): boolean {
+    if (this.pendingSends.size > 0) return true;
+    for (const scope of this.scopes.values()) {
+      if (scope.running === true) return true;
+    }
+    return false;
+  }
+
+  /** 切换目标前提示当前窗口的任务会被中断；取消则保留原连接。 */
+  private async confirmTaskSwitch(): Promise<boolean> {
+    const confirm = vscode.l10n.t("Switch Anyway");
+    const choice = await vscode.window.showWarningMessage(
+      vscode.l10n.t(
+        "Switch away from the current connection while tasks are still running?\n\nTasks running in this window will be interrupted and its sessions will be closed. The current connection is kept if you cancel.",
+      ),
+      { modal: true },
+      confirm,
+    );
+    return choice === confirm;
+  }
+
+  /** 已连接时切到外部前的只读预检：可达性与证书；失败提示并保留原连接。 */
+  private async precheckExternalSwitch(): Promise<boolean> {
+    const url = this.server.externalUrl;
+    if (url === undefined) return false;
+    try {
+      const reachable = await this.server.probeExternal();
+      if (this.server.externalUrl !== url) return false;
+      if (this.facts.externalConfigured) {
+        if (reachable && (!this.facts.externalReachable || this.facts.externalTlsReason !== undefined)) {
+          this.setFacts({ ...this.facts, externalReachable: true, externalTlsReason: undefined });
+        }
+      }
+      if (reachable) return true;
+      this.log(`[connect] 切换外部预检失败：${url} 不可达，保留当前连接`);
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("Cannot switch to the external DSH: {0} is not reachable. The current connection is kept.", url),
+      );
+      return false;
+    } catch (error) {
+      if (error instanceof DshTlsError) {
+        if (this.server.externalUrl === url && this.facts.externalConfigured) {
+          this.setFacts({ ...this.facts, externalReachable: false, externalTlsReason: error.reason });
+        }
+        this.log(`[connect] 切换外部预检失败（证书）：${this.describeError(error)}，保留当前连接`);
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t(
+            "Cannot switch to the external DSH: {0}. The current connection is kept.",
+            resolveForVsCode(this.tlsMarker(error.reason)),
+          ),
+        );
+        return false;
+      }
+      this.log(`[connect] 切换外部预检异常：${this.describeError(error)}，保留当前连接`);
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("Cannot switch to the external DSH: {0} is not reachable. The current connection is kept.", url),
+      );
+      return false;
+    }
+  }
+
+  /** 已连接时切到桌面端前的只读预检：凭据不可用则失败并保留原连接；未运行/未就绪交给启动分支。 */
+  private async precheckDesktopSwitch(): Promise<boolean> {
+    if (!this.server.desktopConfigured) return false;
+    let probe: Awaited<ReturnType<SupervisorManager["probeDesktop"]>>;
+    try {
+      probe = await this.server.probeDesktop(true);
+    } catch (error) {
+      this.log(`[connect] 桌面端切换预检异常：${this.describeError(error)}，保留当前连接`);
+      return false;
+    }
+    if (probe.kind === "no-credential" || probe.kind === "rejected") {
+      this.log(`[connect] 桌面端切换预检失败（${probe.kind}），保留当前连接`);
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t(
+          "Cannot switch to the DSH desktop app: its credentials are not available. The current connection is kept.",
+        ),
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * 控制面板用的只读快照：实际连接状态、实际地址、三轴事实、归属与鉴权需求分开表达。
+   * `detail` 是可直接展示的文本（`@` 标记按 VS Code 语言解析，原始服务端错误原样透传）。
+   */
+  get controlPanelState(): {
+    connection: "connected" | "connecting" | "stopped" | "error";
+    target?: DshTarget;
+    baseUrl?: string;
+    detail?: string;
+    internalRunning: boolean;
+    desktopRunning: boolean;
+    externalIsInternal: boolean;
+    externalReachable: boolean;
+    needsToken: boolean;
+    unresponsive: boolean;
+    busy: boolean;
+  } {
+    return {
+      connection: this.connection === "disconnected" ? "connecting" : this.connection,
+      target: this.target?.kind,
+      // 实际地址只认当前客户端；没连上时不拿配置地址冒充。
+      baseUrl: this.client?.baseUrl,
+      detail: this.connectionDetail === undefined ? undefined : resolveForVsCode(this.connectionDetail),
+      internalRunning: this.facts.internalRunning,
+      desktopRunning: this.facts.desktopRunning,
+      externalIsInternal: this.externalIsInternal,
+      externalReachable: this.facts.externalConfigured && this.facts.externalReachable,
+      needsToken: this.needsToken,
+      unresponsive: this.serverLiveness?.unresponsive === true,
+      busy: this.controlActions > 0,
+    };
+  }
+
+  /**
+   * 面板打开/刷新：只读强制复核内部、外部、桌面三轴与外部归属。
+   * 绝不连接、启动、切换、接管或打断已有连接；迟到结果按世代丢弃。
+   */
+  async refreshControlPanel(): Promise<void> {
+    if (this.disposed) return;
+    await this.withControlAction(async () => {
+      await this.applyFactsProbe(
+        { ownership: "force", probeExternalWhenConnected: true, desktop: "force" },
+        3,
+      );
+      if (!this.disposed) this.emitConnection();
+    });
+  }
+
+  /**
+   * 服务配置热更新的控制器入口（host 在 server.updateServiceSettings 之后同步调用）。
+   *
+   * 只更新探测事实与配置轴并强制做一次只读归属复核：不重载、不打断已有连接、不自动
+   * 启停或切换目标。命令/地址/桌面端/证书都只在各自下一次启动或连接时生效；idleSec
+   * 由管理器交 supervisor 热读；autoConnect 仍走 `applyAutoConnect`。
+   */
+  serviceSettingsChanged(): void {
+    if (this.disposed) return;
+    // 配置世代变化：在途探测结果作废（递增世代使旧结果迟到时被丢弃）。
+    this.probeSerial += 1;
+    if (this.server.externalUrl !== this.ownershipExternalUrl) this.externalIsInternal = false;
+    const internalConfigured = this.server.commandConfigured;
+    const externalConfigured = this.server.externalUrl !== undefined && !this.externalIsInternal;
+    const desktopConfigured = this.server.desktopConfigured;
+    this.facts = {
+      ...this.facts,
+      internalConfigured,
+      internalRunning: internalConfigured ? this.facts.internalRunning : false,
+      internalReady: internalConfigured ? this.facts.internalReady : false,
+      externalConfigured,
+      externalReachable: externalConfigured ? this.facts.externalReachable : false,
+      externalTlsReason: externalConfigured ? this.facts.externalTlsReason : undefined,
+      desktopConfigured,
+      desktopRunning: desktopConfigured ? this.facts.desktopRunning : false,
+      desktopAttachable: desktopConfigured ? this.facts.desktopAttachable : false,
+    };
+    this.log("[connect] 服务配置已更新：只影响后续启动/连接，不重载、不打断当前连接、不自动启停或切换");
+    this.emitConnection();
+    // 只读复核（后台进行）：外部归属与可达性、内部/桌面事实；不连接、不切换。
+    void this.applyFactsProbe(
+      { ownership: "force", probeExternalWhenConnected: true, desktop: "cached" },
+      3,
+    );
   }
 
   /** 所有连接入口共用的开场：换粘性目标、重新打开自动重连、进入"连接中"。 */
@@ -5999,11 +6390,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 立刻重探两轴（内部守护进程在不在、外部地址可不可达），并把结论推给界面。 */
   private async refreshFacts(): Promise<void> {
-    try {
-      this.setFacts(await this.probeFacts());
-    } catch (error) {
-      this.log(`[connect] 两轴探测失败：${this.describeError(error)}`);
-    }
+    await this.applyFactsProbe({ ownership: "force" }, 2);
   }
 
   /**
@@ -6030,8 +6417,12 @@ export class ChatController implements vscode.Disposable {
     // 也必须挡住激活期那次迟到的自动选路（见 `activationConnectStillWanted`）——否则
     // 探测回来仍会按 `start:true` 把用户刚叫停的后台拉起来。
     this.userChoseConnection = true;
-    if (this.connection !== "connecting" && this.connection !== "disconnected") return;
-    this.log("[connect] 用户点了「停止连接」");
+    // 已连接 / 重试中 / 错误态都可以断开本窗口；只有已经停止且没有残留客户端时无事可做。
+    if (this.connection === "stopped" && this.client === undefined) {
+      void this.refreshFacts();
+      return;
+    }
+    this.log("[connect] 用户断开本窗口的连接（只交还本窗占用，不请求后台停止）");
     // **真的停下来**：关闸 + 作废在途轮 + 中止管理器的等待 + 收跟随流 + dispose 客户端
     // （连带停掉它自己的无限重连）+ 交还内部后台的占用，全部按定死的顺序在模块里做。
     // 只改两个布尔量是不够的——`DshClient` 断线后会自动重连，它的回调会把界面反复拉回
@@ -6063,11 +6454,58 @@ export class ChatController implements vscode.Disposable {
       this.log("[server] 本窗口无权停止内部 DSH，忽略请求");
       return false;
     }
+    // 停止/重启始终说明共享影响：会断开所有共用窗口并中断它们正在运行的任务。
+    const confirmed = await this.withControlAction(() => this.confirmStopInternal());
+    if (!confirmed) {
+      this.log("[server] 用户取消停止内部 DSH");
+      return false;
+    }
+    if (this.internalAction !== "stop") {
+      this.log("[server] 停止确认期间已失去内部 DSH 控制连接，取消停止");
+      return false;
+    }
     // 这是一次显式表态：通过门禁后才让位给用户动作，并由账本按定死的顺序收场。
     this.userChoseConnection = true;
-    return this.attempts.stopInternal();
+    return this.withControlAction(async () => {
+      const stopped = await this.attempts.stopInternal();
+      if (stopped) {
+        void vscode.window.showInformationMessage(
+          vscode.l10n.t("Requested shutdown of internal DSH and its supervisor."),
+        );
+      } else {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("Could not send the shutdown request to the internal DSH supervisor."),
+        );
+      }
+      return stopped;
+    });
   }
 
+  /** 停止内部 DSH 的模态确认（始终说明共享影响）。 */
+  private async confirmStopInternal(): Promise<boolean> {
+    const confirm = vscode.l10n.t("Stop Internal DSH");
+    const choice = await vscode.window.showWarningMessage(
+      vscode.l10n.t(
+        "Stop the internal DSH?\n\nThis window will release its control connection. The supervisor will stop the internal DSH and exit, so all windows sharing it will be disconnected and their running tasks will be interrupted. The DSH desktop app and external servers are not affected.",
+      ),
+      { modal: true },
+      confirm,
+    );
+    return choice === confirm;
+  }
+
+  /** 重启内部 DSH 的模态确认（始终说明共享影响）。 */
+  private async confirmRestartInternal(): Promise<boolean> {
+    const confirm = vscode.l10n.t("Restart Internal DSH");
+    const choice = await vscode.window.showWarningMessage(
+      vscode.l10n.t(
+        "Restart the internal DSH?\n\nThe supervisor will restart the internal DSH. All windows sharing it will be disconnected briefly and their running tasks will be interrupted. The supervisor itself keeps running; the DSH desktop app and external servers are not affected.",
+      ),
+      { modal: true },
+      confirm,
+    );
+    return choice === confirm;
+  }
   // ---------- 会话 ----------
 
   /** 命令面板入口「DSH: 历史对话」：刷新列表并让**最近活动的窗口**切到历史抽屉。 */
@@ -12174,7 +12612,12 @@ export class ChatController implements vscode.Disposable {
    * 一条窗口 → 宿主的指令。`viewId` 标识**发出这条指令的窗口**：会话级动作
    * （发送、停止、切会话……）都落在它绑定的那个会话域上，别的窗口不受影响。
    */
-  async handle(message: WebviewToHost, viewId: string): Promise<void> {
+ async handle(message: WebviewToHost, viewId: string): Promise<void> {
+    // 旧诊断入口已移除：控制面板由独立编辑器标签承载。按宽松类型匹配以兼容 ipc 合并顺序。
+    if ((message as { type: string }).type === "showControlPanel") {
+      await vscode.commands.executeCommand("dshChat.showControlPanel");
+      return;
+    }
     switch (message.type) {
       case "media/record":
       case "media/stopRecording":
@@ -12267,10 +12710,6 @@ export class ChatController implements vscode.Disposable {
       case "openExtensionSettings":
         // 固定命令与固定查询，界面不能借这一帧执行任意命令。
         await vscode.commands.executeCommand("workbench.action.openSettings", EXTENSION_SETTINGS_QUERY);
-        break;
-
-      case "showDiagnostics":
-        await vscode.commands.executeCommand("dshChat.showDiagnostics");
         break;
 
       case "acknowledgeNotification":
@@ -17935,7 +18374,8 @@ export class ChatController implements vscode.Disposable {
    * 注释）。于是这里没得可带，浏览器若已持有那个站点的会话（以前打开过 `dsh web`
    * 打印的 URL）就仍然可用，否则让用户自己把令牌填进地址栏——他手里本来就有。
    */
-  private async openInBrowser(): Promise<void> {
+  /** 在系统浏览器打开 DSH Web（面板 / 连接条共用；不加任何额外令牌或权限）。 */
+  async openInBrowser(): Promise<void> {
     // 带不带令牌由「当前目标是不是内部 + 会合文件与即将打开的 origin 相符」共同决定。
     const baseUrl = this.browserBaseUrl();
     if (!baseUrl) {
@@ -17987,7 +18427,8 @@ export class ChatController implements vscode.Disposable {
    *
    * 起不来时只报一次（窗口级动作 → 共享通知）：失败属**启动类**，不自动重试。
    */
-  private async openDesktop(): Promise<void> {
+  /** 打开 DSH 桌面端应用（不关停/接管它的进程，面板 / 连接条共用）。 */
+  async openDesktop(): Promise<void> {
     try {
       await this.server.openDesktopApp();
     } catch (error) {
