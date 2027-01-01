@@ -258,7 +258,7 @@ import { acceptSessionStatus, decodeSessionStatus } from "./sessionStatus";
 import { orderSubagentEntries } from "./subagentOrder";
 import { buildSubagentTree } from "./subagentTree";
 import { dropLegacyUnreadState, loadUnreadSessionIds, writeUnreadSession } from "./unreadStore";
-import { bookmarkedSessionIds, bookmarkOf, forgetBookmarks, loadBookmarks, writeBookmark } from "./bookmarkStore";
+import { bookmarkedSessionIds, bookmarkOf, forgetBookmarks, isBookmarkMessageId, loadBookmarks, writeBookmark } from "./bookmarkStore";
 import { isBlank, mergeWindowCache, WindowRestore, WorkspaceWindowStateStore, type SidebarSlot, type WindowCache, type WindowKind } from "./windowState";
 
 /**
@@ -9235,10 +9235,14 @@ export class ChatController implements vscode.Disposable {
    *
    * 取消不要求消息在窗口里：收藏抽屉里列着的可能是还没加载的早先回答。
    */
-  private async setBookmark(viewId: string, messageId: string, on: boolean): Promise<void> {
+  private async setBookmark(viewId: string, request: Extract<WebviewToHost, { type: "setBookmark" }>): Promise<void> {
+    const { sessionId, messageId, on } = request;
+    // 消息编号只在会话内有意义。拒绝切换前的迟到请求，缺少开关也不能当作取消。
     const scope = this.scopeOfView(viewId);
-    if (!scope) return;
-    const marked = loadBookmarks(this.state, scope.sessionId).length > 0;
+    if (!scope || sessionId !== scope.sessionId || !isBookmarkMessageId(messageId) || typeof on !== "boolean") return;
+    const current = loadBookmarks(this.state, sessionId);
+    if (!on && !current.some((item) => item.messageId === messageId)) return;
+    const marked = current.length > 0;
     let bookmark: ReturnType<typeof bookmarkOf>;
     if (on) {
       const message = scope.adapter?.snapshotMessages().find((item) => item.id === messageId);
@@ -12680,7 +12684,7 @@ export class ChatController implements vscode.Disposable {
         break;
 
       case "setBookmark":
-        await this.setBookmark(viewId, message.messageId, message.on);
+        await this.setBookmark(viewId, message);
         break;
 
       case "loadMore":

@@ -510,6 +510,7 @@
             if (message && message.type === "setBookmark") {
               // 收藏：宿主写完账把整份列表推回来（界面自己不先改）
               setTimeout(function () {
+                if (!message.sessionId || message.sessionId !== previewNotificationSession || typeof message.on !== "boolean") return;
                 var kept = (window.__bookmarks || []).filter(function (item) { return item.messageId !== message.messageId; });
                 if (message.on) {
                   var found = window.__buildState().messages.find(function (item) { return item.id === message.messageId; });

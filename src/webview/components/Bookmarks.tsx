@@ -7,7 +7,11 @@ import { useTexts } from "../texts";
 import { formatClock } from "./primitives";
 
 /** 轮尾与收藏抽屉共用的开关：实心 = 已收藏。状态以宿主回帧为准，界面不先改。 */
-export function BookmarkButton({ messageId, active }: { messageId: string; active: boolean }) {
+export function BookmarkButton({ sessionId, messageId, active }: {
+  sessionId: string;
+  messageId: string;
+  active: boolean;
+}) {
   const texts = useTexts();
   const label = active ? texts.bookmarkRemove : texts.bookmarkAdd;
   return (
@@ -17,7 +21,7 @@ export function BookmarkButton({ messageId, active }: { messageId: string; activ
       title={label}
       aria-label={label}
       aria-pressed={active}
-      onClick={() => post({ type: "setBookmark", messageId, on: !active })}
+      onClick={() => post({ type: "setBookmark", sessionId, messageId, on: !active })}
     >
       <IconBookmark size={14} filled={active} />
     </button>
@@ -26,10 +30,12 @@ export function BookmarkButton({ messageId, active }: { messageId: string; activ
 
 /** 收藏抽屉：列出当前会话收藏的回答，点一条跳回原文。 */
 export function BookmarksPanel({
+  sessionId,
   bookmarks,
   onOpen,
   onClose,
 }: {
+  sessionId: string | undefined;
   bookmarks: readonly BookmarkView[];
   /** 跳到那条回答；`false` = 此刻到不了。 */
   onOpen: (messageId: string) => boolean;
@@ -67,7 +73,9 @@ export function BookmarksPanel({
                     <span className="bookmark-unreachable" role="status">{texts.bookmarkUnreachable}</span>
                   ) : null}
                 </button>
-                <BookmarkButton messageId={bookmark.messageId} active />
+                {sessionId ? (
+                  <BookmarkButton sessionId={sessionId} messageId={bookmark.messageId} active />
+                ) : null}
               </div>
             ))
           )}

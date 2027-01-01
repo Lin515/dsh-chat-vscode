@@ -130,11 +130,11 @@ try {
     c.viewSessions.set("v1", "session-a");
     const { adapter } = scope;
     adapter.snapshotMessages = () => [reply("a:1", "第一条回答"), reply("a:2", "在写", { streaming: true })];
-    const lastPatch = () => frames
+    const bookmarkPatches = () => frames
       .filter((item) => item.target === "v1" && item.frame.type === "patch")
       .map((item) => (item.frame.patch as { bookmarks?: { messageId: string }[] }).bookmarks)
-      .filter((value) => value !== undefined)
-      .at(-1);
+      .filter((value) => value !== undefined);
+    const lastPatch = () => bookmarkPatches().at(-1);
 
     const listFlags = () => frames
       .filter((item) => item.frame.type === "sessions")
@@ -145,16 +145,17 @@ try {
       if (key.startsWith(BOOKMARK_KEY_PREFIX)) throw new Error("storage offline");
       await update(key, value);
     };
+    const request = { type: "setBookmark", sessionId: "session-a", messageId: "a:1" };
     global.update = failBookmarks;
-    await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
+    await c.handle({ ...request, on: true }, "v1");
     assert.deepStrictEqual(nativeErrors.splice(0), ["Failed to save bookmark changes: storage offline"]);
     assert.strictEqual(lastPatch(), undefined, "收藏失败不回成功帧");
     assert.deepStrictEqual(listFlags(), [], "收藏失败不点亮历史标记");
     global.update = update;
 
-    await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
+    await c.handle({ ...request, on: true }, "v1");
     assert.deepStrictEqual(listFlags(), [true], "第一条收藏让历史列表带上标记");
-    await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
+    await c.handle({ ...request, on: true }, "v1");
     assert.strictEqual(listFlags().length, 1, "已经有收藏时不重发列表");
     assert.deepStrictEqual(lastPatch(), [{ messageId: "a:1", preview: "第一条回答", ts: 100 }]);
     assert.strictEqual(
@@ -164,18 +165,47 @@ try {
     );
     assert.strictEqual(c.snapshotFor("v1").bookmarks?.length, 1, "切回会话 / 重载时快照带着收藏");
 
-    await c.handle({ type: "setBookmark", messageId: "a:2", on: true }, "v1");
-    await c.handle({ type: "setBookmark", messageId: "a:9", on: true }, "v1");
-    await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "nobody");
+    await c.handle({ ...request, messageId: "a:2", on: true }, "v1");
+    await c.handle({ ...request, messageId: "a:9", on: true }, "v1");
+    await c.handle({ ...request, on: true }, "nobody");
     assert.strictEqual(loadBookmarks(global, "session-a").length, 1, "生成中、不存在的消息与未绑窗口都不写");
+
+    // 同一窗口已经从甲切到乙，两条会话都有 a:1。迟到的取消不能删乙，收藏也不能覆盖乙。
+    const other = c.ensureScope("session-b");
+    assert.ok(other);
+    other.adapter.snapshotMessages = () => [reply("a:1", "会话乙的回答")];
+    await writeBookmark(global, "session-b", "a:1", { preview: "乙原收藏", ts: 2, addedAt: 2 });
+    c.viewSessions.set("v1", "session-b");
+    const beforeStale = bookmarkPatches().length;
+    await c.handle({ ...request, on: false }, "v1");
+    assert.strictEqual(loadBookmarks(global, "session-b")[0]?.preview, "乙原收藏");
+    await c.handle({ ...request, on: true }, "v1");
+    assert.strictEqual(loadBookmarks(global, "session-b")[0]?.preview, "乙原收藏");
+    assert.strictEqual(bookmarkPatches().length, beforeStale, "迟到的请求不发送收藏补丁");
+    c.viewSessions.set("v1", "session-a");
+    await forgetBookmarks(global, "session-b");
+
+    const beforeInvalid = bookmarkPatches().length;
+    for (const invalid of [
+      request,
+      { ...request, on: "false" },
+      { ...request, on: null },
+      { ...request, sessionId: undefined, on: false },
+      { ...request, messageId: ["a:1"], on: false },
+      { ...request, messageId: "u:1", on: false },
+    ]) {
+      await c.handle(invalid, "v1");
+    }
+    assert.strictEqual(bookmarkPatches().length, beforeInvalid, "畸形帧不得触发收藏更新");
+    assert.strictEqual(loadBookmarks(global, "session-a").length, 1, "缺少开关等非法请求不得取消收藏");
 
     adapter.snapshotMessages = () => [];
     global.update = failBookmarks;
-    await c.handle({ type: "setBookmark", messageId: "a:1", on: false }, "v1");
+    await c.handle({ ...request, on: false }, "v1");
     assert.deepStrictEqual(nativeErrors.splice(0), ["Failed to save bookmark changes: storage offline"]);
     assert.strictEqual(lastPatch()?.length, 1, "取消失败仍显示原收藏");
     global.update = update;
-    await c.handle({ type: "setBookmark", messageId: "a:1", on: false }, "v1");
+    await c.handle({ ...request, on: false }, "v1");
     assert.deepStrictEqual(listFlags(), [true, false], "取消最后一条后标记消失");
     assert.deepStrictEqual(lastPatch(), [], "没加载进窗口的收藏也能取消");
 

@@ -627,7 +627,7 @@ export type WebviewToHost =
    */
   | { type: "branchFrom"; messageId: string }
   /** 收藏 / 取消收藏一条回答；预览与时刻由宿主从自己的消息里取。 */
-  | { type: "setBookmark"; messageId: string; on: boolean }
+  | { type: "setBookmark"; sessionId: string; messageId: string; on: boolean }
   | { type: "removeAttachment"; id: string }
   /** 更新草稿（宿主侧保留，重载后不丢）。 */
   | { type: "setDraft"; text: string }

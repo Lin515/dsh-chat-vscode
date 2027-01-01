@@ -22,6 +22,10 @@ const TITLE_LIMIT = 120;
 /** 助手消息 id 的形状（`a:<轮>` / `a:<轮>:<段>`，见 `adapter.ts`）。 */
 const MESSAGE_ID = /^a:(\d+)(?::(\d+))?$/;
 
+export function isBookmarkMessageId(value: unknown): value is string {
+  return typeof value === "string" && MESSAGE_ID.test(value);
+}
+
 /** 盘上的一条收藏。 */
 export interface StoredBookmark {
   preview: string;
@@ -58,7 +62,7 @@ export function bookmarkOf(
   title: string | undefined,
   now: number,
 ): StoredBookmark | undefined {
-  if (message.role !== "assistant" || message.streaming || !MESSAGE_ID.test(message.id)) return undefined;
+  if (message.role !== "assistant" || message.streaming || !isBookmarkMessageId(message.id)) return undefined;
   const reply = message.segments.findLast((segment) => segment.kind === "text" && segment.text.trim() !== "");
   if (reply?.kind !== "text") return undefined;
   return {

@@ -35,16 +35,18 @@ export async function run(): Promise<void> {
     };
     const button = () => host.querySelector<HTMLButtonElement>(".msg-actions .bookmark-btn");
     show(<Message message={message} />);
+    check(!button(), "未绑定会话时不提供收藏操作");
+    show(<Message sessionId="s" message={message} />);
     check(button()?.title === texts.bookmarkAdd && button()?.getAttribute("aria-pressed") === "false", "未收藏态");
     button()!.click();
-    check(last() === JSON.stringify({ type: "setBookmark", messageId: "a:3", on: true }), `收藏的帧：${last()}`);
-    show(<Message message={message} bookmarked />);
+    check(last() === JSON.stringify({ type: "setBookmark", sessionId: "s", messageId: "a:3", on: true }), `收藏的帧：${last()}`);
+    show(<Message sessionId="s" message={message} bookmarked />);
     check(button()?.title === texts.bookmarkRemove && button()?.classList.contains("is-bookmarked"), "已收藏态");
     button()!.click();
-    check(last() === JSON.stringify({ type: "setBookmark", messageId: "a:3", on: false }), "再点一次是取消");
-    show(<Message message={{ ...message, streaming: true }} />);
+    check(last() === JSON.stringify({ type: "setBookmark", sessionId: "s", messageId: "a:3", on: false }), "再点一次是取消");
+    show(<Message sessionId="s" message={{ ...message, streaming: true }} />);
     check(!button(), "生成中不显示");
-    show(<Message message={{ ...message, segments: [] }} />);
+    show(<Message sessionId="s" message={{ ...message, segments: [] }} />);
     check(!button(), "没有正文可收藏时不显示");
 
     // ---- 抽屉 ----
@@ -53,6 +55,7 @@ export async function run(): Promise<void> {
     let closed = 0;
     const panel = (bookmarks: { messageId: string; preview: string; ts: number }[]) => (
       <BookmarksPanel
+        sessionId="s"
         bookmarks={bookmarks}
         onOpen={(id) => {
           opened.push(id);
@@ -74,7 +77,7 @@ export async function run(): Promise<void> {
     flushSync(() => rows()[0].querySelector<HTMLButtonElement>(".bookmark-open")!.click());
     check(rows()[0].querySelector(".bookmark-unreachable")?.textContent === texts.bookmarkUnreachable, "到不了要说一声");
     rows()[0].querySelector<HTMLButtonElement>(".bookmark-btn")!.click();
-    check(last() === JSON.stringify({ type: "setBookmark", messageId: "a:1", on: false }), "列表里可直接取消");
+    check(last() === JSON.stringify({ type: "setBookmark", sessionId: "s", messageId: "a:1", on: false }), "列表里可直接取消");
     host.querySelector<HTMLElement>(".drawer-backdrop")!.click();
     check(closed === 1, "点遮罩关闭");
     // ---- 历史列表的小标记 ----

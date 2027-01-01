@@ -876,8 +876,8 @@ export const Message = memo(function Message({
           {replyText.trim() !== "" ? (
             <CopyButton text={replyText} title={texts.copy} size={14} />
           ) : null}
-          {replyText.trim() !== "" ? (
-            <BookmarkButton messageId={message.id} active={bookmarked} />
+          {sessionId && replyText.trim() !== "" ? (
+            <BookmarkButton sessionId={sessionId} messageId={message.id} active={bookmarked} />
           ) : null}
           {readingMessageId ? <ReadAloudButton messageId={readingMessageId} /> : null}
           {/* 轮尾「用时 X」胶囊：官方把它挂在操作条的 usageAction 槽里（最新一轮常显、
