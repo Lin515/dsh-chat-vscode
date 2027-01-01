@@ -347,10 +347,12 @@ url / command / desktopExecutable / internalCaFile / externalCaFile / trustSyste
 |---|---|
 | `dshChat.autoConnect` | 只更新自动路径许可；下一次宿主激活的自动连接才使用新值 |
 | `dshChat.supervisorIdleSec` | 热读；下一次空闲判断即可使用新值 |
-| `dshChat.command` | 下一次内部 DSH 启动 |
+| `dshChat.command` | 下一次真正启动内部 DSH（旧组退出之后）；已运行的旧组保持原命令，重启内部 DSH 仍沿用当前组命令 |
 | `dshChat.url` | 下一次外部连接 |
 | `dshChat.desktopExecutable` | 下一次桌面端启动或连接 |
-| `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` | 下一次连接对应目标 |
+| `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` | 下一次连接对应目标；桌面端内置服务不使用这些设置 |
+
+修改只影响后续启动或连接：已连接的同一目标不会因设置修改而被重建；只有用户显式对同一目标点连接 / 重新连接时才按最新配置重建连接（外部地址、CA / 系统信任、桌面端可执行文件；内部启动命令除外——旧组仍活着时「连接内部 DSH」继续接入旧组，新命令要等旧组退出后的下一次真正启动）。已运行的旧组不会因修改 `dshChat.command` 被停止或替换。
 
 `SupervisorManager.snapshot()` 同时给出 `serviceSettings`、`appliedSettings` 与 `pendingSettings`，供宿主派生面板的待生效状态；`updateServiceSettings` 只在值实际变化时递增设置版本，并作废归属缓存与桌面端探测结论，旧连接仍按其已应用的目录继续服务。`probeRunning()` 接受 `ownership: "cached" | "force"`（旧的布尔参数仍兼容）：普通心跳走缓存，打开 / 刷新与显式动作走强制。
 
@@ -366,7 +368,7 @@ url / command / desktopExecutable / internalCaFile / externalCaFile / trustSyste
 - 打开或刷新控制面板、`dshChat.url` 地址更改后、内部启动 / 停止 / 重启换代后、显式连接外部或提交外部令牌前，必须强制复核地址归属与三轴事实。`ChatController.refreshControlPanel()` 只读强制复核，不为复核启动、切换或接管任何服务。
 - 普通心跳只读取便宜的快照与既有探测结论，不每拍查询进程树或监听端口；进程事实按既有缓存与 TTL 复用，缓存失效、目标或世代变化时才重查。
 - 取消、地址或目标更改、内部换代都会开启新的判定轮次；复核、探测与令牌验证等异步结果返回后须核对轮次与世代，迟到结果不得写入当前归属、连接或状态。
-- 外部令牌验证成功只作用于当前外部、同一地址的生效，或正在等待该令牌的同地址续连；地址或目标已变、当前并非外部时，只保存凭据，不建立或切换连接、不打断现有连接。手输令牌的明文风险确认仍按「HTTPS 与额外信任的 CA」的规则执行。
+- 外部令牌验证成功只续连两种情形：本窗口当前实际连着同一外部地址（替换其会话），或连接仍停在该地址的待认证错误态、本次就是来补令牌（`setToken()` 记录最近一次外部认证失败的端点并按轮次核对）。地址或目标已变、当前连着其他目标、或用户已停止本窗口连接（`stopped` 后的残留目标不算待认证）时，只保存凭据并提示当前连接未变，不建立或切换连接、不打断现有连接。手输令牌的明文风险确认仍按「HTTPS 与额外信任的 CA」的规则执行；等待输入、明文确认与发送令牌前都重新强制复核外部归属，期间生命周期、配置或控制意图变化则放弃这次校验。
 - 显式切换目标前尽可能预检新目标；预检失败或取消时保留原连接与原目标，不承诺完成切换后的新连接意外失败也有无缝回滚，这类失败按该目标的普通连接失败处理。当前窗口仍有进行中的任务时，切换目标前先确认；停止或重启内部 DSH 始终确认并说明共享影响。正常的打开、刷新、心跳与普通读取不打扰用户。
 
 `dshChat.command` 留空表示没有内部轴，不探测会合状态、不接入、不启动，也不提供内部按钮，与 `dshChat.desktopExecutable` 留空同口径。扩展不给它回落默认命令；清单 default 只用于从未设置过的用户，不能抹掉用户清空配置表达的意图。
@@ -381,8 +383,9 @@ Remote-SSH 窗口的扩展宿主在远端主机。`command` 在远端执行，`u
 - 公告解析：supervisorAnnouncement 覆盖 `http://` / `https://`、IPv4 / IPv6、无 token、部署前缀、marker 隔离、token 不进入 `baseUrl`、拒绝 userinfo，以及端口兜底只匹配 netstat 本地地址列与公告 host、port（不补默认端口）。i18n 覆盖 TLS 五条失败文案的中英解析、`hostText` 映射与 l10n 译文。
 - 管理器与协议：supervisorPolicy / supervisorProtocol / supervisorErrors、connectionStop / clientDispose。
 - 控制帧投递：supervisorClose 使用真 socket 与迷你服务端，验证 hello 后的 stop 在主动断开前完整送达，且不触发意外断线回调。
-- 激活与重连：autoConnectConfig / autoConnectOnce 驱动真控制器，覆盖激活期并发合并、关闭自动连接、迟到选路让位、普通失联只重连原目标、已知终结回按钮态、换端点重建、热配置不触发连接、显式停止与启动升档，以及早到 ready 后恢复历史会话。
-- 不自动复活：supervisorNoRespawn 使用真 socket 假守护进程，覆盖多窗口、瞬断只复接现有后台、终结后心跳不 spawn。supervisorPolicy 另覆盖 stopping 探测与用户停止后的同代不回连、新代可接入。
+- 激活与重连：autoConnectConfig / autoConnectOnce 驱动真控制器，覆盖激活期并发合并、关闭自动连接、迟到选路让位、普通失联只重连原目标、已知终结回按钮态、换端点重建、热配置不触发连接、显式停止与启动升档，以及早到 ready 后恢复历史会话；另覆盖控制面板刷新不取消激活选路、外部同目标换地址预检失败保留原连接、预检 / 任务确认 / 归属复核期间停止或换代取消旧意图、CA 与桌面端可执行文件待生效时心跳不重连。
+- 令牌与待认证：tlsConsent 覆盖尚无目标时只保存会话凭据、停止后只存不续连、待认证同地址续连、当前外部 A 时给配置 B 只存、等待输入期间同址被内部接管不再发令牌。
+- 不自动复活：supervisorNoRespawn 使用真 socket 假守护进程，覆盖多窗口、瞬断只复接现有后台、终结后心跳不 spawn。supervisorPolicy 另覆盖 stopping 探测与用户停止后的同代不回连、新代可接入，以及 `ServiceSettings` 热更新保留旧组连接、idle 旁路热读、归属缓存与迟到结果。
 
 `supervisorPolicy` / `connectionStop` 还应覆盖以下边界：本窗口没有活内部控制连接时，停止与重启既不发控制帧，也不临时或先建连；停止记账绑定活控制连接所属世代，不受磁盘或缓存被另一代覆写影响。等待途中会合状态变为 `stopping`，即使仍带地址、端口仍可达，也不判为 ready，并可取消等待；启动决策途中遇到仍存活的退场后台，不另起第二套。并发合并的 stop 不重新选择对象或覆盖停止世代；各次调用的取消等待、释放占用等标志仍立即落实。
 
