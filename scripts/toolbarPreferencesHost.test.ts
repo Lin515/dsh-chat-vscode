@@ -996,10 +996,10 @@ function filePreferenceFromLatest(frames: { frame: HostToWebview }[]): FileOpenP
   };
   try {
     await controller.handle({ type: "openExtensionSettings" } as unknown as WebviewToHost, "v");
-    await controller.handle({ type: "showDiagnostics" } as unknown as WebviewToHost, "v");
+    await controller.handle({ type: "showControlPanel" } as unknown as WebviewToHost, "v");
     assert.deepEqual(calls, [
       { command: "workbench.action.openSettings", args: ["@ext:Lin515.dsh-chat"] },
-      { command: "dshChat.showDiagnostics", args: [] },
+      { command: "dshChat.showControlPanel", args: [] },
     ]);
   } finally {
     commands.executeCommand = originalExecute;

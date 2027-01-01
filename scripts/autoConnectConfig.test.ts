@@ -2,10 +2,10 @@
  * 离线断言：`dshChat.autoConnect` 改动**即时生效**，不提示重载窗口，且**不触发连接**
  * （2026-09-19 / 2026-10-18 用户口径）。
  *
- * 此前 `url` / `command` / `autoConnect` 三项改动都触发 `promptServerReload()`（提示重载
- * 窗口）。用户收紧：`autoConnect` 只是"自动路径的许可"，改完不该要求重载——只有
- * `dshChat.url` / `dshChat.command`（决定"连哪个服务器、怎么拉起"，激活期只读一次）
- * 才需要重载窗口。
+ * 用户收紧后的完整口径：`url` / `command` / `autoConnect` 等共享设置都**就地待生效**，
+ * 不再弹出「重载窗口」：命令下次启动、地址下次连接、桌面端下次启动或连接、证书下次连接，
+ * 空闲阈值由守护进程热读。配置监听与面板写回共用同一个应用函数，不打断已有连接，
+ * 不自动启停或切换。
  *
  * 用户 2026-10-18 再收紧：自动连接一个扩展宿主**只做一次**（扩展启动那一趟，见
  * `docs/design-supervisor.md`「自动连接只做一次」）。所以改开关既不再"马上自动连一次"，
@@ -21,6 +21,7 @@ import { join } from "node:path";
 const extension = readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8");
 const controller = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
 const manager = readFileSync(join(process.cwd(), "src", "dsh", "supervisorManager.ts"), "utf8");
+const panelHost = readFileSync(join(process.cwd(), "src", "controlPanel", "host.ts"), "utf8");
 
 /**
  * 取一个方法的**完整函数体**（与 connectionStop.test.ts 同款）。
@@ -55,24 +56,51 @@ function check(label: string, ok: boolean, detail = ""): void {
   if (!ok) failures++;
 }
 
-// ---------- 1. 配置监听：`autoConnect` 不再与 url/command 一起触发重载提示 ----------
+// ---------- 1. 配置监听：共享设置热更新（不重载、不打断）；autoConnect 走既有许可入口 ----------
 {
-  // 取「url/command 的 if 块 → promptServerReload 调用」这一段，钉住 autoConnect 不在里面
-  const start = extension.indexOf('event.affectsConfiguration("dshChat.url")');
-  const end = extension.indexOf("void promptServerReload();", start);
-  assert.ok(start >= 0 && end > start, "extension.ts 里找不到 url/command 的重载提示块");
-  const reloadBlock = extension.slice(start, end + "void promptServerReload();".length);
+  // 旧契约：url/command 弹「重载窗口」。新契约：七项共享设置就地待生效，同一份应用函数
+  // 由配置监听与面板写回共用，并按设置快照去重；不得自动启停、切换或连接。
+  const helperAt = extension.indexOf("const applyServiceSettings = (): void => {");
+  const helperEnd = extension.indexOf("  };", helperAt);
+  const helper = extension.slice(helperAt, helperEnd);
   check(
-    "重载提示的触发条件里只有 url / command，没有 autoConnect",
-    !/dshChat\.autoConnect/.test(reloadBlock),
-    "autoConnect 也弹「重载窗口」= 用户改开关被要求重载（2026-09-19 口径不该这样）",
+    "不再提示重载窗口（旧 promptServerReload 已移除）",
+    !/promptServerReload/.test(extension) && !/Reload Window/.test(extension),
+    "命令下次启动、地址下次连接、桌面端下次启动或连接、证书下次连接生效，不重载窗口",
   );
   check(
-    "url / command 改动仍触发 promptServerReload",
-    /event\.affectsConfiguration\("dshChat\.url"\)/.test(reloadBlock) &&
-      /event\.affectsConfiguration\("dshChat\.command"\)/.test(reloadBlock) &&
-      /void promptServerReload\(\);/.test(reloadBlock),
-    "这两项决定连哪个服务器、怎么拉起，激活期只读一次，必须重载窗口生效",
+    "共享设置应用先以当前完整设置（含只读分组键）热更新管理器，再通知控制器只读复核",
+    helperAt > 0 &&
+      /readServiceSettings\(config\(\), leaseGroupKey\(config\)\)/.test(helper) &&
+      helper.indexOf("server.updateServiceSettings(snapshot)") > helper.indexOf("readServiceSettings(") &&
+      helper.indexOf("controller.serviceSettingsChanged()") > helper.indexOf("server.updateServiceSettings(snapshot)"),
+    "顺序反了会先让控制器读到旧配置，读只读归属时又对不上新命令",
+  );
+  const serviceStart = extension.indexOf("if (SERVICE_SETTING_KEYS.some(");
+  const serviceEnd = extension.indexOf('event.affectsConfiguration("dshChat.autoConnect")', serviceStart);
+  const serviceBlock = extension.slice(serviceStart, serviceEnd);
+  check(
+    "七项共享设置的配置事件只走 applyServiceSettings，不自动启停/切换/连接",
+    serviceStart > 0 &&
+      serviceEnd > serviceStart &&
+      /applyServiceSettings\(\);/.test(serviceBlock) &&
+      !/(connectInternal|startInternal|connectExternal|startDesktop|\.restart\(|stopServer|applyAutoConnect|reconnect)/.test(serviceBlock),
+    "共享设置只改变后续启动/连接使用的值，当前连接与任务不许被打断",
+  );
+  check(
+    "共享设置基线在激活期初始化，且面板只对 service 设置触发热更新",
+    extension.indexOf("let appliedServiceSettings: string | undefined = JSON.stringify(") > 0 &&
+      extension.indexOf("let appliedServiceSettings: string | undefined = JSON.stringify(") < helperAt &&
+      panelHost.includes("if (isServiceSettingKey(key))") &&
+      panelHost.indexOf("if (isServiceSettingKey(key))") < panelHost.indexOf("this.options.applySettings?.()"),
+    "基线未初始化或 autoConnect 也调用 applySettings，会让首次只改开关就强复核服务三轴",
+  );
+  check(
+    "面板写回与配置监听共用同一份应用函数，并按设置快照去重",
+    extension.includes("applySettings: applyServiceSettings") &&
+      extension.includes("applyServiceSettings();") &&
+      extension.includes("if (key === appliedServiceSettings) return;"),
+    "两边都写同一份原生设置：事件与写后应用不能把热更新和只读复核各跑两遍",
   );
   check(
     "autoConnect 改动改走 applyAutoConnect 即时应用",
@@ -119,13 +147,13 @@ function check(label: string, ok: boolean, detail = ""): void {
 {
   const body = bodyOf("setAutoConnect", manager);
   check(
-    "setAutoConnect 更新 options.autoConnect",
-    /this\.options\.autoConnect\s*=\s*value/.test(body),
-    "canStart() 读的是 this.options.autoConnect（默认 true），不写它等于没生效",
+    "setAutoConnect 更新 autoConnectValue",
+    /this\.autoConnectValue\s*=\s*value/.test(body),
+    "canStart() 读的是 this.autoConnectValue，不写它等于没生效",
   );
   check(
-    "canStart 仍读 options.autoConnect",
-    /return\s*this\.options\.autoConnect\s*\?\?\s*true/.test(bodyOf("canStart", manager)),
+    "canStart 仍读 autoConnectValue",
+    /return\s*this\.autoConnectValue/.test(bodyOf("canStart", manager)),
     "两处读的是同一个字段，改动才不会各说各话",
   );
 }
@@ -141,27 +169,31 @@ function check(label: string, ok: boolean, detail = ""): void {
 // 两个内部入口都必须传 true，外部入口必须传 false。行为面另有 autoConnectOnce.test.ts
 // （驱真 ChatController）覆盖"显式动作不受开关影响、迟到的自动选路让位"。
 {
+  // 显式动作统一走 explicitSwitch(kind, mayStart, ...)，由它把许可一路传到 beginConnect /
+  // ensureConnected；中途不许被 autoConnect 改写。
   check(
     "「启动内部 DSH」允许拉起（mayStart=true）",
-    /beginConnect\("internal",\s*true/.test(bodyOf("startInternal", controller)),
+    /explicitSwitch\("internal",\s*true/.test(bodyOf("startInternal", controller)),
     "内部不存在时这个按钮就是主动作",
   );
   check(
     "「连接内部 DSH」同样允许拉起（mayStart=true）",
-    /beginConnect\("internal",\s*true/.test(bodyOf("connectInternal", controller)),
+    /explicitSwitch\("internal",\s*true/.test(bodyOf("connectInternal", controller)),
     "与「启动内部 DSH」同一套逻辑：显示「连接」时后台也可能还没起",
   );
   check(
     "「连接外部 DSH」不拉起任何东西（mayStart=false）",
-    /beginConnect\("external",\s*false/.test(bodyOf("connectExternal", controller)),
+    /explicitSwitch\("external",\s*false/.test(bodyOf("connectExternal", controller)),
     "外部目标从来不由扩展拉起",
   );
-  // 显式动作一路把 start 传下去：不许在中途被 autoConnect 改写
+  const switchBody = bodyOf("explicitSwitch", controller);
   for (const name of ["startInternal", "connectInternal"]) {
     check(
-      `「${name === "startInternal" ? "启动" : "连接"}内部 DSH」把 start: true 传给了 ensureConnected`,
-      /ensureConnected\(\{\s*start:\s*true/.test(bodyOf(name, controller)),
-      "传 false 会被管理器的 startAllowed 挡成 ServerNotRunningError（回按钮态）",
+      `「${name === "startInternal" ? "启动" : "连接"}内部 DSH」经由 explicitSwitch 把许可传给 beginConnect 与 ensureConnected`,
+      /explicitSwitch\("internal",\s*true/.test(bodyOf(name, controller)) &&
+        /this\.beginConnect\(kind,\s*mayStart,\s*phase\)/.test(switchBody) &&
+        /await this\.ensureConnected\(\{\s*start:\s*mayStart,\s*target:\s*kind\s*\}\)/.test(switchBody),
+      "中途把 mayStart 写死或丢掉，显式动作就会被 autoConnect 许可挡成回按钮态",
     );
   }
 }

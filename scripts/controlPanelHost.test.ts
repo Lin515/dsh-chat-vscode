@@ -37,6 +37,7 @@ import {
   externalStateOf,
   ownershipOf,
   pendingOf,
+  redactPanelText,
   resolvePanelLanguage,
 } from "../src/controlPanel/view";
 import {
@@ -369,6 +370,14 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.ok(state.diagnostics.detail?.includes("<已隐去>") === true);
   assert.ok(state.diagnostics.logTail?.includes("TAIL_SECRET") === false, "日志尾部里的启动令牌被隐去");
   assert.ok(state.diagnostics.logTail?.includes("<已隐去>") === true);
+  assert.ok(state.live.detail?.includes("DETAIL_SECRET") === false, "live.detail 下发前同样脱敏");
+  assert.ok(state.live.detail?.includes("<已隐去>") === true);
+  assert.ok(state.settings.command.includes("TOP_SECRET_COMMAND") === false, "配置预览不泄露命令里的令牌");
+  assert.ok(state.settings.command.includes("<已隐去>") === true);
+  assert.ok(
+    !JSON.stringify(state).includes("DETAIL_SECRET") && !JSON.stringify(state).includes("TOP_SECRET_COMMAND"),
+    "整份下发状态不在任何字段泄露令牌",
+  );
   const diagnosticJson = JSON.stringify(state.diagnostics);
   assert.ok(!diagnosticJson.includes("TOP_SECRET_COMMAND"), "结构化诊断不含启动命令原文");
   assert.ok(!("command" in state.diagnostics), "诊断没有 command 字段");
@@ -395,6 +404,69 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.strictEqual(external.diagnostics.ownership, "external");
   assert.strictEqual(external.capabilities.externalState, "connected");
   assert.strictEqual(external.capabilities.internalControlled, false);
+
+  // 用户把登录链接/凭据误填进配置：设置预览、live、诊断与整份下发都不得带原文。
+  const leakState = buildControlPanelViewState({
+    live: liveState({
+      connection: "error",
+      baseUrl: "http://alice:USERINFO_SECRET@127.0.0.1:4100/?token=LIVE_SECRET",
+      detail: "login https://host/login?access_token=DETAIL_ACCESS_SECRET and https://host/?token=DETAIL_SECRET",
+    }),
+    reader: reader(
+      settingsValues({
+        command: "API_KEY=ENV_SECRET dsh web --token CLI_SECRET --port 4100",
+        url: "http://bob:PASSWORD_SECRET@127.0.0.1:3080/?token=URL_SECRET&mode=x",
+      }),
+    ),
+    server: serverSnapshot(),
+    internalAction: "disabled",
+    remote: false,
+    language: "en",
+  });
+  const leakJson = JSON.stringify(leakState);
+  for (const secret of [
+    "USERINFO_SECRET",
+    "LIVE_SECRET",
+    "DETAIL_ACCESS_SECRET",
+    "DETAIL_SECRET",
+    "ENV_SECRET",
+    "CLI_SECRET",
+    "PASSWORD_SECRET",
+    "URL_SECRET",
+  ]) {
+    assert.ok(!leakJson.includes(secret), `下发状态不含凭据 ${secret}`);
+  }
+  assert.ok(leakJson.includes("<已隐去>"), "脱敏保留隐去标记");
+  assert.ok(leakState.settings.command.includes("--port 4100"), "普通命令参数不被脱敏");
+  assert.ok(leakState.settings.url.includes("mode=x"), "不含凭据的查询参数保留");
+  assert.ok(leakState.settings.url.includes("http://<已隐去>@"), "URL userinfo（含用户名与密码）整体隐去");
+  assert.strictEqual(leakState.capabilities.externalConfigured, true, "脱敏后的预览仍正确派生能力位");
+
+  // 已知凭据形式（合成输入）：带空格引号参数、带引号环境变量、请求头与仅 userinfo 的 URL。
+  const credentialInputs: Array<[string, string[]]> = [
+    ['dsh web --token "TWO WORD SECRET"', ["TWO WORD SECRET"]],
+    ["dsh web --api-key='QUOTED SECRET'", ["QUOTED SECRET"]],
+    ['TOKEN="ENV QUOTED SECRET" dsh web', ["ENV QUOTED SECRET"]],
+    ["TOKEN='ENV SINGLE SECRET'", ["ENV SINGLE SECRET"]],
+    ["Authorization: Bearer HEADER_SECRET", ["HEADER_SECRET"]],
+    ["Authorization: Basic dXNlcjpwYXNz", ["dXNlcjpwYXNz"]],
+    ["Cookie: session=COOKIE_SECRET; theme=dark", ["COOKIE_SECRET"]],
+    ["Set-Cookie: sid=SET_COOKIE_SECRET; HttpOnly", ["SET_COOKIE_SECRET"]],
+    ["https://ONLY_USERINFO_SECRET@example.test/", ["ONLY_USERINFO_SECRET"]],
+    ["https://user:PASSWORD_SECRET@example.test/path", ["user:PASSWORD_SECRET", "PASSWORD_SECRET"]],
+    ["https://example.test/?token=QUERY_SECRET&mode=x", ["QUERY_SECRET"]],
+  ];
+  for (const [input, secrets] of credentialInputs) {
+    const output = redactPanelText(input);
+    for (const secret of secrets) {
+      assert.ok(!output.includes(secret), `脱敏输出不含 ${secret}：${input}`);
+    }
+    assert.ok(output.includes("<已隐去>"), `脱敏输出保留隐去标记：${input}`);
+  }
+  assert.ok(redactPanelText('dsh web --token "TWO WORD SECRET"').includes("dsh web --token <已隐去>"), "带空格引号参数保留参数名");
+  assert.ok(redactPanelText("https://example.test/?token=QUERY_SECRET&mode=x").includes("mode=x"), "无凭据查询参数保留");
+  const mailUrl = "https://example.com/?email=user@example.com&mode=x";
+  assert.strictEqual(redactPanelText(mailUrl), mailUrl, "无 userinfo 的邮箱查询参数不误判为 URL 凭据");
   console.log("controlPanel: 视图合并/诊断脱敏（不含命令与令牌）/复制文本 ✓");
 }
 
@@ -452,7 +524,15 @@ class FakeController implements ControlPanelController {
 class FakeServer implements ControlPanelServer {
   value: PanelServerSnapshot = serverSnapshot({ ownership: undefined, target: undefined, activeBaseUrl: undefined, state: undefined, status: { state: "stopped" }, hostCount: undefined });
   logTailCalls = 0;
-  logTailText = "dsh web: http://127.0.0.1:4100/?token=COPY_SECRET\nready";
+  logTailText = [
+    "dsh web: http://127.0.0.1:4100/?token=COPY_SECRET",
+    "Authorization: Bearer HEADER_SECRET",
+    "Cookie: session=COOKIE_SECRET; theme=dark",
+    'dsh web --token "TWO WORD SECRET" --api-key=\'QUOTED_SECRET\'',
+    'TOKEN="ENV QUOTED SECRET"',
+    "https://ONLY_USERINFO_SECRET@example.test/",
+    "ready",
+  ].join("\n");
   snapshot(): PanelServerSnapshot {
     return this.value;
   }
@@ -587,12 +667,54 @@ function createHarness(pollIntervalMs = 10) {
   assert.strictEqual(configUpdates.length, updatesBeforeInvalid, "无效设置不写原生配置");
   assert.strictEqual(harness.appliedCount(), 1, "无效设置不应用");
 
+  // 面板只拿到脱敏预览：把带隐去标记的显示值写回会覆盖真实令牌，必须拒绝且不应用。
+  setTestConfigValue("url", "http://127.0.0.1:4321/?token=REAL_URL_SECRET");
+  panel.fireMessage({ type: "setSetting", key: "url", value: "http://127.0.0.1:4321/?token=<已隐去>" });
+  await waitFor(
+    () =>
+      results(panel, "settingsResult").some(
+        (r) => r.ok === false && r.key === "url" && r.code === "invalid",
+      ),
+    "带隐去标记的显示值回执",
+  );
+  assert.strictEqual(configUpdates.length, updatesBeforeInvalid, "带隐去标记的值不写原生配置");
+  assert.strictEqual(harness.appliedCount(), 1, "带隐去标记的值不应用设置");
+  const rawUrlUpdates = configUpdates.filter((u) => u.key === "url").length;
+  assert.strictEqual(rawUrlUpdates, 0, "带隐去标记的值没有覆盖真实 URL");
+
+  // 重新输入完整真实值可以保存：写入原生设置的是真实值，推回面板的是脱敏预览。
+  panel.fireMessage({
+    type: "setSetting",
+    key: "command",
+    value: "dsh web --token NEW_COMMAND_SECRET --port 1",
+  });
+  await waitFor(
+    () => results(panel, "settingsResult").some((r) => r.ok === true && r.key === "command"),
+    "含令牌命令写入回执",
+  );
+  assert.strictEqual(
+    configUpdates.at(-1)?.value,
+    "dsh web --token NEW_COMMAND_SECRET --port 1",
+    "原生设置写入用户输入的完整真实值（不是脱敏预览）",
+  );
+  await waitFor(
+    () =>
+      stateFrames(panel).some((m) => {
+        const command = (m.state as any).settings.command as string;
+        return command.includes("<已隐去>") && !command.includes("NEW_COMMAND_SECRET");
+      }),
+    "写入成功后推回的 state 只含脱敏后的命令预览",
+  );
+  const allPanelJson = JSON.stringify(frames(panel));
+  assert.ok(!allPanelJson.includes("NEW_COMMAND_SECRET"), "发给面板的全部帧都不含命令里的真实令牌");
+
+  const updatesBeforeUnknown = configUpdates.length;
   panel.fireMessage({ type: "setSetting", key: "notASetting", value: 1 });
   await waitFor(
     () => results(panel, "settingsResult").some((r) => r.ok === false && !("key" in r)),
     "未知设置键回执",
   );
-  assert.strictEqual(configUpdates.length, updatesBeforeInvalid, "未知设置不改配置");
+  assert.strictEqual(configUpdates.length, updatesBeforeUnknown, "未知设置不改配置");
 
   // machine 设置即使有工作区覆盖也只写用户级（Global）；autoConnect 则保留工作区覆盖。
   setTestWorkspaceConfigValue("url", "http://workspace.example");
@@ -604,6 +726,7 @@ function createHarness(pollIntervalMs = 10) {
   assert.strictEqual(configUpdates.at(-1)?.target, vscode.ConfigurationTarget.Global, "machine 的 url 不受工作区覆盖影响");
   setTestWorkspaceConfigValue("url", undefined);
 
+  const appliedBeforeAutoConnect = harness.appliedCount();
   setTestWorkspaceConfigValue("autoConnect", true);
   panel.fireMessage({ type: "setSetting", key: "autoConnect", value: false });
   await waitFor(
@@ -622,6 +745,7 @@ function createHarness(pollIntervalMs = 10) {
     "autoConnect 无覆盖时写入回执",
   );
   assert.strictEqual(configUpdates.at(-1)?.target, vscode.ConfigurationTarget.Global, "没有工作区覆盖时写用户级");
+  assert.strictEqual(harness.appliedCount(), appliedBeforeAutoConnect, "只改 autoConnect 不触发共享服务设置热更新");
 
   // 动作映射：全部交给控制器；宿主不按返回值弹任何原生提示。
   const expected: Record<string, string> = {
@@ -671,6 +795,10 @@ function createHarness(pollIntervalMs = 10) {
   await waitFor(() => results(panel, "copyResult").some((r) => r.ok === true), "复制成功回执");
   assert.ok(copied.includes("COPY_SECRET") === false, "复制文本隐去日志令牌");
   assert.ok(copied.includes("<已隐去>"), "复制文本保留隐去标记");
+  for (const secret of ["HEADER_SECRET", "COOKIE_SECRET", "TWO WORD SECRET", "QUOTED_SECRET", "ENV QUOTED SECRET", "ONLY_USERINFO_SECRET"]) {
+    assert.ok(!copied.includes(secret), `复制文本不含日志尾部凭据 ${secret}`);
+  }
+  assert.ok(!JSON.stringify(stateFrames(panel)).includes("HEADER_SECRET"), "状态帧里的日志尾部在读取时已脱敏");
   assert.ok(!copied.includes("dsh web --port 0 --no-open"), "复制文本不含启动命令");
   env.clipboard.writeText = async () => {
     throw new Error("clipboard unavailable");
@@ -696,6 +824,33 @@ function createHarness(pollIntervalMs = 10) {
   await waitFor(() => frames(panel).some((m) => m.type === "focus" && m.section === "diagnostics"), "旧诊断命令聚焦诊断区");
   await waitFor(() => controller.refreshes > refreshBeforeAlias, "打开/带前也做只读复核");
   assert.strictEqual(createdWebviewPanels.length, 1);
+
+  // 已存在但隐藏的面板：诊断焦点要等真正可见后才发，隐藏期间不丢失也不提前 post。
+  {
+    panel.setVisible(false);
+    const savedReveal = panel.reveal;
+    const focusBeforeHidden = frames(panel).filter((m) => m.type === "focus").length;
+    // 模拟 reveal 已请求但可见性尚未变化（VS Code 的可见性事件稍后才到）。
+    panel.reveal = (column?: unknown, preserveFocus?: unknown) => {
+      panel.revealCalls.push({ viewColumn: column, preserveFocus });
+    };
+    try {
+      host.open("diagnostics");
+      await sleep(20);
+      assert.strictEqual(
+        frames(panel).filter((m) => m.type === "focus").length,
+        focusBeforeHidden,
+        "隐藏且尚未可见时不提前发送 focus",
+      );
+      panel.setVisible(true);
+      await waitFor(
+        () => frames(panel).filter((m) => m.type === "focus").length === focusBeforeHidden + 1,
+        "面板重新可见后补发诊断焦点",
+      );
+    } finally {
+      panel.reveal = savedReveal;
+    }
+  }
 
   // 关闭面板：宿主清理引用与轮询；重新打开是新面板，旧面板不再收到帧。
   panel.fireDispose();

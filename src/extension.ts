@@ -136,6 +136,26 @@ export function activate(context: vscode.ExtensionContext): void {
     agentDiff,
   );
 
+  /**
+   * 应用当前生效的共享服务设置。配置事件与面板写回两个入口共用这一份：
+   * 同一份设置快照只热更新一次——updateServiceSettings 本身幂等，但
+   * serviceSettingsChanged 会复核归属并广播，不能让两次调用重复探测。
+   * 不重载、不打断已有连接、不自动启停或切换。
+   */
+  // 以激活期读到的共享设置为基线：首次面板写回/配置事件只有值真的变化才热更新，
+  // 否则同值（例如只改了 autoConnect）不得触发 serviceSettingsChanged 的三轴复核。
+  let appliedServiceSettings: string | undefined = JSON.stringify(
+    readServiceSettings(config(), leaseGroupKey(config)),
+  );
+  const applyServiceSettings = (): void => {
+    const snapshot = readServiceSettings(config(), leaseGroupKey(config));
+    const key = JSON.stringify(snapshot);
+    if (key === appliedServiceSettings) return;
+    appliedServiceSettings = key;
+    server.updateServiceSettings(snapshot);
+    controller.serviceSettingsChanged();
+  };
+
   // 控制面板宿主：单例编辑器标签页、可见时按便宜快照推送、原生设置写回同一份配置、
   // 诊断脱敏与复制、动作转交控制器。它不自己连接/启动/切换/接管。
   const controlPanel = new ControlPanelHost({
@@ -144,10 +164,7 @@ export function activate(context: vscode.ExtensionContext): void {
     config,
     extensionUri: context.extensionUri,
     log,
-    applySettings: () => {
-      server.updateServiceSettings(readServiceSettings(config(), leaseGroupKey(config())));
-      controller.serviceSettingsChanged();
-    },
+    applySettings: applyServiceSettings,
   });
   // 恢复序列化器必须**同步**注册：重开工作区时面板恢复可能正是扩展被激活的原因。
   controlPanel.registerSerializer();
@@ -180,6 +197,7 @@ export function activate(context: vscode.ExtensionContext): void {
     server,
     config,
     controlPanel,
+    applyServiceSettings,
   });
 
   // 辅助侧栏容器（secondarySidebar 贡献点）只在 VS Code ≥ 1.106 存在。
@@ -204,6 +222,8 @@ interface Contributions {
   controlPanel: ControlPanelHost;
   /** 每次调用都重读 `dshChat.*`（配置变更监听要用最新值，不能用激活期快照）。 */
   config: () => vscode.WorkspaceConfiguration;
+  /** 共享设置热更新的唯一入口（配置事件与面板写回共用，按设置快照去重）。 */
+  applyServiceSettings: () => void;
 }
 
 /**
@@ -211,7 +231,7 @@ interface Contributions {
  * 全部一次性 push 进 context.subscriptions，deactivate 时统一释放。
  */
 function registerContributions(context: vscode.ExtensionContext, host: Contributions): void {
-  const { controller, provider, secondaryProvider, server, controlPanel } = host;
+  const { controller, provider, secondaryProvider, server, controlPanel, applyServiceSettings } = host;
   const workspaceDecorations = new WorkspaceFolderDecorations({
     snapshot: () => controller.workspaceMembershipSnapshot(),
     subscribe: (listener) => controller.onDidChangeWorkspaceMembership(listener),
@@ -531,8 +551,7 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       // 启动、地址下次连接、桌面端下次启动或连接、证书下次连接生效，空闲阈值由守护进程
       // 热读。面板按待生效徽标给出相应快捷操作，原生设置与面板编辑的是同一份配置。
       if (SERVICE_SETTING_KEYS.some((key) => event.affectsConfiguration(`dshChat.${key}`))) {
-        server.updateServiceSettings(readServiceSettings(host.config(), leaseGroupKey(host.config())));
-        controller.serviceSettingsChanged();
+        applyServiceSettings();
       }
       // `dshChat.autoConnect` 只是"自动路径的许可"，即时生效、不触发连接：
       // 自动连接一个扩展宿主只做一次（激活期那一趟），改开关既不重新选路也不打断已建连接。

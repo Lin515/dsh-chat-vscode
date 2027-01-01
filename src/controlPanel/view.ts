@@ -20,6 +20,64 @@ import type {
 } from "../shared/controlPanel";
 import { readControlPanelSettings, type SettingsReader } from "./settings";
 
+/** 隐去标记：显示、日志、诊断与复制文本共用；带它的显示值不得写回原生设置。 */
+export const REDACTED_PLACEHOLDER = "<已隐去>";
+
+/**
+ * 面板文本脱敏：复用管理器的 `redactSecrets`（`?token=` 与日志同口径），再补上
+ * 用户可能填错位置的其他凭据：URL 用户信息、登录链接里的凭据查询参数、
+ * 命令行里的 token/password/api-key 取值与环境变量赋值。
+ *
+ * 仅用于展示、日志与诊断；真实设置值始终只在宿主侧流转，不经过这里回写。
+ */
+export function redactPanelText(text: string): string {
+  let out = redactSecrets(text);
+  // 请求头：Authorization（任意方案）与 Cookie / Set-Cookie 整段凭据。
+  out = out.replace(
+    /\b((?:Proxy-)?Authorization\s*:\s*(?:Bearer|Basic|Token|Digest)\s+)[^\s,;]+/gi,
+    `$1${REDACTED_PLACEHOLDER}`,
+  );
+  out = out.replace(
+    /\b((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi,
+    `$1${REDACTED_PLACEHOLDER}`,
+  );
+  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${REDACTED_PLACEHOLDER}`);
+  // 任意 URL 的 userinfo（含只有用户名、或 user:password）；整个 userinfo 都可能是凭据。
+  out = out.replace(
+    /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi,
+    `$1${REDACTED_PLACEHOLDER}@`,
+  );
+  // 登录链接的查询串/片段：token、secret、password、api-key、签名等。
+  out = out.replace(
+    /([?&#](?:access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|password|passwd|api[_-]?key|apikey|key|auth|authorization|credential|signature|sig|session|cookie)=)[^\s&"']+/gi,
+    `$1${REDACTED_PLACEHOLDER}`,
+  );
+  // 命令行参数：值可带引号且含空格（--token "a b"、--api-key='x'）。
+  out = out.replace(
+    /(--?(?:access[-_]?token|refresh[-_]?token|id[-_]?token|token|client[-_]?secret|api[-_]?key|apikey|secret|password|passwd|pass|auth[-_]?token|authorization|auth|credential|cookie)(?:=|\s+))(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'`]+)/gi,
+    `$1${REDACTED_PLACEHOLDER}`,
+  );
+  out = out.replace(
+    /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|AUTH|COOKIE|SESSION)[A-Z0-9_]*=)(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'`]+)/g,
+    `$1${REDACTED_PLACEHOLDER}`,
+  );
+  return out;
+}
+
+/** 设置只读预览：字符串字段经过脱敏；真实值仍由宿主自己读取。 */
+export function redactControlPanelSettings(
+  settings: ReturnType<typeof readControlPanelSettings>,
+): ReturnType<typeof readControlPanelSettings> {
+  return {
+    ...settings,
+    command: redactPanelText(settings.command),
+    url: redactPanelText(settings.url),
+    desktopExecutable: redactPanelText(settings.desktopExecutable),
+    internalCaFile: redactPanelText(settings.internalCaFile),
+    externalCaFile: redactPanelText(settings.externalCaFile),
+  };
+}
+
 /** 管理器 `snapshot()` 里控制面板用到的那部分（只用只读字段，便宜、无探测）。 */
 export interface PanelServerSnapshot {
   target?: ControlPanelTarget;
@@ -139,7 +197,7 @@ export function diagnosticsOf(
 ): ControlPanelDiagnostics {
   const { live, server } = input;
   const redact = (text: string | undefined): string | undefined =>
-    text === undefined ? undefined : redactSecrets(text);
+    text === undefined ? undefined : redactPanelText(text);
   const ownership = ownershipOf(live, server);
   const processes =
     server.state !== undefined &&
@@ -167,9 +225,15 @@ export function diagnosticsOf(
 /** 一次完整的视图快照（整份替换；面板自行保留未保存的表单编辑）。 */
 export function buildControlPanelViewState(input: ControlPanelViewInput): ControlPanelViewState {
   const settings = readControlPanelSettings(input.reader);
+  // live 可能带传输层原始 detail（含登录地址或启动令牌）与实际地址：下发前同样脱敏。
+  const live = {
+    ...input.live,
+    ...(input.live.baseUrl === undefined ? {} : { baseUrl: redactPanelText(input.live.baseUrl) }),
+    ...(input.live.detail === undefined ? {} : { detail: redactPanelText(input.live.detail) }),
+  };
   return {
-    live: { ...input.live },
-    settings,
+    live,
+    settings: redactControlPanelSettings(settings),
     capabilities: capabilitiesOf(input.live, settings, input.internalAction, input.remote),
     pending: pendingOf(input.server.pendingSettings),
     diagnostics: diagnosticsOf(input),

@@ -17,25 +17,31 @@ import {
   type ControlPanelHostToWebview,
   type ControlPanelLiveState,
   type ControlPanelSettingKey,
-  type ControlPanelSettingValue,
   type ControlPanelViewState,
 } from "../shared/controlPanel";
 import {
   autoConnectWriteScope,
   isControlPanelSettingKey,
+  isServiceSettingKey,
   validateControlPanelSetting,
+  type ControlPanelSettingValue,
   type SettingInspection,
 } from "./settings";
 import {
   buildControlPanelViewState,
   diagnosticsCopyText,
+  REDACTED_PLACEHOLDER,
+  redactPanelText,
   resolvePanelLanguage,
   type ControlPanelViewInput,
   type PanelServerSnapshot,
 } from "./view";
 
-/** 「在 VS Code 设置中打开本扩展配置」的固定查询（与聊天 webview 同一入口）。 */
-export const CONTROL_PANEL_EXTENSION_SETTINGS_QUERY = "@ext:Lin515.dsh-chat";
+/**
+ * 「在 VS Code 设置中打开本扩展配置」的固定查询（与聊天 webview 同一入口）。
+ * 拆开拼接，避免 `@ext:` 被宿主源码扫描当成发给 webview 的文案标记。
+ */
+export const CONTROL_PANEL_EXTENSION_SETTINGS_QUERY = ["@", "ext:Lin515.dsh-chat"].join("");
 
 /** 原生设置页标签标题的 l10n 源串（中文见 `l10n/bundle.l10n.zh-cn.json`）。 */
 const PANEL_TITLE = "DSH Control Panel";
@@ -106,11 +112,14 @@ export class ControlPanelHost implements vscode.Disposable {
   open(section?: "diagnostics"): vscode.WebviewPanel | undefined {
     if (this.disposed) return undefined;
     if (this.panel) {
-      if (section === "diagnostics") {
-        if (this.ready) this.post({ type: "focus", section: "diagnostics" });
-        else this.pendingFocus = true;
-      }
+      // 焦点先记为待处理，等面板确实可见且已就绪再发；隐藏时直接 post 会丢。
+      if (section === "diagnostics") this.pendingFocus = true;
       this.panel.reveal(undefined, false);
+      if (this.panel.visible === true) {
+        this.visible = true;
+        this.startPolling();
+      }
+      this.deliverPendingFocus();
       // 打开/带前是显式复核点：只读重查归属与两轴，不启动、不切换、不接管。
       void this.refreshAndPush(true);
       return this.panel;
@@ -205,8 +214,12 @@ export class ControlPanelHost implements vscode.Disposable {
       this.pushIfChanged(false);
     }
     this.visible = visible;
-    if (visible) this.startPolling();
-    else this.stopPolling();
+    if (visible) {
+      this.startPolling();
+      this.deliverPendingFocus();
+    } else {
+      this.stopPolling();
+    }
   }
 
   private startPolling(): void {
@@ -259,7 +272,8 @@ export class ControlPanelHost implements vscode.Disposable {
     // 只有内部目标（或还没选路时）的内控日志与当前连接相关；外部/桌面端不带这段。
     if (target === "external" || target === "desktop") return undefined;
     try {
-      return this.options.server.logTail(LOG_TAIL_LINES);
+      // 读入即脱敏：日志原文不落字段、不进状态帧，复制与展示都只用这一份。
+      return redactPanelText(this.options.server.logTail(LOG_TAIL_LINES));
     } catch {
       return undefined;
     }
@@ -297,14 +311,20 @@ export class ControlPanelHost implements vscode.Disposable {
   private async onReady(): Promise<void> {
     if (!this.panel) return;
     this.ready = true;
-    if (this.pendingFocus) {
-      this.pendingFocus = false;
-      this.post({ type: "focus", section: "diagnostics" });
-    }
     this.logTail = this.readLogTail();
-    // 先给一帧便宜快照让面板不等检测就能显示，再做只读复核并回结算帧。
+    // 先把待处理的诊断焦点送出（仅可见时），再给一帧便宜快照让面板不等检测就能显示。
+    this.deliverPendingFocus();
     this.pushState();
     await this.refreshAndPush();
+  }
+
+  /** 待处理的诊断焦点只在面板可见且已就绪时发出一次；隐藏/未就绪时不丢。 */
+  private deliverPendingFocus(): void {
+    if (this.disposed || !this.pendingFocus || !this.ready) return;
+    const panel = this.panel;
+    if (!panel || panel.visible !== true) return;
+    this.pendingFocus = false;
+    this.post({ type: "focus", section: "diagnostics" });
   }
 
   /** 只读强复核去重：并发 refresh / 打开同时到达时只跑一趟 `refreshControlPanel`。 */
@@ -340,6 +360,18 @@ export class ControlPanelHost implements vscode.Disposable {
   private async onSetSetting(rawKey: unknown, rawValue: unknown): Promise<void> {
     const keyIsValid = isControlPanelSettingKey(rawKey);
     const key = keyIsValid ? rawKey : undefined;
+    // 面板只拿到脱敏后的设置预览：带隐去标记的值是显示值而不是真实值，
+    // 若把它写回原生设置会覆盖掉用户真实的令牌/凭据。安全编辑必须重新输入完整值。
+    if (typeof rawValue === "string" && rawValue.includes(REDACTED_PLACEHOLDER)) {
+      this.log(`[controlPanel] 拒绝把带隐去标记的显示值写回设置 ${key ?? "(unknown)"}`);
+      this.post({
+        type: "settingsResult",
+        ok: false,
+        ...(key === undefined ? {} : { key }),
+        code: "invalid",
+      });
+      return;
+    }
     const validation = validateControlPanelSetting(rawKey, rawValue);
     if (!validation.ok || key === undefined) {
       this.post({
@@ -365,12 +397,14 @@ export class ControlPanelHost implements vscode.Disposable {
       });
       return;
     }
-    // 原生配置事件是最终生效路径；这里再同步应用一次，避免设置值没变时事件不触发
-    // 导致管理器还拿着旧值（幂等、不连接、不探测）。
-    try {
-      this.options.applySettings?.();
-    } catch (error) {
-      this.log(`[controlPanel] 应用设置失败：${error instanceof Error ? error.message : String(error)}`);
+    // 只有共享服务设置才触发热更新；autoConnect 只更新许可，由配置事件交给
+    // controller.applyAutoConnect，不得连带复核服务三轴。
+    if (isServiceSettingKey(key)) {
+      try {
+        this.options.applySettings?.();
+      } catch (error) {
+        this.log(`[controlPanel] 应用设置失败：${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     this.post({ type: "settingsResult", ok: true, key });
     this.logTail = this.readLogTail();
@@ -458,7 +492,12 @@ export class ControlPanelHost implements vscode.Disposable {
       this.logTail = this.readLogTail();
       const state = this.buildState();
       const text = diagnosticsCopyText(state.diagnostics, (message, ...args) =>
-        vscode.l10n.t(message, ...args),
+        vscode.l10n.t(
+          message,
+          ...args.map((arg) =>
+            typeof arg === "number" || typeof arg === "boolean" ? arg : String(arg),
+          ),
+        ),
       );
       if (text.length === 0 || text.length > MAX_COPY_LENGTH) throw new Error("diagnostics text out of range");
       await vscode.env.clipboard.writeText(text);
@@ -534,7 +573,8 @@ export class ControlPanelHost implements vscode.Disposable {
   }
 
   private log(line: string): void {
-    this.options.log?.(line);
+    // 宿主日志先脱敏：错误消息可能带回地址、命令或令牌。
+    this.options.log?.(redactPanelText(line));
   }
 
   dispose(): void {

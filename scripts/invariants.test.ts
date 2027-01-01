@@ -521,14 +521,23 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
 
   // 5.7 控制面板：配置事件顺序、只读复核/便宜快照轮询、动作转交、诊断脱敏与 l10n 译文。
   {
-    const updateAt = extension.indexOf("server.updateServiceSettings(readServiceSettings");
-    const changedAt = extension.indexOf("controller.serviceSettingsChanged()", updateAt);
-    const autoAt = extension.indexOf("controller.applyAutoConnect(", updateAt);
+    const helperAt = extension.indexOf("const applyServiceSettings = (): void => {");
+    const helperEnd = extension.indexOf("  };", helperAt);
+    const helper = extension.slice(helperAt, helperEnd);
+    const readAt = helper.indexOf("readServiceSettings(config(), leaseGroupKey(config))");
+    const updateAt = helper.indexOf("server.updateServiceSettings(snapshot)");
+    const changedAt = helper.indexOf("controller.serviceSettingsChanged()", updateAt);
+    const autoAt = extension.indexOf("controller.applyAutoConnect(", helperEnd);
     assert.ok(
-      extension.includes("server.updateServiceSettings(readServiceSettings(host.config(), leaseGroupKey(host.config())))"),
-      "配置事件必须先以当前完整设置（含只读分组键 leaseGroupKey）调用 server.updateServiceSettings",
+      helperAt > 0 && readAt >= 0 && updateAt > readAt && changedAt > updateAt,
+      "共享设置应用必须先以当前完整设置（含只读分组键 leaseGroupKey）调用 server.updateServiceSettings，再通知 controller.serviceSettingsChanged",
     );
-    assert.ok(updateAt > 0 && changedAt > updateAt, "配置事件顺序：先热更新管理器，再通知 controller.serviceSettingsChanged");
+    assert.ok(
+      extension.includes("if (key === appliedServiceSettings) return;") &&
+        extension.includes("applySettings: applyServiceSettings") &&
+        extension.includes("applyServiceSettings();"),
+      "面板写回与配置监听共用 applyServiceSettings，并按设置快照去重（不得双调用热更新与只读复核）",
+    );
     assert.ok(autoAt > changedAt, "autoConnect 沿用 controller.applyAutoConnect 既有许可入口（在共享设置之后）");
     assert.ok(extension.includes('registerCommand("dshChat.showControlPanel"'), "必须注册 dshChat.showControlPanel 命令");
     assert.ok(extension.includes('controlPanel.open("diagnostics")'), "旧 dshChat.showDiagnostics 必须打开同一面板并聚焦诊断区");
