@@ -149,6 +149,10 @@ export type DiffLayout = "auto" | "unified" | "split";
  */
 export type InterfaceStyle = "dsh" | "claude-code";
 
+/** 每轮对话末尾细线的颜色（`dshChat.claudeCode.turnDivider`）；第一项是默认值，只有 Claude Code 样式画这条线。 */
+export const TURN_DIVIDERS = ["gold", "orange", "green", "blue", "gray", "none"] as const;
+export type TurnDivider = (typeof TURN_DIVIDERS)[number];
+
 /**
  * 文件芯片的改动种类（只问 Host 执行世界的当前存在性，见 dsh/fileChange.ts）。
  *
@@ -1921,6 +1925,8 @@ export interface ChatState {
   modelInUse?: ModelRef;
   /** 聊天界面的样式（对应 dshChat.interfaceStyle）；缺席按默认外观。 */
   interfaceStyle?: InterfaceStyle;
+  /** 每轮末尾细线的颜色（对应 dshChat.claudeCode.turnDivider）；缺席按默认颜色。 */
+  turnDivider?: TurnDivider;
   /**
    * 文件芯片的改动种类表（键 = 芯片上的原样路径，值 = 宿主按执行世界判定的种类）。
    *

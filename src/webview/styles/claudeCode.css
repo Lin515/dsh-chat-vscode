@@ -16,6 +16,8 @@
   --cc-hairline: color-mix(in srgb, var(--fg) 11%, transparent);
   --cc-hairline-strong: color-mix(in srgb, var(--fg) 19%, transparent);
   --cc-bubble: color-mix(in srgb, var(--fg) 7%, transparent);
+  /* 每轮收尾处的细线（`dshChat.claudeCode.turnDivider`，默认沙金）；半透明，深浅主题共用一组取值。 */
+  --cc-turn-line: color-mix(in srgb, #b08d3c 50%, transparent);
   /* 圆点与竖轨。成功 / 失败 / 进行中三色照 Claude Code 的取值固定下来：主题的测试色、
      图表色彼此差得太远，换主题后「绿点、红点、橙点」就不再是同一套语言。
      竖轨用实色：相邻两段会重叠，半透明会叠出深浅不一。 */
@@ -36,6 +38,26 @@
   --cc-dot-ok: #2b9459;
   --cc-dot-error: #c93b3b;
   --cc-dot-working: #c15f3c;
+}
+
+:root[data-look="claude-code"][data-turn-divider="orange"] {
+  --cc-turn-line: color-mix(in srgb, #d97757 45%, transparent);
+}
+
+:root[data-look="claude-code"][data-turn-divider="green"] {
+  --cc-turn-line: color-mix(in srgb, #5f9a7d 45%, transparent);
+}
+
+:root[data-look="claude-code"][data-turn-divider="blue"] {
+  --cc-turn-line: color-mix(in srgb, #5b84b1 42%, transparent);
+}
+
+:root[data-look="claude-code"][data-turn-divider="gray"] {
+  --cc-turn-line: var(--cc-hairline);
+}
+
+:root[data-look="claude-code"][data-turn-divider="none"] {
+  --cc-turn-line: transparent;
 }
 
 /* 编辑器标签页里底色跟随编辑器（侧栏里仍是侧栏底色）。 */
@@ -202,9 +224,22 @@
 
 /* 轮尾操作行：图标在左、与正文左缘对齐，时间与用时靠右。 */
 :root[data-look="claude-code"] .msg-assistant .msg-actions {
+  position: relative;
   justify-content: flex-start;
   height: calc(24 * var(--dp));
   margin-top: calc(4 * var(--dp));
+}
+
+/* 每轮收尾处的下划线：贴着时间与用时那一行，左右与正文对齐。画在这一行自己身上，所以
+   下面接提问、波浪分界线还是对话末尾，都一样有。 */
+:root[data-look="claude-code"] .msg-assistant .msg-actions::after {
+  content: "";
+  position: absolute;
+  right: calc(8 * var(--dp));
+  bottom: calc(3 * var(--dp));
+  left: calc(8 * var(--dp));
+  border-bottom: 1px solid var(--cc-turn-line);
+  pointer-events: none;
 }
 
 :root[data-look="claude-code"] .msg-assistant .msg-actions > .icon-btn:first-of-type {

@@ -382,6 +382,7 @@ export interface AppearanceView {
   locale?: ChatState["locale"];
   diffLayout?: ChatState["diffLayout"];
   interfaceStyle?: ChatState["interfaceStyle"];
+  turnDivider?: ChatState["turnDivider"];
   fontSizePx?: ChatState["fontSizePx"];
   questionBatch?: ChatState["questionBatch"];
   /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
@@ -405,6 +406,7 @@ export const APPEARANCE_VIEW_KEYS = [
   "locale",
   "diffLayout",
   "interfaceStyle",
+  "turnDivider",
   "fontSizePx",
   "questionBatch",
   "transcriptView",
@@ -426,6 +428,7 @@ export const APPEARANCE_FIELDS = {
   interfaceStyle: {
     read: (source) => source.interfaceStyle?.() as AppearanceView["interfaceStyle"],
   },
+  turnDivider: { read: (source) => source.turnDivider?.() as AppearanceView["turnDivider"] },
   fontSizePx: { read: (source) => source.fontSizePx?.() as AppearanceView["fontSizePx"] },
   questionBatch: { read: (source) => source.questionBatch?.() as AppearanceView["questionBatch"] },
   transcriptView: {

@@ -389,6 +389,7 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
         title: "%config.section.chatInterface%",
         keys: [
           "dshChat.interfaceStyle",
+          "dshChat.claudeCode.turnDivider",
           "dshChat.diffLayout",
           "dshChat.language",
           "dshChat.fontSize",

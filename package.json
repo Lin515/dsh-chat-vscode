@@ -311,6 +311,28 @@
             ],
             "markdownDescription": "%config.interfaceStyle%"
           },
+          "dshChat.claudeCode.turnDivider": {
+            "order": 6,
+            "type": "string",
+            "enum": [
+              "gold",
+              "orange",
+              "green",
+              "blue",
+              "gray",
+              "none"
+            ],
+            "enumItemLabels": [
+              "%config.turnDivider.gold%",
+              "%config.turnDivider.orange%",
+              "%config.turnDivider.green%",
+              "%config.turnDivider.blue%",
+              "%config.turnDivider.gray%",
+              "%config.turnDivider.none%"
+            ],
+            "default": "gold",
+            "markdownDescription": "%config.turnDivider%"
+          },
           "dshChat.diffLayout": {
             "order": 10,
             "type": "string",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatState, MessageView, PendingMessageView } from "../shared/chat";
-import { executionDirectory } from "../shared/chat";
+import { executionDirectory, TURN_DIVIDERS } from "../shared/chat";
 import { RELOAD_WINDOW_COMMAND } from "../shared/ipc";
 import { persistIdentity, post, postUserAction, subscribe, watchHostConnection } from "./bridge";
 import { installModifierHeld } from "./modifierHeld";
@@ -1002,8 +1002,11 @@ export function App() {
     const root = document.documentElement;
     if (state.interfaceStyle === "claude-code") root.dataset.look = "claude-code";
     else delete root.dataset.look;
+    // 每轮末尾细线的颜色：默认值不写标记，由 `claudeCode.css` 的变量给出
+    if (state.turnDivider && state.turnDivider !== TURN_DIVIDERS[0]) root.dataset.turnDivider = state.turnDivider;
+    else delete root.dataset.turnDivider;
     root.toggleAttribute("data-editor-tab", state.inEditorTab === true);
-  }, [state.interfaceStyle, state.inEditorTab]);
+  }, [state.interfaceStyle, state.turnDivider, state.inEditorTab]);
   const closePanel = () => dispatch({ type: "ui/setPanel", panel: "none" });
   // 归档证据（自动化任务的运行 / 编辑提示要用）：只认宿主归档列表，不从「不在活跃
   // 列表里」推断——目标会话可能只是属于别的目录。

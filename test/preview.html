@@ -1404,6 +1404,7 @@
           fontSizePx: fontKnob(),
           // 界面样式（`dshChat.interfaceStyle`）：`?look=claude-code` 看 Claude Code 样式。
           interfaceStyle: query.get("look") === "claude-code" ? "claude-code" : "dsh",
+          turnDivider: query.get("divider") || "gold",
           // `?tab=1`：按编辑器标签页打开（Claude Code 样式的底色跟随编辑器）。
           inEditorTab: flag("tab"),
           // 「加载更早」：跟随窗口只带 60 条，更早的内容从没进过客户端

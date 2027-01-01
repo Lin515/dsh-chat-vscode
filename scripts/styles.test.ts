@@ -9,6 +9,7 @@
 import assert from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { TURN_DIVIDERS } from "../src/shared/chat";
 import type { TrajectoryCell, TrajectoryTurn } from "../src/shared/trajectory";
 import { trajectoryLedgerRows } from "../src/webview/trajectoryLedgerRows";
 import { dictionaryFor } from "../src/webview/texts";
@@ -4339,6 +4340,17 @@ console.log("\nstyles: all assertions passed");
     return look.slice(at, look.indexOf("}", at));
   };
   assert.match(lookRule(".msg-user"), /align-items:\s*flex-end/, "用户消息靠右");
+  const turnLine = lookRule(".msg-assistant .msg-actions::after");
+  assert.match(turnLine, /border-bottom:\s*1px solid var\(--cc-turn-line\)/, "每轮收尾处一条细线，不看后面接什么");
+  for (const name of TURN_DIVIDERS.slice(1)) {
+    assert.ok(look.includes(`${root}[data-turn-divider="${name}"] {`), `分隔线颜色 ${name} 要有对应样式`);
+  }
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
+    contributes: { configuration: { properties: Record<string, { enum?: string[]; default?: unknown }> }[] };
+  };
+  const divider = manifest.contributes.configuration.map((group) => group.properties["dshChat.claudeCode.turnDivider"]).find(Boolean);
+  assert.deepStrictEqual(divider?.enum, [...TURN_DIVIDERS], "设置项的颜色与代码里的清单一致");
+  assert.strictEqual(divider?.default, TURN_DIVIDERS[0], "默认颜色一致");
   const bubble = lookRule(".msg-user .bubble");
   assert.match(bubble, /width:\s*fit-content/, "气泡宽度随内容");
   assert.match(bubble, /max-width:[^;]*2 \* var\(--font-size-body\)/, "长消息的左缘仍比回答退两个正文字宽");
