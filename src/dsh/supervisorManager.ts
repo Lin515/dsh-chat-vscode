@@ -23,7 +23,7 @@
  */
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { connect as connectTcp } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -37,6 +37,7 @@ import {
   logFileIn,
   readState,
   supervisorDirectory,
+  writeIdleOverride,
 } from "./supervisorProtocol";
 import {
   SupervisorConnection,
@@ -114,6 +115,12 @@ export interface RunningSnapshot {
   baseUrl?: string;
   supervisorPid?: number;
   serverPid?: number;
+  /** 这份结论对应的内部世代（pid@startedAt）；没有会合状态时为空。 */
+  generation?: string;
+  /** 捕获这份结论时的外部配置地址；调用方据此丢弃地址已变的迟到结果。 */
+  externalUrl?: string;
+  /** 捕获这份结论时的服务设置版本；`updateServiceSettings` 实际变化时递增。 */
+  settingsVersion?: number;
 }
 
 /**
@@ -254,6 +261,12 @@ export interface ConnectSnapshot {
   rendezvousDirectory: string;
   /** 与本窗口共用的 supervisor 日志（诊断展示用）。 */
   logPath: string;
+  /** 当前配置的只读快照（不是连接实际使用的值）。 */
+  serviceSettings: ServiceSettings;
+  /** 当前已就绪 / 已连接目标建立时的实际配置；没有时为空。 */
+  appliedSettings?: AppliedServiceSettings;
+  /** 相对当前配置尚未被当前连接采用的设置项（idle/autoConnect 不在其中）。 */
+  pendingSettings: PendingServiceSetting[];
 }
 
 export interface ManagerOptions {
@@ -315,6 +328,61 @@ export interface ManagerOptions {
 }
 
 /**
+ * 连接配置的一份完整快照（`updateServiceSettings` 的入参与 `serviceSettings` 的读法）。
+ *
+ * 这些都是"下一次使用"的配置：更新它们不会切断旧连接、不会触发连接或进程操作。
+ * `idleSec` 例外，它是对运行中 supervisor 的期望阈值（旁路文件热读）。
+ */
+export interface ServiceSettings {
+  /** 内部启动命令（原样执行）；留空 = 整条内部轴关闭。 */
+  command: string;
+  /** 外部地址（`dshChat.url`）；留空 = 外部轴关闭。 */
+  url: string;
+  /** 桌面端可执行文件；留空 = 桌面端轴关闭。 */
+  desktopExecutable: string;
+  /** 内部目标额外 CA 文件。 */
+  internalCaFile: string;
+  /** 外部目标额外 CA 文件。 */
+  externalCaFile: string;
+  /** HTTPS/WSS 是否并入系统证书库。 */
+  trustSystemCertificates: boolean;
+  /** 空闲阈值（秒）；热更新送达运行中 supervisor，下次启动也用它。 */
+  idleSec: number;
+  /** 内部后台分组键（由 host 按有效配置算出的 leaseGroupKey）。 */
+  group: string;
+}
+
+/** 当前已就绪 / 已连接的那一条连接建立时实际使用的配置（待生效提示的比较基准）。 */
+export interface AppliedServiceSettings {
+  target: "internal" | "external" | "desktop";
+  baseUrl?: string;
+  /** 内部目标实际使用的分组（配置改 command 后仍是旧组，直到下次启动）。 */
+  group?: string;
+  /** 桌面端实际使用的可执行文件。 */
+  executable?: string;
+  internalCaFile?: string;
+  externalCaFile?: string;
+  trustSystemCertificates: boolean;
+}
+
+/** 已改动但尚未被当前连接采用的配置项（idleSec 热读、autoConnect 即时，不在此列）。 */
+export type PendingServiceSetting =
+  | "command"
+  | "url"
+  | "desktopExecutable"
+  | "internalCaFile"
+  | "externalCaFile"
+  | "trustSystemCertificates";
+
+/** `probeRunning()` 的参数（旧的布尔参数仍兼容）。 */
+export interface ProbeRunningOptions {
+  /** 是否核实外部地址与本组内部监听者重合（默认 true）。 */
+  checkExternal?: boolean;
+  /** 同址归属结论的读取口径：默认 `force`（每次重算）；`cached` 供正常心跳使用。 */
+  ownership?: "cached" | "force";
+}
+
+/**
  * 分组指纹：由**有效配置**算出来（与 `extension.ts` 的 `leaseGroupKey` 同构）。
  *
  * 2026-09-18 起**只按 `command`**：`url` 是外部地址，不再参与内部后台的身份。
@@ -326,6 +394,54 @@ export interface ManagerOptions {
  */
 export function groupForConfig(command: string): string {
   return createHash("sha256").update(`internal:${command}`).digest("hex").slice(0, 12);
+}
+
+/** 构造时的初始配置（保留旧的 ManagerOptions 形状，字段缺失取安全默认值）。 */
+function initialServiceSettings(options: ManagerOptions): ServiceSettings {
+  const command = typeof options.command === "string" ? options.command : "";
+  return {
+    command,
+    url: typeof options.url === "string" ? options.url : "",
+    desktopExecutable: typeof options.desktopExecutable === "string" ? options.desktopExecutable : "",
+    internalCaFile: typeof options.internalCaFile === "string" ? options.internalCaFile : "",
+    externalCaFile: typeof options.externalCaFile === "string" ? options.externalCaFile : "",
+    trustSystemCertificates: options.trustSystemCertificates ?? true,
+    idleSec: clampIdleSec(options.idleSec ?? IDLE_SEC_DEFAULT),
+    group: typeof options.group === "string" && options.group ? options.group : groupForConfig(command),
+  };
+}
+
+/** 逐字段校验外部传入的设置（缺失或类型不符的字段沿用当前值，不抛异常）。 */
+function nextServiceSettings(input: ServiceSettings, previous: ServiceSettings): ServiceSettings {
+  const text = (value: unknown, fallback: string): string => (typeof value === "string" ? value : fallback);
+  const command = text(input?.command, previous.command);
+  const group = typeof input?.group === "string" && input.group.length > 0 ? input.group : previous.group;
+  return {
+    command,
+    url: text(input?.url, previous.url),
+    desktopExecutable: text(input?.desktopExecutable, previous.desktopExecutable),
+    internalCaFile: text(input?.internalCaFile, previous.internalCaFile),
+    externalCaFile: text(input?.externalCaFile, previous.externalCaFile),
+    trustSystemCertificates:
+      typeof input?.trustSystemCertificates === "boolean"
+        ? input.trustSystemCertificates
+        : previous.trustSystemCertificates,
+    idleSec: input?.idleSec === undefined ? previous.idleSec : clampIdleSec(input.idleSec),
+    group,
+  };
+}
+
+function sameServiceSettings(a: ServiceSettings, b: ServiceSettings): boolean {
+  return (
+    a.command === b.command &&
+    a.url === b.url &&
+    a.desktopExecutable === b.desktopExecutable &&
+    a.internalCaFile === b.internalCaFile &&
+    a.externalCaFile === b.externalCaFile &&
+    a.trustSystemCertificates === b.trustSystemCertificates &&
+    clampIdleSec(a.idleSec) === clampIdleSec(b.idleSec) &&
+    a.group === b.group
+  );
 }
 
 /** 身份不明时仍避免重复启动，但只有确认本组身份后才可用进程树认领端口。 */
@@ -429,7 +545,9 @@ export class SupervisorManager {
    */
   private connectionGeneration: string | undefined;
   /** 仅缓存一代、最多 5 秒；合并并发查询，避免就绪轮询每 300ms 起一次 PowerShell。 */
-  private supervisorIdentity: { generation: string; until: number; result: Promise<SupervisorIdentity> } | undefined;
+  private supervisorIdentity:
+    | { generation: string; directory: string; until: number; result: Promise<SupervisorIdentity> }
+    | undefined;
   /**
    * 当前这一轮要连的目标（**粘性**，见文件头）。
    *
@@ -442,11 +560,28 @@ export class SupervisorManager {
   /** supervisor 报的**活连接数**（它才是"还有几个人在用"的唯一裁决者）。 */
   private clientCount = 1;
   private readonly hostId = `win-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-  private readonly directory: string;
-  private readonly group: string;
+  /** 最新配置（updateServiceSettings 整体替换；旧连接按 active/connection 目录继续服务）。 */
+  private settings: ServiceSettings;
+  /** 设置实际变化的版本号，用于让探测期间的迟到结果作废。 */
+  private settingsVersion = 0;
+  private autoConnectValue: boolean;
+  /** 本窗口正在使用 / 记得的内部后台所在目录与分组；配置改 group 后仍指向旧后台。 */
+  private activeDirectory: string | undefined;
+  private activeGroup: string | undefined;
+  /** 当前活控制连接所属目录与分组（随连接清理）。 */
+  private connectionDirectory: string | undefined;
+  private connectionGroup: string | undefined;
+  /** 当前已就绪连接的已采用配置（待生效提示的基准）。 */
+  private applied: AppliedServiceSettings | undefined;
+  /** 同址归属复核的短期缓存（正常心跳使用；显式动作 force 绕过）。 */
+  private ownershipCache:
+    | { key: string; until: number; value?: boolean; promise: Promise<boolean> }
+    | undefined;
   private readonly launcher: SupervisorLauncher;
+  /** 测试注入的桌面端依赖（重建 desktopExecutable 时保留这些函数，exe 由配置决定）。 */
+  private readonly injectedDesktop: Partial<DesktopDeps> | undefined;
   /** 桌面端那套（进程表 / 凭据 / HTTP）的依赖：生产实现与测试 seam 合并后的那一份。 */
-  private readonly desktop: DesktopDeps;
+  private desktop: DesktopDeps;
   /**
    * 桌面端「认人 + 鉴权」的**缓存结论**（`DESKTOP_PROBE_TTL_MS`）。
    *
@@ -463,19 +598,55 @@ export class SupervisorManager {
   private desktopProbeInFlight: Promise<DesktopAttachResult> | undefined;
 
   constructor(private readonly options: ManagerOptions) {
-    this.group = options.group ?? groupForConfig(options.command);
-    this.directory = supervisorDirectory(this.group);
+    const initial = initialServiceSettings(options);
+    this.settings = initial;
+    this.autoConnectValue = options.autoConnect ?? true;
+    this.injectedDesktop = options.desktop;
     this.launcher =
       options.launcher ??
       createDefaultSupervisorLauncher({ extensionPath: options.extensionPath, appRoot: options.appRoot, log: options.log });
-    this.desktop = {
-      ...productionDesktopDeps(options.desktopExecutable ?? "", options.log),
-      ...options.desktop,
-    };
+    this.desktop = this.buildDesktop(initial.desktopExecutable);
     // 心跳**常驻**（旧实现只在连上 socket 之后才开）：它现在同时承担"后台还在吗"的
     // 巡检——关掉自动启动时，正是这一次巡检发现"守护进程起来了"并接上，而**永远**不会
     // 自己拉起一套（见 `heartbeatTick`）。控制器的心跳自检（`onHeartbeat`）也挂在同一个节拍上。
     this.startHeartbeat();
+  }
+
+  /** 用给定可执行文件重建桌面端依赖；注入的测试函数保留，exe 始终取配置值。 */
+  private buildDesktop(executable: string): DesktopDeps {
+    const trimmed = executable.trim();
+    return {
+      ...productionDesktopDeps(trimmed, this.options.log),
+      ...this.injectedDesktop,
+      executable: trimmed,
+    };
+  }
+
+  /** 配置分组键（当前配置）。 */
+  private get configuredGroup(): string {
+    return this.settings.group;
+  }
+
+  /** 配置分组对应的会合目录（下一次启动 / 探测用）。 */
+  private get configuredDirectory(): string {
+    return supervisorDirectory(this.configuredGroup);
+  }
+
+  /** 当前正在用 / 展示的内部目录：有旧组活连接时继续指向旧组，否则指向新配置。 */
+  private get currentDirectory(): string {
+    return this.activeDirectory ?? this.configuredDirectory;
+  }
+
+  /** 探测内部后台时选哪个目录：旧组仍有会合状态就探测旧组，否则探测新配置组。 */
+  private probeDirectory(): string {
+    if (this.activeDirectory && readState(this.activeDirectory)) return this.activeDirectory;
+    return this.configuredDirectory;
+  }
+
+  /** 只写旁路阈值文件；不碰 supervisor.json，目录不存在时也不创建（启动会带新初值）。 */
+  private syncIdleOverride(directory: string): void {
+    if (!existsSync(directory)) return;
+    writeIdleOverride(directory, this.settings.idleSec);
   }
 
   // ---------- 对外只读信息 ----------
@@ -516,9 +687,77 @@ export class SupervisorManager {
       ownership: shared?.ownership,
       generation: this.generation,
       disposed: this.disposed,
-      rendezvousDirectory: this.directory,
-      logPath: this.logPath,
+      rendezvousDirectory: this.currentDirectory,
+      logPath: this.currentLogPath(),
+      serviceSettings: this.serviceSettings,
+      appliedSettings: this.appliedServiceSettings,
+      pendingSettings: this.pendingServiceSettings,
     };
+  }
+
+  /** 当前配置的只读快照（修改返回对象不会影响管理器）。 */
+  get serviceSettings(): ServiceSettings {
+    return { ...this.settings };
+  }
+
+  /** 当前已就绪 / 已连接目标建立时采用的配置；没有时为空。 */
+  get appliedServiceSettings(): AppliedServiceSettings | undefined {
+    return this.applied ? { ...this.applied } : undefined;
+  }
+
+  /** 当前配置相对已采用配置尚未生效的项（详见 `PendingServiceSetting`）。 */
+  get pendingServiceSettings(): PendingServiceSetting[] {
+    const applied = this.applied;
+    if (!applied) return [];
+    const pending: PendingServiceSetting[] = [];
+    if (applied.target === "internal" && applied.group !== this.configuredGroup) pending.push("command");
+    if (applied.target === "external" && applied.baseUrl !== this.externalUrl) pending.push("url");
+    if (applied.target === "desktop" && applied.executable !== (this.desktopExecutable ?? "")) {
+      pending.push("desktopExecutable");
+    }
+    if (applied.target === "internal" && applied.internalCaFile !== this.internalCaFile) {
+      pending.push("internalCaFile");
+    }
+    if (applied.target === "external" && applied.externalCaFile !== this.externalCaFile) {
+      pending.push("externalCaFile");
+    }
+    if (applied.target !== "desktop" && applied.trustSystemCertificates !== this.trustSystemCertificates) {
+      pending.push("trustSystemCertificates");
+    }
+    return pending;
+  }
+
+  /**
+   * 热更新连接配置：同步、幂等，只改"下一次使用"的取值。
+   *
+   * - 不触发连接 / 探测 / spawn / reload，不切断或切换任何已有连接；旧 group 的活控制
+   *   连接、停止 / 重启 / 令牌读取仍指向它当初接入的目录（见 active/connection 目录）。
+   * - getter 立即返回新配置；新配置在下次内部启动、下次外部连接、下次桌面端启动 / 连接、
+   *   下次 TLS 连接时生效。
+   * - `idleSec` 变化时写独立的阈值旁路文件，由运行中 supervisor 主循环热读，绝不覆写会合
+   *   状态；下次 spawn 同时传入新初值。
+   */
+  updateServiceSettings(settings: ServiceSettings): void {
+    const previous = this.settings;
+    const next = nextServiceSettings(settings, previous);
+    if (sameServiceSettings(previous, next)) return;
+    this.settings = next;
+    this.settingsVersion += 1;
+    // 地址 / 分组 / 世代相关结论的缓存随配置变化作废；在途结果由 settingsVersion 守卫丢弃。
+    this.ownershipCache = undefined;
+    if (previous.desktopExecutable.trim() !== next.desktopExecutable.trim()) {
+      this.desktop = this.buildDesktop(next.desktopExecutable);
+      this.desktopProbe = undefined;
+      this.desktopProbeInFlight = undefined;
+    }
+    if (clampIdleSec(previous.idleSec) !== clampIdleSec(next.idleSec)) {
+      // 机器级阈值应送达当前正在用的旧组，也预写给新组（目录存在时才写）。
+      const directories = new Set<string>();
+      directories.add(this.configuredDirectory);
+      if (this.activeDirectory) directories.add(this.activeDirectory);
+      if (this.connectionDirectory) directories.add(this.connectionDirectory);
+      for (const directory of directories) this.syncIdleOverride(directory);
+    }
   }
 
   onDidChangeStatus(listener: (status: ServerStatus) => void): { dispose(): void } {
@@ -565,11 +804,13 @@ export class SupervisorManager {
     if (this.connection !== connection) return false;
     this.connection = undefined;
     this.connectionGeneration = undefined;
+    this.connectionDirectory = undefined;
+    this.connectionGroup = undefined;
     return true;
   }
 
   get externalUrl(): string | undefined {
-    const url = this.options.url?.trim();
+    const url = this.settings.url.trim();
     if (!url) return undefined;
     // 用户可能把官方启动链接（`/?token=…`）整条填进来。只对可解析的 http(s) 地址剥离
     // 用户信息、query 与 hash：外部认证绝不能拿 URL 里的凭据/令牌，日志与诊断也不该带出去。
@@ -591,19 +832,19 @@ export class SupervisorManager {
 
   /** 内部目标的额外 CA 证书文件（`dshChat.internalCaFile`）；空白 = 不追加目标专用 CA。 */
   get internalCaFile(): string | undefined {
-    const value = this.options.internalCaFile?.trim();
+    const value = this.settings.internalCaFile.trim();
     return value ? value : undefined;
   }
 
   /** 外部目标的额外 CA 证书文件（`dshChat.externalCaFile`）；空白 = 不追加目标专用 CA。 */
   get externalCaFile(): string | undefined {
-    const value = this.options.externalCaFile?.trim();
+    const value = this.settings.externalCaFile.trim();
     return value ? value : undefined;
   }
 
   /** 是否把系统证书库并入 HTTPS / WSS 信任列表（`dshChat.trustSystemCertificates`，默认开启）。 */
   get trustSystemCertificates(): boolean {
-    return this.options.trustSystemCertificates ?? true;
+    return this.settings.trustSystemCertificates;
   }
 
   /** 桌面端可执行文件（`dshChat.desktopExecutable`）；空白 = 整条桌面端支路关闭。 */
@@ -632,7 +873,7 @@ export class SupervisorManager {
    * 它是本文件与控制器、选路共用的第一道判据（`probeRunning()` / `ensure()` 各自握着一段）。
    */
   get commandConfigured(): boolean {
-    return this.options.command.trim().length > 0;
+    return this.settings.command.trim().length > 0;
   }
 
   /** 当前生效的地址（连接用）。 */
@@ -642,12 +883,16 @@ export class SupervisorManager {
 
   /** supervisor 与本窗口共用的日志文件（诊断命令展示用）。 */
   get logPath(): string {
-    return logFileIn(this.directory);
+    return logFileIn(this.currentDirectory);
+  }
+
+  private currentLogPath(): string {
+    return logFileIn(this.currentDirectory);
   }
 
   /** 会合目录（诊断命令展示用）。 */
   get rendezvousDirectory(): string {
-    return this.directory;
+    return this.currentDirectory;
   }
 
   /** 当前这一套的世代（pid@启动时刻）；没有时返回 undefined。 */
@@ -714,7 +959,7 @@ export class SupervisorManager {
 
   /** 自动路径允许拉起一套吗（`dshChat.autoConnect`，缺省 true）。 */
   canStart(): boolean {
-    return this.options.autoConnect ?? true;
+    return this.autoConnectValue;
   }
 
   /**
@@ -724,7 +969,7 @@ export class SupervisorManager {
    * 口径：自动连接只做一次）：改开不会现在就自动连一次，改关也不会收回已建好的连接。
    */
   setAutoConnect(value: boolean): void {
-    this.options.autoConnect = value;
+    this.autoConnectValue = value;
   }
 
   /**
@@ -733,33 +978,104 @@ export class SupervisorManager {
    * **异步**（不像旧的 5 秒心跳里那个 `tcpReachableSync`）：Windows 上那个同步探测
    * 要 spawn 一个 PowerShell，几秒一次地把扩展宿主冻住百来毫秒，不值得。
    */
-  async probeRunning(checkExternal = true): Promise<RunningSnapshot> {
-    // **没配命令 = 没有内部那一轴**：会合文件一个字都不读（对齐桌面端"没配就一次系统查询
-    // 都不做"）。少了这一句，别的窗口跑着的后台会让界面显示"内部 DSH：运行中"，还给出
-    // 「连接内部 DSH」——那两颗按钮点下去就是拿空命令去 spawn（用户 2026-10-19 口径）。
-    if (!this.commandConfigured) {
-      return { hasState: false, supervisorAlive: false, serverAlive: false, starting: false };
+  async probeRunning(checkExternalOrOptions: boolean | ProbeRunningOptions = true): Promise<RunningSnapshot> {
+    const options: ProbeRunningOptions =
+      typeof checkExternalOrOptions === "boolean" ? { checkExternal: checkExternalOrOptions } : checkExternalOrOptions ?? {};
+    const checkExternal = options.checkExternal ?? true;
+    const force = (options.ownership ?? "force") === "force";
+    // 配置 / 地址 / 世代可能在探测的 await 期间变化：捕获值一并返回，且变化后重试，
+    // 绝不把旧键的归属结论当作现行结论（调用方也应按 generation/externalUrl/settingsVersion 丢弃迟到结果）。
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const version = this.settingsVersion;
+      const directory = this.probeDirectory();
+      const externalUrl = this.externalUrl;
+      const empty = (hasState: boolean): RunningSnapshot => ({
+        hasState, supervisorAlive: false, serverAlive: false, starting: false,
+        generation: undefined, externalUrl, settingsVersion: version,
+      });
+      // **没配命令 = 没有内部那一轴**：会合文件一个字都不读（对齐桌面端"没配就一次系统查询
+      // 都不做"）。少了这一句，别的窗口跑着的后台会让界面显示"内部 DSH：运行中"，还给出
+      // 「连接内部 DSH」——那两颗按钮点下去就是拿空命令去 spawn（用户 2026-10-19 口径）。
+      if (!this.commandConfigured) return empty(false);
+      const state = readState(directory);
+      if (!state) return empty(false);
+      const supervisorAlive = !state.stopping && (await this.supervisorAlive(state, directory, force));
+      const serverAlive = supervisorAlive && Boolean(state.baseUrl) && (await this.tcpReachable(state.baseUrl!));
+      const endpoint =
+        checkExternal && serverAlive && !state.starting ? listenerOf(state.baseUrl, "effective") : undefined;
+      const external = endpoint && listenerOf(externalUrl, "effective");
+      let externalIsInternal = false;
+      if (endpoint !== undefined && external !== undefined && matchesListenerAddress(external, endpoint)) {
+        externalIsInternal = await this.ownershipFor(directory, externalUrl, state, endpoint, force);
+      }
+      const changed =
+        this.settingsVersion !== version || this.probeDirectory() !== directory || this.externalUrl !== externalUrl;
+      if (changed && attempt < 2) continue;
+      if (changed) return { ...empty(false), hasState: true, generation: generationOf(state) };
+      return {
+        hasState: true,
+        supervisorAlive,
+        serverAlive,
+        externalIsInternal,
+        starting: state.starting,
+        baseUrl: state.baseUrl,
+        supervisorPid: state.supervisorPid,
+        serverPid: state.serverPid,
+        generation: generationOf(state),
+        externalUrl,
+        settingsVersion: version,
+      };
     }
-    const state = readState(this.directory);
-    if (!state) {
-      return { hasState: false, supervisorAlive: false, serverAlive: false, starting: false };
+    return { hasState: false, supervisorAlive: false, serverAlive: false, starting: false };
+  }
+
+  /**
+   * 同址归属复核：正常心跳可读短期缓存（键含目录 / 外部地址 / 世代 / 地址 / 进程号与存活），
+   * 显式动作（打开、刷新、地址变化、内部启停换代、连接外部、设置令牌前）用 force 重算。
+   * 缓存只在键一致时命中，世代或配置变化立即失效；旧键的迟到结果不会写入新键缓存。
+   */
+  private ownershipFor(
+    directory: string,
+    externalUrl: string | undefined,
+    state: SupervisorState,
+    endpoint: ListenRow,
+    force: boolean,
+  ): Promise<boolean> {
+    const key = [
+      directory,
+      externalUrl ?? "",
+      generationOf(state),
+      state.baseUrl ?? "",
+      String(state.serverPid ?? ""),
+      String(state.supervisorPid),
+      String(state.startedAt),
+      isProcessAlive(state.serverPid ?? 0) ? "1" : "0",
+    ].join("\u0000");
+    const cached = this.ownershipCache;
+    if (cached && cached.key === key && (cached.value === undefined || (!force && cached.until > Date.now()))) {
+      return cached.promise;
     }
-    const supervisorAlive = !state.stopping && (await this.supervisorAlive(state));
-    const serverAlive = supervisorAlive && Boolean(state.baseUrl) && (await this.tcpReachable(state.baseUrl!));
-    const endpoint = checkExternal && serverAlive && !state.starting ? listenerOf(state.baseUrl, "effective") : undefined;
-    const external = endpoint && listenerOf(this.externalUrl, "effective");
-    const externalIsInternal = endpoint !== undefined && external !== undefined && matchesListenerAddress(external, endpoint) &&
-      await this.managesListener(state, endpoint);
-    return {
-      hasState: true,
-      supervisorAlive,
-      serverAlive,
-      externalIsInternal,
-      starting: state.starting,
-      baseUrl: state.baseUrl,
-      supervisorPid: state.supervisorPid,
-      serverPid: state.serverPid,
+    const entry: { key: string; until: number; value?: boolean; promise: Promise<boolean> } = {
+      key,
+      until: Number.POSITIVE_INFINITY,
+      promise: Promise.resolve(false),
     };
+    // 进程身份已由本次 probeRunning 的 supervisorAlive（force 时强制刷新）取得；
+    // 这里复用刚刚取得的同一代身份，不再为一次复核重复起第二次进程查询。
+    entry.promise = this.managesListener(state, endpoint, directory, false)
+      .then((value) => {
+        if (this.ownershipCache === entry) {
+          entry.value = value;
+          entry.until = Date.now() + OWNERSHIP_CACHE_TTL_MS;
+        }
+        return value;
+      })
+      .catch((error) => {
+        if (this.ownershipCache === entry) this.ownershipCache = undefined;
+        throw error;
+      });
+    this.ownershipCache = entry;
+    return entry.promise;
   }
 
   /**
@@ -797,10 +1113,13 @@ export class SupervisorManager {
       return { ...cached.result, cached: true };
     }
     if (this.desktopProbeInFlight) return this.desktopProbeInFlight;
+    const version = this.settingsVersion;
+    const executable = this.desktop.executable;
     const promise = attachDesktopHost(this.desktop)
       .then((result) => {
         // 只有仍是当前这趟在途探测才回填：被 dropDesktopProbe 摘掉或已被新探测取代的旧结果不回填。
-        if (this.desktopProbeInFlight === promise) {
+        // 探测期间配置（可执行文件 / 证书 / 分组）变化同样作废：旧结论不能写进新配置的缓存。
+        if (this.desktopProbeInFlight === promise && this.settingsVersion === version && this.desktop.executable === executable) {
           this.desktopProbe = { at: this.desktop.now(), result };
         }
         return result;
@@ -839,6 +1158,8 @@ export class SupervisorManager {
    */
   private async ensureDesktop(mayStart: boolean): Promise<ServerInfo> {
     if (this.disposed) throw new WaitCancelledError();
+    const executable = this.desktop.executable.trim();
+    this.applied = undefined;
     if (!this.desktopConfigured) {
       // 防御路径：界面在没配时不给那两枚按钮，正常到不了这里
       this.options.log("[desktop] 没有配置 dshChat.desktopExecutable，桌面端支路关闭");
@@ -873,6 +1194,7 @@ export class SupervisorManager {
           owned: false,
           ownership: "desktop",
         };
+        this.applied = this.appliedSnapshot("desktop", outcome.baseUrl, { executable });
         this.setStatus({ state: "ready", info });
         return info;
       }
@@ -998,7 +1320,7 @@ export class SupervisorManager {
    * 让两边互相干扰。
    */
   private desktopLogPath(): string {
-    return join(this.directory, "desktop.log");
+    return join(this.configuredDirectory, "desktop.log");
   }
 
   /**
@@ -1010,7 +1332,7 @@ export class SupervisorManager {
     try {
       // 目录与文件的权限都按"可能要写凭据进去"给：桌面端的 stdout 里可能带它自己那份
       // 带令牌的地址（`printUrl`），日志文件不该比会合文件更宽松
-      mkdirSync(this.directory, { recursive: true, mode: PRIVATE_DIR_MODE });
+      mkdirSync(this.configuredDirectory, { recursive: true, mode: PRIVATE_DIR_MODE });
       return openSync(this.desktopLogPath(), "a", PRIVATE_FILE_MODE);
     } catch {
       return undefined;
@@ -1042,9 +1364,13 @@ export class SupervisorManager {
    * 用户配置的外部地址）。地址不匹配、缺失或无法解析都按"没有令牌"处理。
    */
   freshToken(expectedBaseUrl: string): string | undefined {
-    const state = readState(this.directory);
-    if (!state?.token || !state.baseUrl || !sameOrigin(state.baseUrl, expectedBaseUrl)) return undefined;
-    return state.token;
+    const directories = [this.connectionDirectory, this.activeDirectory, this.configuredDirectory];
+    for (const directory of directories) {
+      if (!directory) continue;
+      const state = readState(directory);
+      if (state?.token && state.baseUrl && sameOrigin(state.baseUrl, expectedBaseUrl)) return state.token;
+    }
+    return undefined;
   }
 
   /**
@@ -1150,6 +1476,7 @@ export class SupervisorManager {
       // 内部守护进程之间就不能再有任何联系。要在**这里**断，而不是等外部连上之后——
       // 用户按下「连接外部 DSH」的那一刻，当前连接就已经不是内部那套了。
       this.detachInternal("目标切到外部");
+      this.applied = undefined;
       this.setStatus({ state: "starting", detail: `connecting ${external}` });
       // 外部地址**同样等到底**（没有"到点就报连不上"这一档）：连上，或用户点「停止连接」。
       // 口径与内部模式一致——状态只由真实事件与用户按钮改变（用户 2026-09-14 口径）。
@@ -1160,6 +1487,7 @@ export class SupervisorManager {
         this.endWait(wait);
       }
       const info: ServerInfo = { baseUrl: external, owned: false, ownership: "external" };
+      this.applied = this.appliedSnapshot("external", external);
       this.setStatus({ state: "ready", info });
       return info;
     }
@@ -1183,6 +1511,9 @@ export class SupervisorManager {
       this.status.info.ownership !== "desktop" &&
       this.connection?.connected
     ) {
+      this.applied = this.appliedSnapshot("internal", this.status.info.baseUrl, {
+        group: this.activeGroup ?? this.configuredGroup,
+      });
       return this.status.info;
     }
     if (options.start ?? this.canStart()) this.startAllowed = true;
@@ -1242,6 +1573,9 @@ export class SupervisorManager {
     this.state = undefined;
     this.launched = false;
     this.clientCount = 1;
+    this.activeDirectory = undefined;
+    this.activeGroup = undefined;
+    if (this.applied?.target === "internal") this.applied = undefined;
     // 只作废**内部那一套**的就绪信息（`self` / `peer`）：这里是"收掉内部连接"的落点，
     // 而 `status.info` 可能放着**别的轴**那一份——外部（`external`）与桌面端（`desktop`）
     // 的地址都不是"内部那一套的记忆"，作废它们等于把另外两条轴的结论一起抹掉。
@@ -1338,11 +1672,29 @@ export class SupervisorManager {
     // 走到这里 = 有人**显式**要这套后台了（点连接按钮 / 发消息 / 重启 / 激活期选路）：
     // 「停止连接」那道闸随之撤销（见 `detachedByUser`）
     this.detachedByUser = false;
+    // 下一次内部启动用哪一组：旧组仍有活后台时继续用它（配置改 command 不打断、不切换）；
+    // 旧组已消失 / 正在退场而配置已换组时，改用新配置组。
+    const configuredDirectory = this.configuredDirectory;
+    let directory = configuredDirectory;
+    let group = this.configuredGroup;
+    if (this.activeDirectory && this.activeDirectory !== configuredDirectory) {
+      const activeState = readState(this.activeDirectory);
+      if (activeState && !activeState.stopping) {
+        directory = this.activeDirectory;
+        group = this.activeGroup ?? group;
+      } else {
+        this.activeDirectory = undefined;
+        this.activeGroup = undefined;
+      }
+    }
+    this.activeDirectory = directory;
+    this.activeGroup = group;
+    this.applied = undefined;
     this.setStatus({ state: "starting" });
     const wait = this.beginWait();
     this.internalWait = wait;
     try {
-      return await this.bringUpWith(wait.signal);
+      return await this.bringUpWith(wait.signal, directory, group);
     } finally {
       if (this.internalWait === wait) this.internalWait = undefined;
       this.endWait(wait);
@@ -1353,17 +1705,17 @@ export class SupervisorManager {
    * `bringUp` 的本体：等待一律走 `signal`（用户按钮可中断），
    * **没有任何时长判据**（超时不再改写状态）。
    */
-  private async bringUpWith(signal: AbortSignal): Promise<ServerInfo> {
+  private async bringUpWith(signal: AbortSignal, directory: string, group: string): Promise<ServerInfo> {
     // ① 守护进程还活着 → **只接入，绝不另起一套**（见文件头的启动决策）
-    let existing = readState(this.directory);
+    let existing = readState(directory);
     // 会合文件亲口说"正在退场"：它仍活着、socket 也开着，但 dsh 马上要被带走。等它清完
     // 再判断，**绝不能**把它当成"内部在跑"接上去（那正是"停止内部 DSH 之后新窗口又连回
     // 内部"的另一半）。等不到就如实落按钮态，由下一次心跳 / 用户动作重试。
     if (existing?.stopping) {
-      await this.waitForStopping(existing, signal);
+      await this.waitForStopping(existing, signal, directory);
       if (signal.aborted) throw new WaitCancelledError();
-      existing = readState(this.directory);
-      const stillStopping = existing?.stopping && (await this.supervisorAlive(existing));
+      existing = readState(directory);
+      const stillStopping = existing?.stopping && (await this.supervisorAlive(existing, directory));
       if (signal.aborted) throw new WaitCancelledError();
       if (stillStopping) {
         this.options.log("[supervisor] 上一套仍在退场，本次不接入、也不另起一套");
@@ -1371,26 +1723,27 @@ export class SupervisorManager {
         throw new ServerNotRunningError();
       }
     }
-    const existingAlive = existing ? await this.supervisorAlive(existing) : false;
+    const existingAlive = existing ? await this.supervisorAlive(existing, directory) : false;
     if (signal.aborted) throw new WaitCancelledError();
     if (existing && existingAlive) {
       this.launched = false;
       this.state = existing;
       // 先连上它的 socket 再谈别的：连接本身就是"我在用"，守护进程据此会把
       // 崩掉的 dsh 重新拉起（它只在有活连接时才重起 dsh）
-      if (!this.connection?.connected) await this.connect(existing, signal);
+      if (!this.connection?.connected) await this.connect(existing, signal, directory, group);
       if (signal.aborted) throw new WaitCancelledError();
-      const ready = existing.baseUrl && existing.token && (await this.usable(existing));
+      const ready = existing.baseUrl && existing.token && (await this.usable(existing, directory));
       if (signal.aborted) throw new WaitCancelledError();
       if (ready) {
-        return this.publishReady(existing, signal);
+        this.syncIdleOverride(directory);
+        return this.publishReady(existing, signal, directory, group);
       }
       // 它正在拉起（或刚被我们唤醒）→ 等它写出一份可用状态。
       // **等多久不由时钟决定**：一直等到就绪，或用户点「停止连接」（用户 2026-09-14 口径）。
       const state = await waitForReadyState({
-        group: this.group,
+        group,
         signal,
-        usable: (candidate) => this.usable(candidate),
+        usable: (candidate) => this.usable(candidate, directory),
         onTick: (tick) => {
           if (tick) {
             this.state = tick;
@@ -1400,7 +1753,8 @@ export class SupervisorManager {
       });
       if (signal.aborted) throw new WaitCancelledError();
       if (!state) throw this.startFailure(state);
-      return this.publishReady(state, signal);
+      this.syncIdleOverride(directory);
+      return this.publishReady(state, signal, directory, group);
     }
 
     // ①' 会合文件在、但守护进程已死：崩溃残留（留给下一次决策，顺带记一条日志）
@@ -1417,12 +1771,12 @@ export class SupervisorManager {
     }
 
     const ensured = await ensureSupervisor({
-      group: this.group,
-      command: this.options.command,
-      idleSec: clampIdleSec(this.options.idleSec ?? IDLE_SEC_DEFAULT),
+      group,
+      command: this.settings.command,
+      idleSec: clampIdleSec(this.settings.idleSec),
       launcher: this.launcher,
       log: this.options.log,
-      exists: (state) => this.existsForStartup(state),
+      exists: (state) => this.existsForStartup(state, directory),
       signal,
     });
     if (signal.aborted) throw new WaitCancelledError();
@@ -1434,6 +1788,7 @@ export class SupervisorManager {
       this.setStatus({ state: "failed", detail });
       throw new Error(detail);
     }
+    this.syncIdleOverride(directory);
     this.launched = ensured.launched;
     // 已经就绪的话直接用；否则等（supervisor 正在起 dsh）。
     // **退场中的状态不算就绪**：`existsForStartup` 会把它当作"存在"返回（避免另起一套），
@@ -1441,9 +1796,9 @@ export class SupervisorManager {
     let state = ensured.state && ensured.state.baseUrl && ensured.state.stopping !== true ? ensured.state : undefined;
     if (!state) {
       state = await waitForReadyState({
-        group: this.group,
+        group,
         signal,
-        usable: (candidate) => this.usable(candidate),
+        usable: (candidate) => this.usable(candidate, directory),
         onTick: (tick) => {
           if (tick) {
             this.state = tick;
@@ -1454,7 +1809,7 @@ export class SupervisorManager {
     }
     if (signal.aborted) throw new WaitCancelledError();
     if (!state) throw this.startFailure(state);
-    return this.publishReady(state, signal);
+    return this.publishReady(state, signal, directory, group);
   }
 
   /**
@@ -1464,7 +1819,12 @@ export class SupervisorManager {
    * （否则只剩一条没头没脑的失败，排查时完全看不出方向）。多窗口接入靠的就是
    * 会合文件里那份令牌：`token` 是 supervisor 写进去的、跨窗口共用的唯一凭据。
    */
-  private async publishReady(state: SupervisorState, signal: AbortSignal): Promise<ServerInfo> {
+  private async publishReady(
+    state: SupervisorState,
+    signal: AbortSignal,
+    directory: string,
+    group: string,
+  ): Promise<ServerInfo> {
     if (signal.aborted) throw new WaitCancelledError();
     // 防御：等待与推送都已排除退场状态；万一调用点仍递来一份退场状态，宁可如实报不可用，
     // 也不能把"正在被杀的后台"发布成就绪（同一条纪律见 `usable` 的 stopping 判据）。
@@ -1483,11 +1843,31 @@ export class SupervisorManager {
     // **始终建立/恢复长连接**（哪怕这一套早就在跑）：`ensure()` 会在"地址还在、但连接没了"
     // 时被再次调用（restart、连接断开、命令手动连），此时跳过 connect() 就会留下
     // "状态 ready、其实没连着"的假象（实测：restart 之后本窗口再也收不到状态推送）。
-    if (!this.connection?.connected) await this.connect(state, signal);
+    if (!this.connection?.connected) await this.connect(state, signal, directory, group);
     if (signal.aborted) throw new WaitCancelledError();
+    this.activeDirectory = directory;
+    this.activeGroup = group;
     this.state = state;
+    this.applied = this.appliedSnapshot("internal", state.baseUrl, { group });
     this.setStatus({ state: "ready", info });
     return info;
+  }
+
+  /** 由当前配置与连接实际采用的取值组成"已采用配置"快照。 */
+  private appliedSnapshot(
+    target: AppliedServiceSettings["target"],
+    baseUrl: string,
+    extra: { group?: string; executable?: string } = {},
+  ): AppliedServiceSettings {
+    return {
+      target,
+      baseUrl,
+      group: extra.group,
+      executable: extra.executable,
+      internalCaFile: this.internalCaFile,
+      externalCaFile: this.externalCaFile,
+      trustSystemCertificates: this.trustSystemCertificates,
+    };
   }
 
   /** 启动/等待失败时的错误（详情含"缺哪一样"、遗留锁提示与日志尾部）。 */
@@ -1510,17 +1890,29 @@ export class SupervisorManager {
    * 已连接的同代管道是肯定证据；否则异步核对启动脚本与会合目录。
    * 同代查询合并并短暂缓存，避免就绪轮询反复启动进程查询；查不到身份时保守复用。
    */
-  private async supervisorAlive(state: SupervisorState): Promise<boolean> {
+  private async supervisorAlive(
+    state: SupervisorState,
+    directory: string = this.currentDirectory,
+    force = false,
+  ): Promise<boolean> {
     if (!isProcessAlive(state.supervisorPid)) return false;
     const generation = generationOf(state);
-    if (this.connection?.connected && this.connectionGeneration === generation) return true;
-    return (await this.inspectSupervisor(state)).alive;
+    if (!force && this.connection?.connected && this.connectionGeneration === generation) return true;
+    return (await this.inspectSupervisor(state, directory, force)).alive;
   }
 
-  private async inspectSupervisor(state: SupervisorState): Promise<SupervisorIdentity> {
+  private async inspectSupervisor(
+    state: SupervisorState,
+    directory: string = this.currentDirectory,
+    force = false,
+  ): Promise<SupervisorIdentity> {
     const generation = generationOf(state);
-    if (this.supervisorIdentity?.generation === generation && this.supervisorIdentity.until > Date.now()) {
-      return this.supervisorIdentity.result;
+    const cached = this.supervisorIdentity;
+    if (cached?.generation === generation && cached.directory === directory) {
+      // 在途查询总是合并；完成后的 5 秒结论普通调用复用，force 绕过以取得当前进程树证据。
+      if (cached.until === Number.POSITIVE_INFINITY || (!force && cached.until > Date.now())) {
+        return cached.result;
+      }
     }
     const result = (async () => {
       try {
@@ -1537,23 +1929,28 @@ export class SupervisorManager {
         };
         const text = normalize(command);
         const verified = /(?:^|[\s/])supervisor\.js\s/u.test(text) &&
-          text.includes(`--directory ${normalize(this.directory)} --command-b64 `);
+        text.includes(`--directory ${normalize(directory)} --command-b64 `);
         return { alive: verified, parents: verified ? parents : undefined };
       } catch {
         return { alive: isProcessAlive(state.supervisorPid) };
       }
     })();
-    const cached = { generation, until: Number.POSITIVE_INFINITY, result };
-    this.supervisorIdentity = cached;
-    void result.then(() => { cached.until = Date.now() + 5_000; });
+    const entry = { generation, directory, until: Number.POSITIVE_INFINITY, result };
+    this.supervisorIdentity = entry;
+    void result.then(() => { entry.until = Date.now() + 5_000; });
     return result;
   }
 
   /** serverPid 是启动 shell，实际监听者可能是其后代。TCP 可达或 PID 存活本身均不足以认领。 */
-  private async managesListener(state: SupervisorState, endpoint: ListenRow): Promise<boolean> {
+  private async managesListener(
+    state: SupervisorState,
+    endpoint: ListenRow,
+    directory: string = this.currentDirectory,
+    force = false,
+  ): Promise<boolean> {
     const { serverPid, supervisorPid } = state;
     if (!serverPid) return false;
-    const { parents } = await this.inspectSupervisor(state);
+    const { parents } = await this.inspectSupervisor(state, directory, force);
     if (parents?.get(serverPid) !== supervisorPid) return false;
     const children = new Map<number, number[]>();
     for (const [pid, parent] of parents) {
@@ -1568,19 +1965,20 @@ export class SupervisorManager {
     const rows = await (this.options.supervisorListenPorts ?? fetchListenPorts)([...tree]);
     if (!rows?.some((row) => matchesListenerAddress(row, endpoint))) return false;
     // 查询期间可能已经重启、换代或进入退场。旧进程树不能给新会合记录背书。
-    const current = readState(this.directory);
+    const current = readState(directory);
     return !!current && !current.starting && !current.stopping && generationOf(current) === generationOf(state) &&
-      current.serverPid === serverPid && current.baseUrl === state.baseUrl && isProcessAlive(supervisorPid) && isProcessAlive(serverPid);
+      current.serverPid === serverPid && current.baseUrl === state.baseUrl && isProcessAlive(supervisorPid) && isProcessAlive(serverPid) &&
+      isProcessAlive(current.serverPid ?? 0);
   }
 
   /**
    * 会合状态可就绪的条件：未退场、supervisor 身份仍有效、地址可达（或仍在启动）。
    * 轮询判据不向外抛异常；缺少就绪证据时继续等待，而不是伪装成启动失败。
    */
-  private async usable(state: SupervisorState): Promise<boolean> {
+  private async usable(state: SupervisorState, directory: string = this.currentDirectory): Promise<boolean> {
     try {
       if (state.stopping === true) return false;
-      if (!(await this.supervisorAlive(state))) return false;
+      if (!(await this.supervisorAlive(state, directory))) return false;
       if (!state.baseUrl) return state.starting; // 正在启动：算"可用"，交给等待逻辑
       return await this.tcpReachable(state.baseUrl);
     } catch {
@@ -1595,15 +1993,15 @@ export class SupervisorManager {
    * 已经不可就绪就另起第二套（那会在旧进程还没杀完时抢端口/抢会合文件）。非退场状态
    * 沿用原来的复用口径，避免把"进程活着但 DSH 暂不可达"的行为一起改掉。
    */
-  private async existsForStartup(state: SupervisorState): Promise<boolean> {
+  private async existsForStartup(state: SupervisorState, directory: string = this.currentDirectory): Promise<boolean> {
     if (state.stopping === true) {
       try {
-        return await this.supervisorAlive(state);
+        return await this.supervisorAlive(state, directory);
       } catch {
         return false;
       }
     }
-    return this.usable(state);
+    return this.usable(state, directory);
   }
 
   /**
@@ -1613,14 +2011,14 @@ export class SupervisorManager {
    * 的 15 秒超时约束。这里给 30 秒上限只是**本次调用的**判断上限，不是"后台的死期"：
    * 等不到就退还按钮态，让用户 / 下一次心跳再来，绝不会因为等不及就去起第二套。
    */
-  private async waitForStopping(state: SupervisorState, signal: AbortSignal): Promise<void> {
+  private async waitForStopping(state: SupervisorState, signal: AbortSignal, directory: string = this.currentDirectory): Promise<void> {
     const generation = generationOf(state);
     this.options.log("[supervisor] 会合文件显示上一套正在退场，等它清完再判断");
     const deadline = Date.now() + 30_000;
     while (!signal.aborted && Date.now() < deadline) {
-      const next = readState(this.directory);
+      const next = readState(directory);
       if (!next || generationOf(next) !== generation) return;
-      if (!(await this.supervisorAlive(state))) return;
+      if (!(await this.supervisorAlive(state, directory))) return;
       await delay(200, undefined, { signal }).catch(() => undefined);
     }
     if (!signal.aborted) this.options.log("[supervisor] 上一套退场超过 30 秒仍未清干净，本次不再等");
@@ -1632,7 +2030,12 @@ export class SupervisorManager {
    * 连接本身就是"我在用"——断开即表示本窗口不再使用；**不杀任何东西**。
    * 断开后按 `HEARTBEAT_MS` 的节拍尝试重连（后台可能被重启成新地址）。
    */
-  private async connect(state: SupervisorState, signal?: AbortSignal): Promise<void> {
+  private async connect(
+    state: SupervisorState,
+    signal?: AbortSignal,
+    directory: string = this.activeDirectory ?? this.configuredDirectory,
+    group: string = this.activeGroup ?? this.configuredGroup,
+  ): Promise<void> {
     if (signal?.aborted || this.disposed || this.target !== "internal" || this.detachedByUser) return;
     // 新一轮连接开始：更早发起但更晚返回的 open 完成时不得覆盖它，也不得泄漏 socket。
     const epoch = ++this.connectionEpoch;
@@ -1657,6 +2060,11 @@ export class SupervisorManager {
           if (this.target !== "internal") {
             this.notifyControlConnection();
             return;
+          }
+          if (reason === "stop" || reason === "idle") {
+            this.activeDirectory = undefined;
+            this.activeGroup = undefined;
+            if (this.applied?.target === "internal") this.applied = undefined;
           }
           // `reason` 本身就是那一档：stop / idle 是终结，replaced 只是被顶掉
           this.setStatus({ state: "stopped", detail: `supervisor ${reason}`, cause: reason });
@@ -1699,6 +2107,9 @@ export class SupervisorManager {
     // 这条连接接入的是哪一代：停止记账必须把停止请求绑到**这个发送对象**，
     // 不能被随后读磁盘的 `this.state` 覆写（见字段注释）。
     this.connectionGeneration = generationOf(state);
+    this.connectionDirectory = directory;
+    this.connectionGroup = group;
+    this.syncIdleOverride(directory);
     this.startHeartbeat();
     this.notifyControlConnection();
   }
@@ -1707,6 +2118,10 @@ export class SupervisorManager {
     if (!next) return;
     const previous = this.state;
     this.state = next;
+    if (this.connectionDirectory) {
+      this.activeDirectory = this.connectionDirectory;
+      this.activeGroup = this.connectionGroup ?? this.activeGroup;
+    }
     // 同一这条活连接收到的推送就是它的世代；连接身份由 `onState` 回调先核对过。
     this.connectionGeneration = generationOf(next);
     if (typeof clients === "number" && clients > 0) {
@@ -1729,6 +2144,9 @@ export class SupervisorManager {
         owned: this.launched,
         ownership: this.launched ? "self" : "peer",
       };
+      this.applied = this.appliedSnapshot("internal", next.baseUrl, {
+        group: this.activeGroup ?? this.configuredGroup,
+      });
       if (changed) {
         this.options.log(`[supervisor] 后台就绪：${next.baseUrl}`);
         this.setStatus({ state: "ready", info });
@@ -1786,14 +2204,16 @@ export class SupervisorManager {
     if (this.detachedByUser) return;
     if (this.connection?.connected) return;
     // 连接没了：先看会合文件里那一套还在不在；在就接上（连接本身就是"我在用"）
-    const state = readState(this.directory);
+    const directory = this.activeDirectory ?? this.configuredDirectory;
+    const group = this.activeGroup ?? this.configuredGroup;
+    const state = readState(directory);
     // 正在退场：socket 可能还开着，但它的 dsh 正在被杀。接上去只会把"还有人在用"
     // 重新写回去，甚至让空闲退场等不到 `clients.size === 0` 的完整窗口。
     if (state?.stopping) return;
-    const alive = state ? await this.supervisorAlive(state) : false;
+    const alive = state ? await this.supervisorAlive(state, directory) : false;
     // 身份查询期间可能已经切换目标、交还占用或换代，迟到结果不能恢复旧连接或覆盖状态。
     if (this.disposed || this.target !== "internal" || this.detachedByUser || this.connection?.connected) return;
-    const latest = readState(this.directory);
+    const latest = readState(directory);
     if (latest?.stopping || (latest ? generationOf(latest) : undefined) !== (state ? generationOf(state) : undefined)) return;
     if (state && alive) {
       // 用户刚要求停的就是这一代：请求可能丢、也可能还在收尾，**不许**把它接回来。
@@ -1801,9 +2221,16 @@ export class SupervisorManager {
       if (this.stoppedByUser && this.stoppedGeneration !== undefined && generationOf(state) === this.stoppedGeneration) {
         return;
       }
+      this.activeDirectory = directory;
+      this.activeGroup = group;
       this.state = state;
-      await this.connect(state);
+      await this.connect(state, undefined, directory, group);
       return;
+    }
+    // 旧组已没有活后台：忘掉它，之后探测 / 显式启动按最新配置组判断；不在这里自动改接新组。
+    if (this.activeDirectory === directory) {
+      this.activeDirectory = undefined;
+      this.activeGroup = undefined;
     }
     // 守护进程不在了（会合文件读不到、或进程已经退了）：**永远不自己拉一套**。
     //
@@ -1823,6 +2250,7 @@ export class SupervisorManager {
           : "[supervisor] 守护进程不在了；不自动拉起（界面给按钮）",
       );
       // `gone`：此刻读不到会合状态而已，守护进程可能只是正在换代/重启——不当作终结信号
+      if (this.applied?.target === "internal") this.applied = undefined;
       this.setStatus({ state: "stopped", detail: "server not running", cause: "gone" });
     }
   }
@@ -1853,7 +2281,10 @@ export class SupervisorManager {
     }
     // 保存重启前的进程号、非空启动令牌与地址，避免把尚未刷新的旧就绪误认成新代。
     // 令牌只用于本地比较，不进入日志或错误详情。
-    const before = readState(this.directory) ?? this.state;
+    // 重启只作用于这条活连接当初接入的那一组；配置改 command 后不转向新组、不碰新组。
+    const directory = this.connectionDirectory ?? this.activeDirectory ?? this.configuredDirectory;
+    const group = this.connectionGroup ?? this.activeGroup ?? this.configuredGroup;
+    const before = readState(directory) ?? this.state;
     const previousPid = before?.serverPid;
     const previousToken = before?.token;
     const previousBaseUrl = before?.baseUrl;
@@ -1881,7 +2312,7 @@ export class SupervisorManager {
       while (!cancelled()) {
         await delay(500, undefined, { signal }).catch(() => undefined);
         if (cancelled()) break;
-        const state = readState(this.directory);
+        const state = readState(directory);
         if (!state?.baseUrl) {
           sawReset = true;
           continue;
@@ -1896,7 +2327,7 @@ export class SupervisorManager {
           (Boolean(previousToken) && Boolean(state.token) && state.token !== previousToken) ||
           (Boolean(previousBaseUrl) && state.baseUrl !== previousBaseUrl);
         if (!replaced) continue;
-        const serving = await this.usable(state);
+        const serving = await this.usable(state, directory);
         // `usable` 内部有异步进程查询 / TCP 探测：返回后再核对一次取消与目标，过了这一道
         // 才允许恢复连接。
         if (cancelled()) break;
@@ -1905,6 +2336,9 @@ export class SupervisorManager {
           // 等待期间旧连接的状态推送可能又把 cached ready 写回旧端点；先清掉这份就绪，
           // 让下面的恢复真正按新代状态收尾，而不是命中 `ensure()` 的旧 ready 快路径。
           this.state = state;
+          this.activeDirectory = directory;
+          this.activeGroup = group;
+          this.applied = undefined;
           this.setStatus({ state: "starting", detail: "restarting server" });
           return this.ensure({ start: true, target: "internal" });
         }
@@ -2015,6 +2449,9 @@ export class SupervisorManager {
       // 还会把它当成现行的后台列出来，而它马上就不在了）
       this.state = undefined;
       this.launched = false;
+      this.activeDirectory = undefined;
+      this.activeGroup = undefined;
+      if (this.applied?.target === "internal") this.applied = undefined;
     }
     // `stop`：本窗口请守护进程连 dsh 一起收场——对控制器而言与它的告别同档（已知终结）
     this.setStatus({ state: "stopped", detail: "stopped by user", cause: "stop" });
@@ -2064,7 +2501,7 @@ export class SupervisorManager {
   peekState(): SupervisorState | undefined {
     if (this.target !== "internal") return undefined;
     if (this.detachedByUser) return undefined;
-    return this.state ?? readState(this.directory);
+    return this.state ?? readState(this.activeDirectory ?? this.configuredDirectory);
   }
 
   /**
@@ -2094,6 +2531,9 @@ export class SupervisorManager {
 /** 心跳节拍：与旧实现一致（5s）。 */
 const HEARTBEAT_MS = 5_000;
 
+/** 同址归属复核对正常心跳的缓存时长：心跳 5 秒一拍，不每拍查进程树；显式动作 force 绕过。 */
+const OWNERSHIP_CACHE_TTL_MS = 30_000;
+
 /**
  * 桌面端「认人 + 鉴权」结论的缓存时长。
  *
@@ -2120,7 +2560,7 @@ const DESKTOP_LOG_TAIL_LINES = 20;
  * 正是靠解析它拿到端口与令牌的）。日志尾巴会进连接条的错误详情、诊断弹窗与输出通道，
  * 令牌因此会**顺手**跟着露出去——它是换会话 cookie 的凭据，不该出现在界面上。
  */
-function redactSecrets(text: string): string {
+export function redactSecrets(text: string): string {
   return text.replace(/([?&]token=)[^\s&"']+/gi, "$1<已隐去>");
 }
 

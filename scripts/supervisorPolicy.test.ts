@@ -50,7 +50,7 @@ import { COOKIE_REUSE_MARGIN_MS, DesktopStartError, type DesktopDeps } from "../
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "dsh-chat-policy-"));
 process.env.DSH_CHAT_SUPERVISOR_DIR = TEST_ROOT;
 const { ServerNotRunningError, SupervisorManager, WaitCancelledError } = await import("../src/dsh/supervisorManager");
-const { STATE_VERSION, socketPathIn, supervisorDirectory, readState, writeState, acquireStartLock, releaseStartLock } = await import("../src/dsh/supervisorProtocol");
+const { STATE_VERSION, socketPathIn, supervisorDirectory, readState, writeState, readIdleOverride, writeIdleOverride, acquireStartLock, releaseStartLock } = await import("../src/dsh/supervisorProtocol");
 const { ensureSupervisor, SupervisorConnection } = await import("../src/dsh/supervisorClient");
 
 let failures = 0;
@@ -2520,6 +2520,187 @@ try {
     } finally {
       manager.cancelWaiting();
       manager.dispose();
+      await url.close();
+    }
+  }
+  // ---------- 15. 服务设置热更新：旧组连接保留、新组下次启动、idle 旁路、待生效 ----------
+  {
+    const oldGroup = "policy-hot-old";
+    const newGroup = "policy-hot-new";
+    const oldDir = supervisorDirectory(oldGroup);
+    const newDir = supervisorDirectory(newGroup);
+    const oldSocket = socketFor(oldGroup);
+    const newSocket = socketFor(newGroup);
+    const oldDaemon = await listenDaemon(oldSocket);
+    const newDaemon = await listenDaemon(newSocket);
+    const url = await listen();
+    publishState(oldGroup, { baseUrl: url.baseUrl, token: "old-token", socket: oldSocket, startedAt: 100 });
+    const launcher = {
+      calls: 0,
+      async launch(input: { directory: string }) {
+        launcher.calls++;
+        if (input.directory === newDir) {
+          publishState(newGroup, { baseUrl: url.baseUrl, token: "new-token", socket: newSocket, startedAt: 200 });
+        }
+        return { ok: true as const };
+      },
+    };
+    const manager = new SupervisorManager({
+      group: oldGroup, url: "http://127.0.0.1:9/old", command: "dsh web --old", idleSec: 20, autoConnect: false,
+      launcher: launcher as never, supervisorCommandLines: async () => undefined, log: () => undefined,
+    });
+    managers.push(manager);
+    try {
+      const info = await manager.ensure({ target: "internal", start: false });
+      await waitFor(() => oldDaemon.clients() === 1);
+      check("前置：旧组内部连接已建立", info.token === "old-token" && manager.snapshot().connected, info.token ?? "（无）");
+      manager.updateServiceSettings({
+        command: "dsh web --new", url: "http://127.0.0.1:9/new", desktopExecutable: "/opt/new-desktop",
+        internalCaFile: "/certs/internal-new.pem", externalCaFile: "/certs/external-new.pem",
+        trustSystemCertificates: false, idleSec: 45, group: newGroup,
+      });
+      check(
+        "配置 getter 立即反映新值且 serviceSettings 是只读快照",
+        manager.externalUrl === "http://127.0.0.1:9/new" && manager.desktopConfigured &&
+          manager.internalCaFile?.endsWith("internal-new.pem") === true && manager.externalCaFile?.endsWith("external-new.pem") === true &&
+          manager.trustSystemCertificates === false && manager.serviceSettings.group === newGroup &&
+          manager.serviceSettings.idleSec === 45 && manager.serviceSettings.command === "dsh web --new",
+      );
+      check(
+        "热更新保留旧组活连接、状态与诊断目录",
+        manager.snapshot().connected && manager.getStatus().state === "ready" && oldDaemon.clients() === 1 &&
+          manager.getStatus().info?.token === "old-token" && manager.rendezvousDirectory === oldDir,
+      );
+      check("热更新不启动 / 不切换新组", launcher.calls === 0 && newDaemon.opened() === 0 && readState(newDir) === undefined);
+      const pending = manager.pendingServiceSettings;
+      check(
+        "待生效项含命令 / 内部 CA / 系统证书，不含热读的 idle 与尚未生效的外部地址",
+        JSON.stringify([...pending].sort()) === JSON.stringify(["command", "internalCaFile", "trustSystemCertificates"]),
+        JSON.stringify(pending),
+      );
+      check(
+        "idle 旁路写入旧组且不破坏会合状态",
+        readIdleOverride(oldDir) === 45 && readState(oldDir)?.token === "old-token",
+        `${String(readIdleOverride(oldDir))} / ${readState(oldDir)?.token ?? "（无）"}`,
+      );
+      writeIdleOverride(oldDir, 5);
+      check("旁路阈值收敛到合法范围且仍不改会合状态", readIdleOverride(oldDir) === 5 && readState(oldDir)?.token === "old-token");
+      const restarted = manager.restart({ target: "internal" });
+      await waitFor(() => oldDaemon.controls().includes("restart"));
+      publishState(oldGroup, { baseUrl: url.baseUrl, token: "old-token-2", socket: oldSocket, startedAt: 101 });
+      const restartInfo = await restarted;
+      check(
+        "重启仍只作用于旧组已持有的连接，不读 / 不碰新组",
+        restartInfo.token === "old-token-2" && readState(newDir) === undefined && launcher.calls === 0 &&
+          oldDaemon.controls().includes("restart"),
+      );
+      // 交还本窗口占用（不断言停止控制帧：那一条由其它组钉住，且与本次热更新无关）。
+      await manager.stop({ release: true });
+      check("交还旧组连接后不再持有控制连接", manager.snapshot().connected === false && launcher.calls === 0);
+      const next = await manager.ensure({ target: "internal", start: true });
+      await waitFor(() => newDaemon.clients() === 1);
+      check(
+        "旧组交还后显式启动改用新配置组并清除待生效",
+        next.token === "new-token" && next.ownership === "self" && launcher.calls === 1 && readState(newDir)?.token === "new-token" &&
+          manager.rendezvousDirectory === newDir && manager.appliedServiceSettings?.group === newGroup &&
+          manager.pendingServiceSettings.length === 0 && newDaemon.clients() === 1,
+        `${next.token ?? "（无）"} / calls=${launcher.calls} / pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+      );
+    } finally {
+      manager.dispose();
+      await oldDaemon.close();
+      await newDaemon.close();
+      await url.close();
+    }
+  }
+
+  // ---------- 16. 同址归属复核：缓存键、强制重探、迟到结果 ----------
+  {
+    const group = "policy-ownership-cache";
+    const socket = socketFor(group);
+    const daemon = await listenDaemon(socket);
+    const url = await listen();
+    const port = Number(new URL(url.baseUrl).port);
+    const state = { baseUrl: url.baseUrl, socket, supervisorPid: process.ppid, serverPid: process.pid, startedAt: 5, token: "t" };
+    const command = `node dist/supervisor.js --directory "${supervisorDirectory(group)}" --command-b64 ZHNo`;
+    const listener = process.pid + 1;
+    let identityQueries = 0;
+    let listenQueries = 0;
+    let gate: { entered: () => void; release: Promise<void> } | undefined;
+    const manager = new SupervisorManager({
+      group, url: url.baseUrl, command: "dsh web --port 0 --no-open", autoConnect: false,
+      launcher: fakeLauncher().launcher,
+      supervisorCommandLines: async (parents) => {
+        identityQueries++;
+        parents?.set(state.serverPid, state.supervisorPid);
+        parents?.set(listener, state.serverPid);
+        return new Map([[state.supervisorPid, command]]);
+      },
+      supervisorListenPorts: async (pids) => {
+        listenQueries++;
+        if (gate) {
+          gate.entered();
+          await gate.release;
+        }
+        return Array.isArray(pids) && pids.includes(listener)
+          ? [{ address: "127.0.0.1", port }]
+          : [{ address: "127.0.0.2", port }];
+      },
+      log: () => undefined,
+    });
+    managers.push(manager);
+    try {
+      publishState(group, state);
+      const first = await manager.probeRunning({ checkExternal: true, ownership: "cached" });
+      const identities = identityQueries;
+      const listeners = listenQueries;
+      const second = await manager.probeRunning({ checkExternal: true, ownership: "cached" });
+      check(
+        "cached 心跳命中归属与身份缓存，不重复查进程 / 监听表",
+        first.externalIsInternal === true && second.externalIsInternal === true &&
+          identityQueries === identities && listenQueries === listeners,
+        `identity=${identityQueries}/${identities} listen=${listenQueries}/${listeners}`,
+      );
+      await manager.probeRunning({ checkExternal: true, ownership: "force" });
+      check(
+        "force 绕过归属缓存并刷新进程身份",
+        listenQueries === listeners + 1 && identityQueries === identities + 1,
+        `identity=${identityQueries} listen=${listenQueries}`,
+      );
+      publishState(group, { ...state, startedAt: 6 });
+      const third = await manager.probeRunning({ checkExternal: true, ownership: "cached" });
+      check(
+        "世代变更使 cached 键失效并重算",
+        third.externalIsInternal === true && third.generation === `${state.supervisorPid}@6` &&
+          listenQueries === listeners + 2 && identityQueries === identities + 2,
+        `identity=${identityQueries} listen=${listenQueries} generation=${String(third.generation)}`,
+      );
+      const beforeAddress = listenQueries;
+      manager.updateServiceSettings({ ...manager.serviceSettings, url: `${url.baseUrl}/alt` });
+      const fourth = await manager.probeRunning({ checkExternal: true, ownership: "cached" });
+      check(
+        "配置地址变化使 cached 失效并重算",
+        fourth.externalIsInternal === true && listenQueries === beforeAddress + 1 && fourth.externalUrl === `${url.baseUrl}/alt`,
+        `listen=${listenQueries}/${beforeAddress + 1} url=${String(fourth.externalUrl)}`,
+      );
+      const entered = deferred();
+      const release = deferred();
+      gate = { entered: () => entered.resolve(), release: release.promise };
+      const late = manager.probeRunning({ checkExternal: true, ownership: "force" });
+      await entered.promise;
+      manager.updateServiceSettings({ ...manager.serviceSettings, url: `${url.baseUrl}/late` });
+      gate = undefined;
+      release.resolve();
+      const lateResult = await late;
+      check(
+        "探测期间地址变化：不把旧键结论当现行结论，按新键重试返回",
+        lateResult.externalUrl === `${url.baseUrl}/late` && lateResult.externalIsInternal === true &&
+          lateResult.settingsVersion === (first.settingsVersion ?? 0) + 2,
+        `url=${String(lateResult.externalUrl)} version=${String(lateResult.settingsVersion)} old=${String(first.settingsVersion)}`,
+      );
+    } finally {
+      manager.dispose();
+      await daemon.close();
       await url.close();
     }
   }

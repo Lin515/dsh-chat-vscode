@@ -35,6 +35,7 @@ import {
   clampIdleSec,
   clearState,
   logFileIn,
+  readIdleOverride,
   readState,
   rendezvousPaths,
   removeSocketNode,
@@ -779,11 +780,21 @@ export async function runSupervisor(options: Options): Promise<number> {
   const tick = setInterval(
     guard("tick", () => {
       if (stopping) return;
-      // 热读阈值（用户改配置后不必重启 supervisor）
-      const current = readState(options.directory);
-      if (current && current.idleSec !== idleSec) {
-        idleSec = clampIdleSec(current.idleSec);
-        log(`[supervisor] 空闲阈值改为 ${idleSec}s`);
+      // 热读阈值（用户改配置后不必重启 supervisor）。优先读扩展侧写入的旁路文件：
+      // 会合文件归 supervisor 独占写，扩展侧不读改写它；旁路缺失或损坏时沿用会合文件里的
+      // 阈值（兼容只写会合状态的旧路径）。
+      const override = readIdleOverride(options.directory);
+      if (override !== undefined) {
+        if (override !== idleSec) {
+          idleSec = override;
+          log(`[supervisor] 空闲阈值改为 ${idleSec}s`);
+        }
+      } else {
+        const current = readState(options.directory);
+        if (current && current.idleSec !== idleSec) {
+          idleSec = clampIdleSec(current.idleSec);
+          log(`[supervisor] 空闲阈值改为 ${idleSec}s`);
+        }
       }
       // dsh 崩了：还有人用就重起，没人用就等下一轮空闲判定
       if (!serverStarting && childGone() && clients.size > 0) {

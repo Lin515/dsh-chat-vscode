@@ -142,6 +142,8 @@ export interface RendezvousPaths {
   log: string;
   /** socket（Windows 命名管道 / 其它平台 AF_UNIX 路径）。 */
   socket: string;
+  /** 扩展侧写给运行中 supervisor 的阈值旁路（只含 idleSec，与 supervisor.json 分开）。 */
+  idle: string;
 }
 
 /** 一个会合目录下的全部路径（**唯一产出**，见 `RendezvousPaths`）。 */
@@ -152,6 +154,7 @@ export function rendezvousPaths(directory: string): RendezvousPaths {
     lock: join(directory, "supervisor.lock"),
     log: join(directory, "supervisor.log"),
     socket: socketPathIn(directory),
+    idle: join(directory, "supervisor.idle.json"),
   };
 }
 
@@ -168,6 +171,11 @@ export function lockFileIn(directory: string): string {
 /** supervisor 与 dsh 的输出。 */
 export function logFileIn(directory: string): string {
   return rendezvousPaths(directory).log;
+}
+
+/** 阈值旁路文件路径。 */
+export function idleFileIn(directory: string): string {
+  return rendezvousPaths(directory).idle;
 }
 
 /**
@@ -261,6 +269,49 @@ export function writeState(directory: string, state: SupervisorState): boolean {
     // 写不进去：supervisor 侧只能记日志后继续（后续轮次会重试）；扩展侧不该因此崩
     return false;
   }
+}
+
+/** 阈值旁路文件的格式版本（与 supervisor.json 的状态版本互相独立）。 */
+export const IDLE_OVERRIDE_VERSION = 1;
+
+/**
+ * 扩展侧更新空闲阈值：只写独立的 `supervisor.idle.json`，**绝不读改写 `supervisor.json`**。
+ *
+ * 会合文件由 supervisor 独占写入（地址 / token / 世代都在里面），扩展侧整份覆写会与
+ * 它的原子发布竞争，可能用旧地址、旧令牌盖掉新发布。旁路文件只承载一个已收敛的阈值，
+ * 由 supervisor 主循环热读；返回是否写入成功（失败不抛，启动初值仍由 ensureSupervisor 传入）。
+ */
+export function writeIdleOverride(directory: string, idleSec: number): boolean {
+  try {
+    writeFileAtomic(
+      idleFileIn(directory),
+      JSON.stringify({ version: IDLE_OVERRIDE_VERSION, idleSec: clampIdleSec(idleSec) }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 读阈值旁路；文件缺失、坏 JSON、版本或字段不对一律按"没有"（回退会合文件的阈值）。 */
+export function readIdleOverride(directory: string): number | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(idleFileIn(directory), "utf8");
+  } catch {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const record = parsed as Record<string, unknown>;
+  if (record.version !== IDLE_OVERRIDE_VERSION) return undefined;
+  if (typeof record.idleSec !== "number" || !Number.isFinite(record.idleSec)) return undefined;
+  return clampIdleSec(record.idleSec);
 }
 
 /**
