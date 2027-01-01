@@ -124,10 +124,7 @@ console.log("markdown: 列表 / 表格的查找文本有语义分隔 ✓");
   assert.match(remote, /loading="lazy"/, "外链图懒加载");
   assert.match(remote, /decoding="async"/);
 
-  // 外壳上的名字（Claude Code 样式显示）：说明 → 本地文件名 → 通用名
-  assert.match(remote, /class="md-image" data-label="图"/);
-  assert.match(render("![](./out/chart.png)\n"), /data-label="chart\.png"/);
-  assert.match(render("![](https://example.com/a.png?token=1)\n"), /data-label="图片"/, "外链不拿地址当名字");
+  assert.match(remote, /class="md-image" data-label="图片"/, "外壳上固定写「图片」，不写说明或文件名");
 
   const referenced = render("![图][img]\n\n[img]: https://example.com/a.png \"参考标题\"\n");
   assert.match(referenced, /title="参考标题"/, "参考定义的图片 title 同样保留");

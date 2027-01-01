@@ -22,7 +22,6 @@ import type {
 } from "mdast";
 import { DEFAULT_FILE_OPEN_PREFERENCE } from "../../shared/fileOpen";
 import { isRemoteImageRef } from "../../shared/imageRef";
-import { basenameWorkspacePath } from "../../shared/workspacePath";
 import { post } from "../bridge";
 import { CodeBlock } from "../components/CodeBlock";
 import { MathView } from "../components/MathView";
@@ -835,11 +834,6 @@ function isRenderableImage(src: string): boolean {
   return name === "data" || name === "http" || name === "https" || name === "file";
 }
 
-/** 小图后面的名字（只有 Claude Code 样式显示）：作者写的说明，其次本地文件名，都没有就写「图片」。 */
-function imageLabel(src: string, alt: string, texts: Texts): string {
-  return alt.trim() || (isRemoteImageRef(src) ? "" : basenameWorkspacePath(src)) || texts.messageImageLabel;
-}
-
 /**
  * 正文图片叶节点。
  *
@@ -903,12 +897,12 @@ function MarkdownImage({
     );
   }
 
-  // 外壳默认不带样式，图片照旧行内排；Claude Code 样式用它画「小图 + 名字」，
-  // 所以点击挂在外壳上，点名字也能看大图。
+  // 外壳默认不带样式，图片照旧行内排；Claude Code 样式用它画「小图 + 图片二字」，
+  // 所以点击挂在外壳上，点字也能看大图。
   return (
     <span
       className="md-image"
-      data-label={imageLabel(src, alt, context.texts)}
+      data-label={context.texts.messageImageLabel}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();

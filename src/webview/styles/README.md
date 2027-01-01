@@ -4,7 +4,7 @@ webview 的样式入口，上层见[界面导航](<../README.md>)。
 
 - [tokens.css](<tokens.css>) — 设计 token：语义色先解析到 VS Code 主题变量，无主题变量时落硬编码回退。
 - [app.css](<app.css>) — 顶栏、消息流、输入框等各分区外观。
-- [claudeCode.css](<claudeCode.css>) — 「Claude Code」界面样式：全部规则挂在 `:root[data-look="claude-code"]` 下，最后引入；默认外观不受影响，只改样式不改结构。图片统一收成「小图 + 名字」，名字取自元素的 `data-label`。
+- [claudeCode.css](<claudeCode.css>) — 「Claude Code」界面样式：全部规则挂在 `:root[data-look="claude-code"]` 下，最后引入；默认外观不受影响，只改样式不改结构。图片统一收成「小图 + 图片二字」，文字取自元素的 `data-label`。
 - [moreActions.css](<moreActions.css>) — 顶栏更多操作菜单的定位、分组和窄栏布局。
 - [workspacePanel.css](<workspacePanel.css>) — 工作区管理的列表、编辑页与目录操作样式。
 - [toolCards.css](<toolCards.css>) — 读取、搜索、终端与网页卡的标题栏、正文与状态分区。

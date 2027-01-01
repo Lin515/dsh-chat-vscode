@@ -4359,11 +4359,12 @@ console.log("\nstyles: all assertions passed");
     /state\.running && !pending && state\.interfaceStyle !== "claude-code" \? \(\s*<RunningLine state=\{state\} \/>/,
     "输入框上方只在默认样式画",
   );
-  // 图片：用户发的、正文里的、工具返回的共用一条「小图 + 名字」；`[data-label]` 保证盖得过工具分区的尺寸
+  // 图片：用户发的、正文里的、工具返回的共用一条「小图 + 图片二字」；`[data-label]` 保证盖得过工具分区的尺寸
   const thumb = ":is(.row-body-images .image-thumb, .md .md-image)[data-label]";
   assert.match(lookRule(`${thumb} img`), /width:\s*calc\(24 \* var\(--dp\)\);\s*height:\s*calc\(24 \* var\(--dp\)\)/, "图片收成 24dp 小图");
-  assert.match(lookRule(`${thumb}::after`), /content:\s*attr\(data-label\);[\s\S]*text-overflow:\s*ellipsis/, "名字跟在小图后面，太长就省略");
-  assert.doesNotMatch(plain, /\.msg-user \.image-thumb/, "用户图片不另写一套");
+  assert.match(lookRule(`${thumb}::after`), /content:\s*attr\(data-label\);[\s\S]*text-overflow:\s*ellipsis/, "文字跟在小图后面，放不下就省略");
+  assert.match(lookRule(thumb), /background:\s*var\(--cc-bubble\)/, "回答里的小块有底色，不和正文混在一起");
+  assert.match(lookRule(".msg-user .row-body-images .image-thumb[data-label]"), /background:\s*var\(--bg\)/, "气泡里的小块与气泡底色分开");
   assert.match(lookRule(".process-group-body > .row-body-images"), /margin-left:\s*var\(--cc-gutter\)/, "过程里的图片不压竖轨");
   assert.match(lookRule(".conversation-mark-wave"), /mask:\s*url\("data:image\/svg\+xml/, "分界线两侧是波浪线");
   assert.match(lookRule(".conversation-mark-body"), /overflow:\s*auto/, "压缩摘要自己滚动");

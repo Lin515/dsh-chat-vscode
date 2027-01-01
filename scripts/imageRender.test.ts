@@ -229,7 +229,7 @@ const userMessage = (attachments: MessageView["attachments"]): MessageView => ({
   const html = quietly(() => render(message));
   assert.ok(html.includes(`<img src="${PNG}"`), `助手图片块必须渲染，实际：${html}`);
   assert.ok(html.includes("row-body-images"), "与工具行图库共用同一套呈现");
-  assert.ok(html.includes('data-label="图片"'), "没有自己名字的图带通用名字，供 Claude Code 样式显示");
+  assert.ok(html.includes('data-label="图片"'), "小图后面的字，供 Claude Code 样式显示");
   console.log("image: 助手消息里的图片块渲染为图库 ✓");
 }
 

@@ -100,8 +100,8 @@
   min-width: 0;
 }
 
-/* 所有图片（自己发的、正文里的、工具返回的）都收成同一种「小图 + 名字」，点开看原图。
-   选择器带 `[data-label]`：既是名字的来源，也让优先级盖过各工具分区自己的图片尺寸。 */
+/* 所有图片（自己发的、正文里的、工具返回的）都收成同一种「小图 + 图片二字」，点开看原图。
+   选择器带 `[data-label]`：既是文字的来源，也让优先级盖过各工具分区自己的图片尺寸。 */
 :root[data-look="claude-code"] :is(.row-body-images .image-thumb, .md .md-image)[data-label] {
   display: inline-flex;
   flex: 0 1 auto;
@@ -111,11 +111,11 @@
   height: auto;
   min-width: 0;
   min-height: 0;
-  max-width: min(calc(240 * var(--dp)), 100%);
+  max-width: 100%;
   padding: calc(3 * var(--dp)) calc(8 * var(--dp)) calc(3 * var(--dp)) calc(3 * var(--dp));
   border: 1px solid var(--cc-hairline-strong);
   border-radius: calc(6 * var(--dp));
-  background: none;
+  background: var(--cc-bubble);
   color: var(--cc-ink);
   font-size: var(--font-size-xs);
   font-weight: normal;
@@ -124,8 +124,13 @@
   cursor: zoom-in;
 }
 
+/* 气泡本身就是这层底色，里面的小块反过来用页面底色，才看得出来。 */
+:root[data-look="claude-code"] .msg-user .row-body-images .image-thumb[data-label] {
+  background: var(--bg);
+}
+
 :root[data-look="claude-code"] :is(.row-body-images .image-thumb, .md .md-image)[data-label]:hover {
-  background: var(--cc-hairline);
+  border-color: var(--cc-quiet);
 }
 
 :root[data-look="claude-code"] :is(.row-body-images .image-thumb, .md .md-image)[data-label] img {
