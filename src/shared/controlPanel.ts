@@ -132,6 +132,8 @@ export interface ControlPanelCapabilities {
   internalControlled: boolean;
   hasControlForRestart: boolean;
   externalState: ControlPanelExternalState;
+  /** 只读复核期间，同址仍显示已连接，但不能按旧结论设置令牌或重新连接。 */
+  externalChecking?: boolean;
   canOpenBrowser: boolean;
   canOpenDesktop: boolean;
   desktopConnected: boolean;

@@ -680,7 +680,7 @@ export function App() {
   const externalPrimaryDisabled =
     locked || (externalState !== "needsAuth" && !externalCanConnect);
   const externalCanSetToken =
-    cap.externalConfigured &&
+    !cap.externalChecking && cap.externalConfigured &&
     (externalState === "available" || externalState === "connected" || externalState === "needsAuth");
   const externalSwitchesHere = live.connection === "connected" && externalState !== "connected";
   const externalPrimaryLabel = externalSwitchesHere

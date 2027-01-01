@@ -202,6 +202,7 @@ export function pendingShortcut(
   const connectedTarget = live.connection === "connected" ? live.target : undefined;
 
   const externalApply = (reconnect: boolean): PendingShortcut | null => {
+    if (cap.externalChecking) return null;
     switch (cap.externalState) {
       case "occupied":
       case "checking":

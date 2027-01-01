@@ -126,28 +126,21 @@ export function resolvePanelLanguage(setting: unknown, vscodeLanguage: unknown):
  * F1 的归属与配置分开：`externalIsInternal`（内部曾占外部地址）必须显示成
  * `occupied`，绝不能被「配置了一个可达地址」当成可用外部服务。
  *
- * 配置地址与实际连接也分开：`urlPending`（`pendingSettings` 含 `url`）表示当前
- * 外部连接仍指向旧地址，卡片描述的是新配置地址的真实状态，不能沿用旧连接的
- * `connected`；新地址留空、被内部占用或需要认证都优先于旧连接。只有未待生效
- * 的同一配置才保持 `connected`。宿主正在只读复核（`checking`）时显示 `checking`，
- * 避免面板拿旧事实给出错误按钮。
+ * 是否同址由实际端点与当前配置决定，与设置是否待生效无关。实际连着 A 而配置为 B 时，
+ * 总览仍可断开 A，外部卡片只描述 B。
  */
 export function externalStateOf(
   live: ControlPanelLiveState,
   configured: boolean,
-  options: { urlPending?: boolean; checking?: boolean } = {},
+  options: { differentEndpoint?: boolean; checking?: boolean } = {},
 ): ControlPanelExternalState {
   if (!configured) return "unconfigured";
-  if (options.checking === true) return "checking";
+  const connectedHere = live.target === "external" && live.connection === "connected" && !options.differentEndpoint;
+  // 复核不能拿旧的可达性结论开放连接，但也不能遮掉已有连接的断开入口。
+  if (options.checking) return connectedHere ? "connected" : "checking";
   if (live.externalIsInternal) return "occupied";
   if (live.needsToken) return "needsAuth";
-  if (
-    options.urlPending !== true &&
-    live.target === "external" &&
-    live.connection === "connected"
-  ) {
-    return "connected";
-  }
+  if (connectedHere) return "connected";
   if (live.target === "external" && live.connection === "connecting") return "checking";
   return live.externalReachable ? "available" : "unreachable";
 }
@@ -165,7 +158,7 @@ export function capabilitiesOf(
   settings: ReturnType<typeof readControlPanelSettings>,
   internalAction: "disabled" | "start" | "connect" | "stop",
   remote: boolean,
-  options: { urlPending?: boolean; checking?: boolean } = {},
+  options: { differentEndpoint?: boolean; checking?: boolean } = {},
 ): ControlPanelCapabilities {
   const internalConfigured = settings.command.trim().length > 0;
   const externalConfigured = settings.url.trim().length > 0;
@@ -182,6 +175,7 @@ export function capabilitiesOf(
     internalControlled,
     hasControlForRestart: internalControlled,
     externalState: externalStateOf(live, externalConfigured, options),
+    ...(options.checking ? { externalChecking: true } : {}),
     canOpenBrowser,
     canOpenDesktop,
     desktopConnected,
@@ -260,7 +254,9 @@ export function buildControlPanelViewState(input: ControlPanelViewInput): Contro
     live,
     settings: redactControlPanelSettings(settings),
     capabilities: capabilitiesOf(input.live, settings, input.internalAction, input.remote, {
-      urlPending: pending.url,
+      // 管理器的 externalUrl 已去掉凭据与尾斜杠；在脱敏前比较实际地址。
+      differentEndpoint: input.live.baseUrl !== undefined &&
+        input.live.baseUrl.replace(/\/+$/, "") !== (input.server.externalUrl ?? settings.url.trim()).replace(/\/+$/, ""),
       checking: input.checking === true,
     }),
     pending,

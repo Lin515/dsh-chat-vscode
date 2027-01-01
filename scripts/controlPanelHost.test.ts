@@ -286,34 +286,34 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
     externalReachable: true,
   });
   assert.strictEqual(
-    externalStateOf(connectedExternal, true, { urlPending: true }),
+    externalStateOf(connectedExternal, true, { differentEndpoint: true }),
     "available",
     "URL 待生效时不把旧外部连接当作新配置已连接",
   );
   assert.strictEqual(
-    externalStateOf(connectedExternal, false, { urlPending: true }),
+    externalStateOf(connectedExternal, false, { differentEndpoint: true }),
     "unconfigured",
     "URL 留空优先于旧外部连接",
   );
   assert.strictEqual(
-    externalStateOf({ ...connectedExternal, externalIsInternal: true }, true, { urlPending: true }),
+    externalStateOf({ ...connectedExternal, externalIsInternal: true }, true, { differentEndpoint: true }),
     "occupied",
     "新地址被内部占用优先于旧连接",
   );
   assert.strictEqual(
-    externalStateOf({ ...connectedExternal, needsToken: true }, true, { urlPending: true }),
+    externalStateOf({ ...connectedExternal, needsToken: true }, true, { differentEndpoint: true }),
     "needsAuth",
     "新地址需要认证优先于旧连接",
   );
   assert.strictEqual(
-    externalStateOf({ ...connectedExternal, externalReachable: false }, true, { urlPending: true }),
+    externalStateOf({ ...connectedExternal, externalReachable: false }, true, { differentEndpoint: true }),
     "unreachable",
     "新地址不可达时不沿用旧连接的已连接",
   );
   assert.strictEqual(
     externalStateOf(connectedExternal, true),
     "connected",
-    "配置与实际相同（URL 未待生效）时保持已连接",
+    "配置与实际相同时保持已连接",
   );
   assert.strictEqual(
     externalStateOf({ ...connectedExternal, externalIsInternal: true }, true),
@@ -327,8 +327,13 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   );
   assert.strictEqual(
     externalStateOf(connectedExternal, true, { checking: true }),
+    "connected",
+    "复核期间同址仍显示已连接，保留断开操作",
+  );
+  assert.strictEqual(
+    externalStateOf(connectedExternal, true, { differentEndpoint: true, checking: true }),
     "checking",
-    "打开/刷新复核中显示检测中，即使当前连着外部",
+    "复核新配置的外部地址时不能沿用旧连接",
   );
   assert.strictEqual(
     externalStateOf(liveState({ externalReachable: true, busy: true }), true, { checking: false }),
@@ -487,6 +492,7 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
     reader: reader(settingsValues({ url: "http://127.0.0.1:4081" })),
     server: serverSnapshot({
       target: "external",
+      externalUrl: "http://127.0.0.1:4081",
       ownership: undefined,
       hostCount: undefined,
       status: { state: "ready", info: { baseUrl: "http://127.0.0.1:3080", ownership: "external" } },
@@ -502,7 +508,7 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.strictEqual(pendingUrl.settings.url, "http://127.0.0.1:4081", "卡片配置地址来自 settings");
   assert.strictEqual(pendingUrl.capabilities.externalState, "unreachable", "卡片展示新配置地址的真实状态");
 
-  // 同一配置且未在复核时保持已连接；只读复核进行中则显示检测中。
+  // 复核同一地址仍可断开，不能借待生效标志推断当前端点。
   const sameUrlInput = {
     live: liveState({
       connection: "connected",
@@ -521,11 +527,16 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
     "connected",
     "配置与实际相同保持已连接",
   );
-  assert.strictEqual(
-    buildControlPanelViewState({ ...sameUrlInput, checking: true }).capabilities.externalState,
-    "checking",
-    "打开/刷新只读复核中透传为检测中",
-  );
+  const rechecking = buildControlPanelViewState({ ...sameUrlInput, checking: true });
+  assert.strictEqual(rechecking.capabilities.externalState, "connected", "同址复核仍可断开");
+  assert.strictEqual(rechecking.capabilities.externalChecking, true, "复核期间禁用依赖归属的动作");
+  const changedAddress = buildControlPanelViewState({
+    ...sameUrlInput,
+    reader: reader(settingsValues({ url: "http://127.0.0.1:4081" })),
+    server: serverSnapshot({ externalUrl: "http://127.0.0.1:4081", pendingSettings: [] }),
+    checking: true,
+  });
+  assert.strictEqual(changedAddress.capabilities.externalState, "checking", "没有待生效标记也不能把 A 当 B");
 
   // 用户把登录链接/凭据误填进配置：设置预览、live、诊断与整份下发都不得带原文。
   const leakState = buildControlPanelViewState({

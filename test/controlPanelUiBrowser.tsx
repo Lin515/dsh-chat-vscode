@@ -150,6 +150,13 @@ export async function run(): Promise<{ checks: number }> {
     check(!internalCard.textContent?.includes(zh.controlPanelCurrentTarget), "内部卡不再重复当前连接徽标");
     check(!buttonsIn(internalCard).includes(zh.controlPanelConnectInternal), "内部已连接时不提供普通连接");
 
+    const checkingConnected = stateOf("external-pending-tls");
+    checkingConnected.capabilities.externalChecking = true;
+    await hostMessage({ type: "state", state: checkingConnected });
+    check(!buttonIn(service("external"), zh.controlPanelDisconnect).disabled, "复核中保留同址断开");
+    check(!buttonsIn(service("external")).includes(zh.controlPanelSetToken), "复核中不按旧归属开放令牌输入");
+    check(!buttonsIn(field("externalCaFile")).includes(zh.controlPanelReconnectExternal), "复核中不开放外部重连");
+
     // 外部已连接（证书待生效）：重连按钮与设置令牌并存，证书行给切换提示。
     await hostMessage({ type: "state", state: stateOf("external-pending-tls") });
     check(buttonsIn(service("external")).includes(zh.controlPanelDisconnect), "外部已连接时主按钮是断开此窗口");
