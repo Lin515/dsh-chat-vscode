@@ -209,7 +209,7 @@ function view(input: {
     pending: { command: true },
   });
   const commandShortcut = pendingShortcut(pendingCommand, "command");
-  assert.deepStrictEqual(commandShortcut, { kind: "action", id: "disconnect", action: "stopReconnect" });
+  assert.deepStrictEqual(commandShortcut, { id: "disconnect", action: "stopReconnect" });
   assert.notStrictEqual(commandShortcut?.action, "restartInternal", "新命令不能靠重启旧组应用");
   assert.notStrictEqual(commandShortcut?.action, "stopInternal", "不能把停止共享服务当配置应用");
   assert.notStrictEqual(commandShortcut?.action, "connectInternal", "也不能在旧连接还在时直接另起新组");
@@ -231,7 +231,6 @@ function view(input: {
     capabilities: { externalState: "connected" },
   });
   assert.deepStrictEqual(pendingShortcut(view({ settings: { url: "" }, live: { connection: "connected", target: "external" }, pending: { url: true } }), "url"), {
-    kind: "action",
     id: "disconnect",
     action: "stopReconnect",
   });
@@ -249,25 +248,25 @@ function view(input: {
   }
   assert.deepStrictEqual(
     pendingShortcut(view({ capabilities: { externalState: "needsAuth" }, pending: { url: true } }), "url"),
-    { kind: "action", id: "setToken", action: "setToken" },
+    { id: "setToken", action: "setToken" },
   );
   for (const state of ["unreachable", "available"] as const) {
     assert.deepStrictEqual(
       pendingShortcut(view({ capabilities: { externalState: state }, pending: { url: true } }), "url"),
-      { kind: "action", id: "connectExternal", action: "connectExternal" },
+      { id: "connectExternal", action: "connectExternal" },
       `外部 ${state} 时仍可尝试连接`,
     );
   }
   assert.deepStrictEqual(pendingShortcut(extConnected, "url"), null, "没有待生效标记时 url 无快捷动作");
   assert.deepStrictEqual(
-    pendingShortcut(view({ capabilities: { externalState: "connected" }, pending: { url: true } }), "url"),
-    { kind: "action", id: "connectExternal", action: "connectExternal" },
-    "换地址时仍由控制器预检切换，不谎称只是重连当前端点",
+    pendingShortcut(view({ live: extConnected.live, capabilities: { externalState: "available" }, pending: { url: true } }), "url"),
+    { id: "reconnectExternal", action: "connectExternal" },
+    "已连外部时换地址显示重新连接，仍由控制器预检切换",
   );
 
   assert.deepStrictEqual(
     pendingShortcut(view({ live: { connection: "connected", target: "desktop" }, settings: { desktopExecutable: "" }, pending: { desktopExecutable: true } }), "desktopExecutable"),
-    { kind: "action", id: "disconnect", action: "stopReconnect" },
+    { id: "disconnect", action: "stopReconnect" },
   );
   assert.strictEqual(
     pendingShortcut(view({ settings: { desktopExecutable: "" }, pending: { desktopExecutable: true } }), "desktopExecutable"),
@@ -275,16 +274,16 @@ function view(input: {
   );
   assert.deepStrictEqual(
     pendingShortcut(view({ capabilities: { desktopConfigured: true }, pending: { desktopExecutable: true } }), "desktopExecutable"),
-    { kind: "action", id: "startDesktop", action: "startDesktop" },
+    { id: "startDesktop", action: "startDesktop" },
   );
   assert.deepStrictEqual(
     pendingShortcut(view({ live: { desktopRunning: true }, pending: { desktopExecutable: true } }), "desktopExecutable"),
-    { kind: "action", id: "reconnectDesktop", action: "connectDesktop" },
+    { id: "reconnectDesktop", action: "connectDesktop" },
   );
 
   assert.deepStrictEqual(
     pendingShortcut(view({ pending: { internalCaFile: true } }), "internalCaFile"),
-    { kind: "action", id: "reconnectInternal", action: "connectInternal" },
+    { id: "reconnectInternal", action: "connectInternal" },
   );
   assert.strictEqual(
     pendingShortcut(view({ capabilities: { internalConfigured: false }, pending: { internalCaFile: true } }), "internalCaFile"),
@@ -292,21 +291,21 @@ function view(input: {
   );
   assert.deepStrictEqual(
     pendingShortcut(view({ capabilities: { externalState: "available" }, pending: { externalCaFile: true } }), "externalCaFile"),
-    { kind: "action", id: "reconnectExternal", action: "connectExternal" },
+    { id: "reconnectExternal", action: "connectExternal" },
   );
   assert.deepStrictEqual(
     pendingShortcut(view({ capabilities: { externalState: "needsAuth" }, pending: { externalCaFile: true } }), "externalCaFile"),
-    { kind: "action", id: "setToken", action: "setToken" },
+    { id: "setToken", action: "setToken" },
   );
 
   const trustPending = { trustSystemCertificates: true };
   assert.deepStrictEqual(
     pendingShortcut(view({ live: { connection: "connected", target: "internal" }, pending: trustPending }), "trustSystemCertificates"),
-    { kind: "action", id: "reconnectInternal", action: "connectInternal" },
+    { id: "reconnectInternal", action: "connectInternal" },
   );
   assert.deepStrictEqual(
     pendingShortcut(view({ live: { connection: "connected", target: "external" }, capabilities: { externalState: "connected" }, pending: trustPending }), "trustSystemCertificates"),
-    { kind: "action", id: "reconnectExternal", action: "connectExternal" },
+    { id: "reconnectExternal", action: "connectExternal" },
   );
   assert.strictEqual(
     pendingShortcut(view({ live: { connection: "connected", target: "desktop", desktopRunning: true }, capabilities: { desktopConnected: true }, pending: trustPending }), "trustSystemCertificates"),

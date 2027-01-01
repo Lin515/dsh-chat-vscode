@@ -36,6 +36,7 @@ import {
 } from "../webview/icons";
 import { postPanel, subscribePanel } from "./bridge";
 import {
+  actionsLocked,
   analyzeDraft,
   desktopCardStatus,
   externalCardState,
@@ -229,12 +230,6 @@ function settingDescription(t: Texts, key: ControlPanelSettingKey): string {
 
 function shortcutLabel(t: Texts, id: PendingShortcutId): string {
   switch (id) {
-    case "restartInternal":
-      return t.controlPanelRestartInternal;
-    case "connectInternal":
-      return t.controlPanelConnectInternal;
-    case "stopInternal":
-      return t.controlPanelStopInternal;
     case "reconnectInternal":
       return t.controlPanelReconnectInternal;
     case "connectExternal":
@@ -433,7 +428,7 @@ export function App() {
 
         // 已保存的字段在下一份宿主状态到达后结算：撤销草稿、清掉接受态，显示宿主值。
         // 不能拿 sent === next.settings[key] 作唯一判据：含令牌的设置经宿主脱敏后，
-        // 状态里的值（例如 `<已隐去>`）永远不等于面板发出的原文，草稿会永远留着。
+        // 状态里的值（例如 `<***>`）永远不等于面板发出的原文，草稿会永远留着。
         let nextDraft = draftRef.current;
         let draftChanged = false;
         const nextAccepted = { ...acceptedRef.current };
@@ -604,7 +599,7 @@ export function App() {
   const cap = state.capabilities;
   const settings = state.settings;
   const saving = savingKeys.length > 0;
-  const locked = pendingAction !== null || live.busy;
+  const locked = actionsLocked(state, pendingAction !== null);
   const dirtyKeys = analysis?.dirty ?? [];
   const invalidCount = analysis ? Object.keys(analysis.invalid).length : 0;
 
@@ -1200,7 +1195,7 @@ export function App() {
                 const errorId = inputId + "-error";
                 const describedBy = errorText ? descId + " " + errorId : descId;
                 const shortcutLocked = pendingAction !== null ||
-                  (shortcut?.kind === "action" && shortcut.action !== "stopReconnect" && live.busy);
+                  (shortcut !== null && shortcut.action !== "stopReconnect" && live.busy);
                 return (
                   <div
                     className={"cp-field" + (errorText ? " is-invalid" : "") + (booleanField ? " cp-field-toggle" : "")}
@@ -1258,7 +1253,7 @@ export function App() {
                         {key === "command" ? (
                           <span className="cp-pending-hint">{texts.controlPanelPendingCommandHint}</span>
                         ) : null}
-                        {shortcut?.kind === "action" ? (
+                        {shortcut !== null ? (
                           <span className="cp-pending-apply">
                             <span className="cp-pending-label">{texts.controlPanelApplyPending}</span>
                             <ActionButton
@@ -1272,7 +1267,7 @@ export function App() {
                             </ActionButton>
                           </span>
                         ) : null}
-                        {shortcut?.kind === "action" && key !== "command" && shortcut.action !== "stopReconnect" ? (
+                        {shortcut !== null && key !== "command" && shortcut.action !== "stopReconnect" ? (
                           <span className="cp-pending-hint">{texts.controlPanelPendingSwitchHint}</span>
                         ) : null}
                       </div>

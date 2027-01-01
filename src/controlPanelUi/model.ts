@@ -33,9 +33,6 @@ export const TEXT_SETTING_KEYS: readonly ControlPanelSettingKey[] = [
 
 /** 待生效项在界面上的快捷操作 id（决定按钮文案；动作本身仍是 ControlPanelAction）。 */
 export type PendingShortcutId =
-  | "restartInternal"
-  | "connectInternal"
-  | "stopInternal"
   | "reconnectInternal"
   | "connectExternal"
   | "reconnectExternal"
@@ -44,8 +41,10 @@ export type PendingShortcutId =
   | "reconnectDesktop"
   | "disconnect";
 
-export type PendingShortcut =
-  | { kind: "action"; id: PendingShortcutId; action: ControlPanelAction };
+export interface PendingShortcut {
+  id: PendingShortcutId;
+  action: ControlPanelAction;
+}
 
 export type PendingSettingKey =
   | "command"
@@ -231,10 +230,9 @@ export function pendingShortcut(
       case "unconfigured":
         return null;
       case "needsAuth":
-        return { kind: "action", id: "setToken", action: "setToken" };
+        return { id: "setToken", action: "setToken" };
       default:
         return {
-          kind: "action",
           id: reconnect ? "reconnectExternal" : "connectExternal",
           action: "connectExternal",
         };
@@ -247,36 +245,36 @@ export function pendingShortcut(
       // 窗口的内部连接（只影响本窗口），再显式连接内部 DSH 才会按新命令启动新组；
       // 不能拿「重启内部」或「停止共享服务」冒充应用了新命令。
       return connectedTarget === "internal"
-        ? { kind: "action", id: "disconnect", action: "stopReconnect" }
+        ? { id: "disconnect", action: "stopReconnect" }
         : null;
     }
     case "url": {
       if (settings.url.trim() === "") {
         return connectedTarget === "external"
-          ? { kind: "action", id: "disconnect", action: "stopReconnect" }
+          ? { id: "disconnect", action: "stopReconnect" }
           : null;
       }
-      return externalApply(false);
+      return externalApply(connectedTarget === "external");
     }
     case "desktopExecutable": {
       if (settings.desktopExecutable.trim() === "") {
         return connectedTarget === "desktop"
-          ? { kind: "action", id: "disconnect", action: "stopReconnect" }
+          ? { id: "disconnect", action: "stopReconnect" }
           : null;
       }
       return live.desktopRunning
-        ? { kind: "action", id: "reconnectDesktop", action: "connectDesktop" }
-        : { kind: "action", id: "startDesktop", action: "startDesktop" };
+        ? { id: "reconnectDesktop", action: "connectDesktop" }
+        : { id: "startDesktop", action: "startDesktop" };
     }
     case "internalCaFile":
       return cap.internalConfigured
-        ? { kind: "action", id: "reconnectInternal", action: "connectInternal" }
+        ? { id: "reconnectInternal", action: "connectInternal" }
         : null;
     case "externalCaFile":
       return externalApply(true);
     case "trustSystemCertificates": {
       if (connectedTarget === "internal" && cap.internalConfigured) {
-        return { kind: "action", id: "reconnectInternal", action: "connectInternal" };
+        return { id: "reconnectInternal", action: "connectInternal" };
       }
       if (connectedTarget === "external") return externalApply(true);
       return null;
