@@ -490,6 +490,44 @@ console.log("blankSessionReuse: 点「+」之后第一条消息发给谁（驱�
   assert.strictEqual(choice(), undefined, "服务端没收下这次选择，不再提示已切换");
 }
 
+// ---------- 八之二、Claude Code 样式：每个模型各用各的思考深度（`recallEffort`） ----------
+{
+  const { c } = makeController({ dir: CWD });
+  c.bindView("v1");
+  await clickPlus(c, "v1");
+  const efforts = [{ id: "low", name: "低" }, { id: "high", name: "高" }];
+  (c as unknown as { models: unknown }).models = [
+    { id: "prov", name: "prov", models: [
+      { id: "model-a", name: "A", efforts, defaultEffort: "high" },
+      { id: "model-b", name: "B", efforts, defaultEffort: "high" },
+      { id: "model-c", name: "C" },
+    ] },
+  ];
+  const effort = () =>
+    (c.scopes.get(String(c.viewSessions.get("v1"))) as { model?: { reasoningEffort?: string } }).model?.reasoningEffort;
+  const pick = (model: string, fallback?: string) =>
+    c.handle({ type: "setModel", provider: "prov", model, reasoningEffort: fallback, recallEffort: true }, "v1");
+  const tune = (model: string, value: string) =>
+    c.handle({ type: "setModel", provider: "prov", model, reasoningEffort: value }, "v1");
+
+  await pick("model-a", "high");
+  await tune("model-a", "low");
+  await pick("model-b", "high");
+  assert.strictEqual(effort(), "high", "没用过的模型用它的默认档位，不带上一个模型的");
+  await pick("model-a", "high");
+  assert.strictEqual(effort(), "low", "切回来恢复这个模型上次的档位");
+  await pick("model-c");
+  assert.strictEqual(effort(), undefined, "没有可选档位的模型不带档位");
+
+  // 默认样式把档位从上一个模型带过来：照用，但不算用户为这个模型定的
+  await tune("model-b", "low");
+  assert.strictEqual(effort(), "low", "默认样式照用界面给的档位");
+  await pick("model-a", "high");
+  await pick("model-b", "high");
+  assert.strictEqual(effort(), "high", "带过来的档位不冲掉这个模型自己的记录");
+  console.log("  每个模型各自记住思考深度 ✓");
+}
+
 // ---------- 九、已经在一条空壳上时再点「+」：**完全 no-op** ----------
 //
 // 用户 2026-10-17 21:00 口径：当前会话已经是一条新的空会话时，

@@ -105,5 +105,6 @@
 - [selection.ts](<selection.ts>) — 编辑器选区行号边界、芯片悬停预览（归一换行、去首尾空行、截断，保留缩进）、选区事实快照；本机选区只生成安全的目录内相对引用（`localFileReference`），只读副本按原连接与主机折原始文件路径，并区分可折算目录键与仅比较键；手动添加的文件 / 选区 / 目录按目标会话执行目录折算，目录外退可表示绝对路径（`manualFileReference` / `manualDirectoryReference`）。
 - [selectionContext.ts](<selectionContext.ts>) — 自动引用的投递与发送资格：防抖中的待投递内容和已显示占位共用一个目标，窗口恢复与首次补壳只替换投递归属，不修改按下发送时的快照。控制器提供活动窗口、会话、执行主机、目录与连接事实，并负责 IPC 和取消回填；远端主机不投递本机选区，只读副本还须 `hostId` 与当前执行主机一致。
 - [windowState.ts](<windowState.ts>) — workspaceState 会话窗口缓存。
+- [modelEffortMemory.ts](<modelEffortMemory.ts>) — 每个模型各自记住的思考档位，一个模型一个 globalState 键。
 - [unreadStore.ts](<unreadStore.ts>) — 每会话一个 globalState 键的未读存储。
 - [notificationQueue.ts](<notificationQueue.ts>) — 宿主权威的消息通知队列（合并 / 确认 / seq 水位 / 容量；不 import vscode、不落盘）。

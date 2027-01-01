@@ -258,6 +258,7 @@ import { decodeSessionActivity } from "./sessionActivity";
 import { acceptSessionStatus, decodeSessionStatus } from "./sessionStatus";
 import { orderSubagentEntries } from "./subagentOrder";
 import { buildSubagentTree } from "./subagentTree";
+import { recallModelEffort, rememberModelEffort } from "./modelEffortMemory";
 import { dropLegacyUnreadState, loadUnreadSessionIds, writeUnreadSession } from "./unreadStore";
 import { isBlank, mergeWindowCache, WindowRestore, WorkspaceWindowStateStore, type SidebarSlot, type WindowCache, type WindowKind } from "./windowState";
 
@@ -2758,6 +2759,30 @@ export class ChatController implements vscode.Disposable {
       this.broadcastFileOpenPreference();
       return true;
     });
+  }
+
+  /**
+   * 定下这次 `setModel` 用哪一档，并维护「每个模型各自的档位」（见 `modelEffortMemory.ts`）。
+   *
+   * 模型没变 = 用户在点档位，直接记下；带 `recallEffort` 换模型时，先给离开的模型补记，
+   * 再取回目标模型的档位。不带它的换模型（默认样式）照用界面给的档位，也不记——那一档是
+   * 从上一个模型带过来的，不是用户为这个模型定的。
+   */
+  private settleModelEffort(
+    message: Extract<WebviewToHost, { type: "setModel" }>,
+    leaving: ModelSelectionView | undefined,
+    efforts: ModelSelectionView["efforts"],
+  ): string | undefined {
+    const { provider, model, reasoningEffort } = message;
+    const picksEffort = !message.recallEffort && leaving?.provider === provider && leaving.model === model;
+    const save = picksEffort
+      ? rememberModelEffort(this.state, provider, model, reasoningEffort)
+      : message.recallEffort && leaving
+        ? rememberModelEffort(this.state, leaving.provider, leaving.model, leaving.reasoningEffort, { onlyIfMissing: true })
+        : undefined;
+    save?.catch((error) => this.log(`[models] 保存模型的思考深度失败：${this.describeError(error)}`));
+    if (!message.recallEffort) return reasoningEffort;
+    return recallModelEffort(this.state, provider, model, efforts) ?? reasoningEffort;
   }
 
   private changeToolbarPreference(viewId: string, action: unknown): Promise<void> {
@@ -12397,6 +12422,11 @@ export class ChatController implements vscode.Disposable {
         const group = this.models.find((g) => g.id === message.provider);
         const model = group?.models.find((m) => m.id === message.model);
         const scope = this.scopeOfView(viewId);
+        const reasoningEffort = this.settleModelEffort(
+          message,
+          scope ? scope.model : this.viewModel.get(viewId) ?? this.defaultModel,
+          model?.efforts,
+        );
         if (!scope) {
           // 连壳都还没有（没有工作目录，见 `viewModel` 的字段注释）：只把这次选择记成
           // 「落壳时要用的模型」，界面上立刻显示；建壳时它会落到域上，再由发送前的
@@ -12404,7 +12434,7 @@ export class ChatController implements vscode.Disposable {
           const pending: ModelSelectionView = {
             provider: message.provider,
             model: message.model,
-            reasoningEffort: message.reasoningEffort,
+            reasoningEffort,
             label: model?.name ?? message.model,
             efforts: model?.efforts,
             contextWindow: model?.contextWindow,
@@ -12420,7 +12450,7 @@ export class ChatController implements vscode.Disposable {
         scope.pendingModel = {
           provider: message.provider,
           model: message.model,
-          reasoningEffort: message.reasoningEffort,
+          reasoningEffort,
           label: model?.name ?? message.model,
           efforts: model?.efforts,
           contextWindow: model?.contextWindow ?? scope.model?.contextWindow,

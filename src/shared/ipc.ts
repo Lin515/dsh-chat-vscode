@@ -542,8 +542,11 @@ export type WebviewToHost =
    *   「未加载」的刻点，取完再落位到那一轮。
    */
   | { type: "loadMore"; targetSeq?: number }
-  /** 切换模型 / 思考深度。 */
-  | { type: "setModel"; provider: string; model: string; reasoningEffort?: string }
+  /**
+   * 切换模型 / 思考深度。`recallEffort`：改用该模型上次的思考深度，没记过才用 `reasoningEffort`
+   * （Claude Code 样式选模型时带上）。
+   */
+  | { type: "setModel"; provider: string; model: string; reasoningEffort?: string; recallEffort?: boolean }
   /** 切换权限模式。 */
   | { type: "setPermission"; permission: string }
   /**

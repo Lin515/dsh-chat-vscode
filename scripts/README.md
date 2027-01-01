@@ -151,7 +151,7 @@
 - [panelTitle.test.ts](<panelTitle.test.ts>) — 编辑区标签标题与窗口身份读法（不恒写 `DSH`、重载后不交叉）。
 - [pathDisplay.test.ts](<pathDisplay.test.ts>) — 单行标题里路径拆分与省略口径（文件名不参与压缩），以及候选 / 「上一层」行悬停标题的完整绝对路径解析（绝对与 cwd 两侧都按根锚定语义消掉 `..`）。
 - [segment.test.ts](<segment.test.ts>) — 思考档位分段控件列数（≤4 档一行、5/6 档均分两行）。
-- [pickerFocus.test.ts](<pickerFocus.test.ts>) — 模型弹层「打开即定位到选中项」：起点判定、方向键移动（只走模型列表这一段）、高亮样式可见，以及「滚动只归模型列表、思考档位区常驻在滚动容器之外、模型不支持可选档位时整块（含分隔线）不渲染」的结构与样式契约；另钉住搜索栏常驻在列表之外、打开即聚焦搜索框、关闭交还触发按钮，以及方向键对搜索框的例外。
+- [pickerFocus.test.ts](<pickerFocus.test.ts>) — 模型弹层「打开即定位到选中项」：起点判定、方向键移动（只走模型列表这一段）、高亮样式可见，以及「滚动只归模型列表、思考档位区常驻在滚动容器之外、模型不支持可选档位时整块（含分隔线）不渲染」的结构与样式契约；另钉住搜索栏常驻在列表之外、打开即聚焦搜索框、Claude Code 样式选中模型即关闭并回到输入框（默认样式不关）、换思考档位不关、其他方式关闭时交还触发按钮，以及方向键对搜索框的例外。
 - [modelSearch.test.ts](<modelSearch.test.ts>) — 模型弹层搜索的过滤规则：名 / id / 提供商四层命中面、不区分大小写、多词同时命中、保持目录次序、丢弃分不出内容的组与中文命中。
 - [toolbarFit.test.ts](<toolbarFit.test.ts>) — 顶栏固定收起顺序与宽度边界，底栏默认与自定义档位分配，极窄保底与布局盒判据；使用可注入观察者验证节点替换、幂等挂载、StrictMode 重挂与清理，并覆盖旧生命周期的负对照。
 - [toolbarPreferencesHost.test.ts](<toolbarPreferencesHost.test.ts>) — 特殊配置命令的视图路由、偏好归一化与持久化、多视图同步和保存失败恢复；文件打开偏好含单击开关的修改 / 重置与旧 `openRealFileOnClick` 用户级迁移。
@@ -193,7 +193,7 @@
 - [emptyComposer.test.ts](<emptyComposer.test.ts>) — 空态下 `/` 命令栏与 `@` 候选的行为级回归（空态就绑在壳上，菜单读它、不另建），以及官方命令身份与技能 Markdown 路径过线。
 - [composerSend.test.ts](<composerSend.test.ts>) — 发送按钮的手势链路：按住 Ctrl / Cmd 时文字换成这一次真会走的那条路、点按钮发加速手势（真事件链 + 真 `Composer` 渲染），空闲仍发送、运行中正文与附件都没有仍是停止，只有附件也能发；**附件未就绪只置灰**（保留排队 / 插话文案、外层悬停给原因），不把生成中的发送变成停止。
 - [escapeOwner.test.ts](<escapeOwner.test.ts>) — ESC 归属链：手写事件链驱动真处理器（轨迹绘图区 `timelineEscape` + window 兜底 `escapeFallbackListener`），钉住菜单 > 原图 > 抽屉 > 并列浮层的先后、元素层消费后不停止生成、**只有会话页占据前景才停止**（轨迹页与抽屉在前景时不中止会话）、兜底唯一挂点与注销清理；原生 / 合成事件组字标记均放行，不关闭浮层、不停止、不阻止输入法默认行为。
-- [blankSessionReuse.test.ts](<blankSessionReuse.test.ts>) — 「空态必有壳、首条消息发给谁」：`reusableBlank` 的本地 blank 位（不许把已经说过话的会话当空壳接回来）、空壳上选的模型留得住、已经在一条空壳上再点「+」是完全 no-op、**空壳由窗口共享**（第二个窗口接回同一条，并发进入也只落一条）。
+- [blankSessionReuse.test.ts](<blankSessionReuse.test.ts>) — 「空态必有壳、首条消息发给谁」：`reusableBlank` 的本地 blank 位（不许把已经说过话的会话当空壳接回来）、空壳上选的模型留得住、已经在一条空壳上再点「+」是完全 no-op、**空壳由窗口共享**（第二个窗口接回同一条，并发进入也只落一条）；另钉住 Claude Code 样式下每个模型各自恢复上次的思考深度。
 - [blankSessionNoop.test.ts](<blankSessionNoop.test.ts>) — 历史空壳跟随流持有写锁时不额外创建会话；已停在空壳上点「+」完全 no-op，不清草稿、不修改选择、不发 RPC；无壳 / 内容会话则复用或新建，支持窗口共享。
 - [blankPresetAdopt.test.ts](<blankPresetAdopt.test.ts>) — 空壳认领、窗口共享与失效预设恢复；`unavailable` / `legacyIds` 里的隐藏预设不当作失效；写锁竞争导致认领返回其他 ID 时，窗口绑定与消息目标不变；历史会话的实际预设查询、切换、锁定与迟到回执隔离。
 - [subagentPanel.test.ts](<subagentPanel.test.ts>) — 子代理切换入口在标题上：标题点击展开「顶层会话 + 多层子代理树」，计数提示保留，当前行不可再点。
