@@ -503,8 +503,19 @@ export function Composer({
     const pane = chatScroll?.scrollEl.current ?? null;
     const distBefore = pane ? bottomGap(pane) : 0;
     const prevTop = pane?.scrollTop ?? 0;
+    // 量高前必须先藏掉纵向滚动条：`height: auto` 会把文本域塌回一行，多行内容
+    // 立刻溢出并冒出滚动条（Windows 上占 15px），排版宽度随之变窄，原本还差几个
+    // 字才折行的段落会被提前折出一行，`scrollHeight` 于是多报一行；写入这个高度后
+    // 滚动条又消失、文字排回两行，多报的那一行就留成了空行（用户 2027-01-01 报的
+    // 「接近满但还能输入几个字符，却新增一行空行」）。与 Rows.tsx 问卷输入框同口径：
+    // 先在完整宽度下量高，只有内容真的超过封顶高度时才放开滚动条。
+    el.style.overflowY = "hidden";
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.7)}px`;
+    const contentHeight = el.scrollHeight;
+    const nextHeight = Math.min(contentHeight, window.innerHeight * 0.7);
+    el.style.height = `${nextHeight}px`;
+    // 封顶后才允许文本域自己内滚；没封顶时不留滚动条，避免它挤窄排版宽度
+    el.style.overflowY = contentHeight > nextHeight ? "auto" : "hidden";
     // 必须在高度定下来**之后**对齐镜像层：草稿长到出滚动条时，文本域的内容宽度会窄
     // 一条滚动条，镜像层要跟着窄，否则一换行就错位
     const width = syncMirror();

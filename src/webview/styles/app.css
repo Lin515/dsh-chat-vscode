@@ -5139,6 +5139,9 @@ button.meta-chip:hover {
 textarea.composer-input {
   -webkit-text-fill-color: transparent;
   caret-color: var(--editor-fg);
+  /* 默认不显示纵向滚动条：量高时滚动条占宽会让文字多折一行，把输入框撑出空行。
+     内容超过高度上限时由 `Composer.tsx` 的 fitHeight 放开为 auto。 */
+  overflow-y: hidden;
 }
 
 /* 选区必须是**半透明**的：文本域的字是透明的，不透明的选区底色会把镜像层那些字

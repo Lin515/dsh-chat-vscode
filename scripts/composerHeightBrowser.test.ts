@@ -26,6 +26,7 @@ try {
     (() => {
       const metrics = { lineHeight: 20, padding: 8, charWidth: 10 };
       window.__layoutWidth = 400;
+      window.__scrollbarWidth = 15;
       window.__heightReads = 0;
       window.__resizeObservers = [];
       window.__scrollHeightFor = function (value, width) {
@@ -56,7 +57,12 @@ try {
         configurable: true,
         get() {
           __heightReads += 1;
-          return __scrollHeightFor(this.value, __layoutWidth);
+          const full = __scrollHeightFor(this.value, __layoutWidth);
+          // 真实排版：允许纵向滚动且内容高于可视高度时滚动条占宽，文字会更早折行。
+          if (this.style.overflowY === "hidden") return full;
+          const height = Number.parseFloat(this.style.height);
+          const viewport = Number.isFinite(height) ? height : metrics.lineHeight + metrics.padding;
+          return full > viewport ? __scrollHeightFor(this.value, __layoutWidth - __scrollbarWidth) : full;
         },
       });
       globalThis.ResizeObserver = class {

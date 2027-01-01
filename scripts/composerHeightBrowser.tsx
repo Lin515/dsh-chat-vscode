@@ -33,6 +33,7 @@ export async function run(): Promise<{ checks: number }> {
   const w = window as typeof window & {
     __opened: Extract<WebviewToHost, { type: "openFile" | "revealPath" }>[];
     __layoutWidth: number;
+    __scrollbarWidth: number;
     __heightReads: number;
     __resizeObservers: Array<{
       callback: (entries: Array<{ contentRect: { width: number }; contentBoxSize?: Array<{ inlineSize: number }> }>) => void;
@@ -107,6 +108,34 @@ export async function run(): Promise<{ checks: number }> {
   check(
     Math.abs(Number.parseFloat(textarea().style.height) - expectedHeight(inserted, 200)) < 0.01,
     "没有草稿变化时，宽度变化也按新宽度重量高度",
+  );
+
+  // 接近行尾时不能把测量瞬间出现的滚动条算进排版宽度：400px 宽下 78 个字占 2 行，
+  // 滚动条挤掉 15px 后会变 3 行；若按 3 行写死高度，滚动条一消失就留下空行。
+  w.__layoutWidth = 400;
+  const nearFull = "字".repeat(78);
+  render(nearFull);
+  const nearFullHeight = Number.parseFloat(textarea().style.height);
+  check(
+    Math.abs(nearFullHeight - expectedHeight(nearFull, 400)) < 0.01 &&
+      w.__scrollHeightFor(nearFull, 400) < w.__scrollHeightFor(nearFull, 400 - w.__scrollbarWidth),
+    `接近行尾时按完整宽度量高，不把测量瞬间的滚动条折行算进去（实际 ${nearFullHeight}px，期望 ${expectedHeight(nearFull, 400)}px）`,
+  );
+  check(textarea().style.overflowY === "hidden", "未超过高度上限时不显示纵向滚动条");
+
+  // 内容真的超过封顶高度时才放开滚动条，删回短草稿后又收起。
+  render("字".repeat(3000));
+  const cappedHeight = Number.parseFloat(textarea().style.height);
+  check(
+    Math.abs(cappedHeight - window.innerHeight * 0.7) < 0.01,
+    `超长草稿封顶到视口高度上限（实际 ${cappedHeight}px）`,
+  );
+  check(textarea().style.overflowY === "auto", "超过高度上限时才放开纵向滚动条");
+  render("短");
+  check(
+    textarea().style.overflowY === "hidden" &&
+      Math.abs(Number.parseFloat(textarea().style.height) - expectedHeight("短", 400)) < 0.01,
+    "删回短草稿后收起滚动条并恢复实际高度",
   );
 
   // 只模拟镜像字框，事件仍发给覆盖在镜像上的同一个 textarea。故意让光标停在

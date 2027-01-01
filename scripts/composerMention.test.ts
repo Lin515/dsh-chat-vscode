@@ -231,6 +231,10 @@ const sessionToken = (label: string, id: string): string =>
     /textarea\.composer-input\s*\{[^}]*caret-color:/.test(css),
     "插入点必须显式给颜色（字形透明不该把光标一起干掉）",
   );
+  assert.ok(
+    /textarea\.composer-input\s*\{[^}]*overflow-y:\s*hidden/.test(css),
+    "文本域默认隐藏纵向滚动条：量高时滚动条占宽会多折一行（超过高度上限才由脚本放开）",
+  );
   const selection = rule(".composer-input::selection");
   assert.ok(
     /background:[^;]*(color-mix\([^;]*transparent|rgba\([^;]*,\s*0?\.\d+\s*\))/.test(selection),
