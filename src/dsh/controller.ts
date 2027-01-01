@@ -1252,9 +1252,13 @@ export class ChatController implements vscode.Disposable {
    */
   private readonly historySearches = new HistorySearchManager({
     scopeIds: (viewId, archived) => {
-      const view = this.historyView(viewId);
-      const rows = archived === "only" ? view.archivedSessions : view.sessions;
-      return new Set(rows.map((row) => row.id));
+      // 搜索只需要范围和归档归属，不为每个搜索窗口重算收藏等列表标记。
+      const { rows } = this.historySelection(viewId);
+      const ids = new Set<string>();
+      for (const { id } of rows) {
+        if (this.archivedSessionIds.has(id) === (archived === "only")) ids.add(id);
+      }
+      return ids;
     },
     emit: (viewId, frame) => this.emitToView(viewId, frame),
     log: (line) => this.log(line),
@@ -3179,7 +3183,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /** 给新连接的窗口（`ready`）的首帧快照：它绑定的会话（未绑定 = 空态）。 */
-  snapshotFor(viewId: string | undefined): WireChatState {
+  snapshotFor(viewId: string | undefined, bookmarked?: ReadonlySet<string>): WireChatState {
     const sessionId = viewId ? this.viewSessions.get(viewId) : undefined;
     const scope = sessionId ? this.scopes.get(sessionId) : undefined;
     const scheduleVisibility = this.scheduleVisibility();
@@ -3215,7 +3219,7 @@ export class ChatController implements vscode.Disposable {
       inEditorTab: this.viewKinds.get(viewId ?? "") === "panel",
       // 历史抽屉的按窗口镜像：首帧 / 恢复必须带（否则界面要等下一次 listSessions 才知道范围），
       // 与旧的顶层 sessions / archivedSessions 帧并存，互不影响。
-      ...(viewId ? { history: this.historyView(viewId) } : {}),
+      ...(viewId ? { history: this.historyView(viewId, bookmarked) } : {}),
       ...sessionView(
         sessionSourceOf(
           scope,
@@ -6515,14 +6519,16 @@ export class ChatController implements vscode.Disposable {
    *   `liveViewIds()`（此刻活着的窗口名册，见那里）。
    */
   private emitSessionLists(): void {
-    this.emitSessionRows(this.liveViewIds());
-    this.emitHistoryViews();
+    // 普通列表与 history 同一轮广播共用一次收藏扫描：多窗口也只扫一次有效集合。
+    const bookmarked = bookmarkedSessionIds(this.state);
+    this.emitSessionRows(this.liveViewIds(), bookmarked);
+    this.emitHistoryViews(bookmarked);
   }
 
-  /** ready 只重放本窗口；多窗口广播时只算一次打开目录或未分组依据。 */
-  private emitSessionRows(viewIds: Iterable<string>): void {
+  /** ready 只重放本窗口；多窗口广播时只算一次打开目录、未分组依据与收藏集合。 */
+  private emitSessionRows(viewIds: Iterable<string>, bookmarked: ReadonlySet<string>): void {
     const send = (viewId: string, rows: readonly SessionSummaryView[]) => {
-      const { active, archived } = this.groupSessionLists(rows);
+      const { active, archived } = this.groupSessionLists(rows, bookmarked);
       this.emitToView(viewId, { type: "sessions", sessions: active });
       this.emitToView(viewId, { type: "archivedSessions", sessions: archived });
     };
@@ -6632,11 +6638,8 @@ export class ChatController implements vscode.Disposable {
     return rootPaths.some((path) => normalizePath(path) === wanted);
   }
 
-  /**
-   * 本窗口的 `history` 视图：范围（无效 / 过期折回 `current`）+ 候选目录 + 按范围收窄的
-   * 两份列表。旧顶层 `sessions` / `archivedSessions` 帧不经过这里。
-   */
-  private historyView(viewId: string): NonNullable<ChatState["history"]> {
+  /** 列表和全文搜索共用历史范围；无效或过期的范围折回 current。 */
+  private historySelection(viewId: string) {
     const rootPaths = this.historyRootPaths();
     const currentCwd = this.historyCurrentCwd(viewId);
     const currentKey = normalizePath(currentCwd);
@@ -6658,7 +6661,16 @@ export class ChatController implements vscode.Disposable {
       groupedSessionIds: this.groupedSessionIds(),
       allDirectories,
     });
-    const { active, archived } = this.groupSessionLists(rows);
+    return { scope, currentCwd, rootPaths, rows };
+  }
+
+  /** 按窗口投影历史抽屉，旧顶层 sessions / archivedSessions 帧不经过这里。 */
+  private historyView(
+    viewId: string,
+    bookmarked: ReadonlySet<string> = bookmarkedSessionIds(this.state),
+  ): NonNullable<ChatState["history"]> {
+    const { scope, currentCwd, rootPaths, rows } = this.historySelection(viewId);
+    const { active, archived } = this.groupSessionLists(rows, bookmarked);
     return {
       scope,
       // 嵌套字段跟随 `history` 整体替换：没有目录证据时省略这个键，不残留上一份的值。
@@ -6702,9 +6714,9 @@ export class ChatController implements vscode.Disposable {
   }
 
   /** 按窗口推 `history`（与旧列表帧同一刻发；首帧快照另由 `snapshotFor` 带）。 */
-  private emitHistoryViews(): void {
+  private emitHistoryViews(bookmarked: ReadonlySet<string> = bookmarkedSessionIds(this.state)): void {
     for (const viewId of this.liveViewIds()) {
-      this.emitToView(viewId, { type: "patch", patch: { history: this.historyView(viewId) } });
+      this.emitToView(viewId, { type: "patch", patch: { history: this.historyView(viewId, bookmarked) } });
     }
     this.historySearches?.refreshAll();
   }
@@ -6719,13 +6731,15 @@ export class ChatController implements vscode.Disposable {
    *
    * 仍然留在 `this.sessions` 里：cwd 解析、恢复窗口、复用都要读这一行。
    */
-  private groupSessionLists(rows: readonly SessionSummaryView[]): {
+  private groupSessionLists(
+    rows: readonly SessionSummaryView[],
+    bookmarked: ReadonlySet<string>,
+  ): {
     active: SessionSummaryView[];
     archived: SessionSummaryView[];
   } {
     const active: SessionSummaryView[] = [];
     const archived: SessionSummaryView[] = [];
-    const bookmarked = bookmarkedSessionIds(this.state);
     for (const session of rows) {
       // unread 不落在行对象上（列表整份替换时行是新建的），按权威集合现算；
       // occupied 同理，按**当下这一刻**的绑定现算（不落进 `this.sessions`）
@@ -12190,8 +12204,9 @@ export class ChatController implements vscode.Disposable {
         // 缺省（英文）上，直到连接结算才翻成中文（用户报的「启动总是先英文」）。
         // 能收到 `ready` 就说明 webview 的监听已挂上，此刻推帧不会丢。
         this.emitToView(viewId, { type: "images/scope", connectionId: this.hostFiles?.connectionId ?? null });
-        this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
-        this.emitSessionRows([viewId]);
+        const bookmarked = bookmarkedSessionIds(this.state);
+        this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId, bookmarked) });
+        this.emitSessionRows([viewId], bookmarked);
         this.emitToolbarPreference(viewId);
         this.emitFileOpenPreference(viewId);
         // 就绪只同步同一活动目标当前展示的引用（含占位），不采样编辑器，不提升窗口，也不抢跑防抖。

@@ -407,11 +407,11 @@ console.log("windowState: 控制器接线（惰性绑键 + 合并写）✓");
     controller.indexOf('case "send":'),
   );
   assert.ok(
-    readyCase.includes("this.snapshotFor(viewId)") && readyCase.includes("resumeRestoreHint(viewId)"),
+    readyCase.includes("this.snapshotFor(viewId, bookmarked)") && readyCase.includes("resumeRestoreHint(viewId)"),
     "ready 分支必须既发首帧快照、又接回会话（少一件都是功能丢了）",
   );
   assert.ok(
-    readyCase.indexOf("snapshotFor(viewId)") < readyCase.indexOf("resumeRestoreHint(viewId)"),
+    readyCase.indexOf("snapshotFor(viewId, bookmarked)") < readyCase.indexOf("resumeRestoreHint(viewId)"),
     "ready 的首帧快照必须先于 resumeRestoreHint 发出——接回要先连接，排在后面会把语言等首帧设置拖到连接结算之后",
   );
 }

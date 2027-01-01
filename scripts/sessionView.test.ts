@@ -298,9 +298,8 @@ console.log("sessionView: 外观态键集固定 ✓");
   );
   assert.ok(stateFrames.length >= 3, `应当有 ready / 新建 / 切换 / 恢复几条 state 帧，实际 ${stateFrames.length}`);
   for (const expression of stateFrames) {
-    assert.strictEqual(
-      expression,
-      "this.snapshotFor(viewId)",
+    assert.ok(
+      expression === "this.snapshotFor(viewId)" || expression === "this.snapshotFor(viewId, bookmarked)",
       `state 帧必须整份来自 snapshotFor（现场手拼的状态帧就是我们刚拆掉的那种漂移来源）：${expression}`,
     );
   }

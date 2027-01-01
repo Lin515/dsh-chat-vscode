@@ -451,7 +451,7 @@ console.log("sessionList: 窗口级收窄（有 cwd 跟随、空态按未分组�
     "打开着文件夹时按窗口的根发旧列表（单根与旧广播逐字相同；多根时每个窗口跟自己选中的根）",
   );
   assert.ok(
-    emitBody.includes("this.emitSessionRows(this.liveViewIds())") && emitBody.includes("for (const viewId of viewIds)"),
+    emitBody.includes("this.emitSessionRows(this.liveViewIds(), bookmarked)") && emitBody.includes("for (const viewId of viewIds)"),
     "按窗口发帧时收件人取活窗口名册（viewOrder ∪ viewSessions ∪ viewKinds），不许漏掉已有窗口",
   );
   assert.ok(

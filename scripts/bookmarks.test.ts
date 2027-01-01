@@ -276,6 +276,127 @@ try {
   }
   console.log("bookmarks: 宿主写入、回帧、快照与删除清理 ✓");
 
+  // ---------- 2b. 广播共享一次收藏扫描 ----------
+  {
+    const { ChatController } = await import("../src/dsh/controller");
+    const global = memento();
+    let scans = 0;
+    const readKeys = global.keys;
+    global.keys = () => {
+      scans += 1;
+      return readKeys();
+    };
+    const controller = new ChatController(
+      {
+        externalUrl: undefined,
+        commandConfigured: true,
+        onHeartbeat() {},
+        snapshot: () => ({ status: { info: undefined }, supervisorAlive: false }),
+      } as never,
+      () => undefined,
+      global as never,
+      memento() as never,
+      { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
+    );
+    const frames: { target: string; frame: Record<string, unknown> }[] = [];
+    type Row = { id: string; title: string; updatedAt: number; running: boolean; cwd: string };
+    const c = controller as unknown as {
+      subscribe(listener: (target: string, frame: Record<string, unknown>) => void): unknown;
+      bindView(viewId: string): void;
+      sessions: Row[];
+      historySessions: Row[];
+      client: unknown;
+      historySearches: {
+        start(viewId: string, request: { searchId: number; query: string; archived: string }): void;
+        cancelAll(): void;
+      };
+      emitSessionLists(): void;
+      emitHistoryViews(): void;
+      snapshotFor(viewId: string): { history?: { sessions: { id: string; bookmarked?: boolean }[] } };
+    };
+    c.subscribe((target, frame) => frames.push({ target, frame }));
+    c.bindView("v1");
+    c.bindView("v2");
+    const row = (id: string, title: string): Row => ({ id, title, updatedAt: 1, running: false, cwd: "/tmp/work" });
+    c.sessions = [row("session-a", "会话甲"), row("session-b", "会话乙"), row("session-c", "会话丙")];
+    c.historySessions = c.sessions.map((item) => ({ ...item }));
+    await writeBookmark(global, "session-a", "reply:after", { turn: 1, preview: "甲收藏", ts: 1, addedAt: 1 });
+    // 会话丙只有损坏记录：缺少轮号，不能点亮历史书签。
+    global.map.set(`${BOOKMARK_KEY_PREFIX}session-c:broken`, { preview: "坏记录", ts: 1, addedAt: 1 });
+    const flags = (rows: readonly { id: string; bookmarked?: boolean }[]) =>
+      rows.map((item) => [item.id, item.bookmarked]);
+    const historyFrames = () => frames.filter((item) => {
+      if (item.frame.type !== "patch") return false;
+      return (item.frame.patch as { history?: unknown }).history !== undefined;
+    });
+    const historyRows = (item: { frame: Record<string, unknown> }) =>
+      (item.frame.patch as { history: { sessions: { id: string; bookmarked?: boolean }[] } }).history.sessions;
+
+    // 全文搜索也会随列表广播刷新范围，但只消费会话 ID，无须另查收藏。
+    let streams = 0;
+    c.client = { openStream() { streams++; return { cancel() {} }; } };
+    c.historySearches.start("v1", { searchId: 1, query: "收藏", archived: "exclude" });
+    c.historySearches.start("v2", { searchId: 2, query: "收藏", archived: "only" });
+    assert.strictEqual(streams, 2, "两个窗口均有进行中的全文搜索");
+    frames.length = 0;
+    scans = 0;
+    c.emitSessionLists();
+    assert.strictEqual(scans, 1, "同一轮广播的普通列表与 history 共用一次收藏扫描");
+    const listFrames = frames.filter((item) => item.frame.type === "sessions");
+    assert.deepStrictEqual(
+      new Set(listFrames.map((item) => item.target)),
+      new Set(["v1", "v2"]),
+      "两个窗口都收到普通列表",
+    );
+    assert.deepStrictEqual(
+      new Set(historyFrames().map((item) => item.target)),
+      new Set(["v1", "v2"]),
+      "两个窗口都收到 history",
+    );
+    for (const item of listFrames) {
+      assert.deepStrictEqual(
+        flags(item.frame.sessions as { id: string; bookmarked?: boolean }[]),
+        [["session-a", true], ["session-b", false], ["session-c", false]],
+        "普通列表按有效收藏点亮",
+      );
+    }
+    for (const item of historyFrames()) {
+      assert.deepStrictEqual(
+        flags(historyRows(item)),
+        [["session-a", true], ["session-b", false], ["session-c", false]],
+        "history 与普通列表共用同一份有效集合",
+      );
+    }
+
+    // 独立入口每次都现读：前一轮的集合不能缓存到下一轮。
+    await writeBookmark(global, "session-b", "other", { turn: 1, preview: "乙收藏", ts: 2, addedAt: 2 });
+    frames.length = 0;
+    scans = 0;
+    c.emitHistoryViews();
+    assert.strictEqual(scans, 1, "独立 history 广播现读一次收藏");
+    assert.deepStrictEqual(
+      new Set(historyFrames().map((item) => item.target)),
+      new Set(["v1", "v2"]),
+      "独立 history 广播发给两个窗口",
+    );
+    for (const item of historyFrames()) {
+      assert.strictEqual(
+        historyRows(item).find((entry) => entry.id === "session-b")?.bookmarked,
+        true,
+        "独立入口看到上一轮之后新增的收藏，不沿用陈旧集合",
+      );
+    }
+    c.historySearches.cancelAll();
+    c.client = undefined;
+    await writeBookmark(global, "session-c", "third", { turn: 1, preview: "丙收藏", ts: 3, addedAt: 3 });
+    assert.strictEqual(
+      c.snapshotFor("v2").history?.sessions.find((entry) => entry.id === "session-c")?.bookmarked,
+      true,
+      "首帧快照独立现读收藏，不沿用广播缓存",
+    );
+  }
+  console.log("bookmarks: 广播共享一次扫描、独立入口不留陈旧缓存 ✓");
+
   // ---------- 3. 接线 ----------
   {
     const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
