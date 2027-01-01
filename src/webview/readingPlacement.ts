@@ -232,6 +232,7 @@ export function createReadingPort(
     const stop = (): void => {
       if (stopped) return;
       stopped = true;
+      if (tracking === stop) tracking = null; // 释放目标解析器缓存的消息快照
       if (raf !== null) env.cancelFrame(raf);
       raf = null;
       el.removeEventListener("wheel", onGesture);
@@ -249,8 +250,14 @@ export function createReadingPort(
         return;
       }
       frames += 1;
-      // 行被 React 换掉时按 id 重新找（id 由轮次 / seq 派生，稳定）
-      if (cached !== null && !cached.isConnected) cached = null;
+      // 补齐插话后，即使 React 复用了旧元素，收藏的回答也可能已经换行。
+      const current = target.resolve();
+      if (current === null) {
+        stop();
+        return;
+      }
+      if (current !== messageId || !cached?.isConnected) cached = null;
+      messageId = current;
       if (cached === null) cached = env.anchorRow(list, messageId);
       if (cached !== null) {
         // 只在真的偏了才写 scrollTop：已对齐时每帧都写会跟用户的滚动打架

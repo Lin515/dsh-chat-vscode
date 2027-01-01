@@ -735,6 +735,16 @@ export interface ChangesSummaryView {
   deleted: number;
 }
 
+/**
+ * 助手消息 id 里的轮号与段号：`a:5` → `{ turn: 5, part: 1 }`；
+ * `a:5:2`（插话切分的第二段）→ `{ turn: 5, part: 2 }`；其余 id → undefined。
+ */
+export function assistantTurnPart(id: string): { turn: number; part: number } | undefined {
+  const match = /^a:(\d+)(?::(\d+))?$/.exec(id);
+  if (!match) return undefined;
+  return { turn: Number(match[1]), part: match[2] === undefined ? 1 : Number(match[2]) };
+}
+
 export interface MessageView {
   id: string;
   role: "user" | "assistant";
@@ -927,6 +937,8 @@ export interface SessionSummaryView {
    * 收尾时兑现），打开会话即清除。会话在别处跑完、而本窗口从没打开过它，不算未读。
    */
   unread?: boolean;
+  /** 这条会话里有收藏的回答：历史列表画一枚小书签（见 `dsh/bookmarkStore.ts`）。 */
+  bookmarked?: boolean;
   blank?: boolean;
   /**
    * 这条**空壳**此刻正被本宿主的某个会话窗口当作用前会话（「在用」，不是独占）。
@@ -1747,6 +1759,18 @@ export interface AgentPresetsView {
  */
 export const AUTO_REVIEW_PRESET = "auto";
 
+/** 一条被收藏的回答（收藏列表与轮尾按钮共用）。 */
+export interface BookmarkView {
+  /** 最后非空正文对应的服务端消息 id，不是界面行号。 */
+  messageId: string;
+  /** 用于查询轮次大纲、补载历史。 */
+  turn: number;
+  /** 回答正文的一行预览（有界）。 */
+  preview: string;
+  /** 这条回答的时刻。 */
+  ts: number;
+}
+
 export interface ChatState {
   mediaFeatures?: import("./mediaFeatures").MediaFeatures;
   connection: ConnectionState;
@@ -2102,6 +2126,8 @@ export interface ChatState {
    * 全部轮次、并按 `seq` 往前加载到某一轮的依据。
    */
   turnOutline?: { turn: number; seq: number; prompt: string; response: string }[];
+  /** 本会话收藏的回答，按对话先后排（存储口径见 `dsh/bookmarkStore.ts`）。 */
+  bookmarks?: BookmarkView[];
   /**
    * 「繁忙时的发送行为」（`ui-conversation.busyEnter`，全局部署设置）。
    *

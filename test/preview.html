@@ -289,6 +289,7 @@
       var previewNotifications = null;
       /** 这个窗口此刻绑定的会话（宿主 `viewSessions` 那一份；ready 的快照里取）。 */
       var previewNotificationSession = null;
+      var previewBookmarkMessages = [];
       function previewNotificationMirror() {
         var sessionId = previewNotificationSession;
         return (previewNotifications || [])
@@ -519,6 +520,30 @@
                 previewNotificationAcknowledge(message.id, message.count);
               }, 0);
             }
+            if (message && message.type === "setBookmark") {
+              // 收藏：宿主写完账把整份列表推回来（界面自己不先改）
+              setTimeout(function () {
+                if (!message.sessionId || message.sessionId !== previewNotificationSession || typeof message.on !== "boolean") return;
+                var kept = (window.__bookmarks || []).filter(function (item) { return item.messageId !== message.messageId; });
+                if (message.on) {
+                  var reply;
+                  var found = previewBookmarkMessages.find(function (item) {
+                    if (item.role !== "assistant" || item.streaming) return false;
+                    reply = item.segments.findLast(function (part) { return part.kind === "text" && part.text.trim(); });
+                    return reply && !reply.streaming && reply.readingMessageId === message.messageId;
+                  });
+                  if (!found) return;
+                  kept.push({
+                    messageId: message.messageId,
+                    turn: Number(found.id.split(":")[1]),
+                    preview: reply.text.replace(/\*\*|`|^#+ /gm, "").replace(/\s+/g, " ").slice(0, 160),
+                    ts: found.endedAt || found.ts,
+                  });
+                }
+                window.__bookmarks = kept;
+                window.__push({ type: "patch", patch: { bookmarks: kept } });
+              }, 0);
+            }
             if (message && message.type === "reportImageCopyFailure") {
               // 本地复制图片失败：宿主校验归属与每窗口请求号水位后按**固定文案**入队
               // （级别 / 文案都由宿主定，界面只带 sessionId 与 requestId）
@@ -631,6 +656,8 @@
       // 所以预览**也必须过一遍 JSON**：不过的话「值为 undefined 的键会消失」
       // 这类 bug 在预览里根本看不见（曾因此漏掉「目标条清不掉」，见 src/shared/wire.ts）。
       window.__push = function (frame) {
+        if (frame.type === "state") previewBookmarkMessages = frame.state.messages || [];
+        if (frame.type === "messages/reset") previewBookmarkMessages = frame.messages;
         window.dispatchEvent(new MessageEvent("message", { data: JSON.parse(JSON.stringify(frame)) }));
       };
       // 验证「清空目标」这条链路：宿主发的就是 `goal: null`（过线后 undefined 会消失）
@@ -2121,6 +2148,7 @@
                   step: 3,
                   id: "fn1",
                   kind: "text",
+                  readingMessageId: "preview-footnotes",
                   text:
                     "合并方案见脚注[^plan]，端口冲突的来源在另一条注里[^port]，`[^not-a-note]` 是行内代码不该生效。\n\n" +
                     "[^plan]: 来自 `docs/merge-plan.md` 的三步收敛：先去重、再收口、最后补测试。\n" +

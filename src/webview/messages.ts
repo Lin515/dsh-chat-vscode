@@ -2194,6 +2194,19 @@ export const MESSAGES = {
     en: "Output token limit reached; the answer was truncated. Send “continue” to resume.",
   },
 
+  bookmarks: { zh: "收藏", en: "Bookmarks" },
+  bookmarksEmpty: {
+    zh: "还没有收藏。点回答下方的书签图标即可收藏。",
+    en: "No bookmarks yet. Use the bookmark icon below a reply to add one.",
+  },
+  sessionBookmarked: { zh: "有收藏的回答", en: "Has bookmarked replies" },
+  bookmarkAdd: { zh: "收藏这条回答", en: "Bookmark this reply" },
+  bookmarkRemove: { zh: "取消收藏", en: "Remove bookmark" },
+  bookmarkOpen: { zh: "跳到这条回答", en: "Go to this reply" },
+  bookmarkUnreachable: {
+    zh: "暂时找不到这条回答，可能历史还在加载。",
+    en: "This reply can't be reached right now. History may still be loading.",
+  },
   branchFromHere: { zh: "从这里分支", en: "Branch from here" },
   branchFailed: { zh: "创建分支失败", en: "Could not create the branch" },
   branchUnavailable: {

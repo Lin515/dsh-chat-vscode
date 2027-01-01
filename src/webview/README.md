@@ -123,4 +123,4 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [queueOrder.ts](<queueOrder.ts>) — 插话在前，仅改显示顺序。
 - [queueHover.ts](<queueHover.ts>) — 实测截断与全文浮层几何。
 - [turnRail.ts](<turnRail.ts>) — turnOutline 与已加载窗口的刻点 / 预览。
-- [turnRailNav.ts](<turnRailNav.ts>) — 横条策略；时序 / 几何交 readingPlacement。
+- [turnRailNav.ts](<turnRailNav.ts>) — 横条与收藏列表的跳转策略；时序 / 几何交 readingPlacement。

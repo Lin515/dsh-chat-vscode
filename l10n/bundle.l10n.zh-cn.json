@@ -39,6 +39,8 @@
   "Failed to archive the session": "归档会话失败",
   "Failed to restore the session": "恢复归档会话失败",
   "Failed to delete the session": "删除会话失败",
+  "Failed to save bookmark changes": "保存收藏更改失败",
+  "Failed to clear bookmarks for the deleted session": "清除已删除会话的收藏失败",
   "Failed to create a session": "新建会话失败",
   "Select the working directory for new sessions": "选择新会话的工作目录",
   "Use This Folder": "使用该目录",

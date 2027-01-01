@@ -259,6 +259,7 @@ import { acceptSessionStatus, decodeSessionStatus } from "./sessionStatus";
 import { orderSubagentEntries } from "./subagentOrder";
 import { buildSubagentTree } from "./subagentTree";
 import { dropLegacyUnreadState, loadUnreadSessionIds, writeUnreadSession } from "./unreadStore";
+import { bookmarkedSessionIds, bookmarkOf, forgetBookmarks, isBookmarkMessageId, loadBookmarks, writeBookmark } from "./bookmarkStore";
 import { isBlank, mergeWindowCache, WindowRestore, WorkspaceWindowStateStore, type SidebarSlot, type WindowCache, type WindowKind } from "./windowState";
 
 /**
@@ -3233,6 +3234,7 @@ export class ChatController implements vscode.Disposable {
             resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
           },
           () => this.visibleSchedules(scope, scheduleVisibility),
+          () => (scope ? loadBookmarks(this.state, scope.sessionId) : []),
         ),
       ),
       // 输入区那三个字段按**窗口**存（未绑会话时）/ 按会话键存，不属于会话状态片段：
@@ -3270,6 +3272,7 @@ export class ChatController implements vscode.Disposable {
         resuming: scope !== undefined && this.queueResumes.has(scope.sessionId),
       },
       () => this.visibleSchedules(scope, visibility),
+      () => (scope ? loadBookmarks(this.state, scope.sessionId) : []),
     );
   }
 
@@ -6722,12 +6725,14 @@ export class ChatController implements vscode.Disposable {
   } {
     const active: SessionSummaryView[] = [];
     const archived: SessionSummaryView[] = [];
+    const bookmarked = bookmarkedSessionIds(this.state);
     for (const session of rows) {
       // unread 不落在行对象上（列表整份替换时行是新建的），按权威集合现算；
       // occupied 同理，按**当下这一刻**的绑定现算（不落进 `this.sessions`）
       const row: SessionSummaryView = {
         ...session,
         unread: this.unreadSessionIds.has(session.id),
+        bookmarked: bookmarked.has(session.id),
         occupied: this.isBlankShell(session.id) && this.occupiedBlank(session.id),
       };
       (this.archivedSessionIds.has(session.id) ? archived : active).push(row);
@@ -6860,6 +6865,11 @@ export class ChatController implements vscode.Disposable {
     this.clearSubagentOrder(sessionId);
     this.emitSessionLists();
     this.redeliverSubagentTrees();
+    try {
+      await forgetBookmarks(this.state, sessionId);
+    } catch (error) {
+      this.reportError(vscode.l10n.t("Failed to clear bookmarks for the deleted session"), error);
+    }
     if (!removed) {
       this.log(
         `[sessions] 会话 ${sessionId} 的日志目录已不存在，已从列表中移除（服务端内存中的副本仍存活到 dsh 进程退出）`,
@@ -9273,6 +9283,39 @@ export class ChatController implements vscode.Disposable {
     } finally {
       scope.trajectoryBackfilling = false;
     }
+  }
+
+  /**
+   * 收藏 / 取消收藏一条回答，并把整份列表推给看着这条会话的窗口。
+   *
+   * 取消不要求消息在窗口里：收藏抽屉里列着的可能是还没加载的早先回答。
+   */
+  private async setBookmark(viewId: string, request: Extract<WebviewToHost, { type: "setBookmark" }>): Promise<void> {
+    const { sessionId, messageId, on } = request;
+    // 消息编号只在会话内有意义。拒绝切换前的迟到请求，缺少开关也不能当作取消。
+    const scope = this.scopeOfView(viewId);
+    if (!scope || sessionId !== scope.sessionId || !isBookmarkMessageId(messageId) || typeof on !== "boolean") return;
+    const current = loadBookmarks(this.state, sessionId);
+    if (!on && !current.some((item) => item.messageId === messageId)) return;
+    const marked = current.length > 0;
+    let bookmark: ReturnType<typeof bookmarkOf>;
+    if (on) {
+      const message = scope.adapter?.snapshotMessages().find((item) => readingTarget(item) === messageId);
+      bookmark = message && bookmarkOf(message, this.summaryOfSession(scope.sessionId)?.title, Date.now());
+      if (!bookmark) return;
+    }
+    try {
+      await writeBookmark(this.state, scope.sessionId, messageId, bookmark);
+    } catch (error) {
+      this.reportError(vscode.l10n.t("Failed to save bookmark changes"), error);
+      return;
+    }
+    this.deliver(scope.sessionId, {
+      type: "patch",
+      patch: sessionPatch(this.sessionSource(scope), ["bookmarks"]),
+    });
+    // 历史列表的小书签只看「有没有」：第一条与最后一条才重发
+    if (marked !== loadBookmarks(this.state, scope.sessionId).length > 0) this.emitSessionLists();
   }
 
   /**
@@ -12697,6 +12740,10 @@ export class ChatController implements vscode.Disposable {
 
       case "branchFrom":
         await this.branchFrom(viewId, message.messageId);
+        break;
+
+      case "setBookmark":
+        await this.setBookmark(viewId, message);
         break;
 
       case "loadMore":

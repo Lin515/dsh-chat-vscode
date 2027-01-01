@@ -78,6 +78,7 @@ const EXPECTED_SESSION_KEYS = [
   "sessionStats",
   "tokenUsage",
   "turnOutline",
+  "bookmarks",
   "imageLimits",
   "agentPreset",
   "agentPresetChoice",
@@ -135,6 +136,7 @@ function fullSessionSource(): SessionViewSource {
     sessionStats: () => undefined,
     tokenUsage: () => undefined,
     turnOutline: () => undefined,
+    bookmarks: () => [],
     imageLimits: () => undefined,
     agentPreset: () => undefined,
     agentPresetChoice: () => undefined,
@@ -314,7 +316,7 @@ console.log("sessionView: 外观态键集固定 ✓");
 
   // （c）会话字段的 patch 只准走 sessionPatch：宿主侧不再出现手写的会话字段字面量
   const literalPatches = [
-    ...controller.matchAll(/patch: \{ (session|messages|running|queueItems|models|model|permission|planMode|todos|subagentEntries|jobs|goal|contextWindow|contextOccupancy|lastSpeed|fileKinds|hasMoreHistory|historyLoading|contextBreakdown|sessionStats|tokenUsage|turnOutline|imageLimits)[:,}]/g),
+    ...controller.matchAll(/patch: \{ (session|messages|running|queueItems|models|model|permission|planMode|todos|subagentEntries|jobs|goal|contextWindow|contextOccupancy|lastSpeed|fileKinds|hasMoreHistory|historyLoading|contextBreakdown|sessionStats|tokenUsage|turnOutline|bookmarks|imageLimits)[:,}]/g),
   ].map((m) => m[1]);
   assert.deepStrictEqual(
     literalPatches,

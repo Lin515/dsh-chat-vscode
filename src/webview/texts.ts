@@ -1268,6 +1268,15 @@ export interface Texts {
   maxTokens: string;
 
   /** 分支：从某个回复节点创建新的并行会话。 */
+  /** 收藏：抽屉标题与顶栏 / 更多操作入口。 */
+  bookmarks: string;
+  bookmarksEmpty: string;
+  /** 历史列表里那枚小书签的悬停说明。 */
+  sessionBookmarked: string;
+  bookmarkAdd: string;
+  bookmarkRemove: string;
+  bookmarkOpen: string;
+  bookmarkUnreachable: string;
   branchFromHere: string;
   /** 分支创建失败的提示。 */
   branchFailed: string;
