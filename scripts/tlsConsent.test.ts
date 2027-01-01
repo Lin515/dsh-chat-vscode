@@ -209,6 +209,11 @@ function makeHarness(options: HarnessOptions = {}) {
   const ensureCalls: { start?: boolean; target?: string }[] = [];
   const ensures: { resolve: (info: unknown) => void }[] = [];
   const probeUrlCalls: { url: string; target?: string }[] = [];
+  const appliedSecurityCalls: {
+    target: string;
+    baseUrl: string;
+    security: { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean };
+  }[] = [];
   const freshTokenCalls: string[] = [];
   let heartbeatHook: (() => void) | undefined;
   let statusInfo: unknown;
@@ -242,6 +247,15 @@ function makeHarness(options: HarnessOptions = {}) {
     probeDesktop: async () => ({ kind: "not-running" }),
     internalCaFile: INTERNAL_CA as string | undefined,
     externalCaFile: EXTERNAL_CA as string | undefined,
+    trustSystemCertificates: true,
+    applyClientSecurity: (
+      target: string,
+      baseUrl: string,
+      security: { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean },
+    ) => {
+      appliedSecurityCalls.push({ target, baseUrl, security });
+      return true;
+    },
     freshToken: (expectedBaseUrl: string) => {
       freshTokenCalls.push(expectedBaseUrl);
       return freshTokenImpl(expectedBaseUrl);
@@ -320,6 +334,7 @@ function makeHarness(options: HarnessOptions = {}) {
     stopCalls,
     secretStore,
     probeUrlCalls,
+    appliedSecurityCalls,
     externalProbes: () => externalProbes,
     setExternalIsInternal(value: boolean) {
       externalIsInternal = value;
@@ -1284,11 +1299,15 @@ for (const [label, externalReachable] of [
   h.internals.facts.internalConfigured = true;
   h.internals.facts.externalReachable = externalReachable;
   const key = `dshChat.session.${EXTERNAL_HTTP}`;
+  h.internals.needsToken = true;
+  h.internals.pendingAuthBaseUrl = EXTERNAL_HTTP;
   await h.controller.setToken();
   await flush();
   check(
-    `8g ${label}：尚无目标时令牌校验成功只保存会话凭据，不按选路自动连接`,
+    `8g ${label}：尚无目标时令牌校验成功只保存会话凭据、清掉旧待认证标记，不按选路自动连接`,
     h.secretStore.get(key) === "issued-cookie" &&
+      h.internals.needsToken === false &&
+      h.internals.pendingAuthBaseUrl === undefined &&
       h.ensureCalls.length === 0 &&
       h.internals.connection === "stopped" &&
       h.internals.target === undefined &&
@@ -1302,6 +1321,199 @@ for (const [label, externalReachable] of [
       !h.internals.consent().isAuthorized({ target: "external", origin: "http://external.example" }) &&
       !h.internals.consent().isAuthorized({ target: "internal", origin: "http://external.example" }),
     `warnings=${warningCalls.length}`,
+  );
+}
+
+// ---------- 8g2. 当前连着内部：设置外部令牌成功清掉旧待认证标记，但不重连、不打断内部连接 ----------
+{
+  resetWarnings();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTPS });
+  const round = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_HTTPS_INFO);
+  await round;
+  await flush();
+  const original = h.clients[0];
+  h.internals.needsToken = true;
+  h.internals.pendingAuthBaseUrl = EXTERNAL_HTTPS;
+  h.internals.promptForToken = async () => "entered";
+  await h.controller.setToken();
+  await flush();
+  check(
+    "8g2 当前连着内部时设置外部令牌成功：校验并保存凭据、清掉旧待认证标记、不重连不打断内部连接",
+    h.secretStore.get(`dshChat.session.${EXTERNAL_HTTPS}`) === "issued-cookie" &&
+      h.internals.needsToken === false &&
+      h.internals.pendingAuthBaseUrl === undefined &&
+      h.ensureCalls.length === 1 &&
+      h.appliedSecurityCalls.length === 1 &&
+      h.internals.connection === "connected" &&
+      h.internals.client === original &&
+      original.disposed === 0,
+    `secret=${String(h.secretStore.get(`dshChat.session.${EXTERNAL_HTTPS}`))} needsToken=${h.internals.needsToken} pending=${String(h.internals.pendingAuthBaseUrl)} ensures=${h.ensureCalls.length} appliedCalls=${h.appliedSecurityCalls.length} ${h.internals.connection} disposed=${original.disposed}`,
+  );
+  h.controller.stopReconnect();
+  await flush();
+}
+
+// ---------- 8g3. 外部地址确实变化：旧认证标记与 503 重试关联不带去新地址；同地址/仅尾斜杠不同保留 ----------
+{
+  resetWarnings();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  const internals = h.internals as unknown as { loginRetry?: unknown };
+  h.internals.needsToken = true;
+  h.internals.pendingAuthBaseUrl = EXTERNAL_HTTP;
+  internals.loginRetry = { baseUrl: EXTERNAL_HTTP, token: "old-token" };
+  h.controller.serviceSettingsChanged();
+  check(
+    "8g3 外部地址未变：serviceSettingsChanged 保留同地址待认证标记与重试关联",
+    h.internals.needsToken === true &&
+      h.internals.pendingAuthBaseUrl === EXTERNAL_HTTP &&
+      internals.loginRetry !== undefined,
+    `needsToken=${h.internals.needsToken} pending=${String(h.internals.pendingAuthBaseUrl)} retry=${String(internals.loginRetry)}`,
+  );
+  const trailingOnly = EXTERNAL_HTTP.replace(/\/+$/u, "");
+  h.server.externalUrl = trailingOnly;
+  h.controller.serviceSettingsChanged();
+  check(
+    "8g3 仅差尾斜杠不算地址变化：仍保留同地址待认证标记",
+    h.internals.needsToken === true &&
+      h.internals.pendingAuthBaseUrl !== undefined &&
+      internals.loginRetry !== undefined,
+    `needsToken=${h.internals.needsToken} pending=${String(h.internals.pendingAuthBaseUrl)} retry=${String(internals.loginRetry)}`,
+  );
+  const other = "http://other.example/";
+  h.server.externalUrl = other;
+  h.controller.serviceSettingsChanged();
+  check(
+    "8g3 外部地址确实变化：清掉旧地址的 needsToken / pendingAuthBaseUrl / 503 重试关联，不发连接",
+    h.internals.needsToken === false &&
+      h.internals.pendingAuthBaseUrl === undefined &&
+      internals.loginRetry === undefined &&
+      h.ensureCalls.length === 0,
+    `needsToken=${h.internals.needsToken} pending=${String(h.internals.pendingAuthBaseUrl)} retry=${String(internals.loginRetry)} ensures=${h.ensureCalls.length}`,
+  );
+}
+
+// ---------- 8g4. setToken 首次归属复核尚未返回就停止：不再弹输入框、不发凭据 ----------
+{
+  resetWarnings();
+  const gate = deferred<void>();
+  let probeCalls = 0;
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTPS });
+  let prompts = 0;
+  h.internals.promptForToken = async () => {
+    prompts += 1;
+    return "entered";
+  };
+  h.server.probeRunning = async () => {
+    probeCalls += 1;
+    if (probeCalls === 1) await gate.promise;
+    return { supervisorAlive: true, serverAlive: true, externalIsInternal: false };
+  };
+  const pending = h.controller.setToken();
+  await flush();
+  check("8g4 前置：setToken 卡在首次归属复核，尚未弹输入框", probeCalls === 1 && prompts === 0, `probes=${probeCalls} prompts=${prompts}`);
+  h.controller.stopReconnect();
+  gate.resolve();
+  await pending;
+  await flush();
+  check(
+    "8g4 首次归属复核期间已停止：不再弹令牌输入框、不建探测客户端、不写 secret",
+    prompts === 0 && h.clients.length === 0 && h.secretStore.size === 0,
+    `prompts=${prompts} clients=${h.clients.length} secrets=${h.secretStore.size}`,
+  );
+}
+
+// ---------- 8g5. 显式重连内部（ensure 复用控制连接）：按新客户端创建时的安全参数写回已采用配置 ----------
+{
+  resetWarnings();
+  let h!: ReturnType<typeof makeHarness>;
+  let mutateBeforeSuccess = false;
+  h = makeHarness({
+    externalUrl: EXTERNAL_HTTPS,
+    configure: (client) => {
+      if (!mutateBeforeSuccess) return;
+      client.modelCatalog = async () => {
+        // 新客户端已按 new-internal-ca 创建；成功之前配置又改，写回的必须是创建时的快照。
+        h.server.internalCaFile = "/certs/later-internal-ca.pem";
+        h.server.trustSystemCertificates = true;
+        return { groups: [] };
+      };
+    },
+  });
+  h.server.internalCaFile = "/certs/old-internal-ca.pem";
+  h.server.trustSystemCertificates = true;
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_HTTPS_INFO);
+  await first;
+  await flush();
+  h.server.internalCaFile = "/certs/new-internal-ca.pem";
+  h.server.trustSystemCertificates = false;
+  mutateBeforeSuccess = true;
+  const again = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(1, INTERNAL_HTTPS_INFO);
+  await again;
+  await flush();
+  const applied = h.appliedSecurityCalls;
+  const last = applied[applied.length - 1];
+  check(
+    "8g5 内部重连复用控制连接：客户端按新 CA/信任创建，成功时写回创建时的安全快照（不是成功时又改的配置）",
+    h.ensureCalls.length === 2 &&
+      h.clients.length === 2 &&
+      h.clients[1]?.caFile === "/certs/new-internal-ca.pem" &&
+      applied.length === 2 &&
+      last?.target === "internal" &&
+      last.baseUrl === INTERNAL_HTTPS_INFO.baseUrl &&
+      last.security.internalCaFile === "/certs/new-internal-ca.pem" &&
+      last.security.trustSystemCertificates === false &&
+      h.internals.connection === "connected",
+    `ensures=${h.ensureCalls.length} clients=${h.clients.map((c) => String(c.caFile)).join(",")} applied=${JSON.stringify(applied)} ${h.internals.connection}`,
+  );
+  h.controller.stopReconnect();
+  await flush();
+}
+
+// ---------- 8g6. 内部重连在成功前被停止：不得写回新安全参数 ----------
+{
+  resetWarnings();
+  let h!: ReturnType<typeof makeHarness>;
+  let holdModels = false;
+  let releaseModels: (() => void) | undefined;
+  h = makeHarness({
+    externalUrl: EXTERNAL_HTTPS,
+    configure: (client) => {
+      if (!holdModels) return;
+      client.modelCatalog = async () => {
+        await new Promise<void>((resolve) => {
+          releaseModels = resolve;
+        });
+        return { groups: [] };
+      };
+    },
+  });
+  h.server.internalCaFile = "/certs/old-internal-ca.pem";
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_HTTPS_INFO);
+  await first;
+  await flush();
+  h.server.internalCaFile = "/certs/new-internal-ca.pem";
+  holdModels = true;
+  const again = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(1, INTERNAL_HTTPS_INFO);
+  await flush();
+  const waiting = h.clients.length === 2 && releaseModels !== undefined && h.appliedSecurityCalls.length === 1;
+  h.controller.stopReconnect();
+  releaseModels?.();
+  await again;
+  await flush();
+  check(
+    "8g6 内部重连在成功前已停止：新客户端作废，不写回它的安全参数",
+    waiting && h.appliedSecurityCalls.length === 1 && h.internals.connection === "stopped",
+    `waiting=${waiting} applied=${JSON.stringify(h.appliedSecurityCalls)} ${h.internals.connection}`,
   );
 }
 
@@ -1516,6 +1728,86 @@ for (const [label, externalReachable] of [
       opened[0] === `${INTERNAL_HTTP}?token=active-internal-token`,
     `warnings=${warningCalls.length} opened=${JSON.stringify(opened)}`,
   );
+}
+
+// ---------- 10. 管理器：重复同端点状态帧不得覆盖已采用的旧安全参数、清掉待生效项 ----------
+{
+  const { SupervisorManager } = await import("../src/dsh/supervisorManager");
+  const manager = new SupervisorManager({
+    url: "",
+    command: "dsh web --old",
+    group: "tls-pending-applied",
+    internalCaFile: "/certs/old-internal-ca.pem",
+    externalCaFile: "/certs/old-external-ca.pem",
+    trustSystemCertificates: true,
+    log: () => undefined,
+    launcher: (async () => ({ ok: true as const })) as never,
+  });
+  const internals = manager as unknown as {
+    state: unknown;
+    onStatePush(next: unknown, clients?: number): void;
+  };
+  const state = {
+    version: 1,
+    supervisorPid: 9001,
+    startedAt: 100,
+    serverPid: 9002,
+    baseUrl: "http://127.0.0.1:43999/",
+    token: "token",
+    command: "dsh web --old",
+    idleSec: 10,
+    socket: "dead",
+    starting: false,
+  };
+  internals.onStatePush(state, 1);
+  const first = manager.appliedServiceSettings;
+  manager.updateServiceSettings({
+    ...manager.serviceSettings,
+    internalCaFile: "/certs/new-internal-ca.pem",
+    externalCaFile: "/certs/new-external-ca.pem",
+    trustSystemCertificates: false,
+  });
+  const pendingBefore = [...manager.pendingServiceSettings].sort();
+  internals.onStatePush({ ...state }, 2);
+  internals.onStatePush({ ...state }, 2);
+  check(
+    "管理器重复同端点同后台世代状态帧：已采用的安全参数不变、CA/系统信任待生效不被清",
+    first?.internalCaFile === "/certs/old-internal-ca.pem" &&
+      first?.trustSystemCertificates === true &&
+      JSON.stringify(pendingBefore) === JSON.stringify(["internalCaFile", "trustSystemCertificates"]) &&
+      manager.appliedServiceSettings?.internalCaFile === "/certs/old-internal-ca.pem" &&
+      manager.appliedServiceSettings?.externalCaFile === "/certs/old-external-ca.pem" &&
+      manager.appliedServiceSettings?.trustSystemCertificates === true &&
+      JSON.stringify([...manager.pendingServiceSettings].sort()) === JSON.stringify(["internalCaFile", "trustSystemCertificates"]),
+    `applied=${JSON.stringify(manager.appliedServiceSettings)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+  );
+  const createdAt = {
+    internalCaFile: "/certs/new-internal-ca.pem",
+    externalCaFile: "/certs/new-external-ca.pem",
+    trustSystemCertificates: false,
+  };
+  const wrongTarget = manager.applyClientSecurity("external", "http://127.0.0.1:43999/", createdAt);
+  const wrongEndpoint = manager.applyClientSecurity("internal", "http://127.0.0.1:44000/", createdAt);
+  check(
+    "管理器只接受同目标同端点的新客户端快照：异目标/异端点不更新，待生效项不变",
+    !wrongTarget &&
+      !wrongEndpoint &&
+      manager.appliedServiceSettings?.internalCaFile === "/certs/old-internal-ca.pem" &&
+      manager.pendingServiceSettings.length === 2,
+    `wrongTarget=${wrongTarget} wrongEndpoint=${wrongEndpoint} applied=${JSON.stringify(manager.appliedServiceSettings)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+  );
+  const accepted = manager.applyClientSecurity("internal", "http://127.0.0.1:43999", createdAt);
+  check(
+    "同址新客户端建立后写回创建时安全快照：applied 更新为新 CA/信任、待生效项清空、分组保留",
+    accepted &&
+      manager.appliedServiceSettings?.internalCaFile === "/certs/new-internal-ca.pem" &&
+      manager.appliedServiceSettings?.externalCaFile === "/certs/new-external-ca.pem" &&
+      manager.appliedServiceSettings?.trustSystemCertificates === false &&
+      manager.appliedServiceSettings?.group === "tls-pending-applied" &&
+      manager.pendingServiceSettings.length === 0,
+    `accepted=${accepted} applied=${JSON.stringify(manager.appliedServiceSettings)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+  );
+  manager.dispose();
 }
 
 if (failures > 0) {

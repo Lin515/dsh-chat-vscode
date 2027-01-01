@@ -1959,6 +1959,8 @@ export class ChatController implements vscode.Disposable {
   private externalIsInternal = false;
   /** 归属结论对应的外部配置地址：地址一变旧结论立即作废，必须重新复核。 */
   private ownershipExternalUrl: string | undefined;
+  /** 上一次配置变更看到的外部地址：只有地址确实变了才丢弃旧的待认证结论与重试关联。 */
+  private externalUrlSeen: string | undefined;
   /** 只读探测世代号：新探测或配置变化后，迟到的旧结果一律丢弃。 */
   private probeSerial = 0;
   /** 强制复核在飞的探测数：缓存心跳在它期间不启动、不覆盖它的结论。 */
@@ -1974,6 +1976,21 @@ export class ChatController implements vscode.Disposable {
   private pendingAuthBaseUrl: string | undefined;
   /** 仅供外部登录 503 后向原地址重试一次；不落盘，不跨停止或显式换目标。 */
   private loginRetry?: { baseUrl: string; token: string };
+  /**
+   * 真实连接客户端创建那一刻采用的安全参数快照（按客户端对象记录）。
+   * 只在客户端真正接管为当前连接且轮次仍有效时写回管理器的已采用配置；
+   * setToken 等独立探测不经这里，成功时也不得读届时的新配置。
+   */
+  private readonly clientSecurity = new WeakMap<
+    DshClient,
+    {
+      target: DshTarget;
+      baseUrl: string;
+      internalCaFile?: string;
+      externalCaFile?: string;
+      trustSystemCertificates: boolean;
+    }
+  >();
   /** 心跳触发的共享后台切换正在跑（去重，见 `reconnectPeer`）。 */
   private peerReconnect = false;
   /**
@@ -2166,6 +2183,7 @@ export class ChatController implements vscode.Disposable {
       desktopRunning: false,
       desktopAttachable: false,
     };
+    this.externalUrlSeen = this.server.externalUrl;
 
     // 心跳自检：只有控制器知道"当前连接还活着吗"。ServerManager 每 5 秒问一次，
     // 这里回答两件事：连接还在吗；不在的话该连哪儿（共享后台的地址可能已经被
@@ -2277,9 +2295,14 @@ export class ChatController implements vscode.Disposable {
         const pending = this.server.snapshot().pendingSettings;
         if (pending?.includes("desktopExecutable") || pending?.includes("trustSystemCertificates")) {
           // 桌面端可执行文件/系统信任配置待生效：不通过发现切去新路径或换票，只体检原端点。
-          if (watchedClient && !pending.includes("trustSystemCertificates")) {
+          // 系统信任待生效时用建立连接时实际采用的信任设置探测原端点；拿不到旧参数就不体检。
+          const trustPending = pending.includes("trustSystemCertificates");
+          const security = trustPending && watchedClient
+            ? this.appliedSecurityFor("desktop", watchedClient.baseUrl)
+            : undefined;
+          if (watchedClient && (!trustPending || security)) {
             try {
-              const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop");
+              const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop", security);
               if (!stale()) finishProbe?.(answered);
             } catch (error) {
               this.log(`[connect] 桌面端回应检查异常（这一拍不计）：${this.describeError(error)}`);
@@ -2315,17 +2338,19 @@ export class ChatController implements vscode.Disposable {
       }
       // 管理器可能已换代，优先按同一份快照选地址与 CA。控制连接失联但 WS 仍在时，
       // 只对原客户端无凭据探活，不凭它推断新端点或控制权。
-      const info = this.server.snapshot().status.info;
+      const snapshot = this.server.snapshot();
+      const info = snapshot.status.info;
       const url = info?.baseUrl ?? watchedClient?.baseUrl;
       const target = info ? targetForOwnership(info.ownership) : targetKind;
       if (!url || !target) return;
-      if (this.pendingSecuritySettingsFor(target)) {
-        // 证书/信任配置待生效：不用新参数体检旧连接（新 CA 可能把仍健康的旧连接误判成 TLS 终态）。
-        return;
-      }
+      // 证书/信任配置待生效：旧连接仍要体检，但必须用建立时实际采用的旧参数探测当前端点，
+      // 不能用新参数（新 CA 可能把仍健康的旧连接误判成 TLS 终态），也不能因待生效就不探测。
+      const pendingSecurity = this.pendingSecuritySettingsFor(target);
+      const security = pendingSecurity ? this.appliedSecurityFor(target, url) : undefined;
+      if (pendingSecurity && !security) return;
       let alive: boolean;
       try {
-        alive = await this.server.probeUrl(url, target);
+        alive = await this.server.probeUrl(url, target, security);
       } catch (error) {
         if (stale()) return;
         if (error instanceof DshTlsError) {
@@ -2395,13 +2420,31 @@ export class ChatController implements vscode.Disposable {
     await this.ensureConnected({ start: false, target: this.target.kind });
   }
 
-  /** 目标当前是否有待生效的 CA/系统信任设置（有则心跳不能用新参数体检旧连接）。 */
+  /** 目标当前是否有待生效的 CA/系统信任设置（有则心跳要用旧连接实际采用的参数体检）。 */
   private pendingSecuritySettingsFor(target: DshTarget): boolean {
     if (target === "desktop") return false;
     const pending = this.server.snapshot().pendingSettings;
     if (pending === undefined || pending.length === 0) return false;
     if (pending.includes("trustSystemCertificates")) return true;
     return target === "external" ? pending.includes("externalCaFile") : pending.includes("internalCaFile");
+  }
+
+  /**
+   * 当前连接建立时实际采用的安全参数（CA 文件与系统信任）。只有已采用的目标、端点与正在
+   * 体检的旧连接一致时才返回；没有记录或对不上就不拿新配置去体检旧连接。
+   */
+  private appliedSecurityFor(
+    target: DshTarget,
+    baseUrl: string,
+  ): { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean } | undefined {
+    const applied = this.server.snapshot().appliedSettings;
+    if (!applied || applied.target !== target || applied.baseUrl === undefined) return undefined;
+    if (!sameEndpoint(applied.baseUrl, baseUrl)) return undefined;
+    return {
+      internalCaFile: applied.internalCaFile,
+      externalCaFile: applied.externalCaFile,
+      trustSystemCertificates: applied.trustSystemCertificates,
+    };
   }
 
   /** 被动外部重连只在配置地址仍是原连接端点时发起；改了地址后等用户显式连接，不自动切端点。 */
@@ -4636,6 +4679,16 @@ export class ChatController implements vscode.Disposable {
         this.attempts.abandon(round);
         return;
       }
+      // 连接真正建立且这一轮仍有效：按客户端创建时记录的安全参数写回同址的已采用配置。
+      // 不能用此刻的新配置（创建之后可能又改过），也不因 setToken 的独立验证写回。
+      const adoptedSecurity = this.clientSecurity.get(client);
+      if (adoptedSecurity) {
+        this.server.applyClientSecurity?.(adoptedSecurity.target, adoptedSecurity.baseUrl, {
+          internalCaFile: adoptedSecurity.internalCaFile,
+          externalCaFile: adoptedSecurity.externalCaFile,
+          trustSystemCertificates: adoptedSecurity.trustSystemCertificates,
+        });
+      }
       // 用户显式动作（start:true）真正建起连接后，重新打开自动重连意图；只在这一轮
       // 仍然有效且成功时做，过期或自动路径不得借此复活被叫停的连接。
       if (round.mayStart) this.attempts.reopen();
@@ -4810,7 +4863,7 @@ export class ChatController implements vscode.Disposable {
     if (round.signal.aborted) throw new WaitCancelledError();
     // 客户端从 `attempts` 那道 seam 出（生产就是 `new DshClient`；测试换成假客户端）
     // 自管（含 peer 接入同一套后台）一律走内部目标，由账本按 caFiles 取 internalCaFile。
-    const client = this.attempts.newClient("internal", baseUrl, token);
+    const client = this.newConnectionClient("internal", baseUrl, token);
     try {
       // 账本在这一轮被作废时触发信号：认证在传输层真正中止旧端点的请求（不只是丢弃结果）。
       await client.authenticate(round.signal);
@@ -4819,6 +4872,23 @@ export class ChatController implements vscode.Disposable {
       client.dispose();
       throw error;
     }
+  }
+
+  /**
+   * 创建真实连接的客户端，并在创建这一刻记下管理器当前采用的安全参数快照。
+   * 只有这类客户端会在连接成功且轮次有效时写回已采用配置；setToken 的独立探测不经过这里。
+   */
+  private newConnectionClient(target: DshTarget, baseUrl: string, token: string | undefined): DshClient {
+    const security = {
+      target,
+      baseUrl,
+      internalCaFile: this.server.internalCaFile,
+      externalCaFile: this.server.externalCaFile,
+      trustSystemCertificates: this.server.trustSystemCertificates,
+    };
+    const client = this.attempts.newClient(target, baseUrl, token);
+    this.clientSecurity.set(client, security);
+    return client;
   }
 
   /**
@@ -4837,7 +4907,7 @@ export class ChatController implements vscode.Disposable {
     // 读 SecretStorage 也可能让出事件循环：切目标 / 停止之后，旧轮不得再用保存的 cookie。
     if (round.stale()) throw new WaitCancelledError();
     if (saved) {
-      const client = this.attempts.newClient("external", info.baseUrl, undefined);
+      const client = this.newConnectionClient("external", info.baseUrl, undefined);
       client.useSessionCookie(saved);
       try {
         await client.listSessions();
@@ -4862,7 +4932,7 @@ export class ChatController implements vscode.Disposable {
     let retry = token !== undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (round.stale()) throw new WaitCancelledError();
-      const client = this.attempts.newClient("external", info.baseUrl, token);
+      const client = this.newConnectionClient("external", info.baseUrl, token);
       try {
         await client.authenticate();
         // 令牌换到 cookie 后若这一轮已经作废，不再拿它请求 /api。
@@ -4912,7 +4982,7 @@ export class ChatController implements vscode.Disposable {
   private async openDesktopClient(info: ServerInfo): Promise<DshClient> {
     const cookie = info.cookie;
     // 桌面端内置服务不读取任何自定义 CA（由账本按 desktop 目标恒不传 CA）。
-    const client = this.attempts.newClient("desktop", info.baseUrl, undefined);
+    const client = this.newConnectionClient("desktop", info.baseUrl, undefined);
     if (!cookie) {
       client.dispose();
       throw new DesktopCredentialError("missing");
@@ -4996,9 +5066,10 @@ export class ChatController implements vscode.Disposable {
       sameEndpoint(this.pendingAuthBaseUrl, baseUrl);
     // 设置令牌前强制复核外部归属：地址此刻由本组内部服务占用时，不把外部令牌发给它。
     const ownedBeforePrompt = await this.withControlAction(() => this.refreshOwnershipNow());
-    if (this.disposed) return;
-    if (this.server.externalUrl !== baseUrl) {
-      this.log("[auth] 归属复核期间外部地址已变化：放弃这次手动令牌校验");
+    // 首次 await 期间可能已经停止 / 切换目标 / 改地址：弹输入框前按完整生命周期核对，
+    // 已停止的动作不得再弹出令牌输入框。
+    if (stale()) {
+      this.log("[auth] 归属复核期间目标或连接生命周期已变化：放弃这次手动令牌校验");
       return;
     }
     if (ownedBeforePrompt !== false) {
@@ -5112,6 +5183,10 @@ export class ChatController implements vscode.Disposable {
       this.connection === "error" &&
       (this.client === undefined || sameEndpoint(this.client.baseUrl, baseUrl));
     const reconnectToExternal = currentExternalSame || pendingAuthSame;
+    // 令牌已校验并保存：旧输入 / 旧地址留下的待认证标记与 503 重试关联不再成立，清掉让卡片
+    // 回到正常连接入口。是否续连已在上面按本次地址与待认证错误态决定，不受清理影响。
+    this.setNeedsToken(false);
+    this.loginRetry = undefined;
     if (risk && reconnectToExternal) {
       this.consent().grantExplicit(risk, baseUrl, lifecycle);
     }
@@ -6594,6 +6669,17 @@ export class ChatController implements vscode.Disposable {
     this.controlSerial += 1;
     // 配置世代变化：在途探测结果作废（递增世代使旧结果迟到时被丢弃）。
     this.probeSerial += 1;
+    const previousExternalUrl = this.externalUrlSeen;
+    this.externalUrlSeen = this.server.externalUrl;
+    const externalUrlChanged =
+      previousExternalUrl === undefined || this.externalUrlSeen === undefined
+        ? previousExternalUrl !== this.externalUrlSeen
+        : !sameEndpoint(previousExternalUrl, this.externalUrlSeen);
+    if (externalUrlChanged) {
+      // 旧地址的待认证结论与 503 重试关联不得带到新地址；不打断已建立的连接。
+      this.setNeedsToken(false);
+      this.loginRetry = undefined;
+    }
     if (this.server.externalUrl !== this.ownershipExternalUrl) this.externalIsInternal = false;
     const internalConfigured = this.server.commandConfigured;
     const externalConfigured = this.server.externalUrl !== undefined && !this.externalIsInternal;

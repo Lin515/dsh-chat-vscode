@@ -743,6 +743,29 @@ export class SupervisorManager {
   }
 
   /**
+   * 同端点的新客户端实际建立后，按它创建时采用的 security 快照更新已采用的安全参数。
+   *
+   * 只在当前已采用快照本来就是同一目标、同一端点时写回；不改分组、可执行文件等其它字段。
+   * 快照必须来自客户端创建那一刻：调用方不得在这里传届时的当前配置。
+   */
+  applyClientSecurity(
+    target: DshTarget,
+    baseUrl: string,
+    security: { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean },
+  ): boolean {
+    const applied = this.applied;
+    if (!applied || applied.target !== target || applied.baseUrl === undefined) return false;
+    if (applied.baseUrl.replace(/\/+$/u, "") !== baseUrl.replace(/\/+$/u, "")) return false;
+    this.applied = {
+      ...applied,
+      internalCaFile: security.internalCaFile,
+      externalCaFile: security.externalCaFile,
+      trustSystemCertificates: security.trustSystemCertificates,
+    };
+    return true;
+  }
+
+  /**
    * 热更新连接配置：同步、幂等，只改"下一次使用"的取值。
    *
    * - 不触发连接 / 探测 / spawn / reload，不切断或切换任何已有连接；旧 group 的活控制
@@ -1412,12 +1435,23 @@ export class SupervisorManager {
    * CA 按目标显式分开（`caFileForTarget`）：内部用 `internalCaFile`（peer 接入同一套后台
    * 也属于内部），外部用 `externalCaFile`，桌面端不读任何自定义 CA；系统证书库按
    * `trustSystemCertificates` 对所有目标统一启用或关闭。无凭据探活本身不需要用户确认。
+   *
+   * `security` 省略时用当前配置；只有心跳体检"建立时间早于新安全配置"的旧连接时才传入
+   * 建立连接时实际采用的那份参数（新地址 / 外部预检始终走当前配置）。
    */
-  async probeUrl(baseUrl: string, target: DshTarget): Promise<boolean> {
-    const caFile = caFileForTarget(target, this);
-    const transport = new DshTransport(baseUrl, caFile, {
-      trustSystemCertificates: this.trustSystemCertificates,
-    });
+  async probeUrl(
+    baseUrl: string,
+    target: DshTarget,
+    security?: { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean },
+  ): Promise<boolean> {
+    const caFile = caFileForTarget(target, security ?? this);
+    const transport = security
+      ? new DshTransport(baseUrl, caFile, {
+          trustSystemCertificates: security.trustSystemCertificates,
+        })
+      : new DshTransport(baseUrl, caFile, {
+          trustSystemCertificates: this.trustSystemCertificates,
+        });
     try {
       return await transport.probe();
     } finally {
@@ -1538,9 +1572,17 @@ export class SupervisorManager {
       this.status.info.ownership !== "desktop" &&
       this.connection?.connected
     ) {
-      this.applied = this.appliedSnapshot("internal", this.status.info.baseUrl, {
-        group: this.activeGroup ?? this.configuredGroup,
-      });
+      // 这一趟没有重建连接：同一端点上已记录的"已采用配置"必须原样保留，重复 ensure
+      // 不得把待生效的 CA / 系统信任认作已经生效。
+      const applied =
+        this.applied?.target === "internal" && this.applied.baseUrl === this.status.info.baseUrl
+          ? this.applied
+          : undefined;
+      if (!applied) {
+        this.applied = this.appliedSnapshot("internal", this.status.info.baseUrl, {
+          group: this.activeGroup ?? this.configuredGroup,
+        });
+      }
       return this.status.info;
     }
     if (options.start ?? this.canStart()) this.startAllowed = true;
@@ -2194,9 +2236,17 @@ export class SupervisorManager {
         owned: this.launched,
         ownership: this.launched ? "self" : "peer",
       };
-      this.applied = this.appliedSnapshot("internal", next.baseUrl, {
-        group: this.activeGroup ?? this.configuredGroup,
-      });
+      // 同一端点、同一后台世代重复推送状态帧只是保活/附带信息变化，不是重新建立连接：
+      // 保留已采用配置快照。只有首次发布、端点或后台进程确实换了才按当前配置重记。
+      const applied =
+        !changed && this.applied?.target === "internal" && this.applied.baseUrl === next.baseUrl
+          ? this.applied
+          : undefined;
+      if (!applied) {
+        this.applied = this.appliedSnapshot("internal", next.baseUrl, {
+          group: this.activeGroup ?? this.configuredGroup,
+        });
+      }
       if (changed) {
         this.options.log(`[supervisor] 后台就绪：${next.baseUrl}`);
         this.setStatus({ state: "ready", info });

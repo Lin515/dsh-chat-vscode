@@ -258,7 +258,7 @@ interface Harness {
   setServiceSettings(value: unknown): void;
   setPendingSettings(value: string[]): void;
   setGeneration(value: string | undefined): void;
-  setProbeUrl(fn: (url: string, target?: string) => Promise<boolean>): void;
+  setProbeUrl(fn: (url: string, target?: string, security?: unknown) => Promise<boolean>): void;
   heartbeat(rounds?: number): Promise<void>;
 }
 
@@ -304,7 +304,7 @@ function makeHarness(
   let serverAlive = options.serverAlive ?? false;
   let statusInfo: unknown;
   let connected = false;
-  let probeUrlImpl: ((url: string, target?: string) => Promise<boolean>) | undefined;
+  let probeUrlImpl: ((url: string, target?: string, security?: unknown) => Promise<boolean>) | undefined;
   let heartbeatHook: (() => void) | undefined;
   let holdNextProbe = false;
   let probeCount = 0;
@@ -330,6 +330,10 @@ function makeHarness(
     externalUrl: options.externalUrl,
     commandConfigured: options.commandConfigured ?? true,
     desktopConfigured,
+    internalCaFile: undefined as string | undefined,
+    externalCaFile: undefined as string | undefined,
+    trustSystemCertificates: true,
+    applyClientSecurity: () => true,
     async probeRunning(probeOptions?: unknown) {
       probeCount += 1;
       probeRunningCalls.push(probeOptions);
@@ -345,9 +349,9 @@ function makeHarness(
       externalProbeCount += 1;
       return options.probeExternal ? options.probeExternal() : false;
     },
-    async probeUrl(url: string, target: string) {
+    async probeUrl(url: string, target: string, security?: unknown) {
       urlProbes.push(`${target} ${url}`);
-      if (probeUrlImpl) return probeUrlImpl(url, target);
+      if (probeUrlImpl) return probeUrlImpl(url, target, security);
       return urlAnswering;
     },
     async probeDesktop() {
@@ -490,7 +494,7 @@ function makeHarness(
     setGeneration(value: string | undefined) {
       generation = value;
     },
-    setProbeUrl(fn: (url: string, target?: string) => Promise<boolean>) {
+    setProbeUrl(fn: (url: string, target?: string, security?: unknown) => Promise<boolean>) {
       probeUrlImpl = fn;
     },
     async heartbeat(rounds = 6) {
@@ -1737,15 +1741,40 @@ for (const mode of ["precheck-fail", "stop-during-precheck", "dispose-during-pre
   await settle(20);
   const client = h.internals.client!;
   h.setPendingSettings(["internalCaFile"]);
-  h.setProbeUrl(async () => {
-    throw new DshTlsError("untrusted");
+  h.setAppliedSettings({
+    target: "internal",
+    baseUrl: INTERNAL_INFO.baseUrl,
+    internalCaFile: "/certs/applied-internal-ca.pem",
+    trustSystemCertificates: true,
   });
-  await h.heartbeat();
+  const seenSecurity: unknown[] = [];
+  h.setProbeUrl(async (_url, _target, security) => {
+    seenSecurity.push(security);
+    // 用新配置（未传旧连接建立时的 CA）体检会模拟成证书终态；用已生效的旧参数才得到"没回应"。
+    if ((security as { internalCaFile?: string } | undefined)?.internalCaFile !== "/certs/applied-internal-ca.pem") {
+      throw new DshTlsError("untrusted");
+    }
+    return false;
+  });
+  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
   await settle(8);
+  const unresponsive = () =>
+    (h.controller as unknown as { connectionPatch(): { serverUnresponsive?: boolean } }).connectionPatch().serverUnresponsive === true;
   check(
-    "已连接内部且 CA 待生效：心跳不用新 CA 体检旧连接、不把旧连接打成 TLS 终态",
-    h.internals.connection === "connected" && h.internals.client === client && client.disposed === 0 && h.urlProbes.length === 0,
-    `${h.internals.connection} disposed=${client.disposed} urlProbes=${JSON.stringify(h.urlProbes)}`,
+    "已连接内部且 CA 待生效：心跳用建立连接时的旧 CA 探测当前端点，不误报 TLS 终态、连续 6 拍无回应照常提示",
+    h.internals.connection === "connected" &&
+      h.internals.client === client &&
+      client.disposed === 0 &&
+      h.ensureCalls.length === 1 &&
+      seenSecurity.length === UNRESPONSIVE_AFTER_MISSES &&
+      seenSecurity.every(
+        (security) =>
+          (security as { internalCaFile?: string; trustSystemCertificates?: boolean } | undefined)?.internalCaFile ===
+            "/certs/applied-internal-ca.pem" &&
+          (security as { trustSystemCertificates?: boolean }).trustSystemCertificates === true,
+      ) &&
+      unresponsive(),
+    `${h.internals.connection} disposed=${client.disposed} probes=${JSON.stringify(h.urlProbes)} security=${JSON.stringify(seenSecurity)} unresponsive=${unresponsive()}`,
   );
   h.controller.dispose();
   await settle(2);
@@ -1763,6 +1792,67 @@ for (const mode of ["precheck-fail", "stop-during-precheck", "dispose-during-pre
     "桌面端可执行文件待生效：已连接心跳不自动切到新端点/新 exe，原连接保留",
     h.ensureCalls.length === 1 && h.internals.connection === "connected" && h.internals.client === original && original.disposed === 0 && original.sessionCookie === "desktop-cookie",
     `ensures=${JSON.stringify(h.ensureCalls)} ${h.internals.connection} disposed=${original.disposed} cookie=${original.sessionCookie}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+{
+  const h = await connectedDesktopHarness("dsh-desktop-cookie-trust-pending");
+  const original = h.internals.client!;
+  h.setPendingSettings(["trustSystemCertificates"]);
+  h.setAppliedSettings({
+    target: "desktop",
+    baseUrl: "http://127.0.0.1:7777/",
+    trustSystemCertificates: true,
+  });
+  const seenSecurity: unknown[] = [];
+  h.setProbeUrl(async (_url, _target, security) => {
+    seenSecurity.push(security);
+    // 新系统信任（未传旧参数）视为证书终态；旧连接建立时信任系统证书才得到"没回应"。
+    if ((security as { trustSystemCertificates?: boolean } | undefined)?.trustSystemCertificates !== true) {
+      throw new DshTlsError("untrusted");
+    }
+    return false;
+  });
+  for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
+  await settle(8);
+  const unresponsive = () =>
+    (h.controller as unknown as { connectionPatch(): { serverUnresponsive?: boolean } }).connectionPatch().serverUnresponsive === true;
+  check(
+    "已连接桌面端且系统信任待生效：心跳按旧连接已采用的信任设置探测原端点，连续 6 拍无回应照常提示且不切端点",
+    h.internals.connection === "connected" &&
+      h.internals.client === original &&
+      original.disposed === 0 &&
+      h.ensureCalls.length === 1 &&
+      seenSecurity.length === UNRESPONSIVE_AFTER_MISSES &&
+      seenSecurity.every((security) => (security as { trustSystemCertificates?: boolean } | undefined)?.trustSystemCertificates === true) &&
+      unresponsive(),
+    `${h.internals.connection} disposed=${original.disposed} probes=${JSON.stringify(h.urlProbes)} security=${JSON.stringify(seenSecurity)} unresponsive=${unresponsive()}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+{
+  // 已连接桌面端时手动设置外部令牌：只保存凭据，成功保存清掉旧待认证标记，不重连、不打断桌面连接。
+  const external = "https://external.example/";
+  const h = await connectedDesktopHarness("dsh-desktop-cookie-token", { externalUrl: external });
+  const original = h.internals.client!;
+  h.internals.needsToken = true;
+  (h.internals as unknown as { pendingAuthBaseUrl?: string }).pendingAuthBaseUrl = external;
+  (h.internals as unknown as { promptForToken: () => Promise<string | undefined> }).promptForToken = async () => "entered";
+  await h.controller.setToken();
+  await settle(8);
+  check(
+    "已连接桌面端时设置令牌成功：清旧待认证标记、不重连、不打断原桌面连接",
+    h.internals.needsToken === false &&
+      (h.internals as unknown as { pendingAuthBaseUrl?: string }).pendingAuthBaseUrl === undefined &&
+      h.ensureCalls.length === 1 &&
+      h.internals.connection === "connected" &&
+      h.internals.client === original &&
+      original.disposed === 0,
+    `needsToken=${h.internals.needsToken} ensures=${JSON.stringify(h.ensureCalls)} ${h.internals.connection} disposed=${original.disposed}`,
   );
   h.controller.dispose();
   await settle(2);
