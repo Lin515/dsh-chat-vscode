@@ -647,4 +647,101 @@ console.log("ptcCalls: step/end 步骤隔离 / 重放 / 重复结束与迟到结
 }
 console.log("ptcCalls: 根错误已结算 / 缺结果子 read 跨 step / 更新帧 ✓");
 
+// ---------- 快照从派发中途开始：游离根按 tool/result 坐标结算步骤 ----------
+{
+  const start = wire("tool/ptc-dispatch-start", {
+    rootCallId: "orphan-root", parentCallId: "orphan-root", subCallId: "orphan-root:read",
+    name: "read", arguments: { file_path: "missing.ts" },
+  });
+  const rootError = wire("tool/result", {
+    turn: 1, step: 2,
+    error: { name: "Error", code: "E_TEST" },
+    message: {
+      source: { kind: "tool", callId: "orphan-root" }, role: "tool",
+      content: [{ type: "text", text: "root failed" }], isError: true,
+    },
+  });
+  const end = wire("step/end", { turn: 1, step: 2 });
+  const next = wire("step/start", { turn: 1, step: 3 });
+
+  const live = harness();
+  live.adapter.applyEvent(start);
+  live.adapter.applyEvent(rootError);
+  assert.strictEqual(live.tool("orphan-root")?.status, "error", "只有结果的游离根按错误结算");
+  assert.strictEqual(subcall(live, "orphan-root", "orphan-root:read")?.status, "running",
+    "根错误结算时缺结果子调用仍在跑");
+  const rootSegment = live.messages().flatMap((message) => message.segments)
+    .find((segment) => segment.kind === "tool" && segment.tool.id === "orphan-root");
+  assert.ok(rootSegment && rootSegment.kind === "tool", "游离根补成工具段");
+  assert.strictEqual(rootSegment.step, 2, "游离根工具段归属 tool/result 的步骤");
+
+  live.frames.length = 0;
+  live.adapter.applyEvent(wire("step/end", { turn: 1, step: 1 }));
+  live.adapter.applyEvent(wire("step/end", { turn: 2, step: 2 }));
+  assert.strictEqual(subcall(live, "orphan-root", "orphan-root:read")?.status, "running",
+    "其他 turn/step 的结束不结算游离根的子调用");
+  assert.strictEqual(live.frames.length, 0, "不匹配的步骤结束不发更新帧");
+
+  live.adapter.applyEvent(end);
+  assert.strictEqual(subcall(live, "orphan-root", "orphan-root:read")?.status, "stopped",
+    "所属步骤结束把缺结果子调用收成 stopped");
+  assert.ok(subcall(live, "orphan-root", "orphan-root:read")?.endedAt, "合成中断带结束时刻");
+  assert.strictEqual(live.tool("orphan-root")?.status, "error", "步骤中断不改游离根的错误状态");
+  const update = live.frames[0];
+  assert.ok(update?.type === "message/segment" && update.segment.kind === "tool");
+  assert.strictEqual(update.segment.id, "tool:orphan-root");
+  assert.deepStrictEqual(update.segment.tool.subCalls?.map((sub) => [sub.id, sub.status]),
+    [["orphan-root:read", "stopped"]], "步骤结束的更新帧带出子调用停态");
+  live.adapter.applyEvent(next);
+  assert.strictEqual(subcall(live, "orphan-root", "orphan-root:read")?.status, "stopped",
+    "后续 step/start 不再把子调用改回运行中");
+  live.assertSynced();
+
+  // 真实快照从派发中途开始：没有 tool/call、step/start 与 turn/end，坐标必须来自 tool/result。
+  const replay = harness();
+  replay.adapter.applyFrame({
+    type: "snapshot", header: { version: 1, id: "ptc-orphan-step", createdAt: 1 },
+    cursor: next.seq, hasMore: false,
+    records: [start, rootError, end, next].map((event) => ({ type: "event", event })),
+    projections: { asOfSeq: next.seq, values: {} },
+  });
+  assert.strictEqual(replay.tool("orphan-root")?.status, "error", "快照中的游离根仍按错误结算");
+  assert.strictEqual(subcall(replay, "orphan-root", "orphan-root:read")?.status, "stopped",
+    "快照重放按 tool/result 坐标把子调用收成 stopped");
+  const replaySegment = replay.messages().flatMap((message) => message.segments)
+    .find((segment) => segment.kind === "tool" && segment.tool.id === "orphan-root");
+  assert.ok(replaySegment && replaySegment.kind === "tool", "快照补出游离根工具段");
+  assert.strictEqual(replaySegment.step, 2, "快照重放的根工具段归属结果步骤");
+  assert.deepStrictEqual(replay.tool("orphan-root"), live.tool("orphan-root"),
+    "游离根的实时与快照重放一致");
+  replay.assertSynced();
+
+  const late = wire("tool/ptc-dispatch", {
+    rootCallId: "orphan-root", parentCallId: "orphan-root", subCallId: "orphan-root:read",
+    name: "read", arguments: { file_path: "missing.ts" }, isError: false,
+    content: [{ type: "text", text: "late valid" }],
+  });
+  live.adapter.applyEvent(late);
+  replay.adapter.applyEvent(late);
+  for (const [label, h] of [["实时", live], ["快照", replay]] as const) {
+    assert.strictEqual(subcall(h, "orphan-root", "orphan-root:read")?.status, "ok",
+      `${label}迟到有效结果覆盖中断状态`);
+    assert.strictEqual(subcall(h, "orphan-root", "orphan-root:read")?.output, "late valid");
+    assert.strictEqual(h.tool("orphan-root")?.status, "error", `${label}游离根仍保留错误状态`);
+  }
+  live.assertSynced();
+  replay.assertSynced();
+
+  const repeatedEnd = wire("step/end", { turn: 1, step: 2 });
+  live.adapter.applyEvent(repeatedEnd);
+  replay.adapter.applyEvent(repeatedEnd);
+  for (const [label, h] of [["实时", live], ["快照", replay]] as const) {
+    assert.strictEqual(subcall(h, "orphan-root", "orphan-root:read")?.status, "ok",
+      `${label}重复步骤结束不改写迟到有效结果`);
+  }
+  live.assertSynced();
+  replay.assertSynced();
+}
+console.log("ptcCalls: 游离根结果坐标 / 快照重放 / 步骤隔离与迟到结果 ✓");
+
 console.log("\nptcCalls: all assertions passed");

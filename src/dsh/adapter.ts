@@ -609,6 +609,9 @@ interface ReclaimedSegments {
   thinking: Extract<Segment, { kind: "thinking" }>[];
 }
 
+/** 工具行或流式段所属的轮次与步骤；残缺的记录允许缺少其中一个坐标。 */
+type StepCoordinates = { turn?: number; step?: number };
+
 /**
  * `refold()` 之前抄下来的**在飞叠加层**：流式正文/思考，以及参数还在流里的工具行。
  *
@@ -633,9 +636,9 @@ interface CarriedLiveOverlay {
     index: number;
     segment: Segment;
     /** 正文/思考：`liveSegments` 的键与归属（后续增量与 durable 结算都靠它）。 */
-    live?: { key: string; turn: number | undefined; step: number | undefined };
+    live?: { key: string } & StepCoordinates;
     /** 在飞工具重折后仍按原调用的轮次与步骤收场。 */
-    tool?: { callId: string; turn?: number; step?: number };
+    tool?: { callId: string } & StepCoordinates;
   }[];
   /** 折完要补回 `streaming` 的消息（鲸鱼发光与过程段折不折都看它）。 */
   streaming: { id: string; ts: number }[];
@@ -692,7 +695,7 @@ export class SessionAdapter {
   managesSessionTitle = true;
   private messages: MessageView[] = [];
   private readonly byId = new Map<string, MessageView>();
-  private readonly toolSegments = new Map<string, { messageId: string; segmentId: string; turn?: number; step?: number }>();
+  private readonly toolSegments = new Map<string, { messageId: string; segmentId: string } & StepCoordinates>();
   /** PTC 子派发树：rootCallId → 按首次挂接顺序的子调用。 */
   private readonly ptcTrees = new Map<string, PtcDispatchTree>();
   /** 只追踪仍有在途子调用的根，步骤关闭时不遍历全部历史。根本身可能已经结算。 */
@@ -723,7 +726,7 @@ export class SessionAdapter {
   private projectedHasMore = false;
   private readonly liveSegments = new Map<
     string,
-    { messageId: string; segmentId: string; turn: number | undefined; step: number | undefined }
+    { messageId: string; segmentId: string } & StepCoordinates
   >();
   private currentTurn: number | undefined;
   private currentStep = 0;
@@ -2357,9 +2360,13 @@ export class SessionAdapter {
           typeof (data.error as { name?: unknown } | undefined)?.name === "string"
             ? (data.error as { name: string }).name
             : undefined;
-        const turn =
-          typeof data.turn === "number" && Number.isInteger(data.turn) ? data.turn : undefined;
-        this.finishToolCall(event.time, callId, text, isError, event.seq, data.meta, parts.content, errorCode, turn, errorName);
+        // 窗口外只有 tool/result 的根也按结果所在步骤登记，步骤收尾才能命中它的子调用。
+        const coordinates: StepCoordinates = {};
+        if (Number.isSafeInteger(data.turn)) coordinates.turn = data.turn;
+        if (Number.isSafeInteger(data.step)) coordinates.step = data.step;
+        this.finishToolCall(
+          event.time, callId, text, isError, event.seq, data.meta, parts.content, errorCode, coordinates, errorName,
+        );
         break;
       }
 
@@ -3584,7 +3591,7 @@ export class SessionAdapter {
 
   private removeLiveSegment(
     key: string,
-    value: { messageId: string; segmentId: string; turn: number | undefined; step: number | undefined },
+    value: { messageId: string; segmentId: string } & StepCoordinates,
   ): void {
     this.liveSegments.delete(key);
     const holder = this.byId.get(value.messageId);
@@ -3716,7 +3723,7 @@ export class SessionAdapter {
     meta?: unknown,
     content?: ContentBlock[],
     errorCode?: string,
-    turn?: number,
+    coordinates: StepCoordinates = {},
     errorName?: string,
   ): void {
     const entry = this.toolSegments.get(callId);
@@ -3724,7 +3731,7 @@ export class SessionAdapter {
       // tool/call 落在跟随窗口之外（`maxMessages` 截断）：结果本身仍有价值，
       // 不能整条丢掉。官方在这种情况下回退成一张只有结果、头部显示 callId 的
       // 卡片（`rootResult` 的 `call: null`），这里同样补一个占位卡片。
-      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, turn, errorName);
+      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, coordinates, errorName);
       return;
     }
     const message = this.byId.get(entry.messageId);
@@ -3736,10 +3743,12 @@ export class SessionAdapter {
       // 「运行中」（鲸鱼一直发光，看着像任务卡死）。整份文件的纪律是"宁可显示一条
       // 信息不全的记录，也不要静默丢弃"，所以退回占位卡片那条路（与"call 落在
       // 跟随窗口之外"同一种收场）。
-      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, turn, errorName);
+      this.orphanToolCall(ts, callId, output, isError, seq, meta, content, errorCode, coordinates, errorName);
       return;
     }
-    this.settleTool(message, segment, ts, output, isError, meta, { content, errorCode, errorName, seq, turn });
+    this.settleTool(message, segment, ts, output, isError, meta, {
+      content, errorCode, errorName, seq, turn: coordinates.turn,
+    });
   }
 
   /**
@@ -3998,7 +4007,7 @@ export class SessionAdapter {
   }
 
   /** 步骤关闭时只收所属子树；轮尾仍兜底收掉没有根坐标的游离调用。 */
-  private interruptPtcSubcalls(ts: number, owner?: { turn: number; step: number }): Set<string> {
+  private interruptPtcSubcalls(ts: number, owner?: Required<StepCoordinates>): Set<string> {
     const touched = new Set<string>();
     for (const id of this.ptcRunningRoots) {
       if (owner) {
@@ -4071,7 +4080,7 @@ export class SessionAdapter {
     meta: unknown,
     content?: ContentBlock[],
     errorCode?: string,
-    turn?: number,
+    coordinates: StepCoordinates = {},
     errorName?: string,
   ): void {
     const message = this.ensureAssistantMessage(ts);
@@ -4087,15 +4096,20 @@ export class SessionAdapter {
     };
     this.attachPtcSubCalls(tool, callId);
     const segment: Segment = { kind: "tool", id: `tool:${callId}`, tool };
-    this.pushSegment(message, segment);
-    this.toolSegments.set(callId, { messageId: message.id, segmentId: segment.id, turn: turn ?? this.currentTurn, step: segment.step });
+    this.pushSegment(message, segment, coordinates.step);
+    this.toolSegments.set(callId, {
+      messageId: message.id,
+      segmentId: segment.id,
+      turn: coordinates.turn ?? this.currentTurn,
+      step: segment.step,
+    });
     this.emit({ type: "message/append", messageId: message.id, segment });
     this.settleTool(message, segment as Extract<Segment, { kind: "tool" }>, ts, output, isError, meta, {
       content,
       errorCode,
       errorName,
       seq,
-      turn,
+      turn: coordinates.turn,
     });
   }
 
