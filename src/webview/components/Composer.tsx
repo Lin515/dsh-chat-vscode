@@ -349,7 +349,7 @@ export function Composer({
   const [modelOpen, setModelOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   // 模型按钮 toggle 标志：标记「这次关闭是按钮触发的」，让 Popover 的
-  // mousedown 外部检测跳过它（选中模型后弹层不关，再点按钮需能关闭）
+  // mousedown 外部检测跳过它（弹层开着时再点按钮要能关闭，而不是关了又开）
   const modelToggleRef = useRef(false);
   /**
    * 模型弹层里的搜索词。
@@ -1044,13 +1044,16 @@ export function Composer({
   /**
    * 选中一个模型。点击行与搜索框里的 Enter 都走这里：
    *
-   * 档位只在目标模型支持时才带上，否则服务端会拒绝；面板保持打开，用户可紧接着调深度。
+   * 档位只在目标模型支持时才带上，否则服务端会拒绝。选完即关（官方 `closeAfterSelection`），
+   * 焦点回到输入框接着打字；调思考档位不走这里，面板保持打开。
    */
   const chooseModel = (provider: string, model: ModelOptionView) => {
     const wanted = model.efforts?.some((item) => item.id === state.model?.reasoningEffort)
       ? state.model?.reasoningEffort
       : model.defaultEffort;
     post({ type: "setModel", provider, model: model.id, reasoningEffort: wanted });
+    setModelOpen(false);
+    textareaRef.current?.focus();
   };
 
   /**

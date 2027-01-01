@@ -213,6 +213,14 @@ console.log("pickerFocus: 外框不滚、列表才滚、档位区常驻、高亮
     /modelTriggerRef\.current\?\.focus\(\)/.test(composer),
     "关闭弹层要把焦点交还触发按钮（否则 Esc 之后回车重开不了弹层）",
   );
+  // 选中模型即关闭并把焦点还给输入框；换思考档位不关（用户 2027-01-01 口径）
+  const choose = composer.slice(composer.indexOf("const chooseModel ="), composer.indexOf("* 打开 / 关闭弹层时的焦点交接"));
+  assert.ok(
+    /type: "setModel"[\s\S]*setModelOpen\(false\);\s*textareaRef\.current\?\.focus\(\);/.test(choose),
+    "选中模型后弹层要关闭，焦点回到输入框",
+  );
+  const effort = composer.slice(composer.indexOf('className="model-popover-effort"'), composer.indexOf("思考强度：次优先级"));
+  assert.ok(effort.includes('type: "setModel"') && !effort.includes("setModelOpen"), "换思考档位时弹层保持打开");
   // 过滤走纯函数、座位表按**过滤后**的条目建：序号必须与画面上那几行一一对应
   assert.ok(/filterModelGroups\(state\.models, modelQuery\)/.test(composer), "搜索栏要接 filterModelGroups 的过滤结果");
   assert.ok(
