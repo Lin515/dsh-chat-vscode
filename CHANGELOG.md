@@ -3,6 +3,48 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.22.0（2027-01-01）
+
+### 中文
+
+- 新增：回答下方新增书签按钮，可收藏或取消收藏回答；顶栏与「更多操作」可打开本对话的收藏列表并跳回原文，历史对话列表会标出有收藏的对话，收藏仅保存在本机，删除对话时一并清除。
+- 新增：聊天界面支持按住 Ctrl（macOS 为 Cmd）滚动滚轮调整字号，跟随 VS Code 的 `editor.mouseWheelZoom` 设置，范围为 8～24 px。
+- 新增：程序工具行内展示执行明细与可切换的子调用详情，包含子调用计数与运行、失败、已停止状态，子调用中的文件链接可直接打开。
+- 新增：已连接的 DSH 持续约 30 秒无响应时，连接条提示没有响应并提供恢复操作（内部 DSH 可重启，桌面端可打开应用），不会自动断开连接。
+- 改进：对齐 DSH `0.4.1-alpha.1`，会话模式显示名、可选目录与历史回显采用官方名称（传统模式、智能体模式），认证失败时提示检查 API 密钥或重新登录，自动权限的风险说明同步新版审查规则。
+- 改进：新增工作区或目录时，如果可能覆盖 DSH 安装目录，会先确认风险再重试。
+- 改进：会话标题栏不再显示目录标签，执行目录与执行主机信息改在会话标题的悬停提示中显示。
+- 改进：长轨迹滚动更流畅，复用重叠行的预览以减少滚动开销。
+- 改进：执行目录变化时直接更新显示，不再产生「执行目录已切换」的通知。
+- 改进：历史全文搜索仅在索引或请求明确失败时提示重试，并区分索引建立失败。
+- 改进：带查看轨迹按钮的节点页脚及按钮高度收紧，界面更紧凑。
+- 修复：扩展宿主退出或启动锁回收中断后，内部 DSH 无法启动的问题。
+- 修复：重载窗口或打开第二个窗口时，内部 DSH 不再被误判为同址外部服务而结束，可继续复用并保持控制连接。
+- 修复：预设设置到达前，聊天中的模式选择不再被误清空。
+- 修复：后台工作区正在注册时显式新建会话，仍会确认安装目录覆盖风险。
+- 修复：旧版 Host 缺少文件类型信息时，仍能识别目录链接并限制为仅定位文件夹。
+- 修复：用 HTTPS 访问明文 HTTP 端口时，按协议不匹配的 TLS 错误提示，不再归为普通网络错误。
+
+### English
+
+- Added: Select the bookmark icon below a reply to bookmark it or remove the bookmark; the header and **More Actions** open the current conversation's bookmark list and jump back to a reply, chat history marks conversations with bookmarks, and bookmarks stay on this machine and are removed with the conversation.
+- Added: Hold Ctrl (Cmd on macOS) and scroll the mouse wheel over the chat to adjust the font size, following VS Code's `editor.mouseWheelZoom` setting, between 8 and 24 px.
+- Added: Program tool rows show execution details and switchable sub-call details, including the sub-call count and running, failed, or stopped status, and file links inside sub-calls open directly.
+- Added: When a connected DSH server stops responding for about 30 seconds, the connection bar reports that it is not responding and offers recovery actions (restart internal DSH or open the desktop app) without disconnecting automatically.
+- Improved: Aligned with DSH `0.4.1-alpha.1`: conversation mode names, the available catalog, and historical display use the official names (Legacy mode and Agent Mode); authentication failures prompt you to check the API key or sign in again; and the automatic permission risk notice follows the new review rules.
+- Improved: When adding a workspace or folder that may overwrite the DSH installation directory, you now confirm the risk before the request is retried.
+- Improved: The conversation header no longer shows a directory badge; the execution directory and host appear when you hover over the conversation title.
+- Improved: Long trajectories scroll more smoothly by reusing overlapping row previews to reduce scrolling work.
+- Improved: Execution directory changes update the display directly instead of adding a notification.
+- Improved: Full-text history search offers a retry only when indexing or the request explicitly fails, and distinguishes index build failures.
+- Improved: Nodes with a view-in-trajectory button have tighter footer and button heights.
+- Fixed: Internal DSH could fail to start after the extension host exited or a startup-lock recovery was interrupted.
+- Fixed: Reloading a window or opening a second window no longer misidentifies internal DSH as an external service at the same address and lets it exit, and keeps reusing the service with its control connection.
+- Fixed: Chat mode selections are no longer cleared before incoming preset settings arrive.
+- Fixed: Explicitly creating a conversation while a background workspace registration is in flight still confirms the installation directory overwrite risk.
+- Fixed: Older Hosts that omit the file kind still have directory links recognized and limited to revealing the folder.
+- Fixed: HTTPS requests to a plain HTTP port are reported as a TLS protocol mismatch instead of a generic network error.
+
 ## 0.21.2（2026-12-30）
 
 ### 中文
