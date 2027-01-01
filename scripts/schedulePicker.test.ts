@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { mock } from "node:test";
 import { schedulePickerPlacement } from "../src/webview/schedulePickerSurface";
 
 const require = createRequire(import.meta.url);
@@ -38,6 +39,11 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   pretendToBeVisual: true,
 });
 try {
+  // jsdom 有独立的 Date。固定在 UTC 年末、基里蒂马蒂元旦，保留真实动画帧。
+  using clock = mock.timers;
+  clock.enable({ apis: ["Date"], now: Date.parse("2026-12-31T10:15:00Z") });
+  dom.window.Date = Date;
+  assert.equal(new dom.window.Date().toISOString(), "2026-12-31T10:15:00.000Z");
   // jsdom 不布局；交互断言使用实际组件，几何断言使用明确的 DOMRect，不冒充真机验收。
   await dom.window.eval(`${browser.outputFiles[0]!.text}\nSchedulePickerChecks.run()`);
 } finally {

@@ -12,6 +12,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { mock } from "node:test";
 import type { ScheduleItemView } from "../src/shared/chat";
 import { DshClient } from "../src/dsh/client";
 import {
@@ -792,12 +793,12 @@ console.log("schedule: 时区清单 ✓");
 
 // ---------- 9. 绝对时间文本：跨年才带年份；显式时区只给执行记录 ----------
 {
-  // 「今年」随运行时刻走：写死年份的话，跨年后这条就会一直失败
-  const thisYear = new Date().getUTCFullYear();
-  const stamp = formatScheduleStamp(`${thisYear}-10-15T02:00:00.000Z`, "en", "UTC");
-  assert.ok(/Oct 15, 02:00/.test(stamp), `英语的月日与时钟：${stamp}`);
-  const nextYear = formatScheduleStamp("2099-01-01T02:00:00.000Z", "en", "UTC");
-  assert.ok(/2099/.test(nextYear), `不属于当前年份的目标要带年份：${nextYear}`);
+  // 同一时刻 UTC 仍是旧年，东京已是新年。目标和「现在」须在同一时区比较。
+  using clock = mock.timers;
+  clock.enable({ apis: ["Date"], now: Date.parse("2026-12-31T16:30:00Z") });
+  const target = "2027-01-01T02:00:00.000Z";
+  assert.strictEqual(formatScheduleStamp(target, "en", "UTC"), "Jan 1, 2027, 02:00", "跨年带年份");
+  assert.strictEqual(formatScheduleStamp(target, "en", "Asia/Tokyo"), "Jan 1, 11:00", "同年省略年份");
   assert.strictEqual(formatScheduleStamp("bogus", "en"), "bogus", "读不出的时刻原样返回");
 
   // 不传时区 = 读者设备时区（列表 / 详情的“下次运行”，官方 formatScheduleAbsolute 口径）。

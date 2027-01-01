@@ -15,9 +15,11 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { mock } from "node:test";
 import type { ScheduleItemView } from "../src/shared/chat";
 import { DshClient } from "../src/dsh/client";
 import {
+  deviceZone,
   scheduleBaselineStale,
   scheduleCreateDraft,
   scheduleCreateRequestOf,
@@ -32,6 +34,7 @@ import {
   scheduleStatusOf,
   scheduleTargetRequest,
   scheduleTargetSessionId,
+  zonedWallClock,
 } from "../src/shared/schedule";
 import {
   scheduleCapabilityOf,
@@ -241,11 +244,16 @@ console.log("scheduleManage: 编辑草稿与重放 ✓");
 
 // ---------- 6. 创建草稿与请求体 ----------
 {
+  // UTC 已跨年，美洲仍是前一天。按设备时区核对一小时后的整分。
+  using clock = mock.timers;
+  clock.enable({ apis: ["Date"], now: Date.parse("2027-01-01T00:15:42.123Z") });
   const draft = scheduleCreateDraft({ target: "new_once", sessionId: "s1" });
   assert.equal(draft.target, "new_once");
   assert.equal(draft.timing.repeat, "once");
-  assert.ok(draft.timing.date >= new Date().toISOString().slice(0, 10), "默认目标在未来");
-  assert.match(draft.timing.time, /^\d{2}:\d{2}:00$/, "默认时刻取整分（官方 defaultTiming 的 :00 口径）");
+  assert.equal(draft.timing.timeZone, deviceZone());
+  const expected = zonedWallClock("2027-01-01T01:15:00.000Z", deviceZone());
+  assert.equal(draft.timing.date, expected.slice(0, 10), "默认日期按设备时区读取");
+  assert.equal(draft.timing.time, expected.slice(11, 19), "默认时刻为一小时后的整分");
   const built = scheduleCreateRequestOf({
     ...draft,
     title: "  提醒  ",
