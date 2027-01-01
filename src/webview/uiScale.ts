@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { AUTO_FONT_SIZE_PX } from "../shared/fontZoom";
 
 /**
  * 界面尺度（见 `docs/design-ui-scale.md`）：
@@ -14,7 +15,7 @@ import { createContext, useContext } from "react";
  */
 
 /** 基准字号（px）：13 既是设计基准，也是 VS Code 给 webview 注入的 `--vscode-font-size`。 */
-export const UI_SCALE_BASE_PX = 13;
+export const UI_SCALE_BASE_PX = AUTO_FONT_SIZE_PX;
 
 /** 字号配置 → 界面倍率。auto（`0`／拿不到值）是 1，即与基准字号下完全一致。 */
 export function uiScaleOf(fontSizePx: number | null | undefined): number {

@@ -1,5 +1,6 @@
 import { useInsertionEffect, useLayoutEffect, useRef } from "react";
-import { atBottom, bottomGap, type AutoScrollPort } from "./autoScroll";
+import { bottomGap, GESTURE_WINDOW_MS } from "./autoScroll";
+import type { ReadingPort } from "./readingPlacement";
 import { post } from "./bridge";
 
 /**
@@ -79,6 +80,8 @@ function characterAt(scroller: HTMLElement, x: number, y: number): Range | undef
  * 指针不在滚动区里（例如停在输入框上）就取滚动区中点。
  */
 export function holdPlace(scroller: HTMLElement, point: Point | undefined): () => void {
+  // 小幅上翻也会放掉跟随，不能用回底按钮的 40px 容差。只容忍滚动位置的取整误差。
+  if (bottomGap(scroller) <= 1) return () => undefined;
   const view = scroller.getBoundingClientRect();
   const inside = point !== undefined
     && point.x >= view.left && point.x < view.right && point.y >= view.top && point.y < view.bottom;
@@ -113,8 +116,8 @@ export function holdPlace(scroller: HTMLElement, point: Point | undefined): () =
  * **必须在写 `--font-size` 的那条 insertion effect 之前调用**：同一组件里的 insertion effect
  * 按声明顺序跑，这里要先量到旧字号下的位置。贴底时不插手，由自动滚动钉住底部。
  */
-export function useWheelZoom(enabled: boolean, fontSizePx: number | undefined, { scrollEl }: AutoScrollPort): void {
-  const pointer = useRef<Point>();
+export function useWheelZoom(enabled: boolean, fontSizePx: number | undefined, reading: ReadingPort): void {
+  const pointer = useRef<Point & { at: number }>();
   const restore = useRef<() => void>();
 
   useLayoutEffect(() => {
@@ -126,18 +129,28 @@ export function useWheelZoom(enabled: boolean, fontSizePx: number | undefined, {
       // 拦在捕获阶段：不让滚动手势的监听把它当成「用户往上翻」而放掉跟随
       event.preventDefault();
       event.stopPropagation();
-      pointer.current = { x: event.clientX, y: event.clientY };
       const count = steps(event);
-      if (count !== 0) post({ type: "zoomFontSize", steps: count });
+      if (count === 0) return;
+      // 捕获阶段拦截后，轮次跳转和查找的手势监听收不到事件，主动结束旧定位。
+      reading.cancel();
+      pointer.current = { x: event.clientX, y: event.clientY, at: performance.now() };
+      post({ type: "zoomFontSize", steps: count });
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: false });
-    return () => window.removeEventListener("wheel", onWheel, { capture: true });
-  }, [enabled]);
+    return () => {
+      pointer.current = undefined;
+      window.removeEventListener("wheel", onWheel, { capture: true });
+    };
+  }, [enabled, reading]);
 
   useInsertionEffect(() => {
-    const el = scrollEl.current;
-    restore.current = el && !atBottom(bottomGap(el)) ? holdPlace(el, pointer.current) : undefined;
-  }, [fontSizePx, scrollEl]);
+    const el = reading.scrollEl.current;
+    const point = pointer.current;
+    // 手动改配置或收到其他窗口的字号更新时，不复用过期的滚轮位置。
+    if (enabled && el && point && performance.now() - point.at <= GESTURE_WINDOW_MS) {
+      restore.current = holdPlace(el, point);
+    }
+  }, [enabled, fontSizePx, reading]);
   useLayoutEffect(() => {
     restore.current?.();
     restore.current = undefined;

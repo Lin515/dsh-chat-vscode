@@ -60,6 +60,8 @@ console.log("wheelZoom: 滚轮折步数 ✓");
   const picture = { getBoundingClientRect: () => line };
   const scroller = {
     scrollTop: 500,
+    clientHeight: 600,
+    scrollHeight: 1118,
     contains: (node: unknown) => node === text || node === picture,
     getBoundingClientRect: () => box(50, 600),
     ownerDocument: {
@@ -81,8 +83,11 @@ console.log("wheelZoom: 滚轮折步数 ✓");
     restore();
     return scroller.scrollTop;
   };
-  assert.strictEqual(grow({ x: 30, y: 200 }, box(330, 20)), 640, "指针处的那个字回到原来的高度");
+  assert.strictEqual(grow({ x: 30, y: 200 }, box(330, 20)), 640, "只上翻 18px 也要让指针处的字回到原来的高度");
   assert.deepStrictEqual(picked, [4, 5], "停在文字末尾时认最后一个字");
+  scroller.scrollHeight = 1100;
+  assert.strictEqual(grow({ x: 30, y: 200 }, box(330, 20)), 500, "贴底时把位置交给自动跟随");
+  scroller.scrollHeight = 1600;
   assert.strictEqual(grow({ x: 30, y: 200 }, box(0, 0)), 500, "那段内容被换掉就不动");
   grow({ x: 30, y: 900 }, box(330, 26));
   assert.deepStrictEqual(asked[0], [200, 350], "指针不在对话区时按对话区中点");

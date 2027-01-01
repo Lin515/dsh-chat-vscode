@@ -65,13 +65,21 @@ const supervisor = {
   logLevel: "info",
 };
 
+// 离线预览没有扩展宿主，单独构建同一份字号规则，不纳入 dist 发布包。
+/** @type {import("esbuild").BuildOptions} */
+const previewFontZoom = {
+  entryPoints: ["src/shared/fontZoom.ts"],
+  outfile: "build/preview-font-zoom.js",
+  bundle: true,
+  format: "iife",
+  globalName: "previewFontZoom",
+};
+
+const builds = [host, webview, supervisor, previewFontZoom];
 if (watch) {
-  const ctxHost = await esbuild.context(host);
-  const ctxWeb = await esbuild.context(webview);
-  const ctxSupervisor = await esbuild.context(supervisor);
-  await Promise.all([ctxHost.watch(), ctxWeb.watch(), ctxSupervisor.watch()]);
+  await Promise.all(builds.map(async (options) => (await esbuild.context(options)).watch()));
   console.log("[dsh-chat] watching for changes...");
 } else {
-  await Promise.all([esbuild.build(host), esbuild.build(webview), esbuild.build(supervisor)]);
+  await Promise.all(builds.map((options) => esbuild.build(options)));
   console.log("[dsh-chat] build complete");
 }
