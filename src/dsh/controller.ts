@@ -258,7 +258,7 @@ import { acceptSessionStatus, decodeSessionStatus } from "./sessionStatus";
 import { orderSubagentEntries } from "./subagentOrder";
 import { buildSubagentTree } from "./subagentTree";
 import { dropLegacyUnreadState, loadUnreadSessionIds, writeUnreadSession } from "./unreadStore";
-import { bookmarkOf, forgetBookmarks, loadBookmarks, writeBookmark } from "./bookmarkStore";
+import { bookmarkedSessionIds, bookmarkOf, forgetBookmarks, loadBookmarks, writeBookmark } from "./bookmarkStore";
 import { isBlank, mergeWindowCache, WindowRestore, WorkspaceWindowStateStore, type SidebarSlot, type WindowCache, type WindowKind } from "./windowState";
 
 /**
@@ -6670,12 +6670,14 @@ export class ChatController implements vscode.Disposable {
   } {
     const active: SessionSummaryView[] = [];
     const archived: SessionSummaryView[] = [];
+    const bookmarked = bookmarkedSessionIds(this.state);
     for (const session of rows) {
       // unread 不落在行对象上（列表整份替换时行是新建的），按权威集合现算；
       // occupied 同理，按**当下这一刻**的绑定现算（不落进 `this.sessions`）
       const row: SessionSummaryView = {
         ...session,
         unread: this.unreadSessionIds.has(session.id),
+        bookmarked: bookmarked.has(session.id),
         occupied: this.isBlankShell(session.id) && this.occupiedBlank(session.id),
       };
       (this.archivedSessionIds.has(session.id) ? archived : active).push(row);
@@ -9232,6 +9234,7 @@ export class ChatController implements vscode.Disposable {
   private setBookmark(viewId: string, messageId: string, on: boolean): void {
     const scope = this.scopeOfView(viewId);
     if (!scope) return;
+    const marked = loadBookmarks(this.state, scope.sessionId).length > 0;
     if (on) {
       const message = scope.adapter?.snapshotMessages().find((item) => item.id === messageId);
       const bookmark = message && bookmarkOf(message, this.summaryOfSession(scope.sessionId)?.title, Date.now());
@@ -9244,6 +9247,8 @@ export class ChatController implements vscode.Disposable {
       type: "patch",
       patch: sessionPatch(this.sessionSource(scope), ["bookmarks"]),
     });
+    // 历史列表的小书签只看「有没有」：第一条与最后一条才重发
+    if (marked !== loadBookmarks(this.state, scope.sessionId).length > 0) this.emitSessionLists();
   }
 
   /**

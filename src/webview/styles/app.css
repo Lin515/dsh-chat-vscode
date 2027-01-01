@@ -5869,6 +5869,13 @@ textarea.composer-input {
   white-space: nowrap;
 }
 
+/* 有收藏的会话：时间后面一枚小书签，不与标题抢位置。 */
+.session-item-bookmark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--info);
+}
+
 /* 删除两步确认：首次点击后行内显示红色提示，取代时间文本 */
 .session-item-delete-hint {
   color: var(--error);

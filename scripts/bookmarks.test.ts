@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { MessageView, Segment } from "../src/shared/chat";
 import {
   BOOKMARK_KEY_PREFIX,
+  bookmarkedSessionIds,
   bookmarkOf,
   bookmarkPreview,
   forgetBookmarks,
@@ -72,6 +73,7 @@ try {
     storage.map.set(`${BOOKMARK_KEY_PREFIX}s1:坏`, entry("坏"));
     storage.map.set(`${BOOKMARK_KEY_PREFIX}s1:a:6`, null);
     assert.strictEqual(loadBookmarks(storage, "s1").length, 3, "形状不对的条目跳过");
+    assert.deepStrictEqual([...bookmarkedSessionIds(storage)].sort(), ["s1", "s10"], "有收藏的会话各算一次");
     writeBookmark(storage, "s1", "a:2", undefined);
     assert.strictEqual(loadBookmarks(storage, "s1").length, 2, "取消 = 删键");
     forgetBookmarks(storage, "s1");
@@ -124,7 +126,13 @@ try {
       .filter((value) => value !== undefined)
       .at(-1);
 
+    const listFlags = () => frames
+      .filter((item) => item.frame.type === "sessions")
+      .map((item) => (item.frame.sessions as { bookmarked?: boolean }[])[0]?.bookmarked);
     await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
+    assert.deepStrictEqual(listFlags(), [true], "第一条收藏让历史列表带上标记");
+    await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
+    assert.strictEqual(listFlags().length, 1, "已经有收藏时不重发列表");
     assert.deepStrictEqual(lastPatch(), [{ messageId: "a:1", preview: "第一条回答", ts: 100 }]);
     assert.strictEqual(
       (global.map.get(`${BOOKMARK_KEY_PREFIX}session-a:a:1`) as { title: string }).title,
@@ -140,6 +148,7 @@ try {
 
     adapter.snapshotMessages = () => [];
     await c.handle({ type: "setBookmark", messageId: "a:1", on: false }, "v1");
+    assert.deepStrictEqual(listFlags(), [true, false], "取消最后一条后标记消失");
     assert.deepStrictEqual(lastPatch(), [], "没加载进窗口的收藏也能取消");
 
     writeBookmark(global, "session-a", "a:1", { preview: "x", ts: 1, addedAt: 1 });

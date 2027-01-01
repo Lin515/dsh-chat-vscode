@@ -30,6 +30,7 @@ interface Harness {
   pendingPanelOpens: Map<string, string>;
   sessionCwds: Map<string, string>;
   sessions: [];
+  state: { keys(): string[] };
   log(message: string): void;
   snapshotFor(viewId: string): object;
   resumeRestoreHint(viewId: string): Promise<void>;
@@ -99,6 +100,7 @@ scope.workingDirectory = "/execution";
 c.scopes = new Map([["s1", scope]]);
 c.sessionCwds = new Map([["s1", "/creation"]]);
 c.sessions = [];
+c.state = { keys: () => [] };
 c.log = () => {};
 // 本夹具没有编辑器选区，只补齐构造器原本提供的自动引用协作者。
 c.selection = { executionWorldChanged() {}, replay() {} };

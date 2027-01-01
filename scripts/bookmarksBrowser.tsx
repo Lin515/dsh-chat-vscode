@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { MessageView } from "../src/shared/chat";
 import { BookmarksPanel } from "../src/webview/components/Bookmarks";
+import { HistoryPanel } from "../src/webview/components/History";
 import { Message } from "../src/webview/components/Message";
 import type { ReadingPort, RowTarget } from "../src/webview/readingPlacement";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
@@ -76,6 +77,15 @@ export async function run(): Promise<void> {
     check(last() === JSON.stringify({ type: "setBookmark", messageId: "a:1", on: false }), "列表里可直接取消");
     host.querySelector<HTMLElement>(".drawer-backdrop")!.click();
     check(closed === 1, "点遮罩关闭");
+    // ---- 历史列表的小标记 ----
+    const session = (id: string, bookmarked: boolean) => ({ id, title: id, updatedAt: 1, running: false, bookmarked });
+    show(<HistoryPanel sessions={[session("甲", true), session("乙", false)]} archivedSessions={[]} connected onClose={() => undefined} />);
+    const marks = [...host.querySelectorAll<HTMLElement>(".session-item-bookmark")];
+    check(
+      marks.length === 1 && marks[0].title === texts.sessionBookmarked
+        && marks[0].closest(".session-item")?.querySelector(".session-item-title")?.textContent === "甲",
+      "只有有收藏的对话带标记",
+    );
     flushSync(() => root.unmount());
   }
 

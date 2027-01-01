@@ -88,6 +88,16 @@ export function loadBookmarks(storage: UnreadStorage, sessionId: string): Bookma
   return found.sort((a, b) => a.turn - b.turn || a.part - b.part).map((entry) => entry.view);
 }
 
+/** 有收藏的会话 id：历史列表一次算全，不逐行扫键。 */
+export function bookmarkedSessionIds(storage: UnreadStorage): Set<string> {
+  const ids = new Set<string>();
+  for (const key of storage.keys()) {
+    const match = /^bookmark:(.+?):a:\d+(?::\d+)?$/.exec(key);
+    if (match && storage.get(key)) ids.add(match[1]);
+  }
+  return ids;
+}
+
 /** 记 / 取消一条收藏（取消 = `undefined`）。 */
 export function writeBookmark(
   storage: UnreadStorage,

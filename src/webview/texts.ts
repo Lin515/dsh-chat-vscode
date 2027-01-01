@@ -1272,6 +1272,8 @@ export interface Texts {
   /** 收藏：抽屉标题与顶栏 / 更多操作入口。 */
   bookmarks: string;
   bookmarksEmpty: string;
+  /** 历史列表里那枚小书签的悬停说明。 */
+  sessionBookmarked: string;
   bookmarkAdd: string;
   bookmarkRemove: string;
   bookmarkOpen: string;

@@ -25,7 +25,7 @@ import {
   writeHistoryViewPreference,
   type HistoryView,
 } from "../historyViewPreference";
-import { IconArchive, IconClose, IconMultiSelect, IconPlus, IconSearch, IconTrash, IconUnarchive } from "../icons";
+import { IconArchive, IconBookmark, IconClose, IconMultiSelect, IconPlus, IconSearch, IconTrash, IconUnarchive } from "../icons";
 import {
   allSelected,
   pruneSelection,
@@ -415,6 +415,16 @@ export function HistoryPanel({
                       ) : null}
                       {session.running ? `${texts.runningTag} · ` : ""}
                       {formatClock(session.updatedAt)}
+                      {session.bookmarked ? (
+                        <span
+                          className="session-item-bookmark"
+                          role="img"
+                          title={texts.sessionBookmarked}
+                          aria-label={texts.sessionBookmarked}
+                        >
+                          <IconBookmark size={10} filled />
+                        </span>
+                      ) : null}
                     </>
                   )}
                 </span>

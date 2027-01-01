@@ -918,6 +918,8 @@ export interface SessionSummaryView {
    * 收尾时兑现），打开会话即清除。会话在别处跑完、而本窗口从没打开过它，不算未读。
    */
   unread?: boolean;
+  /** 这条会话里有收藏的回答：历史列表画一枚小书签（见 `dsh/bookmarkStore.ts`）。 */
+  bookmarked?: boolean;
   blank?: boolean;
   /**
    * 这条**空壳**此刻正被本宿主的某个会话窗口当作用前会话（「在用」，不是独占）。
