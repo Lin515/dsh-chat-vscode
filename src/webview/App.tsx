@@ -13,6 +13,7 @@ import { ImagePreviewLayer } from "./components/Images";
 import { ContextMenuLayer } from "./components/ContextMenu";
 import { SelectionBarLayer } from "./components/SelectionBar";
 import { MoreActions } from "./components/MoreActions";
+import { ConversationMarkRow } from "./components/Rows";
 import { CopyFlashLayer } from "./components/CopyButton";
 import { FindBar } from "./components/FindBar";
 import { Message } from "./components/Message";
@@ -35,6 +36,7 @@ import {
   pendingPlacement,
   pendingVisible,
 } from "./pendingMessage";
+import { upcomingModelSwitch } from "./modelSwitch";
 import { attachDroppedFiles, attachPastedFiles, clipboardFiles, dragHasFiles } from "./attachIntake";
 import { createPastedImageSequence, visibleImageNames } from "./pastedImageNames";
 import { setImageCopyFailureScope } from "./imageCopyFailure";
@@ -1171,6 +1173,19 @@ export function App() {
     return rows;
   }, [state.messages, state.running, visibleEchoes]);
 
+  // Claude Code 样式：选了新模型立刻画切换分界（落点见 `modelSwitch.ts`）
+  const { shownRows, switchedModel } = useMemo(() => {
+    const upcoming = state.interfaceStyle === "claude-code"
+      ? upcomingModelSwitch(state, messageRows.map((row) => row.message))
+      : undefined;
+    if (!upcoming?.messageId) return { shownRows: messageRows, switchedModel: upcoming?.mark };
+    return {
+      shownRows: messageRows.map((row) =>
+        row.message.id === upcoming.messageId ? { ...row, message: { ...row.message, modelSwitch: upcoming.mark } } : row),
+      switchedModel: undefined,
+    };
+  }, [messageRows, state.interfaceStyle, state.modelChoice, state.modelInUse, state.model]);
+
   // 「下次输入时收起」：最新交互段保持运行中的呈现，直到普通输入进入待发送状态
   // 或开启下一轮。等待承认的普通输入回显出现就取消例外；失败回显、插话与排队输入不算。
   const deferredCollapseIds = useMemo(
@@ -1300,7 +1315,7 @@ export function App() {
                         {loadingEarlier ? texts.historyLoading : texts.historyMore}
                       </button>
                     ) : null}
-                    {messageRows.map((row) => (
+                    {shownRows.map((row) => (
                       <Message
                         // 有 rpcId 的用户消息（= 它换来的那行）与回显行**同一个 key**：
                         // 交接时 React 复用同一个 DOM 节点，不卸载重建（见 `messageRowKey`）
@@ -1343,6 +1358,7 @@ export function App() {
                         onInspectCall={inspectCall}
                       />
                     ))}
+                    {switchedModel ? <ConversationMarkRow mark={switchedModel} modelName={modelName} /> : null}
                     {/* Claude Code 样式：运行状态接在正文后面、跟着一起滚 */}
                     {state.interfaceStyle === "claude-code" && state.running && !pending ? (
                       <RunningLine state={state} inline />

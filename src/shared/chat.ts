@@ -1022,6 +1022,21 @@ export interface ModelSelectionView {
   acceptsImage?: boolean;
 }
 
+/** 一个模型的身份。 */
+export interface ModelRef {
+  provider: string;
+  model: string;
+}
+
+/**
+ * 用户在本窗口刚选的模型。它和「正在用的」不同时，Claude Code 样式立刻画切换分界；
+ * 真正用上以后由 `MessageView.modelSwitch` 接手（判据见 `webview/modelSwitch.ts`）。
+ */
+export interface ModelChoiceView extends ModelRef {
+  /** 已随某次发送提交给服务端（还没提交时，它只影响下一条消息）。 */
+  submitted: boolean;
+}
+
 /** 目标生命周期（`GoalSnapshot.phase` 词表，逐字取自 `dsh-goal`）。 */
 export type GoalPhase = "active" | "paused" | "blocked" | "complete";
 
@@ -1900,6 +1915,10 @@ export interface ChatState {
   agentPresetChoice?: "blank" | "history" | "locked";
   /** 编辑类节点的 diff 排版（对应 dshChat.diffLayout）。 */
   diffLayout?: DiffLayout;
+  /** 用户刚选的模型；没选过、或提交失败时缺席。 */
+  modelChoice?: ModelChoiceView;
+  /** 最近一次请求实际用的模型；还没发过请求时缺席。 */
+  modelInUse?: ModelRef;
   /** 聊天界面的样式（对应 dshChat.interfaceStyle）；缺席按默认外观。 */
   interfaceStyle?: InterfaceStyle;
   /**

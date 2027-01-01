@@ -525,6 +525,11 @@
   margin: calc(6 * var(--dp)) 0;
 }
 
+/* 刚选了新模型、还没发消息：画在对话末尾，左右与提问上方那条对齐。 */
+:root[data-look="claude-code"] .chat-list > .conversation-mark {
+  padding: calc(16 * var(--dp)) calc(14 * var(--dp)) calc(8 * var(--dp));
+}
+
 :root[data-look="claude-code"] .conversation-mark-line {
   display: flex;
   align-items: center;

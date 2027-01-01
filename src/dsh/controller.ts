@@ -8081,11 +8081,18 @@ export class ChatController implements vscode.Disposable {
     if (!this.client || !scope.pendingModel) return;
     const { provider, model, reasoningEffort } = scope.pendingModel;
     scope.pendingModel = undefined;
+    const choice = scope.modelChoice;
+    let accepted = false;
     try {
       await this.client.selectModel(scope.sessionId, provider, model, reasoningEffort);
+      accepted = true;
     } catch (error) {
       this.log(`[model] 应用模型选择失败：${this.describeError(error)}`);
     }
+    // 等待期间用户又选了别的：那一笔有自己的去留
+    if (!choice || scope.modelChoice !== choice) return;
+    scope.modelChoice = accepted ? { ...choice, submitted: true } : undefined;
+    this.deliver(scope.sessionId, { type: "patch", patch: sessionPatch(this.sessionSource(scope), ["modelChoice"]) });
   }
 
   /**
@@ -12429,9 +12436,10 @@ export class ChatController implements vscode.Disposable {
           contextWindow: scope.pendingModel.contextWindow,
           acceptsImage: scope.pendingModel.acceptsImage,
         };
+        scope.modelChoice = { provider: message.provider, model: message.model, submitted: false };
         this.deliver(scope.sessionId, {
       type: "patch",
-      patch: sessionPatch(this.sessionSource(scope), ["model"]),
+      patch: sessionPatch(this.sessionSource(scope), ["model", "modelChoice"]),
     });
         // **空壳会话当场提交**（`session/selectModel`）：它说不上「本轮」，延迟到下次发送
         // 没有任何好处，反倒会把选择丢掉——走去别的会话再点「+」会**复用**这条还没用过的

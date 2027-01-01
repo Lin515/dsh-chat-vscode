@@ -10,13 +10,15 @@ import assert from "node:assert";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SessionAdapter } from "../src/dsh/adapter";
-import type { InterfaceStyle, MessageView, Segment } from "../src/shared/chat";
+import type { ChatState, InterfaceStyle, MessageView, ModelRef, Segment } from "../src/shared/chat";
 import type { HostToWebview } from "../src/shared/ipc";
 import { Message } from "../src/webview/components/Message";
+import { upcomingModelSwitch } from "../src/webview/modelSwitch";
 import { TextsContext, dictionaryFor } from "../src/webview/texts";
 
 function harness() {
   const messages: MessageView[] = [];
+  const inUse: (ModelRef | undefined)[] = [];
   const adapter = new SessionAdapter((original) => {
     const frame = structuredClone(original) as HostToWebview;
     if (frame.type === "messages/reset") messages.splice(0, messages.length, ...frame.messages);
@@ -24,9 +26,9 @@ function harness() {
       const index = messages.findIndex((message) => message.id === frame.message.id);
       if (index < 0) messages.push(frame.message);
       else messages[index] = frame.message;
-    }
+    } else if (frame.type === "patch" && "modelInUse" in frame.patch) inUse.push(frame.patch.modelInUse);
   });
-  return { adapter, messages };
+  return { adapter, messages, inUse };
 }
 
 const T = Date.now();
@@ -61,8 +63,9 @@ const events = [
   start(14, 3), user(15, "三"), context(16, "b"), answer(17, 3, "b"), end(18, 3),
 ];
 {
-  const { adapter, messages } = harness();
+  const { adapter, messages, inUse } = harness();
   for (const item of events) adapter.applyEvent(item);
+  assert.deepStrictEqual(inUse.map((entry) => entry?.model), ["a", "b"], "只在真正换了的时候报「正在用的」，选择本身不算");
   assert.deepStrictEqual(marksIn(messages), ["u:15>b"], "只有真正换了模型的那一轮有分界");
 
   const replay = harness();
@@ -71,6 +74,8 @@ const events = [
     records: events.map((item) => ({ type: "event", event: item })),
   } as never);
   assert.deepStrictEqual(marksIn(replay.messages), ["u:15>b"], "重载窗口后分界还在同一处");
+  assert.strictEqual(replay.inUse.at(-1)?.model, "b", "重放是静默的，结束后要补报正在用的模型");
+  assert.strictEqual(replay.adapter.stickyState().modelInUse?.model, "b", "首帧快照也读得到");
 }
 console.log("conversationMark: 轮间换模型挂在提问上，来回选不算，重放一致 ✓");
 
@@ -83,6 +88,37 @@ console.log("conversationMark: 轮间换模型挂在提问上，来回选不算�
   assert.strictEqual(marksIn(messages)[0], "a:1#a", "中途换的线画在它发生的位置");
 }
 console.log("conversationMark: 轮次中途换模型画在原位 ✓");
+
+// 刚选、还没用上：立刻在末尾画；发出去后挂到那条提问上；用上了就交给宿主记下的那条
+{
+  const ref = (model: string) => ({ provider: "p", model });
+  const at = (choice: string | undefined, submitted: boolean, rows: MessageView[], inUse: string | null = "a", current = choice) =>
+    upcomingModelSwitch({
+      modelChoice: choice ? { ...ref(choice), submitted } : undefined,
+      modelInUse: inUse ? ref(inUse) : undefined,
+      model: current ? { ...ref(current), label: current } : undefined,
+    } as Pick<ChatState, "modelChoice" | "modelInUse" | "model">, rows);
+  const mark = { kind: "model", ...ref("b") };
+  const ask: MessageView = { id: "u:1", role: "user", ts: T, text: "问", segments: [] };
+  const reply: MessageView = { id: "a:1", role: "assistant", ts: T, segments: [{ kind: "text", id: "t", text: "答" }] };
+  const next: MessageView = { ...ask, id: "u:2" };
+  const shell: MessageView = { id: "a:2", role: "assistant", ts: T, streaming: true, segments: [] };
+
+  assert.deepStrictEqual(at("b", false, [ask, reply]), { mark }, "选完立刻画在末尾");
+  assert.strictEqual(at("a", false, [ask, reply]), undefined, "换回原来的就没有了");
+  assert.strictEqual(at(undefined, false, [ask, reply], "a", "b"), undefined, "不是用户在这里选的（如退回部署默认）不画");
+  assert.strictEqual(at("b", true, [ask, reply], "a", "c"), undefined, "别处又换成了第三个，旧选择不再画");
+  assert.strictEqual(at("b", true, [], null), undefined, "还没发过请求的新会话不画");
+  assert.deepStrictEqual(at("b", false, [ask, reply, next, shell]), { mark }, "等回答时才选的，不算在已发出的那条提问上");
+  assert.deepStrictEqual(at("b", false, [ask, reply, { ...next, sendState: "sending" }]), { mark, messageId: "u:2" }, "发出去的那一刻就挂到提问上");
+  assert.deepStrictEqual(at("b", true, [ask, reply, next, shell]), { mark, messageId: "u:2" }, "请求还没开始时留在提问上");
+  assert.strictEqual(
+    at("b", true, [ask, reply, { ...next, modelSwitch: { kind: "model", ...ref("b") } }, shell]), undefined,
+    "宿主已记下同一条时不重复",
+  );
+  assert.strictEqual(at("b", true, [ask, reply, next, shell], "b"), undefined, "用上以后不再画");
+}
+console.log("conversationMark: 选完立刻画、发出后不跳、用上后不重复 ✓");
 
 // 压缩：带上摘要正文
 {

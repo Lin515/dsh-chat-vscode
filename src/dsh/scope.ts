@@ -1,6 +1,7 @@
 import type {
   ChatState,
   JobItemView,
+  ModelChoiceView,
   ModelSelectionView,
   QueuedMessageView,
   ScheduleItemView,
@@ -251,6 +252,8 @@ export class SessionScope {
   model: ModelSelectionView | undefined;
   /** UI 切换模型时只记到这里，下次发送前才真正 selectModel（与旧单值同机制）。 */
   pendingModel: ModelSelectionView | undefined;
+  /** 用户刚选的模型（只供界面画切换分界，见 `ModelChoiceView`）；换域即清。 */
+  modelChoice: ModelChoiceView | undefined;
 
   /** 粘性投影值：上下文构成 / 会话统计 / 全日志用量 / 轮次导航 / 图片准入。 */
   contextBreakdown: ChatState["contextBreakdown"];

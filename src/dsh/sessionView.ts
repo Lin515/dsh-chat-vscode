@@ -86,6 +86,8 @@ export interface SessionView {
   contextWindow?: ChatState["contextWindow"];
   contextOccupancy?: ChatState["contextOccupancy"];
   lastSpeed?: ChatState["lastSpeed"];
+  modelChoice?: ChatState["modelChoice"];
+  modelInUse?: ChatState["modelInUse"];
   fileKinds?: ChatState["fileKinds"];
   hasMoreHistory: ChatState["hasMoreHistory"];
   historyLoading: ChatState["historyLoading"];
@@ -151,6 +153,8 @@ export const SESSION_VIEW_KEYS = [
   "contextWindow",
   "contextOccupancy",
   "lastSpeed",
+  "modelChoice",
+  "modelInUse",
   "fileKinds",
   "hasMoreHistory",
   "historyLoading",
@@ -278,6 +282,12 @@ export const SESSION_FIELDS = {
   },
   lastSpeed: {
     read: (source) => source.lastSpeed?.() as SessionView["lastSpeed"],
+  },
+  modelChoice: {
+    read: (source) => source.modelChoice?.() as SessionView["modelChoice"],
+  },
+  modelInUse: {
+    read: (source) => source.modelInUse?.() as SessionView["modelInUse"],
   },
   fileKinds: {
     read: (source) => source.fileKinds?.() as SessionView["fileKinds"],
@@ -516,6 +526,8 @@ export function sessionSourceOf(
     contextWindow: () => adapter?.stickyState().contextWindow,
     contextOccupancy: () => adapter?.stickyState().contextOccupancy,
     lastSpeed: () => adapter?.stickyState().lastSpeed,
+    modelChoice: () => scope?.modelChoice,
+    modelInUse: () => adapter?.stickyState().modelInUse,
     fileKinds: () => adapter?.fileKindsState(),
     hasMoreHistory: () => adapter?.hasMoreHistory(),
     historyLoading: () => scope?.historyLoading,

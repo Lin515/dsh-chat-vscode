@@ -9,6 +9,7 @@ import type {
   InjectedSourceView,
   InjectedView,
   MessageView,
+  ModelRef,
   ModelSelectionView,
   QuestionAnswerView,
   QuestionItemView,
@@ -787,7 +788,7 @@ export class SessionAdapter {
    */
   private readonly turnMetrics = new Map<string, { decodeMs: number; decodeTokens: number; ttftMs?: number }>();
   /** 最近一次请求实际用的模型（见 `noteModelInUse`）；随消息流一起重建。 */
-  private modelInUse: { provider: string; model: string } | undefined;
+  private modelInUse: ModelRef | undefined;
   /**
    * 当前活跃 attempt 的 turn/step。
    *
@@ -1357,11 +1358,12 @@ export class SessionAdapter {
   }
 
   /**
-   * 会话内的粘性显示值：上下文窗口 / 占用 / 速度。
+   * 会话内的粘性显示值：上下文窗口 / 占用 / 速度 / 正在用的模型。
    * 控制器的首帧快照要带上它们，否则 webview 重载后这些数字会消失到下一轮才有。
    */
-  stickyState(): Pick<ChatState, "contextWindow" | "contextOccupancy" | "lastSpeed"> {
+  stickyState(): Pick<ChatState, "contextWindow" | "contextOccupancy" | "lastSpeed" | "modelInUse"> {
     return {
+      modelInUse: this.modelInUse,
       contextWindow: this.contextWindow,
       contextOccupancy: this.contextOccupancy,
       lastSpeed: this.lastSpeed,
@@ -1506,7 +1508,7 @@ export class SessionAdapter {
       // hasMore 再重折，重折里结算的 todo 行才会用上这次开窗的事实。
       this.hasMore = Boolean(frame.hasMore);
       this.refold();
-      this.emit({ type: "patch", patch: { hasMoreHistory: this.hasMore } });
+      this.emit({ type: "patch", patch: { hasMoreHistory: this.hasMore, modelInUse: this.modelInUse } });
       // 中途挂上时那份「正在长的块」：服务端不会重发 `start` 帧，进行中的内容只在
       // 开帧的 `assistantStream.activeAttempt` 里。必须在下面的 `running` 帧与
       // `messages/reset` **之前**折回模型（重放期间静默，见 replayActiveAttempt）。
@@ -1750,7 +1752,7 @@ export class SessionAdapter {
     // 没有新事件、但 hasMore 刚翻成 false：官方 TodoRow 会随会话快照重新求差异，
     // 这里对成功的待办行做同样的定点重算（只发真正变了的段，不触发整体重折）。
     else if (this.projectedHasMore !== this.hasMore) this.refreshTodoChanges();
-    this.emit({ type: "patch", patch: { hasMoreHistory: this.hasMore } });
+    this.emit({ type: "patch", patch: { hasMoreHistory: this.hasMore, modelInUse: this.modelInUse } });
     if (changed) {
       this.emit({ type: "messages/reset", messages: this.messages });
       // 重折期间攒下的承认通知在这时补发（重折里落位帧被压住，见 `notifyAdmitted`）
@@ -3205,8 +3207,14 @@ export class SessionAdapter {
   private noteModelInUse(provider: unknown, model: unknown, event: { seq: number; time: number }): void {
     if (typeof provider !== "string" || typeof model !== "string") return;
     const previous = this.modelInUse;
+    if (previous?.provider === provider && previous.model === model) return;
     this.modelInUse = { provider, model };
-    if (!previous || (previous.provider === provider && previous.model === model)) return;
+    // 先落分界、再报「正在用的」：界面按后者撤掉刚选模型时先画的那条，两条接得上、不闪
+    if (previous) this.markModelSwitch(provider, model, event);
+    this.emit({ type: "patch", patch: { modelInUse: this.modelInUse } });
+  }
+
+  private markModelSwitch(provider: string, model: string, event: { seq: number; time: number }): void {
     const mark = { kind: "model", provider, model } as const;
     const assistant = this.currentAssistantMessage();
     const prompt = assistant ? this.messages[this.messages.indexOf(assistant) - 1] : undefined;

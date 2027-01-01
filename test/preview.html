@@ -501,6 +501,21 @@
                 });
               }, 0);
             }
+            // 选模型：与宿主 `setModel` 同形回帧（胶囊立即换，正在用的仍是原来那个）
+            if (message && message.type === "setModel") {
+              setTimeout(function () {
+                const state = window.__buildState();
+                const option = state.models.flatMap((group) => group.models).find((entry) => entry.id === message.model);
+                window.__push({
+                  type: "patch",
+                  patch: {
+                    model: { ...state.model, provider: message.provider, model: message.model, label: option ? option.name : message.model, reasoningEffort: message.reasoningEffort || state.model.reasoningEffort },
+                    modelChoice: { provider: message.provider, model: message.model, submitted: false },
+                  },
+                });
+              }, 0);
+              return;
+            }
             if (message && message.type === "acknowledgeNotification") {
               // 确认的回帧：宿主处理完把权威镜像推回来（界面自己不删列表）
               setTimeout(function () {
@@ -1344,6 +1359,7 @@
               ]
             }
           ],
+          modelInUse: { provider: "deepseek-official", model: "deepseek-flash" },
           model: {
             provider: "deepseek-official",
             model: "deepseek-flash",

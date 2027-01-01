@@ -478,6 +478,16 @@ console.log("blankSessionReuse: 点「+」之后第一条消息发给谁（驱�
     [{ sessionId: client.rows[0].sessionId, provider: "prov", model: "model-2" }],
     "下一次发送之前才提交（老口径不变）",
   );
+
+  // 界面画切换分界要的那份事实：选中即有，发送时转为已提交；提交失败就撤掉，不谎报已切换
+  const sessionId = client.rows[0].sessionId;
+  const choice = () => (c.scopes.get(sessionId) as { modelChoice?: unknown }).modelChoice;
+  assert.deepStrictEqual(choice(), { provider: "prov", model: "model-2", submitted: true }, "随发送提交");
+  await c.handle({ type: "setModel", provider: "prov", model: "model-3" }, "v1");
+  assert.deepStrictEqual(choice(), { provider: "prov", model: "model-3", submitted: false }, "选中即记下");
+  client.selectModel = async () => { throw new Error("offline"); };
+  await sendMessage(c, "v1", "第三条消息");
+  assert.strictEqual(choice(), undefined, "服务端没收下这次选择，不再提示已切换");
 }
 
 // ---------- 九、已经在一条空壳上时再点「+」：**完全 no-op** ----------
