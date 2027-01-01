@@ -62,8 +62,8 @@ try {
 
     const storage = memento();
     const entry = (preview: string) => ({ preview, ts: 1, addedAt: 1 });
-    for (const id of ["a:10", "a:2:2", "a:2"]) writeBookmark(storage, "s1", id, entry(id));
-    writeBookmark(storage, "s10", "a:1", entry("别的会话"));
+    for (const id of ["a:10", "a:2:2", "a:2"]) await writeBookmark(storage, "s1", id, entry(id));
+    await writeBookmark(storage, "s10", "a:1", entry("别的会话"));
     assert.deepStrictEqual(
       loadBookmarks(storage, "s1").map((item) => item.messageId),
       ["a:2", "a:2:2", "a:10"],
@@ -74,9 +74,9 @@ try {
     storage.map.set(`${BOOKMARK_KEY_PREFIX}s1:a:6`, null);
     assert.strictEqual(loadBookmarks(storage, "s1").length, 3, "形状不对的条目跳过");
     assert.deepStrictEqual([...bookmarkedSessionIds(storage)].sort(), ["s1", "s10"], "有收藏的会话各算一次");
-    writeBookmark(storage, "s1", "a:2", undefined);
+    await writeBookmark(storage, "s1", "a:2", undefined);
     assert.strictEqual(loadBookmarks(storage, "s1").length, 2, "取消 = 删键");
-    forgetBookmarks(storage, "s1");
+    await forgetBookmarks(storage, "s1");
     assert.deepStrictEqual(storage.keys(), [`${BOOKMARK_KEY_PREFIX}s10:a:1`], "只清被删会话自己的键");
 
     const corrupt = memento();
@@ -139,6 +139,19 @@ try {
     const listFlags = () => frames
       .filter((item) => item.frame.type === "sessions")
       .map((item) => (item.frame.sessions as { bookmarked?: boolean }[])[0]?.bookmarked);
+    const { nativeErrors } = await import("./vscodeTestStub");
+    const update = global.update;
+    const failBookmarks = async (key: string, value: unknown) => {
+      if (key.startsWith(BOOKMARK_KEY_PREFIX)) throw new Error("storage offline");
+      await update(key, value);
+    };
+    global.update = failBookmarks;
+    await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
+    assert.deepStrictEqual(nativeErrors.splice(0), ["Failed to save bookmark changes: storage offline"]);
+    assert.strictEqual(lastPatch(), undefined, "收藏失败不回成功帧");
+    assert.deepStrictEqual(listFlags(), [], "收藏失败不点亮历史标记");
+    global.update = update;
+
     await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
     assert.deepStrictEqual(listFlags(), [true], "第一条收藏让历史列表带上标记");
     await c.handle({ type: "setBookmark", messageId: "a:1", on: true }, "v1");
@@ -157,14 +170,29 @@ try {
     assert.strictEqual(loadBookmarks(global, "session-a").length, 1, "生成中、不存在的消息与未绑窗口都不写");
 
     adapter.snapshotMessages = () => [];
+    global.update = failBookmarks;
+    await c.handle({ type: "setBookmark", messageId: "a:1", on: false }, "v1");
+    assert.deepStrictEqual(nativeErrors.splice(0), ["Failed to save bookmark changes: storage offline"]);
+    assert.strictEqual(lastPatch()?.length, 1, "取消失败仍显示原收藏");
+    global.update = update;
     await c.handle({ type: "setBookmark", messageId: "a:1", on: false }, "v1");
     assert.deepStrictEqual(listFlags(), [true, false], "取消最后一条后标记消失");
     assert.deepStrictEqual(lastPatch(), [], "没加载进窗口的收藏也能取消");
 
-    writeBookmark(global, "session-a", "a:1", { preview: "x", ts: 1, addedAt: 1 });
+    await writeBookmark(global, "session-a", "a:1", { preview: "x", ts: 1, addedAt: 1 });
     c.viewSessions.delete("v1");
     await c.deleteSession("session-a");
     assert.deepStrictEqual(loadBookmarks(global, "session-a"), [], "删除会话时一并清掉");
+
+    c.sessions = [{ id: "session-b", title: "会话乙", updatedAt: 2, running: false }];
+    for (const id of ["a:1", "a:2"]) {
+      await writeBookmark(global, "session-b", id, { preview: "x", ts: 1, addedAt: 1 });
+    }
+    global.update = failBookmarks;
+    await c.deleteSession("session-b");
+    assert.deepStrictEqual(c.sessions, [], "清理失败不撤销会话删除");
+    assert.deepStrictEqual(nativeErrors.splice(0), ["Failed to clear bookmarks for the deleted session: storage offline"],
+      "同一会话多条收藏清理失败只提示一次");
   }
   console.log("bookmarks: 宿主写入、回帧、快照与删除清理 ✓");
 

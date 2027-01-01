@@ -6802,7 +6802,6 @@ export class ChatController implements vscode.Disposable {
     // 删掉的会话在未读账上也不该留一条：`deletedSessionIds` 让它从列表里永远消失（连归档
     // 列表都不进），那条旗标就成了永远不会被清掉的死重量（真机 globalState 里见过实例）。
     this.setSessionUnread(sessionId, false);
-    forgetBookmarks(this.state, sessionId);
     this.leftGeneratingSessionIds.delete(sessionId);
     // 状态账本同理：这条会话不可能再出现在任何目录里
     this.subagentRunning.delete(sessionId);
@@ -6811,6 +6810,11 @@ export class ChatController implements vscode.Disposable {
     this.clearSubagentOrder(sessionId);
     this.emitSessionLists();
     this.redeliverSubagentTrees();
+    try {
+      await forgetBookmarks(this.state, sessionId);
+    } catch (error) {
+      this.reportError(vscode.l10n.t("Failed to clear bookmarks for the deleted session"), error);
+    }
     if (!removed) {
       this.log(
         `[sessions] 会话 ${sessionId} 的日志目录已不存在，已从列表中移除（服务端内存中的副本仍存活到 dsh 进程退出）`,
@@ -9231,17 +9235,21 @@ export class ChatController implements vscode.Disposable {
    *
    * 取消不要求消息在窗口里：收藏抽屉里列着的可能是还没加载的早先回答。
    */
-  private setBookmark(viewId: string, messageId: string, on: boolean): void {
+  private async setBookmark(viewId: string, messageId: string, on: boolean): Promise<void> {
     const scope = this.scopeOfView(viewId);
     if (!scope) return;
     const marked = loadBookmarks(this.state, scope.sessionId).length > 0;
+    let bookmark: ReturnType<typeof bookmarkOf>;
     if (on) {
       const message = scope.adapter?.snapshotMessages().find((item) => item.id === messageId);
-      const bookmark = message && bookmarkOf(message, this.summaryOfSession(scope.sessionId)?.title, Date.now());
+      bookmark = message && bookmarkOf(message, this.summaryOfSession(scope.sessionId)?.title, Date.now());
       if (!bookmark) return;
-      writeBookmark(this.state, scope.sessionId, messageId, bookmark);
-    } else {
-      writeBookmark(this.state, scope.sessionId, messageId, undefined);
+    }
+    try {
+      await writeBookmark(this.state, scope.sessionId, messageId, bookmark);
+    } catch (error) {
+      this.reportError(vscode.l10n.t("Failed to save bookmark changes"), error);
+      return;
     }
     this.deliver(scope.sessionId, {
       type: "patch",
@@ -12672,7 +12680,7 @@ export class ChatController implements vscode.Disposable {
         break;
 
       case "setBookmark":
-        this.setBookmark(viewId, message.messageId, message.on);
+        await this.setBookmark(viewId, message.messageId, message.on);
         break;
 
       case "loadMore":

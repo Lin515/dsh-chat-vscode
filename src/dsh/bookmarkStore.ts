@@ -104,19 +104,18 @@ export function bookmarkedSessionIds(storage: UnreadStorage): Set<string> {
 }
 
 /** 记 / 取消一条收藏（取消 = `undefined`）。 */
-export function writeBookmark(
+export async function writeBookmark(
   storage: UnreadStorage,
   sessionId: string,
   messageId: string,
   bookmark: StoredBookmark | undefined,
-): void {
-  void storage.update(`${sessionPrefix(sessionId)}${messageId}`, bookmark);
+): Promise<void> {
+  await storage.update(`${sessionPrefix(sessionId)}${messageId}`, bookmark);
 }
 
-/** 会话被删除时清掉它的全部收藏。 */
-export function forgetBookmarks(storage: UnreadStorage, sessionId: string): void {
+/** 同批提交所有删除；任一写入失败由宿主统一提示一次。 */
+export async function forgetBookmarks(storage: UnreadStorage, sessionId: string): Promise<void> {
   const prefix = sessionPrefix(sessionId);
-  for (const key of [...storage.keys()]) {
-    if (key.startsWith(prefix)) void storage.update(key, undefined);
-  }
+  const keys = storage.keys().filter((key) => key.startsWith(prefix));
+  await Promise.all(keys.map(async (key) => storage.update(key, undefined)));
 }
