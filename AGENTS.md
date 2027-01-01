@@ -33,7 +33,7 @@
 
 ## 构建与验证
 
-常规改动运行 `npm run typecheck`、`npm test`、`npm run build`，不启动真实 DSH、不发送真实消息。
+常规改动运行 `npm run typecheck`、`npm test`、`npm run build`，不启动真实 DSH、不发送真实消息。PR 与推到 master 的提交由 `.github/workflows/checks.yml` 在 Linux 与 Windows 上自动跑同样三项。
 
 - **未经用户当次明确批准，禁止运行消耗模型 token 的 smoke、探针或 e2e。** 即使用户要求验证，默认也只跑上述三项。需要重验证时先说明脚本、必要性与预计耗时；一次批准只对应一次运行。
 - 连接链路改动才考虑 `npm run smoke`；plan / goal / subagent / 工具行 / 队列 / 投影契约改动才考虑对应探针，获批后改前、改后取基线。`command-e2e` 可用于 plan / goal / subagent / 工具行基线。纯界面、文案、样式不跑这些探针。
@@ -85,5 +85,5 @@
 | `tsconfig*.json` | 宿主、webview 与脚本的类型检查范围 |
 | `src/`、`scripts/`、`test/` | 源码、工具与测试夹具；各目录 README 提供分层导航 |
 | `docs/` | 长期主题设计、契约、兼容与验证边界；入口见[文档导航](<docs/README.md>) |
-| `media/`、`.vscode/`、`.github/` | 品牌资源、调试配置与发布流程 |
+| `media/`、`.vscode/`、`.github/` | 品牌资源、调试配置、自动检查与发布流程 |
 | `.agent/` | 临时脚本、报告与任务材料，不作为长期文档 |

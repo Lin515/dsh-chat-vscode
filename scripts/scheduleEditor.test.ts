@@ -16,6 +16,7 @@
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
  */
 import assert from "node:assert";
+import { mock } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ScheduleItemView, ScheduleProjectView, SessionSummaryView } from "../src/shared/chat";
@@ -220,8 +221,10 @@ for (const kind of ["at", "after"] as const) {
     assert.equal(controls.runHeld, false);
     const secondsOnly = { ...state.draft, timing: { ...state.draft.timing, time: state.draft.timing.time.slice(0, 8) } };
     assert.equal(scheduleEditorStateDirty({ ...state, draft: secondsOnly }), false, "时间控件的整秒文本与目录投影一致");
+    // UTC+13、UTC+14 的原日期已经是次日，必须选不同于草稿的日期。
+    const changedDate = state.draft.timing.date === "2026-11-07" ? "2026-11-08" : "2026-11-07";
     for (const timing of [
-      { ...state.draft.timing, date: "2026-11-07" },
+      { ...state.draft.timing, date: changedDate },
       { ...state.draft.timing, time: "00:01:02" },
       { ...state.draft.timing, timeZone: state.draft.timing.timeZone === "UTC" ? "Asia/Shanghai" : "UTC" },
     ]) {
@@ -606,7 +609,10 @@ function buttonTag(html: string, aria: string): string {
   // 规则自己的时区读（官方 recordTimeZone → DeliveryHistory）。两处曾共用 storedZoneOf，
   // 列表会给读者看规则时区的钟点，rrule 又会丢掉 DTSTART 的 TZID。
   {
-    const instant = Date.UTC(new Date().getFullYear(), 5, 15, 12, 0, 0); // 本年度内，避免跨年带年份
+    // 固定「现在」：时间戳不在今年时会带上年份，而元旦前后同一刻在设备时区与东京可能分属两年。
+    using clock = mock.timers;
+    clock.enable({ apis: ["Date"], now: Date.parse("2026-06-20T00:00:00Z") });
+    const instant = Date.UTC(2026, 5, 15, 12, 0, 0);
     const iso = new Date(instant).toISOString();
     const stampIn = (zone?: string): string =>
       new Intl.DateTimeFormat("en", {

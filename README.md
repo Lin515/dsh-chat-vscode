@@ -203,7 +203,7 @@ npm run build
 - 无协议版本协商；当前核对基准与兼容边界见 [dsh-compat.md](docs/dsh-compat.md)。
 - 接入桌面端内置服务依赖桌面端与 `dsh-client-connection` 的内部实现（凭据记录、`dsh-desktop-host` 的入口与 spawn 形态），已登记在 [dsh-compat.md](docs/dsh-compat.md)，随官方版本对拍。
 - 停止刻意采用「摘空队列 → cancel → 按原序重发」：历史实测中只 cancel 不可靠地接续队列。
-- 生成中的正文会重建 DOM，点击文件链接可能被增量刷新吞掉；轮次结束后再点。后台任务的 ANSI 着色与部分官方统计展示尚未实现。
+- 后台任务的 ANSI 着色与部分官方统计展示尚未实现。
 - 自动化任务：会话头部的提醒时钟、`schedule_create` 的对话卡片与「活跃指示」尚未实现；本扩展对 `cron` 显示规范表达式本身，不渲染官方那句自然语言描述。删除是硬删（执行记录一并消失），且不会取消已经在途的那一次投递。手动创建、立即运行、暂停恢复与目标编辑需要服务端 0.2.2-rc.1 及以上；更老的服务端只保留查看、改时间与删除。
 - 拖放受 VS Code iframe 门控与字节通道限制；其它平台的大文件请用回形针，目录请用 `@`。
 - 面板恢复依赖 VS Code 工作区缓存与 `window.restoreWindows`。
@@ -416,7 +416,7 @@ Use `npm run preview` for the webview and `npm run package` for a VSIX. Smoke te
 - No protocol version negotiation; see [dsh-compat.md](docs/dsh-compat.md) for the current checked baseline and compatibility boundaries.
 - Attaching to the desktop app's built-in service relies on internal implementations of the app and of `dsh-client-connection` (the credential record, and the `dsh-desktop-host` entry and spawn shape); they are registered in [dsh-compat.md](docs/dsh-compat.md) and checked against new upstream versions.
 - Stop intentionally drains the queue, cancels and resends in order: historical probes did not reliably resume queued work after a bare cancel.
-- Streaming text rebuilds its DOM, so an incremental update may swallow a file-link click; retry after the turn ends. ANSI coloring for background jobs and some upstream statistics remain unimplemented.
+- ANSI coloring for background jobs and some upstream statistics remain unimplemented.
 - Scheduled tasks: the session-header reminder clock, the `schedule_create` conversation card and its activity indicator are not implemented; `cron` is shown as the expression itself rather than as the upstream natural-language description. Deletion is hard (execution records go with it) and does not cancel a delivery already in flight. Manual creation, run now, pause/resume and retargeting require host 0.2.2-rc.1 or newer; older hosts keep viewing, rescheduling and deletion only.
 - Drops are constrained by VS Code's iframe gate and the byte channel. On other platforms, use the paperclip for large files and `@` for folders.
 - Panel restoration depends on VS Code's workspace cache and `window.restoreWindows`.

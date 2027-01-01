@@ -1,7 +1,7 @@
 /** 在离线 DOM 内驱动生产 ScheduleEditor，自带几何夹具，不读取宿主或真实数据。 */
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { scheduleChangeFromDraft, scheduleCreateDraft, zonedWallClock, type ScheduleTimingDraft } from "../src/shared/schedule";
+import { scheduleChangeFromDraft, scheduleCreateDraft, type ScheduleTimingDraft } from "../src/shared/schedule";
 import { ScheduleEditor } from "../src/webview/components/ScheduleEditor";
 import { attachEscapeFallback, ESC_LAYER, registerEscapeLayer } from "../src/webview/escapeOwner";
 import { revealClockOption } from "../src/webview/schedulePickerSurface";
@@ -136,8 +136,7 @@ export async function run(): Promise<void> {
     locale = "zh";
     seed({ repeat: "once", date: "", timeZone: "Pacific/Kiritimati" });
     click(dateTrigger());
-    const today = zonedWallClock(new Date().toISOString(), draft.timing.timeZone).slice(0, 10);
-    equals(element('[aria-current="date"]').textContent, String(Number(today.slice(8))), "空日期面板标记所选时区的今天");
+    equals(element('[aria-current="date"]').textContent, "1", "空日期面板按所选时区标记元旦，而非 UTC 的 12 月 31 日");
     equals(element("[role=columnheader]").textContent, "周一", "中文日历周起点与每周的星期顺序一致");
     equals(dialog().getAttribute("aria-label"), "日期", "日期对话框使用中文词典");
     flushSync(() => outside.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
