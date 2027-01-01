@@ -9,6 +9,8 @@
 |---|---|---|
 | `src/` 根 | 扩展宿主（VS Code 扩展进程） | 扩展入口与 webview 面板宿主 |
 | `src/dsh/` | 扩展宿主（Node 环境，可用 `vscode` 与 Node API） | dsh 协议适配、会话控制器、supervisor 连接链路 → [src/dsh/README.md](dsh/README.md) |
+| `src/controlPanel/` | 扩展宿主（VS Code 扩展进程） | 控制面板宿主：共享设置校验/写回、视图状态、CSP 与单例标签页 → [src/controlPanel/README.md](controlPanel/README.md) |
+| `src/controlPanelUi/` | webview（独立浏览器 bundle） | 控制面板界面（`dist/controlPanel.js` / `dist/controlPanel.css`）→ [src/controlPanelUi/README.md](controlPanelUi/README.md) |
 | `src/shared/` | 宿主与 webview **两边共用**（纯函数、不碰 `vscode` 也不碰 DOM） | 视图模型类型、线上帧协议、宿主界面共用的折叠算法 → [src/shared/README.md](shared/README.md) |
 | `src/supervisor/` | 独立守护进程（由扩展以 `dist/supervisor.js` 拉起，**不能 import `vscode`**） | supervisor 进程本体 → [src/supervisor/README.md](supervisor/README.md) |
 | `src/vendor/` | webview 与离线脚本（ESM 依赖，**不进宿主产物**） | 从上游逐字搬来的官方模块（轨迹 / Markdown / 数学与语法高亮 / 路径语言表等） → [src/vendor/README.md](vendor/README.md) |
@@ -24,5 +26,5 @@
 
 ## src/ 根（扩展宿主）
 
-- `extension.ts` — 扩展入口：注册命令、`ChatViewProvider`、配置监听、supervisor 管理器装配与停用清理。
+- `extension.ts` — 扩展入口：注册命令、`ChatViewProvider` 与控制面板宿主、配置监听（共享设置就地热更新、`autoConnect` 沿用许可入口）、supervisor 管理器装配与停用清理。
 - `chatView.ts` — 承载自绘界面的 Webview：注入带 nonce 的 CSP、加载打包产物、转发宿主 ↔ 界面消息；只有专用活动帧、编辑器面板实际激活或显式打开才通知控制器切换活动视图。会话逻辑在 `dsh/controller.ts`。

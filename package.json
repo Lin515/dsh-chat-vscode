@@ -40,7 +40,8 @@
   ],
   "activationEvents": [
     "onStartupFinished",
-    "onWebviewPanel:dshChat.panel"
+    "onWebviewPanel:dshChat.panel",
+    "onWebviewPanel:dshChat.controlPanel"
   ],
   "contributes": {
     "viewsContainers": {
@@ -161,6 +162,10 @@
       {
         "command": "dshChat.showDiagnostics",
         "title": "%cmd.showDiagnostics.title%"
+      },
+      {
+        "command": "dshChat.showControlPanel",
+        "title": "%cmd.showControlPanel.title%"
       }
     ],
     "keybindings": [

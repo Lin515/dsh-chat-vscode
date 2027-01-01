@@ -200,24 +200,111 @@ export interface CreatedWebviewPanelRecord {
 }
 export const createdWebviewPanels: CreatedWebviewPanelRecord[] = [];
 
-/** 面板替身：只覆盖 `attachPanel` 会碰到的面（webview 事件、图标、标题、reveal）。 */
-function fakeWebviewPanel(viewColumn: number | undefined) {
-  return {
+/**
+ * 面板替身：覆盖 ChatViewProvider 与控制面板宿主会碰到的面（webview 事件、图标、标题、
+ * reveal），并记录宿主发出的消息与可见性变化，供离线宿主断言驱动。
+ */
+export interface FakeWebviewPanel {
+  viewColumn: number | undefined;
+  visible: boolean;
+  active: boolean;
+  iconPath: unknown;
+  title: string;
+  webview: {
+    options: unknown;
+    html: string;
+    cspSource: string;
+    postedMessages: unknown[];
+    asWebviewUri: (uri: unknown) => unknown;
+    onDidReceiveMessage: (listener: (message: unknown) => void) => DisposableLike;
+    postMessage: (message: unknown) => Promise<boolean>;
+  };
+  revealCalls: Array<{ viewColumn: unknown; preserveFocus: unknown }>;
+  onDidDispose: (listener: () => void) => DisposableLike;
+  onDidChangeViewState: (listener: (event: { webviewPanel: FakeWebviewPanel }) => void) => DisposableLike;
+  reveal: (viewColumn?: unknown, preserveFocus?: unknown) => void;
+  dispose: () => void;
+  /** 测试辅助：模拟面板页面发来一条消息。 */
+  fireMessage: (message: unknown) => void;
+  /** 测试辅助：模拟可见性变化并触发 onDidChangeViewState。 */
+  setVisible: (visible: boolean) => void;
+  /** 测试辅助：模拟 VS Code 关闭面板。 */
+  fireDispose: () => void;
+}
+
+export function createFakeWebviewPanel(viewColumn: number | undefined, visible = true): FakeWebviewPanel {
+  const messageListeners: Array<(message: unknown) => void> = [];
+  const disposeListeners: Array<() => void> = [];
+  const viewStateListeners: Array<(event: { webviewPanel: FakeWebviewPanel }) => void> = [];
+  let disposed = false;
+  const postedMessages: unknown[] = [];
+  const panel: FakeWebviewPanel = {
     viewColumn,
+    visible,
+    active: true,
     iconPath: undefined as unknown,
     title: "DSH",
     webview: {
       options: undefined as unknown,
       html: "",
       cspSource: "vscode-webview://test",
+      postedMessages,
       asWebviewUri: (uri: unknown) => uri,
-      onDidReceiveMessage: () => new DisposableLike(),
+      onDidReceiveMessage: (listener: (message: unknown) => void) => {
+        messageListeners.push(listener);
+        return new DisposableLike(() => {
+          const index = messageListeners.indexOf(listener);
+          if (index >= 0) messageListeners.splice(index, 1);
+        });
+      },
+      postMessage: async (message: unknown) => {
+        postedMessages.push(message);
+        return true;
+      },
     },
-    onDidDispose: (_listener: () => void) => new DisposableLike(),
-    onDidChangeViewState: (_listener: (event: unknown) => void) => new DisposableLike(),
-    reveal: () => {},
+    revealCalls: [],
+    onDidDispose: (listener: () => void) => {
+      disposeListeners.push(listener);
+      return new DisposableLike(() => {
+        const index = disposeListeners.indexOf(listener);
+        if (index >= 0) disposeListeners.splice(index, 1);
+      });
+    },
+    onDidChangeViewState: (listener: (event: { webviewPanel: FakeWebviewPanel }) => void) => {
+      viewStateListeners.push(listener);
+      return new DisposableLike(() => {
+        const index = viewStateListeners.indexOf(listener);
+        if (index >= 0) viewStateListeners.splice(index, 1);
+      });
+    },
+    reveal: (column?: unknown, preserveFocus?: unknown) => {
+      panel.revealCalls.push({ viewColumn: column, preserveFocus });
+      panel.visible = true;
+      panel.active = true;
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      panel.visible = false;
+      for (const listener of [...disposeListeners]) listener();
+    },
+    fireMessage: (message: unknown) => {
+      for (const listener of [...messageListeners]) listener(message);
+    },
+    setVisible: (nextVisible: boolean) => {
+      panel.visible = nextVisible;
+      for (const listener of [...viewStateListeners]) listener({ webviewPanel: panel });
+    },
+    fireDispose: () => panel.dispose(),
   };
+  return panel;
 }
+
+/** 面板恢复序列化器的登记（离线断言用）。 */
+export const webviewPanelSerializers = new Map<
+  string,
+  { deserializeWebviewPanel: (panel: FakeWebviewPanel, state?: unknown) => unknown }
+>();
 
 export const window = {
   activeTextEditor: undefined,
@@ -232,7 +319,7 @@ export const window = {
     _options?: unknown,
   ) => {
     const options = typeof showOptions === "object" && showOptions !== null ? showOptions : { viewColumn: showOptions };
-    const panel = fakeWebviewPanel(options.viewColumn);
+    const panel = createFakeWebviewPanel(options.viewColumn);
     createdWebviewPanels.push({
       viewType,
       title,
@@ -241,6 +328,15 @@ export const window = {
       panel,
     });
     return panel;
+  },
+  registerWebviewPanelSerializer: (
+    viewType: string,
+    serializer: { deserializeWebviewPanel: (panel: FakeWebviewPanel, state?: unknown) => unknown },
+  ) => {
+    webviewPanelSerializers.set(viewType, serializer);
+    return new DisposableLike(() => {
+      if (webviewPanelSerializers.get(viewType) === serializer) webviewPanelSerializers.delete(viewType);
+    });
   },
   showErrorMessage: async (message: string) => {
     nativeErrors.push(String(message));
@@ -358,7 +454,13 @@ export const Uri = Object.assign(
       toString: () => `file://${v.replace(/\\/g, "/")}`,
     }),
     parse: (v: string) => ({ fsPath: v }),
-    joinPath: (...parts: { fsPath: string }[]) => parts[0],
+    joinPath: (...parts: { fsPath: string }[]) => {
+      // 资源路径（dist/webview.js、media/icon.svg 等）由 joinPath 拼出来；桩里保留完整
+      // 路径，CSP/本地资源断言才看得到真实文件名（不是只返回第一段）。
+      const base = parts[0];
+      const joined = parts.map((part) => part.fsPath).filter(Boolean).join("/");
+      return { ...base, fsPath: joined, path: joined, toString: () => `file://${joined}` };
+    },
     // `Uri.from({scheme, path, query})`：自定义 scheme 的展示 URI 用它构造
     from: (parts: { scheme: string; path?: string; query?: string }) => ({
       fsPath: parts.path ?? "",

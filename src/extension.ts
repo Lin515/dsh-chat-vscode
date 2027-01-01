@@ -4,7 +4,6 @@ import { ChatController, SPECIAL_PREFERENCE_KEYS } from "./dsh/controller";
 import { AGENT_DIFF_SCHEME, AgentDiffDocuments } from "./dsh/agentDiffDocuments";
 import { REMOTE_FILE_SCHEME, RemoteFileSystemProvider } from "./dsh/remoteFileSystem";
 import { WorkspaceFolderDecorations } from "./dsh/workspaceDecorations";
-import { resolveForVsCode } from "./dsh/hostText";
 import { selectionLines, selectionPreview } from "./dsh/selection";
 import { editorReferenceSource } from "./dsh/editorReference";
 import { parseAutoSelectionMode } from "./shared/autoSelection";
@@ -12,6 +11,8 @@ import { createHostLog } from "./dsh/hostLog";
 import { IDLE_SEC_DEFAULT } from "./dsh/supervisorProtocol";
 import { SupervisorManager, groupForConfig } from "./dsh/supervisorManager";
 import { createDefaultSupervisorLauncher } from "./dsh/supervisorRunner";
+import { ControlPanelHost } from "./controlPanel/host";
+import { readServiceSettings } from "./controlPanel/settings";
 import {
   clearStaleDocumentLocks,
 } from "./dsh/processRegistry";
@@ -40,6 +41,20 @@ function leaseGroupKey(config: () => vscode.WorkspaceConfiguration): string {
   const command = config().get<string>("command") ?? "";
   return groupForConfig(command);
 }
+
+/**
+ * 决定启动命令、凭据去向与 TLS 信任的七项共享设置：配置事件里先热更新管理器，
+ * 再让控制器只读复核归属。`autoConnect` 单独走控制器既有的许可入口。
+ */
+const SERVICE_SETTING_KEYS = [
+  "command",
+  "url",
+  "desktopExecutable",
+  "supervisorIdleSec",
+  "internalCaFile",
+  "externalCaFile",
+  "trustSystemCertificates",
+] as const;
 
 function outputChannel(): vscode.OutputChannel {
   output ??= vscode.window.createOutputChannel("DSH Chat");
@@ -120,6 +135,22 @@ export function activate(context: vscode.ExtensionContext): void {
     undefined,
     agentDiff,
   );
+
+  // 控制面板宿主：单例编辑器标签页、可见时按便宜快照推送、原生设置写回同一份配置、
+  // 诊断脱敏与复制、动作转交控制器。它不自己连接/启动/切换/接管。
+  const controlPanel = new ControlPanelHost({
+    controller,
+    server,
+    config,
+    extensionUri: context.extensionUri,
+    log,
+    applySettings: () => {
+      server.updateServiceSettings(readServiceSettings(config(), leaseGroupKey(config())));
+      controller.serviceSettingsChanged();
+    },
+  });
+  // 恢复序列化器必须**同步**注册：重开工作区时面板恢复可能正是扩展被激活的原因。
+  controlPanel.registerSerializer();
   // 执行世界文件资源：只读虚拟 FS，内容与存在性回问产生该资源的 DSH 连接。
   // 必须与控制器一起持有；连接换代后旧 URI 由 provider 明确报不可用，不回退当前连接。
   const remoteFiles = new RemoteFileSystemProvider((connectionId) =>
@@ -142,7 +173,14 @@ export function activate(context: vscode.ExtensionContext): void {
   provider.registerPanelSerializer();
 
   // 第一部分：把服务、控制器、视图与全部命令挂到 context.subscriptions（释放即随扩展一起走）
-  registerContributions(context, { controller, provider, secondaryProvider, server, config });
+  registerContributions(context, {
+    controller,
+    provider,
+    secondaryProvider,
+    server,
+    config,
+    controlPanel,
+  });
 
   // 辅助侧栏容器（secondarySidebar 贡献点）只在 VS Code ≥ 1.106 存在。
   // 活动栏容器用 `when: !dshChat.supportsSecondarySidebar` 与它互斥，
@@ -163,6 +201,7 @@ interface Contributions {
   provider: ChatViewProvider;
   secondaryProvider: ChatViewProvider;
   server: SupervisorManager;
+  controlPanel: ControlPanelHost;
   /** 每次调用都重读 `dshChat.*`（配置变更监听要用最新值，不能用激活期快照）。 */
   config: () => vscode.WorkspaceConfiguration;
 }
@@ -172,7 +211,7 @@ interface Contributions {
  * 全部一次性 push 进 context.subscriptions，deactivate 时统一释放。
  */
 function registerContributions(context: vscode.ExtensionContext, host: Contributions): void {
-  const { controller, provider, secondaryProvider, server } = host;
+  const { controller, provider, secondaryProvider, server, controlPanel } = host;
   const workspaceDecorations = new WorkspaceFolderDecorations({
     snapshot: () => controller.workspaceMembershipSnapshot(),
     subscribe: (listener) => controller.onDidChangeWorkspaceMembership(listener),
@@ -195,9 +234,12 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
   publishInternalAction();
 
   /**
-   * 旧命令（快捷键 / API 直接调用）的共用防线：只有本窗口已持有内部控制连接
+   * 旧命令（快捷键 / API 直接调用）的前置门禁：只有本窗口已持有内部控制连接
    * （`controller.internalAction === "stop"`）才允许停止或重启。同步返回，提示用 void
    * 发出，不在校验与控制之间 await，避免等待期间状态变化后误操作。
+   *
+   * 控制许可、共享影响确认与取消后的回执仍在控制器里（`ChatController.stopServer/restart`）；
+   * 这里只拦住命令入口的无权操作，控制器对同一情形静默返回，不会重复提示。
    */
   const allowInternalControlCommand = (action: string): boolean => {
     const current = controller.internalAction;
@@ -260,6 +302,7 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
     // 其中一个永远是空的（2026-09-17 修）。
     outputChannel(),
     controller,
+    controlPanel,
     provider,
     // 必须注册 server 本身：deactivate 时 dispose 会**关掉本窗口与 supervisor 的长连接**
     // （不再杀任何进程——dsh 的生死由 supervisor 按"还有几个窗口连着"自己裁决）
@@ -341,95 +384,30 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
     // 从不拉起任何东西（地址没配时报一条日志）
     vscode.commands.registerCommand("dshChat.connectInternal", () => controller.connectInternal()),
     vscode.commands.registerCommand("dshChat.connectExternal", () => controller.connectExternal()),
-    // 旧命令键仍可被快捷键 / API 直接执行：没有控制连接时不能重启，否则会打断别的窗口
-    // 正在共用的后台。命令面板已经由 context key 隐藏，这里由共用防线给原生双语提示。
+    // 旧命令键仍可被快捷键 / API 直接执行：门禁只拦命令入口的无权操作；共享影响的
+    // modal 确认、取消静默与确认后的成功/失败通知都在控制器里（面板动作同一条路）。
     vscode.commands.registerCommand("dshChat.restartServer", () => {
       if (!allowInternalControlCommand("重启内部 DSH")) return;
       return controller.restart();
     }),
-    // 「停止内部 DSH」：只有本窗口已持有内部控制连接时才允许执行（共用防线）。
-    // 请 supervisor 把 dsh 一起收场并退出（**扩展自己不 taskkill**），同时收掉本窗口的连接
-    // ——只发停止请求不收连接的话，客户端会在 dsh 消失后一直重连，界面反复跳回"连接中"
-    // （见 `ChatController.stopServer`）。
-    vscode.commands.registerCommand("dshChat.stopServer", async () => {
+    // 「停止内部 DSH」：请 supervisor 把 dsh 一起收场并退出（扩展自己不 taskkill），
+    // 同时收掉本窗口的连接——只发停止请求不收连接的话，客户端会在 dsh 消失后一直重连。
+    vscode.commands.registerCommand("dshChat.stopServer", () => {
       if (!allowInternalControlCommand("停止内部 DSH")) return;
-      const stopped = await controller.stopServer();
-      // 回执必须**如实**：控制器没有执行停止时不能声称"已停止"。
-      await vscode.window.showInformationMessage(
-        stopped
-          ? vscode.l10n.t("Requested shutdown of internal DSH and its supervisor.")
-          : vscode.l10n.t("Could not send the shutdown request to the internal DSH supervisor."),
-      );
+      return controller.stopServer();
     }),
     // 外部服务器（dshChat.url）要求授权时，令牌从这里输入
     vscode.commands.registerCommand("dshChat.setToken", () => controller.setToken()),
     vscode.commands.registerCommand("dshChat.showLogs", () => {
       outputChannel().show(true);
     }),
-    vscode.commands.registerCommand("dshChat.showDiagnostics", async () => {
-      const status = server.getStatus();
-      const shared = server.sharedSummary();
-      const state = server.peekState();
-      const target = controller.connectTarget;
-      const message = [
-        vscode.l10n.t("Server state: {0}", status.state),
-        // 「我现在连的到底是哪一个」——这一行就是诊断要回答的首要问题（2026-09-19 加）：
-        // 从前它只能从"地址/是不是本扩展启动的"间接推，自动选路接入内部时即便配了 url 也可能
-        // 连内部，光看那两行会读错（用户实测：连着外部，诊断里却写着内部那一套）。
-        target === "external"
-          ? vscode.l10n.t("Connection target: {0}", vscode.l10n.t("external DSH (dshChat.url)"))
-          : target === "desktop"
-            ? vscode.l10n.t("Connection target: {0}", vscode.l10n.t("DSH desktop app (its built-in service)"))
-            : target === "internal"
-              ? vscode.l10n.t("Connection target: {0}", vscode.l10n.t("internal DSH (supervisor)"))
-              : vscode.l10n.t("Connection target: not chosen yet"),
-        status.info ? vscode.l10n.t("Address: {0}", status.info.baseUrl) : undefined,
-        // 「是不是本扩展启动的」**只在外部模式下才是否**：内部后台一律由本扩展拉起，
-        // 区别只在于"是不是**这个窗口**拉起的"；桌面端内置的那套既不归本扩展拉、也不归它管。
-        // 原来写成 yes / no(用 url) 会误导用户（用户 2026-09-13 报：连到别的窗口拉起的那个时，
-        // 它明明也是本扩展启动的）。
-        status.info
-          ? status.info.ownership === "external"
-            ? vscode.l10n.t("Started by this extension: {0}", vscode.l10n.t("no (external dshChat.url)"))
-            : status.info.ownership === "desktop"
-              ? vscode.l10n.t("Started by this extension: {0}", vscode.l10n.t("no (the DSH desktop app runs it)"))
-              : vscode.l10n.t(
-                  "Started by this extension: {0}",
-                  status.info.owned
-                    ? vscode.l10n.t("yes, by this window")
-                    : vscode.l10n.t("yes, by another window (shared)"),
-                )
-          : undefined,
-        shared
-          ? vscode.l10n.t(
-              "Shared with other VS Code windows: {0}",
-              shared.ownership === "self"
-                ? vscode.l10n.t("this window started the supervisor, {0} window(s) in total", shared.hostCount)
-                : shared.ownership === "peer"
-                  ? vscode.l10n.t("using the supervisor of another window, {0} window(s) in total", shared.hostCount)
-                  : shared.ownership === "desktop"
-                    ? vscode.l10n.t("no (the DSH desktop app serves it)")
-                    : vscode.l10n.t("no (external dshChat.url)"),
-            )
-          : undefined,
-        status.detail ? vscode.l10n.t("Detail: {0}", resolveForVsCode(status.detail)) : undefined,
-        // 只列**当前后台自己的**进程：守护进程 + 它持有的 dsh。
-        // （曾经这里会"扫描并报残留进程"，但那个判定依赖命令行匹配、分不清"在用"与"没人管"，
-        //   准确度不够——不准确的判定不如不要，用户 2026-09-13 定。）
-        state
-          ? vscode.l10n.t(
-              "Server processes: supervisor {0}{1}",
-              state.supervisorPid,
-              state.serverPid === undefined ? "" : `, dsh ${state.serverPid}`,
-            )
-          : undefined,
-        vscode.l10n.t("Supervisor directory: {0}", server.rendezvousDirectory),
-        vscode.l10n.t("Supervisor log: {0}", server.logPath),
-        vscode.l10n.t("Extension log: the “DSH Chat” output channel"),
-      ]
-        .filter(Boolean)
-        .join("\n");
-      await vscode.window.showInformationMessage(message, { modal: true });
+    // 控制面板：单例编辑器标签页（也承载当前连接、三张服务卡片、共享设置与诊断/日志）。
+    vscode.commands.registerCommand("dshChat.showControlPanel", () => {
+      controlPanel.open();
+    }),
+    // 旧「显示诊断信息」命令保留为别名：打开同一个面板并聚焦诊断区，不再弹独立模态框。
+    vscode.commands.registerCommand("dshChat.showDiagnostics", () => {
+      controlPanel.open("diagnostics");
     }),
 
     // 编辑器与资源管理器右键入口。
@@ -548,26 +526,16 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       ) {
         controller.refreshAppearance();
       }
-      // 连接行为：`dshChat.url` / `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` / `dshChat.command` / `dshChat.desktopExecutable` 改了要
-      // **重载窗口**（它们只在激活期读一次，不重载的话用户改了 `dshChat.url`（启动命令、
-      // 桌面端路径也一样）却仍连着旧目标。**连接配置不再就地热切换**（用户口径 2026-09-14：
-      // 太复杂，改成重载窗口生效）。原地切需要"断干净 + 按新配置接上 + 换分组 + 别把别人的
-      // 后台带走"一整套时序，收益却只是省一次窗口重载——不值得。这里的提示是**唯一**的生效
-      // 入口（README 里写明了这一条；配置项说明只写作用，不写"改完需重载"这类套话，见 AGENTS.md）。
-      if (
-        event.affectsConfiguration("dshChat.url") ||
-        event.affectsConfiguration("dshChat.internalCaFile") ||
-        event.affectsConfiguration("dshChat.externalCaFile") ||
-        event.affectsConfiguration("dshChat.trustSystemCertificates") ||
-        event.affectsConfiguration("dshChat.command") ||
-        event.affectsConfiguration("dshChat.desktopExecutable")
-      ) {
-        void promptServerReload();
+      // 共享连接设置改为**就地待生效**：先热更新管理器（含只读分组键），再让控制器
+      // 只读复核配置/归属轴。不重载窗口、不打断已有连接、不自动启停或切换；命令下次
+      // 启动、地址下次连接、桌面端下次启动或连接、证书下次连接生效，空闲阈值由守护进程
+      // 热读。面板按待生效徽标给出相应快捷操作，原生设置与面板编辑的是同一份配置。
+      if (SERVICE_SETTING_KEYS.some((key) => event.affectsConfiguration(`dshChat.${key}`))) {
+        server.updateServiceSettings(readServiceSettings(host.config(), leaseGroupKey(host.config())));
+        controller.serviceSettingsChanged();
       }
-      // `dshChat.autoConnect` 例外（用户 2026-09-19 口径）：它只是"自动路径的许可"，
-      // 改动**即时生效、不必重载窗口**——把新许可交给管理器即可。**它不负责连接**：
-      // 自动连接一个扩展宿主只做一次（激活期那一趟），改开关既不触发新的选路，也不打断
-      // 已建的连接；用户此时的显式动作照常放行。
+      // `dshChat.autoConnect` 只是"自动路径的许可"，即时生效、不触发连接：
+      // 自动连接一个扩展宿主只做一次（激活期那一趟），改开关既不重新选路也不打断已建连接。
       if (event.affectsConfiguration("dshChat.autoConnect")) {
         controller.applyAutoConnect(host.config().get<boolean>("autoConnect") ?? true);
       }
@@ -587,15 +555,6 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
   // 初次激活时可以引用当前文件，不能复用 VS Code 恢复的选区。
   const editor = vscode.window.activeTextEditor;
   if (selectionMode() === "file" && editor) captureEditorSelection(editor);
-}
-
-/** 服务器配置改了：提示重载窗口（这是唯一生效方式）。 */
-async function promptServerReload(): Promise<void> {
-  const picked = await vscode.window.showInformationMessage(
-    vscode.l10n.t("Server settings changed. Reload the window to apply them."),
-    vscode.l10n.t("Reload Window"),
-  );
-  if (picked) void vscode.commands.executeCommand("workbench.action.reloadWindow");
 }
 
 /** 启动期收尾：清理上次异常退出留下的文件锁，并按配置**自动连接一次**。 */

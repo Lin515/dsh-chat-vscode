@@ -20,6 +20,7 @@
   "cmd.setToken.title": "DSH: 输入访问令牌",
   "cmd.showLogs.title": "DSH: 显示日志",
   "cmd.showDiagnostics.title": "DSH: 显示诊断信息",
+  "cmd.showControlPanel.title": "DSH: 控制面板",
   "config.section.startupConnection": "启动与连接",
   "config.section.sessionInput": "会话与输入",
   "config.section.chatInterface": "聊天界面",

@@ -164,6 +164,35 @@ console.log("manifest: 特殊配置命令与公开配置项（旧文件打开设
 }
 console.log("manifest: 内部 DSH 命令按单个 context key 互斥出现在命令面板 ✓");
 
+// ---------- 2c. 控制面板：新命令 + 旧诊断别名 + 恢复激活事件 ----------
+//
+// 「DSH: 控制面板」从命令面板/快捷键/聊天更多操作都能打开同一份单例编辑器标签页；
+// 旧 dshChat.showDiagnostics 保留为聚焦诊断区的别名，不删除既有命令 ID。
+{
+  const raw = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
+    activationEvents?: string[];
+    contributes?: { commands?: { command: string; title?: string }[] };
+  };
+  const open = raw.contributes?.commands?.find((entry) => entry.command === "dshChat.showControlPanel");
+  assert.ok(open, "package.json 必须有 dshChat.showControlPanel 命令");
+  assert.strictEqual(open.title, "%cmd.showControlPanel.title%", "控制面板命令标题由 NLS 提供");
+  const legacy = raw.contributes?.commands?.find((entry) => entry.command === "dshChat.showDiagnostics");
+  assert.ok(legacy, "旧命令 dshChat.showDiagnostics 必须保留（聚焦同一面板的诊断区）");
+  const nlsEn = JSON.parse(readFileSync(join(process.cwd(), "package.nls.json"), "utf8")) as Record<string, string>;
+  const nlsZh = JSON.parse(readFileSync(join(process.cwd(), "package.nls.zh-cn.json"), "utf8")) as Record<string, string>;
+  assert.strictEqual(nlsEn["cmd.showControlPanel.title"], "DSH: Control Panel", "英文命令标题");
+  assert.strictEqual(nlsZh["cmd.showControlPanel.title"], "DSH: 控制面板", "中文命令标题");
+  assert.ok(
+    raw.activationEvents?.includes("onWebviewPanel:dshChat.controlPanel"),
+    "控制面板要保持打开：激活事件必须包含 onWebviewPanel:dshChat.controlPanel，重开工作区才能恢复",
+  );
+  assert.ok(
+    raw.activationEvents?.includes("onWebviewPanel:dshChat.panel"),
+    "聊天编辑区面板的激活事件保留",
+  );
+}
+console.log("manifest: 控制面板命令、旧诊断别名与面板恢复激活事件 ✓");
+
 // ---------- 3. 发布包用白名单 ----------
 //
 // `package.json` 的 `files` 是**白名单**（没列的不进包），`.vscodeignore` 是黑名单（没列的一律进包）。
@@ -204,6 +233,9 @@ console.log("manifest: 内部 DSH 命令按单个 context key 互斥出现在命
   ];
   for (const [target, why] of required) {
     assert.ok(covered(target.replace(/^\.\//, "")), `files 白名单必须覆盖 ${target}（${why}）`);
+  }
+  for (const asset of ["dist/controlPanel.js", "dist/controlPanel.css"]) {
+    assert.ok(covered(asset), `files 白名单必须覆盖独立控制面板产物 ${asset}`);
   }
 }
 console.log("manifest: 发布包走 files 白名单，且清单引用的位置都被覆盖 ✓");

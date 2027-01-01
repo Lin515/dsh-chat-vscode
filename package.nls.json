@@ -20,6 +20,7 @@
   "cmd.setToken.title": "DSH: Enter Access Token",
   "cmd.showLogs.title": "DSH: Show Logs",
   "cmd.showDiagnostics.title": "DSH: Show Diagnostics",
+  "cmd.showControlPanel.title": "DSH: Control Panel",
   "config.section.startupConnection": "Startup & Connections",
   "config.section.sessionInput": "Sessions & Input",
   "config.section.chatInterface": "Chat Interface",

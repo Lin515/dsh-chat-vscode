@@ -418,17 +418,23 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
   );
   console.log("invariants: 会执行命令 / 决定凭据去向 / 决定 TLS 信任的配置项锁在 machine 作用域，系统证书库开关默认开启 ✓");
 
-  // 5.1b 系统证书库开关只在激活期读一次：扩展传给管理器，探测与管理器造出的客户端都拿到同一个值。
+  // 5.1b 系统证书库开关照旧传给管理器；此后共享设置（含证书链路）由配置事件就地热更新，
+  // 不再弹重载窗口提示。测试、探测与管理器当前链路都读管理器里的同一份值。
   const extensionSource = readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8");
   assert.match(
     extensionSource,
     /trustSystemCertificates:\s*config\(\)\.get<boolean>\("trustSystemCertificates"\)\s*\?\?\s*true/,
     "extension.ts 必须读取 dshChat.trustSystemCertificates 并把默认值设为 true",
   );
-  assert.match(
-    extensionSource,
-    /event\.affectsConfiguration\("dshChat\.trustSystemCertificates"\)/,
-    "改系统证书库开关必须像其它连接配置一样提示重载窗口",
+  assert.ok(
+    !/promptServerReload|Server settings changed\. Reload the window|workbench\.action\.reloadWindow/.test(extensionSource),
+    "共享连接设置改为就地待生效：配置监听不再弹重载窗口提示或请求重载",
+  );
+  assert.ok(
+    extensionSource.includes("SERVICE_SETTING_KEYS.some(") &&
+      extensionSource.includes("SERVICE_SETTING_KEYS = [") &&
+      extensionSource.includes("trustSystemCertificates"),
+    "配置监听必须对包含 trustSystemCertificates 的共享设置键集合判断 affectsConfiguration",
   );
   const controllerForTrust = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
   assert.match(
@@ -512,6 +518,66 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     'src/extension.ts 读 dshChat.command 只能原样取（`?? ""`），空串要原样交给管理器',
   );
   console.log("invariants: command 留空即没有内部 DSH（扩展不回落默认命令）✓");
+
+  // 5.7 控制面板：配置事件顺序、只读复核/便宜快照轮询、动作转交、诊断脱敏与 l10n 译文。
+  {
+    const updateAt = extension.indexOf("server.updateServiceSettings(readServiceSettings");
+    const changedAt = extension.indexOf("controller.serviceSettingsChanged()", updateAt);
+    const autoAt = extension.indexOf("controller.applyAutoConnect(", updateAt);
+    assert.ok(
+      extension.includes("server.updateServiceSettings(readServiceSettings(host.config(), leaseGroupKey(host.config())))"),
+      "配置事件必须先以当前完整设置（含只读分组键 leaseGroupKey）调用 server.updateServiceSettings",
+    );
+    assert.ok(updateAt > 0 && changedAt > updateAt, "配置事件顺序：先热更新管理器，再通知 controller.serviceSettingsChanged");
+    assert.ok(autoAt > changedAt, "autoConnect 沿用 controller.applyAutoConnect 既有许可入口（在共享设置之后）");
+    assert.ok(extension.includes('registerCommand("dshChat.showControlPanel"'), "必须注册 dshChat.showControlPanel 命令");
+    assert.ok(extension.includes('controlPanel.open("diagnostics")'), "旧 dshChat.showDiagnostics 必须打开同一面板并聚焦诊断区");
+    assert.ok(extension.includes('allowInternalControlCommand("重启内部 DSH")') && extension.includes('allowInternalControlCommand("停止内部 DSH")'), "旧停止/重启命令保留本窗口活内部控制权的前置门禁");
+    assert.ok(
+      !/Requested shutdown of internal DSH|Could not send the shutdown request to the internal DSH supervisor/.test(extension),
+      "旧命令不再按返回值弹成功/失败提示（确认取消由控制器统一处理）",
+    );
+    const panelHost = readFileSync(join(process.cwd(), "src", "controlPanel", "host.ts"), "utf8");
+    assert.ok(panelHost.includes("this.options.controller.refreshControlPanel()"), "面板刷新/打开必须走 controller.refreshControlPanel 只读强复核");
+    assert.ok(panelHost.includes("setInterval(() => this.pushIfChanged(false), interval)"), "面板可见时只按便宜快照变化推帧");
+    assert.ok(!/setInterval\([^\n]*refreshControlPanel|setInterval\([^\n]*refreshAndPush/.test(panelHost), "定时轮询不得触发强制检测");
+    assert.ok(panelHost.includes('case "stopInternal":') && panelHost.includes("this.options.controller.stopServer()"), "面板停止动作转交 controller.stopServer");
+    assert.ok(panelHost.includes("this.options.controller.restart()"), "面板重启动作转交 controller.restart");
+    assert.ok(panelHost.includes("retainContextWhenHidden: true"), "控制面板切换标签后保持页面（不丢未保存编辑）");
+    assert.ok(panelHost.includes("script-src 'nonce-"), "控制面板 CSP 只允许随机 nonce 脚本");
+    assert.ok(panelHost.includes("registerWebviewPanelSerializer(CONTROL_PANEL_VIEW_TYPE"), "控制面板必须同步注册恢复序列化器");
+    assert.ok(
+      panelHost.includes('"dist", "controlPanel.js"') && panelHost.includes('"dist", "controlPanel.css"'),
+      "控制面板宿主必须按独立 bundle 文件名加载 dist/controlPanel.js 与 dist/controlPanel.css",
+    );
+    assert.ok(panelHost.includes("validateControlPanelSetting(rawKey, rawValue)"), "面板写入设置前必须逐字段重新校验");
+    assert.ok(panelHost.includes("vscode.ConfigurationTarget.Global"), "machine 级设置只写用户级（Global）");
+    const settingsModule = readFileSync(join(process.cwd(), "src", "controlPanel", "settings.ts"), "utf8");
+    assert.ok(settingsModule.includes('from "../shared/controlPanel"'), "设置键/形状复用面板契约，不另立第二套");
+    assert.ok(settingsModule.includes("autoConnectWriteScope"), "autoConnect 写回当前生效的工作区覆盖层");
+    const viewModule = readFileSync(join(process.cwd(), "src", "controlPanel", "view.ts"), "utf8");
+    assert.ok(viewModule.includes('import { redactSecrets } from "../dsh/supervisorManager"'), "诊断脱敏复用管理器的 redactSecrets，不写第二套规则");
+    assert.ok(viewModule.includes("redactSecrets(text)"), "诊断与复制文本都必须经过 redactSecrets");
+    const l10n = JSON.parse(readFileSync(join(process.cwd(), "l10n", "bundle.l10n.zh-cn.json"), "utf8")) as Record<string, string>;
+    const l10nKeys = Object.keys(l10n);
+    const requireKey = (source: string) => {
+      assert.ok(source in l10n, `l10n 缺少原生文案译文：${source}`);
+      assert.notStrictEqual(l10n[source], source, `l10n 译文不能与英文源串相同：${source}`);
+    };
+    for (const source of [
+      "DSH Control Panel",
+      "Stop the internal DSH?",
+      "Stop Internal DSH",
+      "Restart Internal DSH",
+      "Switch Anyway",
+      "Could not restart the internal DSH: {0}",
+      "Token verified and saved. The current connection was not changed.",
+    ]) requireKey(source);
+    assert.ok(l10nKeys.some((key) => key.startsWith("Stop the internal DSH?") && l10n[key] !== key && l10n[key].includes("要停止内部 DSH 吗")), "停止内部 DSH 确认文案有中文译文");
+    assert.ok(l10nKeys.some((key) => key.startsWith("Restart the internal DSH?") && l10n[key] !== key && l10n[key].includes("要重启内部 DSH 吗")), "重启内部 DSH 确认文案有中文译文");
+    assert.ok(l10nKeys.some((key) => key.startsWith("Switch away from the current connection") && l10n[key] !== key && l10n[key].includes("要离开当前连接吗")), "切换任务确认文案有中文译文");
+    console.log("invariants: 控制面板配置事件顺序/只读轮询/动作转交/脱敏复用/l10n 确认文案 ✓");
+  }
 }
 
 // ---------- 6. 空态就是一条真会话（用户 2026-10-01 口径，对齐官方 DSH Web） ----------
