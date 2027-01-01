@@ -2077,7 +2077,7 @@ export const MESSAGES = {
   toolInspectCall: { zh: "查看", en: "Inspect" },
   toolInspectCallTitle: { zh: "在轨迹里查看这次调用", en: "Inspect this call in the trajectory" },
   toolImageAlt: { zh: "工具返回的图片", en: "Image returned by the tool" },
-  /** Claude Code 样式里用户图片的小标签（跟在缩略图后面）。 */
+  /** Claude Code 样式里跟在小图后面的名字（图片没有自己的名字时）。 */
   messageImageLabel: { zh: "图片", en: "Image" },
   messageImageAlt: { zh: "消息里的图片", en: "Image in the message" },
   imagePreview: { zh: "查看原图", en: "View original" },

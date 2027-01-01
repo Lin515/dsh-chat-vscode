@@ -22,6 +22,7 @@ import type {
 } from "mdast";
 import { DEFAULT_FILE_OPEN_PREFERENCE } from "../../shared/fileOpen";
 import { isRemoteImageRef } from "../../shared/imageRef";
+import { basenameWorkspacePath } from "../../shared/workspacePath";
 import { post } from "../bridge";
 import { CodeBlock } from "../components/CodeBlock";
 import { MathView } from "../components/MathView";
@@ -834,6 +835,11 @@ function isRenderableImage(src: string): boolean {
   return name === "data" || name === "http" || name === "https" || name === "file";
 }
 
+/** 小图后面的名字（只有 Claude Code 样式显示）：作者写的说明，其次本地文件名，都没有就写「图片」。 */
+function imageLabel(src: string, alt: string, texts: Texts): string {
+  return alt.trim() || (isRemoteImageRef(src) ? "" : basenameWorkspacePath(src)) || texts.messageImageLabel;
+}
+
 /**
  * 正文图片叶节点。
  *
@@ -897,35 +903,42 @@ function MarkdownImage({
     );
   }
 
+  // 外壳默认不带样式，图片照旧行内排；Claude Code 样式用它画「小图 + 名字」，
+  // 所以点击挂在外壳上，点名字也能看大图。
   return (
-    <img
-      key={scopeVersion}
-      ref={imgRef}
-      src={current.src}
-      alt={alt}
-      title={title}
-      referrerPolicy="no-referrer"
-      loading="lazy"
-      decoding="async"
-      onError={(event) => {
-        // 范围切换后旧 `<img>` 的迟到失败不能降级新范围里的新图：只接受当前
-        // 节点的失败（旧节点已被 key 换掉，ref 指向新节点）。
-        if (imgRef.current !== event.currentTarget) return;
-        setState((previous) => {
-          const active = previous.version === scopeVersion
-            ? previous
-            : initialImageState(src, scopeVersion);
-          // 本地引用在等宿主回帧：浏览器这次失败不是结论。
-          if (active.kind === "pending" && !remote) return previous;
-          if (active.kind === "failed") return previous;
-          return { version: scopeVersion, kind: "failed", src: active.src, ref: src };
-        });
-      }}
+    <span
+      className="md-image"
+      data-label={imageLabel(src, alt, context.texts)}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
         openImagePreview(current.src, alt || context.texts.messageImageAlt);
       }}
-    />
+    >
+      <img
+        key={scopeVersion}
+        ref={imgRef}
+        src={current.src}
+        alt={alt}
+        title={title}
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
+        onError={(event) => {
+          // 范围切换后旧 `<img>` 的迟到失败不能降级新范围里的新图：只接受当前
+          // 节点的失败（旧节点已被 key 换掉，ref 指向新节点）。
+          if (imgRef.current !== event.currentTarget) return;
+          setState((previous) => {
+            const active = previous.version === scopeVersion
+              ? previous
+              : initialImageState(src, scopeVersion);
+            // 本地引用在等宿主回帧：浏览器这次失败不是结论。
+            if (active.kind === "pending" && !remote) return previous;
+            if (active.kind === "failed") return previous;
+            return { version: scopeVersion, kind: "failed", src: active.src, ref: src };
+          });
+        }}
+      />
+    </span>
   );
 }

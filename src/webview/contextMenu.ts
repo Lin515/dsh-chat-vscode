@@ -178,10 +178,10 @@ export function handleChatCopy(event: KeyboardEvent): void {
   flashCopied(chatSelectionAnchor());
 }
 
-/** 右键落点上的图片：缩略图是 `<button class="image-thumb">` 包着 `<img>`，落点常在按钮上。 */
+/** 右键落点上的图片：缩略图与正文图都有一层外壳（`.image-thumb` / `.md-image`），落点常在壳上。 */
 function imageAt(target: Element): HTMLImageElement | null {
   if (target instanceof HTMLImageElement) return target;
-  return target.closest(".image-thumb")?.querySelector("img") ?? null;
+  return target.closest(".image-thumb, .md-image")?.querySelector("img") ?? null;
 }
 
 /** 图片地址（本地图是宿主换过 `src` 的 data URL，`currentSrc` 拿到的就是它）。 */

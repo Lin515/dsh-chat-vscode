@@ -22,6 +22,7 @@ import {
   type ImageViewGeometry,
 } from "../imagePreview";
 import { failedImageText, resolveLocalImages, useLocalImageScopeVersion } from "../localImages";
+import { basenameWorkspacePath } from "../../shared/workspacePath";
 import { useTexts } from "../texts";
 
 /**
@@ -48,6 +49,8 @@ export interface ImageSource {
    * 本地文件图（`LocalImageGallery`）给得出来。加载失败时它缀在降级文案后面。
    */
   ref?: string;
+  /** 小图后面的名字（只有 Claude Code 样式显示）；缺省写「图片」。 */
+  label?: string;
   /** 固有宽高：字节到达前按它占位，免得图加载完把消息顶一下。 */
   width?: number;
   height?: number;
@@ -57,12 +60,9 @@ export interface ImageSource {
 export function ImageGallery({
   sources,
   alt,
-  label,
 }: {
   sources: ImageSource[];
   alt: string;
-  /** 给了就在每张缩略图后面跟一个文字标签（Claude Code 样式的用户图片）。 */
-  label?: string;
 }) {
   const texts = useTexts();
   const [failed, setFailed] = useState<Record<number, true>>({});
@@ -84,6 +84,8 @@ export function ImageGallery({
             key={index}
             type="button"
             className="image-thumb"
+            // 名字由样式层用 `::after` 画出来：默认样式不显示，也不进选区复制
+            data-label={source.label ?? texts.messageImageLabel}
             // 缩略图**一律**单击出原图浮层：放大看是这里最常见的动作，用户消息里的图
             // 也一样。「在编辑器里打开」是**附件芯片**的动作（`../attachmentOpen.ts`），
             // 别把两种入口合成一个——那样用户就只是想把图看大一点，却弹出整个编辑器。
@@ -106,7 +108,6 @@ export function ImageGallery({
               onLoad={() => setLoaded((prev) => (prev[index] ? prev : { ...prev, [index]: true }))}
               onError={() => setFailed((prev) => ({ ...prev, [index]: true }))}
             />
-            {label === undefined ? null : <span className="image-thumb-label">{label}</span>}
           </button>
         ),
       )}
@@ -160,7 +161,7 @@ export function LocalImageGallery({ paths }: { paths: string[] }) {
   }, [key, scopeVersion]);
   const sources = paths
     .filter((path) => urls[path])
-    .map((path) => ({ src: urls[path], alt: path, ref: path }));
+    .map((path) => ({ src: urls[path], alt: path, ref: path, label: basenameWorkspacePath(path) }));
   // `ImageGallery` 内部按 **index** 记 `failed` / `loaded`：换范围（或换路径集）不重挂的话，
   // 旧范围那次浏览器 decode 失败会一直遮住新范围的有效 `src`——那几行只剩降级文案。
   // key 里带范围版本与路径键，两件事任一变化都重挂一份干净的失败/已加载表。

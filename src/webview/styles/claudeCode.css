@@ -94,37 +94,51 @@
   background: var(--cc-bubble);
 }
 
-/* 附件在正文上方。图片收成「小缩略图 + 标签」，点开看原图。 */
+/* 附件在正文上方。 */
 :root[data-look="claude-code"] .msg-user .msg-media {
   order: -1;
   min-width: 0;
 }
 
-:root[data-look="claude-code"] .msg-user .image-thumb {
+/* 所有图片（自己发的、正文里的、工具返回的）都收成同一种「小图 + 名字」，点开看原图。
+   选择器带 `[data-label]`：既是名字的来源，也让优先级盖过各工具分区自己的图片尺寸。 */
+:root[data-look="claude-code"] :is(.row-body-images .image-thumb, .md .md-image)[data-label] {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: calc(6 * var(--dp));
-  max-width: 100%;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: min(calc(240 * var(--dp)), 100%);
   padding: calc(3 * var(--dp)) calc(8 * var(--dp)) calc(3 * var(--dp)) calc(3 * var(--dp));
   border: 1px solid var(--cc-hairline-strong);
   border-radius: calc(6 * var(--dp));
+  background: none;
   color: var(--cc-ink);
   font-size: var(--font-size-xs);
+  font-weight: normal;
   line-height: 1.4;
+  vertical-align: middle;
+  cursor: zoom-in;
 }
 
-:root[data-look="claude-code"] .msg-user .image-thumb:hover {
+:root[data-look="claude-code"] :is(.row-body-images .image-thumb, .md .md-image)[data-label]:hover {
   background: var(--cc-hairline);
 }
 
-:root[data-look="claude-code"] .msg-user .image-thumb img {
+:root[data-look="claude-code"] :is(.row-body-images .image-thumb, .md .md-image)[data-label] img {
+  flex: none;
   width: calc(24 * var(--dp));
   height: calc(24 * var(--dp));
   border-radius: calc(4 * var(--dp));
   object-fit: cover;
 }
 
-:root[data-look="claude-code"] .image-thumb-label {
+:root[data-look="claude-code"] :is(.row-body-images .image-thumb, .md .md-image)[data-label]::after {
+  content: attr(data-label);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -454,6 +468,11 @@
   margin: calc(4 * var(--dp)) 0 calc(8 * var(--dp)) var(--cc-gutter);
   border-color: var(--cc-hairline);
   border-radius: calc(8 * var(--dp));
+}
+
+/* 过程里单独成段的图片也与文字列对齐，不压在竖轨上。 */
+:root[data-look="claude-code"] .process-group-body > .row-body-images {
+  margin-left: var(--cc-gutter);
 }
 
 /* ---------------------------- 正文 ---------------------------- */

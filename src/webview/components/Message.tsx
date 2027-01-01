@@ -198,11 +198,8 @@ function renderMentionText(
  */
 function UserMedia({
   attachments,
-  labelled,
 }: {
   attachments: NonNullable<MessageView["attachments"]>;
-  /** 图片画成「小缩略图 + 标签」（Claude Code 样式）。 */
-  labelled: boolean;
 }) {
   const texts = useTexts();
   if (!attachments.length) return null;
@@ -245,11 +242,7 @@ function UserMedia({
         </div>
       ) : null}
       {images.length ? (
-        <ImageGallery
-          alt={texts.messageImageAlt}
-          sources={images}
-          label={labelled ? texts.messageImageLabel : undefined}
-        />
+        <ImageGallery alt={texts.messageImageAlt} sources={images} />
       ) : null}
     </div>
   );
@@ -558,7 +551,7 @@ export const Message = memo(function Message({
           sessionRefs={message.sessionRefs}
           cwd={workingDirectory ?? cwd}
           textRef={bubbleTextRef}
-          media={attachments.length ? <UserMedia attachments={attachments} labelled={claudeCodeLook} /> : undefined}
+          media={attachments.length ? <UserMedia attachments={attachments} /> : undefined}
         />
         {/* 用户消息也有操作行：官方 `MessageIconActions` 是用户与助手**共用**的，
             用户那一支给「时钟（start）+ 复制」、**没有分支**（分支必须锚在

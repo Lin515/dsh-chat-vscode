@@ -299,7 +299,7 @@ export interface Texts {
   openChangesAria: (name: string) => string;
   /** 助手消息里图片块的无障碍文本（工具结果图片另有一份，见 `toolImageAlt`）。 */
   messageImageAlt: string;
-  /** Claude Code 样式里用户图片缩略图后面的标签。 */
+  /** Claude Code 样式里跟在小图后面的名字（图片没有自己的名字时）。 */
   messageImageLabel: string;
   /** 点开原图（缩略图的悬停说明与浮层的无障碍标题）。 */
   imagePreview: string;
