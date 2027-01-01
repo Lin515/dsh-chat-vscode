@@ -347,14 +347,18 @@ url / command / desktopExecutable / internalCaFile / externalCaFile / trustSyste
 |---|---|
 | `dshChat.autoConnect` | 只更新自动路径许可；下一次宿主激活的自动连接才使用新值 |
 | `dshChat.supervisorIdleSec` | 热读；下一次空闲判断即可使用新值 |
-| `dshChat.command` | 下一次真正启动内部 DSH（旧组退出之后）；已运行的旧组保持原命令，重启内部 DSH 仍沿用当前组命令 |
-| `dshChat.url` | 下一次外部连接 |
-| `dshChat.desktopExecutable` | 下一次桌面端启动或连接 |
-| `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` | 下一次连接对应目标；桌面端内置服务不使用这些设置 |
+| `dshChat.command` | 下一次真正启动或接入新组时才采用（旧组退出之后）；已运行的旧组保持原命令，重启内部 DSH 仍沿用当前组命令 |
+| `dshChat.url` | 下一次外部连接真正建立时 |
+| `dshChat.desktopExecutable` | 下一次桌面端启动或连接真正建立时 |
+| `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` | 下一次对应目标的新连接客户端真正接管时；内部连接只采用内部 CA，外部连接只采用外部 CA，系统信任由下一次内部或外部连接采用；桌面端内置服务不使用这些设置 |
 
 修改只影响后续启动或连接：已连接的同一目标不会因设置修改而被重建；只有用户显式对同一目标点连接 / 重新连接时才按最新配置重建连接（外部地址、CA / 系统信任、桌面端可执行文件；内部启动命令除外——旧组仍活着时「连接内部 DSH」继续接入旧组，新命令要等旧组退出后的下一次真正启动）。已运行的旧组不会因修改 `dshChat.command` 被停止或替换。
 
-`SupervisorManager.snapshot()` 同时给出 `serviceSettings`、`appliedSettings` 与 `pendingSettings`，供宿主派生面板的待生效状态；`updateServiceSettings` 只在值实际变化时递增设置版本，并作废归属缓存与桌面端探测结论，旧连接仍按其已应用的目录继续服务。`probeRunning()` 接受 `ownership: "cached" | "force"`（旧的布尔参数仍兼容）：普通心跳走缓存，打开 / 刷新与显式动作走强制。
+`SupervisorManager.snapshot()` 同时给出 `serviceSettings`、`appliedSettings` 与 `pendingSettings`，供宿主派生面板的待生效状态；`appliedSettings` 记录管理器就绪时的目标与安全参数，不代表当前客户端仍连接。`pendingSettings` 不拿它单独比较，而由管理器维护的独立基线派生：激活期以当前配置为初始基线，六项设置各自记录最近一次被实际采用的值；未连接或连接其他目标时修改也立即置位，改回基线值即撤销，断开、切换目标、重启旧组、只读探测、失败与取消都不清除。`updateServiceSettings` 只在值实际变化时递增设置版本，并作废归属缓存与桌面端探测结论，旧连接仍按其已应用的目录继续服务。`probeRunning()` 接受 `ownership: "cached" | "force"`（旧的布尔参数仍兼容）：普通心跳走缓存，打开 / 刷新与显式动作走强制。
+
+待生效项只在对应目标真正采用时消除，且采用值取该次启动 / 连接实际使用的快照，不在完成时重新读取配置：`command` 以新组实际启动或接入为准；`url`、`desktopExecutable`、两个 CA 与系统信任在目标连接真正建立并由控制器确认接管客户端时写回；开始连接后再次修改的设置继续待生效，桌面端连接不采用 CA 或系统信任。`supervisorIdleSec` 热读、`autoConnect` 只影响下一次激活，不进待生效表。
+
+心跳的待生效保护只针对已建立连接的旧端点：已连接的内部或外部目标在 CA / 系统信任待生效时用建立连接时实际采用的旧参数体检；桌面端可执行文件待生效时只体检原端点；系统信任待生效不阻止桌面端发现或跟随新端点，体检原端点时仍沿用可用的旧安全快照。尚未建立的初次连接（包括此前从未采用过桌面端目标时修改可执行文件）不得按已有连接拦下，被动重连仍按原端点与现有许可规则进行。
 
 待生效配置不是实际连接、目标归属或控制权限的证据：`ChatController.controlPanelState` 的 `connection` / `target` / `baseUrl` 只报当前实际连接，不用配置值冒充地址；控制权限仍看本窗口是否持有指向当前内部守护进程的活控制连接。面板与 VS Code 原生设置编辑同一份配置，两边修改都不重载、不断连、不自动启停或切换。
 

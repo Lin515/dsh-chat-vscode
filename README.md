@@ -109,7 +109,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ### 修改何时生效
 
-修改连接设置不要求重载窗口，也不打断当前连接、不自动启动、停止或切换目标。在设置页或「DSH 控制面板」中修改同一份配置效果相同；控制面板会就地标明待生效状态，并提供对应的快捷操作（例如连接目标或启动内部 DSH）。
+修改连接设置不要求重载窗口，也不打断当前连接、不自动启动、停止或切换目标。在设置页或「DSH 控制面板」中修改同一份配置效果相同；「待生效」表示本窗口中已修改、但对应服务尚未使用的设置。即使未连接或正在使用其他服务，也会显示标记。改回上次使用的值，或服务采用新值后，标记消失。
 
 | 设置 | 生效时机 |
 |---|---|
@@ -349,7 +349,7 @@ Toolbar retention priority and file opening methods are not settings; manage the
 
 ### When changes take effect
 
-Changing connection settings does not require a window reload, does not interrupt the current connection, and never starts, stops or switches a target on its own. Changes have the same effect whether made in the Settings UI or in the DSH Control Panel; the panel shows pending changes in place and offers the matching shortcut action (such as connecting a target or starting internal DSH).
+Changing connection settings does not require a window reload, does not interrupt the current connection, and never starts, stops or switches a target on its own. Changes have the same effect whether made in the Settings UI or in the DSH Control Panel; a setting is marked pending when changed in this window but not yet used by the relevant service, even while disconnected or connected to another service. The marker clears when the service uses the new value or you restore the previous one.
 
 | Setting | Takes effect |
 |---|---|

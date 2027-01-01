@@ -1906,21 +1906,67 @@ for (const mode of ["precheck-fail", "stop-during-precheck", "dispose-during-pre
     }
     return false;
   });
+  h.setDesktopAttachable(false);
   for (let beat = 0; beat < UNRESPONSIVE_AFTER_MISSES; beat += 1) await h.heartbeat();
   await settle(8);
   const unresponsive = () =>
     (h.controller as unknown as { connectionPatch(): { serverUnresponsive?: boolean } }).connectionPatch().serverUnresponsive === true;
   check(
-    "已连接桌面端且系统信任待生效：心跳按旧连接已采用的信任设置探测原端点，连续 6 拍无回应照常提示且不切端点",
+    "已连接桌面端且系统信任待生效：发现不被冻结，原地址 probeUrl 仍传已建立连接的旧安全快照，连续无回应照常提示",
     h.internals.connection === "connected" &&
       h.internals.client === original &&
       original.disposed === 0 &&
       h.ensureCalls.length === 1 &&
       seenSecurity.length === UNRESPONSIVE_AFTER_MISSES &&
       seenSecurity.every((security) => (security as { trustSystemCertificates?: boolean } | undefined)?.trustSystemCertificates === true) &&
+      h.urlProbes.length === UNRESPONSIVE_AFTER_MISSES &&
       unresponsive(),
     `${h.internals.connection} disposed=${original.disposed} probes=${JSON.stringify(h.urlProbes)} security=${JSON.stringify(seenSecurity)} unresponsive=${unresponsive()}`,
   );
+  // 系统信任持续待生效不冻结桌面发现：可发现新端点时仍按正常主动重连跟随。
+  h.setProbeUrl(async () => true);
+  h.setDesktopAttachable(true);
+  h.setDesktopUrl("http://127.0.0.1:8888/");
+  h.setDesktopCookie("dsh-desktop-cookie-trust-pending-new-port");
+  const beat = h.heartbeat();
+  await settle(8);
+  h.resolveEnsure(1, {
+    baseUrl: "http://127.0.0.1:8888/",
+    cookie: "dsh-desktop-cookie-trust-pending-new-port",
+    ownership: "desktop",
+  });
+  await beat;
+  await settle(20);
+  const reconnected = h.internals.client;
+  check(
+    "系统信任持续待生效不冻结桌面端发现：心跳仍跟随新端点重建连接",
+    reconnected !== undefined &&
+      reconnected !== original &&
+      reconnected.baseUrl === "http://127.0.0.1:8888" &&
+      reconnected.sessionCookie === "dsh-desktop-cookie-trust-pending-new-port" &&
+      h.ensureCalls.length === 2 &&
+      h.ensureCalls[1]?.target === "desktop",
+    `client=${reconnected?.baseUrl} cookie=${reconnected?.sessionCookie} ensures=${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+{
+  const h = makeHarness({ commandConfigured: false, desktopAttachable: true });
+  h.internals.target = { kind: "desktop", mayStart: false };
+  h.internals.connection = "connecting";
+  (h.internals.attempts as unknown as { markRetry(value: boolean): void }).markRetry(true);
+  h.setPendingSettings(["desktopExecutable"]);
+  await h.heartbeat();
+  await settle(8);
+  check(
+    "未建立的初次桌面连接不因可执行文件待生效被心跳保护当成已有连接拦下",
+    h.ensureCalls.length === 1 && h.ensureCalls[0]?.target === "desktop" && h.ensureCalls[0]?.start === false,
+    `ensures=${JSON.stringify(h.ensureCalls)}`,
+  );
+  h.resolveEnsure(0, { baseUrl: "http://127.0.0.1:7777/", cookie: "dsh-desktop-cookie", ownership: "desktop" });
+  await settle(16);
   h.controller.dispose();
   await settle(2);
 }

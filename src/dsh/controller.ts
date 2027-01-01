@@ -2297,16 +2297,17 @@ export class ChatController implements vscode.Disposable {
       // 已经不存在的端口（用户看到的是一直"正在连接…"）。
       if (this.target?.kind === "desktop") {
         const pending = this.server.snapshot().pendingSettings;
-        if (pending?.includes("desktopExecutable") || pending?.includes("trustSystemCertificates")) {
-          // 桌面端可执行文件/系统信任配置待生效：不通过发现切去新路径或换票，只体检原端点。
-          // 系统信任待生效时用建立连接时实际采用的信任设置探测原端点；拿不到旧参数就不体检。
-          const trustPending = pending.includes("trustSystemCertificates");
-          const security = trustPending && watchedClient
+        // 桌面端不采用 CA / 系统信任：信任待生效不冻结发现；但对原地址做 HTTP 体检时若
+        // 建立连接时留有旧安全快照，仍沿用它，不让新配置把仍健康的旧连接误判成 TLS 终态。
+        const desktopSecurity =
+          pending?.includes("trustSystemCertificates") && watchedClient
             ? this.appliedSecurityFor("desktop", watchedClient.baseUrl)
             : undefined;
-          if (watchedClient && (!trustPending || security)) {
+        if (pending?.includes("desktopExecutable")) {
+          // 桌面端可执行文件待生效：不通过发现切去新路径或换票，只体检原端点。
+          if (watchedClient) {
             try {
-              const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop", security);
+              const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop", desktopSecurity);
               this.periodicLog.clear("desktop-answer-check");
               if (!stale()) finishProbe?.(answered);
             } catch (error) {
@@ -2337,7 +2338,7 @@ export class ChatController implements vscode.Disposable {
         // 缓存命中或发现失败都不能判断此刻是否有回应，直接探测当前地址（不带票）。
         if (!watchedClient) return;
         try {
-          const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop");
+          const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop", desktopSecurity);
           this.periodicLog.clear("desktop-answer-check");
           if (!stale()) finishProbe?.(answered);
         } catch (error) {
@@ -2408,9 +2409,12 @@ export class ChatController implements vscode.Disposable {
     // 启动都变（安装更新会替换宿主，端口与凭据一起换），而管理器那份 `status.info` 是
     // 上一次 `ensure()` 留下的，拿它比对会永远"端点没变"。
     if (this.target.kind === "desktop") {
-      // 热改待生效的桌面端可执行文件/系统信任不参与被动重连：等用户显式启动/连接/打开。
-      const pending = this.server.snapshot().pendingSettings;
-      if (pending?.includes("desktopExecutable") || pending?.includes("trustSystemCertificates")) return;
+      // 已建立桌面对接后热改的可执行文件不参与被动重连：等用户显式启动/连接/打开。
+      const snapshot = this.server.snapshot();
+      const pending = snapshot.pendingSettings;
+      // 只有此前已实际采用过桌面端目标，才保护旧连接不切到新可执行文件；尚未建立的
+      // 初次连接不能按已有连接拦下。桌面端不采用 CA / 系统信任，信任待生效不拦。
+      if (pending?.includes("desktopExecutable") && snapshot.appliedSettings?.target === "desktop") return;
       if (!facts.desktopAttachable) return;
       // 探测是异步的：回来时用户可能已换目标（包括换成同地址的非桌面客户端）或点了停止。
       // 这一拍只认发起时的当前客户端；迟到的结果既不许给它换票，也不许再发起连接。

@@ -2590,8 +2590,16 @@ try {
       check("热更新不启动 / 不切换新组", launcher.calls === 0 && newDaemon.opened() === 0 && readState(newDir) === undefined);
       const pending = manager.pendingServiceSettings;
       check(
-        "待生效项含命令 / 内部 CA / 系统证书，不含热读的 idle 与尚未生效的外部地址",
-        JSON.stringify([...pending].sort()) === JSON.stringify(["command", "internalCaFile", "trustSystemCertificates"]),
+        "待生效项含本次修改的全部六项，不含热读的 idle 与 autoConnect",
+        JSON.stringify([...pending].sort()) ===
+          JSON.stringify([
+            "command",
+            "desktopExecutable",
+            "externalCaFile",
+            "internalCaFile",
+            "trustSystemCertificates",
+            "url",
+          ]),
         JSON.stringify(pending),
       );
       check(
@@ -2614,17 +2622,34 @@ try {
       );
       // 交还本窗口占用（不断言停止控制帧：那一条由其它组钉住，且与本次热更新无关）。
       await manager.stop({ release: true });
-      check("交还旧组连接后不再持有控制连接", manager.snapshot().connected === false && launcher.calls === 0);
+      check(
+        "交还旧组连接后不再持有控制连接，待生效项不因断开清除",
+        manager.snapshot().connected === false && launcher.calls === 0 && manager.pendingServiceSettings.length === 6,
+      );
       // 新配置组目录里预置上一代残留的旧 idle 旁路：启动前必须被当前配置覆盖，不能盖过新初值。
       writeIdleOverride(newDir, 300);
       const next = await manager.ensure({ target: "internal", start: true });
       await waitFor(() => newDaemon.clients() === 1);
       check(
-        "旧组交还后显式启动改用新配置组并清除待生效",
+        "旧组交还后显式启动改用新配置组并只清除已实际采用的命令，其它目标配置仍待生效",
         next.token === "new-token" && next.ownership === "self" && launcher.calls === 1 && readState(newDir)?.token === "new-token" &&
           manager.rendezvousDirectory === newDir && manager.appliedServiceSettings?.group === newGroup &&
-          manager.pendingServiceSettings.length === 0 && newDaemon.clients() === 1,
+          JSON.stringify([...manager.pendingServiceSettings].sort()) ===
+            JSON.stringify(["desktopExecutable", "externalCaFile", "internalCaFile", "trustSystemCertificates", "url"]) &&
+          newDaemon.clients() === 1,
         `${next.token ?? "（无）"} / calls=${launcher.calls} / pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+      );
+      const internalAdopted = manager.applyClientSecurity("internal", next.baseUrl ?? "", {
+        internalCaFile: manager.internalCaFile,
+        externalCaFile: manager.externalCaFile,
+        trustSystemCertificates: manager.trustSystemCertificates,
+      });
+      check(
+        "内部新组连接真正建立后只清除内部 CA 与系统信任，外部地址 / 外部 CA / 桌面可执行文件仍待生效",
+        internalAdopted &&
+          JSON.stringify([...manager.pendingServiceSettings].sort()) ===
+            JSON.stringify(["desktopExecutable", "externalCaFile", "url"]),
+        `adopted=${internalAdopted} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
       );
       const launched = launcher.inputs[0];
       check(
@@ -2886,6 +2911,182 @@ try {
       await daemon.close();
       await url.close();
     }
+  }
+  // ---------- 15d. 待生效的激活基线、撤销、按目标采用与失败不误清 ----------
+  {
+    const baseline = {
+      command: "dsh web --base",
+      url: "http://127.0.0.1:9/base",
+      desktopExecutable: join(TEST_ROOT, "desktop-base"),
+      internalCaFile: "/certs/base-internal.pem",
+      externalCaFile: "/certs/base-external.pem",
+      trustSystemCertificates: true,
+    };
+    const manager = new SupervisorManager({
+      ...baseline, group: "policy-pending-base", idleSec: 20, autoConnect: false,
+      launcher: { async launch() { return { ok: false as const, reason: "boom" }; } } as never,
+      supervisorCommandLines: async () => undefined, log: () => undefined,
+    });
+    managers.push(manager);
+    check(
+      "激活基线：刚构造时没有任何待生效项",
+      manager.pendingServiceSettings.length === 0,
+      JSON.stringify(manager.pendingServiceSettings),
+    );
+    manager.updateServiceSettings({
+      ...manager.serviceSettings,
+      command: "dsh web --next", group: "policy-pending-next",
+      url: "http://127.0.0.1:9/next",
+      desktopExecutable: join(TEST_ROOT, "desktop-next"),
+      internalCaFile: "/certs/next-internal.pem",
+      externalCaFile: "/certs/next-external.pem",
+      trustSystemCertificates: false,
+    });
+    check(
+      "未连接（激活期）修改六项全部置为待生效",
+      JSON.stringify([...manager.pendingServiceSettings].sort()) ===
+        JSON.stringify(["command", "desktopExecutable", "externalCaFile", "internalCaFile", "trustSystemCertificates", "url"]),
+      JSON.stringify(manager.pendingServiceSettings),
+    );
+    manager.updateServiceSettings({ ...manager.serviceSettings, url: baseline.url });
+    const afterUrl = [...manager.pendingServiceSettings].sort();
+    manager.updateServiceSettings({ ...manager.serviceSettings, desktopExecutable: baseline.desktopExecutable });
+    const afterDesktop = [...manager.pendingServiceSettings].sort();
+    manager.updateServiceSettings({
+      ...manager.serviceSettings,
+      internalCaFile: baseline.internalCaFile,
+      externalCaFile: baseline.externalCaFile,
+      trustSystemCertificates: baseline.trustSystemCertificates,
+    });
+    const afterSecurity = [...manager.pendingServiceSettings].sort();
+    manager.updateServiceSettings({
+      ...manager.serviceSettings,
+      command: baseline.command,
+      group: "policy-pending-base",
+    });
+    const afterAll = [...manager.pendingServiceSettings].sort();
+    check(
+      "改回未使用前已采用的基线值会撤销对应待生效项，最终全部撤销",
+      !afterUrl.includes("url") &&
+        JSON.stringify(afterDesktop) === JSON.stringify(["command", "externalCaFile", "internalCaFile", "trustSystemCertificates"]) &&
+        JSON.stringify(afterSecurity) === JSON.stringify(["command"]) &&
+        afterAll.length === 0,
+      JSON.stringify({ afterUrl, afterDesktop, afterSecurity, afterAll }),
+    );
+    manager.updateServiceSettings({
+      ...manager.serviceSettings,
+      command: "dsh web --next", group: "policy-pending-next",
+      url: "http://127.0.0.1:9/next",
+      desktopExecutable: join(TEST_ROOT, "desktop-next"),
+      internalCaFile: "/certs/next-internal.pem",
+      externalCaFile: "/certs/next-external.pem",
+      trustSystemCertificates: false,
+    });
+    let failedStart: unknown;
+    try {
+      await manager.ensure({ target: "internal", start: true });
+    } catch (error) {
+      failedStart = error;
+    }
+    check(
+      "新命令启动失败不清除命令的待生效标记",
+      failedStart instanceof Error && manager.pendingServiceSettings.includes("command"),
+      `failed=${failedStart instanceof Error ? failedStart.message : String(failedStart)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+    );
+    manager.dispose();
+  }
+
+  // 外部目标：连接就绪不等于客户端已采用；真正接管后只清 url / 外部 CA / 系统信任，断开不恢复。
+  {
+    const url = await listen();
+    const manager = new SupervisorManager({
+      command: "", group: "policy-pending-external", url: "http://127.0.0.1:9/base",
+      internalCaFile: "/certs/base-internal.pem", externalCaFile: "/certs/base-external.pem",
+      trustSystemCertificates: true, autoConnect: false,
+      launcher: { async launch() { return { ok: true as const }; } } as never,
+      supervisorCommandLines: async () => undefined, log: () => undefined,
+    });
+    managers.push(manager);
+    try {
+      manager.updateServiceSettings({
+        ...manager.serviceSettings,
+        url: url.baseUrl,
+        internalCaFile: "/certs/next-internal.pem",
+        externalCaFile: "/certs/next-external.pem",
+        trustSystemCertificates: false,
+      });
+      await manager.probeRunning({ ownership: "force" });
+      check(
+        "只读探测不清除待生效项",
+        JSON.stringify([...manager.pendingServiceSettings].sort()) ===
+          JSON.stringify(["externalCaFile", "internalCaFile", "trustSystemCertificates", "url"]),
+        JSON.stringify(manager.pendingServiceSettings),
+      );
+      const info = await manager.ensure({ target: "external", start: false });
+      const beforeClient = [...manager.pendingServiceSettings].sort();
+      const accepted = manager.applyClientSecurity("external", info.baseUrl ?? "", {
+        internalCaFile: "/certs/next-internal.pem",
+        externalCaFile: "/certs/next-external.pem",
+        trustSystemCertificates: false,
+      });
+      const afterClient = [...manager.pendingServiceSettings].sort();
+      await manager.stop({ release: true });
+      const afterDisconnect = [...manager.pendingServiceSettings].sort();
+      check(
+        "外部目标就绪后仍等客户端真正接管才消项；只清 url / 外部 CA / 系统信任，断开不恢复待生效",
+        JSON.stringify(beforeClient) === JSON.stringify(["externalCaFile", "internalCaFile", "trustSystemCertificates", "url"]) &&
+          accepted &&
+          JSON.stringify(afterClient) === JSON.stringify(["internalCaFile"]) &&
+          JSON.stringify(afterDisconnect) === JSON.stringify(["internalCaFile"]),
+        `accepted=${String(accepted)} before=${JSON.stringify(beforeClient)} after=${JSON.stringify(afterClient)} disconnect=${JSON.stringify(afterDisconnect)}`,
+      );
+    } finally {
+      manager.dispose();
+      await url.close();
+    }
+  }
+
+  // 桌面端：连接真正建立后只采纳可执行文件；桌面不采用 CA / 系统信任。
+  {
+    const manager = new SupervisorManager({
+      command: "", group: "policy-pending-desktop", url: "",
+      desktopExecutable: join(TEST_ROOT, "desktop-base"),
+      internalCaFile: "/certs/base-internal.pem", externalCaFile: "/certs/base-external.pem",
+      trustSystemCertificates: true, autoConnect: false, log: () => undefined,
+      supervisorCommandLines: async () => undefined, desktop: desktopDeps(),
+    });
+    managers.push(manager);
+    manager.updateServiceSettings({
+      ...manager.serviceSettings,
+      desktopExecutable: DESKTOP_EXE,
+      internalCaFile: "/certs/next-internal.pem",
+      externalCaFile: "/certs/next-external.pem",
+      trustSystemCertificates: false,
+    });
+    await manager.probeDesktop(false);
+    check(
+      "桌面端只读发现不清除待生效项",
+      JSON.stringify([...manager.pendingServiceSettings].sort()) ===
+        JSON.stringify(["desktopExecutable", "externalCaFile", "internalCaFile", "trustSystemCertificates"]),
+      JSON.stringify(manager.pendingServiceSettings),
+    );
+    const info = await manager.ensure({ target: "desktop", start: false });
+    const beforeClient = [...manager.pendingServiceSettings].sort();
+    const accepted = manager.applyClientSecurity("desktop", info.baseUrl ?? "", {
+      internalCaFile: "/certs/next-internal.pem",
+      externalCaFile: "/certs/next-external.pem",
+      trustSystemCertificates: false,
+    });
+    const afterClient = [...manager.pendingServiceSettings].sort();
+    check(
+      "桌面端连接真正建立后只清除可执行文件，桌面不采用 CA 与系统信任",
+      JSON.stringify(beforeClient) ===
+          JSON.stringify(["desktopExecutable", "externalCaFile", "internalCaFile", "trustSystemCertificates"]) &&
+        accepted &&
+        JSON.stringify(afterClient) === JSON.stringify(["externalCaFile", "internalCaFile", "trustSystemCertificates"]),
+      `accepted=${String(accepted)} before=${JSON.stringify(beforeClient)} after=${JSON.stringify(afterClient)}`,
+    );
+    manager.dispose();
   }
 } finally {
   for (const manager of managers) manager.dispose();

@@ -7,7 +7,7 @@
  * - `capabilities` 只由宿主的控制权限与配置派生，面板不自己推断；
  * - 诊断只收脱敏后的值：`redactSecrets` 与管理器日志同源，**不包含启动命令原文**。
  */
-import { redactSecrets } from "../dsh/supervisorManager";
+import { normalizeExternalUrl, redactSecrets } from "../dsh/supervisorManager";
 import { isMultiline } from "../shared/serviceSettings";
 import type {
   ControlPanelCapabilities,
@@ -254,9 +254,9 @@ export function buildControlPanelViewState(input: ControlPanelViewInput): Contro
     live,
     settings: redactControlPanelSettings(settings),
     capabilities: capabilitiesOf(input.live, settings, input.internalAction, input.remote, {
-      // 管理器的 externalUrl 已去掉凭据与尾斜杠；在脱敏前比较实际地址。
-      differentEndpoint: input.live.baseUrl !== undefined &&
-        input.live.baseUrl.replace(/\/+$/, "") !== (input.server.externalUrl ?? settings.url.trim()).replace(/\/+$/, ""),
+      // 原生设置和管理器快照可能分属配置变更的两侧，以卡片此刻展示的设置为准。
+      differentEndpoint: input.live.target === "external" && input.live.baseUrl !== undefined &&
+        normalizeExternalUrl(input.live.baseUrl) !== normalizeExternalUrl(settings.url),
       checking: input.checking === true,
     }),
     pending,

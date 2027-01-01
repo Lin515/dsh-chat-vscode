@@ -77,7 +77,9 @@
 
 面板每次只提交一项设置，宿主逐字段验形后才写回：布尔值类型；`supervisorIdleSec` 为 5–600 的整数；`url` 只接受 HTTP(S) 根地址，拒绝 userinfo、查询串与片段，接受空值；CA 文件只接受绝对路径，接受空值；文本有长度上限，去首尾空白。地址与路径拒绝控制字符，面板命令只接受单行，拒绝 CR、LF 和 NUL。单行框拦截多行粘贴；原生命令含换行时宿主只下发 `commandMultiline` 标记、隐藏命令，面板禁用该字段并提示改用原生设置。保存其他字段不提交命令草稿，宿主写回命令前再次检查原文，避免旧草稿覆盖多行命令。写回失败通过 `settingsResult` 返回稳定分类（invalid / unavailable / failed），面板按语言显示提示；不把浏览器提交的值直接当配置写盘。下发给面板的设置文本先经 `redactPanelText`（在 `redactSecrets` 基础上补充 Authorization / Cookie 请求头、URL userinfo、凭据查询参数、命令行凭据参数与环境变量赋值的隐去），面板看到的是只读预览而非可信原文；含隐去标记的值若被整段写回，宿主以 `invalid` 拒绝，需重新输入完整值；宿主日志同样先脱敏。
 
-**修改语义**：面板或原生设置页两边的修改走同一配置事件；宿主先调用 `SupervisorManager.updateServiceSettings(settings: ServiceSettings)`，再调用 `ChatController.serviceSettingsChanged()`。修改不提示重载窗口、不打断已有连接、不自动启动、停止或切换目标，只更新待生效状态：
+**修改语义**：面板或原生设置页两边的修改走同一配置事件；宿主先调用 `SupervisorManager.updateServiceSettings(settings: ServiceSettings)`，再调用 `ChatController.serviceSettingsChanged()`。修改不提示重载窗口、不打断已有连接、不自动启动、停止或切换目标，只更新待生效状态。
+
+**待生效**表示本次扩展宿主激活后已修改、对应目标尚未使用的值。初始配置为基线；各项按最近一次实际采用的值分别比较，改回基线即撤销。即使未连接或连接其他目标也显示；只读探测、验证令牌、取消、连接失败和断开不代表新连接已采用配置。内部命令按实际启动或接入的组判断；地址、桌面端路径和安全参数按有效客户端建立时使用的快照判断，不用完成时重新读取的值。系统信任由下一次内部或外部连接采用，桌面端不消除此标记。标记不跨扩展宿主持久化。
 
 | 设置 | 生效时机 | 面板待生效 / 快捷操作 |
 |---|---|---|

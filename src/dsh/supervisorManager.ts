@@ -360,7 +360,7 @@ export interface ClientSecuritySettings {
   trustSystemCertificates: boolean;
 }
 
-/** 当前已就绪 / 已连接的那一条连接建立时实际使用的配置（待生效提示的比较基准）。 */
+/** 当前已就绪 / 已连接的那一条连接的配置快照（待生效提示另用 `adopted` 基线）。 */
 export interface AppliedServiceSettings extends ClientSecuritySettings {
   target: "internal" | "external" | "desktop";
   baseUrl?: string;
@@ -370,7 +370,7 @@ export interface AppliedServiceSettings extends ClientSecuritySettings {
   executable?: string;
 }
 
-/** 已改动但尚未被当前连接采用的配置项（idleSec 热读、autoConnect 即时，不在此列）。 */
+/** 已改动但尚未被对应目标实际采用的配置项（idleSec 热读、autoConnect 即时，不在此列）。 */
 export type PendingServiceSetting =
   | "command"
   | "url"
@@ -447,6 +447,32 @@ function sameServiceSettings(a: ServiceSettings, b: ServiceSettings): boolean {
     clampIdleSec(a.idleSec) === clampIdleSec(b.idleSec) &&
     a.group === b.group
   );
+}
+
+/** 外部地址的规范形式：http(s) 去掉 userinfo / query / hash，其余只去尾斜杠。 */
+export function normalizeExternalUrl(value: string): string | undefined {
+  const url = value.trim();
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      parsed.username = "";
+      parsed.password = "";
+      parsed.search = "";
+      parsed.hash = "";
+      return parsed.href.replace(/\/+$/u, "");
+    }
+  } catch {
+    // 非 URL 文本：保持旧口径，由探测决定它是不是可用地址。
+  }
+  return url.replace(/\/+$/u, "");
+}
+
+/** 各项最近一次实际采用的值；未使用过的项以激活时的配置为准。 */
+interface AdoptedServiceSettings extends ClientSecuritySettings {
+  group: string;
+  url?: string;
+  desktopExecutable?: string;
 }
 
 /** 同一份会合状态（世代与影响归属/端点的字段都没变）。 */
@@ -591,8 +617,15 @@ export class SupervisorManager {
   /** 当前活控制连接所属目录与分组（随连接清理）。 */
   private connectionDirectory: string | undefined;
   private connectionGroup: string | undefined;
-  /** 当前已就绪连接的已采用配置（待生效提示的基准）。 */
+  /** 当前已就绪 / 已连接目标的配置快照（不是待生效提示的基准；基线见 `adopted`）。 */
   private applied: AppliedServiceSettings | undefined;
+  /**
+   * 待生效提示的独立基准：各项配置最近一次真正被对应目标采用的值。
+   *
+   * 激活期以当前配置为初始基线；不随断开、切换目标或重启旧组清除，只有对应目标实际
+   * 采用（新组启动或接入、连接真正建立并接管客户端）时才按当时快照更新。
+   */
+  private readonly adopted: AdoptedServiceSettings;
   /** 同址归属复核的短期缓存（正常心跳使用；显式动作 force 绕过）。 */
   private ownershipCache:
     | { key: string; until: number; value?: boolean; promise: Promise<boolean> }
@@ -629,6 +662,14 @@ export class SupervisorManager {
       options.launcher ??
       createDefaultSupervisorLauncher({ extensionPath: options.extensionPath, appRoot: options.appRoot, log: options.log });
     this.desktop = this.buildDesktop(initial.desktopExecutable);
+    this.adopted = {
+      group: this.configuredGroup,
+      url: this.externalUrl,
+      desktopExecutable: this.desktopExecutable,
+      internalCaFile: this.internalCaFile,
+      externalCaFile: this.externalCaFile,
+      trustSystemCertificates: this.trustSystemCertificates,
+    };
     // 心跳**常驻**（旧实现只在连上 socket 之后才开）：它现在同时承担"后台还在吗"的
     // 巡检——关掉自动启动时，正是这一次巡检发现"守护进程起来了"并接上，而**永远**不会
     // 自己拉起一套（见 `heartbeatTick`）。控制器的心跳自检（`onHeartbeat`）也挂在同一个节拍上。
@@ -727,38 +768,33 @@ export class SupervisorManager {
     return { ...this.settings };
   }
 
-  /** 当前已就绪 / 已连接目标建立时采用的配置；没有时为空。 */
+  /** 当前已就绪 / 已连接目标建立时的配置快照；没有时为空。 */
   get appliedServiceSettings(): AppliedServiceSettings | undefined {
     return this.applied ? { ...this.applied } : undefined;
   }
 
-  /** 当前配置相对已采用配置尚未生效的项（详见 `PendingServiceSetting`）。 */
+  /** 当前配置相对已采用基线尚未生效的项（详见 `PendingServiceSetting`）。 */
   get pendingServiceSettings(): PendingServiceSetting[] {
-    const applied = this.applied;
-    if (!applied) return [];
+    const adopted = this.adopted;
     const pending: PendingServiceSetting[] = [];
-    if (applied.target === "internal" && applied.group !== this.configuredGroup) pending.push("command");
-    if (applied.target === "external" && applied.baseUrl !== this.externalUrl) pending.push("url");
-    if (applied.target === "desktop" && applied.executable !== (this.desktopExecutable ?? "")) {
-      pending.push("desktopExecutable");
-    }
-    if (applied.target === "internal" && applied.internalCaFile !== this.internalCaFile) {
+    if (adopted.group !== this.configuredGroup) pending.push("command");
+    if (adopted.url !== this.externalUrl) pending.push("url");
+    if (adopted.desktopExecutable !== this.desktopExecutable) pending.push("desktopExecutable");
+    if (adopted.internalCaFile !== this.internalCaFile) {
       pending.push("internalCaFile");
     }
-    if (applied.target === "external" && applied.externalCaFile !== this.externalCaFile) {
+    if (adopted.externalCaFile !== this.externalCaFile) {
       pending.push("externalCaFile");
     }
-    if (applied.target !== "desktop" && applied.trustSystemCertificates !== this.trustSystemCertificates) {
+    if (adopted.trustSystemCertificates !== this.trustSystemCertificates) {
       pending.push("trustSystemCertificates");
     }
     return pending;
   }
 
   /**
-   * 同端点的新客户端实际建立后，按它创建时采用的 security 快照更新已采用的安全参数。
-   *
-   * 只在当前已采用快照本来就是同一目标、同一端点时写回；不改分组、可执行文件等其它字段。
-   * 快照必须来自客户端创建那一刻：调用方不得在这里传届时的当前配置。
+   * 新客户端接管后，仅在目标、端点仍匹配时写回创建时的快照，不能读取此刻的新配置。
+   * 内部与外部各自采用对应的 CA 和共同的系统信任设置，桌面端只采用可执行文件。
    */
   applyClientSecurity(
     target: DshTarget,
@@ -774,6 +810,17 @@ export class SupervisorManager {
       externalCaFile: security.externalCaFile,
       trustSystemCertificates: security.trustSystemCertificates,
     };
+    if (target === "internal") {
+      this.adopted.internalCaFile = security.internalCaFile;
+      this.adopted.trustSystemCertificates = security.trustSystemCertificates;
+      if (applied.group !== undefined) this.adopted.group = applied.group;
+    } else if (target === "external") {
+      this.adopted.url = normalizeExternalUrl(baseUrl);
+      this.adopted.externalCaFile = security.externalCaFile;
+      this.adopted.trustSystemCertificates = security.trustSystemCertificates;
+    } else if (applied.executable !== undefined) {
+      this.adopted.desktopExecutable = applied.executable || undefined;
+    }
     return true;
   }
 
@@ -860,24 +907,10 @@ export class SupervisorManager {
   }
 
   get externalUrl(): string | undefined {
-    const url = this.settings.url.trim();
-    if (!url) return undefined;
     // 用户可能把官方启动链接（`/?token=…`）整条填进来。只对可解析的 http(s) 地址剥离
     // 用户信息、query 与 hash：外部认证绝不能拿 URL 里的凭据/令牌，日志与诊断也不该带出去。
     // 端口与路径前缀原样保留；不是合法 http(s) 的输入沿用旧的去尾斜杠处理。
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        parsed.username = "";
-        parsed.password = "";
-        parsed.search = "";
-        parsed.hash = "";
-        return parsed.href.replace(/\/+$/, "");
-      }
-    } catch {
-      // 非 URL 文本：保持旧口径（只去尾斜杠），由探测决定它是不是可用地址。
-    }
-    return url.replace(/\/+$/, "");
+    return normalizeExternalUrl(this.settings.url);
   }
 
   /** 内部目标的额外 CA 证书文件（`dshChat.internalCaFile`）；空白 = 不追加目标专用 CA。 */
@@ -1959,6 +1992,7 @@ export class SupervisorManager {
     this.activeDirectory = directory;
     this.activeGroup = group;
     this.state = state;
+    this.adopted.group = group;
     this.applied = this.appliedSnapshot("internal", state.baseUrl, { group });
     this.setStatus({ state: "ready", info });
     return info;
@@ -2224,6 +2258,8 @@ export class SupervisorManager {
     this.connectionGeneration = generationOf(state);
     this.connectionDirectory = directory;
     this.connectionGroup = group;
+    // 已经接入这一组：新命令对应的组实际被使用，待生效的命令基准跟着这组走。
+    this.adopted.group = group;
     this.syncIdleOverride(directory);
     this.startHeartbeat();
     this.notifyControlConnection();

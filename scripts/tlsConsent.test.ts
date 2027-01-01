@@ -1820,11 +1820,11 @@ for (const [label, externalReachable] of [
     "管理器重复同端点同后台世代状态帧：已采用的安全参数不变、CA/系统信任待生效不被清",
     first?.internalCaFile === "/certs/old-internal-ca.pem" &&
       first?.trustSystemCertificates === true &&
-      JSON.stringify(pendingBefore) === JSON.stringify(["internalCaFile", "trustSystemCertificates"]) &&
+      JSON.stringify(pendingBefore) === JSON.stringify(["externalCaFile", "internalCaFile", "trustSystemCertificates"]) &&
       manager.appliedServiceSettings?.internalCaFile === "/certs/old-internal-ca.pem" &&
       manager.appliedServiceSettings?.externalCaFile === "/certs/old-external-ca.pem" &&
       manager.appliedServiceSettings?.trustSystemCertificates === true &&
-      JSON.stringify([...manager.pendingServiceSettings].sort()) === JSON.stringify(["internalCaFile", "trustSystemCertificates"]),
+      JSON.stringify([...manager.pendingServiceSettings].sort()) === JSON.stringify(["externalCaFile", "internalCaFile", "trustSystemCertificates"]),
     `applied=${JSON.stringify(manager.appliedServiceSettings)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
   );
   const createdAt = {
@@ -1839,18 +1839,19 @@ for (const [label, externalReachable] of [
     !wrongTarget &&
       !wrongEndpoint &&
       manager.appliedServiceSettings?.internalCaFile === "/certs/old-internal-ca.pem" &&
-      manager.pendingServiceSettings.length === 2,
+      JSON.stringify([...manager.pendingServiceSettings].sort()) ===
+        JSON.stringify(["externalCaFile", "internalCaFile", "trustSystemCertificates"]),
     `wrongTarget=${wrongTarget} wrongEndpoint=${wrongEndpoint} applied=${JSON.stringify(manager.appliedServiceSettings)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
   );
   const accepted = manager.applyClientSecurity("internal", "http://127.0.0.1:43999", createdAt);
   check(
-    "同址新客户端建立后写回创建时安全快照：applied 更新为新 CA/信任、待生效项清空、分组保留",
+    "同址新客户端建立后写回创建时安全快照：applied 更新为新 CA/信任、只清内部 CA 与系统信任（外部 CA 仍待生效）、分组保留",
     accepted &&
       manager.appliedServiceSettings?.internalCaFile === "/certs/new-internal-ca.pem" &&
       manager.appliedServiceSettings?.externalCaFile === "/certs/new-external-ca.pem" &&
       manager.appliedServiceSettings?.trustSystemCertificates === false &&
       manager.appliedServiceSettings?.group === "tls-pending-applied" &&
-      manager.pendingServiceSettings.length === 0,
+      JSON.stringify(manager.pendingServiceSettings) === JSON.stringify(["externalCaFile"]),
     `accepted=${accepted} applied=${JSON.stringify(manager.appliedServiceSettings)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
   );
   manager.dispose();

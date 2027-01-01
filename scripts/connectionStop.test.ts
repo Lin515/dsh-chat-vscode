@@ -295,8 +295,8 @@ function check(label: string, ok: boolean, detail = ""): void {
     /reconnectPeer\(\{ baseUrl: current\.baseUrl, owned: false, ownership: "desktop" \}\)/u.test(attached),
   );
   check(
-    "发现失败只补探当前地址，不拉起、不重连、不改重连意图",
-    desktop.includes('this.server.probeUrl(watchedClient.baseUrl, "desktop")') &&
+    "发现失败只按原连接安全参数补探当前地址，不拉起、不重连、不改重连意图",
+    desktop.slice(desktop.indexOf(attached) + attached.length).includes('this.server.probeUrl(watchedClient.baseUrl, "desktop", desktopSecurity)') &&
       !/reconnectPeer|ensureConnected|attempts\./u.test(desktop.replace(attached, "")),
   );
 }

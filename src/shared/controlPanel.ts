@@ -146,12 +146,12 @@ export interface ControlPanelCapabilities {
  *
  * `autoConnect` 只更新自动连接许可（立即生效），`supervisorIdleSec` 由守护进程热读取
  * （立即生效），二者不进这张表。其余六项的生效时机：
- * - `command`：下次启动内部 DSH；
+ * - `command`：下次启动或接入新命令对应的内部组；
  * - `url`：下次连接外部 DSH；
  * - `desktopExecutable`：下次启动或连接桌面端；
  * - `internalCaFile` / `externalCaFile` / `trustSystemCertificates`：下次连接对应目标。
  *
- * 宿主负责与当前生效值比较后置位；面板只负责展示待生效徽标与相应的快捷操作。
+ * 宿主按字段与最近采用值比较，未使用过的字段以激活时的配置为基线；面板只负责展示待生效徽标与相应的快捷操作。
  */
 export interface ControlPanelPending {
   command: boolean;

@@ -565,7 +565,10 @@ console.log("invariants: guard 工厂的返回值不被丢弃（收尾体真的�
     assert.ok(settingsModule.includes('from "../shared/controlPanel"'), "设置键/形状复用面板契约，不另立第二套");
     assert.ok(settingsModule.includes("autoConnectWriteScope"), "autoConnect 写回当前生效的工作区覆盖层");
     const viewModule = readFileSync(join(process.cwd(), "src", "controlPanel", "view.ts"), "utf8");
-    assert.ok(viewModule.includes('import { redactSecrets } from "../dsh/supervisorManager"'), "诊断脱敏复用管理器的 redactSecrets，不写第二套规则");
+    const managerImports = /import\s*\{([^}]*)\}\s*from "\.\.\/dsh\/supervisorManager"/u.exec(viewModule)?.[1] ?? "";
+    for (const helper of ["redactSecrets", "normalizeExternalUrl"]) {
+      assert.ok(managerImports.split(",").some((name) => name.trim() === helper), `面板复用管理器的 ${helper}，不写第二套规则`);
+    }
     assert.ok(viewModule.includes("redactSecrets(text)"), "诊断与复制文本都必须经过 redactSecrets");
     const l10n = JSON.parse(readFileSync(join(process.cwd(), "l10n", "bundle.l10n.zh-cn.json"), "utf8")) as Record<string, string>;
     const l10nKeys = Object.keys(l10n);

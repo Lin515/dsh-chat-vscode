@@ -15,6 +15,7 @@ import assert from "node:assert";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
+import { SupervisorManager, groupForConfig } from "../src/dsh/supervisorManager";
 import {
   CONTROL_PANEL_ACTIONS,
   CONTROL_PANEL_SETTING_KEYS,
@@ -533,10 +534,16 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   const changedAddress = buildControlPanelViewState({
     ...sameUrlInput,
     reader: reader(settingsValues({ url: "http://127.0.0.1:4081" })),
-    server: serverSnapshot({ externalUrl: "http://127.0.0.1:4081", pendingSettings: [] }),
+    server: serverSnapshot({ externalUrl: "http://127.0.0.1:3080", pendingSettings: [] }),
     checking: true,
   });
   assert.strictEqual(changedAddress.capabilities.externalState, "checking", "没有待生效标记也不能把 A 当 B");
+  const equivalentAddress = buildControlPanelViewState({
+    ...sameUrlInput,
+    reader: reader(settingsValues({ url: "http://127.0.0.1:3080/?token=EXAMPLE" })),
+    checking: true,
+  });
+  assert.strictEqual(equivalentAddress.capabilities.externalState, "connected", "同址比较复用管理器的去凭据与尾斜杠规则");
 
   // 用户把登录链接/凭据误填进配置：设置预览、live、诊断与整份下发都不得带原文。
   const leakState = buildControlPanelViewState({
@@ -607,6 +614,48 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   const mailUrl = "https://example.com/?email=user@example.com&mode=x";
   assert.strictEqual(redactPanelText(mailUrl), mailUrl, "无 userinfo 的邮箱查询参数不误判为 URL 凭据");
   console.log("controlPanel: 视图合并/诊断脱敏（不含命令与令牌）/复制文本 ✓");
+}
+
+// 管理器与面板联合验证：在外部连接等待期间继续改设置，迟到的成功只采用这一轮的值。
+{
+  const manager = new SupervisorManager({
+    command: "", group: groupForConfig(""), url: "https://a.example", autoConnect: false, log: () => {},
+  });
+  try {
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    manager.probeUrl = async () => { await gate; return true; };
+    const command = "dsh web";
+    const requested = { ...manager.serviceSettings, url: "https://b.example/", externalCaFile: "before.pem" };
+    manager.updateServiceSettings(requested);
+    const waiting = manager.ensure({ target: "external", start: false });
+    manager.updateServiceSettings({
+      ...requested, url: "https://c.example", externalCaFile: "after.pem", command, group: groupForConfig(command),
+    });
+    resume();
+    const { baseUrl } = await waiting;
+    assert.strictEqual(baseUrl, "https://b.example");
+    assert.ok(manager.applyClientSecurity("external", baseUrl, { externalCaFile: "before.pem", trustSystemCertificates: true }));
+    const panelState = () => buildControlPanelViewState({
+      live: liveState({ connection: "connected", target: "external", baseUrl }),
+      reader: reader({ ...manager.serviceSettings }),
+      server: manager.snapshot(),
+      internalAction: "start", remote: false, language: "zh", checking: true,
+    });
+    const changed = panelState();
+    assert.ok(changed.pending.url && changed.pending.externalCaFile && changed.pending.command);
+    assert.strictEqual(changed.capabilities.externalState, "checking");
+    manager.updateServiceSettings({ ...requested, command, group: groupForConfig(command) });
+    const reverted = panelState();
+    assert.strictEqual(reverted.capabilities.externalState, "connected");
+    assert.ok(!reverted.pending.url && !reverted.pending.externalCaFile && reverted.pending.command);
+    await manager.stop({ release: true });
+    assert.deepStrictEqual(manager.pendingServiceSettings, ["command"], "断开外部不清除尚未采用的内部命令");
+    manager.updateServiceSettings(requested);
+    assert.deepStrictEqual(manager.pendingServiceSettings, [], "恢复已采用值就撤销待生效");
+  } finally {
+    manager.dispose();
+  }
 }
 
 // ---------- 6. 面板宿主（编辑器单例、消息、设置、复制、清理） ----------
