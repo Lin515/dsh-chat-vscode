@@ -35,6 +35,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_COOKIE_LIFETIME_MS, mintBrowserCookie, scanBrowserSessionSecret, SHORT_COOKIE_LIFETIME_MS } from "./browserSession";
 import { dshHome } from "./dshLocks";
+import { StateLog } from "./stateLog";
 import {
   desktopAuthority,
   desktopBaseUrl,
@@ -142,10 +143,11 @@ export interface DesktopDeps {
   now(): number;
   log(line: string): void;
   /**
-   * 可选：长期持有的已报诊断集合。给了就同一文案只写一次，由持有者在结果变化 / 票作废时
-   * 清空；不给则保持每次直接写（离线断言与一次性调用）。
+   * 可选：长期持有的桌面端诊断状态日志。给了就按有限事件键只记每类事件的上一条文案，
+   * 由持有者在恢复 / 新一轮 / 探测类别改变 / 票缓存清理时清空或清掉相应键；
+   * 不给则保持每次直接写（离线断言与一次性调用）。
    */
-  logState?: Set<string>;
+  logState?: StateLog;
   /**
    * 已签出的票（可选；省缺就每次现签）。生产实现给一个常驻对象，同一扩展宿主里反复探测
    * 就复用同一张票，见 `attachDesktopHost`「复用已签的票」。
@@ -177,14 +179,35 @@ export interface DesktopCookieCache {
  */
 export const COOKIE_REUSE_MARGIN_MS = 60 * 60 * 1000;
 
-/** 桌面端探测诊断：持有者给了 `logState` 时同一文案只写一次，状态变化清空后再写。 */
-function desktopLog(deps: Pick<DesktopDeps, "log" | "logState">, line: string): void {
-  const seen = deps.logState;
-  if (seen) {
-    if (seen.has(line)) return;
-    seen.add(line);
-  }
-  deps.log(line);
+/**
+ * 桌面端诊断的有限事件键：每个键只记上一条文案，动态 PID / 端点变化时才会重新写，
+ * 不会把历史文案累计成无限集合；回到更早的文案（A→B→A）也能重新记录。
+ */
+const DESKTOP_LOG_KEY = {
+  processTable: "desktop.process-table",
+  candidates: "desktop.candidates",
+  endpoint: "desktop.endpoint",
+  reusedTicketRejected: "desktop.reused-ticket-rejected",
+  ticketRejectedFirst: "desktop.ticket-rejected-1",
+  ticketRejectedSecond: "desktop.ticket-rejected-2",
+  launchedExited: "desktop.launched-exited",
+} as const;
+
+const TICKET_LOG_KEYS = [
+  DESKTOP_LOG_KEY.reusedTicketRejected,
+  DESKTOP_LOG_KEY.ticketRejectedFirst,
+  DESKTOP_LOG_KEY.ticketRejectedSecond,
+] as const;
+
+/** 忘记票相关的上一条文案：票恢复、换新票或票缓存清理后，同样的拒绝要能重新记录。 */
+function clearTicketLog(deps: Pick<DesktopDeps, "logState">): void {
+  for (const key of TICKET_LOG_KEYS) deps.logState?.clear(key);
+}
+
+/** 桌面端探测诊断：给了 `logState` 时按有限事件键只记上一条文案，变化或清空后再写。 */
+function desktopLog(deps: Pick<DesktopDeps, "log" | "logState">, key: string, line: string): void {
+  if (deps.logState) deps.logState.report(key, line);
+  else deps.log(line);
 }
 
 /**
@@ -198,12 +221,19 @@ export async function discoverDesktopEndpoint(
 ): Promise<{ baseUrl: string; authority: string; port: number } | undefined> {
   const commandLines = await deps.commandLines();
   if (!commandLines) {
-    desktopLog(deps, "[desktop] 拿不到进程表，本次无法发现桌面端服务");
+    deps.logState?.clear(DESKTOP_LOG_KEY.candidates);
+    deps.logState?.clear(DESKTOP_LOG_KEY.endpoint);
+    desktopLog(deps, DESKTOP_LOG_KEY.processTable, "[desktop] 拿不到进程表，本次无法发现桌面端服务");
     return undefined;
   }
+  deps.logState?.clear(DESKTOP_LOG_KEY.processTable);
   const pids = desktopHostPids(commandLines, deps.executable);
-  if (!pids.length) return undefined;
-  desktopLog(deps, `[desktop] 认到 ${pids.length} 个候选进程：${pids.join(", ")}`);
+  if (!pids.length) {
+    deps.logState?.clear(DESKTOP_LOG_KEY.candidates);
+    deps.logState?.clear(DESKTOP_LOG_KEY.endpoint);
+    return undefined;
+  }
+  desktopLog(deps, DESKTOP_LOG_KEY.candidates, `[desktop] 认到 ${pids.length} 个候选进程：${pids.join(", ")}`);
   for (const pid of pids) {
     const rows = await deps.listenPorts(pid);
     if (!rows) continue;
@@ -218,10 +248,11 @@ export async function discoverDesktopEndpoint(
       // 仅在已识别宿主的回环端口上接受新版 Web Host 的固定正文或旧版 DSH 提示；连通仍须验票。
       const body = probe.body.trim();
       if (body && body !== "unauthorized" && !/dsh/iu.test(body)) continue;
-      desktopLog(deps, `[desktop] 认领端点 ${baseUrl}`);
+      desktopLog(deps, DESKTOP_LOG_KEY.endpoint, `[desktop] 认领端点 ${baseUrl}`);
       return { baseUrl, authority, port: row.port };
     }
   }
+  deps.logState?.clear(DESKTOP_LOG_KEY.endpoint);
   return undefined;
 }
 
@@ -236,6 +267,7 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
   let secret = readSigningSecret(deps);
   if (secret === undefined) {
     if (cache?.current) cache.current = undefined;
+    clearTicketLog(deps);
     return { kind: "no-credential" };
   }
   // 复用已签的票：同一端点、同一把密钥、离过期还远，就不再签新票（见 `COOKIE_REUSE_MARGIN_MS`）。
@@ -248,15 +280,19 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
       cached.secretDigest === secretDigest(secret)
     ) {
       const verdict = await deps.verifyCookie(endpoint.baseUrl, cached.header);
-      if (verdict === "ok") return { kind: "attached", ...endpoint, cookie: cached.header };
+      if (verdict === "ok") {
+        clearTicketLog(deps);
+        return { kind: "attached", ...endpoint, cookie: cached.header };
+      }
       // 已发现端点但服务端还没就绪：不是票被拒，保留缓存等下一轮再验，不重签新票。
       if (verdict === "not-ready") return { kind: "not-ready" };
       if (verdict === "unreachable") return { kind: "not-running" };
       // 真正被拒：缓存作废，下一次签票重读密钥（凭据文件是活文件）
-      desktopLog(deps, "[desktop] 复用的票被拒，改签新票");
+      desktopLog(deps, DESKTOP_LOG_KEY.reusedTicketRejected, "[desktop] 复用的票被拒，改签新票");
       secret = undefined;
     }
     cache.current = undefined;
+    clearTicketLog(deps);
   }
   // 有效期阶梯：先默认 30 天，被拒再重读密钥、改用 1 天（见文件头）
   const lifetimes = [DEFAULT_COOKIE_LIFETIME_MS, SHORT_COOKIE_LIFETIME_MS];
@@ -279,12 +315,18 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
           expiresAt: cookie.expiresAt,
         };
       }
+      // 新票已被接受（或至少已缓存待重验）：这是一轮成功的恢复，下一次被拒要重新记录。
+      clearTicketLog(deps);
       return verdict === "ok"
         ? { kind: "attached", ...endpoint, cookie: cookie.header }
         : { kind: "not-ready" };
     }
     if (verdict === "unreachable") return { kind: "not-running" };
-    desktopLog(deps, `[desktop] 票被拒（第 ${attempt + 1} 次，有效期 ${Math.round(lifetimeMs / 3_600_000)}h）`);
+    desktopLog(
+      deps,
+      attempt === 0 ? DESKTOP_LOG_KEY.ticketRejectedFirst : DESKTOP_LOG_KEY.ticketRejectedSecond,
+      `[desktop] 票被拒（第 ${attempt + 1} 次，有效期 ${Math.round(lifetimeMs / 3_600_000)}h）`,
+    );
     secret = undefined;
   }
   return { kind: "rejected" };
@@ -372,6 +414,8 @@ export async function waitForDesktopReady(
 ): Promise<DesktopAttachResult> {
   const { deps } = options;
   const probe = options.probe ?? attachDesktopHost;
+  // 每次等待都是新一轮：上一轮拉起的进程早退这条诊断不能压住这一轮。
+  deps.logState?.clear(DESKTOP_LOG_KEY.launchedExited);
   const checkStopped = () => {
     if (options.stopped()) throw new DesktopStartCancelledError();
   };
@@ -395,7 +439,11 @@ export async function waitForDesktopReady(
         const live = await hasLiveHost(deps);
         checkStopped();
         if (!live) throw new DesktopExitedError(exit.code);
-        desktopLog(deps, "[desktop] 拉起的进程已退出，但仍认到桌面端宿主进程（多半是聚焦了已有窗口），继续等就绪");
+        desktopLog(
+          deps,
+          DESKTOP_LOG_KEY.launchedExited,
+          "[desktop] 拉起的进程已退出，但仍认到桌面端宿主进程（多半是聚焦了已有窗口），继续等就绪",
+        );
       }
     }
     if (deps.now() >= deadline) return result;

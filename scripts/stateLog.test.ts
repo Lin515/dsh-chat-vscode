@@ -14,6 +14,11 @@ assert.strictEqual(log.report("k", "second"), true, "状态变化要写");
 assert.strictEqual(log.report("other", "first"), true, "不同键互不影响");
 assert.deepStrictEqual(lines, ["first", "second", "first"]);
 
+assert.strictEqual(log.report("cycle", "A"), true, "循环首次出现要写");
+assert.strictEqual(log.report("cycle", "B"), true, "循环状态变化要写");
+assert.strictEqual(log.report("cycle", "A"), true, "A→B→A 回到旧文案也要写");
+assert.deepStrictEqual(lines, ["first", "second", "first", "A", "B", "A"]);
+
 log.clear("k");
 assert.strictEqual(log.report("k", "second"), true, "恢复后再次出现要重新写");
 assert.strictEqual(log.report("other", "first"), false, "只清指定键");

@@ -29,9 +29,13 @@ import {
   discoverDesktopEndpoint,
   productionDesktopDeps,
   startDesktopAndWait,
+  waitForDesktopReady,
+  type DesktopAttachResult,
   type DesktopCookieCache,
   type DesktopDeps,
 } from "../src/dsh/desktopAttach";
+import { StateLog } from "../src/dsh/stateLog";
+import { SupervisorManager } from "../src/dsh/supervisorManager";
 import {
   desktopAuthority,
   desktopBaseUrl,
@@ -559,6 +563,198 @@ function payloadOf(cookieHeader: string): Record<string, unknown> {
     check("验票：真正连不上才按不可达处理", unreachable === "unreachable", unreachable);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+// ---------- 4d. 桌面诊断按有限事件键去重 ----------
+//
+// 每类诊断只记上一条文案，而不是把完整动态日志累计进 Set：PID / 端点换到别的值才重新写，
+// 回到更早的值（A→B→A）仍要重新写；进程表恢复、新一轮等待、探测类别改变、票缓存清理
+// 也会让相同诊断重新出现，同时重复探测仍不刷屏。
+{
+  const lines: string[] = [];
+  const state = new StateLog((line) => lines.push(line));
+  let pids = [3, 7];
+  let port = 5674;
+  const deps = depsOf({
+    logState: state,
+    commandLines: async () => new Map(pids.map((pid) => [pid, HOST_COMMAND])),
+    listenPorts: async () => [{ address: "127.0.0.1", port }],
+  });
+  const candidateLines = () => lines.filter((line) => line.includes("候选进程"));
+  const endpointLines = () => lines.filter((line) => line.includes("认领端点"));
+  await discoverDesktopEndpoint(deps);
+  await discoverDesktopEndpoint(deps);
+  check(
+    "同一候选与端点重复探测：只写一次",
+    candidateLines().length === 1 && endpointLines().length === 1,
+    lines.join(" | "),
+  );
+  pids = [7];
+  port = 6000;
+  await discoverDesktopEndpoint(deps);
+  pids = [3, 7];
+  port = 5674;
+  await discoverDesktopEndpoint(deps);
+  check(
+    "动态 PID / 端点变化各写一条，回到旧值（A→B→A）也重新写",
+    candidateLines().length === 3 &&
+      endpointLines().length === 3 &&
+      candidateLines()[0] === candidateLines()[2] &&
+      endpointLines()[0] === endpointLines()[2],
+    lines.join(" | "),
+  );
+  pids = [];
+  await discoverDesktopEndpoint(deps);
+  pids = [3, 7];
+  await discoverDesktopEndpoint(deps);
+  check(
+    "宿主消失后恢复：相同候选与端点再次出现也重新写",
+    candidateLines().length === 4 && endpointLines().length === 4,
+    lines.join(" | "),
+  );
+}
+
+{
+  const lines: string[] = [];
+  const state = new StateLog((line) => lines.push(line));
+  let table: Map<number, string> | undefined;
+  const deps = depsOf({ logState: state, commandLines: async () => table });
+  const tableLines = () => lines.filter((line) => line.includes("拿不到进程表"));
+  await discoverDesktopEndpoint(deps);
+  await discoverDesktopEndpoint(deps);
+  check("拿不到进程表：连续探测只写一次", tableLines().length === 1, lines.join(" | "));
+  table = new Map([[7, HOST_COMMAND]]);
+  await discoverDesktopEndpoint(deps);
+  table = undefined;
+  await discoverDesktopEndpoint(deps);
+  check("进程表恢复后再次拿不到：要重新写", tableLines().length === 2, lines.join(" | "));
+}
+
+{
+  const lines: string[] = [];
+  const state = new StateLog((line) => lines.push(line));
+  const cache: DesktopCookieCache = {};
+  let rejectCookie: string | undefined;
+  let at = 1_700_000_000_000;
+  const deps = depsOf({
+    logState: state,
+    cookieCache: cache,
+    now: () => at,
+    verifyCookie: async (_baseUrl, cookie) => (cookie === rejectCookie ? "rejected" : "ok"),
+  });
+  const first = await attachDesktopHost(deps);
+  rejectCookie = cache.current?.header;
+  at += 60_000;
+  const second = await attachDesktopHost(deps);
+  rejectCookie = cache.current?.header;
+  at += 60_000;
+  const third = await attachDesktopHost(deps);
+  check(
+    "复用票被拒 → 新票恢复后再次被拒：相同文案重新写",
+    first.kind === "attached" &&
+      second.kind === "attached" &&
+      third.kind === "attached" &&
+      first.cookie !== second.cookie &&
+      second.cookie !== third.cookie &&
+      lines.filter((line) => line.includes("复用的票被拒")).length === 2,
+    lines.join(" | "),
+  );
+}
+
+{
+  const lines: string[] = [];
+  const state = new StateLog((line) => lines.push(line));
+  const deps = depsOf({ logState: state, verifyCookie: async () => "rejected" });
+  await attachDesktopHost(deps);
+  await attachDesktopHost(deps);
+  check(
+    "两次签票都被拒：同一轮各写一条，连续同样结论不重复刷屏",
+    lines.filter((line) => line.includes("票被拒")).length === 2,
+    lines.join(" | "),
+  );
+}
+
+{
+  const lines: string[] = [];
+  const state = new StateLog((line) => lines.push(line));
+  let probes = 0;
+  const options = {
+    deps: depsOf({ logState: state }),
+    probe: async (): Promise<DesktopAttachResult> => {
+      probes += 1;
+      return probes % 2 === 1
+        ? { kind: "not-ready" }
+        : {
+            kind: "attached",
+            baseUrl: "http://127.0.0.1:5674",
+            authority: "127.0.0.1:5674",
+            port: 5674,
+            cookie: "dsh-auth-x=v1.a.b",
+          };
+    },
+    timeoutMs: 1_000,
+    pollMs: 1,
+    stopped: () => false,
+    sleep: async () => {},
+  };
+  const launched = { exited: () => ({ code: 0 }) };
+  await waitForDesktopReady(options, { launched });
+  await waitForDesktopReady(options, { launched });
+  check(
+    "拉起的进程退出但宿主仍在：同一轮只写一次，下一轮等待仍要写",
+    lines.filter((line) => line.includes("拉起的进程已退出")).length === 2,
+    lines.join(" | "),
+  );
+}
+
+{
+  const lines: string[] = [];
+  let kind: "rejected" | "ok" = "rejected";
+  let table: Map<number, string> | undefined = new Map([[7, HOST_COMMAND]]);
+  const manager = new SupervisorManager({
+    supervisorCommandLines: async () => undefined,
+    group: "desktop-log-state-test",
+    url: "",
+    command: "dsh web --port 0 --no-open",
+    autoConnect: false,
+    desktopExecutable: EXE,
+    desktop: {
+      commandLines: async () => table,
+      listenPorts: async () => [{ address: "127.0.0.1", port: 5674 }],
+      credentialText: () => CREDENTIALS,
+      confirmDsh: async () => UNAUTHORIZED,
+      verifyCookie: async () => kind,
+      now: () => 1_700_000_000_000,
+    },
+    launcher: { async launch() { return { ok: true as const }; } } as never,
+    log: (line) => lines.push(line),
+  });
+  const rejectedCount = () => lines.filter((line) => line.includes("票被拒（")).length;
+  try {
+    await manager.probeDesktop(true);
+    check("管理器：首次被拒写两条（30 天与 1 天各一次）", rejectedCount() === 2, lines.join(" | "));
+    await manager.probeDesktop(true);
+    check("管理器：同一结论重复探测不重复写", rejectedCount() === 2, lines.join(" | "));
+    table = undefined;
+    await manager.probeDesktop(true);
+    table = new Map([[7, HOST_COMMAND]]);
+    await manager.probeDesktop(true);
+    check("管理器：探测类别改变后同样诊断重新写", rejectedCount() === 4, lines.join(" | "));
+    manager.dropDesktopProbe();
+    await manager.probeDesktop(true);
+    check("管理器：票缓存清理后同样诊断重新写", rejectedCount() === 6, lines.join(" | "));
+    kind = "ok";
+    await manager.probeDesktop(true);
+    kind = "rejected";
+    await manager.probeDesktop(true);
+    check(
+      "管理器：从就绪恢复后再被拒，同样诊断重新写",
+      rejectedCount() === 8,
+      lines.join(" | "),
+    );
+  } finally {
+    manager.dispose();
   }
 }
 

@@ -638,13 +638,15 @@ export class SupervisorManager {
   /** 用给定可执行文件重建桌面端依赖；注入的测试函数保留，exe 始终取配置值。 */
   private buildDesktop(executable: string): DesktopDeps {
     const trimmed = executable.trim();
-    return {
+    const deps: DesktopDeps = {
       ...productionDesktopDeps(trimmed, this.options.log),
       ...this.injectedDesktop,
       executable: trimmed,
-      // 桌面端发现每 10 秒被心跳重探一次：同一诊断文案只报一次，由探测结果变化或票作废清空。
-      logState: new Set<string>(),
     };
+    // 桌面端发现每 10 秒被心跳重探一次：按有限事件键只记每类事件的上一条文案，
+    // 由探测结果变化、恢复、新一轮与票作废清空或清掉相应键。
+    deps.logState = new StateLog((line) => deps.log(line));
+    return deps;
   }
 
   /** 配置分组键（当前配置）。 */
@@ -1183,7 +1185,7 @@ export class SupervisorManager {
         if (this.desktopProbeInFlight === promise && this.settingsVersion === version && this.desktop.executable === executable) {
           this.desktopProbe = { at: this.desktop.now(), result };
           // 结论类别变化时清掉上一段的已报诊断，让新一段状态仍能如实落日志。
-          if (previousKind !== undefined && result.kind !== previousKind) this.desktop.logState?.clear();
+          if (previousKind !== undefined && result.kind !== previousKind) this.desktop.logState?.reset();
         }
         return result;
       })
@@ -1206,7 +1208,8 @@ export class SupervisorManager {
   dropDesktopProbe(): void {
     this.desktopProbe = undefined;
     this.desktopProbeInFlight = undefined;
-    this.desktop.logState?.clear();
+    // 票缓存一并作废：上一张票的拒绝 / 复诊记录不能再压住新票的同类诊断。
+    this.desktop.logState?.reset();
     this.stateLog.clear("desktop-attached");
     const previous = this.desktop.cookieCache;
     if (previous) {
