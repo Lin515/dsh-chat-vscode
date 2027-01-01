@@ -70,13 +70,16 @@
 - [desktopAttach.test.ts](<desktopAttach.test.ts>) — DSH 桌面端内置服务的发现与接入：进程与端口识别、鉴权与有效期阶梯、已发现但未就绪与不可达的区分、就绪等待、超时、取消、进程早退和干净的子进程环境。
 - [desktopOpen.test.ts](<desktopOpen.test.ts>) — 顶栏「打开 DSH 桌面端」的宿主接线（真 `ChatController`）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上，其余一律保持浏览器）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时给一条共享通知、没配可执行文件时不 spawn。
 - [connectSnapshot.test.ts](<connectSnapshot.test.ts>) — `SupervisorManager.snapshot()` 只读快照；其中一组钉住「收掉内部连接只作废内部那一份，外部与桌面端的就绪信息留着」（`status.info.ownership` 是界面那颗「打开」按钮的判据）。
+- [controlPanelHost.test.ts](<controlPanelHost.test.ts>) — 控制面板宿主：共享设置的监听、逐字段校验与作用域写回（machine 写用户级、`autoConnect` 保留已有覆盖层）、单例标签创建 / 恢复 / 释放、面板消息验形、诊断脱敏与宿主侧复制、动作映射到控制器、仅在可见时按便宜快照推送变化且不触发强制探测、关闭后清理订阅。
+- [controlPanelModel.test.ts](<controlPanelModel.test.ts>) — 控制面板纯模型：草稿与宿主值的差异比较、字段校验、待生效配置的快捷动作映射与内部 / 外部 / 桌面卡片状态派生。
+- [controlPanelUi.test.ts](<controlPanelUi.test.ts>) — 控制面板界面的隔离 jsdom 回归：宿主状态帧驱动的渲染与保存、未保存草稿在整份状态推送后保留、聚焦诊断、复制反馈、中英文与响应式样式（三列到单列），不连接真实 DSH、不证明真实浏览器布局。
 - [connectionStop.test.ts](<connectionStop.test.ts>) — 连接收场的**接线**：档位只在控制器账本拼（控制器不直接调管理器的停止入口）、回调身份判据走轮次、两道闸归账本；另一半是管理器侧的心跳兜底顺序与 `release` 同时断与挡，以及无活内部控制连接时不停止、不重启。
 - [connectionAttempts.test.ts](<connectionAttempts.test.ts>) — 连接收场的**行为**（真 `ChatController` + 假客户端 / 假服务端）：等待中停止、换目标留着同后台占用、旧客户端迟到回调不许写状态、收场不重复 dispose、迟到完成不覆盖新连接、叫停后心跳不接回、显式动作重连、停止与重启只走本窗口已有的活内部控制连接，以及模块面的终止顺序与「放弃一轮不动不属于它的连接」；另覆盖内部认证成功后首次模型目录 / 会话列表的证书终态不被吞、普通业务错误仍容错、旧轮迟到不污染新轮，以及内部 self / peer 的 HTTP 认证或 WSS 证书终态交还 supervisor 占用而外部不额外交还。
 - [clientDispose.test.ts](<clientDispose.test.ts>) — `DshClient.dispose()` 真能停掉自己的无限重连。
 - [modelCatalogRoute.test.ts](<modelCatalogRoute.test.ts>) — 端点换代的双读：模型目录（`models/catalog` ↔ `session/modelCatalog`）与原生桌面打开（`desktopFiles/*` ↔ `session/canOpenWorkspacePath` / `openWorkspacePath`）新名优先、仅「端点不在」才回退并记住可用代，传输失败不回退。
 - [sessionHistoryRoute.test.ts](<sessionHistoryRoute.test.ts>) — 历史分页端点换代（`session/events` 优先，缺路由才回退 `session/page` 并记住可用名）：真 HTTP 服务上验证新服务端直连、旧服务端 404 或网关信封回退、传输失败不回退、两端都缺不改记忆、服务端升级后切回新名。
 - [autoConnectConfig.test.ts](<autoConnectConfig.test.ts>) — `dshChat.autoConnect` 改动即时生效、只更新自动路径的许可，不提示重载窗口，也不再触发连接。
-- [autoConnectOnce.test.ts](<autoConnectOnce.test.ts>) — **自动连接只在扩展启动时做一次**（真 `ChatController` + 假客户端 / 假服务端）：重复调用只一条链、关掉不自动连、迟到的激活期选路给用户动作让位、心跳只接上（`start: false`）不拉起、改开关不触发连接、`ready` / 恢复早于激活期连接时先留着 hint 并在连上后接回历史会话；首次手动新建保存桌面端粘性目标，换端口后只接上新端点、不启动。
+- [autoConnectOnce.test.ts](<autoConnectOnce.test.ts>) — **自动连接只在扩展启动时做一次**（真 `ChatController` + 假客户端 / 假服务端）：重复调用只一条链、关掉不自动连、迟到的激活期选路给用户动作让位、心跳只接上（`start: false`）不拉起、改开关不触发连接、`ready` / 恢复早于激活期连接时先留着 hint 并在连上后接回历史会话；首次手动新建保存桌面端粘性目标，换端口后只接上新端点、不启动；另覆盖控制面板的 F1 地址归属 / 配置分离、刷新只读与断开当前窗口的回归。
 - [supervisorPolicy.test.ts](<supervisorPolicy.test.ts>) — 启动 / 重连决策：没许可不许拉起、复用优先；等待途中排除退场状态，启动决策遇到仍存活的退场后台不另起；无活内部控制连接时不临时接入停止或重启，停止世代绑定该活连接，并发合并不改记账、同代不回连而新代可接入；切桌面端立即交还内部 socket；身份查询、启动复查、决策等待与 socket 收尾均不能越过取消、释放或目标切换，取消后释放启动锁；桌面端初始发现期间停止 / 释放后的迟到结果不得启动应用或发布就绪，释放后不能复活。
 - [supervisorNoRespawn.test.ts](<supervisorNoRespawn.test.ts>) — 管理器级**不被自动拉起**（真 socket 假守护进程、假启动器、隔离会合目录）：多窗口同生共死（A 窗口经活控制连接请求停止后 B 收到 `goodbye(stop)` 且三轮心跳 0 次 spawn）、socket 瞬断只复接现有那套、后台终结后回按钮态不复活、许可与显式 `start: true` 语义不变。
 - [supervisorProtocol.test.ts](<supervisorProtocol.test.ts>) — supervisor 会合协议（状态文件 / 启动锁 / socket 寻址）与运行时解析。
@@ -257,7 +260,7 @@
 - [sessionCookie.test.ts](<sessionCookie.test.ts>) — `DshClient` 会话 cookie 复用、凭据拒绝和登录 503 后的重试。
 - [tls.test.ts](<tls.test.ts>) — 用 [tlsTestCerts.ts](<tlsTestCerts.ts>) 生成临时证书，离线验证 HTTPS / WSS 探活、证书错误分类与停止重试、令牌和 cookie、RPC、上传与字节读取。检查 HTTPS 和配置了 CA 的 HTTP 均不通过跨源重定向转发凭据或请求体。
 - [tlsConnection.test.ts](<tlsConnection.test.ts>) — 用两套本地 CA 验证 `SupervisorManager` 的按目标选证、空白与无效路径、外部等待、匿名探活、桌面端隔离和 `freshToken` 的同源限制。
-- [tlsConsent.test.ts](<tlsConsent.test.ts>) — 通过真实 `ChatController` 与离线桩验证明文风险提示早于凭据发送、默认取消、旧应答失效、同端点重试复用许可，以及手输令牌和浏览器打开入口的授权边界。
+- [tlsConsent.test.ts](<tlsConsent.test.ts>) — 通过真实 `ChatController` 与离线桩验证明文风险提示早于凭据发送、默认取消、旧应答失效、同端点重试复用许可，以及手输令牌和浏览器打开入口的授权边界；尚无目标时令牌校验成功只保存会话凭据，不按选路自动连接任何目标。
 - [supervisorAnnouncement.test.ts](<supervisorAnnouncement.test.ts>) — HTTPS / HTTP 公告解析与端口线索：IPv4 / IPv6、无 token、部署前缀、marker 隔离与 supervisor 诊断行过滤、`baseUrl` 不含 token、拒绝 userinfo，以及 选路与进程清理的端口策略及本地监听地址匹配。
 - [processRegistry.test.ts](<processRegistry.test.ts>) — 外部服务器令牌流程（本地 HTTP stub）+ 进程判活。
 - [previewFixture.test.ts](<previewFixture.test.ts>) — `test/preview.html` 夹具体检（键重复 / 语法错让预览静默显示旧内容的防线）；执行 write 真实夹具装载／正式工具帧接线，并跨生产解码接口检查累计前缀与来源锚点；文件打开偏好录制帧与真实宿主函数逐字对拍，并执行页面 loader 验证 `?realClick=1` 只改单击档、平台选择与缺帧不回退。

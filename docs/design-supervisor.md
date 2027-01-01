@@ -91,6 +91,7 @@ VS Code 窗口 B ──控制 socket──┘        │
 | 控制器心跳 | 未连接时只 `ensureConnected({start:false})`；暂缺内部后台时不发起连接，保留适用的重连意图 |
 | webview 重载 / `ready` / 恢复 hint / 补空壳 | 只消费激活期在飞结果与现有连接，不发起新连接 |
 | `dshChat.autoConnect` 热改 | 只更新默认许可，不触发连接，不打断已建连接 |
+| 控制面板打开 / 刷新 / 心跳 | 只读取得快照并在指定时点强制复核归属；不启动、不切换、不接管任何服务；可见时由宿主推送变化的快照 |
 
 webview 的 `ready` / 恢复可能早于清锁收尾。此时 `awaitActivationConnect` 只等待激活期结果，保留恢复 hint，待 `onConnected` 接回历史会话，不得补成空壳。
 
@@ -124,7 +125,7 @@ supervisor 主循环约每秒检查一次：
 - 没有控制连接：不因 DSH 退出而重启它，等待空闲退出。
 - 自动空闲退出必须同时满足：不在启动 DSH、控制连接数为 0、已过启动保护期、距最后活动达到 `supervisorIdleSec`。
 
-`lastActiveAt` 由接入、收到控制数据（含 ping）和 DSH 启动成功刷新；并非最后一条连接断开的精确时刻。空闲阈值默认 10 秒、范围 5–600，热读生效。启动保护期固定按启动时阈值计算，为 supervisor 启动时刻加 `idleSec + 10` 秒，避免窗口还未来得及接入就自动退场；启动 DSH 在途时也不做空闲退出。
+`lastActiveAt` 由接入、收到控制数据（含 ping）和 DSH 启动成功刷新；并非最后一条连接断开的精确时刻。空闲阈值默认 10 秒、范围 5–600，热读生效：控制器/管理器把新值交给管理器后，由管理器写入会合目录的 `supervisor.idle.json` 旁路（`rendezvousPaths.idle`，`writeIdleOverride` / `readIdleOverride`，版本 1，只含 `idleSec`），supervisor 主循环每个检查周期优先读取该旁路，缺失、坏 JSON 或版本 / 字段不对时回退会合状态的 `idleSec`；不重启 supervisor，扩展侧也不读改写 `supervisor.json`，避免与守护进程的原子发布竞争。启动保护期固定按启动时阈值计算，为 supervisor 启动时刻加 `idleSec + 10` 秒，避免窗口还未来得及接入就自动退场；启动 DSH 在途时也不做空闲退出。
 
 `childGone()` 看 `exitCode` / `signalCode` 或进程判活，不能看 ChildProcess 对象是否存在。看护只覆盖进程消失，不覆盖进程仍活着但服务卡死；后者由窗口提示、用户决定，见「服务没有响应」。supervisor 自己崩溃后，没有另一个后台负责复活它；窗口心跳也不会启动替代 supervisor，一般失联处理见「已知终结与一般失联」。
 
@@ -136,11 +137,11 @@ supervisor 主循环约每秒检查一次：
 |---|---|---|
 | 停止连接 | 断控制连接，设置 `detachedByUser`，不自动接回；不请求后台停止 | 其他窗口不受影响；无人使用时等待空闲退出 |
 | 关闭窗口 / 扩展宿主退出 | dispose 管理器，取消等待、停止心跳、断本窗口连接 | 其他窗口继续使用；无人使用时等待空闲退出 |
-| 切换外部或桌面端 | 交还内部连接，连接新目标 | 不杀内部进程；是否空闲退出由剩余占用决定 |
-| 停止内部 DSH（命令面板） | 仅本窗口已有活内部控制连接时经它请求整套退场，并释放本窗口占用 | 不等待空闲期限，不考虑其他窗口是否仍在使用；共用后台的窗口也会断开 |
-| 重启内部 DSH（命令面板或连接条已有按钮） | 仅本窗口已有活内部控制连接时经它发 restart，等待新地址 / token | supervisor 保留，只重启 DSH；其他窗口短暂断连后跟随新端点 |
+| 切换目标（连接条、控制面板或命令，显式动作） | 切换前尽可能预检；有进行中的任务时先确认；预检失败或取消时保留原连接与原目标，成功切换后再交还内部连接、连接新目标 | 不杀内部进程；是否空闲退出由剩余占用决定 |
+| 停止内部 DSH（命令面板或控制面板；始终确认） | 仅本窗口已有活内部控制连接时经它请求整套退场，并释放本窗口占用；控制面板的确认须说明共享影响 | 不等待空闲期限，不考虑其他窗口是否仍在使用；共用后台的窗口也会断开 |
+| 重启内部 DSH（命令面板、连接条已有按钮或控制面板；始终确认） | 仅本窗口已有活内部控制连接时经它发 restart，等待新地址 / token；控制面板的确认须说明共享影响 | supervisor 保留，只重启 DSH；其他窗口短暂断连后跟随新端点 |
 
-「停止连接」必须同时断 socket 和置闸：只断不断闸会被心跳接回，只挡不断连接则后台永不空闲。显式 `bringUp()` 清闸；迟到轮被放弃时再幂等交还一次。dispose 是单向终结，不允许在途回调复活管理器。
+「停止连接」必须同时断 socket 和置闸：只断不断闸会被心跳接回，只挡不断连接则后台永不空闲。显式 `bringUp()` 清闸；迟到轮被放弃时再幂等交还一次。dispose 是单向终结，不允许在途回调复活管理器。控制面板的「断开 / 停止连接」调用 `ChatController.stopReconnect()`，与连接条同义：只断当前窗口，不请求后台停止；它不同于需要本窗口已有活内部控制连接、始终确认并说明共享影响的「停止内部 DSH」。
 
 停止或重启内部后台只走本窗口已经持有且仍活着的内部控制连接。守护进程存活、磁盘上能读到会合状态、或者当前目标是外部 / 桌面端，都不构成发送停止或重启控制帧的许可；本窗口没有活内部控制连接时，不得为停止或重启临时接入，也不得先自动接上再发送。交还连接后，须由用户显式连接内部、重新持有活控制连接，才能停止或重启。回执只说明请求是否发出，不代表后台已退出。
 
@@ -228,6 +229,7 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 |---|---|
 | `supervisor.json` | version、PID、baseUrl、token、command、idleSec、socket、启动时刻、starting 与 stopping；tmp + rename 原子写 |
 | `supervisor.lock` | 硬链接独占启动锁，验证持有者已退出且锁未换代后，由唯一命名、带 PID 证据的回收声明互斥清理孤儿锁；回收声明可崩溃恢复，不误删新世代 |
+| `supervisor.idle.json` | 扩展侧写入的空闲阈值旁路（版本 1，只含 `idleSec`）；运行中的 supervisor 主循环热读，不与会合状态互相覆盖 |
 | `supervisor.log` | supervisor 与 DSH 输出，窗口不在时仍可诊断 |
 | socket | 非 Windows 为分组内 `sup.sock`，Windows 为 `\\.\pipe\dsh-chat-<分组>`；残留先探活，不盲删 |
 
@@ -235,9 +237,9 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 
 ### HTTPS 与额外信任的 CA
 
-- 外部 `dshChat.url` 填 HTTP(S) 直连根地址，不填登录链接或令牌；默认 `http://127.0.0.1:3080` 保持不变，显式填写同一地址与使用默认值在选路中同等处理；留空关闭外部目标。修改后与其它连接配置一样提示重载。Remote-SSH 下该地址从远端扩展宿主访问，默认值的回环地址也是远端主机；应配置在对应主机的 Remote 设置中。内部 DSH 的启动公告按官方 `dsh web:` 行解析：解析层接受 `http://`、`https://`、IPv4 / IPv6 主机、不带 token 以及带部署前缀的公告；能解析不等于全链路对用户承诺这些直连方式，用户说明只写 HTTP(S) 直连根地址与额外 CA。`baseUrl` 只保留 origin 与 pathname，查询串（尤其是 token）不进入 `baseUrl`；token 仍由单独的字段承载，供登录时换取 cookie。带 userinfo 的公告不接受。公告必须先匹配本次启动写入日志的 marker，并且跳过 supervisor 自己的诊断行与尾部回显；日志尾部、错误详情等展示路径继续经 `redactSecrets` 脱敏。
-- `dshChat.internalCaFile` 与 `dshChat.externalCaFile` 都是 machine 作用域配置，分别只作用于内部与外部目标，互不继承。每项取扩展宿主上的绝对路径，读取 PEM 格式的 CA 证书，作为对应目标额外信任锚。它们只增加信任锚，不关闭证书与主机名校验：服务器证书仍须与所连接的地址匹配。填写 CA 证书（例如 mkcert 的 `rootCA.pem`），不填私钥。留空时该目标不追加额外 CA；修改后提示重载。Remote-SSH 下路径属于远端扩展宿主，应在对应主机的 Remote 设置中填写，不能使用本机路径。桌面端内置服务走自己的本地凭据通道，不读取这两项 CA 文件配置。
-- `dshChat.trustSystemCertificates` 是 machine 作用域布尔开关，默认开启：HTTPS/WSS 的默认信任在运行时默认根（含启动环境注入的额外 CA）之外并入扩展宿主的系统证书库（运行时支持 `tls.getCACertificates("system")` 时，旧宿主退回内置根）。关闭时不取可能已被运行时并入系统根的 `default` 列表，只保留内置根与启动环境注入的额外 CA。无论是否配置额外 CA 文件，HTTPS 都使用按 origin 的局部 Pool、WSS 使用同一 `ca` 列表；不修改进程全局默认 CA，不关闭证书链与主机名校验。修改后提示重载。
+- 外部 `dshChat.url` 填 HTTP(S) 直连根地址，不填登录链接或令牌；默认 `http://127.0.0.1:3080` 保持不变，显式填写同一地址与使用默认值在选路中同等处理；留空关闭外部目标。修改后不打断当前连接，在下一次连接外部目标时生效，见「配置生效」。Remote-SSH 下该地址从远端扩展宿主访问，默认值的回环地址也是远端主机；应配置在对应主机的 Remote 设置中。内部 DSH 的启动公告按官方 `dsh web:` 行解析：解析层接受 `http://`、`https://`、IPv4 / IPv6 主机、不带 token 以及带部署前缀的公告；能解析不等于全链路对用户承诺这些直连方式，用户说明只写 HTTP(S) 直连根地址与额外 CA。`baseUrl` 只保留 origin 与 pathname，查询串（尤其是 token）不进入 `baseUrl`；token 仍由单独的字段承载，供登录时换取 cookie。带 userinfo 的公告不接受。公告必须先匹配本次启动写入日志的 marker，并且跳过 supervisor 自己的诊断行与尾部回显；日志尾部、错误详情等展示路径继续经 `redactSecrets` 脱敏。
+- `dshChat.internalCaFile` 与 `dshChat.externalCaFile` 都是 machine 作用域配置，分别只作用于内部与外部目标，互不继承。每项取扩展宿主上的绝对路径，读取 PEM 格式的 CA 证书，作为对应目标额外信任锚。它们只增加信任锚，不关闭证书与主机名校验：服务器证书仍须与所连接的地址匹配。填写 CA 证书（例如 mkcert 的 `rootCA.pem`），不填私钥。留空时该目标不追加额外 CA；修改后在下一次连接对应目标时生效，不打断当前连接。Remote-SSH 下路径属于远端扩展宿主，应在对应主机的 Remote 设置中填写，不能使用本机路径。桌面端内置服务走自己的本地凭据通道，不读取这两项 CA 文件配置。
+- `dshChat.trustSystemCertificates` 是 machine 作用域布尔开关，默认开启：HTTPS/WSS 的默认信任在运行时默认根（含启动环境注入的额外 CA）之外并入扩展宿主的系统证书库（运行时支持 `tls.getCACertificates("system")` 时，旧宿主退回内置根）。关闭时不取可能已被运行时并入系统根的 `default` 列表，只保留内置根与启动环境注入的额外 CA。无论是否配置额外 CA 文件，HTTPS 都使用按 origin 的局部 Pool、WSS 使用同一 `ca` 列表；不修改进程全局默认 CA，不关闭证书链与主机名校验。修改后在下一次连接时生效，不打断当前连接。
 - 给某个目标配置了额外 CA 后，若该目标实际连接使用明文 HTTP，在发送凭据之前提示明文风险并默认取消，只有明确同意才继续本次连接。许可仅限本次连接生命周期：同一目标、同一端点的自动重试不重复询问；停止、换目标或端点、认证或 TLS 终态后作废，下一次连接重新询问。手输令牌先经独立的明文确认；确认且令牌校验成功后，若随后实际选择的外部端点仍是同一端点且生命周期未变，只为这次同端点连接复用该许可，不重复询问；取消、校验失败或端点变化不保留许可。不携带凭据的匿名探活可用。
 - 由 `DshTlsError` 归类出的 TLS 失败（例如证书链不受信任、主机名不匹配、证书过期或尚未生效、证书无效、协议 / 密码套件协商失败、协议不匹配或该端口未启用 HTTPS，或配置的 CA 文件无法读取 / 解析）是需用户处理的终态：展示对应原因与可操作提示，不进入无限重试，也不降级为明文 HTTP。分类依据明确的 TLS / OpenSSL 错误码与 CA 文件校验，不把所有握手失败都归入此例外。内部 self / peer 在 HTTP 认证或 WSS 证书终态中，除收掉当前客户端与跟随流外，还须交还本窗口对 supervisor 的占用（`stop({release:true})`），不能只取消等待，也不请 supervisor 收场或停止后台；错误态保持，心跳与自动重试不接回，下一次显式动作才开新轮。外部目标命中证书终态不额外交还内部占用。自动激活时，外部探测得到 `DshTlsError`（`externalReachable` 为 false，但 `externalTlsReason` 有值）仍选中外部，即使内部 DSH 存活且可达、桌面端可接入，也直接报错停下，不自动回退到内部 DSH 或桌面端。普通网络不可达不按 TLS 错误处理，不在自动选路中无限等待，继续按后续优先级判断。
 - HTTPS 普通请求（未显式要求 `manual` / `error` 的）可在有界跳数内跟随同源 HTTPS 重定向，不跨源、不降级到 HTTP；调用方显式传入 `redirect: "manual"` / `"error"` 时保持其语义。认证字节路由不适用上述放宽：`getBytes` 只按[文件路径](<design-paths.md>)的约定自行跟随一次同源且仍在部署前缀 `/api/` 下的重定向，第二次不再跟随。
@@ -337,9 +339,35 @@ socket 管 ping、控制、状态与错误；文件只管跨世代会合，不�
 
 ## 配置生效
 
-`dshChat.autoConnect` 保持 `window` 作用域，可按窗口不同；热改只更新自动路径的许可，不触发连接、不打断已建连接，新值用于下一次宿主激活那趟自动连接。`dshChat.supervisorIdleSec` 与其他连接配置一样为 `machine` 作用域，禁止工作区覆盖；`idleSec` 热读。
+`dshChat.autoConnect` 保持 `window` 作用域，可按窗口不同；热改只更新自动路径的许可，不触发连接、不打断已建连接，新值用于下一次宿主激活那趟自动连接。`dshChat.supervisorIdleSec` 为 `machine` 作用域，禁止工作区覆盖；`idleSec` 热读。
 
-url / command / desktopExecutable / internalCaFile / externalCaFile / trustSystemCertificates 改动提示重载，不热切服务器。
+url / command / desktopExecutable / internalCaFile / externalCaFile / trustSystemCertificates 均为 `machine` 作用域。修改不要求也不提示重载窗口，不打断已有连接，不自动启动、停止或切换目标。宿主收到配置事件后先调用管理器的 `updateServiceSettings(settings: ServiceSettings)`，再调用控制器的 `serviceSettingsChanged()`；`ServiceSettings` 由 `src/dsh/supervisorManager.ts` 导出，包含 command / url / desktopExecutable / internalCaFile / externalCaFile / trustSystemCertificates / idleSec / group，其中 group 由宿主按窗口的租约分组键传入。顺序保证控制器读取待生效配置时管理器已持有同一份值。`serviceSettingsChanged()` 只更新配置轴并异步做一次只读复核（归属强制、桌面发现走缓存），不改当前连接、不启停或切换；复核结果迟到按世代丢弃。
+
+| 配置 | 生效时机 |
+|---|---|
+| `dshChat.autoConnect` | 只更新自动路径许可；下一次宿主激活的自动连接才使用新值 |
+| `dshChat.supervisorIdleSec` | 热读；下一次空闲判断即可使用新值 |
+| `dshChat.command` | 下一次内部 DSH 启动 |
+| `dshChat.url` | 下一次外部连接 |
+| `dshChat.desktopExecutable` | 下一次桌面端启动或连接 |
+| `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` | 下一次连接对应目标 |
+
+`SupervisorManager.snapshot()` 同时给出 `serviceSettings`、`appliedSettings` 与 `pendingSettings`，供宿主派生面板的待生效状态；`updateServiceSettings` 只在值实际变化时递增设置版本，并作废归属缓存与桌面端探测结论，旧连接仍按其已应用的目录继续服务。`probeRunning()` 接受 `ownership: "cached" | "force"`（旧的布尔参数仍兼容）：普通心跳走缓存，打开 / 刷新与显式动作走强制。
+
+待生效配置不是实际连接、目标归属或控制权限的证据：`ChatController.controlPanelState` 的 `connection` / `target` / `baseUrl` 只报当前实际连接，不用配置值冒充地址；控制权限仍看本窗口是否持有指向当前内部守护进程的活控制连接。面板与 VS Code 原生设置编辑同一份配置，两边修改都不重载、不断连、不自动启停或切换。
+
+[控制面板](<design-control-panel.md>)按上表就地显示待生效状态，并给出对应的快捷操作（例如连接某一目标、启动内部 DSH）；快捷操作本身仍是显式动作，须经过该动作的确认与复核，不能把待生效值直接当成新连接。
+
+### 配置、归属与控制权分离
+
+配置只说明想连接什么，不证明当前监听者是谁；实际连接、配置与「本窗口能否控制这套内部后台」是三个独立事实。同一个地址可能先后由不同角色持有：内部 DSH 曾占用外部 `dshChat.url`，切到桌面端后内部退出、另一套外部服务接管该地址；若沿用旧的归属缓存，就会把外部服务误判为内部而拒连。
+
+- 归属按当前证据判定：只有确认监听者由当前内部守护进程管理时，该地址才按内部处理（`probeRunning()` / `probeFacts()`）；否则保留外部目标。结论绑定内部世代（supervisor PID 与启动时刻），不得跨世代或跨目标复用。
+- 打开或刷新控制面板、`dshChat.url` 地址更改后、内部启动 / 停止 / 重启换代后、显式连接外部或提交外部令牌前，必须强制复核地址归属与三轴事实。`ChatController.refreshControlPanel()` 只读强制复核，不为复核启动、切换或接管任何服务。
+- 普通心跳只读取便宜的快照与既有探测结论，不每拍查询进程树或监听端口；进程事实按既有缓存与 TTL 复用，缓存失效、目标或世代变化时才重查。
+- 取消、地址或目标更改、内部换代都会开启新的判定轮次；复核、探测与令牌验证等异步结果返回后须核对轮次与世代，迟到结果不得写入当前归属、连接或状态。
+- 外部令牌验证成功只作用于当前外部、同一地址的生效，或正在等待该令牌的同地址续连；地址或目标已变、当前并非外部时，只保存凭据，不建立或切换连接、不打断现有连接。手输令牌的明文风险确认仍按「HTTPS 与额外信任的 CA」的规则执行。
+- 显式切换目标前尽可能预检新目标；预检失败或取消时保留原连接与原目标，不承诺完成切换后的新连接意外失败也有无缝回滚，这类失败按该目标的普通连接失败处理。当前窗口仍有进行中的任务时，切换目标前先确认；停止或重启内部 DSH 始终确认并说明共享影响。正常的打开、刷新、心跳与普通读取不打扰用户。
 
 `dshChat.command` 留空表示没有内部轴，不探测会合状态、不接入、不启动，也不提供内部按钮，与 `dshChat.desktopExecutable` 留空同口径。扩展不给它回落默认命令；清单 default 只用于从未设置过的用户，不能抹掉用户清空配置表达的意图。
 

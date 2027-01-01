@@ -333,6 +333,8 @@ const entries = {
   "build/auto-connect-once.test.mjs": "scripts/autoConnectOnce.test.ts",
   "build/supervisor-no-respawn.test.mjs": "scripts/supervisorNoRespawn.test.ts",
   "build/connect-snapshot.test.mjs": "scripts/connectSnapshot.test.ts",
+  // 控制面板宿主（配置监听 / 作用域写回 / 单例标签 / 消息验形 / 诊断脱敏复制 / 动作映射 / 可见时快照）：必须登记
+  "build/control-panel-host.test.mjs": "scripts/controlPanelHost.test.ts",
   "build/connect-view.test.mjs": "scripts/connectView.test.ts",
   "build/server-liveness.test.mjs": "scripts/serverLiveness.test.ts",
   "build/session-view.test.mjs": "scripts/sessionView.test.ts",

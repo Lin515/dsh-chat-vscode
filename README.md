@@ -41,8 +41,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - **只使用外部 DSH**：清空 `dshChat.command` 和 `dshChat.desktopExecutable`，填写 `dshChat.url`。外部不可达时不会启动内部 DSH 或桌面端，只保留连接入口。
 - **只使用桌面端**：清空 `dshChat.command` 和 `dshChat.url`，配置 `dshChat.desktopExecutable`；否则可达的外部地址会优先于桌面端。
 - 在内部 DSH 模式下，相同启动命令的 VS Code 窗口共用后台；最后一个窗口断开后，整套后台默认空闲 10 秒才退出。在此宽限期内重载不会中断后台。
-- `dshChat.url` 填 DSH 服务的 HTTP(S) 直连根地址，例如 `https://100.64.0.1:3080`；只填根地址，不要粘贴登录链接或令牌。修改后请重载窗口。
-- HTTPS 证书须由受信的 CA 签发。默认信任运行时内置的根证书以及扩展宿主系统证书库中的 CA（由 `dshChat.trustSystemCertificates` 控制，默认开启）；也可按目标额外信任 CA：内部 DSH 用 `dshChat.internalCaFile`，外部 DSH 用 `dshChat.externalCaFile`。两项都取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），只增加对应目标的信任锚，服务器证书仍须与所连接的地址匹配；两项互不继承，留空不追加，修改后请重载窗口。Remote-SSH 中，这些路径按远端扩展宿主解释，不要填本机路径。关闭 `dshChat.trustSystemCertificates` 后，不再并入系统证书库，只使用运行时内置根证书与启动环境已有的额外 CA。桌面端内置服务不使用这两项 CA 文件配置。
+- `dshChat.url` 填 DSH 服务的 HTTP(S) 直连根地址，例如 `https://100.64.0.1:3080`；只填根地址，不要粘贴登录链接或令牌。修改后不打断当前连接，在下一次连接外部 DSH 时生效。
+- HTTPS 证书须由受信的 CA 签发。默认信任运行时内置的根证书以及扩展宿主系统证书库中的 CA（由 `dshChat.trustSystemCertificates` 控制，默认开启）；也可按目标额外信任 CA：内部 DSH 用 `dshChat.internalCaFile`，外部 DSH 用 `dshChat.externalCaFile`。两项都取扩展宿主上的绝对路径，指向 PEM 格式的 CA 证书（例如 mkcert 的 `rootCA.pem`，不是私钥），只增加对应目标的信任锚，服务器证书仍须与所连接的地址匹配；两项互不继承，留空不追加，修改后在下一次连接对应目标时生效，不打断当前连接。Remote-SSH 中，这些路径按远端扩展宿主解释，不要填本机路径。关闭 `dshChat.trustSystemCertificates` 后，不再并入系统证书库，只使用运行时内置根证书与启动环境已有的额外 CA。桌面端内置服务不使用这两项 CA 文件配置。
 - 配置了额外 CA 的目标若实际以明文 HTTP 连接，在发送凭据之前会提示明文风险，默认取消，只有明确同意才继续本次连接；对同一端点的自动重试不再重复提示。不携带凭据的匿名探活可用。
 
 ### 内部 DSH 的启动、停止与重启
@@ -55,13 +55,13 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | 守护进程已运行，本窗口尚未连接 | DSH: 连接内部 DSH |
 | 本窗口已与守护进程建立控制连接 | DSH: 停止内部 DSH、DSH: 重启内部 DSH |
 
-连接条的「停止连接」只断开本窗口。「停止内部 DSH」会关闭共享后台，其他使用它的窗口也会断开；「重启内部 DSH」保留守护进程，只重新启动 DSH。停止和重启必须使用已有的控制连接，连接条上的重启按钮也受此限制。
+连接条的「停止连接」只断开本窗口。「停止内部 DSH」会关闭共享后台，其他使用它的窗口也会断开；「重启内部 DSH」保留守护进程，只重新启动 DSH。停止和重启必须使用已有的控制连接，连接条上的重启按钮也受此限制。「DSH 控制面板」提供同一组内部操作，并沿用上述控制连接条件；面板中的停止与重启始终先确认并说明共享影响，面板中的断开只影响当前窗口。
 
 ## DSH 桌面端
 
 桌面端（Electron 应用）自己内置运行着一套 DSH 服务，扩展直接接入它，不另起第二套 `dsh web`。
 
-- `dshChat.desktopExecutable` 指向桌面端可执行文件或应用包（机器作用域）；留空则整条支路关闭。macOS 也支持 `.app` 应用包路径；从 DMG 安装到 `/Applications` 或 `~/Applications` 后可只填应用名（`DeepSeek Harness` 或 `DeepSeek Harness.app`），其他目录请填写 `.app` 路径。两边必须用**同一个 DSH 主目录**，否则凭据会被拒。
+- `dshChat.desktopExecutable` 指向桌面端可执行文件或应用包（机器作用域）；留空则整条支路关闭。macOS 也支持 `.app` 应用包路径；从 DMG 安装到 `/Applications` 或 `~/Applications` 后可只填应用名（`DeepSeek Harness` 或 `DeepSeek Harness.app`），其他目录请填写 `.app` 路径。两边必须用**同一个 DSH 主目录**，否则凭据会被拒。「DSH 控制面板」可启动、连接或打开桌面端；打开只启动或聚焦应用，不改变当前连接，扩展与面板都不会停止或重启桌面端。
 
 ## 配置
 
@@ -107,13 +107,28 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | `dshChat.externalCaFile` | 空 | `machine` | 仅为外部 DSH 额外信任的 PEM CA 证书的扩展宿主绝对路径；不填私钥；留空用默认信任；配置后明文 HTTP 连接须经确认 |
 | `dshChat.trustSystemCertificates` | `true` | `machine` | 校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主系统证书库中的 CA；关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 文件 |
 
+### 修改何时生效
+
+修改连接设置不要求重载窗口，也不打断当前连接、不自动启动、停止或切换目标。在设置页或「DSH 控制面板」中修改同一份配置效果相同；控制面板会就地标明待生效状态，并提供对应的快捷操作（例如连接目标或启动内部 DSH）。
+
+| 设置 | 生效时机 |
+|---|---|
+| `dshChat.autoConnect` | 只更新自动连接许可；不影响当前连接，下一次扩展宿主激活的自动连接才使用新值 |
+| `dshChat.supervisorIdleSec` | 热读；下一次空闲判断使用新值，不重启后台 |
+| `dshChat.command` | 下一次内部 DSH 启动 |
+| `dshChat.url` | 下一次连接外部 DSH |
+| `dshChat.desktopExecutable` | 下一次启动或连接 DSH 桌面端 |
+| `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` | 下一次连接对应目标 |
+
+实际连接状态、配置值和本窗口能否操作服务分开显示：尚未生效的配置不会显示为已连接，也不能据此停止或重启内部 DSH。
+
 ## 使用
 
 ### 面板与会话
 
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
-- 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、收藏、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
+- 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、收藏、消息通知、「DSH 控制面板」，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。原先独立的「查看日志」「诊断信息」入口已移入控制面板，原命令仍保留。
 - 将鼠标悬停在会话标题上可查看当前执行目录。如果创建目录不同，提示中会同时列出两个路径。使用远端执行主机时，提示中还会列出主机 ID。
 - 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，打开「更多操作 → 工作区管理」。VS Code 只打开一个文件夹时直接编辑对应工作区；打开多个文件夹时只列出这些文件夹对应的工作区；未打开文件夹时列出全部 DSH 工作区。
 - 在同一 VS Code 窗口中，「工作区管理」和「特殊配置」各自只打开一处。从编辑区、主侧栏或辅助栏再次打开同一面板，会跳转到原视图，保留当前草稿或页签。关闭后可在其他视图重新打开。
@@ -130,6 +145,14 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 后台任务抽屉分两个分区：**自动化任务**（显示频率、下次运行与当前状态，可展开看执行记录）与**后台任务**（bash / pwsh 等，可展开看实时输出）。自动化任务支持手动创建（名称、指令、运行时间、投递目标）、修改名称 / 指令 / 目标 / 运行时间、暂停与恢复、立即运行（需确认：会向目标会话投递一次，可能消耗模型 token，且不改变原计划时刻）与删除，并可切换「本会话 / 全部任务」两种视图查看所有会话的任务。抽屉里有后台任务在跑、或还有待执行的自动化任务时，顶栏那颗入口按钮会亮起（有任务真的在跑时还会呼吸；只是排着时不闪）。
 - 轨迹提供账本、时间线与详情检查器。
 - 如需进行服务端设置，可通过「更多操作」菜单中的「在浏览器中打开 DSH Web」进入官方 Web UI；当前连的是桌面端内置服务时，菜单项为「打开 DSH 桌面端」（那套服务不向浏览器开放）。
+
+### DSH 控制面板
+
+从聊天页「更多操作 → DSH 控制面板」或命令面板的「DSH: 控制面板」打开。每个 VS Code 窗口只有一个控制面板编辑器标签页；再次打开会聚焦原标签，切换到聊天或其他编辑器不会关闭它。
+
+- **当前连接与三张服务卡片**：总览只显示实际连接与地址，不把配置值当成已连接。内部 DSH 卡片按本窗口与守护进程的关系提供启动 / 连接、停止、重启和断开；停止、重启仅在本窗口已有内部控制连接时可用，并始终先确认、说明会断开其他共用窗口或中断任务；断开只影响本窗口。外部 DSH 卡片区分检测中、内部占用、不可达（可重试）、可用、需要认证、已连接，可连接或设置令牌。桌面端卡片可启动 / 连接 / 打开，打开只启动或聚焦应用；扩展不停止或重启桌面端，打开桌面端也不改变当前连接。
+- **共享设置**：面板与 VS Code 原生设置编辑同一份配置，包括 `autoConnect`、内部启动命令、外部地址、桌面端可执行文件、空闲退出时间、两个 CA 文件与系统证书信任。`autoConnect` 按窗口设置，其余为机器级设置（Remote-SSH 窗口中作用于远端主机）；面板不绕过已有作用域，机器级设置不会写入工作区。修改不重载窗口、不打断当前连接、不自动启动或切换，面板会标明待生效并提供相应快捷操作；具体生效时机见[修改何时生效](#修改何时生效)。
+- **诊断、日志与刷新**：面板显示脱敏后的服务状态、实际地址、归属、进程、会合目录与日志尾部，可复制诊断、查看日志与手动刷新。打开、刷新与后台心跳只读取或复核状态，不会启动、切换或接管服务。「更多操作」中不再单列「查看日志」「诊断信息」；原命令仍保留，诊断命令会打开控制面板并聚焦诊断区。
 
 ### 消息通知
 
@@ -256,8 +279,8 @@ If the external address is unreachable, the extension tries the next option. If 
 - **External DSH only:** clear `dshChat.command` and `dshChat.desktopExecutable`, and set `dshChat.url`. When external is unreachable, neither internal DSH nor the desktop app is started; only the connection actions remain.
 - **Desktop app only:** clear `dshChat.command` and `dshChat.url`, and configure `dshChat.desktopExecutable`; otherwise a reachable external address takes priority over the desktop app.
 - In internal DSH mode, VS Code windows with the same launch command share a backend. After the last window disconnects, the backend exits after an idle grace period of 10 seconds by default; reloading within that period leaves it running.
-- Set `dshChat.url` to the HTTP(S) direct root address of the DSH service, for example `https://100.64.0.1:3080`. Enter only the root address—do not paste a login link or token. Reload the window after changing it.
-- HTTPS certificates must be issued by a trusted CA. By default, the trust includes the runtime's built-in root certificates and CA certificates in the extension host's system certificate store (controlled by `dshChat.trustSystemCertificates`, on by default). You can also trust an additional CA per target: `dshChat.internalCaFile` for internal DSH and `dshChat.externalCaFile` for external DSH. Both are absolute paths on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key) and only add a trust anchor for their own target; the server certificate must still match the address being connected to. Neither inherits from the other; empty adds nothing, and reload after changing either setting. Over Remote-SSH, these paths are on the remote extension host—do not enter paths from your local machine. When `dshChat.trustSystemCertificates` is off, the system certificate store is not included and only the runtime's built-in roots and extra CAs from the startup environment are used. The desktop app's built-in service does not use either CA file setting.
+- Set `dshChat.url` to the HTTP(S) direct root address of the DSH service, for example `https://100.64.0.1:3080`. Enter only the root address—do not paste a login link or token. Changing it leaves the current connection alone and takes effect the next time external DSH is connected.
+- HTTPS certificates must be issued by a trusted CA. By default, the trust includes the runtime's built-in root certificates and CA certificates in the extension host's system certificate store (controlled by `dshChat.trustSystemCertificates`, on by default). You can also trust an additional CA per target: `dshChat.internalCaFile` for internal DSH and `dshChat.externalCaFile` for external DSH. Both are absolute paths on the extension host to a PEM CA certificate (for example mkcert's `rootCA.pem`, not a private key) and only add a trust anchor for their own target; the server certificate must still match the address being connected to. Neither inherits from the other; empty adds nothing, and a change leaves the current connection alone and takes effect the next time its target is connected. Over Remote-SSH, these paths are on the remote extension host—do not enter paths from your local machine. When `dshChat.trustSystemCertificates` is off, the system certificate store is not included and only the runtime's built-in roots and extra CAs from the startup environment are used. The desktop app's built-in service does not use either CA file setting.
 - When a target has an additional CA configured but actually connects over plain HTTP, credentials are sent only after a plaintext-risk prompt: the default is cancel, and only explicit consent continues that connection. Automatic retries to the same endpoint do not ask again. Anonymous reachability probes without credentials remain available.
 
 ### Starting, stopping and restarting internal DSH
@@ -270,13 +293,13 @@ The Command Palette hides all internal DSH commands when `dshChat.command` is em
 | Supervisor running, this window not connected | DSH: Connect to Internal DSH |
 | This window has a live control connection to the supervisor | DSH: Stop Internal DSH, DSH: Restart Internal DSH |
 
-**Stop connection** disconnects only this window. **Stop Internal DSH** shuts down the shared backend and disconnects other windows using it. **Restart Internal DSH** restarts DSH but keeps the supervisor running. Both operations require an existing control connection, including when you use the restart button in the connection bar.
+**Stop connection** disconnects only this window. **Stop Internal DSH** shuts down the shared backend and disconnects other windows using it. **Restart Internal DSH** restarts DSH but keeps the supervisor running. Both operations require an existing control connection, including when you use the restart button in the connection bar. The **DSH Control Panel** offers the same internal operations under the same control-connection rule; its stop and restart always ask for confirmation and explain the shared impact, while its disconnect affects only the current window.
 
 ## DSH desktop app
 
 The desktop app (Electron) already runs a DSH service of its own, and the extension attaches to it instead of starting a second `dsh web`.
 
-- `dshChat.desktopExecutable` points at the app's executable or app bundle (machine-scoped); empty disables the branch. On macOS it also accepts a `.app` bundle path; after installing the DMG to `/Applications` or `~/Applications`, the app name alone (`DeepSeek Harness` or `DeepSeek Harness.app`) is enough; use the `.app` path for other locations. Both sides must use the **same DSH home**, otherwise the credential is rejected.
+- `dshChat.desktopExecutable` points at the app's executable or app bundle (machine-scoped); empty disables the branch. On macOS it also accepts a `.app` bundle path; after installing the DMG to `/Applications` or `~/Applications`, the app name alone (`DeepSeek Harness` or `DeepSeek Harness.app`) is enough; use the `.app` path for other locations. Both sides must use the **same DSH home**, otherwise the credential is rejected. The **DSH Control Panel** can start, connect to or open the desktop app; open only launches or focuses the app without changing the current connection, and neither the panel nor the extension stops or restarts the desktop app.
 
 ## Settings
 
@@ -322,12 +345,27 @@ Toolbar retention priority and file opening methods are not settings; manage the
 | `dshChat.externalCaFile` | empty | `machine` | Absolute path on the extension host to a PEM CA certificate additionally trusted for external DSH only; never a private key; empty uses the default trust; when set, plain HTTP connections require confirmation |
 | `dshChat.trustSystemCertificates` | `true` | `machine` | Also trust CA certificates in the extension host's system certificate store when verifying HTTPS/WSS server certificates; when off, only the runtime's built-in trusted CAs and the CA certificate files configured for the target are used |
 
+### When changes take effect
+
+Changing connection settings does not require a window reload, does not interrupt the current connection, and never starts, stops or switches a target on its own. Changes have the same effect whether made in the Settings UI or in the DSH Control Panel; the panel shows pending changes in place and offers the matching shortcut action (such as connecting a target or starting internal DSH).
+
+| Setting | Takes effect |
+|---|---|
+| `dshChat.autoConnect` | Updates only the automatic-connection permission; the current connection is unaffected and the new value is used by the next automatic connection when the extension host activates |
+| `dshChat.supervisorIdleSec` | Hot-read; the next idle check uses the new value without restarting the backend |
+| `dshChat.command` | The next internal DSH start |
+| `dshChat.url` | The next external DSH connection |
+| `dshChat.desktopExecutable` | The next start or connection of the DSH desktop app |
+| `dshChat.internalCaFile` / `dshChat.externalCaFile` / `dshChat.trustSystemCertificates` | The next connection to the respective target |
+
+Actual connection state, configuration values and whether this window may control a service are shown separately: a setting that has not taken effect is never shown as connected and never grants permission to stop or restart internal DSH.
+
 ## Use
 
 ### Panels and sessions
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
-- The chat header's **More Actions** menu offers Extension Settings, Special Settings, Bookmarks, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
+- The chat header's **More Actions** menu offers Extension Settings, Special Settings, Bookmarks, Notifications, **DSH Control Panel**, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service. The former separate **Show logs** and **Diagnostics** items now live in the Control Panel; their commands remain.
 - Hover over the chat title to see the current execution directory. If the chat was created in a different directory, both paths are shown. For remote sessions, the tooltip also shows the execution host ID.
 - With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open **More Actions → Workspace management**. With one folder open in VS Code, you go straight to its workspace editor. With multiple folders, the list shows only matching workspaces. With no folders open, it shows all DSH workspaces.
 - **Workspace management** and **Special Settings** each open in one chat view per VS Code window. Opening the same panel again from an editor or either sidebar takes you back to the original view, preserving your draft or selected tab. Close the panel to reopen it elsewhere.
@@ -344,6 +382,14 @@ Toolbar retention priority and file opening methods are not settings; manage the
 - The jobs drawer has two sections: **Scheduled tasks** (frequency, next run and current state, with expandable execution records) and **Background jobs** (bash / pwsh and similar jobs, with expandable live output). Scheduled tasks can be created manually (name, instruction, run time, delivery target), renamed, re-instructed, retargeted or rescheduled, paused and resumed, run once now (with a confirmation: it delivers to the target conversation immediately, may consume model tokens, and does not change the scheduled occurrence) and deleted; a "This session / All tasks" switch shows tasks across sessions. The header button lights up while a background job is running or a scheduled task is pending; it pulses only while something is actually running, not just scheduled.
 - Trajectory provides a ledger, timeline and inspector.
 - To change server-side settings, use **Open DSH Web in browser** in the **More Actions** menu to reach the official Web UI; while attached to the DSH desktop app's built-in service, that menu item is **Open the DSH desktop app** instead, because that service is not exposed to browsers.
+
+### DSH Control Panel
+
+Open it from **More Actions → DSH Control Panel** in the chat header or from the Command Palette with **DSH: Control Panel**. Each VS Code window has one Control Panel editor tab; opening it again focuses that tab, and switching to the chat or another editor does not close it.
+
+- **Current connection and three service cards**: the overview shows only the actual connection and address, never presenting a configured value as connected. The internal DSH card offers start / connect, stop, restart and disconnect according to this window's relationship with the supervisor; stop and restart are available only while this window holds an internal control connection, always ask for confirmation, and explain that other windows sharing the backend are disconnected or running tasks are interrupted; disconnect affects only this window. The external DSH card distinguishes checking, occupied by internal DSH, unreachable (retryable), available, authentication required and connected, and offers connect or set token. The desktop card offers start / connect / open; open only launches or focuses the app, and the extension never stops or restarts the desktop app. Opening the desktop app does not change the current connection.
+- **Shared settings**: the panel and VS Code's native Settings edit the same configuration, including `autoConnect`, the internal launch command, external address, desktop executable, idle exit time, both CA files and system certificate trust. `autoConnect` is per window; the others are machine-scoped (in a Remote-SSH window they apply to the remote host). The panel respects existing scopes and never writes machine-scoped settings to a workspace. Changes do not reload the window, interrupt the current connection, or start or switch anything automatically; the panel marks pending changes and offers the matching shortcut actions. See [When changes take effect](#when-changes-take-effect) for timing.
+- **Diagnostics, logs and refresh**: the panel shows redacted service state, actual addresses, ownership, processes, the rendezvous directory and the log tail, and lets you copy diagnostics, view logs and refresh manually. Opening, refreshing and background heartbeats only read or recheck state; they never start, switch or take over a service. **Show logs** and **Diagnostics** are no longer separate items in **More Actions**; their commands remain, and the diagnostics command opens the Control Panel focused on its diagnostics section.
 
 ### Notifications
 

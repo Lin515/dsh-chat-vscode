@@ -114,6 +114,8 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 
 本扩展当前对齐：DSH `0.4.1-alpha.1`（npm alpha，非 latest；2026-12-31 核对）。<!-- dsh-compat:baseline -->
 
+DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特有的管理面；本基准的官方实现中没有可直接调用的对应接口，核对范围与结论见[控制面板](<design-control-panel.md>)「官方复用核对」。
+
 登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装。子代理目录显示累计耗时，有结束时间时才显示最近一轮结束时刻，见[投影设计](<design-projections.md>)。权限问卷使用[专用授权卡](<design-messages.md#问卷作答与会话切换>)。Host 投影诊断元数据、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
 
 已选择的执行主机按[执行目录](<design-projections.md#执行目录>)隔离。停止后唤醒已有队列与失败续跑是不同操作，见[队列续发](<design-draft.md#esc-后队列续发>)。提供方响应标识与截断上限见[请求诊断](<design-trajectory.md#请求诊断>)。
