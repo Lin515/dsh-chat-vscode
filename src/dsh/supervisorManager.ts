@@ -444,6 +444,21 @@ function sameServiceSettings(a: ServiceSettings, b: ServiceSettings): boolean {
   );
 }
 
+/** 同一份会合状态（世代与影响归属/端点的字段都没变）。 */
+function sameRendezvousState(a: SupervisorState, b: SupervisorState): boolean {
+  return (
+    generationOf(a) === generationOf(b) &&
+    a.baseUrl === b.baseUrl &&
+    a.serverPid === b.serverPid &&
+    a.supervisorPid === b.supervisorPid &&
+    a.startedAt === b.startedAt &&
+    a.socket === b.socket &&
+    a.token === b.token &&
+    a.starting === b.starting &&
+    a.stopping === b.stopping
+  );
+}
+
 /** 身份不明时仍避免重复启动，但只有确认本组身份后才可用进程树认领端口。 */
 interface SupervisorIdentity {
   alive: boolean;
@@ -1008,10 +1023,19 @@ export class SupervisorManager {
       if (endpoint !== undefined && external !== undefined && matchesListenerAddress(external, endpoint)) {
         externalIsInternal = await this.ownershipFor(directory, externalUrl, state, endpoint, force);
       }
+      // 上面的归属/身份/可达探测全是异步：返回后必须确认**原会合世代与状态未被替换**。
+      // 旧世代的结果不能给新世代背书（旧代非托管不等于新代非托管，更不能据此拒连或放行）。
+      const latest = readState(directory);
+      const stateChanged = !latest || !sameRendezvousState(state, latest);
       const changed =
-        this.settingsVersion !== version || this.probeDirectory() !== directory || this.externalUrl !== externalUrl;
+        this.settingsVersion !== version || this.probeDirectory() !== directory || this.externalUrl !== externalUrl ||
+        stateChanged;
       if (changed && attempt < 2) continue;
-      if (changed) return { ...empty(false), hasState: true, generation: generationOf(state) };
+      // 连续变动：本次结论不属于任何一个稳定世代。**失败关闭**：抛出交给控制器按探测失败
+      // 处理（不更新事实、不据此发外部凭据或拒连），绝不返回"非内部/空"让上层误判为可连外部。
+      if (changed) {
+        throw new Error("probeRunning: rendezvous state changed while probing; refusing to report ownership");
+      }
       return {
         hasState: true,
         supervisorAlive,
@@ -1026,7 +1050,7 @@ export class SupervisorManager {
         settingsVersion: version,
       };
     }
-    return { hasState: false, supervisorAlive: false, serverAlive: false, starting: false };
+    throw new Error("probeRunning: rendezvous state kept changing; unable to report current state");
   }
 
   /**
@@ -1046,9 +1070,12 @@ export class SupervisorManager {
       externalUrl ?? "",
       generationOf(state),
       state.baseUrl ?? "",
+      state.token ?? "",
       String(state.serverPid ?? ""),
       String(state.supervisorPid),
       String(state.startedAt),
+      state.starting ? "starting" : "",
+      state.stopping ? "stopping" : "",
       isProcessAlive(state.serverPid ?? 0) ? "1" : "0",
     ].join("\u0000");
     const cached = this.ownershipCache;
@@ -1678,9 +1705,15 @@ export class SupervisorManager {
     let directory = configuredDirectory;
     let group = this.configuredGroup;
     if (this.activeDirectory && this.activeDirectory !== configuredDirectory) {
-      const activeState = readState(this.activeDirectory);
-      if (activeState && !activeState.stopping) {
-        directory = this.activeDirectory;
+      const activeDirectory = this.activeDirectory;
+      const activeState = readState(activeDirectory);
+      // 旧组必须仍有**活着且未退场**的守护进程才继续接入；只有残留会合文件不算。
+      // 身份查询是异步的，返回后取消 / 释放 / 换代就按当前配置处理，绝不把迟到结果当活后台。
+      const activeAlive =
+        activeState !== undefined && !activeState.stopping && (await this.supervisorAlive(activeState, activeDirectory));
+      if (this.disposed || this.detachedByUser || this.target !== "internal") throw new WaitCancelledError();
+      if (activeState && activeAlive) {
+        directory = activeDirectory;
         group = this.activeGroup ?? group;
       } else {
         this.activeDirectory = undefined;
@@ -1690,6 +1723,8 @@ export class SupervisorManager {
     this.activeDirectory = directory;
     this.activeGroup = group;
     this.applied = undefined;
+    // 新配置的目录可能已有上一代残留的 idle 旁路；先按当前值覆盖，免得旧文件盖过本次初值。
+    this.syncIdleOverride(directory);
     this.setStatus({ state: "starting" });
     const wait = this.beginWait();
     this.internalWait = wait;
@@ -1762,6 +1797,18 @@ export class SupervisorManager {
       this.options.log(`[supervisor] 会合文件指向的 supervisor（pid=${existing.supervisorPid}）已不在，重新起一套`);
     }
 
+    // 旧组在等待 / 身份核对期间退出时，bringUp 选中的目录可能已不是当前配置组。
+    // **绝不能在旧目录下用当前配置的新 command 启动**（那会让目录分组与启动参数不一致，
+    // 还会把新命令冒充成旧组的重启结果）；改按当前配置组重走一次决策。
+    if (directory !== this.configuredDirectory || group !== this.configuredGroup) {
+      const configuredDirectory = this.configuredDirectory;
+      const configuredGroup = this.configuredGroup;
+      this.activeDirectory = configuredDirectory;
+      this.activeGroup = configuredGroup;
+      this.options.log("[supervisor] 旧组已无活后台，本次按当前配置组启动");
+      return await this.bringUpWith(signal, configuredDirectory, configuredGroup);
+    }
+
     // ② 守护进程不在：**只有拿到许可**才拉一套
     if (!this.startAllowed) {
       this.options.log("[supervisor] 后台没有在跑，且本次调用不允许启动（dshChat.autoConnect 关掉时只显示按钮）");
@@ -1770,6 +1817,9 @@ export class SupervisorManager {
       throw new ServerNotRunningError();
     }
 
+    // 启动前用当前配置覆盖目录里可能残留的上一代 idle 旁路：否则 supervisor 主循环
+    // 优先读旧文件，会盖过本次 spawn 传入的新初值（热读只认当前期望值）。
+    this.syncIdleOverride(directory);
     const ensured = await ensureSupervisor({
       group,
       command: this.settings.command,

@@ -50,7 +50,7 @@ import { COOKIE_REUSE_MARGIN_MS, DesktopStartError, type DesktopDeps } from "../
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "dsh-chat-policy-"));
 process.env.DSH_CHAT_SUPERVISOR_DIR = TEST_ROOT;
 const { ServerNotRunningError, SupervisorManager, WaitCancelledError } = await import("../src/dsh/supervisorManager");
-const { STATE_VERSION, socketPathIn, supervisorDirectory, readState, writeState, readIdleOverride, writeIdleOverride, acquireStartLock, releaseStartLock } = await import("../src/dsh/supervisorProtocol");
+const { STATE_VERSION, socketPathIn, supervisorDirectory, readState, writeState, readIdleOverride, writeIdleOverride, acquireStartLock, releaseStartLock, stateFileIn } = await import("../src/dsh/supervisorProtocol");
 const { ensureSupervisor, SupervisorConnection } = await import("../src/dsh/supervisorClient");
 
 let failures = 0;
@@ -165,6 +165,7 @@ async function listenDaemon(
   opened: () => number;
   controls: () => string[];
   sendState: (message: ServerMessage) => void;
+  dropClients: () => void;
 }> {
   let live = 0;
   /** 累计**开过**几条连接（不只是"现在几条"）：第 10 组要靠它区分"用手里那条"与"没有连接时不新开"。 */
@@ -207,6 +208,9 @@ async function listenDaemon(
       for (const socket of sockets) {
         if (!socket.destroyed && socket.writable) socket.write(encodeMessage(message));
       }
+    },
+    dropClients: () => {
+      for (const socket of sockets) socket.destroy();
     },
     close: () =>
       new Promise<void>((resolve) => {
@@ -794,8 +798,16 @@ try {
       first.dispose();
       await waitFor(() => daemon.clients() === 1);
       check("首窗退出后仍有另一窗口占用，未启动第二套", daemon.clients() === 1 && launcher.calls() === 0);
+      const queriesBefore = queries;
       changeGeneration = true;
-      check("监听查询期间会合换代，旧结果不能认领外部", !(await second.probeRunning()).externalIsInternal);
+      const refreshed = await second.probeRunning();
+      // 新契约：探测 await 后发现原世代已变，旧结果作废并按新世代重新核实（不是直接沿用旧的 true/false）。
+      check(
+        "监听查询期间会合换代：旧结果作废，按新世代重新核实后再认领外部",
+        refreshed.generation === `${state.supervisorPid}@2` && refreshed.externalIsInternal === true &&
+          queries >= queriesBefore + 2,
+        `generation=${String(refreshed.generation)} owned=${String(refreshed.externalIsInternal)} queries=${queries - queriesBefore}`,
+      );
     } finally {
       first.dispose();
       second.dispose();
@@ -2537,9 +2549,13 @@ try {
     publishState(oldGroup, { baseUrl: url.baseUrl, token: "old-token", socket: oldSocket, startedAt: 100 });
     const launcher = {
       calls: 0,
-      async launch(input: { directory: string }) {
+      inputs: [] as Array<{ directory: string; command: string; idleSec: number }>,
+      overrideAtLaunch: undefined as number | undefined,
+      async launch(input: { directory: string; command: string; idleSec: number }) {
         launcher.calls++;
+        launcher.inputs.push({ directory: input.directory, command: input.command, idleSec: input.idleSec });
         if (input.directory === newDir) {
+          launcher.overrideAtLaunch = readIdleOverride(input.directory);
           publishState(newGroup, { baseUrl: url.baseUrl, token: "new-token", socket: newSocket, startedAt: 200 });
         }
         return { ok: true as const };
@@ -2592,11 +2608,15 @@ try {
       check(
         "重启仍只作用于旧组已持有的连接，不读 / 不碰新组",
         restartInfo.token === "old-token-2" && readState(newDir) === undefined && launcher.calls === 0 &&
-          oldDaemon.controls().includes("restart"),
+          oldDaemon.controls().includes("restart") && manager.appliedServiceSettings?.group === oldGroup &&
+          manager.pendingServiceSettings.includes("command") && manager.rendezvousDirectory === oldDir,
+        `group=${String(manager.appliedServiceSettings?.group)} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
       );
       // 交还本窗口占用（不断言停止控制帧：那一条由其它组钉住，且与本次热更新无关）。
       await manager.stop({ release: true });
       check("交还旧组连接后不再持有控制连接", manager.snapshot().connected === false && launcher.calls === 0);
+      // 新配置组目录里预置上一代残留的旧 idle 旁路：启动前必须被当前配置覆盖，不能盖过新初值。
+      writeIdleOverride(newDir, 300);
       const next = await manager.ensure({ target: "internal", start: true });
       await waitFor(() => newDaemon.clients() === 1);
       check(
@@ -2605,6 +2625,131 @@ try {
           manager.rendezvousDirectory === newDir && manager.appliedServiceSettings?.group === newGroup &&
           manager.pendingServiceSettings.length === 0 && newDaemon.clients() === 1,
         `${next.token ?? "（无）"} / calls=${launcher.calls} / pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+      );
+      const launched = launcher.inputs[0];
+      check(
+        "新组启动参数与新配置一致（目录/命令/阈值），且启动前旧 idle 文件已被当前阈值覆盖",
+        launcher.inputs.length === 1 && launched?.directory === newDir && launched?.command === "dsh web --new" &&
+          launched?.idleSec === 45 && launcher.overrideAtLaunch === 45 && readIdleOverride(newDir) === 45 &&
+          readState(newDir)?.token === "new-token",
+        JSON.stringify({ launched, overrideAtLaunch: launcher.overrideAtLaunch, now: readIdleOverride(newDir) }),
+      );
+    } finally {
+      manager.dispose();
+      await oldDaemon.close();
+      await newDaemon.close();
+      await url.close();
+    }
+  }
+
+  // ---------- 15b. 热改命令后：连接中的旧组不被应用新命令；停止旧组后再显式启动才用新 command ----------
+  {
+    const oldGroup = "policy-hot-stop-old";
+    const newGroup = "policy-hot-stop-new";
+    const oldDir = supervisorDirectory(oldGroup);
+    const newDir = supervisorDirectory(newGroup);
+    const oldSocket = socketFor(oldGroup);
+    const newSocket = socketFor(newGroup);
+    const oldDaemon = await listenDaemon(oldSocket);
+    const newDaemon = await listenDaemon(newSocket);
+    const url = await listen();
+    publishState(oldGroup, { baseUrl: url.baseUrl, token: "old-stop-token", socket: oldSocket, startedAt: 300 });
+    const launches: Array<{ directory: string; command: string; idleSec: number }> = [];
+    const launcher = {
+      async launch(input: { directory: string; command: string; idleSec: number }) {
+        launches.push({ directory: input.directory, command: input.command, idleSec: input.idleSec });
+        if (input.directory === newDir) {
+          publishState(newGroup, { baseUrl: url.baseUrl, token: "new-stop-token", socket: newSocket, startedAt: 301 });
+        }
+        return { ok: true as const };
+      },
+    };
+    const manager = new SupervisorManager({
+      group: oldGroup, url: "http://127.0.0.1:9/old", command: "dsh web --old", idleSec: 20, autoConnect: false,
+      launcher: launcher as never, supervisorCommandLines: async () => undefined, log: () => undefined,
+    });
+    managers.push(manager);
+    try {
+      const info = await manager.ensure({ target: "internal", start: false });
+      await waitFor(() => oldDaemon.clients() === 1);
+      manager.updateServiceSettings({ ...manager.serviceSettings, command: "dsh web --new", group: newGroup, idleSec: 30 });
+      const again = await manager.ensure({ target: "internal", start: false });
+      check(
+        "命令变更后显式连接内部仍停在旧组，不应用新命令也不另起新组",
+        info.token === "old-stop-token" && again.token === "old-stop-token" && launches.length === 0 &&
+          oldDaemon.clients() === 1 && newDaemon.opened() === 0 && readState(newDir) === undefined &&
+          manager.pendingServiceSettings.includes("command") && manager.appliedServiceSettings?.group === oldGroup,
+        `token=${String(again.token)} launches=${launches.length} pending=${JSON.stringify(manager.pendingServiceSettings)}`,
+      );
+      const stopped = await manager.stop({ cancelWait: true, askSupervisor: true });
+      await waitFor(() => oldDaemon.controls().includes("stop"));
+      check(
+        "停止请求仍发给旧组已持有的控制连接，不读 / 不碰新组",
+        stopped && oldDaemon.controls().filter((action) => action === "stop").length === 1 &&
+          manager.snapshot().connected === false && launches.length === 0 && newDaemon.opened() === 0 &&
+          readState(newDir) === undefined,
+      );
+      const next = await manager.ensure({ target: "internal", start: true });
+      await waitFor(() => newDaemon.clients() === 1);
+      check(
+        "停止旧组后显式启动按新 command 在新配置组启动，旧组不被假称应用新命令",
+        next.token === "new-stop-token" && launches.length === 1 && launches[0]?.directory === newDir &&
+          launches[0]?.command === "dsh web --new" && launches[0]?.idleSec === 30 &&
+          readState(oldDir)?.token === "old-stop-token" && readState(newDir)?.token === "new-stop-token" &&
+          manager.rendezvousDirectory === newDir && manager.pendingServiceSettings.length === 0,
+        `${String(next.token)} launches=${JSON.stringify(launches)}`,
+      );
+    } finally {
+      manager.dispose();
+      await oldDaemon.close();
+      await newDaemon.close();
+      await url.close();
+    }
+  }
+
+  // ---------- 15c. 被动断线 / 旧组退出后：唤醒记忆中的旧组不成立时按新配置组启动 ----------
+  {
+    const oldGroup = "policy-hot-gone-old";
+    const newGroup = "policy-hot-gone-new";
+    const oldDir = supervisorDirectory(oldGroup);
+    const newDir = supervisorDirectory(newGroup);
+    const oldSocket = socketFor(oldGroup);
+    const newSocket = socketFor(newGroup);
+    const oldDaemon = await listenDaemon(oldSocket);
+    const newDaemon = await listenDaemon(newSocket);
+    const url = await listen();
+    publishState(oldGroup, { baseUrl: url.baseUrl, token: "gone-old-token", socket: oldSocket, startedAt: 400 });
+    const launches: Array<{ directory: string; command: string; idleSec: number }> = [];
+    const launcher = {
+      async launch(input: { directory: string; command: string; idleSec: number }) {
+        launches.push({ directory: input.directory, command: input.command, idleSec: input.idleSec });
+        if (input.directory === newDir) {
+          publishState(newGroup, { baseUrl: url.baseUrl, token: "gone-new-token", socket: newSocket, startedAt: 401 });
+        }
+        return { ok: true as const };
+      },
+    };
+    const manager = new SupervisorManager({
+      group: oldGroup, url: "http://127.0.0.1:9/old", command: "dsh web --old", idleSec: 20, autoConnect: false,
+      launcher: launcher as never, supervisorCommandLines: async () => undefined, log: () => undefined,
+    });
+    managers.push(manager);
+    try {
+      await manager.ensure({ target: "internal", start: false });
+      await waitFor(() => oldDaemon.clients() === 1);
+      manager.updateServiceSettings({ ...manager.serviceSettings, command: "dsh web --new", group: newGroup });
+      // 模拟旧组在未清理本窗口记忆的情况下退出：会合文件被守护进程收尾删除、连接被动断开，随后显式启动。
+      rmSync(stateFileIn(oldDir), { force: true });
+      oldDaemon.dropClients();
+      await waitFor(() => manager.snapshot().connected === false);
+      const next = await manager.ensure({ target: "internal", start: true });
+      await waitFor(() => newDaemon.clients() === 1);
+      check(
+        "记忆中旧组已无会合状态：显式启动改在新配置组用新 command，不在旧目录启动",
+        next.token === "gone-new-token" && launches.length === 1 && launches[0]?.directory === newDir &&
+          launches[0]?.command === "dsh web --new" && readState(newDir)?.token === "gone-new-token" &&
+          readState(oldDir) === undefined && manager.rendezvousDirectory === newDir,
+        `${String(next.token)} launches=${JSON.stringify(launches)}`,
       );
     } finally {
       manager.dispose();
@@ -2627,6 +2772,7 @@ try {
     let identityQueries = 0;
     let listenQueries = 0;
     let gate: { entered: () => void; release: Promise<void> } | undefined;
+    let rolling = 0;
     const manager = new SupervisorManager({
       group, url: url.baseUrl, command: "dsh web --port 0 --no-open", autoConnect: false,
       launcher: fakeLauncher().launcher,
@@ -2638,6 +2784,10 @@ try {
       },
       supervisorListenPorts: async (pids) => {
         listenQueries++;
+        if (rolling > 0) {
+          rolling += 1;
+          publishState(group, { ...state, startedAt: 100 + rolling });
+        }
         if (gate) {
           gate.entered();
           await gate.release;
@@ -2697,6 +2847,39 @@ try {
         lateResult.externalUrl === `${url.baseUrl}/late` && lateResult.externalIsInternal === true &&
           lateResult.settingsVersion === (first.settingsVersion ?? 0) + 2,
         `url=${String(lateResult.externalUrl)} version=${String(lateResult.settingsVersion)} old=${String(first.settingsVersion)}`,
+      );
+      // 探测的异步查询期间会合换代：旧代结论不得作为新代的明确非托管结论返回；必须按新代重试。
+      const genEntered = deferred();
+      const genRelease = deferred();
+      gate = { entered: () => genEntered.resolve(), release: genRelease.promise };
+      // force 才会绕过刚建立的归属缓存、进入可暂停的监听查询。
+      const staleProbe = manager.probeRunning({ checkExternal: true, ownership: "force" });
+      await genEntered.promise;
+      publishState(group, { ...state, startedAt: 7 });
+      gate = undefined;
+      genRelease.resolve();
+      const refreshed = await staleProbe;
+      check(
+        "探测期间会合世代变化：旧结论作废并按新世代重试，不把旧结论算作新代明确非托管",
+        refreshed.generation === `${state.supervisorPid}@7` && refreshed.externalIsInternal === true &&
+          refreshed.supervisorAlive === true && refreshed.hasState === true,
+        `generation=${String(refreshed.generation)} owned=${String(refreshed.externalIsInternal)}`,
+      );
+      // 连续三次重试期间世代仍不断变化：失败关闭（抛出），不返回"空/非内部"让上层误发外部凭据。
+      rolling = 1;
+      const queriesBeforeRolling = listenQueries;
+      let rollingError: unknown;
+      try {
+        await manager.probeRunning({ checkExternal: true, ownership: "force" });
+      } catch (error) {
+        rollingError = error;
+      } finally {
+        rolling = 0;
+      }
+      check(
+        "连续世代变化超出重试：probeRunning 失败关闭（抛出，由控制器捕获），不给出确定归属",
+        rollingError instanceof Error && listenQueries >= queriesBeforeRolling + 3,
+        `error=${rollingError instanceof Error ? rollingError.message : String(rollingError)} queries=${listenQueries - queriesBeforeRolling}`,
       );
     } finally {
       manager.dispose();
