@@ -2,12 +2,12 @@
  * supervisor 启动公告解析与本地监听线索的离线断言（零模型 token，不启动 DSH、不杀进程）。
  *
  * 覆盖 `src/supervisor/main.ts` 的 parseAnnouncement / announcementAfterMarker /
- * lastAnnouncedUrl / matchesListenerAddress / portOf：
+ * lastAnnouncedUrl / listenerPidsFromNetstat 与共用的 listenerOf：
  * - 官方 `dsh web:` 公告的 http 与 https 两种协议、IPv4 / IPv6、有 token 与无 token、
  *   带部署前缀及带日志前缀的行；
  * - 只认本次启动 marker 之后的公告，跳过 supervisor 自己的诊断与尾部回显；
  * - baseUrl 永远不含 token / 查询串，不接受带 userinfo 的公告；
- * - `portOf` 保持原有语义（只取 URL 里的显式端口）；端口兜底找监听者时，netstat 的本地
+ * - 清理只取 URL 里的显式端口；端口兜底找监听者时，netstat 的本地
  *   地址列必须与公告的 host、port 同时匹配，公网地址不会命中本机恰好同端口的监听者，
  *   实际杀进程仍需 `looksLikeDsh` 的身份证据。
  *
@@ -17,12 +17,12 @@ import assert from "node:assert";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { listenerOf } from "../src/dsh/listenerAddress";
 import {
   announcementAfterMarker,
   lastAnnouncedUrl,
-  matchesListenerAddress,
+  listenerPidsFromNetstat,
   parseAnnouncement,
-  portOf,
 } from "../src/supervisor/main";
 
 // ---------- 1. parseAnnouncement：http / https / IPv4 / IPv6 / 无 token ----------
@@ -161,28 +161,46 @@ console.log("supervisorAnnouncement: 日志里最后一条真实公告可恢复�
 
 // ---------- 5. 端口兜底：netstat 本地地址列必须与公告 host、port 同时匹配 ----------
 {
-  // portOf 保持原语义：只从 URL 取显式端口，不按主机类型过滤（脚本/探针兼容）。
-  assert.strictEqual(portOf("http://127.0.0.1:3080"), 3080);
-  assert.strictEqual(portOf("https://[::1]:3443"), 3443);
-  assert.strictEqual(portOf("https://dsh.example.com:8443/ui"), 8443);
-  assert.strictEqual(portOf("https://127.0.0.1/"), undefined);
-  assert.strictEqual(portOf(undefined), undefined);
-  // 匹配：地址与端口都对上才算；[::1] 这种带方括号的 IPv6 本地地址同样可匹配。
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:3080", 3080, "127.0.0.1"), true);
-  assert.strictEqual(matchesListenerAddress("100.64.0.1:3080", 3080, "100.64.0.1"), true);
-  assert.strictEqual(matchesListenerAddress("[::1]:3443", 3443, "[::1]"), true);
-  assert.strictEqual(matchesListenerAddress("0.0.0.0:3080", 3080, "0.0.0.0"), true);
-  // 远程/公网公告不会命中本机同端口的监听者（地址不同、主机名对不上数字地址）。
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:3080", 3080, "100.64.0.2"), false);
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:3080", 3080, "100.64.0.1"), false);
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:443", 443, "dsh.example.com"), false);
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:3080", 3080, "dsh.example.com"), false);
-  assert.strictEqual(matchesListenerAddress("[::1]:3443", 3443, "[::2]"), false);
-  // 端口不同、只看其它列都不算；不传 host 时保留旧口径只比端口（只读探针用）。
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:3081", 3080, "127.0.0.1"), false);
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:3080", 3080), true);
-  assert.strictEqual(matchesListenerAddress("127.0.0.1:3081", 3080), false);
+  const ipv4 = listenerOf("http://127.0.0.1:3080", "explicit");
+  const ipv6 = listenerOf("https://[::1]:3443/ui", "explicit");
+  assert.deepStrictEqual(ipv4, { address: "127.0.0.1", port: 3080 });
+  assert.deepStrictEqual(ipv6, { address: "::1", port: 3443 });
+  assert.ok(ipv4 && ipv6);
+  for (const raw of [undefined, "bad url", "ftp://localhost:3080", "http://localhost:0"]) {
+    assert.strictEqual(listenerOf(raw, "explicit"), undefined);
+    assert.strictEqual(listenerOf(raw, "effective"), undefined);
+  }
+  // 即使原文写了默认端口，URL 规范化也会将其移除；清理不能自行补回。
+  for (const [raw, port] of [["https://localhost/", 443], ["http://localhost:80", 80], ["https://localhost:443", 443]] as const) {
+    assert.strictEqual(listenerOf(raw, "explicit"), undefined);
+    assert.deepStrictEqual(listenerOf(raw, "effective"), { address: "localhost", port });
+  }
+
+  const stdout = [
+    "  TCP  127.0.0.1:3080  0.0.0.0:0  LISTENING  21",
+    "  TCP  127.0.0.1:3080  0.0.0.0:0  LISTENING  21",
+    "  TCP  100.64.0.1:3080  0.0.0.0:0  LISTENING  22",
+    "  TCP  0.0.0.0:3080  0.0.0.0:0  LISTENING  23",
+    "  TCP  [::1]:3443  [::]:0  LISTENING  24",
+    "  TCP  [0:0:0:0:0:0:0:1]:3443  [::]:0  LISTENING  25",
+    "  TCP  127.0.0.1:3081  127.0.0.1:3080  ESTABLISHED  26",
+    "  TCP  127.0.0.1:3080  0.0.0.0:0  LISTENING  0",
+    "  TCP  127.0.0.1:3080  0.0.0.0:0  LISTENING  2e1",
+    "  TCP  127.0.0.1:3080  0.0.0.0:0  LISTENING  27  28",
+    "  TCP  127.0.0.1:3080  0.0.0.0:0  NOT_LISTENING  29",
+    "  UDP  127.0.0.1:3080  *:*  LISTENING  30",
+  ].join("\r\n");
+  assert.deepStrictEqual(listenerPidsFromNetstat(stdout, ipv4), [21]);
+  assert.deepStrictEqual(listenerPidsFromNetstat(stdout, ipv6), [24, 25]);
+  assert.deepStrictEqual(listenerPidsFromNetstat(stdout, { address: "100.64.0.1", port: 3080 }), [22]);
+  assert.deepStrictEqual(listenerPidsFromNetstat(stdout, { address: "0.0.0.0", port: 3080 }), [23]);
+  assert.deepStrictEqual(listenerPidsFromNetstat(stdout, { address: "::2", port: 3443 }), []);
+  for (const address of ["100.64.0.2", "dsh.example.com", "localhost"]) {
+    assert.deepStrictEqual(listenerPidsFromNetstat(stdout, { address, port: 3080 }), []);
+  }
+  assert.deepStrictEqual(listenerPidsFromNetstat(stdout, 3080), [21, 22, 23], "只读探针只比端口");
+  assert.deepStrictEqual(listenerPidsFromNetstat(stdout, 3081), []);
 }
-console.log("supervisorAnnouncement: 端口兜底只匹配 netstat 本地地址列与公告 host、port，portOf 语义不变 ✓");
+console.log("supervisorAnnouncement: 选路补默认端口，清理仅匹配明确的本地监听地址与端口 ✓");
 
 console.log("\nsupervisorAnnouncement: all assertions passed");

@@ -47,6 +47,7 @@ import {
 import { createDefaultSupervisorLauncher } from "./supervisorRunner";
 import { isProcessAlive } from "./processRegistry";
 import { fetchCommandLines, fetchListenPorts } from "./processTable";
+import { listenerOf, matchesListenerAddress, type ListenRow } from "./listenerAddress";
 import {
   DesktopCredentialError,
   DesktopStartCancelledError,
@@ -331,18 +332,6 @@ export function groupForConfig(command: string): string {
 interface SupervisorIdentity {
   alive: boolean;
   parents?: ReadonlyMap<number, number>;
-}
-
-/** 比较规范化主机与有效 TCP 端口，不按路径、协议名或启动命令猜归属。 */
-function listenerOf(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
-    return `${url.hostname}:${url.port || (url.protocol === "https:" ? 443 : 80)}`;
-  } catch {
-    return undefined;
-  }
 }
 
 export class SupervisorManager {
@@ -757,8 +746,9 @@ export class SupervisorManager {
     }
     const supervisorAlive = !state.stopping && (await this.supervisorAlive(state));
     const serverAlive = supervisorAlive && Boolean(state.baseUrl) && (await this.tcpReachable(state.baseUrl!));
-    const endpoint = checkExternal && serverAlive && !state.starting ? listenerOf(state.baseUrl) : undefined;
-    const externalIsInternal = endpoint !== undefined && endpoint === listenerOf(this.externalUrl) &&
+    const endpoint = checkExternal && serverAlive && !state.starting ? listenerOf(state.baseUrl, "effective") : undefined;
+    const external = endpoint && listenerOf(this.externalUrl, "effective");
+    const externalIsInternal = endpoint !== undefined && external !== undefined && matchesListenerAddress(external, endpoint) &&
       await this.managesListener(state, endpoint);
     return {
       hasState: true,
@@ -1560,7 +1550,7 @@ export class SupervisorManager {
   }
 
   /** serverPid 是启动 shell，实际监听者可能是其后代。TCP 可达或 PID 存活本身均不足以认领。 */
-  private async managesListener(state: SupervisorState, endpoint: string): Promise<boolean> {
+  private async managesListener(state: SupervisorState, endpoint: ListenRow): Promise<boolean> {
     const { serverPid, supervisorPid } = state;
     if (!serverPid) return false;
     const { parents } = await this.inspectSupervisor(state);
@@ -1576,10 +1566,7 @@ export class SupervisorManager {
       for (const child of children.get(pid) ?? []) tree.add(child);
     }
     const rows = await (this.options.supervisorListenPorts ?? fetchListenPorts)([...tree]);
-    if (!rows?.some(({ address, port }) => {
-      const host = address.includes(":") ? `[${address}]` : address;
-      return listenerOf(`http://${host}:${port}`) === endpoint;
-    })) return false;
+    if (!rows?.some((row) => matchesListenerAddress(row, endpoint))) return false;
     // 查询期间可能已经重启、换代或进入退场。旧进程树不能给新会合记录背书。
     const current = readState(this.directory);
     return !!current && !current.starting && !current.stopping && generationOf(current) === generationOf(state) &&

@@ -40,8 +40,8 @@ import {
   desktopBaseUrl,
   desktopHostPids,
   loopbackRows,
-  type ListenRow,
 } from "./desktopSession";
+import type { ListenRow } from "./listenerAddress";
 import { fetchCommandLines, fetchListenPorts } from "./processTable";
 
 /**

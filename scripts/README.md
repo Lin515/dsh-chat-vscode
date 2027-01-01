@@ -258,7 +258,7 @@
 - [tls.test.ts](<tls.test.ts>) — 用 [tlsTestCerts.ts](<tlsTestCerts.ts>) 生成临时证书，离线验证 HTTPS / WSS 探活、证书错误分类与停止重试、令牌和 cookie、RPC、上传与字节读取。检查 HTTPS 和配置了 CA 的 HTTP 均不通过跨源重定向转发凭据或请求体。
 - [tlsConnection.test.ts](<tlsConnection.test.ts>) — 用两套本地 CA 验证 `SupervisorManager` 的按目标选证、空白与无效路径、外部等待、匿名探活、桌面端隔离和 `freshToken` 的同源限制。
 - [tlsConsent.test.ts](<tlsConsent.test.ts>) — 通过真实 `ChatController` 与离线桩验证明文风险提示早于凭据发送、默认取消、旧应答失效、同端点重试复用许可，以及手输令牌和浏览器打开入口的授权边界。
-- [supervisorAnnouncement.test.ts](<supervisorAnnouncement.test.ts>) — HTTPS / HTTP 公告解析与端口线索：IPv4 / IPv6、无 token、部署前缀、marker 隔离与 supervisor 诊断行过滤、`baseUrl` 不含 token、拒绝 userinfo，以及 `portOf` 与 `matchesListenerAddress` 的本地监听地址匹配。
+- [supervisorAnnouncement.test.ts](<supervisorAnnouncement.test.ts>) — HTTPS / HTTP 公告解析与端口线索：IPv4 / IPv6、无 token、部署前缀、marker 隔离与 supervisor 诊断行过滤、`baseUrl` 不含 token、拒绝 userinfo，以及 选路与进程清理的端口策略及本地监听地址匹配。
 - [processRegistry.test.ts](<processRegistry.test.ts>) — 外部服务器令牌流程（本地 HTTP stub）+ 进程判活。
 - [previewFixture.test.ts](<previewFixture.test.ts>) — `test/preview.html` 夹具体检（键重复 / 语法错让预览静默显示旧内容的防线）；执行 write 真实夹具装载／正式工具帧接线，并跨生产解码接口检查累计前缀与来源锚点；文件打开偏好录制帧与真实宿主函数逐字对拍，并执行页面 loader 验证 `?realClick=1` 只改单击档、平台选择与缺帧不回退。
 

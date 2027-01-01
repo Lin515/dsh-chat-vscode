@@ -167,6 +167,10 @@ const HOST_COMMAND =
     "  TCP  [::1]:3080  [::]:0  LISTENING  9",
     "  TCP  127.0.0.1:3080  0.0.0.0:0  LISTENING  19",
     "  TCP  127.0.0.1:50101  127.0.0.1:3080  ESTABLISHED  8",
+    "  TCP  127.0.0.1:3080abc  0.0.0.0:0  LISTENING  8",
+    "  TCP  127.0.0.1:65536  0.0.0.0:0  LISTENING  8",
+    "  TCP  127.0.0.1:0  0.0.0.0:0  LISTENING  8",
+    "  TCP  localhost:3080  0.0.0.0:0  LISTENING  8",
   ].join("\n"), new Set([8, 9]));
   check("netstat 只认进程树内的本地监听列", netstat.length === 1 && netstat[0].address === "::1" && netstat[0].port === 3080);
 

@@ -48,6 +48,7 @@ import {
   type GoodbyeReason,
 } from "../dsh/supervisorWire";
 import { isProcessAlive } from "../dsh/processRegistry";
+import { listenerOf, matchesListenerAddress, netstatListeners, type ListenRow } from "../dsh/listenerAddress";
 import { createErrorReporter, type SupervisorErrorKind } from "../dsh/supervisorErrors";
 
 interface Options {
@@ -146,56 +147,21 @@ export function announcementAfterMarker(text: string, marker: string): { baseUrl
   return found;
 }
 
-/** 端口（从 baseUrl 取；取不到 undefined）。 */
-export function portOf(baseUrl: string | undefined): number | undefined {
-  if (!baseUrl) return undefined;
-  try {
-    const port = Number(new URL(baseUrl).port);
-    return Number.isInteger(port) && port > 0 ? port : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * netstat 的本地地址列是否与公告里的 host、port 匹配。
- *
- * 只比本地地址列而不看其它列，且把 host 作为必需前缀一起比：公网主机名或远程 IP 的公告
- * 因此不会命中本机上恰好同端口的监听者。主机名（非 IP 字面量）永远匹配不到数字本地地址。
- * 不传 host 时只比端口，保留只读探针的旧口径。
- */
-export function matchesListenerAddress(localAddress: string, port: number, host?: string): boolean {
-  const suffix = `:${port}`;
-  if (!localAddress.endsWith(suffix)) return false;
-  if (host === undefined) return true;
-  const strip = (value: string): string =>
-    (value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value).toLowerCase();
-  return strip(localAddress.slice(0, localAddress.length - suffix.length)) === strip(host);
-}
-
-/** 公告地址里的主机名（IPv6 保留方括号）；解析失败返回 undefined（端口同样取不到）。 */
-function listenerHostOf(baseUrl: string | undefined): string | undefined {
-  if (!baseUrl) return undefined;
-  try {
-    return new URL(baseUrl).hostname;
-  } catch {
-    return undefined;
-  }
-}
-
-/** `netstat -ano` 里监听某端口的 pid（supervisor 收尾用；同 `processRegistry` 的口径）。 */
-export function listeningPids(port: number, host?: string): number[] {
-  const result = spawnSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
-  if (result.error) return [];
+/** 只有只读探针按端口查询；收尾必须同时匹配公告地址，不能把主机名猜成本机 IP。 */
+export function listenerPidsFromNetstat(stdout: string, target: ListenRow | number): number[] {
   const pids = new Set<number>();
-  for (const line of (result.stdout ?? "").split(/\r?\n/)) {
-    if (!/LISTENING/i.test(line)) continue;
-    const parts = line.trim().split(/\s+/);
-    if (!matchesListenerAddress(parts[1] ?? "", port, host)) continue;
-    const pid = Number(parts[parts.length - 1]);
-    if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+  for (const { pid, listener } of netstatListeners(stdout)) {
+    if (typeof target === "number" ? listener.port === target : matchesListenerAddress(listener, target)) {
+      pids.add(pid);
+    }
   }
   return [...pids];
+}
+
+export function listeningPids(target: ListenRow | number): number[] {
+  const result = spawnSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+  if (result.error || result.status !== 0) return [];
+  return listenerPidsFromNetstat(result.stdout, target);
 }
 
 /**
@@ -250,22 +216,21 @@ export function killTree(pid: number | undefined): void {
  * 公网主机名或远程 IP 的公告不会命中本机恰好同端口的监听者。
  */
 export function killServer(serverPid: number | undefined, baseUrl: string | undefined, log: (line: string) => void): void {
-  const port = portOf(baseUrl);
-  const host = listenerHostOf(baseUrl);
-  log(`[supervisor] 收尾：停止 dsh（pid=${serverPid ?? "?"} 端口=${port ?? "?"}）`);
+  const endpoint = listenerOf(baseUrl, "explicit");
+  log(`[supervisor] 收尾：停止 dsh（pid=${serverPid ?? "?"} 端口=${endpoint?.port ?? "?"}）`);
   killTree(serverPid);
-  if (port === undefined) return;
-  for (const pid of listeningPids(port, host)) {
+  if (!endpoint) return;
+  for (const pid of listeningPids(endpoint)) {
     if (pid === process.pid) continue;
     if (pid === serverPid) {
       killTree(pid);
       continue;
     }
     if (!looksLikeDsh(pid)) {
-      log(`[supervisor] 端口 ${port} 上的 pid=${pid} 身份不明（不是 dsh/node），不带走它`);
+      log(`[supervisor] 端口 ${endpoint.port} 上的 pid=${pid} 身份不明（不是 dsh/node），不带走它`);
       continue;
     }
-    log(`[supervisor] 端口 ${port} 上还在监听的是 dsh/node（pid=${pid}），一并带走`);
+    log(`[supervisor] 端口 ${endpoint.port} 上还在监听的是 dsh/node（pid=${pid}），一并带走`);
     killTree(pid);
   }
 }
@@ -582,19 +547,17 @@ export async function runSupervisor(options: Options): Promise<number> {
       // **起新的之前，先收拾上一次留下的孤儿**：supervisor 被强杀时会话文件没了，
       // 但它拉起的 dsh 可能还在监听（地址只留在日志里）。不收拾的话，固定端口场景下
       // 新 dsh 必然 EADDRINUSE —— 这正是用户报过的"连不上、要手动清理"。
-      const stale = lastAnnouncedUrl(logPath);
-      const stalePort = portOf(stale);
-      const staleHost = listenerHostOf(stale);
-      if (stalePort !== undefined) {
+      const stale = listenerOf(lastAnnouncedUrl(logPath), "explicit");
+      if (stale) {
         // 同样按**身份证据**收：老地址的端口可能早被别的程序拿走了（见 `killServer`）
-        const owners = listeningPids(stalePort, staleHost).filter((pid) => pid !== process.pid && looksLikeDsh(pid));
+        const owners = listeningPids(stale).filter((pid) => pid !== process.pid && looksLikeDsh(pid));
         if (owners.length) {
-          log(`[supervisor] 发现上次遗留的 dsh 还占着端口 ${stalePort}（pid=${owners.join(",")}），先回收它`);
+          log(`[supervisor] 发现上次遗留的 dsh 还占着端口 ${stale.port}（pid=${owners.join(",")}），先回收它`);
           for (const pid of owners) killTree(pid);
           const until = Date.now() + 10_000;
           while (
             Date.now() < until &&
-            listeningPids(stalePort, staleHost).some((pid) => pid !== process.pid && looksLikeDsh(pid))
+            listeningPids(stale).some((pid) => pid !== process.pid && looksLikeDsh(pid))
           ) {
             await new Promise((resolve) => setTimeout(resolve, 200));
           }

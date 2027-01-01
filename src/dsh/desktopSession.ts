@@ -13,6 +13,7 @@
  * 本模块只管 1 与 2 里**与系统查询无关**的那部分；进程表与 socket 的查询在 `processTable.ts`，
  * 编排在 `desktopAttach.ts`。
  */
+import type { ListenRow } from "./listenerAddress";
 
 /**
  * 认人的**签名**：桌面端 spawn 的 DSH 子进程入口路径里一定带这段。
@@ -20,13 +21,6 @@
  * 它不是公开契约（属桌面端实现），所以按仓库惯例登记为兼容分支（见 `docs/dsh-compat.md`）。
  */
 export const DESKTOP_HOST_SIGNATURE = "dsh-desktop-host";
-
-/** 一条监听地址（`processTable.ts` 的查询结果收窄后的形状）。 */
-export interface ListenRow {
-  /** 绑定地址（IPv4 点分或 IPv6 文本，不带方括号）。 */
-  address: string;
-  port: number;
-}
 
 /**
  * 这条命令行是不是桌面端内置的 DSH 子进程。

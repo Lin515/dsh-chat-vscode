@@ -350,7 +350,7 @@ Remote-SSH 窗口的扩展宿主在远端主机。`command` 在远端执行，`u
 离线入口按职责分组：
 
 - 选路与视图：connectTarget 覆盖可达外部优先、外部 TLS 错误选外部不回退、内部 TCP 可达与仅守护进程存活分级、桌面端与启动分支顺序、外部不可达的自动回落及纯外部模式；connectView / connectSnapshot 覆盖按钮状态与控制连接条件，以及 i18n / styles。
-- 公告解析：supervisorAnnouncement 覆盖 `http://` / `https://`、IPv4 / IPv6、无 token、部署前缀、marker 隔离、token 不进入 `baseUrl`、拒绝 userinfo，以及端口兜底只匹配 netstat 本地地址列与公告 host、port（`portOf` 语义不变）。i18n 覆盖 TLS 五条失败文案的中英解析、`hostText` 映射与 l10n 译文。
+- 公告解析：supervisorAnnouncement 覆盖 `http://` / `https://`、IPv4 / IPv6、无 token、部署前缀、marker 隔离、token 不进入 `baseUrl`、拒绝 userinfo，以及端口兜底只匹配 netstat 本地地址列与公告 host、port（不补默认端口）。i18n 覆盖 TLS 五条失败文案的中英解析、`hostText` 映射与 l10n 译文。
 - 管理器与协议：supervisorPolicy / supervisorProtocol / supervisorErrors、connectionStop / clientDispose。
 - 控制帧投递：supervisorClose 使用真 socket 与迷你服务端，验证 hello 后的 stop 在主动断开前完整送达，且不触发意外断线回调。
 - 激活与重连：autoConnectConfig / autoConnectOnce 驱动真控制器，覆盖激活期并发合并、关闭自动连接、迟到选路让位、普通失联只重连原目标、已知终结回按钮态、换端点重建、热配置不触发连接、显式停止与启动升档，以及早到 ready 后恢复历史会话。

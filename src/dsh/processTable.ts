@@ -18,7 +18,7 @@
  * - 只读进程表与 socket，**不做任何进程操作**（不杀、不改）。
  */
 import { spawn } from "node:child_process";
-import type { ListenRow } from "./desktopSession";
+import { netstatListeners, splitHostPort, type ListenRow } from "./listenerAddress";
 
 /** 一次外部查询的产物（拿不到时为 undefined）。 */
 interface CaptureOutcome {
@@ -81,11 +81,8 @@ export async function fetchListenPorts(pid: number | readonly number[]): Promise
 /** Windows netstat：只认目标进程的 TCP 本地监听列，不认对端地址。 */
 export function parseNetstatListen(stdout: string, pids: ReadonlySet<number>): ListenRow[] {
   const rows: ListenRow[] = [];
-  for (const line of stdout.split(/\r?\n/u)) {
-    const [protocol, local, , state, pid] = line.trim().split(/\s+/u);
-    if (protocol !== "TCP" || state !== "LISTENING" || !pids.has(Number(pid))) continue;
-    const row = splitHostPort(local);
-    if (row) rows.push(row);
+  for (const { pid, listener } of netstatListeners(stdout)) {
+    if (pids.has(pid)) rows.push(listener);
   }
   return rows;
 }
@@ -170,16 +167,6 @@ export function parseSsListen(stdout: string, pid: number | readonly number[]): 
     if (row) rows.push(row);
   }
   return rows;
-}
-
-/** `地址:端口` → 收窄后的行（端口必须是 1–65535 的整数）。 */
-function splitHostPort(text: string): ListenRow | undefined {
-  const at = text.lastIndexOf(":");
-  if (at <= 0) return undefined;
-  const port = Number.parseInt(text.slice(at + 1), 10);
-  if (!Number.isSafeInteger(port) || port <= 0 || port > 65_535) return undefined;
-  const host = text.slice(0, at).replace(/^\[/u, "").replace(/\]$/u, "");
-  return host ? { address: host, port } : undefined;
 }
 
 /** `JSON.parse` 的宽松版（解析不了给 undefined，绝不抛）。 */
