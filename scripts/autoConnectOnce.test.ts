@@ -42,6 +42,7 @@
  */
 import assert from "node:assert";
 import { UNRESPONSIVE_AFTER_MISSES } from "../src/dsh/serverLiveness";
+import { setWarningResponder, warningCalls } from "./vscodeTestStub";
 
 process.on("unhandledRejection", (error) => {
   console.error("[autoConnectOnce] 未处理的异步拒绝（当作失败）：", error);
@@ -250,6 +251,14 @@ interface Harness {
   /** 卡住下一次 `probeRunning()`（模拟"探测要发一次 HTTP，还没来得及回来"）。 */
   holdProbe(): void;
   releaseProbe(): void;
+  /** 热改外部配置地址（不触发连接；调用方需要时再调 controller.serviceSettingsChanged）。 */
+  setExternalUrl(url: string | undefined): void;
+  /** 设置管理器快照里的已采用配置、待生效项与内部世代（热改待生效/切换判据用）。 */
+  setAppliedSettings(value: unknown): void;
+  setServiceSettings(value: unknown): void;
+  setPendingSettings(value: string[]): void;
+  setGeneration(value: string | undefined): void;
+  setProbeUrl(fn: (url: string, target?: string) => Promise<boolean>): void;
   heartbeat(rounds?: number): Promise<void>;
 }
 
@@ -295,6 +304,7 @@ function makeHarness(
   let serverAlive = options.serverAlive ?? false;
   let statusInfo: unknown;
   let connected = false;
+  let probeUrlImpl: ((url: string, target?: string) => Promise<boolean>) | undefined;
   let heartbeatHook: (() => void) | undefined;
   let holdNextProbe = false;
   let probeCount = 0;
@@ -302,6 +312,10 @@ function makeHarness(
   const desktopProbeGates: Deferred[] = [];
   let externalProbeCount = 0;
   let externalIsInternal = options.externalIsInternal === true;
+  let generation: string | undefined;
+  let appliedSettings: unknown;
+  let serviceSettings: unknown;
+  let pendingSettings: string[] = [];
   const probeRunningCalls: unknown[] = [];
   const probeGates: Deferred[] = [];
   let desktopAttachable = options.desktopAttachable === true;
@@ -333,6 +347,7 @@ function makeHarness(
     },
     async probeUrl(url: string, target: string) {
       urlProbes.push(`${target} ${url}`);
+      if (probeUrlImpl) return probeUrlImpl(url, target);
       return urlAnswering;
     },
     async probeDesktop() {
@@ -347,7 +362,19 @@ function makeHarness(
       return result;
     },
     snapshot() {
-      return { target: undefined, status: { state: "stopped", info: statusInfo }, connected, startAllowed: true };
+      return {
+        target: undefined,
+        status: { state: "stopped", info: statusInfo },
+        connected,
+        startAllowed: true,
+        generation,
+        appliedSettings,
+        serviceSettings,
+        pendingSettings,
+      };
+    },
+    get generation() {
+      return generation;
     },
     onHeartbeat(hook: () => void) {
       heartbeatHook = hook;
@@ -448,6 +475,24 @@ function makeHarness(
     releaseProbe() {
       for (const gate of probeGates.splice(0)) gate.resolve(undefined);
     },
+    setExternalUrl(url: string | undefined) {
+      server.externalUrl = url;
+    },
+    setAppliedSettings(value: unknown) {
+      appliedSettings = value;
+    },
+    setServiceSettings(value: unknown) {
+      serviceSettings = value;
+    },
+    setPendingSettings(value: string[]) {
+      pendingSettings = value;
+    },
+    setGeneration(value: string | undefined) {
+      generation = value;
+    },
+    setProbeUrl(fn: (url: string, target?: string) => Promise<boolean>) {
+      probeUrlImpl = fn;
+    },
     async heartbeat(rounds = 6) {
       heartbeatHook?.();
       await settle(rounds);
@@ -466,6 +511,20 @@ async function connectedDesktopHarness(
   h.resolveEnsure(0, { baseUrl: "http://127.0.0.1:7777/", cookie: initialCookie, ownership: "desktop" });
   await connecting;
   await settle(12);
+  return h;
+}
+
+/** 起一条已连接的外部目标（走真实显式连接入口），供同 kind 切换/令牌/归属回归使用。 */
+async function connectedExternalHarness(
+  url: string,
+  probeExternal?: () => Promise<boolean>,
+): Promise<Harness> {
+  const h = makeHarness({ externalUrl: url, probeExternal });
+  const connecting = h.controller.connectExternal();
+  await settle(4);
+  h.resolveEnsure(0, { baseUrl: url, ownership: "external" });
+  await connecting;
+  await settle(24);
   return h;
 }
 
@@ -1481,6 +1540,230 @@ for (const disconnected of [false, true]) {
     `connection=${h.internals.connection} disposed=${client?.disposed} auto=${h.internals.attempts.autoReconnect} stops=${JSON.stringify(h.stopCalls)}`,
   );
   check("断开后不新增 ensure、不拉起任何东西", h.ensureCalls.length === 1, JSON.stringify(h.ensureCalls));
+  h.controller.dispose();
+  await settle(2);
+}
+
+// ---------- 十九、并发只读刷新/心跳不取消激活期自动选路 ----------
+{
+  const gate = deferred();
+  let probeCalls = 0;
+  const h = makeHarness({
+    externalUrl: "http://external.example/",
+    probeExternal: async () => {
+      probeCalls += 1;
+      if (probeCalls === 1) return gate.promise as Promise<boolean>;
+      return true;
+    },
+  });
+  const activation = h.controller.autoConnect(true);
+  await settle(8);
+  const inProbe = probeCalls === 1 && h.ensureCalls.length === 0;
+  const refresh = h.controller.refreshControlPanel();
+  await h.heartbeat();
+  await refresh;
+  await settle(2);
+  gate.resolve(true);
+  await settle(16);
+  check(
+    "激活选路等待外部探测时并发刷新面板/心跳：只读探测序号推进不再取消自动连接",
+    inProbe && h.ensureCalls.length === 1 && h.ensureCalls[0]?.target === "external" && h.controller.connectTarget === "external",
+    `inProbe=${inProbe} ensures=${JSON.stringify(h.ensureCalls)} target=${h.controller.connectTarget}`,
+  );
+  h.resolveEnsure(0, { baseUrl: "http://external.example/", ownership: "external" });
+  await activation;
+  await settle(4);
+  check("并发只读探测后激活期自动连接照常落地", h.internals.connection === "connected", h.internals.connection);
+  h.controller.dispose();
+  await settle(2);
+}
+
+// ---------- 二十、外部同 kind A→B：预检失败保留原连接；预检等待期间停止取消旧意图 ----------
+for (const mode of ["precheck-fail", "stop-during-precheck", "dispose-during-precheck"] as const) {
+  const A = "http://127.0.0.1:4010/";
+  const B = "http://127.0.0.1:4020/";
+  const gate = deferred();
+  let gated = false;
+  let reachable = true;
+  const h = await connectedExternalHarness(A, async () => (gated ? (gate.promise as Promise<boolean>) : reachable));
+  const original = h.internals.client!;
+  h.setExternalUrl(B);
+  h.controller.serviceSettingsChanged();
+  await settle(10);
+  if (mode === "precheck-fail") reachable = false;
+  if (mode === "stop-during-precheck") gated = true;
+  if (mode === "dispose-during-precheck") gated = true;
+  const switching = h.controller.connectExternal();
+  await settle(4);
+  if (mode === "stop-during-precheck") {
+    check("前置：A→B 预检卡在外部探测、尚未发起第二轮 ensure", h.ensureCalls.length === 1, `ensures=${h.ensureCalls.length}`);
+    h.controller.stopReconnect();
+    await settle(2);
+    gate.resolve(true);
+  } else if (mode === "dispose-during-precheck") {
+    h.controller.dispose();
+    gate.resolve(true);
+  }
+  await switching;
+  await settle(12);
+  if (mode === "precheck-fail") {
+    check(
+      "当前外部 A 配置改 B（同 kind）：预检失败只提示并保留原连接",
+      h.ensureCalls.length === 1 && h.internals.connection === "connected" && h.internals.client === original && original.disposed === 0 && h.controller.connectTarget === "external",
+      `ensures=${h.ensureCalls.length} ${h.internals.connection} disposed=${original.disposed} target=${h.controller.connectTarget}`,
+    );
+  } else if (mode === "stop-during-precheck") {
+    check(
+      "A→B 预检等待期间用户停止：旧切换意图不得继续连接 B",
+      h.ensureCalls.length === 1 && h.internals.connection === "stopped" && original.disposed === 1 && h.internals.target?.kind === "external",
+      `ensures=${JSON.stringify(h.ensureCalls)} ${h.internals.connection} disposed=${original.disposed} target=${h.internals.target?.kind}`,
+    );
+  } else {
+    check(
+      "A→B 预检等待期间窗口释放：旧切换意图不再发起连接",
+      h.ensureCalls.length === 1 && original.disposed === 1,
+      `ensures=${JSON.stringify(h.ensureCalls)} disposed=${original.disposed}`,
+    );
+  }
+  if (mode === "precheck-fail") h.controller.dispose();
+  await settle(2);
+  setWarningResponder(() => undefined);
+}
+
+// ---------- 二十一、任务确认等待期间配置换代：旧切换不得落到新配置/新连接 ----------
+{
+  const A = "http://127.0.0.1:4010/";
+  const B = "http://127.0.0.1:4020/";
+  const C = "http://127.0.0.1:4030/";
+  const h = await connectedExternalHarness(A, async () => true);
+  const original = h.internals.client!;
+  h.setExternalUrl(B);
+  h.controller.serviceSettingsChanged();
+  await settle(10);
+  (h.controller as unknown as { pendingSends: Map<string, unknown> }).pendingSends.set("task", {});
+  let releaseConfirm: ((value: unknown) => void) | undefined;
+  setWarningResponder((call) => {
+    if (call.options?.modal === true && call.items.length === 1) {
+      return new Promise<unknown>((resolve) => {
+        releaseConfirm = resolve;
+      });
+    }
+    return undefined;
+  });
+  const switching = h.controller.connectExternal();
+  await settle(8);
+  const waiting = releaseConfirm !== undefined && warningCalls.length >= 1 && h.ensureCalls.length === 1;
+  h.setExternalUrl(C);
+  h.controller.serviceSettingsChanged();
+  releaseConfirm?.(warningCalls[warningCalls.length - 1]?.items[0]);
+  await switching;
+  await settle(12);
+  setWarningResponder(() => undefined);
+  check(
+    "外部 A→B 有任务等待确认期间配置换代：旧切换不继续，原 A 连接不被收掉",
+    waiting && h.ensureCalls.length === 1 && h.internals.connection === "connected" && h.internals.client === original && original.disposed === 0,
+    `waiting=${waiting} ensures=${JSON.stringify(h.ensureCalls)} ${h.internals.connection} disposed=${original.disposed}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+// ---------- 二十二、归属复核等待期间另一切换：旧外部切换不得继续 ----------
+{
+  const h = makeHarness({ supervisorAlive: true, serverAlive: true, externalUrl: "http://external.example/", desktopConfigured: true, desktopAttachable: true });
+  const first = h.controller.connectInternal();
+  await settle(3);
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  await settle(16);
+  h.holdProbe();
+  const externalSwitch = h.controller.connectExternal();
+  await settle(3);
+  const desktopSwitch = h.controller.connectDesktop();
+  await settle(6);
+  h.resolveEnsure(1, { baseUrl: "http://127.0.0.1:7777/", cookie: "desktop-cookie", ownership: "desktop" });
+  await desktopSwitch;
+  await settle(12);
+  h.releaseProbe();
+  await externalSwitch;
+  await settle(12);
+  check(
+    "外部切换卡在归属复核时用户另切桌面端：旧外部切换不继续、不追加 external ensure",
+    h.ensureCalls.length === 2 && h.ensureCalls[1]?.target === "desktop" && h.controller.connectTarget === "desktop" && h.internals.connection === "connected",
+    `ensures=${JSON.stringify(h.ensureCalls)} target=${h.controller.connectTarget} ${h.internals.connection}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+// ---------- 二十三、被动外部重连保留原端点、CA 待生效不体检旧连接、桌面端热改不切新 exe ----------
+{
+  const A = "http://127.0.0.1:4010/";
+  const B = "http://127.0.0.1:4020/";
+  const h = makeHarness({ externalUrl: B, supervisorAlive: false });
+  h.internals.target = { kind: "external", mayStart: false };
+  h.internals.connection = "connecting";
+  (h.internals.attempts as unknown as { markRetry(value: boolean): void }).markRetry(true);
+  h.setAppliedSettings({ target: "external", baseUrl: A });
+  h.controller.serviceSettingsChanged();
+  await settle(6);
+  await h.heartbeat();
+  await settle(6);
+  check(
+    "配置已从 A 改到 B：未连接且无客户端时被动心跳不自动切到新地址 B",
+    h.ensureCalls.length === 0 && h.controller.connectTarget === "external",
+    `ensures=${JSON.stringify(h.ensureCalls)} target=${h.controller.connectTarget}`,
+  );
+  h.setExternalUrl(A);
+  h.controller.serviceSettingsChanged();
+  await settle(6);
+  await h.heartbeat();
+  await settle(8);
+  check(
+    "配置回到原端点 A：被动重连仍只按原端点接上且 start:false 不拉起",
+    h.ensureCalls.length === 1 && h.ensureCalls[0]?.target === "external" && h.ensureCalls[0]?.start === false,
+    JSON.stringify(h.ensureCalls),
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+{
+  const h = makeHarness({ supervisorAlive: true, serverAlive: true });
+  const first = h.controller.connectInternal();
+  await settle(3);
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  await settle(20);
+  const client = h.internals.client!;
+  h.setPendingSettings(["internalCaFile"]);
+  h.setProbeUrl(async () => {
+    throw new DshTlsError("untrusted");
+  });
+  await h.heartbeat();
+  await settle(8);
+  check(
+    "已连接内部且 CA 待生效：心跳不用新 CA 体检旧连接、不把旧连接打成 TLS 终态",
+    h.internals.connection === "connected" && h.internals.client === client && client.disposed === 0 && h.urlProbes.length === 0,
+    `${h.internals.connection} disposed=${client.disposed} urlProbes=${JSON.stringify(h.urlProbes)}`,
+  );
+  h.controller.dispose();
+  await settle(2);
+}
+
+{
+  const h = await connectedDesktopHarness("desktop-cookie");
+  const original = h.internals.client!;
+  h.setPendingSettings(["desktopExecutable"]);
+  h.setDesktopUrl("http://127.0.0.1:8888/");
+  h.setDesktopCookie("dsh-desktop-cookie-new-port");
+  await h.heartbeat();
+  await settle(8);
+  check(
+    "桌面端可执行文件待生效：已连接心跳不自动切到新端点/新 exe，原连接保留",
+    h.ensureCalls.length === 1 && h.internals.connection === "connected" && h.internals.client === original && original.disposed === 0 && original.sessionCookie === "desktop-cookie",
+    `ensures=${JSON.stringify(h.ensureCalls)} ${h.internals.connection} disposed=${original.disposed} cookie=${original.sessionCookie}`,
+  );
   h.controller.dispose();
   await settle(2);
 }

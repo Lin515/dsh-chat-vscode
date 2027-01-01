@@ -24,7 +24,7 @@ import type { DshClient } from "../src/dsh/client";
 import type { ConnectionRound } from "../src/dsh/connectionAttempts";
 import { jsonSafeFrame, mergeWirePatch } from "../src/shared/wire";
 import { UNRESPONSIVE_AFTER_MISSES } from "../src/dsh/serverLiveness";
-import { setWarningResponder } from "./vscodeTestStub";
+import { setWarningResponder, warningCalls } from "./vscodeTestStub";
 
 const { ChatController } = await import("../src/dsh/controller");
 const { createConnectionAttempts } = await import("../src/dsh/connectionAttempts");
@@ -206,6 +206,7 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
   let restartImpl: (options: { target?: string }) => Promise<unknown> = async () => undefined;
   let externalProbes = 0;
   let freshTokenImpl: (baseUrl: string) => string | undefined = () => undefined;
+  let generation: string | undefined = "g1";
   const probeUrlCalls: { url: string; target?: string }[] = [];
   const secretStore = new Map<string, string>();
   const clientTokens: (string | undefined)[] = [];
@@ -246,12 +247,16 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
       remembered: false,
       externalUrl: undefined,
       commandConfigured: true,
+      generation,
     }),
     onHeartbeat: (hook: () => void) => {
       heartbeatHook = hook;
     },
     externalUrl: "https://external.example/",
     commandConfigured: true,
+    get generation() {
+      return generation;
+    },
     activeBaseUrl: undefined as string | undefined,
     freshToken: (baseUrl: string) => freshTokenImpl(baseUrl),
     setAutoConnect: () => undefined,
@@ -333,6 +338,9 @@ function makeHarness(configure?: (client: FakeClient, token?: string) => void) {
     },
     setFreshToken(fn: (baseUrl: string) => string | undefined) {
       freshTokenImpl = fn;
+    },
+    setGeneration(value: string | undefined) {
+      generation = value;
     },
     /** 给已连接心跳摆好端点与探测结果。 */
     setConnectedEndpoint(url: string, ownership: "self" | "peer" | "external" = "self") {
@@ -2418,6 +2426,69 @@ for (const mode of ["stop", "dispose"] as const) {
   );
   releaseGate.resolve();
   await releaseRun;
+}
+
+// ---------- 停止/重启确认返回：原控制连接与世代必须仍在，期间换代/用户停止不得执行旧确认 ----------
+{
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  await flush();
+  let release: ((value: unknown) => void) | undefined;
+  setWarningResponder((call) =>
+    call.options?.modal === true && call.items.length === 1
+      ? new Promise<unknown>((resolve) => {
+          release = resolve;
+        })
+      : undefined,
+  );
+  const stopping = h.controller.stopServer();
+  await flush();
+  const asked = release !== undefined;
+  h.setGeneration("g2");
+  release?.(warningCalls[warningCalls.length - 1]?.items[0]);
+  const requested = await stopping;
+  check(
+    "停止确认等待期间内部世代已变（新组）：旧停止确认不执行、不发 askSupervisor",
+    asked && requested === false && !h.stopCalls.some((call) => call.askSupervisor === true),
+    `asked=${asked} requested=${requested} stops=${JSON.stringify(h.stopCalls)}`,
+  );
+  setWarningResponder((call) => (call.options?.modal === true && call.items.length === 1 ? call.items[0] : undefined));
+  h.controller.dispose();
+  await flush();
+}
+
+{
+  const h = makeHarness();
+  const first = h.controller.connectInternal();
+  await flush();
+  h.resolveEnsure(0, INTERNAL_INFO);
+  await first;
+  await flush();
+  let release: ((value: unknown) => void) | undefined;
+  setWarningResponder((call) =>
+    call.options?.modal === true && call.items.length === 1
+      ? new Promise<unknown>((resolve) => {
+          release = resolve;
+        })
+      : undefined,
+  );
+  const restarting = h.controller.restart();
+  await flush();
+  const asked = release !== undefined;
+  h.controller.stopReconnect();
+  release?.(warningCalls[warningCalls.length - 1]?.items[0]);
+  await restarting;
+  check(
+    "重启确认等待期间用户停止：旧重启确认不执行、不请求管理器重启，连接保持已停止",
+    asked && h.restartCalls.length === 0 && h.internals.connection === "stopped" && h.internals.attempts.autoReconnect === false,
+    `asked=${asked} restarts=${JSON.stringify(h.restartCalls)} ${h.internals.connection} auto=${h.internals.attempts.autoReconnect}`,
+  );
+  setWarningResponder((call) => (call.options?.modal === true && call.items.length === 1 ? call.items[0] : undefined));
+  h.controller.dispose();
+  await flush();
 }
 
 if (failures > 0) {

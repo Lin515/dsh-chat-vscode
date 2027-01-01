@@ -1965,6 +1965,13 @@ export class ChatController implements vscode.Disposable {
   private forceProbesInFlight = 0;
   /** 显式控制动作在飞计数（controlPanelState.busy 的判据）。 */
   private controlActions = 0;
+  /**
+   * 连接控制意图世代：新的显式连接/切换、停止、重启、服务配置换代、内部动作或窗口释放都会递增。
+   * 异步预检、确认与归属复核跨 await 返回后按它核对，旧意图不得落到新的连接生命周期上。
+   */
+  private controlSerial = 0;
+  /** 最近一次外部认证失败所对应的端点（只用于设置令牌后仅续连原待认证端点；不落盘、不进日志）。 */
+  private pendingAuthBaseUrl: string | undefined;
   /** 仅供外部登录 503 后向原地址重试一次；不落盘，不跨停止或显式换目标。 */
   private loginRetry?: { baseUrl: string; token: string };
   /** 心跳触发的共享后台切换正在跑（去重，见 `reconnectPeer`）。 */
@@ -2083,6 +2090,8 @@ export class ChatController implements vscode.Disposable {
       teardownFollows: () => this.teardownStreams(),
       markStopped: () => {
         this.loginRetry = undefined;
+        // 回到按钮态就不再是“待认证”：用户停止/已知终结后残留的 external 目标不得继续冒充需要令牌。
+        this.setNeedsToken(false);
         this.setConnection("stopped");
       },
       clientSlot: {
@@ -2265,6 +2274,19 @@ export class ChatController implements vscode.Disposable {
       // `ensure()` 时写下的旧值，拿它比会永远"端点没变"，手里的客户端就会一直重连一个
       // 已经不存在的端口（用户看到的是一直"正在连接…"）。
       if (this.target?.kind === "desktop") {
+        const pending = this.server.snapshot().pendingSettings;
+        if (pending?.includes("desktopExecutable") || pending?.includes("trustSystemCertificates")) {
+          // 桌面端可执行文件/系统信任配置待生效：不通过发现切去新路径或换票，只体检原端点。
+          if (watchedClient && !pending.includes("trustSystemCertificates")) {
+            try {
+              const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop");
+              if (!stale()) finishProbe?.(answered);
+            } catch (error) {
+              this.log(`[connect] 桌面端回应检查异常（这一拍不计）：${this.describeError(error)}`);
+            }
+          }
+          return;
+        }
         const current = await this.server.probeDesktop(false);
         if (stale()) return;
         if (current.kind === "attached") {
@@ -2297,6 +2319,10 @@ export class ChatController implements vscode.Disposable {
       const url = info?.baseUrl ?? watchedClient?.baseUrl;
       const target = info ? targetForOwnership(info.ownership) : targetKind;
       if (!url || !target) return;
+      if (this.pendingSecuritySettingsFor(target)) {
+        // 证书/信任配置待生效：不用新参数体检旧连接（新 CA 可能把仍健康的旧连接误判成 TLS 终态）。
+        return;
+      }
       let alive: boolean;
       try {
         alive = await this.server.probeUrl(url, target);
@@ -2328,6 +2354,7 @@ export class ChatController implements vscode.Disposable {
     // （1s→2s→…→15s）就能恢复；这里再 `ensureConnected` 一轮等于**并发建第二个客户端**
     // ——两个客户端各带一套跟随流，互相打断（2026-09-19 排查"一直反复自动连接"时发现）。
     if (this.client && this.target.kind === "external") return;
+    if (this.target.kind === "external" && !this.passiveExternalEndpointCurrent()) return;
     // **内部目标：只接上、不再拉起**（自动连接只在扩展启动时做一次）：`mayStart` 只在激活期
     // 那一次有效，这里一律 `start: false`。而"这一刻没有内部后台"（会合状态刚被清、守护进程
     // 换代、dsh 正在重启）**不等于这一套终结**：什么都不发起、也不改重连意图，下一个心跳重新
@@ -2339,6 +2366,9 @@ export class ChatController implements vscode.Disposable {
     // 启动都变（安装更新会替换宿主，端口与凭据一起换），而管理器那份 `status.info` 是
     // 上一次 `ensure()` 留下的，拿它比对会永远"端点没变"。
     if (this.target.kind === "desktop") {
+      // 热改待生效的桌面端可执行文件/系统信任不参与被动重连：等用户显式启动/连接/打开。
+      const pending = this.server.snapshot().pendingSettings;
+      if (pending?.includes("desktopExecutable") || pending?.includes("trustSystemCertificates")) return;
       if (!facts.desktopAttachable) return;
       // 探测是异步的：回来时用户可能已换目标（包括换成同地址的非桌面客户端）或点了停止。
       // 这一拍只认发起时的当前客户端；迟到的结果既不许给它换票，也不许再发起连接。
@@ -2363,6 +2393,26 @@ export class ChatController implements vscode.Disposable {
     const info = this.server.snapshot().status.info;
     if (this.client && info && sameEndpoint(info.baseUrl, this.client.baseUrl)) return;
     await this.ensureConnected({ start: false, target: this.target.kind });
+  }
+
+  /** 目标当前是否有待生效的 CA/系统信任设置（有则心跳不能用新参数体检旧连接）。 */
+  private pendingSecuritySettingsFor(target: DshTarget): boolean {
+    if (target === "desktop") return false;
+    const pending = this.server.snapshot().pendingSettings;
+    if (pending === undefined || pending.length === 0) return false;
+    if (pending.includes("trustSystemCertificates")) return true;
+    return target === "external" ? pending.includes("externalCaFile") : pending.includes("internalCaFile");
+  }
+
+  /** 被动外部重连只在配置地址仍是原连接端点时发起；改了地址后等用户显式连接，不自动切端点。 */
+  private passiveExternalEndpointCurrent(): boolean {
+    const configured = this.server.externalUrl;
+    if (configured === undefined) return false;
+    const snapshot = this.server.snapshot();
+    const applied = snapshot.appliedSettings;
+    const original = applied?.target === "external" ? applied.baseUrl : snapshot.status.info?.baseUrl;
+    if (original === undefined) return true;
+    return sameEndpoint(original, configured);
   }
 
   /**
@@ -2398,8 +2448,7 @@ export class ChatController implements vscode.Disposable {
     // 归属由管理器按「目录 + 外部地址 + 内部世代 + 端点」缓存：正常心跳传 cached（键不变时
     // 不查进程树）；打开/刷新面板、配置变化、显式连接外部与设置令牌前传 force 复核。
     const ownership = options.ownership ?? "cached";
-    // 管理器新签名接受选项对象；旧管理器/旧测试假件只有布尔参数，运行时按对象传入。
-    const snapshot = await (this.server.probeRunning as (arg?: unknown) => ReturnType<SupervisorManager["probeRunning"]>)({
+    const snapshot = await this.server.probeRunning({
       checkExternal: true,
       ownership,
     });
@@ -2551,8 +2600,8 @@ export class ChatController implements vscode.Disposable {
         const owner = this.beginFactsProbe();
         let snapshot: Awaited<ReturnType<SupervisorManager["probeRunning"]>>;
         try {
-          // 管理器只认布尔或选项：这里传选项对象要求强制重算归属，绝不用缓存拒连。
-          snapshot = await (this.server.probeRunning as (arg: unknown) => ReturnType<SupervisorManager["probeRunning"]>)({
+          // 这里传选项对象要求强制重算归属，绝不用缓存拒连。
+          snapshot = await this.server.probeRunning({
             checkExternal: true,
             ownership: "force",
           });
@@ -4457,7 +4506,10 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     // 换目标就是新的连接生命周期：在等待 ensure 之前就作废旧许可与旧应答。
-    if (previousTarget !== undefined && previousTarget !== target) this.resetPlaintextConsent();
+    if (previousTarget !== undefined && previousTarget !== target) {
+      this.resetPlaintextConsent();
+      this.setNeedsToken(false);
+    }
     // 通用入口首次选路也要留下粘性目标：断线后心跳据此重新发现桌面端的新端口。
     this.target = { kind: target, mayStart: options.start === true };
     return this.attempts.run({ target, mayStart: options.start === true }, (round) => this.connectOnce(round));
@@ -4835,13 +4887,14 @@ export class ChatController implements vscode.Disposable {
         // 等用户输入期间可能已经切目标 / 停止：旧应答不得继续发出凭据。
         if (round.stale()) throw new WaitCancelledError();
         if (!entered) {
-          this.setNeedsToken(true);
+          this.setNeedsToken(true, info.baseUrl);
           throw error;
         }
         token = entered;
         retry = true;
       }
     }
+    this.pendingAuthBaseUrl = info.baseUrl;
     throw new DshAuthError("访问令牌连续被拒，请确认用的是 dsh web 最新打印的 URL。");
   }
 
@@ -4926,8 +4979,21 @@ export class ChatController implements vscode.Disposable {
     // 手动输入令牌是独立入口：从等输入开始就记住当前生命周期，期间明确断开 / 停止 /
     // 换目标后，旧应答绝不再发出凭据、也不得写 secret 或改其它连接。
     const lifecycle = this.consent().revision;
+    const intent = this.controlSerial;
     const stale = () =>
-      this.disposed || this.consent().revision !== lifecycle || !this.facts.externalConfigured || this.server.externalUrl !== baseUrl;
+      this.disposed ||
+      this.consent().revision !== lifecycle ||
+      this.controlSerial !== intent ||
+      !this.facts.externalConfigured ||
+      this.server.externalUrl !== baseUrl;
+    // 这次设置令牌是否在续接“原待认证”的外部连接：只认当前错误态且待认证端点就是本次地址。
+    // 停止后即使粘性目标还残留 external、需要过令牌，也不再自动重连。
+    const wasPendingAuth =
+      this.needsToken &&
+      this.connection === "error" &&
+      this.target?.kind === "external" &&
+      this.pendingAuthBaseUrl !== undefined &&
+      sameEndpoint(this.pendingAuthBaseUrl, baseUrl);
     // 设置令牌前强制复核外部归属：地址此刻由本组内部服务占用时，不把外部令牌发给它。
     const ownedBeforePrompt = await this.withControlAction(() => this.refreshOwnershipNow());
     if (this.disposed) return;
@@ -4946,6 +5012,18 @@ export class ChatController implements vscode.Disposable {
       return;
     }
 
+    // 输入可能等了很久：先复核归属，再谈明文风险提示；期间同一地址被本组内部服务接管时
+    // 连风险确认都不弹，更不会把外部令牌发过去。
+    const ownedAfterPrompt = await this.withControlAction(() => this.refreshOwnershipNow());
+    if (stale()) {
+      this.log("[auth] 输入后归属复核期间目标或连接生命周期已变化：放弃这次手动令牌校验");
+      return;
+    }
+    if (ownedAfterPrompt !== false) {
+      this.log("[auth] 输入后外部地址已由本组内部服务占用或归属未复核完成：不向该地址发送外部令牌");
+      return;
+    }
+
     const risk = this.plaintextRisk("external", baseUrl);
     if (risk && !(await this.consent().confirmExplicit(risk))) {
       this.log(`[auth] 未确认在明文 HTTP 上向 ${risk.origin} 发送手动令牌`);
@@ -4953,6 +5031,18 @@ export class ChatController implements vscode.Disposable {
     }
     if (stale()) {
       this.log("[auth] 确认期间目标或连接生命周期已变化：放弃这次手动令牌校验");
+      return;
+    }
+
+    // 等输入与明文确认都可能跨很久：真正发送令牌前强制再复核一次归属，期间同一地址由本组
+    // 内部服务接管时绝不把外部令牌发过去。核对当前生命周期后才继续创建探测客户端。
+    const ownedBeforeSend = await this.withControlAction(() => this.refreshOwnershipNow());
+    if (stale()) {
+      this.log("[auth] 发送令牌前归属复核期间目标或连接生命周期已变化：放弃这次手动令牌校验");
+      return;
+    }
+    if (ownedBeforeSend !== false) {
+      this.log("[auth] 发送令牌前外部地址已由本组内部服务占用或归属未复核完成：不向该地址发送外部令牌");
       return;
     }
 
@@ -4977,7 +5067,7 @@ export class ChatController implements vscode.Disposable {
         this.log("[auth] 校验期间目标或连接生命周期已变化：忽略这次手动令牌的结果");
         return;
       }
-      if (error instanceof DshAuthError) this.setNeedsToken(true);
+      if (error instanceof DshAuthError) this.setNeedsToken(true, baseUrl);
       // 手动验令牌是独立探测：TLS 失败只经下面的原生通知反馈，不改现有连接 / 重试 /
       // needsToken 状态（正在工作的内部或桌面端连接不受影响，也不留半截错误态）。
       void vscode.window.showWarningMessage(
@@ -5008,10 +5098,20 @@ export class ChatController implements vscode.Disposable {
     }
     // 显式确认与校验都成功，且仍是同一外部目标 / 生命周期 / 端点：把本次许可交给随后
     // 立即发起的同端点重连复用；失败、取消、过期与其它目标都不写连接许可。
-    // 只有当前目标就是外部且实际客户端地址与本次校验地址相同（或尚无客户端、处于待认证
-    // 续连）才重连；其它目标或已换到别处的外部连接只保存凭据，绝不打断现有连接。
-    const reconnectToExternal =
-      this.target?.kind === "external" && (this.client === undefined || sameEndpoint(this.client.baseUrl, baseUrl));
+    // 只有两种情况重连：当前实际客户端就连在这个外部地址上；或连接仍停在“这个地址
+    // 需要令牌”的错误态、本次正是来续连。停止后残留的 external 目标、已切到别处的连接、
+    // 以及已改配置到新地址但实际仍连着旧地址的窗口，都只保存凭据，绝不打断现有连接。
+    const currentExternalSame =
+      this.target?.kind === "external" &&
+      this.client !== undefined &&
+      sameEndpoint(this.client.baseUrl, baseUrl);
+    const pendingAuthSame =
+      wasPendingAuth &&
+      this.needsToken &&
+      this.target?.kind === "external" &&
+      this.connection === "error" &&
+      (this.client === undefined || sameEndpoint(this.client.baseUrl, baseUrl));
+    const reconnectToExternal = currentExternalSame || pendingAuthSame;
     if (risk && reconnectToExternal) {
       this.consent().grantExplicit(risk, baseUrl, lifecycle);
     }
@@ -5030,7 +5130,12 @@ export class ChatController implements vscode.Disposable {
     await this.ensureConnected({ start: true, target: "external" });
   }
 
-  private setNeedsToken(needed: boolean): void {
+  private setNeedsToken(needed: boolean, baseUrl?: string): void {
+    if (needed) {
+      if (baseUrl !== undefined) this.pendingAuthBaseUrl = baseUrl;
+    } else {
+      this.pendingAuthBaseUrl = undefined;
+    }
     if (this.needsToken === needed) return;
     this.needsToken = needed;
     this.emitAll({ type: "patch", patch: { needsToken: needed } });
@@ -5722,8 +5827,35 @@ export class ChatController implements vscode.Disposable {
    * 仅当本窗口当前目标是内部、配置了内部启动命令且实际持有 supervisor 控制连接时
    * 才执行。其余调用是纯 no-op，不改等待、客户端、目标，也不补连接。
    */
+  /**
+   * 停止/重启的确认前门禁：开始一次新的控制意图并记下当前内部活控制连接与世代。
+   * 确认返回后只有仍是同一条控制连接、同一世代、同一目标且期间没有新的控制动作，才允许执行。
+   */
+  private captureInternalControl(): { serial: number; generation: string | undefined; target: ChatController["target"] } | undefined {
+    this.controlSerial += 1;
+    if (this.internalAction !== "stop") return undefined;
+    const connected = this.server.snapshot().connected === true;
+    if (!holdsInternalControl(this.target?.kind, this.server.commandConfigured, connected)) return undefined;
+    return { serial: this.controlSerial, generation: this.server.generation, target: this.target };
+  }
+
+  /** 确认返回时仍握着发起确认时那条内部活控制连接与原世代。 */
+  private internalControlStillCurrent(
+    control: NonNullable<ReturnType<ChatController["captureInternalControl"]>>,
+  ): boolean {
+    return (
+      !this.disposed &&
+      this.controlSerial === control.serial &&
+      this.internalAction === "stop" &&
+      this.server.generation === control.generation &&
+      this.target === control.target &&
+      this.server.snapshot().connected === true
+    );
+  }
+
   async restart(): Promise<void> {
-    if (this.internalAction !== "stop") {
+    const control = this.captureInternalControl();
+    if (!control) {
       this.log("[server] 本窗口无权重启内部 DSH，忽略请求");
       return;
     }
@@ -5733,8 +5865,8 @@ export class ChatController implements vscode.Disposable {
       this.log("[server] 用户取消重启内部 DSH");
       return;
     }
-    if (this.internalAction !== "stop") {
-      this.log("[server] 重启确认期间已失去内部 DSH 控制连接，取消重启");
+    if (!this.internalControlStillCurrent(control)) {
+      this.log("[server] 重启确认期间已失去原内部 DSH 控制连接或世代已变化，取消重启");
       return;
     }
     await this.withControlAction(async () => {
@@ -5970,18 +6102,23 @@ export class ChatController implements vscode.Disposable {
     this.attempts.reopen();
     // 激活期的这一轮同样先作废可能还在飞的那一轮：只此一次，旧轮的结果不许再写状态
     this.attempts.retarget();
-    const owner = this.beginFactsProbe();
+    // 激活期选路只认配置与用户动作是否变化：面板打开/刷新、正常心跳这些只读探测并发的
+    // 序号推进不能把这次自动连接作废（否则一打开控制面板，自动连接就可能悄悄不发生）。
+    const configOwner = this.captureActivationConfig();
     const outcome = await this.probeFacts({ ownership: "force", desktop: "force" });
     if (!this.activationConnectStillWanted()) {
       this.log("[connect] 探测期间用户已经自己动过连接，激活期的自动选路让位");
       return;
     }
-    if (!this.factsProbeCurrent(owner)) {
-      this.log("[connect] 激活期探测期间配置、目标或连接已变化，迟到的选路结论丢弃");
+    if (!this.activationConfigCurrent(configOwner)) {
+      this.log("[connect] 激活期探测期间配置或控制意图已变化，迟到的选路结论丢弃");
       return;
     }
+    // 结论落地这一刻才递增探测世代：更早完成的只读探测迟到时不再覆盖选路结论；
+    // 之后开始的刷新/心跳仍可照常应用它自己的更新结论。
+    this.probeSerial += 1;
     this.externalIsInternal = outcome.externalIsInternal;
-    this.ownershipExternalUrl = owner.externalUrl;
+    this.ownershipExternalUrl = configOwner.externalUrl;
     this.setFacts(outcome.facts);
     const facts = outcome.facts;
     if (!autoConnect) {
@@ -6029,6 +6166,35 @@ export class ChatController implements vscode.Disposable {
    */
   private activationConnectStillWanted(): boolean {
     return !this.userChoseConnection && !this.target;
+  }
+
+  /** 激活期选路开始时的配置与控制意图快照：只用于识别配置换代/用户动作，不绑定只读探测序号。 */
+  private captureActivationConfig(): {
+    intent: number;
+    externalUrl: string | undefined;
+    generation: string | undefined;
+    commandConfigured: boolean;
+    desktopConfigured: boolean;
+  } {
+    return {
+      intent: this.controlSerial,
+      externalUrl: this.server.externalUrl,
+      generation: this.server.generation,
+      commandConfigured: this.server.commandConfigured,
+      desktopConfigured: this.server.desktopConfigured,
+    };
+  }
+
+  /** 激活期选路期间配置、世代或控制意图有没有换代。 */
+  private activationConfigCurrent(owner: ReturnType<ChatController["captureActivationConfig"]>): boolean {
+    return (
+      !this.disposed &&
+      this.controlSerial === owner.intent &&
+      this.server.externalUrl === owner.externalUrl &&
+      this.server.generation === owner.generation &&
+      this.server.commandConfigured === owner.commandConfigured &&
+      this.server.desktopConfigured === owner.desktopConfigured
+    );
   }
 
   /**
@@ -6103,8 +6269,6 @@ export class ChatController implements vscode.Disposable {
   private internalAxisExists(action: string): boolean {
     if (this.server.commandConfigured) return true;
     this.log(`[connect] 没有配置 dshChat.command（内部那一轴已关闭），「${action}」无从做起`);
-    this.attempts.markRetry(false);
-    this.setConnection("stopped");
     return false;
   }
 
@@ -6143,11 +6307,10 @@ export class ChatController implements vscode.Disposable {
    * 任务时先模态确认，无任务不打扰。确认后才走 `beginConnect`。
    */
   private async explicitSwitch(kind: DshTarget, mayStart: boolean, phase: ConnectPhase, action: string): Promise<void> {
+    const intent = ++this.controlSerial;
     if (kind === "internal" && !this.internalAxisExists(action)) return;
     if (kind === "external" && this.server.externalUrl === undefined) {
       this.log("[connect] 没有配置 dshChat.url，「连接外部 DSH」无从连起");
-      this.attempts.markRetry(false);
-      this.setConnection("stopped");
       return;
     }
     if (kind === "desktop" && !this.server.desktopConfigured) {
@@ -6156,15 +6319,16 @@ export class ChatController implements vscode.Disposable {
           ? "[connect] 没有配置 dshChat.desktopExecutable，「启动 DSH 桌面端」无从拉起"
           : "[connect] 没有配置 dshChat.desktopExecutable，「连接 DSH 桌面端」无从连起",
       );
-      this.attempts.markRetry(false);
-      this.setConnection("stopped");
       return;
     }
+    const owner = this.captureSwitchOwner();
+    const current = () => this.switchIntentCurrent(intent, owner);
     const proceed = await this.withControlAction(async () => {
+      if (!current()) return false;
       if (kind === "external") {
         // 配置与归属分开：显式连接外部前强制复核，迟到的旧缓存结论不得拒连，也不得用旧结论放行。
         const owned = await this.refreshOwnershipNow();
-        if (owned === undefined) {
+        if (!current() || owned === undefined) {
           this.log("[connect] 外部归属复核期间配置/目标/世代已变化，放弃这次连接外部");
           return false;
         }
@@ -6173,23 +6337,106 @@ export class ChatController implements vscode.Disposable {
           return false;
         }
       }
-      const switching = this.target !== undefined && this.target.kind !== kind;
+      // 同 kind 但外部实际连着的地址已被配置改到别处、或目标相关的“下次连接生效”设置变了，
+      // 也算切换：必须预检并在有任务时确认，不能当作自动重连直接换掉旧连接。
+      const switching = this.switchChangesConnection(kind);
       const connected = this.connection === "connected" && this.client !== undefined;
-      if (!switching || !connected) return true;
-      if (kind === "external" && !(await this.precheckExternalSwitch())) return false;
-      if (kind === "desktop" && !(await this.precheckDesktopSwitch())) return false;
-      if (this.hasRunningTasks()) {
-        const confirmed = await this.confirmTaskSwitch();
-        if (!confirmed) {
-          this.log("[connect] 用户取消切换目标（当前窗口仍有任务运行）：保留原连接");
+      if (switching && connected) {
+        if (kind === "external" && !(await this.precheckExternalSwitch())) return false;
+        if (kind === "desktop" && !(await this.precheckDesktopSwitch())) return false;
+        if (!current()) {
+          this.log("[connect] 切换预检期间配置/目标/连接已变化，放弃旧切换意图");
+          return false;
+        }
+        if (this.hasRunningTasks()) {
+          const confirmed = await this.confirmTaskSwitch();
+          if (!current()) {
+            this.log("[connect] 任务确认期间配置/目标/连接已变化，放弃旧切换意图");
+            return false;
+          }
+          if (!confirmed) {
+            this.log("[connect] 用户取消切换目标（当前窗口仍有任务运行）：保留原连接");
+            return false;
+          }
+        }
+      }
+      if (!current()) return false;
+      if (kind === "external") {
+        // 预检与确认可能耗时：真正开始连接前再强制复核一次归属，避免内部服务在期间接管同一地址。
+        const owned = await this.refreshOwnershipNow();
+        if (!current()) {
+          this.log("[connect] 连接前归属复核期间配置/目标/连接已变化，放弃这次连接外部");
+          return false;
+        }
+        if (owned !== false) {
+          this.log("[connect] 外部地址在预检/确认期间已由本组内部服务占用或归属未确认，放弃这次连接外部");
           return false;
         }
       }
-      return true;
+      return current();
     });
     if (!proceed) return;
+    if (!current()) {
+      this.log("[connect] 切换结果返回时意图已过期：不再连接");
+      return;
+    }
     this.beginConnect(kind, mayStart, phase);
     await this.ensureConnected({ start: mayStart, target: kind });
+  }
+
+  /** 记下显式切换开始时的配置、目标、客户端与连接状态；跨 await 后据此丢弃迟到意图。 */
+  private captureSwitchOwner(): {
+    serial: number;
+    externalUrl: string | undefined;
+    commandConfigured: boolean;
+    desktopConfigured: boolean;
+    generation: string | undefined;
+    target: ChatController["target"];
+    client: ChatController["client"];
+    connection: ChatController["connection"];
+  } {
+    return {
+      serial: this.controlSerial,
+      externalUrl: this.server.externalUrl,
+      commandConfigured: this.server.commandConfigured,
+      desktopConfigured: this.server.desktopConfigured,
+      generation: this.server.generation,
+      target: this.target,
+      client: this.client,
+      connection: this.connection,
+    };
+  }
+
+  /** 这趟显式切换的意图是否仍属于当前配置、目标与连接世代。 */
+  private switchIntentCurrent(intent: number, owner: ReturnType<ChatController["captureSwitchOwner"]>): boolean {
+    return (
+      !this.disposed &&
+      this.controlSerial === intent &&
+      owner.serial === intent &&
+      this.server.externalUrl === owner.externalUrl &&
+      this.server.commandConfigured === owner.commandConfigured &&
+      this.server.desktopConfigured === owner.desktopConfigured &&
+      this.server.generation === owner.generation &&
+      this.target === owner.target &&
+      this.client === owner.client &&
+      this.connection === owner.connection
+    );
+  }
+
+  /** 这次显式连接是否在更换连接（目标不同、外部实际地址与配置不同、或目标相关设置已变）。 */
+  private switchChangesConnection(kind: DshTarget): boolean {
+    if (this.target === undefined) return false;
+    if (this.target.kind !== kind) return true;
+    const pending = this.server.snapshot().pendingSettings;
+    const pendingOf = (...keys: string[]) => pending?.some((key) => keys.includes(key)) === true;
+    if (kind === "external") {
+      const url = this.server.externalUrl;
+      if (url === undefined) return false;
+      if (this.client !== undefined && !sameEndpoint(this.client.baseUrl, url)) return true;
+      return pendingOf("url", "externalCaFile", "trustSystemCertificates");
+    }
+    if (kind === "internal") return pendingOf("internalCaFile", "trustSystemCertificates");
+    return pendingOf("desktopExecutable");
   }
 
   /** 记录控制动作在飞（面板据此显示 busy）；不吞异常。 */
@@ -6343,6 +6590,8 @@ export class ChatController implements vscode.Disposable {
    */
   serviceSettingsChanged(): void {
     if (this.disposed) return;
+    // 配置换代作废在途的显式切换/设置令牌意图：旧调用不得把旧决定落到新配置上。
+    this.controlSerial += 1;
     // 配置世代变化：在途探测结果作废（递增世代使旧结果迟到时被丢弃）。
     this.probeSerial += 1;
     if (this.server.externalUrl !== this.ownershipExternalUrl) this.externalIsInternal = false;
@@ -6375,6 +6624,7 @@ export class ChatController implements vscode.Disposable {
     this.loginRetry = undefined;
     // 用户显式点了连接 / 启动按钮：新的连接生命周期，明文 HTTP 的旧许可不再复用。
     this.resetPlaintextConsent();
+    this.setNeedsToken(false);
     this.attempts.reopen();
     this.target = { kind, mayStart };
     this.connectPhase = phase;
@@ -6413,6 +6663,10 @@ export class ChatController implements vscode.Disposable {
    * 放行（发消息 /「启动内部 DSH」/「重启内部 DSH」），只有自动路径才该在叫停后放弃。
    */
   stopReconnect(): void {
+    // 用户叫停是新的控制意图：作废在途的显式切换预检/确认与设置令牌等待。
+    this.controlSerial += 1;
+    // 用户停止后残留目标不再处于“待认证续连”状态。
+    this.setNeedsToken(false);
     // 用户按下「停止连接」就是一次**显式表态**：即便下面这一档因为"没在连接中"而早退，
     // 也必须挡住激活期那次迟到的自动选路（见 `activationConnectStillWanted`）——否则
     // 探测回来仍会按 `start:true` 把用户刚叫停的后台拉起来。
@@ -6450,7 +6704,8 @@ export class ChatController implements vscode.Disposable {
    * 返回 `false`，原生提示由扩展按 `internalAction` 区分，不把"未执行"说成已停止。
    */
   async stopServer(): Promise<boolean> {
-    if (this.internalAction !== "stop") {
+    const control = this.captureInternalControl();
+    if (!control) {
       this.log("[server] 本窗口无权停止内部 DSH，忽略请求");
       return false;
     }
@@ -6460,8 +6715,8 @@ export class ChatController implements vscode.Disposable {
       this.log("[server] 用户取消停止内部 DSH");
       return false;
     }
-    if (this.internalAction !== "stop") {
-      this.log("[server] 停止确认期间已失去内部 DSH 控制连接，取消停止");
+    if (!this.internalControlStillCurrent(control)) {
+      this.log("[server] 停止确认期间已失去原内部 DSH 控制连接或世代已变化，取消停止");
       return false;
     }
     // 这是一次显式表态：通过门禁后才让位给用户动作，并由账本按定死的顺序收场。
@@ -18456,6 +18711,7 @@ export class ChatController implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    this.controlSerial += 1;
     void this.saveZoomedFontSize();
     this.media?.close();
     // 窗口释放：挂起的明文 HTTP 确认应答一律作废（迟到的允许不得再放行）。

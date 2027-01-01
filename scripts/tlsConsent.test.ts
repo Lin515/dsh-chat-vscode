@@ -188,6 +188,7 @@ interface Internals {
   connectionDetail: string | undefined;
   client: { baseUrl: string } | undefined;
   target: { kind: string; mayStart: boolean } | undefined;
+  pendingAuthBaseUrl: string | undefined;
   facts: { internalRunning: boolean; internalReady: boolean; internalConfigured: boolean; externalReachable: boolean };
   consent: () => {
     revision: number;
@@ -212,6 +213,7 @@ function makeHarness(options: HarnessOptions = {}) {
   let heartbeatHook: (() => void) | undefined;
   let statusInfo: unknown;
   let externalProbes = 0;
+  let externalIsInternal = false;
   let freshTokenImpl: (expectedBaseUrl: string) => string | undefined = () => undefined;
   let storeSecretImpl: ((key: string, value: string) => Promise<void>) | undefined;
   const secretStore = new Map<string, string>();
@@ -227,7 +229,7 @@ function makeHarness(options: HarnessOptions = {}) {
       ensures.push({ resolve: gate.resolve });
       return gate.promise;
     },
-    probeRunning: async () => ({ supervisorAlive: true, serverAlive: true }),
+    probeRunning: async () => ({ supervisorAlive: true, serverAlive: true, externalIsInternal }),
     probeExternal: async () => {
       externalProbes += 1;
       // 显式切换外部前会做可达预检：假外部服务默认可达。
@@ -319,6 +321,9 @@ function makeHarness(options: HarnessOptions = {}) {
     secretStore,
     probeUrlCalls,
     externalProbes: () => externalProbes,
+    setExternalIsInternal(value: boolean) {
+      externalIsInternal = value;
+    },
     freshTokenCalls,
     setFreshToken(fn: (expectedBaseUrl: string) => string | undefined) {
       freshTokenImpl = fn;
@@ -937,6 +942,10 @@ for (const ownership of ["self", "peer"] as const) {
   const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
   h.internals.promptForToken = async () => "entered";
   h.internals.target = { kind: "external", mayStart: false };
+  // 原待认证端点：只有这种错误态或当前实际连着同一外部地址，setToken 成功后才会重连。
+  h.internals.connection = "error";
+  h.internals.needsToken = true;
+  h.internals.pendingAuthBaseUrl = EXTERNAL_HTTP;
   const pending = h.controller.setToken();
   await waitFor(() => h.ensureCalls.length === 1, "setToken 后重开连接");
   h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
@@ -1045,7 +1054,7 @@ for (const ownership of ["self", "peer"] as const) {
   );
 }
 
-// ---------- 8f. 取消明文确认后，成功的显式重连重新开启自动重连意图 ----------
+// ---------- 8f. 停后残留 external 目标：setToken 只保存凭据，不重连、不清待认证以外的状态 ----------
 {
   resetWarnings();
   const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
@@ -1061,26 +1070,120 @@ for (const ownership of ["self", "peer"] as const) {
     `warnings=${warningCalls.length} ${h.internals.connection} auto=${h.internals.attempts.autoReconnect}`,
   );
   allowWarningByDefault();
+  await h.controller.setToken();
+  await flush();
+  check(
+    "停后残留 external 目标：令牌校验成功也只保存凭据，不重连、不打断按钮态",
+    h.internals.connection === "stopped" &&
+      h.ensureCalls.length === 1 &&
+      h.clients.length === 1 &&
+      h.clients[0].disposed === 1 &&
+      h.secretStore.get(`dshChat.session.${EXTERNAL_HTTP}`) === "issued-cookie" &&
+      warningCalls.length === 2,
+    `warnings=${warningCalls.length} clients=${h.clients.length} ensures=${h.ensureCalls.length} ${h.internals.connection}`,
+  );
+  check("用户停止后不再把残留目标标成待认证", h.internals.needsToken === false);
+}
+
+// ---------- 8f2. 原外部端点认证失败（待认证续连）：setToken 成功后只续连该端点 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  let promptCalls = 0;
+  let firstAuthClient = true;
+  const h = makeHarness({
+    externalUrl: EXTERNAL_HTTP,
+    configure: (client, token) => {
+      if (token !== undefined || !firstAuthClient) return;
+      firstAuthClient = false;
+      client.listSessions = async () => {
+        throw new DshAuthError("需要登录");
+      };
+    },
+  });
+  h.internals.promptForToken = async () => {
+    promptCalls += 1;
+    return promptCalls === 1 ? undefined : "entered";
+  };
+  const first = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
+  await first;
+  await flush();
+  check(
+    "前置：取消输入令牌后原外部端点进入待认证错误态",
+    h.internals.connection === "error" && h.internals.needsToken === true && promptCalls === 1,
+    `${h.internals.connection} needsToken=${h.internals.needsToken} prompts=${promptCalls}`,
+  );
   const pending = h.controller.setToken();
-  await waitFor(() => h.ensureCalls.length === 2, "setToken 重新连接");
+  await waitFor(() => h.ensureCalls.length === 2, "待认证端点 setToken 后重连");
+  check(
+    "待认证续连：仅重连同端点且以显式动作重新打开自动重连",
+    h.ensureCalls[1]?.target === "external" && h.ensureCalls[1]?.start === true && h.internals.attempts.autoReconnect === true,
+    JSON.stringify(h.ensureCalls),
+  );
   h.resolveEnsure(1, EXTERNAL_HTTP_INFO);
   await pending;
   await flush();
-  const current = h.clients[h.clients.length - 1];
   check(
-    "setToken 成功重连后重新开启自动重连意图且不重复问明文许可",
+    "待认证续连成功：连上原外部端点并写入会话凭据",
     h.internals.connection === "connected" &&
-      h.internals.attempts.autoReconnect === true &&
-      h.internals.attempts.retryable === true &&
-      warningCalls.length === 2,
-    `warnings=${warningCalls.length} ${h.internals.connection} auto=${h.internals.attempts.autoReconnect} retry=${h.internals.attempts.retryable}`,
+      h.internals.target?.kind === "external" &&
+      h.secretStore.get(`dshChat.session.${EXTERNAL_HTTP}`) === "issued-cookie",
+    `${h.internals.connection} target=${h.internals.target?.kind} secret=${String(h.secretStore.get(`dshChat.session.${EXTERNAL_HTTP}`))}`,
   );
-  current.emit("disconnected");
+}
+
+// ---------- 8f3. 已连着外部 A、配置改到 B：setToken(B) 只存凭据，不打断当前 A 连接 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = async () => "entered";
+  const connect = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_HTTP_INFO);
+  await connect;
+  await flush();
+  const original = h.clients[0];
+  const other = "http://other.example/";
+  h.server.externalUrl = other;
+  h.controller.serviceSettingsChanged();
+  await h.controller.setToken();
   await flush();
   check(
-    "重新开启后当前客户端掉线进入重连态，而不是停在 connected",
-    h.internals.connection === "connecting" && h.internals.attempts.retryable === true,
-    `${h.internals.connection} retry=${h.internals.attempts.retryable}`,
+    "当前外部 A 仍在连接时给新配置地址 B 设置令牌：只保存 B 的凭据，A 连接不被收掉或重连",
+    h.internals.connection === "connected" &&
+      h.internals.client === original &&
+      original.disposed === 0 &&
+      h.clients.filter((client) => client.baseUrl === EXTERNAL_HTTP).length === 1 &&
+      h.ensureCalls.length === 1 &&
+      h.secretStore.get(`dshChat.session.${other}`) === "issued-cookie",
+    `ensures=${h.ensureCalls.length} clients=${h.clients.map((client) => `${client.baseUrl}:${client.disposed}`).join(",")} ${h.internals.connection}`,
+  );
+}
+
+// ---------- 8f4. 延迟输入期间同一地址被内部服务接管：发送令牌前复核归属，不发凭据 ----------
+{
+  resetWarnings();
+  allowWarningByDefault();
+  const tokenGate = deferred<string | undefined>();
+  let promptStarted = false;
+  const h = makeHarness({ externalUrl: EXTERNAL_HTTP });
+  h.internals.promptForToken = () => {
+    promptStarted = true;
+    return tokenGate.promise;
+  };
+  const pending = h.controller.setToken();
+  await waitFor(() => promptStarted, "setToken 等待输入令牌");
+  h.setExternalIsInternal(true);
+  tokenGate.resolve("entered");
+  await pending;
+  await flush();
+  check(
+    "延迟输入后内部服务接管同一地址：发送令牌前复核归属，不建探测客户端、不发令牌、不写 secret",
+    h.clients.length === 0 && h.secretStore.size === 0 && h.ensureCalls.length === 0 && warningCalls.length === 0,
+    `clients=${h.clients.length} secrets=${h.secretStore.size} ensures=${h.ensureCalls.length} warnings=${warningCalls.length}`,
   );
 }
 

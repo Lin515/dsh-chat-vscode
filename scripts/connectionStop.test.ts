@@ -121,22 +121,24 @@ function check(label: string, ok: boolean, detail = ""): void {
   );
   const stopBody = bodyOf("stopServer");
   check(
-    "stopServer 用共享判据门禁（内部目标 + 已配置命令 + 实际控制连接），通过后交给无参 `stopInternal()`",
-    stopBody.includes('this.internalAction !== "stop"') &&
+    "stopServer 先捕获原内部控制连接与世代，确认返回后仍属原控制连接才交给无参 `stopInternal()`",
+    stopBody.includes("this.captureInternalControl()") &&
+      stopBody.includes("this.internalControlStillCurrent(control)") &&
       /this\.attempts\.stopInternal\(\)/u.test(stopBody) &&
       !/stopInternal\([^)]/u.test(stopBody),
     "失效调用必须是纯 no-op：不转发非内部目标的停止请求，不改等待 / 客户端 / 目标",
   );
   check(
     "stopServer 门禁通过后才落下显式让位标记",
-    stopBody.indexOf("this.userChoseConnection = true") > stopBody.indexOf("this.internalAction"),
+    stopBody.indexOf("this.userChoseConnection = true") > stopBody.indexOf("this.captureInternalControl"),
     "先置位会让无控制连接的失效调用挡住激活期自动选路",
   );
   const restartBody = bodyOf("restart");
   check(
-    "restart 用同一共享判据门禁，且门禁早于请求管理器重启与任何收场动作",
-    restartBody.includes('this.internalAction !== "stop"') &&
-      restartBody.indexOf("this.internalAction") < restartBody.indexOf("this.server.restart("),
+    "restart 用同一共享判据门禁并在确认后复核原控制连接世代，且门禁早于请求管理器重启与任何收场动作",
+    restartBody.includes("this.captureInternalControl()") &&
+      restartBody.includes("this.internalControlStillCurrent(control)") &&
+      restartBody.indexOf("this.captureInternalControl") < restartBody.indexOf("this.server.restart("),
     "未配置、目标不是内部或未实际持有控制连接时不得补连接或重启",
   );
   check(
@@ -146,7 +148,7 @@ function check(label: string, ok: boolean, detail = ""): void {
   check(
     "restart 门禁通过后先走 `retarget()` 作废旧轮（取消等待与旧认证、收跟随流与客户端，不交还占用），再请求管理器重启",
     /this\.attempts\.retarget\(\)/u.test(restartBody) &&
-      restartBody.indexOf("this.internalAction") < restartBody.indexOf("this.attempts.retarget()") &&
+      restartBody.indexOf("this.captureInternalControl") < restartBody.indexOf("this.attempts.retarget()") &&
       restartBody.indexOf("this.attempts.retarget()") < restartBody.indexOf("this.server.restart(") &&
       !/this\.attempts\.detach\(\)/u.test(restartBody),
     "只 detach 不收轮次：旧认证会继续占据 inFlight，并可能在重启完成后写回旧状态 / 被新请求合并",
