@@ -43,6 +43,7 @@ import {
 } from "../src/dsh/desktopSession";
 import {
   parseLsofListen,
+  fetchListenPorts,
   parseNetstatListen,
   parsePsCommandLines,
   parseSsListen,
@@ -169,6 +170,17 @@ const HOST_COMMAND =
     "  TCP  127.0.0.1:50101  127.0.0.1:3080  ESTABLISHED  8",
   ].join("\n"), new Set([8, 9]));
   check("netstat 只认进程树内的本地监听列", netstat.length === 1 && netstat[0].address === "::1" && netstat[0].port === 3080);
+
+  // 真跑一次系统查询：自己开的端口必须查得到，且不把别的进程的端口算进来
+  if (process.platform === "win32") {
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const mine = await fetchListenPorts(process.pid);
+    check("Windows 单进程查到自己监听的端口", mine?.length === 1 && mine[0].address === "127.0.0.1" && mine[0].port === port, JSON.stringify(mine));
+    await new Promise((resolve) => server.close(resolve));
+    check("Windows 关掉监听后查不到端口", (await fetchListenPorts(process.pid))?.length === 0);
+  }
 
   const win = parseWindowsListen(JSON.stringify({ LocalAddress: "127.0.0.1", LocalPort: 5674 }));
   check("Get-NetTCPConnection 单个对象", win.length === 1 && win[0].port === 5674 && win[0].address === "127.0.0.1");
