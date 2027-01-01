@@ -33,44 +33,62 @@ interface CaptureOutcome {
  * Windows 走 CIM（`Get-CimInstance Win32_Process`），其余平台走 `ps`。
  * 命令行里带引号、空格、非 ASCII 都是常态，所以整串**原样**带回来，由调用方按需匹配。
  */
-export async function fetchCommandLines(): Promise<Map<number, string> | undefined> {
+export async function fetchCommandLines(parents?: Map<number, number>): Promise<Map<number, string> | undefined> {
   if (process.platform === "win32") {
-    const script = "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress";
+    const script = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress";
     const stdout = await runPowerShell(script);
-    return stdout === undefined ? undefined : parseWindowsCommandLines(stdout);
+    return stdout === undefined ? undefined : parseWindowsCommandLines(stdout, parents);
   }
-  const outcome = await runCapture("ps", ["-A", "-o", "pid=,args="]);
+  const outcome = await runCapture("ps", ["-A", "-o", parents ? "pid=,ppid=,args=" : "pid=,args="]);
   if (outcome.code !== 0) return undefined;
-  return parsePsCommandLines(outcome.stdout);
+  return parsePsCommandLines(outcome.stdout, parents);
 }
 
 /**
  * 取「这个 pid 正在监听的地址」（TCP LISTEN）。拿不到返回 undefined。
  *
  * 查询按平台分派，解析各自一个纯函数（可离线断言）：
- * - Windows：`Get-NetTCPConnection -State Listen -OwningProcess <pid>`（pid 是数字，可安全内联）；
+ * - Windows：单进程用 `Get-NetTCPConnection`，进程树用 `netstat -ano` 同时覆盖 IPv4 与 IPv6；
  * - macOS / Linux：`lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN -F n`（`-F n` 是机器可读的字段输出）；
  * - Linux 上 lsof 可能没装：退到 `ss -H -ltnp`（按命令行里的 `pid=` 过滤）。
  */
-export async function fetchListenPorts(pid: number): Promise<ListenRow[] | undefined> {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
+export async function fetchListenPorts(pid: number | readonly number[]): Promise<ListenRow[] | undefined> {
+  const pids = typeof pid === "number" ? [pid] : pid;
+  if (!pids.length || pids.some((value) => !Number.isSafeInteger(value) || value <= 0)) return undefined;
   if (process.platform === "win32") {
+    // shell 与后代批量查询，避免为每个 PID 启动 PowerShell。
+    if (typeof pid !== "number") {
+      const result = await runCapture("netstat", ["-ano"]);
+      return result.code === 0 ? parseNetstatListen(result.stdout, new Set(pids)) : undefined;
+    }
     const script =
       `Get-NetTCPConnection -State Listen -OwningProcess ${pid} | ` +
       "Select-Object LocalAddress,LocalPort | ConvertTo-Json -Compress";
     const stdout = await runPowerShell(script);
     return stdout === undefined ? undefined : parseWindowsListen(stdout);
   }
-  const lsof = await runCapture("lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-F", "n"]);
+  const lsof = await runCapture("lsof", ["-nP", "-a", "-p", pids.join(","), "-iTCP", "-sTCP:LISTEN", "-F", "n"]);
   if (lsof.code === 0) return parseLsofListen(lsof.stdout);
   if (process.platform === "linux") {
     const ss = await runCapture("ss", ["-H", "-ltnp"]);
-    if (ss.code === 0) return parseSsListen(ss.stdout, pid);
+    if (ss.code === 0) return parseSsListen(ss.stdout, pids);
   }
   return undefined;
 }
 
 // ---------- 解析（纯函数，逐个可断言） ----------
+
+/** Windows netstat：只认目标进程的 TCP 本地监听列，不认对端地址。 */
+export function parseNetstatListen(stdout: string, pids: ReadonlySet<number>): ListenRow[] {
+  const rows: ListenRow[] = [];
+  for (const line of stdout.split(/\r?\n/u)) {
+    const [protocol, local, , state, pid] = line.trim().split(/\s+/u);
+    if (protocol !== "TCP" || state !== "LISTENING" || !pids.has(Number(pid))) continue;
+    const row = splitHostPort(local);
+    if (row) rows.push(row);
+  }
+  return rows;
+}
 
 /**
  * Windows CIM 的 JSON。
@@ -78,26 +96,31 @@ export async function fetchListenPorts(pid: number): Promise<ListenRow[] | undef
  * `ConvertTo-Json` 在只有一个进程时给**对象**、多个时给数组；字段可能在别的行里带空值
  * （受保护的进程拿不到命令行），所以逐行验形状，丢掉不合格的行而不是整体失败。
  */
-export function parseWindowsCommandLines(stdout: string): Map<number, string> {
+export function parseWindowsCommandLines(stdout: string, parents?: Map<number, number>): Map<number, string> {
   const lines = new Map<number, string>();
   const parsed = parseJsonLoose(stdout);
   for (const row of asRows(parsed)) {
     const pid = row.ProcessId;
     const command = row.CommandLine;
     if (typeof pid !== "number" || !Number.isSafeInteger(pid)) continue;
+    const parent = row.ParentProcessId;
+    if (typeof parent === "number" && Number.isSafeInteger(parent) && parent > 0) parents?.set(pid, parent);
     if (typeof command !== "string" || !command.trim()) continue;
     lines.set(pid, command.trim());
   }
   return lines;
 }
 
-/** `ps -A -o pid=,args=` 的输出：每行「pid 命令行」。 */
-export function parsePsCommandLines(stdout: string): Map<number, string> {
+/** 查询父进程时 ps 多输出一列 ppid，与命令行来自同一份快照。 */
+export function parsePsCommandLines(stdout: string, parents?: Map<number, number>): Map<number, string> {
   const lines = new Map<number, string>();
+  const pattern = parents ? /^\s*(\d+)\s+(\d+)\s+(.+)$/u : /^\s*(\d+)\s+(.+)$/u;
   for (const line of stdout.split(/\r?\n/u)) {
-    const match = /^\s*(\d+)\s+(.+)$/u.exec(line);
+    const match = pattern.exec(line);
     if (!match) continue;
-    lines.set(Number.parseInt(match[1], 10), match[2].trim());
+    const pid = Number(match[1]);
+    parents?.set(pid, Number(match[2]));
+    lines.set(pid, (match[3] ?? match[2]).trim());
   }
   return lines;
 }
@@ -135,14 +158,14 @@ export function parseLsofListen(stdout: string): ListenRow[] {
  * 只有 Linux 的 `ss` 会带进程信息，而它需要权限才能看到**别人的**进程——看不到时这一行
  * 少了 `users:` 段，于是这个 pid 查不出端口（调用方按"找不到服务"处置，不猜）。
  */
-export function parseSsListen(stdout: string, pid: number): ListenRow[] {
+export function parseSsListen(stdout: string, pid: number | readonly number[]): ListenRow[] {
   const rows: ListenRow[] = [];
-  const wanted = new RegExp(`\\bpid=${pid}\\b`, "u");
+  const wanted = new Set(typeof pid === "number" ? [pid] : pid);
   for (const line of stdout.split(/\r?\n/u)) {
     const columns = line.trim().split(/\s+/u);
     if (columns.length < 5 || columns[0] !== "LISTEN") continue;
     // 整行找 pid：进程名里可能有空格，最后一列未必完整
-    if (!wanted.test(line)) continue;
+    if (![...line.matchAll(/\bpid=(\d+)\b/gu)].some((match) => wanted.has(Number(match[1])))) continue;
     const row = splitHostPort(columns[3]);
     if (row) rows.push(row);
   }

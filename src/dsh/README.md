@@ -97,7 +97,7 @@
 ## 进程与杂项
 
 - [processRegistry.ts](<processRegistry.ts>) — 进程与 TCP 可达性查询。
-- [processTable.ts](<processTable.ts>) — 进程命令行与监听端口查询（含四个平台的解析器）。
+- [processTable.ts](<processTable.ts>) — 异步查询进程命令行、父子关系与单进程或进程树的 TCP 监听地址。
 - [dshLocks.ts](<dshLocks.ts>) — writer lock 清理与 DSH_HOME 定位。
 - [configChanges.ts](<configChanges.ts>) — 服务端配置热重载到客户端重读的映射。
 - [hostLog.ts](<hostLog.ts>) — 包括停用期也不抛异常的宿主日志。

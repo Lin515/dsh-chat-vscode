@@ -1589,7 +1589,7 @@ export const MESSAGES = {
     zh: "DSH 服务没有响应，恢复后会自动继续",
     en: "The DSH server is not responding; it will continue automatically once it recovers",
   },
-  externalDisabledHint: { zh: "未配置 dshChat.url，没有可连的外部 DSH", en: "dshChat.url is not set, so there is no external DSH to connect to" },
+  externalDisabledHint: { zh: "dshChat.url 为空或指向内部 DSH", en: "dshChat.url is empty or points to internal DSH" },
   startingInternal: { zh: "正在启动内部 DSH…", en: "Starting the internal DSH…" },
   connectingInternal: { zh: "正在连接内部 DSH…", en: "Connecting to the internal DSH…" },
   connectingExternal: {
@@ -1612,7 +1612,7 @@ export const MESSAGES = {
   statusInternalUnconfigured: { zh: "内部 DSH：未配置", en: "Internal DSH: not configured" },
   statusExternalReachable: { zh: "外部 DSH：可达", en: "External DSH: reachable" },
   statusExternalUnreachable: { zh: "外部 DSH：不可达", en: "External DSH: unreachable" },
-  statusExternalUnconfigured: { zh: "外部 DSH：未配置", en: "External DSH: not configured" },
+  statusExternalUnconfigured: { zh: "外部 DSH：未启用", en: "External DSH: disabled" },
   statusSeparator: { zh: " · ", en: " · " },
   enterToken: { zh: "输入令牌", en: "Enter token" },
   authNeedsToken: {

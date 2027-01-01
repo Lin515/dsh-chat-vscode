@@ -101,7 +101,7 @@ export interface TargetFacts {
    * 时兜底去启动内部。
    */
   internalConfigured: boolean;
-  /** 配了外部地址（`dshChat.url` 非空）。 */
+  /** 配了外部地址，且未确认其为本组守护进程管理的内部服务。 */
   externalConfigured: boolean;
   /** 那个外部地址此刻有应答（只在 `externalConfigured` 为真时有意义）。 */
   externalReachable: boolean;

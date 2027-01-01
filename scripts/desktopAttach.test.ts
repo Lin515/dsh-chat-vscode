@@ -43,6 +43,7 @@ import {
 } from "../src/dsh/desktopSession";
 import {
   parseLsofListen,
+  parseNetstatListen,
   parsePsCommandLines,
   parseSsListen,
   parseWindowsCommandLines,
@@ -157,6 +158,17 @@ const HOST_COMMAND =
 
   const ps = parsePsCommandLines(["  1234 /usr/bin/node /x/dsh-desktop-host/lib/index.js", "  12  ps -A -o pid=,args=", "garbage"].join("\n"));
   check("ps 的 pid 与命令行分开", ps.get(1234)?.endsWith("dsh-desktop-host/lib/index.js") === true && ps.size === 2);
+
+  const parents = new Map<number, number>();
+  parseWindowsCommandLines(JSON.stringify({ ProcessId: 8, ParentProcessId: 7, CommandLine: null }), parents);
+  const children = parsePsCommandLines("   9  8 node dsh web", parents);
+  check("进程树：CIM 与 ps 分离父 PID，不混入命令行", parents.get(8) === 7 && parents.get(9) === 8 && children.get(9) === "node dsh web");
+  const netstat = parseNetstatListen([
+    "  TCP  [::1]:3080  [::]:0  LISTENING  9",
+    "  TCP  127.0.0.1:3080  0.0.0.0:0  LISTENING  19",
+    "  TCP  127.0.0.1:50101  127.0.0.1:3080  ESTABLISHED  8",
+  ].join("\n"), new Set([8, 9]));
+  check("netstat 只认进程树内的本地监听列", netstat.length === 1 && netstat[0].address === "::1" && netstat[0].port === 3080);
 
   const win = parseWindowsListen(JSON.stringify({ LocalAddress: "127.0.0.1", LocalPort: 5674 }));
   check("Get-NetTCPConnection 单个对象", win.length === 1 && win[0].port === 5674 && win[0].address === "127.0.0.1");

@@ -189,6 +189,7 @@ const fakeMemento = () => {
 
 /** 控制器内部字段（编译产物里没有 `private`；断言要读状态、也要按现场顺序摆位置）。 */
 interface ControllerInternals {
+  facts: { externalConfigured: boolean; externalReachable: boolean; externalTlsReason?: string };
   connection: string;
   connectionDetail: string | undefined;
   client: FakeClient | undefined;
@@ -276,6 +277,7 @@ function makeHarness(
     desktopAttachable?: boolean;
     /** 外部地址配置（激活选路时用它；提供 probeExternal 可制造证书错误）。 */
     externalUrl?: string;
+    externalIsInternal?: boolean;
     probeExternal?: () => Promise<boolean>;
   } = {},
 ): Harness {
@@ -316,7 +318,7 @@ function makeHarness(
         probeGates.push(gate);
         await gate.promise;
       }
-      return { hasState: supervisorAlive, supervisorAlive, serverAlive, starting: false };
+      return { hasState: supervisorAlive, supervisorAlive, serverAlive, starting: false, externalIsInternal: options.externalIsInternal };
     },
     async probeExternal() {
       externalProbeCount += 1;
@@ -1074,6 +1076,10 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
     const h = makeHarness(options);
     const activation = h.controller.autoConnect(true);
     await settle(4);
+    if (options?.externalIsInternal) {
+      check(`${label}：不做外部 HTTP 探测，不保留外部状态`,
+        h.externalProbeCalls() === 0 && !h.internals.facts.externalConfigured && !h.internals.facts.externalReachable);
+    }
     check(
       `${label} → 选 ${expected} 且只接入（start:false）`,
       h.ensureCalls.length === 1 && h.ensureCalls[0]?.target === expected && h.ensureCalls[0]?.start === false,
@@ -1111,6 +1117,22 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
     await settle(2);
   }
 
+  await expectActivationRoute(
+    "窗口重载：外部 URL 指向正在运行的内部服务",
+    {
+      externalUrl: INTERNAL_INFO.baseUrl,
+      externalIsInternal: true,
+      probeExternal: async () => true,
+      supervisorAlive: true,
+      serverAlive: true,
+    },
+    "internal",
+  );
+  await expectActivationRoute(
+    "同址但监听者不归本组守护进程管理",
+    { externalUrl: INTERNAL_INFO.baseUrl, probeExternal: async () => true, supervisorAlive: true, serverAlive: true },
+    "external",
+  );
   await expectActivationRoute(
     "外部不可达 + 守护存活但内部 TCP 不通 + 桌面可接",
     {
@@ -1156,6 +1178,28 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
     },
     "external",
   );
+}
+
+// 关闭自动连接也要按实际归属展示入口，守护进程退出后可重新发现同址外部服务。
+{
+  const options = {
+    externalUrl: INTERNAL_INFO.baseUrl, externalIsInternal: true, supervisorAlive: true, serverAlive: true,
+    probeExternal: async () => true,
+  };
+  const h = makeHarness(options);
+  h.internals.facts.externalTlsReason = "untrusted";
+  await h.controller.autoConnect(false);
+  check("同址已托管：外部入口停用，清除先前的外部证书错误",
+    !h.internals.facts.externalConfigured && !h.internals.facts.externalTlsReason && h.externalProbeCalls() === 0);
+  void h.controller.connectExternal();
+  await settle();
+  check("命令面板不能绕过外部停用状态", h.ensureCalls.length === 0 && !h.internals.target);
+  options.externalIsInternal = false;
+  h.setSupervisorAlive(false);
+  await h.heartbeat();
+  check("其它程序接管端口后恢复外部入口，不自动换目标",
+    h.internals.facts.externalConfigured && h.internals.facts.externalReachable && h.externalProbeCalls() === 1 && h.ensureCalls.length === 0);
+  h.controller.dispose();
 }
 
 // ---------- 十六、桌面端同端点心跳换票：只原地更新当前客户端的 cookie ----------

@@ -32,6 +32,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 | 没有可接入的服务，内部 DSH 已配置 | 按 `dshChat.command` 启动内部 DSH |
 | 内部 DSH 未配置，DSH 桌面端已配置 | 以 `dshChat.desktopExecutable` 启动桌面端 |
 
+如果 `dshChat.url` 的主机和端口与内部 DSH 相同，且扩展确认监听服务由当前内部守护进程管理，该地址只作为内部 DSH 连接。重载窗口或打开第二个窗口时，扩展会复用内部服务并保持控制连接。
+
 外部地址不可达时，扩展继续尝试下一项。如果检测到证书校验失败等明确的 TLS 错误，扩展会显示错误并停止，不切换目标，也不降级为明文 HTTP。没有可选目标时，只显示连接入口。
 
 - `dshChat.url` 默认为 `http://127.0.0.1:3080`，与显式填写同一地址等效；留空关闭外部目标。
@@ -243,6 +245,8 @@ With `dshChat.autoConnect` enabled, the extension connects automatically **once*
 | Only the internal supervisor is running, and DSH is not ready yet (for example, starting or restarting) | Select the existing internal DSH and wait for readiness; do not start a second instance |
 | No service is available to attach and internal DSH is configured | Start internal DSH using `dshChat.command` |
 | Internal DSH is not configured and the DSH desktop app is configured | Launch the desktop app using `dshChat.desktopExecutable` |
+
+If the host and port in `dshChat.url` match internal DSH and the extension confirms that its supervisor manages the listener, the address is treated only as internal DSH. Reloading a window or opening a second window reuses the service and maintains a control connection.
 
 If the external address is unreachable, the extension tries the next option. If it detects a TLS error such as a certificate verification failure, it reports the error and stops without switching targets or downgrading to plain HTTP. If no target is available, it shows the connection buttons.
 

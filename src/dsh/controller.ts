@@ -2372,10 +2372,18 @@ export class ChatController implements vscode.Disposable {
    * 选路看它）。
    */
   private async probeFacts(): Promise<TargetFacts> {
-    const snapshot = await this.server.probeRunning();
-    const externalConfigured = this.server.externalUrl !== undefined;
-    let externalReachable = this.facts.externalReachable;
-    let externalTlsReason = this.facts.externalTlsReason;
+    // 新启动的内部服务可能刚占用了外部地址。确认重合后，连接期间沿用结论，
+    // 不在每次心跳查进程树；断开后重新核实，允许真正的外部服务接管原地址。
+    const checkExternal = this.connection !== "connected" || (this.target?.kind === "internal" && this.facts.externalConfigured);
+    const snapshot = await this.server.probeRunning(checkExternal);
+    if (snapshot.externalIsInternal && this.facts.externalConfigured) {
+      this.log("[connect] 外部地址由本组内部守护进程管理，不作为独立的外部目标");
+    }
+    const externalConfigured = checkExternal
+      ? this.server.externalUrl !== undefined && !snapshot.externalIsInternal
+      : this.facts.externalConfigured;
+    let externalReachable = externalConfigured && this.facts.externalReachable;
+    let externalTlsReason = externalConfigured ? this.facts.externalTlsReason : undefined;
     // 只在"已经选了外部、且当前错误详情就是 TLS 标记"时暂停打同一个不受信端点。判据
     // 直接读实际进入 error 态的 connectionDetail（覆盖外部探测 / 认证 HTTP / WSS / 已连接
     // 心跳所有来源），不看上一拍 probeFacts 的缓存。其它 error（内部 / 桌面 / 非 TLS 认证 /
@@ -4756,11 +4764,11 @@ export class ChatController implements vscode.Disposable {
    * 「重新建立会话」——用户只需在令牌刷新后输一次。
    */
   async setToken(): Promise<void> {
-    const baseUrl = this.server.externalUrl;
+    const baseUrl = this.facts.externalConfigured ? this.server.externalUrl : undefined;
     if (!baseUrl) {
       void vscode.window.showInformationMessage(
         vscode.l10n.t(
-          "No external DSH server is configured (dshChat.url): the extension starts the server itself, so the token is obtained automatically and does not need to be entered.",
+          "External DSH is not enabled. Internal DSH obtains its access token automatically.",
         ),
       );
       return;
@@ -4769,7 +4777,7 @@ export class ChatController implements vscode.Disposable {
     // 换目标后，旧应答绝不再发出凭据、也不得写 secret 或改其它连接。
     const lifecycle = this.consent().revision;
     const stale = () =>
-      this.disposed || this.consent().revision !== lifecycle || this.server.externalUrl !== baseUrl;
+      this.disposed || this.consent().revision !== lifecycle || !this.facts.externalConfigured || this.server.externalUrl !== baseUrl;
     const entered = await this.promptForToken(baseUrl, this.needsToken);
     if (!entered) return;
     if (stale()) {
@@ -5919,6 +5927,10 @@ export class ChatController implements vscode.Disposable {
    * 把界面留在按钮态——而不是随便找个别的东西连。
    */
   async connectExternal(): Promise<void> {
+    if (!this.facts.externalConfigured && this.server.externalUrl !== undefined) {
+      this.log("[connect] 外部地址由当前内部守护进程管理，忽略连接外部的请求");
+      return;
+    }
     if (this.server.externalUrl === undefined) {
       this.log("[connect] 没有配置 dshChat.url，「连接外部 DSH」无从连起");
       this.attempts.markRetry(false);

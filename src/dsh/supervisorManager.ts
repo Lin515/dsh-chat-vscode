@@ -46,7 +46,7 @@ import {
 } from "./supervisorClient";
 import { createDefaultSupervisorLauncher } from "./supervisorRunner";
 import { isProcessAlive } from "./processRegistry";
-import { fetchCommandLines } from "./processTable";
+import { fetchCommandLines, fetchListenPorts } from "./processTable";
 import {
   DesktopCredentialError,
   DesktopStartCancelledError,
@@ -108,6 +108,8 @@ export interface RunningSnapshot {
   serverAlive: boolean;
   /** 守护进程正在拉起 dsh（还没就绪）。 */
   starting: boolean;
+  /** 外部配置实际指向本组守护进程管理的监听者，不能再算独立的外部目标。 */
+  externalIsInternal?: boolean;
   baseUrl?: string;
   supervisorPid?: number;
   serverPid?: number;
@@ -301,7 +303,9 @@ export interface ManagerOptions {
   /** 拉起 supervisor 的真实实现。省缺时自动找 `dist/supervisor.js`（探针走这条）。 */
   launcher?: SupervisorLauncher;
   /** supervisor 身份查询；拿不到命令行时保守复用，不因查询失败或管道瞬断另起后台。 */
-  supervisorCommandLines?: () => Promise<Map<number, string> | undefined>;
+  supervisorCommandLines?: typeof fetchCommandLines;
+  /** 只在外部地址与本组公告重合时核实监听归属。 */
+  supervisorListenPorts?: typeof fetchListenPorts;
   /** 扩展安装目录（给启动器找脚本用）。 */
   extensionPath?: string;
   /** VS Code 的 `vscode.env.appRoot`（扩展宿主里传；探针不传）。 */
@@ -323,7 +327,23 @@ export function groupForConfig(command: string): string {
   return createHash("sha256").update(`internal:${command}`).digest("hex").slice(0, 12);
 }
 
-/** 连接状态的推送里带的"有多少个窗口在用"。 */
+/** 身份不明时仍避免重复启动，但只有确认本组身份后才可用进程树认领端口。 */
+interface SupervisorIdentity {
+  alive: boolean;
+  parents?: ReadonlyMap<number, number>;
+}
+
+/** 比较规范化主机与有效 TCP 端口，不按路径、协议名或启动命令猜归属。 */
+function listenerOf(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    return `${url.hostname}:${url.port || (url.protocol === "https:" ? 443 : 80)}`;
+  } catch {
+    return undefined;
+  }
+}
 
 export class SupervisorManager {
   private status: ServerStatus = { state: "stopped" };
@@ -420,7 +440,7 @@ export class SupervisorManager {
    */
   private connectionGeneration: string | undefined;
   /** 仅缓存一代、最多 5 秒；合并并发查询，避免就绪轮询每 300ms 起一次 PowerShell。 */
-  private supervisorIdentity: { generation: string; until: number; result: Promise<boolean> } | undefined;
+  private supervisorIdentity: { generation: string; until: number; result: Promise<SupervisorIdentity> } | undefined;
   /**
    * 当前这一轮要连的目标（**粘性**，见文件头）。
    *
@@ -724,7 +744,7 @@ export class SupervisorManager {
    * **异步**（不像旧的 5 秒心跳里那个 `tcpReachableSync`）：Windows 上那个同步探测
    * 要 spawn 一个 PowerShell，几秒一次地把扩展宿主冻住百来毫秒，不值得。
    */
-  async probeRunning(): Promise<RunningSnapshot> {
+  async probeRunning(checkExternal = true): Promise<RunningSnapshot> {
     // **没配命令 = 没有内部那一轴**：会合文件一个字都不读（对齐桌面端"没配就一次系统查询
     // 都不做"）。少了这一句，别的窗口跑着的后台会让界面显示"内部 DSH：运行中"，还给出
     // 「连接内部 DSH」——那两颗按钮点下去就是拿空命令去 spawn（用户 2026-10-19 口径）。
@@ -737,10 +757,14 @@ export class SupervisorManager {
     }
     const supervisorAlive = !state.stopping && (await this.supervisorAlive(state));
     const serverAlive = supervisorAlive && Boolean(state.baseUrl) && (await this.tcpReachable(state.baseUrl!));
+    const endpoint = checkExternal && serverAlive && !state.starting ? listenerOf(state.baseUrl) : undefined;
+    const externalIsInternal = endpoint !== undefined && endpoint === listenerOf(this.externalUrl) &&
+      await this.managesListener(state, endpoint);
     return {
       hasState: true,
       supervisorAlive,
       serverAlive,
+      externalIsInternal,
       starting: state.starting,
       baseUrl: state.baseUrl,
       supervisorPid: state.supervisorPid,
@@ -1500,15 +1524,21 @@ export class SupervisorManager {
     if (!isProcessAlive(state.supervisorPid)) return false;
     const generation = generationOf(state);
     if (this.connection?.connected && this.connectionGeneration === generation) return true;
+    return (await this.inspectSupervisor(state)).alive;
+  }
+
+  private async inspectSupervisor(state: SupervisorState): Promise<SupervisorIdentity> {
+    const generation = generationOf(state);
     if (this.supervisorIdentity?.generation === generation && this.supervisorIdentity.until > Date.now()) {
       return this.supervisorIdentity.result;
     }
     const result = (async () => {
       try {
-        const commands = await (this.options.supervisorCommandLines ?? fetchCommandLines)();
+        const parents = new Map<number, number>();
+        const commands = await (this.options.supervisorCommandLines ?? fetchCommandLines)(parents);
         const command = commands?.get(state.supervisorPid);
         // 无权限、查询失败或进程恰好退出：没有肯定的身份不符证据，不能另起第二套。
-        if (!command) return isProcessAlive(state.supervisorPid);
+        if (!command) return { alive: isProcessAlive(state.supervisorPid) };
         // 启动器固定传 script、directory、command-b64；同时认脚本与会合目录，避免 PID
         // 被浏览器、普通 Node 或另一组 supervisor 复用。查询结果从不进入日志（可能含凭据）。
         const normalize = (text: string) => {
@@ -1516,16 +1546,44 @@ export class SupervisorManager {
           return process.platform === "win32" ? value.toLowerCase() : value;
         };
         const text = normalize(command);
-        return /(?:^|[\s/])supervisor\.js\s/u.test(text) &&
+        const verified = /(?:^|[\s/])supervisor\.js\s/u.test(text) &&
           text.includes(`--directory ${normalize(this.directory)} --command-b64 `);
+        return { alive: verified, parents: verified ? parents : undefined };
       } catch {
-        return isProcessAlive(state.supervisorPid);
+        return { alive: isProcessAlive(state.supervisorPid) };
       }
     })();
     const cached = { generation, until: Number.POSITIVE_INFINITY, result };
     this.supervisorIdentity = cached;
     void result.then(() => { cached.until = Date.now() + 5_000; });
     return result;
+  }
+
+  /** serverPid 是启动 shell，实际监听者可能是其后代。TCP 可达或 PID 存活本身均不足以认领。 */
+  private async managesListener(state: SupervisorState, endpoint: string): Promise<boolean> {
+    const { serverPid, supervisorPid } = state;
+    if (!serverPid) return false;
+    const { parents } = await this.inspectSupervisor(state);
+    if (parents?.get(serverPid) !== supervisorPid) return false;
+    const children = new Map<number, number[]>();
+    for (const [pid, parent] of parents) {
+      const siblings = children.get(parent) ?? [];
+      siblings.push(pid);
+      children.set(parent, siblings);
+    }
+    const tree = new Set([serverPid]);
+    for (const pid of tree) {
+      for (const child of children.get(pid) ?? []) tree.add(child);
+    }
+    const rows = await (this.options.supervisorListenPorts ?? fetchListenPorts)([...tree]);
+    if (!rows?.some(({ address, port }) => {
+      const host = address.includes(":") ? `[${address}]` : address;
+      return listenerOf(`http://${host}:${port}`) === endpoint;
+    })) return false;
+    // 查询期间可能已经重启、换代或进入退场。旧进程树不能给新会合记录背书。
+    const current = readState(this.directory);
+    return !!current && !current.starting && !current.stopping && generationOf(current) === generationOf(state) &&
+      current.serverPid === serverPid && current.baseUrl === state.baseUrl && isProcessAlive(supervisorPid) && isProcessAlive(serverPid);
   }
 
   /**

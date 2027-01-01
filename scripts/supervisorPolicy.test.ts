@@ -740,6 +740,69 @@ try {
     manager.dispose();
   }
 
+  // 同一 HTTP 端口始终可达。只有本组守护进程 → 启动 shell → 实际监听者的证据齐全才排除外部。
+  {
+    const group = "policy-managed-listener";
+    const socket = socketFor(group);
+    const daemon = await listenDaemon(socket);
+    const { baseUrl } = background;
+    const port = Number(new URL(baseUrl).port);
+    const state = { baseUrl, socket, supervisorPid: process.ppid, serverPid: process.pid, startedAt: 1, token: "shared-token" };
+    const command = `node dist/supervisor.js --directory "${supervisorDirectory(group)}" --command-b64 ZHNo`;
+    const launcher = fakeLauncher();
+    const listener = process.pid + 1;
+    let queries = 0;
+    let managed = true;
+    let changeGeneration = false;
+    function windowFor(url: string, identity = true) {
+      const manager = new SupervisorManager({
+        group, url, command: "dsh web --port 0 --no-open", launcher: launcher.launcher, log: () => undefined,
+        supervisorCommandLines: async (parents) => {
+          parents?.set(state.serverPid, state.supervisorPid);
+          parents?.set(listener, state.serverPid);
+          return identity ? new Map([[state.supervisorPid, command]]) : undefined;
+        },
+        supervisorListenPorts: async (pids) => {
+          queries++;
+          if (changeGeneration) publishState(group, { ...state, startedAt: 2 });
+          return managed && Array.isArray(pids) && pids.includes(listener)
+            ? [{ address: "127.0.0.1", port }]
+            : [{ address: "127.0.0.2", port }];
+        },
+      });
+      managers.push(manager);
+      return manager;
+    }
+    const first = windowFor(`${baseUrl}/prefix`);
+    const second = windowFor(baseUrl.replace("http:", "https:"));
+    try {
+      publishState(group, state);
+      for (const candidate of [windowFor(`http://127.0.0.2:${port}`), windowFor(`http://127.0.0.1:${port === 80 ? 81 : 80}`), windowFor(baseUrl, false)]) {
+        check("不同地址、不同端口或守护身份不明均保留外部", !(await candidate.probeRunning()).externalIsInternal);
+      }
+      check("地址不重合或守护身份不明不查监听表", queries === 0);
+      managed = false;
+      const unrelated = await first.probeRunning();
+      check("同址 TCP 可达但本组仅监听另一地址，不冒认其它程序的服务", unrelated.serverAlive && !unrelated.externalIsInternal);
+      managed = true;
+      for (const window of [first, second]) {
+        check("同一监听者按地址和有效端口识别，不依赖协议、路径", (await window.probeRunning()).externalIsInternal === true);
+        const info = await window.ensure({ target: "internal", start: false });
+        check("按内部接入时复用 peer 控制连接", info.ownership === "peer" && window.snapshot().connected);
+      }
+      await waitFor(() => daemon.clients() === 2);
+      first.dispose();
+      await waitFor(() => daemon.clients() === 1);
+      check("首窗退出后仍有另一窗口占用，未启动第二套", daemon.clients() === 1 && launcher.calls() === 0);
+      changeGeneration = true;
+      check("监听查询期间会合换代，旧结果不能认领外部", !(await second.probeRunning()).externalIsInternal);
+    } finally {
+      first.dispose();
+      second.dispose();
+      await daemon.close();
+    }
+  }
+
   // ---------- 4. probeRunning()：只读判断"后台在不在跑" ----------
   {
     const launcher = fakeLauncher();
