@@ -38,7 +38,7 @@ export function BookmarksPanel({
   sessionId: string | undefined;
   bookmarks: readonly BookmarkView[];
   /** 跳到那条回答；`false` = 此刻到不了。 */
-  onOpen: (messageId: string) => boolean;
+  onOpen: (bookmark: BookmarkView) => boolean;
   onClose: () => void;
 }) {
   const texts = useTexts();
@@ -65,7 +65,7 @@ export function BookmarksPanel({
                   type="button"
                   className="bookmark-open"
                   title={texts.bookmarkOpen}
-                  onClick={() => setUnreachable(onOpen(bookmark.messageId) ? undefined : bookmark.messageId)}
+                  onClick={() => setUnreachable(onOpen(bookmark) ? undefined : bookmark.messageId)}
                 >
                   <span className="bookmark-preview">{bookmark.preview}</span>
                   <span className="bookmark-time">{formatClock(bookmark.ts)}</span>

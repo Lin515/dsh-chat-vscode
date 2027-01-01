@@ -367,6 +367,18 @@ console.log("reading-placement: 首枚刻点等取完再置顶（二次释放）
   assert.strictEqual(world.pendingFrames(), 0, "观察窗结束后不许再有跟踪帧");
   assert.strictEqual(world.log.length, settled, "观察窗结束后不许再写视口");
 
+  // 补历史后 React 可以复用原来的行元素，但原回答已被移到插话后的下一段。
+  const refold = harness();
+  let id = "a:1";
+  refold.row(id, 1000);
+  refold.port.landRow({ resolve: () => id });
+  refold.runFrame();
+  id = "a:1:2";
+  refold.row(id, 1500);
+  refold.runFrame();
+  assert.deepStrictEqual(refold.log, ["release", "write:976", "write:1476"], "跟踪改用重折后的行，不盯旧元素");
+  refold.port.cancel();
+
   // 用户手势立刻让位：跟踪不能跟用户抢方向盘
   const gesture = harness();
   const second = gesture.row("u:1", 1000);

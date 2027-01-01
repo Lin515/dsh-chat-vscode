@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { MessageView } from "../shared/chat";
+import type { BookmarkView, ChatState, MessageView } from "../shared/chat";
+import { readingTarget } from "../shared/readingTarget";
 import { atBottom, bottomGap } from "./autoScroll";
 import type { ReadingPort, RowTarget } from "./readingPlacement";
 import {
   anchorTurnIndex,
-  assistantTurnPart,
   mergeTurnRailItems,
   sameTurnRailItem,
   turnAtLine,
@@ -74,6 +74,19 @@ export function useTurnRailItems(
   }, [messages, outline, hasMoreHistory]);
 }
 
+/** 定位与后续逐帧跟踪共用解析器。仅在数据换过后重查行号，不逐帧扫描长会话。 */
+function resolveRow<T>(source: { current: readonly T[] }, find: (rows: readonly T[]) => string | null) {
+  let previous: readonly T[] | undefined;
+  let id: string | null = null;
+  return () => {
+    if (previous !== source.current) {
+      previous = source.current;
+      id = find(previous);
+    }
+    return id;
+  };
+}
+
 export interface TurnRailNav {
   /** 读者正在看的轮（横条点亮它）。 */
   activeTurn: number | null;
@@ -85,12 +98,14 @@ export interface TurnRailNav {
    * 跳到某一条助手消息（收藏列表）：在窗口里就直接落位，不在就先取历史。
    * 返回 `false` = 此刻到不了（没有更早的历史、正在取、或大纲里没有这一轮）。
    */
-  navigateToMessage: (messageId: string) => boolean;
+  navigateToMessage: (bookmark: BookmarkView) => boolean;
 }
 
 export function useTurnRailNav({
   port,
   items,
+  messages,
+  outline,
   active,
   sessionId,
   hasMoreHistory,
@@ -100,6 +115,8 @@ export function useTurnRailNav({
   /** 阅读定位端口：滚动区 / 正文列表 / 定位动作全在这一份上。 */
   port: ReadingPort;
   items: readonly TurnRailItem[];
+  messages: readonly MessageView[];
+  outline: ChatState["turnOutline"];
   /** 会话页是否在场（轨迹视图顶掉它时所有监听都要歇）。 */
   active: boolean;
   sessionId: string | undefined;
@@ -113,6 +130,8 @@ export function useTurnRailNav({
   // effect / 回调里读到的必须是最新值——items 与 loadThrough 每次渲染都可能换新
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const loadThroughRef = useRef(loadThrough);
   loadThroughRef.current = loadThrough;
   const setActiveTurnStable = useCallback((turn: number) => {
@@ -128,10 +147,10 @@ export function useTurnRailNav({
    */
   const rowTargetOf = useCallback(
     (turn: number): RowTarget => ({
-      resolve: () => {
-        const item = itemsRef.current.find((candidate) => candidate.turn === turn);
-        return item !== undefined && item.anchor.kind === "loaded" ? item.anchor.messageId : null;
-      },
+      resolve: resolveRow(itemsRef, (rows) => {
+        const item = rows.find((candidate) => candidate.turn === turn);
+        return item?.anchor.kind === "loaded" ? item.anchor.messageId : null;
+      }),
       placed: () => setActiveTurnStable(turn),
     }),
     [setActiveTurnStable],
@@ -286,25 +305,26 @@ export function useTurnRailNav({
   );
 
   const navigateToMessage = useCallback(
-    (messageId: string): boolean => {
-      const turn = assistantTurnPart(messageId)?.turn;
-      if (turn === undefined) return false;
+    ({ messageId, turn }: BookmarkView): boolean => {
+      // 历史补齐会重排插话前后的段号，延期落位时必须从最新消息重新找行。
       const target: RowTarget = {
-        resolve: () => messageId,
+        resolve: resolveRow(messagesRef, (rows) => rows.find((row) => readingTarget(row) === messageId)?.id ?? null),
         placed: () => setActiveTurnStable(turn),
       };
-      if (port.landRow(target)) {
+      if (target.resolve() !== null) {
+        if (!port.landRow(target)) return false;
         clearBusy();
         return true;
       }
-      const item = itemsRef.current.find((candidate) => candidate.turn === turn);
-      if (item?.anchor.kind !== "unloaded" || !hasMoreHistory || historyLoading) return false;
-      const seq = item.anchor.seq;
+      // 窗口可能从插话开始：即使横条已有这一轮的锚点，前一段回答也可能尚未加载。
+      if (!hasMoreHistory || historyLoading) return false;
+      const seq = outline?.find((entry) => entry.turn === turn)?.seq;
+      if (seq === undefined || !Number.isSafeInteger(seq) || seq < 0) return false;
       const started = port.awaitRow(target, () => loadThroughRef.current?.(seq));
       if (started) setBusyTurn(turn);
       return started;
     },
-    [port, hasMoreHistory, historyLoading, setActiveTurnStable, clearBusy],
+    [port, outline, hasMoreHistory, historyLoading, setActiveTurnStable, clearBusy],
   );
 
   return { activeTurn, busyTurn, navigate, navigateToMessage };

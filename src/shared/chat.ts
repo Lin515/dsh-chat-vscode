@@ -726,6 +726,16 @@ export interface ChangesSummaryView {
   deleted: number;
 }
 
+/**
+ * 助手消息 id 里的轮号与段号：`a:5` → `{ turn: 5, part: 1 }`；
+ * `a:5:2`（插话切分的第二段）→ `{ turn: 5, part: 2 }`；其余 id → undefined。
+ */
+export function assistantTurnPart(id: string): { turn: number; part: number } | undefined {
+  const match = /^a:(\d+)(?::(\d+))?$/.exec(id);
+  if (!match) return undefined;
+  return { turn: Number(match[1]), part: match[2] === undefined ? 1 : Number(match[2]) };
+}
+
 export interface MessageView {
   id: string;
   role: "user" | "assistant";
@@ -1742,7 +1752,10 @@ export const AUTO_REVIEW_PRESET = "auto";
 
 /** 一条被收藏的回答（收藏列表与轮尾按钮共用）。 */
 export interface BookmarkView {
+  /** 最后非空正文对应的服务端消息 id，不是界面行号。 */
   messageId: string;
+  /** 用于查询轮次大纲、补载历史。 */
+  turn: number;
   /** 回答正文的一行预览（有界）。 */
   preview: string;
   /** 这条回答的时刻。 */

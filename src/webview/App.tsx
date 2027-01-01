@@ -942,6 +942,8 @@ export function App() {
   const { activeTurn, busyTurn, navigate, navigateToMessage } = useTurnRailNav({
     port: reading,
     items: railItems,
+    messages: state.messages,
+    outline: state.turnOutline,
     active: chatActive,
     sessionId,
     hasMoreHistory: state.hasMoreHistory === true,
@@ -1340,7 +1342,7 @@ export function App() {
                         }
                         // 只有非最后一条（= 不是正在跑的那一轮）才能作为分支锚点
                         canBranch={row.canBranch}
-                        bookmarked={bookmarkedIds.has(row.message.id)}
+                        bookmarkedIds={bookmarkedIds}
                         takenOver={takenOver}
                         // 「在轨迹里查看这次调用」（官方 `inspectCall`）：一路透到工具行
                         onInspectCall={inspectCall}
@@ -1442,8 +1444,8 @@ export function App() {
           <BookmarksPanel
             sessionId={sessionId}
             bookmarks={state.bookmarks ?? []}
-            onOpen={(messageId) => {
-              const reached = navigateToMessage(messageId);
+            onOpen={(bookmark) => {
+              const reached = navigateToMessage(bookmark);
               if (reached) closePanel();
               return reached;
             }}

@@ -24,7 +24,7 @@
  * 纯函数、不引 react：断言见 `scripts/turnRail.test.ts`。
  */
 
-import type { MessageView } from "../shared/chat";
+import { assistantTurnPart, type MessageView } from "../shared/chat";
 import { readableMentionText } from "./mentionLinks";
 
 /** 横条上的一枚刻点。 */
@@ -63,16 +63,6 @@ function preview(text: string, limit: number): string {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (normalized.length > limit - 1) return `${normalized.slice(0, limit - 1).trimEnd()}…`;
   return normalized;
-}
-
-/**
- * 助手消息 id 里的轮号与段号：`a:5` → `{ turn: 5, part: 1 }`；
- * `a:5:2`（插话切分的第二段）→ `{ turn: 5, part: 2 }`；其余 id → undefined。
- */
-export function assistantTurnPart(id: string): { turn: number; part: number } | undefined {
-  const match = /^a:(\d+)(?::(\d+))?$/.exec(id);
-  if (!match) return undefined;
-  return { turn: Number(match[1]), part: match[2] === undefined ? 1 : Number(match[2]) };
 }
 
 /** 消息里**最后一段**非空正文（响应预览取它——官方 findLast(有正文的节点)）。 */

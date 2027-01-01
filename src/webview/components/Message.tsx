@@ -309,7 +309,7 @@ export const Message = memo(function Message({
   foldedReplies,
   deferCollapse = false,
   canBranch = false,
-  bookmarked = false,
+  bookmarkedIds,
   takenOver,
   sessionId,
   changesSummary,
@@ -350,8 +350,8 @@ export const Message = memo(function Message({
    * 以 `OPEN_TURN` 拒绝，而不是往前裁剪——所以按钮在这里就要禁用。
    */
   canBranch?: boolean;
-  /** 这条回答是否已收藏（`ChatState.bookmarks`）。 */
-  bookmarked?: boolean;
+  /** 当前会话已收藏的服务端消息 id。 */
+  bookmarkedIds?: ReadonlySet<string>;
   /**
    * 要**交给输入区渲染**的那些段的 id（`resolveInteractions(...).takenOver`）。
    *
@@ -876,8 +876,12 @@ export const Message = memo(function Message({
           {replyText.trim() !== "" ? (
             <CopyButton text={replyText} title={texts.copy} size={14} />
           ) : null}
-          {sessionId && replyText.trim() !== "" ? (
-            <BookmarkButton sessionId={sessionId} messageId={message.id} active={bookmarked} />
+          {sessionId && readingMessageId ? (
+            <BookmarkButton
+              sessionId={sessionId}
+              messageId={readingMessageId}
+              active={bookmarkedIds?.has(readingMessageId) ?? false}
+            />
           ) : null}
           {readingMessageId ? <ReadAloudButton messageId={readingMessageId} /> : null}
           {/* 轮尾「用时 X」胶囊：官方把它挂在操作条的 usageAction 槽里（最新一轮常显、

@@ -9245,7 +9245,7 @@ export class ChatController implements vscode.Disposable {
     const marked = current.length > 0;
     let bookmark: ReturnType<typeof bookmarkOf>;
     if (on) {
-      const message = scope.adapter?.snapshotMessages().find((item) => item.id === messageId);
+      const message = scope.adapter?.snapshotMessages().find((item) => readingTarget(item) === messageId);
       bookmark = message && bookmarkOf(message, this.summaryOfSession(scope.sessionId)?.title, Date.now());
       if (!bookmark) return;
     }

@@ -626,7 +626,7 @@ export type WebviewToHost =
    * 契约要求是 `turn/end` 的 seq（在开放轮里锚定会被拒绝，而不是往前裁剪）。
    */
   | { type: "branchFrom"; messageId: string }
-  /** 收藏 / 取消收藏一条回答；预览与时刻由宿主从自己的消息里取。 */
+  /** 按服务端原始消息 id 收藏 / 取消收藏；轮号、预览与时刻由宿主从自己的消息里取。 */
   | { type: "setBookmark"; sessionId: string; messageId: string; on: boolean }
   | { type: "removeAttachment"; id: string }
   /** 更新草稿（宿主侧保留，重载后不丢）。 */

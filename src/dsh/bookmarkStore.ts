@@ -1,7 +1,7 @@
 /**
  * 回答收藏的持久化口径（`ExtensionContext.globalState`）。
  *
- * 一条收藏一把键：`bookmark:<会话 id>:<消息 id>`。与 `unreadStore.ts` 同一条理由——
+ * 一条收藏一把键：`bookmark:<转义后的会话 id>:<原始消息 id>`。与 `unreadStore.ts` 同一条理由——
  * Memento 按键写，窗口只动自己刚改的那一条，不会把别的窗口的收藏覆写掉；
  * 删除 = 写 `undefined`。每次都从 Memento 现读，不在内存里另留一份。
  *
@@ -10,7 +10,8 @@
  *
  * 模块刻意不 import vscode，口径能在 `npm test` 里直接跑。
  */
-import type { BookmarkView, MessageView } from "../shared/chat";
+import { assistantTurnPart, type BookmarkView, type MessageView } from "../shared/chat";
+import { durableReply } from "../shared/readingTarget";
 import type { UnreadStorage } from "./unreadStore";
 
 export const BOOKMARK_KEY_PREFIX = "bookmark:";
@@ -19,15 +20,14 @@ export const BOOKMARK_KEY_PREFIX = "bookmark:";
 const PREVIEW_LIMIT = 160;
 const TITLE_LIMIT = 120;
 
-/** 助手消息 id 的形状（`a:<轮>` / `a:<轮>:<段>`，见 `adapter.ts`）。 */
-const MESSAGE_ID = /^a:(\d+)(?::(\d+))?$/;
-
+/** 服务端消息 id 为不透明字符串，不假设它符合界面编号规则。 */
 export function isBookmarkMessageId(value: unknown): value is string {
-  return typeof value === "string" && MESSAGE_ID.test(value);
+  return typeof value === "string" && value.trim() !== "";
 }
 
 /** 盘上的一条收藏。 */
 export interface StoredBookmark {
+  turn: number;
   preview: string;
   /** 这条回答的时刻（完成时刻优先）。 */
   ts: number;
@@ -37,7 +37,8 @@ export interface StoredBookmark {
   title?: string;
 }
 
-const sessionPrefix = (sessionId: string): string => `${BOOKMARK_KEY_PREFIX}${sessionId}:`;
+// 只转义会话一侧；分隔符之后完整保留原始消息 id（可含冒号）。
+const sessionPrefix = (sessionId: string): string => `${BOOKMARK_KEY_PREFIX}${encodeURIComponent(sessionId)}:`;
 
 function clip(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
@@ -62,10 +63,11 @@ export function bookmarkOf(
   title: string | undefined,
   now: number,
 ): StoredBookmark | undefined {
-  if (message.role !== "assistant" || message.streaming || !isBookmarkMessageId(message.id)) return undefined;
-  const reply = message.segments.findLast((segment) => segment.kind === "text" && segment.text.trim() !== "");
-  if (reply?.kind !== "text") return undefined;
+  const reply = durableReply(message);
+  const turn = assistantTurnPart(message.id)?.turn;
+  if (!reply || turn === undefined || !Number.isSafeInteger(turn)) return undefined;
   return {
+    turn,
     preview: bookmarkPreview(reply.text),
     ts: message.endedAt ?? message.ts,
     addedAt: now,
@@ -78,27 +80,30 @@ function* validBookmarks(storage: UnreadStorage, sessionId?: string) {
   const prefix = sessionId === undefined ? BOOKMARK_KEY_PREFIX : sessionPrefix(sessionId);
   for (const key of storage.keys()) {
     if (!key.startsWith(prefix)) continue;
-    const split = key.lastIndexOf(":a:");
-    if (split <= BOOKMARK_KEY_PREFIX.length || (sessionId !== undefined && split !== prefix.length - 1)) continue;
+    const split = key.indexOf(":", BOOKMARK_KEY_PREFIX.length);
+    if (split <= BOOKMARK_KEY_PREFIX.length) continue;
     const messageId = key.slice(split + 1);
-    const id = MESSAGE_ID.exec(messageId);
-    if (!id) continue;
+    if (!isBookmarkMessageId(messageId)) continue;
     const value = storage.get<Partial<StoredBookmark> | null>(key);
     if (typeof value?.preview !== "string" || typeof value.ts !== "number" || !Number.isFinite(value.ts)) continue;
-    yield {
-      sessionId: key.slice(BOOKMARK_KEY_PREFIX.length, split),
-      view: { messageId, preview: value.preview, ts: value.ts },
-      turn: Number(id[1]),
-      part: Number(id[2] ?? 1),
-    };
+    // 旧的界面行号无法可靠还原成持久 id，不能凭段号猜测。
+    if (typeof value.turn !== "number" || !Number.isSafeInteger(value.turn) || value.turn < 0) continue;
+    let id: string;
+    try {
+      id = decodeURIComponent(key.slice(BOOKMARK_KEY_PREFIX.length, split));
+      if (!key.startsWith(sessionPrefix(id))) continue;
+    } catch {
+      continue;
+    }
+    yield { sessionId: id, view: { messageId, turn: value.turn, preview: value.preview, ts: value.ts } };
   }
 }
 
 /** 一条会话的收藏，按在对话里出现的先后排。 */
 export function loadBookmarks(storage: UnreadStorage, sessionId: string): BookmarkView[] {
   return [...validBookmarks(storage, sessionId)]
-    .sort((a, b) => a.turn - b.turn || a.part - b.part)
-    .map((entry) => entry.view);
+    .map((entry) => entry.view)
+    .sort((a, b) => a.turn - b.turn || a.ts - b.ts);
 }
 
 export function bookmarkedSessionIds(storage: UnreadStorage): Set<string> {
