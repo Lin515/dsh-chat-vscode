@@ -12,7 +12,7 @@ import { join } from "node:path";
 import type { TrajectoryCell, TrajectoryTurn } from "../src/shared/trajectory";
 import { trajectoryLedgerRows } from "../src/webview/trajectoryLedgerRows";
 import { dictionaryFor } from "../src/webview/texts";
-import { lineThickness } from "../src/webview/uiScale";
+import { lineThickness, UI_SCALE_BASE_PX } from "../src/webview/uiScale";
 
 const css = readFileSync(join(process.cwd(), "src", "webview", "styles", "app.css"), "utf8");
 
@@ -3898,12 +3898,10 @@ console.log("styles: 会话查找条的高亮与计数格 ✓");
   );
 
   // JS 侧的倍率基准必须与 CSS 同一个数：两处分开写，只有断言能把它们钉在一起
-  const uiScaleTs = readFileSync(join(process.cwd(), "src", "webview", "uiScale.ts"), "utf8");
-  const baseFromTs = Number(/UI_SCALE_BASE_PX\s*=\s*(\d+)/.exec(uiScaleTs)?.[1]);
   assert.strictEqual(
-    baseFromTs,
+    UI_SCALE_BASE_PX,
     baseFromCss,
-    `uiScale.ts 的 UI_SCALE_BASE_PX（${baseFromTs}）必须与 tokens.css 里的基准字号（${baseFromCss}）一致`,
+    `uiScale.ts 的 UI_SCALE_BASE_PX（${UI_SCALE_BASE_PX}）必须与 tokens.css 里的基准字号（${baseFromCss}）一致`,
   );
 
   // 注释里的 `@container` 字样与示例写法都不算数：maskComments 已抹成等长空白。
@@ -4224,7 +4222,7 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
 }
 console.log("styles: 工具行统一外框 / 分区横线 / 抬头固定正文滚动 / IN-OUT 纵向布局 ✓");
 
-// ---------- 工具媒体分区：窄栏图库收窄到可用宽度，read_image 与普通消息不受影响 ----------
+// ---------- 工具媒体分区：窄栏图库收窄到可用宽度，read_image 不受影响 ----------
 // 320px 侧栏实测：`.extra-cua-gallery` / `.io-body.is-media` 的可用宽只有 202 / 198px，
 // 图按钮和图片却固守 220dp，右缘被 `.row-body.tool-detail` 的 overflow:hidden 裁掉。
 // 图按钮最多占满分区、图片不超过按钮；220dp 上限与图片原始比例保留。
@@ -4248,6 +4246,13 @@ console.log("styles: 工具行统一外框 / 分区横线 / 抬头固定正文�
   );
   assert.match(mediaThumbImg, /max-width:\s*100%/, "媒体分区的图片不超过图按钮宽度");
   assert.match(mediaThumbImg, /height:\s*auto/, "媒体分区的图片收窄时保持原始比例");
+  for (const suffix of ["", " img"]) {
+    const thumb = `.row-body-images .image-thumb${suffix}`;
+    assert.ok(
+      css.replaceAll("\r\n", "\n").includes(`:is(.msg-media, .segments) > ${thumb},\n.tool-section-body.is-media:not(.tool-image-body) ${thumb} {`),
+      "用户与助手消息的直属图库和工具媒体分区共用收窄规则，放大字号后不裁切",
+    );
+  }
 
   // read_image 的 `.tool-image-body` 不进上面两条规则（同一元素带 is-media 但被 :not 排除），
   // 其专属固定框与 object-fit 仍由 tool-files.css 提供。

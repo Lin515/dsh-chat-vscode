@@ -140,6 +140,7 @@
 - [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文文件打开的控制器测试：选择与取消、扩展名清单与记忆（只读副本 / 本机原件两档）、旧设置迁移、绑定过期、VS Code 档本机原件 / 只读与回退、外部原件校验与跨平台启动命令。
 - [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — 文件打开端口和单步选择框的 jsdom 点击回归：各入口发帧、悬停、多文件补丁目标的节点内跳转与修饰键、勾选、取消及新请求重置。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。
+- [wheelZoom.test.ts](<wheelZoom.test.ts>) — Ctrl + 滚轮缩放：滚轮折步数、字号范围、缩放前后守住阅读位置，以及宿主的即时推送、停手才写设置、写回哪一层与写失败回退。
 - [readingPlacement.test.ts](<readingPlacement.test.ts>) — 阅读定位端口行为断言：release 在写 `scrollTop` 之前、无效目标 no-op、取历史前后各放一次、300 帧跟踪与手势让位、查找两帧等待期的手势 / 切会话 / 换元素竞争（可注入 DOM 与帧源，真调用）。
 - [nodeOpen.test.ts](<nodeOpen.test.ts>) — 折叠节点展开态 + 过程折叠新口径（主动点开跑完不收回、新盒子贴底）。
 - [turnProcess.test.ts](<turnProcess.test.ts>) — 工作步骤的过程分组、活动摘要与组标题（对齐官方 `ui-chat`）：回复与提示切出过程组，摘要按工具类别计数（次数不决定折叠），运行中显示最近活动与实时详情，已结束按类别拼摘要。

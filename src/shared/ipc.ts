@@ -550,6 +550,8 @@ export type WebviewToHost =
   | { type: "loadMore"; targetSeq?: number }
   /** 切换模型 / 思考深度。 */
   | { type: "setModel"; provider: string; model: string; reasoningEffort?: string }
+  /** Ctrl + 滚轮缩放界面：走几步字号（正 = 放大，每步 1px），宿主算出新值并保存。 */
+  | { type: "zoomFontSize"; steps: number }
   /** 切换权限模式。 */
   | { type: "setPermission"; permission: string }
   /**

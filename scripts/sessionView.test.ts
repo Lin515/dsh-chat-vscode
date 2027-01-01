@@ -90,6 +90,7 @@ const EXPECTED_APPEARANCE_KEYS = [
   "locale",
   "diffLayout",
   "fontSizePx",
+  "wheelZoom",
   "questionBatch",
   "transcriptView",
   "collapseTiming",
@@ -258,6 +259,7 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
     locale: () => "zh-cn",
     diffLayout: () => "auto",
     fontSizePx: () => undefined,
+    wheelZoom: () => true,
     questionBatch: () => 0,
     transcriptView: () => "compact",
     collapseTiming: () => "next-input",
@@ -275,6 +277,7 @@ console.log("sessionView: undefined → null 的折返只在构造器里 ✓");
   );
   assert.strictEqual(view.locale, "zh-cn");
   assert.strictEqual(view.fontSizePx, null, "字号 0（auto）过线成 null，界面清掉 CSS 变量");
+  assert.strictEqual(view.wheelZoom, true, "滚轮缩放开关按布尔过线");
   assert.strictEqual(view.questionBatch, 0, "0 是真值（不是「没有值」）");
   assert.strictEqual(view.transcriptView, "compact", "工作步骤展示档位按字符串过线");
   assert.strictEqual(view.collapseTiming, "next-input", "收起时机按字符串过线");

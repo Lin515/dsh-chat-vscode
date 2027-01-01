@@ -37,6 +37,7 @@ import type {
   TodoView,
 } from "../shared/chat";
 import type { ChangeCoordinates, HostToWebview, SharedPanel, WebviewToHost } from "../shared/ipc";
+import { AUTO_FONT_SIZE_PX, zoomedFontSize } from "../shared/fontZoom";
 import type { FileLinkInfo } from "../shared/fileLinkInfo";
 import type { ManagedWorkspace } from "../shared/workspaceManagement";
 import {
@@ -502,6 +503,14 @@ function readFontSize(): number | undefined {
   }
   return undefined;
 }
+
+/** Ctrl + 滚轮缩放界面的开关：跟随编辑器自己的那一项，不另设配置。 */
+function readWheelZoom(): boolean {
+  return vscode.workspace.getConfiguration("editor").get<boolean>("mouseWheelZoom") === true;
+}
+
+/** 滚轮停下多久才把字号写进设置（ms）：连着滚只写一次。 */
+const FONT_ZOOM_SAVE_DELAY_MS = 400;
 
 /**
  * 一份问卷一次展开几道题（`dshChat.questionBatch`）。
@@ -3435,7 +3444,8 @@ export class ChatController implements vscode.Disposable {
       locale: () => readLanguage(),
       diffLayout: () => readDiffLayout(),
       /** 界面字号（px）；undefined = auto，跟随 VS Code 注入的字号。 */
-      fontSizePx: () => readFontSize(),
+      fontSizePx: () => this.fontSizePx(),
+      wheelZoom: () => readWheelZoom(),
       /** 问卷一次展开几道题（多于它就依次问答；0 = 始终全部展开）。 */
       questionBatch: () => readQuestionBatch(),
       /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
@@ -4867,10 +4877,57 @@ export class ChatController implements vscode.Disposable {
       patch: {
         locale: readLanguage(),
         /** 0（auto）时为 undefined，过线成 null，界面清掉 `--font-size` 回到 VS Code 字号 */
-        fontSizePx: readFontSize(),
+        fontSizePx: this.fontSizePx(),
+        wheelZoom: readWheelZoom(),
         questionBatch: readQuestionBatch(),
       },
     });
+  }
+
+  /** 滚轮刚调出来、还没写进设置的字号，以及等着写它的计时器。 */
+  private zoomedFontSizePx?: number;
+  private fontZoomTimer?: ReturnType<typeof setTimeout>;
+
+  private fontSizePx(): number | undefined {
+    return this.zoomedFontSizePx ?? readFontSize();
+  }
+
+  /** Ctrl + 滚轮：界面马上变，停手后写进 `dshChat.fontSize`，其他窗口随配置变更跟上。 */
+  private zoomFontSize(steps: number): void {
+    if (!Number.isInteger(steps) || !readWheelZoom()) return;
+    const current = this.fontSizePx();
+    const next = zoomedFontSize(current, steps);
+    if (next === (current ?? AUTO_FONT_SIZE_PX)) return;
+    this.zoomedFontSizePx = next;
+    this.emitAll({ type: "patch", patch: { fontSizePx: next } });
+    clearTimeout(this.fontZoomTimer);
+    this.fontZoomTimer = setTimeout(() => void this.saveZoomedFontSize(), FONT_ZOOM_SAVE_DELAY_MS);
+  }
+
+  private async saveZoomedFontSize(): Promise<void> {
+    clearTimeout(this.fontZoomTimer);
+    this.fontZoomTimer = undefined;
+    const value = this.zoomedFontSizePx;
+    if (value === undefined) return;
+    const config = vscode.workspace.getConfiguration("dshChat");
+    // 工作区里单独设过字号时，写用户设置不会生效
+    const target = config.inspect("fontSize")?.workspaceValue === undefined
+      ? vscode.ConfigurationTarget.Global
+      : vscode.ConfigurationTarget.Workspace;
+    let failure: unknown;
+    try {
+      await config.update("fontSize", value, target);
+    } catch (error) {
+      failure = error ?? new Error("unknown");
+    }
+    // 写的过程中又滚了：新值有自己的计时器，这一次的结果不作数
+    if (this.zoomedFontSizePx !== value || this.fontZoomTimer) return;
+    this.zoomedFontSizePx = undefined;
+    if (failure === undefined) return;
+    this.log(`[appearance] 保存字号失败：${this.describeError(failure)}`);
+    if (this.disposed) return;
+    this.refreshAppearance();
+    void vscode.window.showErrorMessage(vscode.l10n.t("Failed to save the chat font size."));
   }
 
   /**
@@ -12423,6 +12480,10 @@ export class ChatController implements vscode.Disposable {
         break;
       }
 
+      case "zoomFontSize":
+        this.zoomFontSize(message.steps);
+        break;
+
       case "setPermission": {
         const scope = this.scopeOfView(viewId);
         if (!scope) {
@@ -17880,6 +17941,7 @@ export class ChatController implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    void this.saveZoomedFontSize();
     this.media?.close();
     // 窗口释放：挂起的明文 HTTP 确认应答一律作废（迟到的允许不得再放行）。
     this.resetPlaintextConsent();

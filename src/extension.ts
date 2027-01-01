@@ -534,7 +534,7 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       if (document === selectionSourceEditor?.document) clearEditorSelection("源文档已关闭");
     }),
 
-    // 界面相关配置（diff 排版 / 语言 / 字号 / 问卷题数）
+    // 界面相关配置（diff 排版 / 语言 / 字号 / 滚轮缩放 / 问卷题数）
     // 改了即时生效，不必重载窗口。它们都是纯显示层：重载会丢掉滚动位置与展开状态，
     // 代价不成比例。工作步骤展示来自 Host 设置，不走 VS Code 配置（见 controller 的
     // applyTranscriptView）。
@@ -543,6 +543,7 @@ function registerContributions(context: vscode.ExtensionContext, host: Contribut
       if (
         event.affectsConfiguration("dshChat.language") ||
         event.affectsConfiguration("dshChat.fontSize") ||
+        event.affectsConfiguration("editor.mouseWheelZoom") ||
         event.affectsConfiguration("dshChat.questionBatch")
       ) {
         controller.refreshAppearance();

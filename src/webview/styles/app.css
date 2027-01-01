@@ -1166,15 +1166,15 @@ button.header-title.is-switcher > svg.is-open {
   overflow-x: hidden;
 }
 
-/* 窄侧栏里含图分区的可用宽度可能不足 220dp（例如 320px 侧栏）：图按钮随分区收窄
-   到可用宽度，图片不超过按钮宽度；按钮的 max-width 同时保留 220dp 上限，图片高度
-   auto 维持原始比例。read_image 的 `.tool-image-body` 有按比例算出的固定方框，不走
-   这组规则；普通消息的图库也不在 `.tool-section-body.is-media` 内。 */
+/* 窄栏或放大字号后，消息和工具分区可能不足 220dp。按钮随容器收窄，图片等比缩放。
+   只匹配消息直属图库，避免影响嵌套的 read_image 专属图片框。 */
+:is(.msg-media, .segments) > .row-body-images .image-thumb,
 .tool-section-body.is-media:not(.tool-image-body) .row-body-images .image-thumb {
   max-width: min(calc(220 * var(--dp)), 100%);
   min-width: 0;
 }
 
+:is(.msg-media, .segments) > .row-body-images .image-thumb img,
 .tool-section-body.is-media:not(.tool-image-body) .row-body-images .image-thumb img {
   max-width: 100%;
   height: auto;
