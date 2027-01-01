@@ -216,6 +216,7 @@ import {
   ServerNotRunningError,
   SupervisorManager,
   WaitCancelledError,
+  type ClientSecuritySettings,
   type ConnectSnapshot,
   type EnsureOptions,
   type ServerInfo,
@@ -1984,13 +1985,7 @@ export class ChatController implements vscode.Disposable {
    */
   private readonly clientSecurity = new WeakMap<
     DshClient,
-    {
-      target: DshTarget;
-      baseUrl: string;
-      internalCaFile?: string;
-      externalCaFile?: string;
-      trustSystemCertificates: boolean;
-    }
+    ClientSecuritySettings & { target: DshTarget; baseUrl: string }
   >();
   /** 心跳触发的共享后台切换正在跑（去重，见 `reconnectPeer`）。 */
   private peerReconnect = false;
@@ -2458,7 +2453,7 @@ export class ChatController implements vscode.Disposable {
   private appliedSecurityFor(
     target: DshTarget,
     baseUrl: string,
-  ): { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean } | undefined {
+  ): ClientSecuritySettings | undefined {
     const applied = this.server.snapshot().appliedSettings;
     if (!applied || applied.target !== target || applied.baseUrl === undefined) return undefined;
     if (!sameEndpoint(applied.baseUrl, baseUrl)) return undefined;
@@ -2521,8 +2516,8 @@ export class ChatController implements vscode.Disposable {
    */
   private async probeFacts(options: {
     ownership?: "cached" | "force";
-    /** 已连接时也做一次匿名外部可达探测（打开/刷新面板与配置变化用）；正常心跳不传。 */
-    probeExternalWhenConnected?: boolean;
+    /** 配置更新和面板刷新强制匿名探测；普通心跳仍遵守已连接与 TLS 终态的暂停规则。 */
+    forceExternalProbe?: boolean;
     /** 桌面端发现是否强制重探（只有显式刷新传 force）。 */
     desktop?: "cached" | "force";
   } = {}): Promise<{ facts: TargetFacts; externalIsInternal: boolean }> {
@@ -2550,8 +2545,7 @@ export class ChatController implements vscode.Disposable {
       isTlsConnectionDetail(this.connectionDetail);
     if (
       externalConfigured &&
-      (this.connection !== "connected" || options.probeExternalWhenConnected === true) &&
-      !externalProbeSuspended
+      (options.forceExternalProbe || (this.connection !== "connected" && !externalProbeSuspended))
     ) {
       try {
         externalReachable = await this.server.probeExternal();
@@ -2643,7 +2637,7 @@ export class ChatController implements vscode.Disposable {
   private async applyFactsProbe(
     options: {
       ownership?: "cached" | "force";
-      probeExternalWhenConnected?: boolean;
+      forceExternalProbe?: boolean;
       desktop?: "cached" | "force";
     } = {},
     attempts = 1,
@@ -5182,7 +5176,10 @@ export class ChatController implements vscode.Disposable {
         this.log("[auth] 校验期间目标或连接生命周期已变化：忽略这次手动令牌的结果");
         return;
       }
-      if (error instanceof DshAuthError) this.setNeedsToken(true, baseUrl);
+      // 独立校验失败不能把仍有效的同址会话标成待认证。其他地址仍单独报告认证需求。
+      const connectedHere = this.connection === "connected" && this.target?.kind === "external" &&
+        this.client !== undefined && sameEndpoint(this.client.baseUrl, baseUrl);
+      if (error instanceof DshAuthError && !connectedHere) this.setNeedsToken(true, baseUrl);
       // 手动验令牌是独立探测：TLS 失败只经下面的原生通知反馈，不改现有连接 / 重试 /
       // needsToken 状态（正在工作的内部或桌面端连接不受影响，也不留半截错误态）。
       void vscode.window.showWarningMessage(
@@ -6700,7 +6697,7 @@ export class ChatController implements vscode.Disposable {
     if (this.disposed) return;
     await this.withControlAction(async () => {
       await this.applyFactsProbe(
-        { ownership: "force", probeExternalWhenConnected: true, desktop: "force" },
+        { ownership: "force", forceExternalProbe: true, desktop: "force" },
         3,
       );
       if (!this.disposed) this.emitConnection();
@@ -6743,8 +6740,8 @@ export class ChatController implements vscode.Disposable {
       internalRunning: internalConfigured ? this.facts.internalRunning : false,
       internalReady: internalConfigured ? this.facts.internalReady : false,
       externalConfigured,
-      externalReachable: externalConfigured ? this.facts.externalReachable : false,
-      externalTlsReason: externalConfigured ? this.facts.externalTlsReason : undefined,
+      externalReachable: externalConfigured && !externalUrlChanged ? this.facts.externalReachable : false,
+      externalTlsReason: externalConfigured && !externalUrlChanged ? this.facts.externalTlsReason : undefined,
       desktopConfigured,
       desktopRunning: desktopConfigured ? this.facts.desktopRunning : false,
       desktopAttachable: desktopConfigured ? this.facts.desktopAttachable : false,
@@ -6753,7 +6750,7 @@ export class ChatController implements vscode.Disposable {
     this.emitConnection();
     // 只读复核（后台进行）：外部归属与可达性、内部/桌面事实；不连接、不切换。
     void this.applyFactsProbe(
-      { ownership: "force", probeExternalWhenConnected: true, desktop: "cached" },
+      { ownership: "force", forceExternalProbe: true, desktop: "cached" },
       3,
     );
   }

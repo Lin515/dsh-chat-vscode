@@ -353,17 +353,21 @@ export interface ServiceSettings {
   group: string;
 }
 
+/** 建立连接或对原端点探活时采用的 TLS 参数。 */
+export interface ClientSecuritySettings {
+  internalCaFile?: string;
+  externalCaFile?: string;
+  trustSystemCertificates: boolean;
+}
+
 /** 当前已就绪 / 已连接的那一条连接建立时实际使用的配置（待生效提示的比较基准）。 */
-export interface AppliedServiceSettings {
+export interface AppliedServiceSettings extends ClientSecuritySettings {
   target: "internal" | "external" | "desktop";
   baseUrl?: string;
   /** 内部目标实际使用的分组（配置改 command 后仍是旧组，直到下次启动）。 */
   group?: string;
   /** 桌面端实际使用的可执行文件。 */
   executable?: string;
-  internalCaFile?: string;
-  externalCaFile?: string;
-  trustSystemCertificates: boolean;
 }
 
 /** 已改动但尚未被当前连接采用的配置项（idleSec 热读、autoConnect 即时，不在此列）。 */
@@ -757,7 +761,7 @@ export class SupervisorManager {
   applyClientSecurity(
     target: DshTarget,
     baseUrl: string,
-    security: { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean },
+    security: ClientSecuritySettings,
   ): boolean {
     const applied = this.applied;
     if (!applied || applied.target !== target || applied.baseUrl === undefined) return false;
@@ -1453,7 +1457,7 @@ export class SupervisorManager {
   async probeUrl(
     baseUrl: string,
     target: DshTarget,
-    security?: { internalCaFile?: string; externalCaFile?: string; trustSystemCertificates: boolean },
+    security?: ClientSecuritySettings,
   ): Promise<boolean> {
     const caFile = caFileForTarget(target, security ?? this);
     const transport = security

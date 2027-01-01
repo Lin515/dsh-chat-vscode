@@ -1149,6 +1149,52 @@ for (const ownership of ["self", "peer"] as const) {
   );
 }
 
+// 外部证书错误只暂停普通心跳；配置变化与面板刷新仍可匿名探测，但不得发起连接。
+{
+  const { DshTlsError } = await import("../src/dsh/transport");
+  const h = makeHarness();
+  h.server.probeExternal = async () => { throw new DshTlsError("untrusted"); };
+  await h.controller.autoConnect(true);
+  check("前置：外部 TLS 失败停在错误态", h.internals.connectionDetail === "@tlsUntrusted");
+  const probed: string[] = [];
+  h.server.probeExternal = async () => {
+    probed.push(h.server.externalUrl);
+    return true;
+  };
+  h.server.externalUrl = "https://replacement.example/";
+  h.controller.serviceSettingsChanged();
+  await flush();
+  check("外部 TLS 错误后更换地址：只读复核新地址", probed.length === 1 && probed[0] === h.server.externalUrl && h.controller.controlPanelState.externalReachable);
+  await h.controller.refreshControlPanel();
+  check("手动刷新仍复核外部地址", probed.length === 2 && probed[1] === h.server.externalUrl);
+  await h.heartbeat();
+  check("复核不解除 TLS 终态的自动重试限制", probed.length === 2 && h.ensureCalls.length === 0 && h.clients.length === 0 && h.internals.connection === "error");
+  h.controller.dispose();
+}
+
+// 替换令牌失败不表示同址现有会话失效。
+{
+  resetWarnings();
+  const h = makeHarness({
+    configure(client, token) {
+      if (token) client.authFailure = new DshAuthError("测试令牌被拒");
+    },
+  });
+  const connect = h.controller.connectExternal();
+  await flush();
+  h.resolveEnsure(0, EXTERNAL_HTTPS_INFO);
+  await connect;
+  h.internals.promptForToken = async () => "rejected";
+  await h.controller.setToken();
+  check(
+    "替换同址令牌失败：提示失败，保留有效连接，不标记待认证",
+    warningCalls.length === 1 && h.clients.length === 2 && h.clients[1].disposed === 1 &&
+      h.internals.client === h.clients[0] && h.internals.connection === "connected" &&
+      !h.internals.needsToken && h.internals.pendingAuthBaseUrl === undefined && h.ensureCalls.length === 1,
+  );
+  h.controller.dispose();
+}
+
 // ---------- 8f3. 已连着外部 A、配置改到 B：setToken(B) 只存凭据，不打断当前 A 连接 ----------
 {
   resetWarnings();
