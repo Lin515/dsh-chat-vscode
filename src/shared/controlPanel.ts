@@ -11,8 +11,9 @@
  * - **面板只发请求，不直接改控制器的状态。** 动作由宿主转交控制器，预检、确认与
  *   切换决策都在控制器内完成；面板只渲染宿主推送的状态。
  * - **每次请求都要有回帧。** `refresh` 与 `action` 结算后宿主回一帧 `state`（即便内容
- *   未变），`setSetting` 回 `settingsResult`，复制诊断回 `copyResult`。面板据此结束
- *   本地等待态；不会因为「状态没变」而永远转圈。
+ *   未变），`setSetting` 回 `settingsResult`，复制诊断回 `copyResult`。面板发出的
+ *   `refresh` / `action` 带 `requestId`，宿主只在对应请求的最终 `state` 帧原样带回，
+ *   面板据此精确结束本地等待态；普通快照、复核开始、写设置或其它请求的回帧不结算。
  */
 
 /** 控制面板编辑器标签页的 viewType（宿主创建面板、注册恢复与唯一实例都认它）。 */
@@ -241,7 +242,12 @@ export type ControlPanelSettingsErrorCode = "invalid" | "unavailable" | "failed"
 
 /** 宿主 → 面板的消息。 */
 export type ControlPanelHostToWebview =
-  | { type: "state"; state: ControlPanelViewState }
+  | {
+      type: "state";
+      state: ControlPanelViewState;
+      /** 仅由对应 `refresh` / `action` 的最终回帧带回；普通快照没有此字段。 */
+      requestId?: string;
+    }
   | { type: "focus"; section: "diagnostics" }
   | {
       type: "settingsResult";
@@ -271,9 +277,9 @@ export type ControlPanelWebviewToHost =
   /** 页面就绪，请求首帧 `state`。 */
   | { type: "ready" }
   /** 只读强制复核（`controller.refreshControlPanel()`）；不启动、不切换、不接管。 */
-  | { type: "refresh" }
+  | { type: "refresh"; requestId?: string }
   | ControlPanelSetSetting
-  | { type: "action"; action: ControlPanelAction }
+  | { type: "action"; action: ControlPanelAction; requestId?: string }
   /** 复制宿主推送的最新诊断文本（宿主持有原文，面板不回传可被改写的文本）。 */
   | { type: "copyDiagnostics" }
   /** 在 VS Code 原生设置页打开 dshChat 配置。 */

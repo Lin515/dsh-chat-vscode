@@ -96,12 +96,14 @@
         function setStatus(text) { statusEl.textContent = text; }
         function clone(value) { return JSON.parse(JSON.stringify(value)); }
         function postToPanel(message) { window.postMessage(message, "*"); }
-        function selectState() {
+        function selectState(requestId) {
           if (!fixture) return;
           var byLocale = fixture.states[currentScenario];
           if (!byLocale) return;
           current = clone(byLocale[currentLocale] || byLocale.zh);
-          postToPanel({ type: "state", state: clone(current) });
+          var frame = { type: "state", state: clone(current) };
+          if (typeof requestId === "string" && requestId.length > 0) frame.requestId = requestId;
+          postToPanel(frame);
         }
         function applyWidth(width) {
           currentWidth = width;
@@ -123,8 +125,12 @@
           if (!message || typeof message !== "object") return;
           setStatus("面板 → 宿主 / Panel → host: " + message.type + (message.key ? "(" + message.key + ")" : "") + (message.action ? "(" + message.action + ")" : ""));
           if (!fixture) return;
-          if (message.type === "ready" || message.type === "refresh") {
+          if (message.type === "ready") {
             selectState();
+            return;
+          }
+          if (message.type === "refresh") {
+            selectState(message.requestId);
             return;
           }
           if (message.type === "setSetting") {
@@ -143,6 +149,7 @@
           if (message.type === "action") {
             if (!current) return;
             if (pendingActionTimer !== undefined) window.clearTimeout(pendingActionTimer);
+            var actionRequestId = message.requestId;
             var busy = clone(current);
             busy.live.busy = true;
             current = busy;
@@ -153,7 +160,9 @@
               var settled = clone(current);
               settled.live.busy = false;
               current = settled;
-              postToPanel({ type: "state", state: clone(settled) });
+              var frame = { type: "state", state: clone(settled) };
+              if (typeof actionRequestId === "string" && actionRequestId.length > 0) frame.requestId = actionRequestId;
+              postToPanel(frame);
               setStatus("宿主已结算动作 / Host settled action: " + action);
             }, 350);
             return;

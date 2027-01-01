@@ -71,6 +71,12 @@ export async function run(): Promise<{ checks: number }> {
     });
     await settle();
   };
+  const requestIdOf = (frame: ControlPanelWebviewToHost | undefined, label: string): string => {
+    check(frame !== undefined, `${label} 应已发出`);
+    const requestId = (frame as { requestId?: unknown }).requestId;
+    check(typeof requestId === "string" && requestId.length > 0, `${label} 应带非空 requestId`);
+    return requestId as string;
+  };
   const click = async (button: HTMLButtonElement): Promise<void> => {
     check(!button.disabled, `按钮可点击：${button.textContent}`);
     flushSync(() => button.click());
@@ -135,9 +141,14 @@ export async function run(): Promise<{ checks: number }> {
     check(!buttonsIn(pendingRow!).includes(zh.controlPanelStopInternal), "待生效命令不给停止共享服务快捷动作");
     posted.length = 0;
     await click(buttonIn(pendingRow!, zh.controlPanelDisconnect));
-    check(posted.some((frame) => frame.type === "action" && frame.action === "stopReconnect"), "待生效命令快捷动作只断开本窗口");
+    const commandDisconnectFrame = posted.find((frame) => frame.type === "action" && frame.action === "stopReconnect");
+    check(commandDisconnectFrame !== undefined, "待生效命令快捷动作只断开本窗口");
     check(!posted.some((frame) => frame.type === "action" && (frame.action === "restartInternal" || frame.action === "stopInternal")), "待生效命令不发重启/停止内部");
-    await hostMessage({ type: "state", state: stateOf("pending-command") });
+    await hostMessage({
+      type: "state",
+      state: stateOf("pending-command"),
+      requestId: requestIdOf(commandDisconnectFrame, "待生效命令快捷断开"),
+    });
 
     // 当前连内部、外部可用：主按钮是切换至此服务，并可在可用态设置令牌。
     await hostMessage({ type: "state", state: stateOf("internal-connected-external-available") });
@@ -169,8 +180,13 @@ export async function run(): Promise<{ checks: number }> {
     check(field("trustSystemCertificates").textContent?.includes(zh.controlPanelPendingSwitchHint) === true, "待生效系统证书行同样有切换提示");
     posted.length = 0;
     await click(buttonIn(service("external"), zh.controlPanelDisconnect));
-    check(posted.some((frame) => frame.type === "action" && frame.action === "stopReconnect"), "已连接外部卡的断开只发 stopReconnect");
-    await hostMessage({ type: "state", state: stateOf("external-pending-tls") });
+    const externalDisconnectFrame = posted.find((frame) => frame.type === "action" && frame.action === "stopReconnect");
+    check(externalDisconnectFrame !== undefined, "已连接外部卡的断开只发 stopReconnect");
+    await hostMessage({
+      type: "state",
+      state: stateOf("external-pending-tls"),
+      requestId: requestIdOf(externalDisconnectFrame, "已连接外部卡的断开"),
+    });
 
     // 外部需要认证：唯一主按钮是设置令牌。
     await hostMessage({ type: "state", state: stateOf("external-needs-auth") });
@@ -210,14 +226,184 @@ export async function run(): Promise<{ checks: number }> {
     check(!buttonsIn(diagnostics!).includes(zh.controlPanelViewLogs), "诊断区不再重复查看日志");
     posted.length = 0;
     await click(buttonIn(header!, zh.controlPanelViewLogs));
-    check(posted.some((frame) => frame.type === "action" && frame.action === "showLogs"), "页首查看日志发 showLogs 动作");
-    await hostMessage({ type: "state", state: stateOf("internal-connected") });
+    const logsFrame = posted.find((frame) => frame.type === "action" && frame.action === "showLogs");
+    check(logsFrame !== undefined, "页首查看日志发 showLogs 动作");
+    await hostMessage({
+      type: "state",
+      state: stateOf("internal-connected"),
+      requestId: requestIdOf(logsFrame, "查看日志动作"),
+    });
     posted.length = 0;
     await click(buttonIn(header!, zh.controlPanelRefresh));
-    check(posted.some((frame) => frame.type === "refresh"), "刷新发 refresh");
+    const refreshFrame = posted.find((frame) => frame.type === "refresh");
+    check(refreshFrame !== undefined, "刷新发 refresh");
+    const refreshId = requestIdOf(refreshFrame, "刷新请求");
     check(buttonIn(header!, zh.controlPanelRefreshing).disabled, "刷新等待回帧前按钮禁用");
     await hostMessage({ type: "state", state: stateOf("internal-connected") });
+    check(buttonIn(header!, zh.controlPanelRefreshing).disabled, "普通 state 快照不结束刷新等待");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: "stale-refresh" });
+    check(buttonIn(header!, zh.controlPanelRefreshing).disabled, "过期请求回帧不结束刷新等待");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: refreshId });
     check(buttonsIn(header!).includes(zh.controlPanelRefresh), "状态回帧后刷新按钮恢复");
+
+    // 动作回帧精确关联：普通快照、写设置、其它请求与过期回帧都不能结算当前动作。
+    await hostMessage({ type: "state", state: stateOf("internal-connected") });
+    const connectionActions = (): HTMLElement => {
+      const node = host.querySelector<HTMLElement>(".cp-connection-actions");
+      check(node !== null, "当前连接区动作容器存在");
+      return node!;
+    };
+    const connectionDisconnect = (): HTMLButtonElement => buttonIn(connectionActions(), zh.controlPanelDisconnect);
+    const internalCardForAction = service("internal");
+    posted.length = 0;
+    await click(buttonIn(service("external"), zh.controlPanelSwitchHere));
+    const switchFrame = posted.find((frame) => frame.type === "action" && frame.action === "connectExternal");
+    const switchId = requestIdOf(switchFrame, "切换外部动作");
+    check(!connectionDisconnect().disabled, "连接等待中仍可点击断开此窗口");
+    await hostMessage({ type: "state", state: stateOf("internal-connected") });
+    check(buttonIn(internalCardForAction, zh.controlPanelRestartInternal).disabled, "普通快照不结算当前动作");
+    check(!connectionDisconnect().disabled, "普通快照下断开按钮仍可覆盖在飞动作");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: "stale-action" });
+    check(buttonIn(internalCardForAction, zh.controlPanelRestartInternal).disabled, "过期回帧不结算当前动作");
+    posted.length = 0;
+    await click(buttonIn(header!, zh.controlPanelRefresh));
+    const concurrentRefreshId = requestIdOf(posted.find((frame) => frame.type === "refresh"), "并发刷新请求");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: concurrentRefreshId });
+    check(buttonsIn(header!).includes(zh.controlPanelRefresh), "并发刷新按自己的回帧恢复");
+    check(buttonIn(internalCardForAction, zh.controlPanelRestartInternal).disabled, "其它请求的回帧不结算当前动作");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: switchId });
+    check(!buttonIn(internalCardForAction, zh.controlPanelRestartInternal).disabled, "当前动作按自己的回帧结算后恢复按钮");
+
+    // stopReconnect 覆盖在飞动作；等待断开时禁止重复断开。
+    posted.length = 0;
+    await click(buttonIn(service("external"), zh.controlPanelSwitchHere));
+    const coveredId = requestIdOf(
+      posted.find((frame) => frame.type === "action" && frame.action === "connectExternal"),
+      "被覆盖的动作",
+    );
+    posted.length = 0;
+    await click(connectionDisconnect());
+    const overrideId = requestIdOf(
+      posted.find((frame) => frame.type === "action" && frame.action === "stopReconnect"),
+      "覆盖断开请求",
+    );
+    check(overrideId !== coveredId, "覆盖断开请求使用新的 requestId");
+    check(connectionDisconnect().disabled, "等待断开回帧时禁止重复断开");
+    posted.length = 0;
+    flushSync(() => {
+      connectionDisconnect().click();
+      connectionDisconnect().click();
+    });
+    await settle();
+    check(!posted.some((frame) => frame.type === "action" && frame.action === "stopReconnect"), "重复点击断开不会再次发包");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: coveredId });
+    check(connectionDisconnect().disabled, "被覆盖动作的过期回帧不结算当前断开");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: overrideId });
+    check(!connectionDisconnect().disabled, "断开自身回帧后恢复");
+
+    // 同一时刻点两个断开入口也只会发出一次请求（runAction 同步守卫）。
+    await hostMessage({ type: "state", state: stateOf("pending-command") });
+    const shortcutRow = field("command").querySelector(".cp-pending-row");
+    check(shortcutRow !== null, "待生效命令行存在");
+    const shortcutDisconnect = buttonIn(shortcutRow!, zh.controlPanelDisconnect);
+    const connectionStop = connectionDisconnect();
+    check(!shortcutDisconnect.disabled && !connectionStop.disabled, "两个断开入口在点击前均可用");
+    posted.length = 0;
+    flushSync(() => {
+      shortcutDisconnect.click();
+      connectionStop.click();
+    });
+    await settle();
+    const duplicateStopFrames = posted.filter((frame) => frame.type === "action" && frame.action === "stopReconnect");
+    check(duplicateStopFrames.length === 1, "同一时刻重复断开只发一次请求");
+    check(connectionDisconnect().disabled, "重复断开等待中禁止再次断开");
+    await hostMessage({
+      type: "state",
+      state: stateOf("internal-connected"),
+      requestId: requestIdOf(duplicateStopFrames[0], "重复断开请求"),
+    });
+
+    // 刷新等待中仍可直接断开；两种请求各自只由自己的回帧结算。
+    posted.length = 0;
+    await click(buttonIn(header!, zh.controlPanelRefresh));
+    const refreshWhileStopId = requestIdOf(posted.find((frame) => frame.type === "refresh"), "刷新中请求");
+    check(buttonIn(header!, zh.controlPanelRefreshing).disabled, "刷新等待中");
+    await click(connectionDisconnect());
+    const stopWhileRefreshId = requestIdOf(
+      posted.find((frame) => frame.type === "action" && frame.action === "stopReconnect"),
+      "刷新中的断开请求",
+    );
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: refreshWhileStopId });
+    check(buttonsIn(header!).includes(zh.controlPanelRefresh), "刷新自身的回帧结束刷新");
+    check(connectionDisconnect().disabled, "刷新回帧不结算仍在等待的断开");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: stopWhileRefreshId });
+    check(!connectionDisconnect().disabled, "断开自身的回帧结束断开等待");
+
+    // 控制器忙碌与等待连接中也可点击停止/断开。
+    const busyForStop = stateOf("internal-connected");
+    busyForStop.live.busy = true;
+    await hostMessage({ type: "state", state: busyForStop });
+    check(!connectionDisconnect().disabled, "控制器忙碌中可点击断开此窗口");
+    const connectingState = stateOf("internal-connected");
+    connectingState.live.connection = "connecting";
+    await hostMessage({ type: "state", state: connectingState });
+    const stopConnectingButton = buttonIn(connectionActions(), zh.stopReconnect);
+    check(!stopConnectingButton.disabled, "等待连接中可点击停止连接");
+    posted.length = 0;
+    await click(stopConnectingButton);
+    const stopConnectingId = requestIdOf(
+      posted.find((frame) => frame.type === "action" && frame.action === "stopReconnect"),
+      "停止连接请求",
+    );
+    check(buttonIn(connectionActions(), zh.stopReconnect).disabled, "停止连接等待回帧时禁止重复");
+    await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: stopConnectingId });
+
+    // 超时兜底与覆盖后旧计时器：只清除各自仍在等待的请求。
+    const originalSetTimeout = window.setTimeout;
+    // 手动触发请求的超时回调（包括已被取消的旧回调），不依赖 CI 机器的计时精度。
+    const timeouts: Array<() => void> = [];
+    window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      if (typeof handler === "function" && (timeout === 20000 || timeout === 30000)) {
+        timeouts.push(() => handler(...args));
+        return -timeouts.length;
+      }
+      return originalSetTimeout.call(window, handler, timeout, ...args);
+    }) as typeof window.setTimeout;
+    try {
+      await hostMessage({ type: "state", state: stateOf("internal-connected") });
+      const timerHeader = host.querySelector<HTMLElement>(".cp-header");
+      check(timerHeader !== null, "计时测试页首存在");
+      posted.length = 0;
+      await click(buttonIn(timerHeader!, zh.controlPanelRefresh));
+      const timeoutRefreshId = requestIdOf(posted.find((frame) => frame.type === "refresh"), "超时刷新请求");
+      flushSync(timeouts.shift()!);
+      check(buttonsIn(timerHeader!).includes(zh.controlPanelRefresh), "刷新超时后恢复按钮");
+      await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: timeoutRefreshId });
+      check(buttonsIn(timerHeader!).includes(zh.controlPanelRefresh), "刷新超时后的迟到回帧不改状态");
+
+      posted.length = 0;
+      await click(buttonIn(timerHeader!, zh.controlPanelViewLogs));
+      requestIdOf(posted.find((frame) => frame.type === "action" && frame.action === "showLogs"), "超时动作请求");
+      check(buttonIn(service("internal"), zh.controlPanelRestartInternal).disabled, "动作等待中锁定其它动作");
+      flushSync(timeouts.shift()!);
+      check(!buttonIn(service("internal"), zh.controlPanelRestartInternal).disabled, "动作超时后解除锁定");
+
+      posted.length = 0;
+      await click(buttonIn(timerHeader!, zh.controlPanelViewLogs));
+      requestIdOf(posted.find((frame) => frame.type === "action" && frame.action === "showLogs"), "被覆盖动作请求");
+      posted.length = 0;
+      await click(connectionDisconnect());
+      const timerOverrideId = requestIdOf(
+        posted.find((frame) => frame.type === "action" && frame.action === "stopReconnect"),
+        "计时覆盖断开请求",
+      );
+      flushSync(timeouts.shift()!);
+      check(connectionDisconnect().disabled, "被覆盖动作的超时不会清除当前断开等待");
+      await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: timerOverrideId });
+      check(!connectionDisconnect().disabled, "断开回帧后清除自身计时");
+    } finally {
+      window.setTimeout = originalSetTimeout;
+    }
 
     // 复制诊断反馈。
     posted.length = 0;
@@ -324,6 +510,37 @@ export async function run(): Promise<{ checks: number }> {
     flushSync(() => buttonIn(host, zh.controlPanelSave).click());
     await settle();
     check(!posted.some((frame) => frame.type === "setSetting"), "非法状态不发设置帧");
+
+    // 页面重开：旧页面在飞请求的过期回帧不能结算新页面的同名等待。
+    await hostMessage({ type: "state", state: stateOf("internal-connected") });
+    const firstHeader = host.querySelector<HTMLElement>(".cp-header");
+    check(firstHeader !== null, "旧页面页首存在");
+    posted.length = 0;
+    await click(buttonIn(firstHeader!, zh.controlPanelRefresh));
+    const oldPageRefreshId = requestIdOf(posted.find((frame) => frame.type === "refresh"), "旧页面刷新请求");
+    const host2 = document.createElement("div");
+    document.body.appendChild(host2);
+    const root2 = createRoot(host2);
+    try {
+      flushSync(() => root2.render(<App />));
+      await settle();
+      check(posted.some((frame) => frame.type === "ready"), "重开页面挂载后发 ready");
+      await hostMessage({ type: "state", state: stateOf("internal-connected") });
+      const header2 = host2.querySelector<HTMLElement>(".cp-header");
+      check(header2 !== null, "重开页面页首存在");
+      posted.length = 0;
+      await click(buttonIn(header2!, zh.controlPanelRefresh));
+      const newPageRefreshId = requestIdOf(posted.find((frame) => frame.type === "refresh"), "重开页面刷新请求");
+      check(newPageRefreshId !== oldPageRefreshId, "重开页面的请求标识不同于旧页面");
+      check(buttonIn(header2!, zh.controlPanelRefreshing).disabled, "重开页面等待自己的刷新回帧");
+      await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: oldPageRefreshId });
+      check(buttonIn(header2!, zh.controlPanelRefreshing).disabled, "旧页面过期回帧不结算重开页面的刷新");
+      await hostMessage({ type: "state", state: stateOf("internal-connected"), requestId: newPageRefreshId });
+      check(buttonsIn(header2!).includes(zh.controlPanelRefresh), "重开页面收到自己的回帧后恢复刷新按钮");
+    } finally {
+      root2.unmount();
+      host2.remove();
+    }
 
     return { checks };
   } finally {

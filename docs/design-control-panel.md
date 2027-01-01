@@ -8,7 +8,7 @@
 - 命令面板新增 `dshChat.showControlPanel`，命令标题为「DSH: 控制面板 / DSH: Control Panel」；菜单与命令共用同一宿主入口。聊天连接条的快捷动作和全部既有命令不变。
 - 面板是每个 VS Code 窗口唯一的独立编辑器标签页，viewType 为 `CONTROL_PANEL_VIEW_TYPE`（`dshChat.controlPanel`，定义在 `src/shared/controlPanel.ts`）。再次打开只聚焦已有标签；切换到聊天、其他编辑器或关闭聊天视图不关闭面板，面板保持打开直到用户关闭或窗口关闭。
 - 面板页面是独立浏览器 bundle（`dist/controlPanel.js` 与 `dist/controlPanel.css`），与聊天 webview 不共享页面实例。宿主通过 `src/controlPanel/` 创建标签、加载本地资源并设置 CSP：`default-src 'none'`，`script-src` 只允许带 nonce 的脚本（页面只加载带该 nonce 的本地 `dist/controlPanel.js`），`style-src` 允许本地资源与内联，`font-src` 只允许 `webview.cspSource`，`img-src` 另允许 `data:` 与 `https:`；页面自身不发起网络请求，脚本与样式只来自本地 bundle。标签开启 `retainContextWhenHidden`，激活事件与 serializer 保证切换视图和窗口恢复后仍保持打开。共享契约 `src/shared/controlPanel.ts` 不依赖 vscode、DOM 或 React。
-- 宿主与面板只交换整份状态与明确请求：面板→宿主为 `ready`、`refresh`、`setSetting`、`action`、`copyDiagnostics`、`openNativeSettings`；宿主→面板为 `state`、`focus`、`settingsResult`、`copyResult`。`refresh` / `action` 结算后宿主必回一帧 `state`（即使内容未变），`setSetting` 与复制各回对应结果，面板据此结束等待态；面板不本地推断控制权限或实际连接。
+- 宿主与面板只交换整份状态与明确请求：面板→宿主为 `ready`、`refresh`、`setSetting`、`action`、`copyDiagnostics`、`openNativeSettings`；宿主→面板为 `state`、`focus`、`settingsResult`、`copyResult`。`refresh` / `action` 各带页面内唯一的 `requestId`，结算后宿主必回一帧带原标识的 `state`（即使内容未变）。普通快照、复核开始帧和无关请求的结果只更新状态，不能提前结束等待；重开页面使用新的请求标识。`setSetting` 与复制各回对应结果，面板据此结束等待态；面板不本地推断控制权限或实际连接。
 - 宿主只在面板可见时按短定时读取便宜的管理器/控制器快照，变化才推送；打开已有面板并将其带到前台、页面 `ready` 与用户点「刷新」才调用 `ChatController.refreshControlPanel()` 做只读强制复核，动作结算只推整份状态。打开面板、页面重载、定时快照与心跳都不启动、切换或接管服务。
 
 ## 状态模型：连接、配置、控制权
@@ -90,7 +90,7 @@
 | `dshChat.externalCaFile` | 下一次外部连接 | 显示待生效；按外部展示态给「连接外部 DSH」/「重新连接外部 DSH」、设置令牌或断开此窗口 |
 | `dshChat.trustSystemCertificates` | 下一次连接内部或外部目标 | 显示待生效；当前连内部给「重新连接内部 DSH」，当前连外部按外部快捷操作（连接 / 重连外部、设置令牌或断开）；当前连桌面端、未连接或未配置时不给。桌面端内置服务不受该设置影响 |
 
-快捷操作只是复用现成动作 id（`connectInternal`、`connectExternal`、`startDesktop`、`connectDesktop`、`setToken`、`stopReconnect` 等），本身仍是显式动作，须经过该动作的预检、确认与归属复核，不能把待生效值直接当成新连接；没有安全动作时（例如新地址正被内部占用、旧组仍在运行却改了启动命令、停止后的桌面端或系统证书改动）不给按钮。未生效配置不会显示为已连接，也不能据此停止或重启内部 DSH。面板在 `live.busy` 或本次动作等待回帧期间禁用会冲突的操作，避免重复提交。
+快捷操作只是复用现成动作 id（`connectInternal`、`connectExternal`、`startDesktop`、`connectDesktop`、`setToken`、`stopReconnect` 等），本身仍是显式动作，须经过该动作的预检、确认与归属复核，不能把待生效值直接当成新连接；没有安全动作时（例如新地址正被内部占用、旧组仍在运行却改了启动命令、停止后的桌面端或系统证书改动）不给按钮。未生效配置不会显示为已连接，也不能据此停止或重启内部 DSH。面板在 `live.busy` 或本次动作等待回帧期间禁用会冲突的操作，避免重复提交。「断开此窗口」与「停止连接」可覆盖仍在等待的其他动作；等待断开回帧时所有断开入口都禁用，旧动作的回帧与超时不能解除此限制。
 
 ## 诊断、日志与复制
 

@@ -778,11 +778,22 @@ function createHarness(pollIntervalMs = 10) {
   assert.strictEqual((stateFrames(panel).at(-1)!.state as any).live.baseUrl, "http://127.0.0.1:4100");
   assert.strictEqual(controller.refreshes, refreshesBeforePoll, "可见性变化不强制复检");
 
-  // refresh：即使状态没变也必回一帧 state。
+  // refresh：带 requestId 的最终回帧即便状态没变也必发；复核开始（checking）帧不带 requestId。
   const beforeRefresh = stateFrames(panel).length;
-  panel.fireMessage({ type: "refresh" });
-  await waitFor(() => controller.refreshes === 2 && stateFrames(panel).length > beforeRefresh, "refresh 强制回帧");
+  panel.fireMessage({ type: "refresh", requestId: "refresh-1" });
+  await waitFor(
+    () => controller.refreshes === 2 && stateFrames(panel).slice(beforeRefresh).some((m) => m.requestId === "refresh-1"),
+    "refresh 强制回帧",
+  );
   assert.strictEqual(controller.refreshes, 2);
+  const refreshFrames = stateFrames(panel).slice(beforeRefresh);
+  assert.strictEqual(refreshFrames.filter((m) => m.requestId === "refresh-1").length, 1, "refresh 只由最终回帧携带 requestId");
+  const refreshFinalIndex = refreshFrames.findIndex((m) => m.requestId === "refresh-1");
+  assert.ok(refreshFinalIndex >= 0, "refresh 最终回帧存在");
+  assert.ok(
+    refreshFrames.slice(0, refreshFinalIndex).every((m) => m.requestId === undefined),
+    "复核开始等中间帧不携带 requestId",
+  );
 
   // 设置写回：有效值写 Global 并立即应用；无效值只回 settingsResult，不写配置。
   const updatesBefore = configUpdates.length;
@@ -915,19 +926,67 @@ function createHarness(pollIntervalMs = 10) {
   for (const action of CONTROL_PANEL_ACTIONS) {
     const callsBefore = controller.calls.length;
     const statesBefore = stateFrames(panel).length;
-    panel.fireMessage({ type: "action", action });
+    const requestId = `action-${action}`;
+    panel.fireMessage({ type: "action", action, requestId });
     if (action === "showLogs") {
-      await waitFor(() => executedCommands.includes("dshChat.showLogs") && stateFrames(panel).length > statesBefore, `动作 ${action} 接线`);
+      await waitFor(
+        () =>
+          executedCommands.includes("dshChat.showLogs") &&
+          stateFrames(panel).slice(statesBefore).some((m) => m.requestId === requestId),
+        `动作 ${action} 接线`,
+      );
     } else {
       await waitFor(
-        () => controller.calls.length > callsBefore && controller.calls.at(-1) === expected[action] && stateFrames(panel).length > statesBefore,
+        () =>
+          controller.calls.length > callsBefore &&
+          controller.calls.at(-1) === expected[action] &&
+          stateFrames(panel).slice(statesBefore).some((m) => m.requestId === requestId),
         `动作 ${action} 接线`,
       );
     }
+    const actionFrames = stateFrames(panel).slice(statesBefore);
+    assert.strictEqual(actionFrames.filter((m) => m.requestId === requestId).length, 1, `动作 ${action} 只由最终回帧携带 requestId`);
+    const finalIndex = actionFrames.findIndex((m) => m.requestId === requestId);
+    assert.ok(finalIndex >= 0, `动作 ${action} 最终回帧存在`);
+    assert.ok(actionFrames.slice(0, finalIndex).every((m) => m.requestId === undefined), `动作 ${action} 之前的普通帧不带 requestId`);
   }
   assert.strictEqual(informationMessages.length, 0, "宿主不因面板动作弹信息提示（成功/取消/无权均由控制器处理）");
   assert.strictEqual(nativeErrors.length, 0, "宿主不因面板动作弹错误提示");
   assert.strictEqual(controller.refreshes, 2, "动作不触发强制探测");
+
+  // 动作抛异常也走 finally 回帧，并带回原 requestId 让面板结算等待。
+  {
+    const originalConnectExternal = controller.connectExternal;
+    controller.connectExternal = async () => {
+      controller.calls.push("connectExternalThrows");
+      throw new Error("simulated action failure");
+    };
+    try {
+      const statesBeforeError = stateFrames(panel).length;
+      panel.fireMessage({ type: "action", action: "connectExternal", requestId: "action-error" });
+      await waitFor(
+        () => stateFrames(panel).slice(statesBeforeError).some((m) => m.requestId === "action-error"),
+        "动作异常仍以最终回帧结算",
+      );
+      const errorFrames = stateFrames(panel).slice(statesBeforeError).filter((m) => m.requestId === "action-error");
+      assert.strictEqual(errorFrames.length, 1, "动作异常只回一帧带 requestId 的 state");
+      assert.ok(
+        harness.logs.some((line) => line.includes("connectExternal") && line.includes("simulated action failure")),
+        "动作异常留在宿主日志",
+      );
+    } finally {
+      controller.connectExternal = originalConnectExternal;
+    }
+  }
+
+  // 兼容未携带 requestId 的旧请求：仍回整份 state，但不伪造请求标识。
+  {
+    const statesBeforeNoId = stateFrames(panel).length;
+    panel.fireMessage({ type: "action", action: "openDesktop" });
+    await waitFor(() => stateFrames(panel).length > statesBeforeNoId, "无 requestId 的动作仍回帧");
+    const noIdFrame = stateFrames(panel).slice(statesBeforeNoId).at(-1)!;
+    assert.strictEqual(noIdFrame.requestId, undefined, "未携带 requestId 的动作不回填标识");
+  }
 
   const callsBeforeInvalidAction = controller.calls.length;
   const statesBeforeInvalidAction = stateFrames(panel).length;
@@ -1124,7 +1183,7 @@ function createHarness(pollIntervalMs = 10) {
   const manualEntered = new Promise<void>((resolve) => {
     markEntered = resolve;
   });
-  panel.fireMessage({ type: "refresh" });
+  panel.fireMessage({ type: "refresh", requestId: "manual-refresh" });
   await manualEntered;
   await waitFor(
     () =>
@@ -1133,11 +1192,17 @@ function createHarness(pollIntervalMs = 10) {
         .some((m) => (m.state as any).capabilities.externalState === "checking"),
     "手动刷新复核中回 checking",
   );
+  const manualChecking = stateFrames(panel)
+    .slice(framesBeforeManual)
+    .find((m) => (m.state as any).capabilities.externalState === "checking");
+  assert.strictEqual(manualChecking?.requestId, undefined, "复核开始（checking）帧不带 requestId");
   releaseRefresh!();
   await waitFor(
-    () => (stateFrames(panel).at(-1)!.state as any).capabilities.externalState === "available",
-    "手动刷新结束后回真实状态",
+    () => stateFrames(panel).slice(framesBeforeManual).some((m) => m.requestId === "manual-refresh"),
+    "手动刷新结束后以最终回帧结算",
   );
+  const manualFinal = stateFrames(panel).slice(framesBeforeManual).find((m) => m.requestId === "manual-refresh")!;
+  assert.strictEqual((manualFinal.state as any).capabilities.externalState, "available", "手动刷新最终回帧是复核后的真实状态");
   assert.strictEqual(controller.refreshes, 2, "打开与手动刷新各复核一次");
 
   // 普通动作忙（live.busy）且没有只读复核时，不把外部展示态说成 checking。

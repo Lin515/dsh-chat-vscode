@@ -71,6 +71,21 @@ const INITIAL_LOCALE: Locale = normalizeLocale(
   typeof navigator !== "undefined" ? navigator.language : undefined,
 );
 
+let requestScope: string | undefined;
+let requestSequence = 0;
+
+/** 页面级唯一的请求标识：页面重开后，旧页面的过期回帧不会与新请求重合。 */
+function nextRequestId(): string {
+  if (requestScope === undefined) {
+    requestScope =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+  requestSequence += 1;
+  return `${requestScope}:${requestSequence}`;
+}
+
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 interface Notice {
@@ -349,6 +364,9 @@ export function App() {
   const previousSettingsRef = useRef<ControlPanelViewState["settings"] | null>(null);
   const refreshTimerRef = useRef<number | undefined>(undefined);
   const actionTimerRef = useRef<number | undefined>(undefined);
+  const refreshRequestIdRef = useRef<string | null>(null);
+  const actionRequestIdRef = useRef<string | null>(null);
+  const pendingActionRef = useRef<ControlPanelAction | null>(null);
   const copyTimerRef = useRef<number | undefined>(undefined);
   const flashTimerRef = useRef<number | undefined>(undefined);
   const diagnosticsRef = useRef<HTMLElement | null>(null);
@@ -374,11 +392,21 @@ export function App() {
         setState(next);
         setLocale(next.language);
 
-        // 请求已有回帧：结束本地刷新 / 动作等待态。
-        clearTimer(refreshTimerRef);
-        setRefreshing(false);
-        clearTimer(actionTimerRef);
-        setPendingAction(null);
+        // 只有对应请求的最终 state 回帧才结束本地等待态；普通快照、复核开始、
+        // 写设置、其它请求与过期回帧都不结算当前刷新 / 动作。
+        if (message.requestId !== undefined) {
+          if (refreshRequestIdRef.current === message.requestId) {
+            refreshRequestIdRef.current = null;
+            clearTimer(refreshTimerRef);
+            setRefreshing(false);
+          }
+          if (actionRequestIdRef.current === message.requestId) {
+            actionRequestIdRef.current = null;
+            pendingActionRef.current = null;
+            clearTimer(actionTimerRef);
+            setPendingAction(null);
+          }
+        }
 
         // 已保存的字段在下一份宿主状态到达后结算：撤销草稿、清掉接受态，显示宿主值。
         // 不能拿 sent === next.settings[key] 作唯一判据：含令牌的设置经宿主脱敏后，
@@ -478,6 +506,9 @@ export function App() {
       clearTimer(actionTimerRef);
       clearTimer(copyTimerRef);
       clearTimer(flashTimerRef);
+      refreshRequestIdRef.current = null;
+      actionRequestIdRef.current = null;
+      pendingActionRef.current = null;
     };
     // announce 用 ref 与 setState，引用稳定；订阅只建一次。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -559,23 +590,43 @@ export function App() {
   const settings = state.settings;
   const saving = savingKeys.length > 0;
   const locked = actionsLocked(state, pendingAction !== null);
+  const disconnectDisabled = pendingAction === "stopReconnect";
   const dirtyKeys = analysis?.dirty ?? [];
   const invalidCount = analysis ? Object.keys(analysis.invalid).length : 0;
 
   const refresh = () => {
-    if (refreshing) return;
+    if (refreshRequestIdRef.current !== null) return;
+    const requestId = nextRequestId();
+    refreshRequestIdRef.current = requestId;
     setRefreshing(true);
-    postPanel({ type: "refresh" });
     clearTimer(refreshTimerRef);
-    refreshTimerRef.current = window.setTimeout(() => setRefreshing(false), 20000);
+    refreshTimerRef.current = window.setTimeout(() => {
+      if (refreshRequestIdRef.current !== requestId) return;
+      refreshRequestIdRef.current = null;
+      refreshTimerRef.current = undefined;
+      setRefreshing(false);
+    }, 20000);
+    postPanel({ type: "refresh", requestId });
   };
 
   const runAction = (action: ControlPanelAction) => {
-    if (pendingAction) return;
+    const current = pendingActionRef.current;
+    // 断开/停止连接可以覆盖仍在等待的其它动作；已经在断开时禁止重复发送。
+    if (current === "stopReconnect") return;
+    if (current !== null && action !== "stopReconnect") return;
+    const requestId = nextRequestId();
+    actionRequestIdRef.current = requestId;
+    pendingActionRef.current = action;
     setPendingAction(action);
-    postPanel({ type: "action", action });
     clearTimer(actionTimerRef);
-    actionTimerRef.current = window.setTimeout(() => setPendingAction(null), 30000);
+    actionTimerRef.current = window.setTimeout(() => {
+      if (actionRequestIdRef.current !== requestId) return;
+      actionRequestIdRef.current = null;
+      pendingActionRef.current = null;
+      actionTimerRef.current = undefined;
+      setPendingAction(null);
+    }, 30000);
+    postPanel({ type: "action", action, requestId });
   };
 
   const changeField = (key: ControlPanelSettingKey, value: SettingDraftValue) => {
@@ -846,7 +897,7 @@ export function App() {
                   <ActionButton
                     variant="secondary"
                     onClick={() => runAction("stopReconnect")}
-                    disabled={pendingAction !== null}
+                    disabled={disconnectDisabled}
                     title={texts.controlPanelDisconnectHint}
                     icon={<IconPlug size={14} />}
                   >
@@ -857,7 +908,7 @@ export function App() {
                   <ActionButton
                     variant="secondary"
                     onClick={() => runAction("stopReconnect")}
-                    disabled={pendingAction !== null}
+                    disabled={disconnectDisabled}
                     title={texts.controlPanelDisconnectHint}
                     icon={<IconPlug size={14} />}
                   >
@@ -989,7 +1040,7 @@ export function App() {
                     <ActionButton
                       variant="primary"
                       onClick={() => runAction("stopReconnect")}
-                      disabled={pendingAction !== null}
+                      disabled={disconnectDisabled}
                       title={texts.controlPanelDisconnectHint}
                       icon={<IconPlug size={14} />}
                     >
@@ -1061,7 +1112,7 @@ export function App() {
                     <ActionButton
                       variant="primary"
                       onClick={() => runAction("stopReconnect")}
-                      disabled={pendingAction !== null}
+                      disabled={disconnectDisabled}
                       title={texts.controlPanelDisconnectHint}
                       icon={<IconPlug size={14} />}
                     >
@@ -1154,8 +1205,7 @@ export function App() {
                 const descId = inputId + "-desc";
                 const errorId = inputId + "-error";
                 const describedBy = errorText ? descId + " " + errorId : descId;
-                const shortcutLocked = pendingAction !== null ||
-                  (shortcut !== null && shortcut.action !== "stopReconnect" && live.busy);
+                const shortcutLocked = shortcut?.action === "stopReconnect" ? disconnectDisabled : locked;
                 return (
                   <div
                     className={"cp-field" + (errorText ? " is-invalid" : "") + (booleanField ? " cp-field-toggle" : "")}

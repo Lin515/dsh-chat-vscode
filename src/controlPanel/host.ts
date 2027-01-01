@@ -122,7 +122,7 @@ export class ControlPanelHost implements vscode.Disposable {
       }
       this.deliverPendingFocus();
       // 打开/带前是显式复核点：只读重查归属与两轴，不启动、不切换、不接管。
-      void this.refreshAndPush(true);
+      void this.refreshAndPush();
       return this.panel;
     }
     const panel = vscode.window.createWebviewPanel(
@@ -246,12 +246,15 @@ export class ControlPanelHost implements vscode.Disposable {
     this.post({ type: "state", state });
   }
 
-  /** 显式回帧（ready / refresh / action 结算 / 写设置后）：即便内容没变也发。 */
-  private pushState(): void {
+  /**
+   * 显式回帧（ready / refresh / action 结算 / 写设置后）：即便内容没变也发。
+   * 只有 `refresh` / `action` 的最终回帧才携带对应请求的 `requestId`。
+   */
+  private pushState(requestId?: string): void {
     if (this.disposed || !this.panel || !this.ready) return;
     const state = this.buildState();
     this.lastKey = JSON.stringify(state);
-    this.post({ type: "state", state });
+    this.post({ type: "state", state, ...(requestId === undefined ? {} : { requestId }) });
   }
 
   private buildState(): ControlPanelViewState {
@@ -283,20 +286,31 @@ export class ControlPanelHost implements vscode.Disposable {
 
   private async handleMessage(raw: unknown): Promise<void> {
     if (this.disposed || typeof raw !== "object" || raw === null) return;
-    const message = raw as { type?: unknown; key?: unknown; value?: unknown; action?: unknown };
+    const message = raw as {
+      type?: unknown;
+      key?: unknown;
+      value?: unknown;
+      action?: unknown;
+      requestId?: unknown;
+    };
     if (typeof message.type !== "string") return;
+    // 请求标识只原样回传，不参与任何连接或配置决策；非法形状当作未携带。
+    const requestId =
+      typeof message.requestId === "string" && message.requestId.length > 0 && message.requestId.length <= 128
+        ? message.requestId
+        : undefined;
     switch (message.type) {
       case "ready":
         await this.onReady();
         break;
       case "refresh":
-        await this.refreshAndPush();
+        await this.refreshAndPush(requestId);
         break;
       case "setSetting":
         await this.onSetSetting(message.key, message.value);
         break;
       case "action":
-        await this.onAction(message.action);
+        await this.onAction(message.action, requestId);
         break;
       case "copyDiagnostics":
         await this.onCopyDiagnostics();
@@ -343,22 +357,21 @@ export class ControlPanelHost implements vscode.Disposable {
         .finally(() => {
           this.rechecking = undefined;
         });
-      // 复核一开始就让面板看到 checking（只读、便宜），别让它在结算前拿旧事实启用按钮。
+      // 复核开始即更新只读状态，保留断开入口，不按旧的探测结论启用连接。
       this.pushIfChanged(false);
     }
     await this.rechecking;
   }
 
   /**
-   * 复核并回帧。`force` 缺省为 true：契约要求 refresh（与打开/动作结算）后必须回一帧
-   * state，面板靠它结束等待，即便内容没变。
+   * 复核并回帧：契约要求 refresh（与打开/动作结算）后必须回一帧 state，即便内容没变；
+   * `requestId` 只在对应 refresh 请求的最终回帧带上，面板靠它精确结束等待。
    */
-  private async refreshAndPush(force = true): Promise<void> {
+  private async refreshAndPush(requestId?: string): Promise<void> {
     await this.recheck();
     if (this.disposed || !this.panel) return;
     this.logTail = this.readLogTail();
-    if (force) this.pushState();
-    else this.pushIfChanged(false);
+    this.pushState(requestId);
   }
 
   private async onSetSetting(rawKey: unknown, rawValue: unknown): Promise<void> {
@@ -437,7 +450,7 @@ export class ControlPanelHost implements vscode.Disposable {
     await config.update(key, value, vscode.ConfigurationTarget.Global);
   }
 
-  private async onAction(rawAction: unknown): Promise<void> {
+  private async onAction(rawAction: unknown, requestId?: string): Promise<void> {
     if (
       typeof rawAction !== "string" ||
       !(CONTROL_PANEL_ACTIONS as readonly string[]).includes(rawAction)
@@ -491,7 +504,7 @@ export class ControlPanelHost implements vscode.Disposable {
     } finally {
       if (!this.disposed && this.panel) {
         this.logTail = this.readLogTail();
-        this.pushState();
+        this.pushState(requestId);
       }
     }
   }
