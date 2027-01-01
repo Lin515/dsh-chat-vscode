@@ -112,6 +112,7 @@ function view(input: {
     assert.deepStrictEqual(validateDraftValue("supervisorIdleSec", bad), { ok: false, reason: "idle" }, bad);
   }
   assert.deepStrictEqual(validateDraftValue("command", "  dsh web  "), { ok: true, value: "dsh web" });
+  assert.deepStrictEqual(validateDraftValue("command", "a\r\nb"), { ok: false, reason: "line" });
   assert.deepStrictEqual(validateDraftValue("url", "a\nb"), { ok: false, reason: "line" });
   assert.deepStrictEqual(validateDraftValue("desktopExecutable", "a\u0000b"), { ok: false, reason: "line" });
   assert.deepStrictEqual(validateDraftValue("command", 42), { ok: false, reason: "type" });

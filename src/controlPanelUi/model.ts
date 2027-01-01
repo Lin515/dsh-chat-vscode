@@ -5,6 +5,7 @@ import type {
   ControlPanelSettings,
   ControlPanelViewState,
 } from "../shared/controlPanel";
+import { IDLE_SEC_MAX, IDLE_SEC_MIN, isMultiline } from "../shared/serviceSettings";
 
 /**
  * 控制面板的纯界面模型：草稿与原生设置的比较、逐字段校验、待生效项的
@@ -18,18 +19,9 @@ import type {
 export type SettingDraftValue = string | boolean;
 export type ControlPanelDraft = Partial<Record<ControlPanelSettingKey, SettingDraftValue>>;
 
-export const BOOLEAN_SETTING_KEYS: readonly ControlPanelSettingKey[] = [
-  "autoConnect",
-  "trustSystemCertificates",
-];
-
-export const TEXT_SETTING_KEYS: readonly ControlPanelSettingKey[] = [
-  "command",
-  "url",
-  "desktopExecutable",
-  "internalCaFile",
-  "externalCaFile",
-];
+export function isBooleanSetting(key: ControlPanelSettingKey): key is "autoConnect" | "trustSystemCertificates" {
+  return key === "autoConnect" || key === "trustSystemCertificates";
+}
 
 /** 待生效项在界面上的快捷操作 id（决定按钮文案；动作本身仍是 ControlPanelAction）。 */
 export type PendingShortcutId =
@@ -46,13 +38,7 @@ export interface PendingShortcut {
   action: ControlPanelAction;
 }
 
-export type PendingSettingKey =
-  | "command"
-  | "url"
-  | "desktopExecutable"
-  | "internalCaFile"
-  | "externalCaFile"
-  | "trustSystemCertificates";
+export type PendingSettingKey = keyof ControlPanelViewState["pending"];
 
 export type SettingInvalidReason = "type" | "idle" | "line";
 
@@ -68,16 +54,8 @@ export function hostDraftValue(
   settings: ControlPanelSettings,
   key: ControlPanelSettingKey,
 ): SettingDraftValue {
-  switch (key) {
-    case "autoConnect":
-      return settings.autoConnect;
-    case "trustSystemCertificates":
-      return settings.trustSystemCertificates;
-    case "supervisorIdleSec":
-      return String(settings.supervisorIdleSec);
-    default:
-      return settings[key];
-  }
+  const value = settings[key];
+  return typeof value === "boolean" ? value : String(value);
 }
 
 /** 某个字段此刻显示的值：优先用户的草稿，否则跟随宿主设置。 */
@@ -116,7 +94,7 @@ export function validateDraftValue(
   key: ControlPanelSettingKey,
   draftValue: SettingDraftValue,
 ): SettingValidation {
-  if (key === "autoConnect" || key === "trustSystemCertificates") {
+  if (isBooleanSetting(key)) {
     if (typeof draftValue !== "boolean") return { ok: false, reason: "type" };
     return { ok: true, value: draftValue };
   }
@@ -125,11 +103,11 @@ export function validateDraftValue(
     const trimmed = draftValue.trim();
     if (!/^[0-9]+$/.test(trimmed)) return { ok: false, reason: "idle" };
     const seconds = Number(trimmed);
-    if (!Number.isSafeInteger(seconds) || seconds < 5 || seconds > 600) return { ok: false, reason: "idle" };
+    if (!Number.isSafeInteger(seconds) || seconds < IDLE_SEC_MIN || seconds > IDLE_SEC_MAX) return { ok: false, reason: "idle" };
     return { ok: true, value: seconds };
   }
   if (typeof draftValue !== "string") return { ok: false, reason: "type" };
-  if (/[\r\n\u0000]/.test(draftValue)) return { ok: false, reason: "line" };
+  if (isMultiline(draftValue) || draftValue.includes("\u0000")) return { ok: false, reason: "line" };
   return { ok: true, value: draftValue.trim() };
 }
 

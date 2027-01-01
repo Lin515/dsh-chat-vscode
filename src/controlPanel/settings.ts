@@ -12,6 +12,7 @@
  */
 import { isAbsolute } from "node:path";
 import { IDLE_SEC_DEFAULT, IDLE_SEC_MAX, IDLE_SEC_MIN } from "../dsh/supervisorProtocol";
+import { isMultiline } from "../shared/serviceSettings";
 import type { ServiceSettings } from "../dsh/supervisorManager";
 import {
   CONTROL_PANEL_SETTING_KEYS,
@@ -104,13 +105,10 @@ export type SettingValidation =
 const MAX_URL_LENGTH = 2048;
 const MAX_PATH_LENGTH = 4096;
 const MAX_COMMAND_LENGTH = 8192;
-/** 除命令外的文本设置：控制字符没有合法用途（命令保留换行/制表符，只拒绝 NUL）。 */
+/** 地址和路径拒绝所有控制字符；启动命令允许行内制表符。 */
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
-/**
- * 校验面板提交的一项设置。通过时返回**将要写入的值**（路径与地址去掉首尾空白；
- * 命令原样保留，因为它按 shell 语义执行，不能替用户改字节）。
- */
+/** 校验面板提交的一项设置，文本去掉首尾空白后写回。 */
 export function validateControlPanelSetting(key: unknown, value: unknown): SettingValidation {
   if (!isControlPanelSettingKey(key)) return { ok: false, code: "unknownSetting" };
   switch (key) {
@@ -130,8 +128,8 @@ export function validateControlPanelSetting(key: unknown, value: unknown): Setti
     case "command": {
       if (typeof value !== "string") return { ok: false, code: "invalidType" };
       if (value.length > MAX_COMMAND_LENGTH) return { ok: false, code: "tooLong" };
-      if (value.includes("\u0000")) return { ok: false, code: "controlCharacter" };
-      return { ok: true, value };
+      if (isMultiline(value) || value.includes("\u0000")) return { ok: false, code: "controlCharacter" };
+      return { ok: true, value: value.trim() };
     }
     case "url": {
       if (typeof value !== "string") return { ok: false, code: "invalidType" };

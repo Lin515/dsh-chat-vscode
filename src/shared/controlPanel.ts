@@ -125,6 +125,8 @@ export type ControlPanelExternalState = (typeof CONTROL_PANEL_EXTERNAL_STATES)[n
  */
 export interface ControlPanelCapabilities {
   internalConfigured: boolean;
+  /** 原生命令含换行；只能在原生设置中编辑，面板不下发命令内容。 */
+  commandMultiline?: boolean;
   externalConfigured: boolean;
   desktopConfigured: boolean;
   internalControlled: boolean;

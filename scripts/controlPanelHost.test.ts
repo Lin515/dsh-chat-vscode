@@ -203,7 +203,9 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   bad("supervisorIdleSec", Number.NaN, "invalidType", "空闲阈值 NaN");
 
   ok("command", "", "", "空命令");
-  ok("command", "  dsh web --port 0  ", "  dsh web --port 0  ", "命令原样保留（不替用户改字节）");
+  ok("command", "  dsh web --port 0  ", "dsh web --port 0", "面板命令去首尾空白");
+  bad("command", "a\nb", "controlCharacter", "命令换行");
+  bad("command", "a\rb", "controlCharacter", "命令回车");
   bad("command", 5, "invalidType", "命令数字");
   bad("command", "x\u0000y", "controlCharacter", "命令 NUL");
   bad("command", "x".repeat(8193), "tooLong", "命令过长");
@@ -788,7 +790,14 @@ function createHarness(pollIntervalMs = 10) {
     () => stateFrames(panel).some((m) => (m.state as any).settings.supervisorIdleSec === 42),
     "设置写回后推新 state",
   );
-
+  const original = 'dsh web --token "MULTILINE\r\nSECRET"';
+  setTestConfigValue("command", original);
+  await waitFor(() => (stateFrames(panel).at(-1)!.state as any).capabilities.commandMultiline === true, "原生多行标志不受脱敏影响");
+  assert.strictEqual((stateFrames(panel).at(-1)!.state as any).settings.command, "", "多行命令不下发");
+  panel.fireMessage({ type: "setSetting", key: "command", value: "stale draft" });
+  await waitFor(() => results(panel, "settingsResult").some((r) => r.key === "command" && r.code === "invalid"), "原生命令已改多行，拒绝旧草稿");
+  assert.strictEqual(vscode.workspace.getConfiguration("dshChat").get("command"), original);
+  setTestConfigValue("command", "dsh web");
   const updatesBeforeInvalid = configUpdates.length;
   panel.fireMessage({ type: "setSetting", key: "url", value: "ftp://example.test" });
   await waitFor(

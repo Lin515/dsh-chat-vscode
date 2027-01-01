@@ -31,6 +31,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { dshHome } from "./dshLocks";
+import { IDLE_SEC_MAX, IDLE_SEC_MIN } from "../shared/serviceSettings";
 
 /** 会合文件格式版本。字段不兼容时整份当"没有"。 */
 export const STATE_VERSION = 1;
@@ -74,9 +75,7 @@ export function generationOf(state: Pick<SupervisorState, "supervisorPid" | "sta
   return `${state.supervisorPid}@${state.startedAt}`;
 }
 
-/** 空闲阈值的允许范围（秒）：下限 5 是因为窗口重载的空档实测就有 2~5 秒。 */
-export const IDLE_SEC_MIN = 5;
-export const IDLE_SEC_MAX = 600;
+export { IDLE_SEC_MAX, IDLE_SEC_MIN };
 /** 空闲阈值默认值（秒）。用户 2026-09-13 定：默认 10、可配。 */
 export const IDLE_SEC_DEFAULT = 10;
 /** socket 上的保活间隔（毫秒）。 */

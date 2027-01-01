@@ -8,6 +8,7 @@
  * - 诊断只收脱敏后的值：`redactSecrets` 与管理器日志同源，**不包含启动命令原文**。
  */
 import { redactSecrets } from "../dsh/supervisorManager";
+import { isMultiline } from "../shared/serviceSettings";
 import type {
   ControlPanelCapabilities,
   ControlPanelDiagnostics,
@@ -72,7 +73,7 @@ export function redactControlPanelSettings(
 ): ReturnType<typeof readControlPanelSettings> {
   return {
     ...settings,
-    command: redactPanelText(settings.command),
+    command: isMultiline(settings.command) ? "" : redactPanelText(settings.command),
     url: redactPanelText(settings.url),
     desktopExecutable: redactPanelText(settings.desktopExecutable),
     internalCaFile: redactPanelText(settings.internalCaFile),
@@ -175,6 +176,7 @@ export function capabilitiesOf(
   const canOpenDesktop = desktopConfigured;
   return {
     internalConfigured,
+    ...(isMultiline(settings.command) ? { commandMultiline: true } : {}),
     externalConfigured,
     desktopConfigured,
     internalControlled,

@@ -221,6 +221,26 @@ export async function run(): Promise<{ checks: number }> {
 
     // 保存：原位编辑、宿主推送保留草稿、载入最新、成功与失败、非法数字。
     await hostMessage({ type: "state", state: stateOf("internal-connected") });
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "first\r\nsecond" } });
+    flushSync(() => input("command").dispatchEvent(paste));
+    await settle();
+    check(paste.defaultPrevented && host.textContent?.includes(zh.controlPanelSettingInvalidLine) === true, "拒绝多行粘贴，不自动拼接");
+    await setInput(input("command"), "unsaved single line");
+    const multiline = stateOf("multiline-command");
+    await hostMessage({ type: "state", state: multiline });
+    check(input("command").disabled && input("command").value === "", "原生命令变为多行后禁用编辑");
+    check(field("command").textContent?.includes(zh.controlPanelSettingCommandMultiline) === true, "引导在原生设置中编辑多行命令");
+    check(buttonIn(host, zh.controlPanelSave).disabled, "多行命令不提交旧草稿");
+    await setInput(input("supervisorIdleSec"), "47");
+    posted.length = 0;
+    await click(buttonIn(host, zh.controlPanelSave));
+    const otherOnly = posted.filter((frame) => frame.type === "setSetting");
+    check(otherOnly.length === 1 && otherOnly[0]?.key === "supervisorIdleSec", "保存其他设置不覆盖原生多行命令");
+    await hostMessage({ type: "settingsResult", ok: true, key: "supervisorIdleSec" });
+    await hostMessage({ type: "state", state: stateOf("internal-connected") });
+    await click(buttonIn(host, zh.controlPanelDiscard));
+
     const commandInput = input("command");
     await setInput(commandInput, "dsh web --port 0 --from-panel");
     check(field("command").textContent?.includes(zh.controlPanelUnsaved) === true, "修改字段显示未保存");

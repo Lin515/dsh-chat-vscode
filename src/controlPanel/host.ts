@@ -9,6 +9,7 @@
  */
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
+import { isMultiline } from "../shared/serviceSettings";
 import {
   CONTROL_PANEL_ACTIONS,
   CONTROL_PANEL_SETTING_SCOPES,
@@ -386,6 +387,11 @@ export class ControlPanelHost implements vscode.Disposable {
       return;
     }
     try {
+      // 草稿创建后原生命令可能已改为多行；写入前再检查原文，不能信任页面状态。
+      if (key === "command" && isMultiline(this.options.config().get<string>(key) ?? "")) {
+        this.post({ type: "settingsResult", ok: false, key, code: "invalid" });
+        return;
+      }
       await this.writeSetting(key, validation.value);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

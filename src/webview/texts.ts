@@ -1084,6 +1084,7 @@ export interface Texts {
   controlPanelSettingAutoConnectDesc: string;
   controlPanelSettingCommand: string;
   controlPanelSettingCommandDesc: string;
+  controlPanelSettingCommandMultiline: string;
   controlPanelSettingUrl: string;
   controlPanelSettingUrlDesc: string;
   controlPanelSettingDesktopExecutable: string;

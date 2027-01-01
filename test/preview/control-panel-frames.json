@@ -4,6 +4,7 @@
   "scenarios": [
     "internal-connected",
     "internal-connected-external-available",
+    "multiline-command",
     "pending-command",
     "internal-no-control",
     "external-occupied",
@@ -257,6 +258,108 @@
           "logPath": "preview/supervisor.log",
           "extensionLogChannel": "DSH Chat",
           "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "en"
+      }
+    },
+    "multiline-command": {
+      "zh": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "",
+          "url": "",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "commandMultiline": true,
+          "externalConfigured": false,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "",
+          "url": "",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "commandMultiline": true,
+          "externalConfigured": false,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
         },
         "language": "en"
       }

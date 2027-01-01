@@ -19,6 +19,7 @@ import {
   type ControlPanelTarget,
   type ControlPanelViewState,
 } from "../shared/controlPanel";
+import { IDLE_SEC_MAX, IDLE_SEC_MIN, isMultiline } from "../shared/serviceSettings";
 import { dictionaryFor, normalizeLocale, type Locale, type Texts } from "../webview/texts";
 import {
   IconAlert,
@@ -42,13 +43,13 @@ import {
   externalCardState,
   fieldValue,
   internalCardStatus,
+  isBooleanSetting,
   isDraftDirty,
   pendingShortcut,
   validateDraftValue,
   withDraft,
   withoutDraft,
   type ControlPanelDraft,
-  type PendingSettingKey,
   type PendingShortcutId,
   type SettingDraftValue,
   type SettingInvalidReason,
@@ -69,15 +70,6 @@ import {
 const INITIAL_LOCALE: Locale = normalizeLocale(
   typeof navigator !== "undefined" ? navigator.language : undefined,
 );
-
-const PENDING_KEYS: Partial<Record<ControlPanelSettingKey, PendingSettingKey>> = {
-  command: "command",
-  url: "url",
-  desktopExecutable: "desktopExecutable",
-  internalCaFile: "internalCaFile",
-  externalCaFile: "externalCaFile",
-  trustSystemCertificates: "trustSystemCertificates",
-};
 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
@@ -186,45 +178,16 @@ function targetIcon(target: ControlPanelTarget | undefined): ReactNode {
   return <IconInfo size={13} />;
 }
 
-function settingLabel(t: Texts, key: ControlPanelSettingKey): string {
+function settingText(t: Texts, key: ControlPanelSettingKey): [label: string, description: string] {
   switch (key) {
-    case "autoConnect":
-      return t.controlPanelSettingAutoConnect;
-    case "command":
-      return t.controlPanelSettingCommand;
-    case "url":
-      return t.controlPanelSettingUrl;
-    case "desktopExecutable":
-      return t.controlPanelSettingDesktopExecutable;
-    case "supervisorIdleSec":
-      return t.controlPanelSettingIdle;
-    case "internalCaFile":
-      return t.controlPanelSettingInternalCa;
-    case "externalCaFile":
-      return t.controlPanelSettingExternalCa;
-    case "trustSystemCertificates":
-      return t.controlPanelSettingTrustSystem;
-  }
-}
-
-function settingDescription(t: Texts, key: ControlPanelSettingKey): string {
-  switch (key) {
-    case "autoConnect":
-      return t.controlPanelSettingAutoConnectDesc;
-    case "command":
-      return t.controlPanelSettingCommandDesc;
-    case "url":
-      return t.controlPanelSettingUrlDesc;
-    case "desktopExecutable":
-      return t.controlPanelSettingDesktopExecutableDesc;
-    case "supervisorIdleSec":
-      return t.controlPanelSettingIdleDesc;
-    case "internalCaFile":
-      return t.controlPanelSettingInternalCaDesc;
-    case "externalCaFile":
-      return t.controlPanelSettingExternalCaDesc;
-    case "trustSystemCertificates":
-      return t.controlPanelSettingTrustSystemDesc;
+    case "autoConnect": return [t.controlPanelSettingAutoConnect, t.controlPanelSettingAutoConnectDesc];
+    case "command": return [t.controlPanelSettingCommand, t.controlPanelSettingCommandDesc];
+    case "url": return [t.controlPanelSettingUrl, t.controlPanelSettingUrlDesc];
+    case "desktopExecutable": return [t.controlPanelSettingDesktopExecutable, t.controlPanelSettingDesktopExecutableDesc];
+    case "supervisorIdleSec": return [t.controlPanelSettingIdle, t.controlPanelSettingIdleDesc];
+    case "internalCaFile": return [t.controlPanelSettingInternalCa, t.controlPanelSettingInternalCaDesc];
+    case "externalCaFile": return [t.controlPanelSettingExternalCa, t.controlPanelSettingExternalCaDesc];
+    case "trustSystemCertificates": return [t.controlPanelSettingTrustSystem, t.controlPanelSettingTrustSystemDesc];
   }
 }
 
@@ -329,21 +292,12 @@ function ownershipLabel(t: Texts, ownership: ControlPanelOwnership | undefined):
 }
 
 function postSetting(key: ControlPanelSettingKey, value: string | number | boolean): void {
-  switch (key) {
-    case "autoConnect":
-    case "trustSystemCertificates":
-      postPanel({ type: "setSetting", key, value: value as boolean });
-      break;
-    case "supervisorIdleSec":
-      postPanel({ type: "setSetting", key, value: value as number });
-      break;
-    case "command":
-    case "url":
-    case "desktopExecutable":
-    case "internalCaFile":
-    case "externalCaFile":
-      postPanel({ type: "setSetting", key, value: value as string });
-      break;
+  if (isBooleanSetting(key)) {
+    postPanel({ type: "setSetting", key, value: value as boolean });
+  } else if (key === "supervisorIdleSec") {
+    postPanel({ type: "setSetting", key, value: value as number });
+  } else {
+    postPanel({ type: "setSetting", key, value: value as string });
   }
 }
 
@@ -571,7 +525,12 @@ export function App() {
   }, [focusTick, loaded]);
 
   const analysis = useMemo(
-    () => (state ? analyzeDraft(state.settings, draft, accepted) : null),
+    () => {
+      if (!state) return null;
+      // 保留编辑中的草稿，但原生多行命令不参与本次校验或提交。
+      const editable = state.capabilities.commandMultiline ? withoutDraft(draft, "command") : draft;
+      return analyzeDraft(state.settings, editable, accepted);
+    },
     [state, draft, accepted],
   );
 
@@ -1169,17 +1128,18 @@ export function App() {
             ) : null}
             <form className="cp-form" onSubmit={onSubmit} noValidate>
               {CONTROL_PANEL_SETTING_KEYS.map((key) => {
-                const booleanField = key === "autoConnect" || key === "trustSystemCertificates";
-                const label = settingLabel(texts, key);
+                const booleanField = isBooleanSetting(key);
+                const [label, description] = settingText(texts, key);
+                const multiline = key === "command" && cap.commandMultiline;
                 const value = fieldValue(settings, draft, key);
                 const scope =
                   CONTROL_PANEL_SETTING_SCOPES[key] === "window"
                     ? texts.controlPanelScopeWindow
                     : texts.controlPanelScopeMachine;
-                const rawDraft = draft[key];
+                const rawDraft = multiline ? undefined : draft[key];
                 const dirty = !accepted[key] && rawDraft !== undefined &&
                   isDraftDirty(key, settings[key], rawDraft);
-                const pendingKey = PENDING_KEYS[key];
+                const pendingKey = key === "autoConnect" || key === "supervisorIdleSec" ? undefined : key;
                 const pending = pendingKey !== undefined ? state.pending[pendingKey] === true : false;
                 const shortcut = pendingKey !== undefined && pending ? pendingShortcut(state, pendingKey) : null;
                 const validation = rawDraft !== undefined ? validateDraftValue(key, rawDraft) : null;
@@ -1232,18 +1192,23 @@ export function App() {
                         id={inputId}
                         className="cp-input"
                         type={key === "supervisorIdleSec" ? "number" : "text"}
-                        value={typeof value === "string" ? value : ""}
+                        value={!multiline && typeof value === "string" ? value : ""}
                         onChange={(event) => changeField(key, event.target.value)}
-                        disabled={saving}
+                        onPaste={(event) => {
+                          if (!isMultiline(event.clipboardData.getData("text/plain"))) return;
+                          event.preventDefault();
+                          announce("error", texts.controlPanelSettingInvalidLine);
+                        }}
+                        disabled={saving || multiline}
                         spellCheck={false}
                         autoComplete="off"
-                        {...(key === "supervisorIdleSec" ? { min: 5, max: 600, step: 1, inputMode: "numeric" as const } : {})}
+                        {...(key === "supervisorIdleSec" ? { min: IDLE_SEC_MIN, max: IDLE_SEC_MAX, step: 1, inputMode: "numeric" as const } : {})}
                         aria-invalid={errorText ? true : undefined}
                         aria-describedby={describedBy}
                       />
                     )}
                     <p className="cp-field-desc" id={descId}>
-                      {settingDescription(texts, key)}
+                      {multiline ? texts.controlPanelSettingCommandMultiline : description}
                     </p>
                     {pending ? (
                       <div className="cp-pending-row">

@@ -1727,8 +1727,12 @@ export const MESSAGES = {
   },
   controlPanelSettingCommand: { zh: "内部启动命令", en: "Internal launch command" },
   controlPanelSettingCommandDesc: {
-    zh: "启动内部 DSH 的完整命令，原样执行，扩展不追加参数。留空表示不使用内部 DSH。下次启动内部 DSH 时生效。",
-    en: "Full command used to start internal DSH, executed as-is with no added arguments. Leave empty to disable internal DSH. Takes effect the next time internal DSH starts.",
+    zh: "输入单行命令，保存时去除首尾空白。扩展不追加参数。留空表示不使用内部 DSH。下次启动内部 DSH 时生效。",
+    en: "Enter a single line. Saving trims surrounding whitespace. The extension adds no arguments. Leave empty to disable internal DSH. Takes effect the next time internal DSH starts.",
+  },
+  controlPanelSettingCommandMultiline: {
+    zh: "当前命令包含多行。请在 VS Code 原生设置中查看或修改，保存其他设置不会更改此命令。",
+    en: "The current command spans multiple lines. View or edit it in VS Code Settings. Saving other settings leaves this command unchanged.",
   },
   controlPanelSettingUrl: { zh: "外部地址", en: "External address" },
   controlPanelSettingUrlDesc: {

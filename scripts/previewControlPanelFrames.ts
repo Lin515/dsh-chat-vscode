@@ -117,6 +117,11 @@ const SPECS: Record<string, ScenarioSpec> = {
     internalAction: "stop",
     logTail: PREVIEW_LOG_TAIL,
   },
+  "multiline-command": {
+    settings: { command: "export SAMPLE=1\ndsh web" },
+    server: {},
+    internalAction: "start",
+  },
   "pending-command": {
     settings: { command: "dsh web --port 0 --updated", url: EXTERNAL_URL },
     live: { connection: "connected", target: "internal", baseUrl: INTERNAL_URL, internalRunning: true },

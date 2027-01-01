@@ -7,6 +7,7 @@
 - `ipc.ts` — 宿主 ↔ webview 的消息协议类型（`HostToWebview` / `WebviewToHost`）。
 - [mediaFeatures.ts](<mediaFeatures.ts>) — 可选语音与推理翻译的能力快照、请求及回帧。
 - [controlPanel.ts](<controlPanel.ts>) — DSH 控制面板的共享契约：`ControlPanelViewState`（live/settings/capabilities/pending/diagnostics/language）、面板双向消息、动作与设置键清单、`CONTROL_PANEL_VIEW_TYPE`；面板界面在 `src/controlPanelUi/`。
+- [serviceSettings.ts](<serviceSettings.ts>) — 守护进程和控制面板共用的空闲阈值范围、单行设置判据。
 - [readingTarget.ts](<readingTarget.ts>) — 朗读和收藏共用的正文与持久消息标识，供轮尾按钮、宿主校验与收藏定位使用。
 - [sessionSearch.ts](<sessionSearch.ts>) — `session/searchStream` 的线形状、查询规范化（trim / 拒 NUL / 500 UTF-16）、严格帧解码与高亮边界、端点缺失判据，以及宿主 → 界面的搜索回帧类型。
 - [workspaceManagement.ts](<workspaceManagement.ts>) — 工作区编辑快照、目录选择、标记 / 撤回加入 VS Code 与保存请求、定向回执和失败分类。
