@@ -104,6 +104,8 @@ export interface ControlPanelViewInput {
   internalAction: "disabled" | "start" | "connect" | "stop";
   remote: boolean;
   language: "zh" | "en";
+  /** 宿主正在做打开/手动的只读复核（`refreshControlPanel`）；普通动作忙不算。 */
+  checking?: boolean;
   /** 已由 `server.logTail()` 脱敏的日志尾部；没有时不带。 */
   logTail?: string;
 }
@@ -120,15 +122,29 @@ export function resolvePanelLanguage(setting: unknown, vscodeLanguage: unknown):
  *
  * F1 的归属与配置分开：`externalIsInternal`（内部曾占外部地址）必须显示成
  * `occupied`，绝不能被「配置了一个可达地址」当成可用外部服务。
+ *
+ * 配置地址与实际连接也分开：`urlPending`（`pendingSettings` 含 `url`）表示当前
+ * 外部连接仍指向旧地址，卡片描述的是新配置地址的真实状态，不能沿用旧连接的
+ * `connected`；新地址留空、被内部占用或需要认证都优先于旧连接。只有未待生效
+ * 的同一配置才保持 `connected`。宿主正在只读复核（`checking`）时显示 `checking`，
+ * 避免面板拿旧事实给出错误按钮。
  */
 export function externalStateOf(
   live: ControlPanelLiveState,
   configured: boolean,
+  options: { urlPending?: boolean; checking?: boolean } = {},
 ): ControlPanelExternalState {
-  if (live.target === "external" && live.connection === "connected") return "connected";
   if (!configured) return "unconfigured";
+  if (options.checking === true) return "checking";
   if (live.externalIsInternal) return "occupied";
   if (live.needsToken) return "needsAuth";
+  if (
+    options.urlPending !== true &&
+    live.target === "external" &&
+    live.connection === "connected"
+  ) {
+    return "connected";
+  }
   if (live.target === "external" && live.connection === "connecting") return "checking";
   return live.externalReachable ? "available" : "unreachable";
 }
@@ -146,6 +162,7 @@ export function capabilitiesOf(
   settings: ReturnType<typeof readControlPanelSettings>,
   internalAction: "disabled" | "start" | "connect" | "stop",
   remote: boolean,
+  options: { urlPending?: boolean; checking?: boolean } = {},
 ): ControlPanelCapabilities {
   const internalConfigured = settings.command.trim().length > 0;
   const externalConfigured = settings.url.trim().length > 0;
@@ -160,7 +177,7 @@ export function capabilitiesOf(
     desktopConfigured,
     internalControlled,
     hasControlForRestart: internalControlled,
-    externalState: externalStateOf(live, externalConfigured),
+    externalState: externalStateOf(live, externalConfigured, options),
     canOpenBrowser,
     canOpenDesktop,
     desktopConnected,
@@ -225,6 +242,7 @@ export function diagnosticsOf(
 /** 一次完整的视图快照（整份替换；面板自行保留未保存的表单编辑）。 */
 export function buildControlPanelViewState(input: ControlPanelViewInput): ControlPanelViewState {
   const settings = readControlPanelSettings(input.reader);
+  const pending = pendingOf(input.server.pendingSettings);
   // live 可能带传输层原始 detail（含登录地址或启动令牌）与实际地址：下发前同样脱敏。
   const live = {
     ...input.live,
@@ -234,8 +252,11 @@ export function buildControlPanelViewState(input: ControlPanelViewInput): Contro
   return {
     live,
     settings: redactControlPanelSettings(settings),
-    capabilities: capabilitiesOf(input.live, settings, input.internalAction, input.remote),
-    pending: pendingOf(input.server.pendingSettings),
+    capabilities: capabilitiesOf(input.live, settings, input.internalAction, input.remote, {
+      urlPending: pending.url,
+      checking: input.checking === true,
+    }),
+    pending,
     diagnostics: diagnosticsOf(input),
     language: input.language,
   };

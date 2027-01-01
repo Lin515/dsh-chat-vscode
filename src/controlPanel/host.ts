@@ -263,6 +263,7 @@ export class ControlPanelHost implements vscode.Disposable {
       remote: typeof vscode.env.remoteName === "string" && vscode.env.remoteName.length > 0,
       language: resolvePanelLanguage(config.get<unknown>("language"), vscode.env.language),
       logTail: this.logTail,
+      checking: this.rechecking !== undefined,
     };
     return buildControlPanelViewState(input);
   }
@@ -341,6 +342,8 @@ export class ControlPanelHost implements vscode.Disposable {
         .finally(() => {
           this.rechecking = undefined;
         });
+      // 复核一开始就让面板看到 checking（只读、便宜），别让它在结算前拿旧事实启用按钮。
+      this.pushIfChanged(false);
     }
     await this.rechecking;
   }

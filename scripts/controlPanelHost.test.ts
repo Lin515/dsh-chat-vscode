@@ -276,6 +276,64 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.strictEqual(externalStateOf(liveState({ externalReachable: true }), true), "available");
   assert.strictEqual(externalStateOf(liveState({ externalReachable: false }), true), "unreachable");
 
+  // 配置与实际分开：实际连着外部 A、地址已改为 B（url 待生效）时按 B 的真实状态展示。
+  const connectedExternal = liveState({
+    connection: "connected",
+    target: "external",
+    baseUrl: "http://127.0.0.1:3080",
+    externalReachable: true,
+  });
+  assert.strictEqual(
+    externalStateOf(connectedExternal, true, { urlPending: true }),
+    "available",
+    "URL 待生效时不把旧外部连接当作新配置已连接",
+  );
+  assert.strictEqual(
+    externalStateOf(connectedExternal, false, { urlPending: true }),
+    "unconfigured",
+    "URL 留空优先于旧外部连接",
+  );
+  assert.strictEqual(
+    externalStateOf({ ...connectedExternal, externalIsInternal: true }, true, { urlPending: true }),
+    "occupied",
+    "新地址被内部占用优先于旧连接",
+  );
+  assert.strictEqual(
+    externalStateOf({ ...connectedExternal, needsToken: true }, true, { urlPending: true }),
+    "needsAuth",
+    "新地址需要认证优先于旧连接",
+  );
+  assert.strictEqual(
+    externalStateOf({ ...connectedExternal, externalReachable: false }, true, { urlPending: true }),
+    "unreachable",
+    "新地址不可达时不沿用旧连接的已连接",
+  );
+  assert.strictEqual(
+    externalStateOf(connectedExternal, true),
+    "connected",
+    "配置与实际相同（URL 未待生效）时保持已连接",
+  );
+  assert.strictEqual(
+    externalStateOf({ ...connectedExternal, externalIsInternal: true }, true),
+    "occupied",
+    "同一配置下内部占用也优先于旧连接",
+  );
+  assert.strictEqual(
+    externalStateOf({ ...connectedExternal, needsToken: true }, true),
+    "needsAuth",
+    "同一配置下需要认证也优先于旧连接",
+  );
+  assert.strictEqual(
+    externalStateOf(connectedExternal, true, { checking: true }),
+    "checking",
+    "打开/刷新复核中显示检测中，即使当前连着外部",
+  );
+  assert.strictEqual(
+    externalStateOf(liveState({ externalReachable: true, busy: true }), true, { checking: false }),
+    "available",
+    "普通动作忙不当作检测中",
+  );
+
   // 能力位：只有 internalAction=stop 才许可停止/重启内部。
   const settings = readControlPanelSettings(reader(configured));
   const stopped = capabilitiesOf(
@@ -404,6 +462,57 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.strictEqual(external.diagnostics.ownership, "external");
   assert.strictEqual(external.capabilities.externalState, "connected");
   assert.strictEqual(external.capabilities.internalControlled, false);
+
+  // 实际连接 A、配置改为 B（url 待生效）：顶部实际连接仍是 A，卡片展示 B 的真实状态。
+  const pendingUrl = buildControlPanelViewState({
+    live: liveState({
+      connection: "connected",
+      target: "external",
+      baseUrl: "http://127.0.0.1:3080",
+      externalReachable: false,
+    }),
+    reader: reader(settingsValues({ url: "http://127.0.0.1:4081" })),
+    server: serverSnapshot({
+      target: "external",
+      ownership: undefined,
+      hostCount: undefined,
+      status: { state: "ready", info: { baseUrl: "http://127.0.0.1:3080", ownership: "external" } },
+      pendingSettings: ["url"],
+    }),
+    internalAction: "disabled",
+    remote: false,
+    language: "en",
+  });
+  assert.strictEqual(pendingUrl.live.connection, "connected", "顶部实际连接摘要保持已连接");
+  assert.strictEqual(pendingUrl.live.baseUrl, "http://127.0.0.1:3080", "实际连接地址仍是旧端点");
+  assert.strictEqual(pendingUrl.pending.url, true, "配置地址待生效");
+  assert.strictEqual(pendingUrl.settings.url, "http://127.0.0.1:4081", "卡片配置地址来自 settings");
+  assert.strictEqual(pendingUrl.capabilities.externalState, "unreachable", "卡片展示新配置地址的真实状态");
+
+  // 同一配置且未在复核时保持已连接；只读复核进行中则显示检测中。
+  const sameUrlInput = {
+    live: liveState({
+      connection: "connected",
+      target: "external",
+      baseUrl: "http://127.0.0.1:3080",
+      externalReachable: true,
+    }),
+    reader: reader(settingsValues({ url: "http://127.0.0.1:3080" })),
+    server: serverSnapshot({ target: "external", pendingSettings: [] }),
+    internalAction: "disabled" as const,
+    remote: false,
+    language: "en" as const,
+  };
+  assert.strictEqual(
+    buildControlPanelViewState(sameUrlInput).capabilities.externalState,
+    "connected",
+    "配置与实际相同保持已连接",
+  );
+  assert.strictEqual(
+    buildControlPanelViewState({ ...sameUrlInput, checking: true }).capabilities.externalState,
+    "checking",
+    "打开/刷新只读复核中透传为检测中",
+  );
 
   // 用户把登录链接/凭据误填进配置：设置预览、live、诊断与整份下发都不得带原文。
   const leakState = buildControlPanelViewState({
@@ -913,6 +1022,96 @@ function createHarness(pollIntervalMs = 10) {
   // 屏幕外新面板（未 ready 前被隐藏）也只在可见后轮询。这里只验证清理。
   harness.host.dispose();
   console.log("controlPanel: 旧诊断命令打开新面板聚焦诊断区 ✓");
+}
+
+// ---------- 8. 打开/刷新复核期间展示 checking；普通动作忙不算 ----------
+{
+  resetTestConfig();
+  for (const [key, value] of Object.entries(settingsValues())) setTestConfigValue(key, value);
+  setTestConfigValue("language", "zh-cn");
+  createdWebviewPanels.length = 0;
+  executedCommands.length = 0;
+  env.remoteName = undefined;
+  env.language = "zh-cn";
+  const controller = new FakeController();
+  controller.live = liveState({ connection: "stopped", externalReachable: true });
+  controller.action = "start";
+  const server = new FakeServer();
+  server.value = serverSnapshot({ pendingSettings: [] });
+  let releaseRefresh: (() => void) | undefined;
+  let markEntered: () => void = () => {};
+  controller.refreshControlPanel = async () => {
+    controller.calls.push("refreshControlPanel");
+    controller.refreshes += 1;
+    await new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+      markEntered();
+    });
+  };
+  const host = new ControlPanelHost({
+    controller,
+    server,
+    config: () => vscode.workspace.getConfiguration("dshChat") as unknown as vscode.WorkspaceConfiguration,
+    extensionUri: vscode.Uri.file(join(tmpdir(), "dsh-chat-ext")),
+    pollIntervalMs: 10,
+  });
+  const panel = host.open() as unknown as FakeWebviewPanel;
+
+  // 打开面板（ready）触发只读复核：复核未结算前外部展示态是 checking，不是旧事实。
+  const readyEntered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  panel.fireMessage({ type: "ready" });
+  await readyEntered;
+  await waitFor(
+    () => stateFrames(panel).some((m) => (m.state as any).capabilities.externalState === "checking"),
+    "打开面板复核中回 checking",
+  );
+  const checkingOnReady = stateFrames(panel).at(-1)!.state as any;
+  assert.strictEqual(checkingOnReady.capabilities.externalState, "checking");
+  assert.strictEqual(checkingOnReady.live.connection, "stopped");
+  assert.strictEqual(checkingOnReady.live.busy, false, "复核中的 checking 不依赖普通动作忙");
+  releaseRefresh!();
+  await waitFor(
+    () => (stateFrames(panel).at(-1)!.state as any).capabilities.externalState === "available",
+    "复核结算后回真实状态",
+  );
+
+  // 手动刷新同样在复核进行中给出 checking。
+  const framesBeforeManual = stateFrames(panel).length;
+  const manualEntered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  panel.fireMessage({ type: "refresh" });
+  await manualEntered;
+  await waitFor(
+    () =>
+      stateFrames(panel)
+        .slice(framesBeforeManual)
+        .some((m) => (m.state as any).capabilities.externalState === "checking"),
+    "手动刷新复核中回 checking",
+  );
+  releaseRefresh!();
+  await waitFor(
+    () => (stateFrames(panel).at(-1)!.state as any).capabilities.externalState === "available",
+    "手动刷新结束后回真实状态",
+  );
+  assert.strictEqual(controller.refreshes, 2, "打开与手动刷新各复核一次");
+
+  // 普通动作忙（live.busy）且没有只读复核时，不把外部展示态说成 checking。
+  controller.live = liveState({
+    connection: "connected",
+    target: "internal",
+    baseUrl: "http://127.0.0.1:4100",
+    internalRunning: true,
+    externalReachable: true,
+    busy: true,
+  });
+  await waitFor(() => (stateFrames(panel).at(-1)!.state as any).live.busy === true, "普通动作忙帧");
+  const busyState = stateFrames(panel).at(-1)!.state as any;
+  assert.strictEqual(busyState.capabilities.externalState, "available", "普通动作忙不当作检测中");
+  host.dispose();
+  console.log("controlPanel: 只读复核期间外部展示态为 checking，普通动作忙不算 ✓");
 }
 
 console.log("\ncontrolPanel: all assertions passed");
