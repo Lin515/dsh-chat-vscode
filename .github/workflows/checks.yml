@@ -36,16 +36,31 @@ jobs:
           cache: npm
 
       - name: 安装依赖
+        id: install
         run: npm ci
 
       - name: 类型检查
         run: npm run typecheck
 
-      # 某一项失败不挡后面的：一次运行就给出三项各自的结论
+      # 安装成功后三项检查独立运行，避免环境准备失败时产生连带报错。
       - name: 断言
-        if: ${{ !cancelled() }}
+        id: tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test
 
       - name: 构建
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
+
+      # 复用 npm test 的产物，只重跑时间敏感的四套断言。Etc/GMT+12 表示 UTC−12。
+      - name: 自动化任务多时区回归
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.tests.outcome == 'success' }}
+        shell: bash
+        run: |
+          failed=0
+          for zone in UTC Asia/Shanghai Pacific/Kiritimati Etc/GMT+12 America/New_York; do
+            echo "::group::TZ=$zone"
+            TZ="$zone" node --test build/schedule{,-editor,-manage,-picker}.test.mjs || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
