@@ -443,6 +443,7 @@ export interface Texts {
   /** 轨迹视图（整页）下那颗按钮的提示：点它回到会话。 */
   backToChat: string;
   /** 后台任务面板 */
+  taskCenter: string;
   jobs: string;
   jobsEmpty: string;
   jobRunning: string;
@@ -565,6 +566,8 @@ export interface Texts {
   scheduleRecordNoPrompt: string;
   scheduleRecordTitle: (occurrence: string, delivered: string) => string;
   /** 视图范围与筛选（同一份全局目录上的两种视图）。 */
+  scheduleScopeLabel: string;
+  scheduleFilterLabel: string;
   scheduleViewSession: string;
   scheduleViewAll: string;
   scheduleFilterAll: string;

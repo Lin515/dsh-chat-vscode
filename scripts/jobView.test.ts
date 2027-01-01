@@ -267,6 +267,8 @@ console.log("endpointAbsent: 只认 404/405 与路由类错误码，瞬时故障
             jobs,
             outputs,
             schedules: [],
+            schedulesStatus: "ready",
+            schedulesCapability: "modern",
             sessions: [],
             dispatch: (action) => {
               actions.push(action);
@@ -276,6 +278,12 @@ console.log("endpointAbsent: 只认 404/405 与路由类错误码，瞬时故障
         ),
       );
     });
+
+    assert.strictEqual(container.querySelector(".schedule-toolbar button")?.textContent, texts.scheduleNew);
+    assert.strictEqual(container.querySelector(".schedule-tabs")?.getAttribute("aria-label"), texts.scheduleScopeLabel);
+    assert.strictEqual(container.querySelector(".schedule-filters")?.getAttribute("aria-label"), texts.scheduleFilterLabel);
+    assert.ok(container.querySelector(".schedule-empty")?.textContent?.includes(texts.scheduleEmptyAll));
+    assert.ok(!container.querySelector(".jobs-empty"), "自动化目录为空不影响已有后台任务");
 
     const row = (heading: string): HTMLElement => {
       const label = [...container.querySelectorAll<HTMLElement>(".job-label")].find(

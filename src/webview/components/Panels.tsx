@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { JobItemView, ScheduleItemView, ChatState, SessionSummaryView } from "../../shared/chat";
-import { IconChevronDown, IconClose, IconJobs, IconStop } from "../icons";
+import { IconChevronDown, IconClose, IconJobs, IconStop, IconTerminal } from "../icons";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import { formatClock, formatDuration } from "./primitives";
 import { CopyButton } from "./CopyButton";
@@ -45,11 +45,10 @@ type JobOutputAction =
   return (
     <>
       <div className="drawer-backdrop" onClick={onClose} />
-      <div className="drawer">
+      <div className="drawer jobs-drawer">
         <div className="drawer-head">
           <span className="drawer-icon">{icon}</span>
-          <span>{title}</span>
-          <span className="spacer" />
+          <span className="jobs-drawer-title">{title}</span>
           <button className="icon-btn" title={texts.close} onClick={onClose}>
             <IconClose size={14} />
           </button>
@@ -297,7 +296,7 @@ export function JobsPanel({
   }, [liveCount]);
 
   return (
-    <Drawer title={texts.jobs} icon={<IconJobs size={14} />} onClose={onClose}>
+    <Drawer title={texts.taskCenter} icon={<IconJobs size={16} />} onClose={onClose}>
       {/* 自动化任务（DSH schedule）排在上面：它们是**持久**的安排，用户打开这个
           抽屉最常问的是「我让模型安排的那些事还在吗」；下面才是会话内正在跑 /
           刚跑完的后台任务。两个分区各自有空态，不合并成一句「什么都没有」。 */}
@@ -315,9 +314,12 @@ export function JobsPanel({
         dispatch={dispatch}
       />
       <div className="panel-section">
-        <div className="panel-section-title">{texts.jobs}</div>
+        <h2 className="panel-section-title">{texts.jobs}</h2>
         {sorted.length === 0 ? (
-          <div className="popover-empty">{texts.jobsEmpty}</div>
+          <div className="jobs-empty">
+            <IconTerminal size={18} />
+            {texts.jobsEmpty}
+          </div>
         ) : (
           sorted.map((job) => {
           const observable = isObservableJob(job);

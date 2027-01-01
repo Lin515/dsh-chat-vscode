@@ -6454,6 +6454,22 @@ textarea.composer-input {
 
 /* ============================ jobs panel ============================ */
 
+.jobs-drawer .drawer-head {
+  flex: none;
+  padding-inline: calc(14 * var(--dp)) calc(8 * var(--dp));
+  color: var(--fg);
+}
+
+.jobs-drawer-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
 .drawer-icon {
   display: inline-flex;
   color: var(--description);
@@ -6462,9 +6478,12 @@ textarea.composer-input {
 .job-row {
   display: flex;
   flex-direction: column;
-  gap: calc(2 * var(--dp));
-  padding: calc(6 * var(--dp)) calc(8 * var(--dp));
-  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  gap: calc(4 * var(--dp));
+  padding: calc(10 * var(--dp));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--node-body-bg);
 }
 
 .job-head {
@@ -6664,43 +6683,80 @@ textarea.composer-input {
 
 /* ============================ 自动化任务分区 ============================ */
 
-/* 抽屉里的分区（自动化任务 / 后台任务）：标题 + 内容，两块之间一条分隔线。
-   两个分区各自渲染自己的空态，所以这里不给整块设最小高度。 */
+/* 两类任务共用内容边线和卡片间距，空态不占满剩余高度。 */
 .panel-section {
   display: flex;
   flex-direction: column;
-  padding: calc(4 * var(--dp)) 0 calc(2 * var(--dp));
+  gap: calc(8 * var(--dp));
+  padding: calc(10 * var(--dp)) calc(8 * var(--dp)) calc(8 * var(--dp));
 }
 
 .panel-section + .panel-section {
   border-top: 1px solid var(--border);
-  margin-top: calc(4 * var(--dp));
 }
 
 .panel-section-title {
-  padding: calc(4 * var(--dp)) calc(8 * var(--dp)) calc(2 * var(--dp));
-  font-size: var(--font-size-2xs);
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-size-sm);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--fg);
+}
+
+.jobs-empty {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--dp));
+  padding: calc(9 * var(--dp));
+  background: var(--node-body-bg);
+  border-radius: var(--radius);
+  font-size: var(--font-size-xs);
+  color: var(--description);
+  overflow-wrap: anywhere;
+}
+
+.jobs-empty > svg {
+  flex: none;
   color: var(--muted);
 }
 
-/* 自动化卡片单独定界，不改变后台命令任务的紧凑行样式。 */
 .schedule-section {
-  gap: calc(6 * var(--dp));
-  min-width: 0;
   container-type: inline-size;
 }
 
+.schedule-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(4 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(4 * var(--dp));
+  font-size: var(--font-size-2xs);
+  color: var(--description);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.schedule-empty > svg {
+  box-sizing: content-box;
+  padding: calc(7 * var(--dp));
+  margin-bottom: calc(5 * var(--dp));
+  border-radius: 50%;
+  color: var(--link);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.schedule-empty > strong {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--fg);
+}
+
 .schedule-row {
-  min-width: 0;
-  margin: 0 calc(8 * var(--dp));
-  padding: calc(10 * var(--dp));
   gap: calc(8 * var(--dp));
-  border: 1px solid var(--border);
-  border-radius: calc(8 * var(--dp));
-  background: var(--editor-bg);
 }
 
 .schedule-row.is-open {
@@ -7251,86 +7307,100 @@ textarea.composer-input {
 
 /* ---------- 自动化任务：视图切换、筛选与编辑表单 ---------- */
 
-/* 工具条：视图切换与新建入口；窄侧栏允许分行，按钮文字本身不折行。 */
+/* 新建与分区标题同行；范围用分段选择，状态用圆角底色。 */
 .schedule-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: calc(6 * var(--dp));
-  padding: calc(2 * var(--dp)) calc(8 * var(--dp));
   min-width: 0;
+}
+
+.schedule-toolbar > .schedule-btn {
+  margin-left: auto;
+  padding-inline: calc(10 * var(--dp));
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: transparent;
+}
+
+.schedule-toolbar > .schedule-btn:not(:disabled):hover {
+  background: var(--primary-hover);
+  border-color: transparent;
 }
 
 .schedule-tabs {
   display: flex;
-  flex: 1 1 auto;
   min-width: 0;
-  padding: calc(2 * var(--dp));
-  gap: calc(2 * var(--dp));
-  border: 1px solid var(--border);
-  border-radius: calc(6 * var(--dp));
+  padding: calc(3 * var(--dp));
+  gap: calc(3 * var(--dp));
+  background: var(--node-body-bg);
+  border-radius: var(--radius);
   overflow: hidden;
 }
 
-/* 工具条右侧的动作（新建）：窄侧栏里被挤到第二行也要完整可见，不许裁掉 */
-.schedule-toolbar > .schedule-btn {
-  flex: 0 0 auto;
-  margin-left: auto;
+/* 单行文字按行盒居中，保留块布局的省略号；分隔线和留白交给外层。 */
+:is(.schedule-tab, .schedule-chip) {
+  display: block;
+  align-content: center;
+  min-width: 0;
+  padding-block: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--description);
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .schedule-tab {
   flex: 1 1 0;
-  min-width: 0;
   min-height: calc(26 * var(--dp));
-  padding: calc(3 * var(--dp)) calc(6 * var(--dp));
-  border: 1px solid transparent;
-  border-radius: calc(4 * var(--dp));
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--font-size-2xs);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
+  padding-inline: calc(6 * var(--dp));
+  font-size: var(--font-size-xs);
+}
+
+.schedule-tab:hover,
+.schedule-chip:hover {
+  color: var(--fg);
+  background: var(--hover);
 }
 
 .schedule-tab.is-on {
-  border-color: var(--border);
-  background: var(--editor-bg);
+  border-color: color-mix(in srgb, var(--fg) 12%, transparent);
+  background: var(--bg);
   color: var(--fg);
+  font-weight: 600;
 }
 
-/* 状态筛选的胶囊：一行横排，放不下就自己换行（不按中文字数布局） */
 .schedule-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: calc(3 * var(--dp));
-  padding: 0 calc(8 * var(--dp)) calc(3 * var(--dp));
+  gap: calc(4 * var(--dp));
+  padding-bottom: calc(6 * var(--dp));
+  border-bottom: 1px solid var(--border);
 }
 
 .schedule-chip {
-  flex: 0 0 auto;
+  max-width: 100%;
   min-height: calc(24 * var(--dp));
-  padding: calc(2 * var(--dp)) calc(8 * var(--dp));
-  border: 1px solid var(--border);
-  border-radius: calc(999 * var(--dp));
-  background: none;
-  color: var(--muted);
-  font: inherit;
+  padding-inline: calc(8 * var(--dp));
   font-size: var(--font-size-2xs);
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .schedule-chip.is-on {
-  border-color: var(--link);
-  background: color-mix(in srgb, var(--link) 12%, transparent);
   color: var(--link);
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  font-weight: 600;
+}
+
+.schedule-chip.is-on:hover {
+  background: color-mix(in srgb, currentColor 18%, transparent);
 }
 
 .schedule-card.is-create {
-  margin: 0 calc(8 * var(--dp)) calc(6 * var(--dp));
+  margin-bottom: calc(6 * var(--dp));
 }
 
 .schedule-editor {
@@ -7379,10 +7449,6 @@ textarea.composer-input {
 }
 
 @container (max-width: calc(300em / 13)) {
-  .schedule-toolbar > .schedule-btn {
-    flex-basis: 100%;
-  }
-
   .schedule-record {
     grid-template-columns: minmax(0, 1fr);
     gap: calc(3 * var(--dp));

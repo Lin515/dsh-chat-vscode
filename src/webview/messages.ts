@@ -961,8 +961,9 @@ export const MESSAGES = {
   trajectory: { zh: "轨迹", en: "Trajectory" },
   trajectoryEmpty: { zh: "本会话还没有工具调用", en: "No tool calls in this session yet" },
   backToChat: { zh: "返回会话", en: "Back to chat" },
+  taskCenter: { zh: "任务中心", en: "Task center" },
   jobs: { zh: "后台任务", en: "Background jobs" },
-  jobsEmpty: { zh: "当前会话没有后台任务", en: "This session has no background jobs" },
+  jobsEmpty: { zh: "本会话暂无后台任务", en: "No background jobs in this session" },
   jobRunning: { zh: "运行中", en: "running" },
   jobStopping: { zh: "正在停止", en: "stopping" },
   jobCompleted: { zh: "已完成", en: "completed" },
@@ -993,10 +994,10 @@ export const MESSAGES = {
   // 与后台任务同一个抽屉里的另一个分区。任务名一律取服务端存的 title（见
   // shared/schedule.ts 的文件头）：这里没有任何「从指令推名字」的文案。
   scheduleSection: { zh: "自动化任务", en: "Automation tasks" },
-  scheduleEmpty: { zh: "当前会话没有自动化任务", en: "This session has no automation tasks" },
+  scheduleEmpty: { zh: "本会话暂无自动化任务", en: "No automation tasks in this session" },
   scheduleEmptyHint: {
-    zh: "在对话里让模型用 schedule_create 安排后续任务，它们会出现在这里",
-    en: "Ask the model to schedule follow-ups with schedule_create; they show up here",
+    zh: "切换至“全部任务”查看已有安排。",
+    en: "Select “All tasks” to see existing schedules.",
   },
   scheduleLoading: { zh: "正在读取自动化任务…", en: "Loading automation tasks…" },
   // 能力缺失与「读到了空表」是两回事（旧版服务端没有 schedule 命名空间）
@@ -1190,17 +1191,19 @@ export const MESSAGES = {
     en: (occurrence: string, delivered: string) => `Due ${occurrence}, delivered ${delivered}`,
   },
   // 视图范围与筛选（全局视图与「本会话」共用一份全局目录，过滤在界面里做）
+  scheduleScopeLabel: { zh: "任务范围", en: "Task scope" },
+  scheduleFilterLabel: { zh: "任务状态", en: "Task status" },
   scheduleViewSession: { zh: "本会话", en: "This session" },
   scheduleViewAll: { zh: "全部任务", en: "All tasks" },
   scheduleFilterAll: { zh: "全部", en: "All" },
   scheduleFilterActive: { zh: "启用中", en: "Active" },
   scheduleFilterPaused: { zh: "已暂停", en: "Paused" },
   scheduleFilterEnded: { zh: "已结束", en: "Ended" },
-  scheduleEmptyAll: { zh: "还没有自动化任务", en: "No automation tasks yet" },
+  scheduleEmptyAll: { zh: "暂无自动化任务", en: "No automation tasks yet" },
   scheduleEmptyFilter: { zh: "没有符合当前筛选的任务", en: "No task matches the current filter" },
   scheduleEmptyAllHint: {
-    zh: "可以在这里手动创建，也可以在对话里让模型用 schedule_create 安排",
-    en: "Create one here, or ask the model to schedule it with schedule_create",
+    zh: "在对话中指定任务内容和执行时间。",
+    en: "Describe the task and when to run it in chat.",
   },
   // 手动创建
   scheduleNew: { zh: "新建任务", en: "New task" },

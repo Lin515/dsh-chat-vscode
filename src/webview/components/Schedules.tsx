@@ -24,7 +24,7 @@ import {
 } from "../../shared/schedule";
 import { post } from "../bridge";
 import { autoResetMs, killSettled, pressKill, type KillPhase } from "../jobsKill";
-import { IconChevronDown, IconPause, IconPlay, IconPlus, IconTrash } from "../icons";
+import { IconChevronDown, IconClock, IconPause, IconPlay, IconPlus, IconTrash } from "../icons";
 import { useLocale, useTexts, type Texts } from "../texts";
 import type { ScheduleHistoryState, AppState } from "../state";
 import { scheduleNextOpId, scheduleResultSettles, type SchedulePendingOp } from "../scheduleOps";
@@ -198,38 +198,38 @@ export function SchedulesSection({
 
   return (
     <div className="panel-section schedule-section">
-      <div className="panel-section-title">{texts.scheduleSection}</div>
       <div className="schedule-toolbar">
-        <div className="schedule-tabs" role="group" aria-label={texts.scheduleSection}>
-          <button
-            type="button"
-            className={`schedule-tab${scopeView === "session" ? " is-on" : ""}`}
-            aria-pressed={scopeView === "session"}
-            onClick={() => setScopeView("session")}
-          >
-            {texts.scheduleViewSession}
-          </button>
-          <button
-            type="button"
-            className={`schedule-tab${scopeView === "all" ? " is-on" : ""}`}
-            aria-pressed={scopeView === "all"}
-            onClick={() => setScopeView("all")}
-          >
-            {texts.scheduleViewAll}
-          </button>
-        </div>
+        <h2 className="panel-section-title">{texts.scheduleSection}</h2>
         {canCreate && !creating ? (
           <button type="button" className="schedule-btn is-primary" onClick={() => setCreating(true)}>
-            <IconPlus size={11} />
+            <IconPlus size={13} />
             {texts.scheduleNew}
           </button>
         ) : null}
+      </div>
+      <div className="schedule-tabs" role="group" aria-label={texts.scheduleScopeLabel}>
+        <button
+          type="button"
+          className={`schedule-tab${scopeView === "session" ? " is-on" : ""}`}
+          aria-pressed={scopeView === "session"}
+          onClick={() => setScopeView("session")}
+        >
+          {texts.scheduleViewSession}
+        </button>
+        <button
+          type="button"
+          className={`schedule-tab${scopeView === "all" ? " is-on" : ""}`}
+          aria-pressed={scopeView === "all"}
+          onClick={() => setScopeView("all")}
+        >
+          {texts.scheduleViewAll}
+        </button>
       </div>
 
       {capability === "legacy" ? <div className="job-notice">{texts.scheduleCapabilityLegacy}</div> : null}
       {capability === "unknown" ? <div className="job-notice">{texts.scheduleCapabilityUnknown}</div> : null}
 
-      <div className="schedule-filters" role="group" aria-label={texts.scheduleSection}>
+      <div className="schedule-filters" role="group" aria-label={texts.scheduleFilterLabel}>
         {(["all", "active", "paused", "ended"] as const).map((value) => (
           <button
             key={value}
@@ -295,7 +295,7 @@ export function SchedulesSection({
             />
           );
         })
-      ) : (
+      ) : creating && status === "ready" ? null : (
         <ScheduleListNotice
           status={status}
           scopeView={scopeView}
@@ -334,19 +334,12 @@ function ScheduleListNotice({
   if (status === undefined || status === "loading") {
     return <div className="popover-empty">{texts.scheduleLoading}</div>;
   }
-  if (filtered) return <div className="popover-empty">{texts.scheduleEmptyFilter}</div>;
-  if (scopeView === "session" && hasAny) {
-    return (
-      <div className="popover-empty">
-        {texts.scheduleEmpty}
-        <div className="job-notice">{texts.scheduleEmptyHint}</div>
-      </div>
-    );
-  }
+  const otherTasks = scopeView === "session" && hasAny;
   return (
-    <div className="popover-empty">
-      {texts.scheduleEmptyAll}
-      <div className="job-notice">{texts.scheduleEmptyAllHint}</div>
+    <div className="schedule-empty" role="status">
+      <IconClock size={24} />
+      <strong>{filtered ? texts.scheduleEmptyFilter : otherTasks ? texts.scheduleEmpty : texts.scheduleEmptyAll}</strong>
+      {!filtered && <span>{otherTasks ? texts.scheduleEmptyHint : texts.scheduleEmptyAllHint}</span>}
     </div>
   );
 }

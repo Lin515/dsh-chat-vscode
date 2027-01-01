@@ -116,6 +116,17 @@ console.log("styles: 目录菜单紧贴目录胶囊且保留整列宽度 ✓");
   const tabs = rule(".schedule-tabs");
   assert.match(tabs, /min-width:\s*0/, "视图切换组要能收缩（英文标签比中文长）");
   assert.match(tabs, /overflow:\s*hidden/, "收缩时裁掉多余标签，而不是撑宽面板");
+  const filters = ":is(.schedule-tab, .schedule-chip)";
+  for (const selector of [filters, ".panel-section-title"]) {
+    const label = rule(selector);
+    assert.ok(label.includes("white-space: nowrap"), `${selector} 窄栏不拆行`);
+    assert.ok(label.includes("text-overflow: ellipsis"), `${selector} 长标签显示省略号`);
+  }
+  const control = rule(filters);
+  assert.ok(control.includes("align-content: center"), "范围与状态按钮的行盒垂直居中");
+  assert.ok(control.includes("padding-block: 0"), "按钮上下不单侧留白");
+  assert.ok(control.includes("border-radius: var(--radius-sm)"), "两排按钮共用小圆角");
+  assert.ok(rule(".schedule-filters").includes("flex-wrap: wrap"), "状态筛选放不下时整项换行");
   const button = rule(".schedule-btn");
   assert.match(button, /flex:\s*0 0 auto/, "按钮不参与收缩（文字不能被压成省略号）");
   assert.match(button, /white-space:\s*nowrap/, "按钮文字不折行");
