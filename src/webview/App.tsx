@@ -38,6 +38,7 @@ import { attachDroppedFiles, attachPastedFiles, clipboardFiles, dragHasFiles } f
 import { createPastedImageSequence, visibleImageNames } from "./pastedImageNames";
 import { setImageCopyFailureScope } from "./imageCopyFailure";
 import { dp, dpLength, uiScaleOf, UiScaleContext } from "./uiScale";
+import { useWheelZoom } from "./wheelZoom";
 import { TurnRail } from "./components/TurnRail";
 import { useTurnRailItems, useTurnRailNav } from "./turnRailNav";
 import { deferredCollapseMessageIds } from "./turnProcess";
@@ -964,6 +965,8 @@ export function App() {
   useEffect(() => {
     setImageCopyFailureScope(sessionId);
   }, [sessionId]);
+  // Ctrl + 滚轮缩放：要排在下面写字号的 insertion effect 之前（先量旧字号下的阅读位置）
+  useWheelZoom(state.wheelZoom === true, state.fontSizePx, chatScroll.port);
   // 字号：只写一个 CSS 变量，整套文本与尺寸尺度从它派生（tokens.css）。
   // 0（auto）时清掉覆盖，`--font-size` 回落 VS Code 注入的 `--vscode-font-size`。
   //

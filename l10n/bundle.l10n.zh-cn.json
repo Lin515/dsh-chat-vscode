@@ -95,6 +95,7 @@
   "Open with system default app": "用系统默认程序打开",
   "Open {0} with the system default app? Files of this type may run programs when opened.": "用系统默认程序打开 {0} 吗？此类文件在打开时可能会运行程序。",
   "Failed to save file opening preferences.": "保存文件打开偏好失败。",
+  "Failed to save the chat font size.": "保存聊天界面字号失败。",
   "Add to VS Code Workspace": "添加到 VS Code 工作区",
   "Also add “{0}” to the VS Code workspace?": "是否同时将“{0}”添加到 VS Code 工作区？",
   "The folder is appended as a workspace root after you save this DSH workspace.": "保存此 DSH 工作区后，该文件夹会追加为 VS Code 工作区的根文件夹。",

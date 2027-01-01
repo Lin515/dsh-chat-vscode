@@ -16,6 +16,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [reasoningTranslation.tsx](<reasoningTranslation.tsx>) — 把官方分段翻译控制器接到宿主 IPC、已确认配置与展开控件。
 - [texts.ts](<texts.ts>) — 按宿主语言取词典与 Texts 上下文。
 - [messages.ts](<messages.ts>) — @key / 中英文案唯一登记，原生通知标 vscode:true。
+- [wheelZoom.ts](<wheelZoom.ts>) — Ctrl + 滚轮缩放：滚轮折成步数、缩放前后守住阅读位置。
 - [uiScale.ts](<uiScale.ts>) — 设计像素 / 字号倍率与上下文，见[尺度设计](<../../docs/design-ui-scale.md>)。
 - [icons.tsx](<icons.tsx>) — SVG 图标，设计像素尺寸、继承色与描边。
 

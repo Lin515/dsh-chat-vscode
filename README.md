@@ -92,7 +92,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 |---|---|---|
 | `dshChat.diffLayout` | `auto` | 编辑 diff：窄单栏 / 宽双栏，或固定 `unified` / `split` |
 | `dshChat.language` | `auto` | 聊天语言：跟随 VS Code，或 `zh-cn` / `en` |
-| `dshChat.fontSize` | `0` | 整数 px；`0` 跟随 VS Code，非零值最小 8 px，基准为 13px。字体会直接使用设定值，整个界面会根据设定值与基准值的比例进行缩放 |
+| `dshChat.fontSize` | `0` | 整数 px；`0` 跟随 VS Code，非零值最小 8 px，基准为 13px。字体会直接使用设定值，整个界面会根据设定值与基准值的比例进行缩放。开启 VS Code 的 `editor.mouseWheelZoom` 后，可在聊天界面按住 Ctrl（macOS 为 Cmd）滚动滚轮，在 8～24 px 之间调整 |
 | `dshChat.questionBatch` | `1` | 问卷一次展开的题数；超出时逐题作答，已答记录默认收起、点开后也逐题复看，`0` 始终显示全部 |
 
 工具栏保留优先级与文件打开方式不通过设置项配置，统一在「DSH: 特殊配置」中管理，详见[特殊配置](#特殊配置)。
@@ -304,7 +304,7 @@ In a Remote-SSH window the extension runs in the remote extension host. Configur
 |---|---|---|
 | `dshChat.diffLayout` | `auto` | Narrow unified / wide split diff, or fixed `unified` / `split` |
 | `dshChat.language` | `auto` | Follow VS Code, or use `zh-cn` / `en` |
-| `dshChat.fontSize` | `0` | Integer px; `0` follows VS Code, nonzero values are at least 8 px, baseline 13px. The font uses the value directly and the whole UI scales by its ratio to the baseline |
+| `dshChat.fontSize` | `0` | Integer px; `0` follows VS Code, nonzero values are at least 8 px, baseline 13px. The font uses the value directly and the whole UI scales by its ratio to the baseline. With VS Code's `editor.mouseWheelZoom` on, hold Ctrl (macOS: Cmd) and scroll over the chat to adjust it between 8 and 24 px |
 | `dshChat.questionBatch` | `1` | Number of questions shown together; larger sets use one question per page, including completed records when opened (collapsed by default); `0` always shows all |
 
 Toolbar retention priority and file opening methods are not settings; manage them in **DSH: Special Settings** (see [Special Settings](#special-settings)).

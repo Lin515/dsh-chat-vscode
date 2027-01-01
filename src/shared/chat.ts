@@ -1888,6 +1888,8 @@ export interface ChatState {
    * 跟随 VS Code 注入的字号。界面只把它当 CSS 变量用，不做逻辑判断。
    */
   fontSizePx?: number;
+  /** Ctrl + 滚轮能不能缩放界面（跟随 VS Code 的 `editor.mouseWheelZoom`）。 */
+  wheelZoom?: boolean;
   /**
    * 一份问卷一次展开几道题（对应 `dshChat.questionBatch`，取值 ≥0）。
    *

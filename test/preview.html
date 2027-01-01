@@ -501,6 +501,14 @@
                 });
               }, 0);
             }
+            // Ctrl + 滚轮缩放：与宿主同一条规则（`shared/fontZoom.ts`，8～24 px、每步 1px）
+            if (message && message.type === "zoomFontSize") {
+              window.__zoomFont = Math.min(24, Math.max(8, (window.__zoomFont || window.__buildState().fontSizePx || 13) + message.steps));
+              setTimeout(function () {
+                window.__push({ type: "patch", patch: { fontSizePx: window.__zoomFont } });
+              }, 0);
+              return;
+            }
             if (message && message.type === "acknowledgeNotification") {
               // 确认的回帧：宿主处理完把权威镜像推回来（界面自己不删列表）
               setTimeout(function () {
@@ -1386,6 +1394,8 @@
           // `?font=16` 直接看某一个字号下的整套尺度——走的是真实通路：宿主下发的就是
           // 这个字段，界面自己据此写 `--font-size` 并推算倍率（见 src/webview/uiScale.ts）。
           fontSizePx: fontKnob(),
+          // Ctrl + 滚轮缩放（跟随 `editor.mouseWheelZoom`）：预览里始终可用
+          wheelZoom: true,
           // 「加载更早」：跟随窗口只带 60 条，更早的内容从没进过客户端
           hasMoreHistory: true,
           // 轮次大纲（`turnOutline` 投影）：右侧轮次横条的数据源，形状按契约

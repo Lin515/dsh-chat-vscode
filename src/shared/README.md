@@ -9,6 +9,7 @@
 - [readingTarget.ts](<readingTarget.ts>) — 轮尾与宿主授权共用朗读目标；只有最后一条可见正文对应的持久化消息可读。
 - [sessionSearch.ts](<sessionSearch.ts>) — `session/searchStream` 的线形状、查询规范化（trim / 拒 NUL / 500 UTF-16）、严格帧解码与高亮边界、端点缺失判据，以及宿主 → 界面的搜索回帧类型。
 - [workspaceManagement.ts](<workspaceManagement.ts>) — 工作区编辑快照、目录选择、标记 / 撤回加入 VS Code 与保存请求、定向回执和失败分类。
+- [fontZoom.ts](<fontZoom.ts>) — 滚轮缩放的字号步进与范围。
 - [toolbarPreference.ts](<toolbarPreference.ts>) — 底栏可选档位、默认优先级、保存值归一化与单步操作。
 - `wire.ts` — 宿主 → webview 的过线语义：JSON 过线会丢 `undefined` 键，清空字段必须发 `null`（`jsonSafeFrame` / `mergeWirePatch`）。
 - `jsonValue.ts` — 未知 JSON 值的形状收窄：`isRecord` 只认普通对象（排除 `null` 与数组），读字段前先过这一道。

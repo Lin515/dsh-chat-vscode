@@ -372,6 +372,7 @@ export interface AppearanceView {
   locale?: ChatState["locale"];
   diffLayout?: ChatState["diffLayout"];
   fontSizePx?: ChatState["fontSizePx"];
+  wheelZoom?: ChatState["wheelZoom"];
   questionBatch?: ChatState["questionBatch"];
   /** 工作步骤展示（官方 `ui-chat.transcriptView`，见 shared/transcriptView.ts）。 */
   transcriptView?: ChatState["transcriptView"];
@@ -394,6 +395,7 @@ export const APPEARANCE_VIEW_KEYS = [
   "locale",
   "diffLayout",
   "fontSizePx",
+  "wheelZoom",
   "questionBatch",
   "transcriptView",
   "collapseTiming",
@@ -412,6 +414,7 @@ export const APPEARANCE_FIELDS = {
   locale: { read: (source) => source.locale?.() as AppearanceView["locale"] },
   diffLayout: { read: (source) => source.diffLayout?.() as AppearanceView["diffLayout"] },
   fontSizePx: { read: (source) => source.fontSizePx?.() as AppearanceView["fontSizePx"] },
+  wheelZoom: { read: (source) => source.wheelZoom?.() as AppearanceView["wheelZoom"] },
   questionBatch: { read: (source) => source.questionBatch?.() as AppearanceView["questionBatch"] },
   transcriptView: {
     read: (source) => source.transcriptView?.() as AppearanceView["transcriptView"],

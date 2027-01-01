@@ -33,6 +33,15 @@ CSS 在 `tokens.css` 的 `:root` 推导 `--ui-scale: calc(var(--font-size) / 13p
 - 字号变化后，输入框高度、工具栏档位、气泡超行与路径裁切等 JS 实测状态须重新测量；倍率进入对应 effect 依赖。
 - App 写 `--font-size` 必须用 `useInsertionEffect`，早于 layout effect。React layout effect 子先父后，仅把倍率加进依赖仍会让子组件量到旧字号并写死旧高度，直到下一次编辑才恢复。
 
+## Ctrl + 滚轮缩放
+
+滚轮改的就是 `dshChat.fontSize`，没有第二个倍率。开关跟随 VS Code 的 `editor.mouseWheelZoom`（宿主读取后以 `wheelZoom` 下发），不另设配置。
+
+- 界面（[wheelZoom.ts](<../src/webview/wheelZoom.ts>)）只把滚轮折成步数发 `zoomFontSize`；当前值、范围与保存归宿主，范围见 [fontZoom.ts](<../src/shared/fontZoom.ts>)。发步数而不是目标字号，连续滚动才不会拿还没更新的旧值计算。
+- 宿主立即推字号补丁，停手后写一次设置；写失败时退回设置里的值并提示。工作区单独设过字号时写回工作区。
+- 监听在 window 的捕获阶段拦下事件：否则自动滚动会把它当成「用户往上翻」而放掉跟随。图片浮层与轨迹时间线有自己的滚轮缩放，不拦。
+- 换字号前记下指针最近的那个字、布局更新后放回原来的高度（按元素对齐会因重新折行跑掉）；贴底时不插手，由自动滚动钉住底部。测量必须先于写 `--font-size` 的 insertion effect。
+
 ## 关键决策与取舍
 
 ### 不使用 zoom
