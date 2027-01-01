@@ -792,7 +792,9 @@ console.log("schedule: 时区清单 ✓");
 
 // ---------- 9. 绝对时间文本：跨年才带年份；显式时区只给执行记录 ----------
 {
-  const stamp = formatScheduleStamp("2026-10-15T02:00:00.000Z", "en", "UTC");
+  // 「今年」随运行时刻走：写死年份的话，跨年后这条就会一直失败
+  const thisYear = new Date().getUTCFullYear();
+  const stamp = formatScheduleStamp(`${thisYear}-10-15T02:00:00.000Z`, "en", "UTC");
   assert.ok(/Oct 15, 02:00/.test(stamp), `英语的月日与时钟：${stamp}`);
   const nextYear = formatScheduleStamp("2099-01-01T02:00:00.000Z", "en", "UTC");
   assert.ok(/2099/.test(nextYear), `不属于当前年份的目标要带年份：${nextYear}`);
