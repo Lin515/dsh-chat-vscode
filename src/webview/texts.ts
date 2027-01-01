@@ -1267,7 +1267,6 @@ export interface Texts {
   /** 达到输出 token 上限、回答被截断（官方 `turn-max-tokens` 节点）。 */
   maxTokens: string;
 
-  /** 分支：从某个回复节点创建新的并行会话。 */
   /** 收藏：抽屉标题与顶栏 / 更多操作入口。 */
   bookmarks: string;
   bookmarksEmpty: string;
@@ -1277,6 +1276,7 @@ export interface Texts {
   bookmarkRemove: string;
   bookmarkOpen: string;
   bookmarkUnreachable: string;
+  /** 分支：从某个回复节点创建新的并行会话。 */
   branchFromHere: string;
   /** 分支创建失败的提示。 */
   branchFailed: string;
