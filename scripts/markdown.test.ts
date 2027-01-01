@@ -144,6 +144,9 @@ console.log("markdown: 列表 / 表格的查找文本有语义分隔 ✓");
 
   // CSP 是明文 HTTP 的最后一道：img-src 只放行 data: 与 https:
   const chatView = read("src", "chatView.ts");
+  // 拆分构建的两半必须同时在：产物是 ES 模块时，用普通 script 加载会整页空白
+  assert.ok(read("esbuild.mjs").includes("splitting: true"), "界面脚本按动态 import 拆分");
+  assert.ok(chatView.includes('<script type="module" nonce="${nonce}" src="${scriptUri}">'), "页面按 ES 模块加载界面脚本");
   assert.ok(
     /img-src \$\{webview\.cspSource\} data: https:/.test(chatView),
     "CSP 的 img-src 必须只放行 data: 与 https:（宿主产生的图是 data URL）",

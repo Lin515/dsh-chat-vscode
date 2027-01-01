@@ -176,7 +176,7 @@ GFM 对多段脚注、重复定义、复杂分隔符等边缘输入可能与迁�
 ### 引擎、语言与主题
 
 - 高亮核心逐字复用固定来源的官方 `src/vendor/ui-primitives/markdown/highlight.ts`；文件语言表逐字复用 `src/vendor/code-language/index.ts`，与其余 vendor 一起锁定 tag / commit、原始见证字节及规范化摘要。不在宿主适配层重写 grammar、别名表、引擎、主题规则或 token 样式计算。
-- 官方核心使用细粒度同步 Shiki core、JavaScript 正则引擎与 CSS 变量主题；TypeScript / Shell / JSON 三种启动 grammar，其余由官方显式清单异步导入。既有单文件 IIFE 构建会内联这些模块，运行时注册仍按需，不新增网络请求、WASM 或动态代码求值。官方启动定时预热照用（Node 定时器 unref）；SSR 不访问 DOM、输出仍为纯文，但不再宣称导入后绝不预热引擎。
+- 官方核心使用细粒度同步 Shiki core、JavaScript 正则引擎与 CSS 变量主题；TypeScript / Shell / JSON 三种启动 grammar，其余由官方显式清单异步导入。webview 构建产出 ES 模块并拆分动态导入，语法与公式排版各成 `dist/chunks/` 下的本地文件，用到才加载（沿用入口脚本的 CSP nonce），不新增外部网络请求、WASM 或动态代码求值。官方的启动定时预热在构建时由 [highlightWarmup.mjs](<../scripts/highlightWarmup.mjs>) 挪到界面显示之后的空闲时段——它原本排在首次绘制之前，约 0.4 秒；供应商源文件不改。预热前就要着色时由官方按需创建（Node 定时器 unref）；SSR 不访问 DOM、输出仍为纯文，但不再宣称导入后绝不预热引擎。
 - 语言语义跟随官方：JS / JSX / TSX 统一使用 TypeScript grammar（JSX 近似），JSONC 使用 JSON grammar；宿主不另造专用引擎臂。`normalizeLang` 仅提取 info string 首个标识，兼容 VS Code 的 `typescriptreact` / `javascriptreact` 及既有 `pwsh`、`c++`、`c#` 提示，随后委托官方别名或官方扩展名表。路径映射包括 .env、jsonl、toml、psm1、vue 等，未知语言仍纯文。`resolveLanguage` 保留提示优先、未知提示回退路径、显式 text / plaintext 不反悔的宿主规则。
 - 宿主使用官方 `StreamingHighlightSession.update` 的结构化 span 臂，单次完整输入；**不因此启用产品流式高亮，也不改变数学 streaming 行为**。官方懒加载完成通知驱动重试，10 秒未就绪则解除订阅并回退。`highlightToHtml` 不进入宿主 DOM。
 - 仅将官方 `var(--shiki-foreground|token-*)` 映射到已有 `--md-code-*` 四主题变量；字形保留斜体 / 粗体 / 下划线 / 删除线，其他任意样式不透传。`.md-code-surface` 不增加卡片几何，字号 / 行高 / 背景 / padding / 换行不变。语法色仍用固定受控值，不取可能等于正文色的 `symbolIcon.*`，不承诺匹配任意 TextMate 主题。

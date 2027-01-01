@@ -1,5 +1,6 @@
 import esbuild from "esbuild";
 import { rmSync } from "node:fs";
+import { highlightWarmupPlugin } from "./scripts/highlightWarmup.mjs";
 import { katexAssetsPlugin } from "./scripts/katexAssets.mjs";
 
 const watch = process.argv.includes("--watch");
@@ -23,11 +24,15 @@ const host = {
 
 /** @type {import('esbuild').BuildOptions} */
 const webview = {
-  entryPoints: ["src/webview/main.tsx"],
-  outfile: "dist/webview.js",
+  entryPoints: { webview: "src/webview/main.tsx" },
+  outdir: "dist",
   bundle: true,
   platform: "browser",
-  format: "iife",
+  // 动态 import 拆成单独文件：六十多种语言的高亮语法与公式排版用到才加载，不拖慢每次打开。
+  // 产物是 ES 模块，`chatView.ts` 里的 script 必须带 `type="module"`。
+  format: "esm",
+  splitting: true,
+  chunkNames: "chunks/[name]-[hash]",
   target: "es2022",
   sourcemap: production ? false : "inline",
   minify: production,
@@ -39,7 +44,7 @@ const webview = {
   // KaTeX 字体只保留 WOFF2，产物落在 dist/fonts/<name>-<hash>.woff2；
   // 插件同时把 CSS 的 @font-face 收敛为单个相对 `./fonts/...` URL 并在构建后核对。
   assetNames: "fonts/[name]-[hash]",
-  plugins: [katexAssetsPlugin({ cssFile: "dist/webview.css", fontsDir: "dist/fonts" })],
+  plugins: [katexAssetsPlugin({ cssFile: "dist/webview.css", fontsDir: "dist/fonts" }), highlightWarmupPlugin()],
   define: {
     "process.env.NODE_ENV": JSON.stringify(production ? "production" : "development"),
   },
