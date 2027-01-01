@@ -1276,6 +1276,97 @@ console.log("autoConnectOnce: 自动连接只在扩展启动时做一次（驱�
   h.controller.dispose();
 }
 
+// 外部归属与周期探测日志：同一结论只报一次，状态变化才再报。
+//
+// 报障现场：外部地址由内部 DSH 管理时，5 秒心跳每拍都重复写同一行，把其它日志淹了。
+// 归属是状态，不是事件：只有刚检测到由内部管理、或解除管理时才该落日志。
+{
+  const h = makeHarness({
+    externalUrl: INTERNAL_INFO.baseUrl,
+    externalIsInternal: true,
+    supervisorAlive: true,
+    serverAlive: true,
+    probeExternal: async () => true,
+  });
+  const managed = () => h.logs.filter((line) => line.includes("外部地址由本组内部守护进程管理")).length;
+  const released = () => h.logs.filter((line) => line.includes("外部地址已不再由本组内部守护进程管理")).length;
+  await h.controller.autoConnect(false);
+  check("首次探测到外部地址由本组内部管理：写一条日志", managed() === 1 && released() === 0, h.logs.join(" | "));
+  for (let beat = 0; beat < 4; beat += 1) await h.heartbeat();
+  check("归属不变时心跳不重复写日志", managed() === 1 && released() === 0, `managed=${managed()} released=${released()}`);
+  h.setExternalIsInternal(false);
+  h.setSupervisorAlive(false);
+  h.setServerAlive(false);
+  await h.heartbeat();
+  check("解除管理：写一条解除日志", managed() === 1 && released() === 1, `managed=${managed()} released=${released()}`);
+  for (let beat = 0; beat < 4; beat += 1) await h.heartbeat();
+  check("解除后心跳不重复写解除日志", managed() === 1 && released() === 1, `managed=${managed()} released=${released()}`);
+  h.setExternalIsInternal(true);
+  h.setSupervisorAlive(true);
+  h.setServerAlive(true);
+  await h.heartbeat();
+  check("再次由内部管理：归属变化才再写一条", managed() === 2 && released() === 1, `managed=${managed()} released=${released()}`);
+  h.controller.dispose();
+}
+
+// 外部探测异常：同一错误每拍心跳只报一次；恢复后再次出现仍会重新报。
+{
+  let failing = true;
+  const h = makeHarness({
+    externalUrl: "https://external.example/",
+    probeExternal: async () => {
+      if (failing) throw new Error("probe boom");
+      return true;
+    },
+  });
+  const count = () => h.logs.filter((line) => line.includes("外部地址探测异常（按不可达处理）")).length;
+  await h.controller.autoConnect(false);
+  for (let beat = 0; beat < 4; beat += 1) await h.heartbeat();
+  check("外部探测异常同一错误不重复写", count() === 1, `count=${count()} logs=${h.logs.join(" | ")}`);
+  failing = false;
+  await h.heartbeat();
+  failing = true;
+  await h.heartbeat();
+  await h.heartbeat();
+  check("异常恢复后再次出现重新写，随后重复不再写", count() === 2, `count=${count()} logs=${h.logs.join(" | ")}`);
+  h.controller.dispose();
+}
+
+// 已连接心跳的探活异常：同一失败不每拍刷日志；恢复后再次失败会重新记。
+{
+  const h = await connectedExternalHarness("https://external.example/", async () => true);
+  const count = () => h.logs.filter((line) => line.includes("心跳连接体检失败（按不可用处理）")).length;
+  h.setProbeUrl(async () => { throw new Error("heartbeat boom"); });
+  for (let beat = 0; beat < 4; beat += 1) await h.heartbeat();
+  check("心跳体检失败同一错误不重复写", count() === 1, `count=${count()} logs=${h.logs.join(" | ")}`);
+  h.setProbeUrl(async () => true);
+  await h.heartbeat();
+  h.setProbeUrl(async () => { throw new Error("heartbeat boom"); });
+  await h.heartbeat();
+  await h.heartbeat();
+  check("心跳恢复后再次失败重新写，随后重复不再写", count() === 2, `count=${count()} logs=${h.logs.join(" | ")}`);
+  h.controller.dispose();
+  await settle(2);
+}
+
+// 桌面端这一拍不计的探活异常也不每拍重报。
+{
+  const h = await connectedDesktopHarness("dsh-desktop-cookie-answer-check");
+  const count = () => h.logs.filter((line) => line.includes("桌面端回应检查异常（这一拍不计）")).length;
+  h.setDesktopAttachable(false);
+  h.setProbeUrl(async () => { throw new Error("desktop answer boom"); });
+  for (let beat = 0; beat < 4; beat += 1) await h.heartbeat();
+  check("桌面端回应检查异常同一错误不重复写", count() === 1, `count=${count()} logs=${h.logs.join(" | ")}`);
+  h.setProbeUrl(async () => true);
+  await h.heartbeat();
+  h.setProbeUrl(async () => { throw new Error("desktop answer boom"); });
+  await h.heartbeat();
+  await h.heartbeat();
+  check("桌面端回应恢复后再次异常重新写，随后重复不再写", count() === 2, `count=${count()} logs=${h.logs.join(" | ")}`);
+  h.controller.dispose();
+  await settle(2);
+}
+
 // ---------- 十六、桌面端同端点心跳换票：只原地更新当前客户端的 cookie ----------
 // 票临近过期时管理器会重签；已连接 / 断线重连都要把新票装回当前客户端（不重建连接）。
 // 迟到探测、换目标（含同地址非桌面客户端）、停止或换端口不许写错，也不许复活停止的连接。

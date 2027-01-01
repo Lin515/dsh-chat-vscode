@@ -343,6 +343,7 @@ const entries = {
   "build/control-panel-ui.test.mjs": "scripts/controlPanelUi.test.ts",
   "build/connect-view.test.mjs": "scripts/connectView.test.ts",
   "build/server-liveness.test.mjs": "scripts/serverLiveness.test.ts",
+  "build/state-log.test.mjs": "scripts/stateLog.test.ts",
   "build/session-view.test.mjs": "scripts/sessionView.test.ts",
   "build/auto-scroll.test.mjs": "scripts/autoScroll.test.ts",
   "build/wheel-zoom.test.mjs": "scripts/wheelZoom.test.ts",

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { decodeBinaryRpcResponse } from "./binaryRpc";
 import { DshTlsError, DshTransport, asTlsError, type DshTransportOptions } from "./transport";
+import { StateLog } from "./stateLog";
 import {
   METHODS,
   STREAMS,
@@ -145,6 +146,8 @@ export class DshClient {
   private readonly pendingOpens: { streamId: string; endpoint: string; args: unknown }[] = [];
 
   private stateListener: ((state: ConnectionState, error?: DshTlsError) => void) | undefined;
+  /** 退避重连期间同一失败只记一次；连上或诊断内容变化后再记。 */
+  private readonly stateLog: StateLog;
 
   constructor(
     baseUrl: string,
@@ -155,6 +158,7 @@ export class DshClient {
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.transport = new DshTransport(this.baseUrl, caFile, transportOptions);
+    this.stateLog = new StateLog((line) => this.log(line));
   }
 
   /** 数据消息和官方网关的 Ping 均可证明当前连接有回应；Pong 仍由 ws 自动发送。 */
@@ -512,7 +516,10 @@ export class DshClient {
       this.terminateWithTls(tlsError);
       return;
     }
-    this.log(`[ws] 打开失败：${error instanceof Error ? error.message : String(error)}`);
+    this.stateLog.report(
+      "ws-open",
+      `[ws] 打开失败：${error instanceof Error ? error.message : String(error)}`,
+    );
     this.stateListener?.("disconnected");
     this.scheduleReconnect();
   }
@@ -565,6 +572,8 @@ export class DshClient {
     ws.on("open", () => {
       if (this.disposed || this.tlsFailure || this.ws !== ws) return;
       this.retryDelay = 1_000;
+      this.stateLog.clear("ws-open");
+      this.stateLog.clear("ws-error");
       this.stateListener?.("connected");
       const pending = this.pendingOpens.splice(0);
       for (const item of pending) this.sendOpen(item.streamId, item.endpoint, item.args);
@@ -602,7 +611,10 @@ export class DshClient {
         this.terminateWithTls(tlsError, ws);
         return;
       }
-      this.log(`[ws] 错误：${error instanceof Error ? error.message : String(error)}`);
+      this.stateLog.report(
+        "ws-error",
+        `[ws] 错误：${error instanceof Error ? error.message : String(error)}`,
+      );
     });
 
     ws.on("close", () => {

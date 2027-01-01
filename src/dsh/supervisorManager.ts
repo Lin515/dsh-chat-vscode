@@ -46,6 +46,7 @@ import {
   type SupervisorLauncher,
 } from "./supervisorClient";
 import { createDefaultSupervisorLauncher } from "./supervisorRunner";
+import { StateLog } from "./stateLog";
 import { isProcessAlive } from "./processRegistry";
 import { fetchCommandLines, fetchListenPorts } from "./processTable";
 import { listenerOf, matchesListenerAddress, type ListenRow } from "./listenerAddress";
@@ -611,9 +612,12 @@ export class SupervisorManager {
   private desktopProbe: { at: number; result: DesktopAttachResult } | undefined;
   /** 同一时刻共享的在途探测：并发冷探测（强制与普通）只跑一趟，不重复签票。 */
   private desktopProbeInFlight: Promise<DesktopAttachResult> | undefined;
+  /** 心跳 / 重试路径的日志去重：同一状态只写一次，恢复或换代后再写。 */
+  private readonly stateLog: StateLog;
 
   constructor(private readonly options: ManagerOptions) {
     const initial = initialServiceSettings(options);
+    this.stateLog = new StateLog((line) => this.options.log(line));
     this.settings = initial;
     this.autoConnectValue = options.autoConnect ?? true;
     this.injectedDesktop = options.desktop;
@@ -634,6 +638,8 @@ export class SupervisorManager {
       ...productionDesktopDeps(trimmed, this.options.log),
       ...this.injectedDesktop,
       executable: trimmed,
+      // 桌面端发现每 10 秒被心跳重探一次：同一诊断文案只报一次，由探测结果变化或票作废清空。
+      logState: new Set<string>(),
     };
   }
 
@@ -1165,12 +1171,15 @@ export class SupervisorManager {
     if (this.desktopProbeInFlight) return this.desktopProbeInFlight;
     const version = this.settingsVersion;
     const executable = this.desktop.executable;
+    const previousKind = this.desktopProbe?.result.kind;
     const promise = attachDesktopHost(this.desktop)
       .then((result) => {
         // 只有仍是当前这趟在途探测才回填：被 dropDesktopProbe 摘掉或已被新探测取代的旧结果不回填。
         // 探测期间配置（可执行文件 / 证书 / 分组）变化同样作废：旧结论不能写进新配置的缓存。
         if (this.desktopProbeInFlight === promise && this.settingsVersion === version && this.desktop.executable === executable) {
           this.desktopProbe = { at: this.desktop.now(), result };
+          // 结论类别变化时清掉上一段的已报诊断，让新一段状态仍能如实落日志。
+          if (previousKind !== undefined && result.kind !== previousKind) this.desktop.logState?.clear();
         }
         return result;
       })
@@ -1193,6 +1202,8 @@ export class SupervisorManager {
   dropDesktopProbe(): void {
     this.desktopProbe = undefined;
     this.desktopProbeInFlight = undefined;
+    this.desktop.logState?.clear();
+    this.stateLog.clear("desktop-attached");
     const previous = this.desktop.cookieCache;
     if (previous) {
       previous.current = undefined;
@@ -1237,7 +1248,7 @@ export class SupervisorManager {
         : await waitForDesktopReady(options, { initial: probe });
       if (stopped()) throw new WaitCancelledError();
       if (outcome.kind === "attached") {
-        this.options.log(`[desktop] 已接上桌面端内置服务：${outcome.baseUrl}`);
+        this.stateLog.report("desktop-attached", `[desktop] 已接上桌面端内置服务：${outcome.baseUrl}`);
         const info: ServerInfo = {
           baseUrl: outcome.baseUrl,
           cookie: outcome.cookie,
@@ -1635,6 +1646,7 @@ export class SupervisorManager {
    * 保留它们只是为了不给"排查时读日志/诊断"添堵。
    */
   private detachConnection(reason: string, detail = "internal detached"): void {
+    this.stateLog.clear("socket-connect");
     const connection = this.connection;
     const held = connection !== undefined || this.state !== undefined;
     const cleared = this.clearControlConnection(connection);
@@ -2179,9 +2191,13 @@ export class SupervisorManager {
     );
     const ok = await connection.open();
     if (!ok) {
-      this.options.log("[supervisor] 连不上 supervisor 的 socket，将在心跳里重试");
+      this.stateLog.report(
+        "socket-connect",
+        "[supervisor] 连不上 supervisor 的 socket，将在心跳里重试",
+      );
       return;
     }
+    this.stateLog.clear("socket-connect");
     // 异步连接返回时，这一轮可能已取消、退出、交还占用或切换目标。迟到连接必须自行关闭，
     // 不能再挂回管理器，否则后台会误以为本窗口仍在使用它；也不能泄漏或发连接变化通知。
     if (
@@ -2283,8 +2299,12 @@ export class SupervisorManager {
     // 让控制器做它那侧的体检（连接存活 / 跟随换了地址的后台 / 该不该继续重连）
     try {
       this.heartbeatHook?.();
+      this.stateLog.clear("heartbeat-hook");
     } catch (error) {
-      this.options.log(`[supervisor] 心跳自检失败：${error instanceof Error ? error.message : String(error)}`);
+      this.stateLog.report(
+        "heartbeat-hook",
+        `[supervisor] 心跳自检失败：${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     // 目标不是内部（外部 / 桌面端，或还没定过）→ **一个手指头都不碰 supervisor**：
     // "要不要重试外部"是控制器那侧按粘性目标决定的（本文件只有内部那套的运维知识）。

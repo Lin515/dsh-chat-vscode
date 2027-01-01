@@ -102,6 +102,7 @@
 - [dshLocks.ts](<dshLocks.ts>) — writer lock 清理与 DSH_HOME 定位。
 - [configChanges.ts](<configChanges.ts>) — 服务端配置热重载到客户端重读的映射。
 - [hostLog.ts](<hostLog.ts>) — 包括停用期也不抛异常的宿主日志。
+- [stateLog.ts](<stateLog.ts>) — 状态变化日志去重：同一键的同一结论只写一次，恢复或换代后清空。
 - [hostText.ts](<hostText.ts>) — @key 到原生 UI 文本，跟随 VS Code 语言。
 - [editorReference.ts](<editorReference.ts>) — 识别本机文件或只读副本的原始地址，排除差异视图及快照。
 - [selection.ts](<selection.ts>) — 编辑器选区行号边界、芯片悬停预览（归一换行、去首尾空行、截断，保留缩进）、选区事实快照；本机选区只生成安全的目录内相对引用（`localFileReference`），只读副本按原连接与主机折原始文件路径，并区分可折算目录键与仅比较键；手动添加的文件 / 选区 / 目录按目标会话执行目录折算，目录外退可表示绝对路径（`manualFileReference` / `manualDirectoryReference`）。

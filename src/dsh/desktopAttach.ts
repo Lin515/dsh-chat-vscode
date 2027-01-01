@@ -142,6 +142,11 @@ export interface DesktopDeps {
   now(): number;
   log(line: string): void;
   /**
+   * 可选：长期持有的已报诊断集合。给了就同一文案只写一次，由持有者在结果变化 / 票作废时
+   * 清空；不给则保持每次直接写（离线断言与一次性调用）。
+   */
+  logState?: Set<string>;
+  /**
    * 已签出的票（可选；省缺就每次现签）。生产实现给一个常驻对象，同一扩展宿主里反复探测
    * 就复用同一张票，见 `attachDesktopHost`「复用已签的票」。
    */
@@ -172,6 +177,16 @@ export interface DesktopCookieCache {
  */
 export const COOKIE_REUSE_MARGIN_MS = 60 * 60 * 1000;
 
+/** 桌面端探测诊断：持有者给了 `logState` 时同一文案只写一次，状态变化清空后再写。 */
+function desktopLog(deps: Pick<DesktopDeps, "log" | "logState">, line: string): void {
+  const seen = deps.logState;
+  if (seen) {
+    if (seen.has(line)) return;
+    seen.add(line);
+  }
+  deps.log(line);
+}
+
 /**
  * 发现端点（认人 + 找口 + 确认）。找不到给 undefined。
  *
@@ -179,16 +194,16 @@ export const COOKIE_REUSE_MARGIN_MS = 60 * 60 * 1000;
  * 而它自己还可能开着 IPC 类端口），确认失败就试下一个，都不行才算"端口不是 DSH"。
  */
 export async function discoverDesktopEndpoint(
-  deps: Pick<DesktopDeps, "executable" | "commandLines" | "listenPorts" | "confirmDsh" | "log">,
+  deps: Pick<DesktopDeps, "executable" | "commandLines" | "listenPorts" | "confirmDsh" | "log" | "logState">,
 ): Promise<{ baseUrl: string; authority: string; port: number } | undefined> {
   const commandLines = await deps.commandLines();
   if (!commandLines) {
-    deps.log("[desktop] 拿不到进程表，本次无法发现桌面端服务");
+    desktopLog(deps, "[desktop] 拿不到进程表，本次无法发现桌面端服务");
     return undefined;
   }
   const pids = desktopHostPids(commandLines, deps.executable);
   if (!pids.length) return undefined;
-  deps.log(`[desktop] 认到 ${pids.length} 个候选进程：${pids.join(", ")}`);
+  desktopLog(deps, `[desktop] 认到 ${pids.length} 个候选进程：${pids.join(", ")}`);
   for (const pid of pids) {
     const rows = await deps.listenPorts(pid);
     if (!rows) continue;
@@ -203,7 +218,7 @@ export async function discoverDesktopEndpoint(
       // 仅在已识别宿主的回环端口上接受新版 Web Host 的固定正文或旧版 DSH 提示；连通仍须验票。
       const body = probe.body.trim();
       if (body && body !== "unauthorized" && !/dsh/iu.test(body)) continue;
-      deps.log(`[desktop] 认领端点 ${baseUrl}`);
+      desktopLog(deps, `[desktop] 认领端点 ${baseUrl}`);
       return { baseUrl, authority, port: row.port };
     }
   }
@@ -238,7 +253,7 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
       if (verdict === "not-ready") return { kind: "not-ready" };
       if (verdict === "unreachable") return { kind: "not-running" };
       // 真正被拒：缓存作废，下一次签票重读密钥（凭据文件是活文件）
-      deps.log("[desktop] 复用的票被拒，改签新票");
+      desktopLog(deps, "[desktop] 复用的票被拒，改签新票");
       secret = undefined;
     }
     cache.current = undefined;
@@ -269,7 +284,7 @@ export async function attachDesktopHost(deps: DesktopDeps): Promise<DesktopAttac
         : { kind: "not-ready" };
     }
     if (verdict === "unreachable") return { kind: "not-running" };
-    deps.log(`[desktop] 票被拒（第 ${attempt + 1} 次，有效期 ${Math.round(lifetimeMs / 3_600_000)}h）`);
+    desktopLog(deps, `[desktop] 票被拒（第 ${attempt + 1} 次，有效期 ${Math.round(lifetimeMs / 3_600_000)}h）`);
     secret = undefined;
   }
   return { kind: "rejected" };
@@ -380,7 +395,7 @@ export async function waitForDesktopReady(
         const live = await hasLiveHost(deps);
         checkStopped();
         if (!live) throw new DesktopExitedError(exit.code);
-        deps.log("[desktop] 拉起的进程已退出，但仍认到桌面端宿主进程（多半是聚焦了已有窗口），继续等就绪");
+        desktopLog(deps, "[desktop] 拉起的进程已退出，但仍认到桌面端宿主进程（多半是聚焦了已有窗口），继续等就绪");
       }
     }
     if (deps.now() >= deadline) return result;

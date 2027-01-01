@@ -48,6 +48,7 @@ import {
 import { SessionAdapter, type ImageRef } from "./adapter";
 import { createTrajectoryResultWatchManager } from "./trajectoryResultWatch";
 import { HistorySearchManager } from "./historySearch";
+import { StateLog } from "./stateLog";
 import type { SubmissionReceipt } from "./submissionReceipts";
 import { decodeChangesSummary } from "./changes";
 import { buildAgentDiffTexts, decodeChangesDiff, type AgentDiff } from "./changesDiff";
@@ -2060,6 +2061,14 @@ export class ChatController implements vscode.Disposable {
   private readonly internalActionListeners = new Set<(action: InternalAction) => void>();
   private lastInternalAction: InternalAction | undefined;
   private disposed = false;
+  /**
+   * 周期探测与连接重试的日志去重：同一结论只写一次，恢复或结论变化后再写。
+   * 惰性建立，离线断言里用 Object.create 构造的控制器也能安全持有。
+   */
+  private periodicLogs: StateLog | undefined;
+  private get periodicLog(): StateLog {
+    return (this.periodicLogs ??= new StateLog((line) => this.log(line)));
+  }
 
   /**
    * 宿主 → 窗口的订阅。`target` 是 `"all"`（全局帧：连接、会话列表、模型目录、
@@ -2303,9 +2312,13 @@ export class ChatController implements vscode.Disposable {
           if (watchedClient && (!trustPending || security)) {
             try {
               const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop", security);
+              this.periodicLog.clear("desktop-answer-check");
               if (!stale()) finishProbe?.(answered);
             } catch (error) {
-              this.log(`[connect] 桌面端回应检查异常（这一拍不计）：${this.describeError(error)}`);
+              this.periodicLog.report(
+                "desktop-answer-check",
+                `[connect] 桌面端回应检查异常（这一拍不计）：${this.describeError(error)}`,
+              );
             }
           }
           return;
@@ -2330,9 +2343,13 @@ export class ChatController implements vscode.Disposable {
         if (!watchedClient) return;
         try {
           const answered = await this.server.probeUrl(watchedClient.baseUrl, "desktop");
+          this.periodicLog.clear("desktop-answer-check");
           if (!stale()) finishProbe?.(answered);
         } catch (error) {
-          this.log(`[connect] 桌面端回应检查异常（这一拍不计）：${this.describeError(error)}`);
+          this.periodicLog.report(
+            "desktop-answer-check",
+            `[connect] 桌面端回应检查异常（这一拍不计）：${this.describeError(error)}`,
+          );
         }
         return;
       }
@@ -2354,13 +2371,18 @@ export class ChatController implements vscode.Disposable {
       } catch (error) {
         if (stale()) return;
         if (error instanceof DshTlsError) {
+          this.periodicLog.clear("heartbeat-probe");
           this.enterTlsError(error);
           return;
         }
-        this.log(`[connect] 心跳连接体检失败（按不可用处理）：${this.describeError(error)}`);
+        this.periodicLog.report(
+          "heartbeat-probe",
+          `[connect] 心跳连接体检失败（按不可用处理）：${this.describeError(error)}`,
+        );
         return;
       }
       if (stale()) return;
+      this.periodicLog.clear("heartbeat-probe");
       if (!info || (watchedClient && sameEndpoint(info.baseUrl, watchedClient.baseUrl))) {
         finishProbe?.(alive);
         return;
@@ -2470,6 +2492,22 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
+   * 采纳一次外部地址归属结论：更新归属状态，并只在「由本组内部管理 / 解除管理」变化时记日志。
+   * 同一结论在每拍心跳里重复出现不再写日志；地址变化后旧结论作废，新地址首次被托管仍会记录。
+   */
+  private acceptExternalOwnership(owned: boolean, externalUrl: string | undefined): void {
+    const wasOwned = this.externalIsInternal && this.ownershipExternalUrl === externalUrl;
+    this.externalIsInternal = owned;
+    this.ownershipExternalUrl = externalUrl;
+    if (externalUrl === undefined) return;
+    if (owned && !wasOwned) {
+      this.log("[connect] 外部地址由本组内部守护进程管理，不作为独立的外部目标");
+    } else if (!owned && wasOwned) {
+      this.log("[connect] 外部地址已不再由本组内部守护进程管理，恢复为独立的外部目标");
+    }
+  }
+
+  /**
    * 只读探测三轴（内部守护进程在不在、外部地址可不可达、桌面端内置服务在不在/可不可连）。
    *
    * 外部那一次 HTTP 探测**只在未连接时做**（2026-09-19 落实到函数内部）：连上之后连接条
@@ -2497,11 +2535,9 @@ export class ChatController implements vscode.Disposable {
     });
     const externalIsInternal = snapshot.externalIsInternal === true;
     const configuredByUser = this.server.externalUrl !== undefined;
-    if (externalIsInternal && configuredByUser) {
-      this.log("[connect] 外部地址由本组内部守护进程管理，不作为独立的外部目标");
-    }
     // 配置与归属分开：externalConfigured 只表示「当前可用作独立外部目标」。
     const externalConfigured = configuredByUser && !externalIsInternal;
+    if (!externalConfigured) this.periodicLog.clear("external-probe-error");
     let externalReachable = externalConfigured && this.facts.externalReachable;
     let externalTlsReason = externalConfigured ? this.facts.externalTlsReason : undefined;
     // 只在"已经选了外部、且当前错误详情就是 TLS 标记"时暂停打同一个不受信端点。判据
@@ -2519,6 +2555,7 @@ export class ChatController implements vscode.Disposable {
     ) {
       try {
         externalReachable = await this.server.probeExternal();
+        this.periodicLog.clear("external-probe-error");
         // 证书错误一旦明确，普通网络抖动（false）不能把它抹掉；只有真正拿到 HTTP 应答才清。
         // （也避免并发探测里后完成的网络失败覆盖先完成的证书失败。）
         externalTlsReason = externalReachable ? undefined : this.facts.externalTlsReason;
@@ -2526,13 +2563,17 @@ export class ChatController implements vscode.Disposable {
         externalReachable = false;
         if (error instanceof DshTlsError) {
           externalTlsReason = error.reason;
+          this.periodicLog.clear("external-probe-error");
           // 只在结论第一次翻成"证书错误"时记一行；错误态里的 5 秒心跳不再刷日志。
           if (!this.facts.externalTlsReason) {
             this.log(`[connect] 外部地址证书校验失败：${this.describeError(error)}`);
           }
         } else {
           externalTlsReason = this.facts.externalTlsReason;
-          this.log(`[connect] 外部地址探测异常（按不可达处理）：${this.describeError(error)}`);
+          this.periodicLog.report(
+            "external-probe-error",
+            `[connect] 外部地址探测异常（按不可达处理）：${this.describeError(error)}`,
+          );
         }
       }
     }
@@ -2617,12 +2658,12 @@ export class ChatController implements vscode.Disposable {
         try {
           outcome = await this.probeFacts(options);
         } catch (error) {
-          this.log(`[connect] 三轴探测失败：${this.describeError(error)}`);
+          this.periodicLog.report("facts-probe", `[connect] 三轴探测失败：${this.describeError(error)}`);
           return false;
         }
         if (!this.factsProbeCurrent(owner)) continue;
-        this.externalIsInternal = outcome.externalIsInternal;
-        this.ownershipExternalUrl = owner.externalUrl;
+        this.acceptExternalOwnership(outcome.externalIsInternal, owner.externalUrl);
+        this.periodicLog.clear("facts-probe");
         this.setFacts(outcome.facts);
         return true;
       } finally {
@@ -2656,8 +2697,7 @@ export class ChatController implements vscode.Disposable {
         const owned = snapshot.externalIsInternal === true;
         const internalConfigured = this.server.commandConfigured;
         const configured = owner.externalUrl !== undefined;
-        this.externalIsInternal = owned;
-        this.ownershipExternalUrl = owner.externalUrl;
+        this.acceptExternalOwnership(owned, owner.externalUrl);
         this.setFacts({
           ...this.facts,
           internalConfigured,
@@ -4726,7 +4766,8 @@ export class ChatController implements vscode.Disposable {
       // 保留"按原目标接着接"的意图，下一轮心跳/重试再试；绝不 `start: true`——自动路径
       // 不负责起后台（见 `handleHeartbeat`），桌面端也不由心跳拉起。
       this.attempts.markRetry(true);
-      this.log(
+      this.periodicLog.report(
+        "connect-retry",
         roundTarget === "desktop"
           ? "[connect] 这一刻连不上桌面端内置服务（不会自行拉起）：按原目标接着等它回来"
           : "[connect] 这一刻没有可连的内部后台（不会自行拉起）：按原目标接着等它回来",
@@ -4776,7 +4817,10 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     this.attempts.markRetry(true);
-    this.log(`[connect] 连接失败（继续按粘性目标重试，直到连上或用户点「停止连接」）：${detail}`);
+    this.periodicLog.report(
+      "connect-retry",
+      `[connect] 连接失败（继续按粘性目标重试，直到连上或用户点「停止连接」）：${detail}`,
+    );
     this.setConnection("connecting", detail);
   }
 
@@ -5831,6 +5875,14 @@ export class ChatController implements vscode.Disposable {
         this.emitConnection();
       }) : undefined;
     }
+    if (state === "connected") {
+      this.periodicLog.clear("connect-retry");
+      this.periodicLog.clear("heartbeat-probe");
+      this.periodicLog.clear("desktop-answer-check");
+      this.periodicLog.clear("external-probe-error");
+    } else if (state === "error" || state === "stopped") {
+      this.periodicLog.clear("connect-retry");
+    }
     this.connection = state;
     this.connectionDetail = detail;
     // 连接状态是所有窗口共享的全局态
@@ -6192,8 +6244,7 @@ export class ChatController implements vscode.Disposable {
     // 结论落地这一刻才递增探测世代：更早完成的只读探测迟到时不再覆盖选路结论；
     // 之后开始的刷新/心跳仍可照常应用它自己的更新结论。
     this.probeSerial += 1;
-    this.externalIsInternal = outcome.externalIsInternal;
-    this.ownershipExternalUrl = configOwner.externalUrl;
+    this.acceptExternalOwnership(outcome.externalIsInternal, configOwner.externalUrl);
     this.setFacts(outcome.facts);
     const facts = outcome.facts;
     if (!autoConnect) {
@@ -6681,6 +6732,8 @@ export class ChatController implements vscode.Disposable {
       this.loginRetry = undefined;
     }
     if (this.server.externalUrl !== this.ownershipExternalUrl) this.externalIsInternal = false;
+    this.periodicLog.clear("external-probe-error");
+    this.periodicLog.clear("facts-probe");
     const internalConfigured = this.server.commandConfigured;
     const externalConfigured = this.server.externalUrl !== undefined && !this.externalIsInternal;
     const desktopConfigured = this.server.desktopConfigured;
@@ -6708,6 +6761,7 @@ export class ChatController implements vscode.Disposable {
   /** 所有连接入口共用的开场：换粘性目标、重新打开自动重连、进入"连接中"。 */
   private beginConnect(kind: DshTarget, mayStart: boolean, phase: ConnectPhase): void {
     this.loginRetry = undefined;
+    this.periodicLog.clear("connect-retry");
     // 用户显式点了连接 / 启动按钮：新的连接生命周期，明文 HTTP 的旧许可不再复用。
     this.resetPlaintextConsent();
     this.setNeedsToken(false);
