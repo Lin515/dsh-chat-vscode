@@ -96,7 +96,7 @@ export interface TurnRailNav {
   navigate: (item: TurnRailItem) => void;
   /**
    * 跳到某一条助手消息（收藏列表）：在窗口里就直接落位，不在就先取历史。
-   * 返回 `false` = 此刻到不了（没有更早的历史、正在取、或大纲里没有这一轮）。
+   * 返回 `false` = 此刻到不了（连接未就绪、没有更早的历史、正在取、或大纲里没有这一轮）。
    */
   navigateToMessage: (bookmark: BookmarkView) => boolean;
 }
@@ -111,6 +111,7 @@ export function useTurnRailNav({
   hasMoreHistory,
   historyLoading,
   loadThrough,
+  connected,
 }: {
   /** 阅读定位端口：滚动区 / 正文列表 / 定位动作全在这一份上。 */
   port: ReadingPort;
@@ -124,6 +125,8 @@ export function useTurnRailNav({
   historyLoading: boolean;
   /** 取到目标 seq 为止（官方 `loadThrough`）：点未加载刻点时用它先补历史。 */
   loadThrough: (seq: number) => void;
+  /** 连接已就绪（`connection === "ready"`）：未加载目标才可能向宿主补历史。 */
+  connected: boolean;
 }): TurnRailNav {
   const [activeTurn, setActiveTurn] = useState<number | null>(null);
   const [busyTurn, setBusyTurn] = useState<number | null>(null);
@@ -317,14 +320,16 @@ export function useTurnRailNav({
         return true;
       }
       // 窗口可能从插话开始：即使横条已有这一轮的锚点，前一段回答也可能尚未加载。
-      if (!hasMoreHistory || historyLoading) return false;
+      // 断连时宿主没有 client，`loadMore` 直接返回且不会发 `historyLoading`；
+      // 未加载目标此时既不能请求补载，也不能占住阅读端口或关掉抽屉。
+      if (!connected || !hasMoreHistory || historyLoading) return false;
       const seq = outline?.find((entry) => entry.turn === turn)?.seq;
       if (seq === undefined || !Number.isSafeInteger(seq) || seq < 0) return false;
       const started = port.awaitRow(target, () => loadThroughRef.current?.(seq));
       if (started) setBusyTurn(turn);
       return started;
     },
-    [port, outline, hasMoreHistory, historyLoading, setActiveTurnStable, clearBusy],
+    [port, outline, connected, hasMoreHistory, historyLoading, setActiveTurnStable, clearBusy],
   );
 
   return { activeTurn, busyTurn, navigate, navigateToMessage };

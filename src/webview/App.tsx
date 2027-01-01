@@ -949,6 +949,7 @@ export function App() {
     sessionId,
     hasMoreHistory: state.hasMoreHistory === true,
     historyLoading: state.historyLoading === true,
+    connected: state.connection === "ready",
     loadThrough,
   });
   // 迷你模式：.app 宽度 < 220 个设计像素时收成图标条（滞回 ≥232 恢复），由 Composer 测宽后

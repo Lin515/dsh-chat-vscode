@@ -111,6 +111,7 @@ export async function run(partial: MessageView[], full: MessageView[]): Promise<
     const fetched: number[] = [];
     let waiting: RowTarget | undefined;
     let tracking: RowTarget | undefined;
+    let awaited = 0;
     const land = (target: RowTarget): boolean => {
       const id = target.resolve();
       if (id === null || !inDom.has(id)) return false;
@@ -125,6 +126,7 @@ export async function run(partial: MessageView[], full: MessageView[]): Promise<
       toTop: () => true,
       landRow: land,
       awaitRow: (target, fetch) => {
+        awaited += 1;
         waiting = target;
         fetch();
         return true;
@@ -143,18 +145,18 @@ export async function run(partial: MessageView[], full: MessageView[]): Promise<
     const before: BookmarkView = { messageId: "before", turn: 1, preview: "插话前", ts: 104 };
     const after: BookmarkView = { messageId: "reply:after", turn: 1, preview: "插话后", ts: 106 };
     let nav!: TurnRailNav;
-    function Probe({ loading, messages }: { loading: boolean; messages: MessageView[] }) {
+    function Probe({ loading, messages, connected = true }: { loading: boolean; messages: MessageView[]; connected?: boolean }) {
       const items = useTurnRailItems(messages, outline, true);
       if (messages === partial) check(items[0]?.anchor.kind === "loaded", "同轮已有刻点，但前一段仍在窗口外");
       nav = useTurnRailNav({
-        port, items, messages, outline, active: true, sessionId: "s", hasMoreHistory: true, historyLoading: loading,
+        port, items, messages, outline, active: true, sessionId: "s", hasMoreHistory: true, historyLoading: loading, connected,
         loadThrough: (seq) => fetched.push(seq),
       });
       return null;
     }
     const root = createRoot(host);
-    const show = (messages: MessageView[], loading = false) =>
-      flushSync(() => root.render(<Probe messages={messages} loading={loading} />));
+    const show = (messages: MessageView[], loading = false, connected = true) =>
+      flushSync(() => root.render(<Probe messages={messages} loading={loading} connected={connected} />));
     show([]);
     check(!nav.navigateToMessage({ ...after, turn: 9 }), "缺少轮次大纲时到不了");
     show([], true);
@@ -174,6 +176,21 @@ export async function run(partial: MessageView[], full: MessageView[]): Promise<
     show(full);
     check(landed.join() === "a:1:2,a:1,a:1", "取回前文再落位");
     check(nav.navigateToMessage(after) && landed.at(-1) === "a:1:2", "补齐历史后跳转跟随原始消息而非行号");
+    show([], false, false);
+    const fetchedOffline = fetched.length;
+    const awaitedOffline = awaited;
+    check(
+      !nav.navigateToMessage(after)
+        && fetched.length === fetchedOffline
+        && awaited === awaitedOffline
+        && nav.busyTurn === null,
+      "断连时未加载收藏不请求补载、不占用阅读端口",
+    );
+    show(partial, false, false);
+    check(
+      nav.navigateToMessage(after) && landed.at(-1) === "a:1" && fetched.length === fetchedOffline,
+      "断连时已加载收藏仍可离线落位",
+    );
     root.unmount();
   }
 }

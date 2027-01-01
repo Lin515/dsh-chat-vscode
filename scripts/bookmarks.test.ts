@@ -282,6 +282,14 @@ try {
     assert.ok(/state\.panel === "bookmarks" \? \(\s*<BookmarksPanel/.test(app), "收藏抽屉要渲染出来");
     assert.ok(/bookmarkedIds=\{bookmarkedIds\}/.test(app), "轮尾按钮要知道自己是否已收藏");
     assert.ok(/hasBookmarks && shown\.has\("bookmarks"\)/.test(app), "没有收藏时标题栏不占位置");
+    assert.ok(
+      /useTurnRailNav\(\{[\s\S]*?connected: state\.connection === "ready",\s*loadThrough,/.test(app),
+      "轮次导航按当前连接就绪状态限制未加载收藏补载",
+    );
+    assert.ok(
+      /const reached = navigateToMessage\(bookmark\);\s*if \(reached\) closePanel\(\);/.test(app),
+      "跳转失败时不关闭收藏抽屉，保留到不了的提示",
+    );
   }
 
   // ---------- 4. 界面（jsdom） ----------
