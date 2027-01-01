@@ -78,6 +78,16 @@ try {
     assert.strictEqual(loadBookmarks(storage, "s1").length, 2, "取消 = 删键");
     forgetBookmarks(storage, "s1");
     assert.deepStrictEqual(storage.keys(), [`${BOOKMARK_KEY_PREFIX}s10:a:1`], "只清被删会话自己的键");
+
+    const corrupt = memento();
+    corrupt.map.set(`${BOOKMARK_KEY_PREFIX}s:a:1`, { preview: 1, ts: 1 });
+    corrupt.map.set(`${BOOKMARK_KEY_PREFIX}s:a:2`, { preview: "x", ts: Infinity });
+    corrupt.map.set(`${BOOKMARK_KEY_PREFIX}s:a:bad`, entry("坏键"));
+    assert.deepStrictEqual(loadBookmarks(corrupt, "s"), []);
+    assert.strictEqual(bookmarkedSessionIds(corrupt).has("s"), false, "仅有坏记录时历史列表不显示书签");
+    corrupt.map.set(`${BOOKMARK_KEY_PREFIX}s:a:3:2`, entry("有效"));
+    assert.strictEqual(loadBookmarks(corrupt, "s").length, 1);
+    assert.strictEqual(bookmarkedSessionIds(corrupt).has("s"), true, "坏记录不遮蔽有效收藏");
   }
   console.log("bookmarks: 存储口径、预览、排序与清理 ✓");
 

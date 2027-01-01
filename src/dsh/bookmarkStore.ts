@@ -69,32 +69,37 @@ export function bookmarkOf(
   };
 }
 
-/** 一条会话的收藏，按在对话里出现的先后排；形状不对的条目跳过。 */
-export function loadBookmarks(storage: UnreadStorage, sessionId: string): BookmarkView[] {
-  const prefix = sessionPrefix(sessionId);
-  const found: { view: BookmarkView; turn: number; part: number }[] = [];
+/** 两处入口只认同一批可展示的收藏，历史列表一次扫描即可。 */
+function* validBookmarks(storage: UnreadStorage, sessionId?: string) {
+  const prefix = sessionId === undefined ? BOOKMARK_KEY_PREFIX : sessionPrefix(sessionId);
   for (const key of storage.keys()) {
     if (!key.startsWith(prefix)) continue;
-    const messageId = key.slice(prefix.length);
+    const split = key.lastIndexOf(":a:");
+    if (split <= BOOKMARK_KEY_PREFIX.length || (sessionId !== undefined && split !== prefix.length - 1)) continue;
+    const messageId = key.slice(split + 1);
     const id = MESSAGE_ID.exec(messageId);
+    if (!id) continue;
     const value = storage.get<Partial<StoredBookmark> | null>(key);
-    if (!id || typeof value?.preview !== "string" || !Number.isFinite(value.ts)) continue;
-    found.push({
-      view: { messageId, preview: value.preview, ts: value.ts as number },
+    if (typeof value?.preview !== "string" || typeof value.ts !== "number" || !Number.isFinite(value.ts)) continue;
+    yield {
+      sessionId: key.slice(BOOKMARK_KEY_PREFIX.length, split),
+      view: { messageId, preview: value.preview, ts: value.ts },
       turn: Number(id[1]),
       part: Number(id[2] ?? 1),
-    });
+    };
   }
-  return found.sort((a, b) => a.turn - b.turn || a.part - b.part).map((entry) => entry.view);
 }
 
-/** 有收藏的会话 id：历史列表一次算全，不逐行扫键。 */
+/** 一条会话的收藏，按在对话里出现的先后排。 */
+export function loadBookmarks(storage: UnreadStorage, sessionId: string): BookmarkView[] {
+  return [...validBookmarks(storage, sessionId)]
+    .sort((a, b) => a.turn - b.turn || a.part - b.part)
+    .map((entry) => entry.view);
+}
+
 export function bookmarkedSessionIds(storage: UnreadStorage): Set<string> {
   const ids = new Set<string>();
-  for (const key of storage.keys()) {
-    const match = /^bookmark:(.+?):a:\d+(?::\d+)?$/.exec(key);
-    if (match && storage.get(key)) ids.add(match[1]);
-  }
+  for (const entry of validBookmarks(storage)) ids.add(entry.sessionId);
   return ids;
 }
 
