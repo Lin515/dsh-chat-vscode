@@ -425,13 +425,13 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.strictEqual(state.diagnostics.hostCount, 2);
   assert.deepStrictEqual(state.diagnostics.processes, { supervisorPid: 111, serverPid: 222 });
   assert.ok(state.diagnostics.detail?.includes("DETAIL_SECRET") === false, "detail 里的启动令牌被隐去");
-  assert.ok(state.diagnostics.detail?.includes("<已隐去>") === true);
+  assert.ok(state.diagnostics.detail?.includes("<***>") === true);
   assert.ok(state.diagnostics.logTail?.includes("TAIL_SECRET") === false, "日志尾部里的启动令牌被隐去");
-  assert.ok(state.diagnostics.logTail?.includes("<已隐去>") === true);
+  assert.ok(state.diagnostics.logTail?.includes("<***>") === true);
   assert.ok(state.live.detail?.includes("DETAIL_SECRET") === false, "live.detail 下发前同样脱敏");
-  assert.ok(state.live.detail?.includes("<已隐去>") === true);
+  assert.ok(state.live.detail?.includes("<***>") === true);
   assert.ok(state.settings.command.includes("TOP_SECRET_COMMAND") === false, "配置预览不泄露命令里的令牌");
-  assert.ok(state.settings.command.includes("<已隐去>") === true);
+  assert.ok(state.settings.command.includes("<***>") === true);
   assert.ok(
     !JSON.stringify(state).includes("DETAIL_SECRET") && !JSON.stringify(state).includes("TOP_SECRET_COMMAND"),
     "整份下发状态不在任何字段泄露令牌",
@@ -447,7 +447,7 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.ok(text.includes("internal DSH (supervisor)"), "复制文本含目标");
   assert.ok(text.includes("http://127.0.0.1:4100"), "复制文本含实际地址");
   assert.ok(text.includes("DETAIL_SECRET") === false && text.includes("TAIL_SECRET") === false, "复制文本不含令牌");
-  assert.ok(text.includes("<已隐去>"), "复制文本保留隐去标记");
+  assert.ok(text.includes("<***>"), "复制文本保留隐去标记");
   assert.ok(!text.includes("TOP_SECRET_COMMAND"), "复制文本不含命令");
   assert.ok(text.includes("Supervisor directory: /rendezvous/demo"));
 
@@ -462,6 +462,17 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   assert.strictEqual(external.diagnostics.ownership, "external");
   assert.strictEqual(external.capabilities.externalState, "connected");
   assert.strictEqual(external.capabilities.internalControlled, false);
+
+  for (const target of ["external", "desktop"] as const) {
+    const disconnected = diagnosticsOf({
+      live: liveState({ target, connection: "stopped" }),
+      server: serverSnapshot({ target, status: { state: "ready" } }),
+      logTail: "cached supervisor output",
+    });
+    assert.strictEqual(disconnected.baseUrl, undefined, "断开后不回填管理器记住的端点");
+    assert.strictEqual(disconnected.serverState, undefined, "不把上一次 ready 当作当前状态");
+    assert.strictEqual(disconnected.logTail, undefined, "切走后不下发缓存的内部日志");
+  }
 
   // 实际连接 A、配置改为 B（url 待生效）：顶部实际连接仍是 A，卡片展示 B 的真实状态。
   const pendingUrl = buildControlPanelViewState({
@@ -545,10 +556,10 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
   ]) {
     assert.ok(!leakJson.includes(secret), `下发状态不含凭据 ${secret}`);
   }
-  assert.ok(leakJson.includes("<已隐去>"), "脱敏保留隐去标记");
+  assert.ok(leakJson.includes("<***>"), "脱敏保留隐去标记");
   assert.ok(leakState.settings.command.includes("--port 4100"), "普通命令参数不被脱敏");
   assert.ok(leakState.settings.url.includes("mode=x"), "不含凭据的查询参数保留");
-  assert.ok(leakState.settings.url.includes("http://<已隐去>@"), "URL userinfo（含用户名与密码）整体隐去");
+  assert.ok(leakState.settings.url.includes("http://<***>@"), "URL userinfo（含用户名与密码）整体隐去");
   assert.strictEqual(leakState.capabilities.externalConfigured, true, "脱敏后的预览仍正确派生能力位");
 
   // 已知凭据形式（合成输入）：带空格引号参数、带引号环境变量、请求头与仅 userinfo 的 URL。
@@ -559,20 +570,26 @@ function results(panel: FakeWebviewPanel, type: string): Array<Record<string, un
     ["TOKEN='ENV SINGLE SECRET'", ["ENV SINGLE SECRET"]],
     ["Authorization: Bearer HEADER_SECRET", ["HEADER_SECRET"]],
     ["Authorization: Basic dXNlcjpwYXNz", ["dXNlcjpwYXNz"]],
+    ["Authorization: ApiKey CUSTOM_SECRET", ["CUSTOM_SECRET"]],
+    ['Proxy-Authorization: Digest username="demo", response="DIGEST_SECRET"', ["demo", "DIGEST_SECRET"]],
+    ["env api_key=LOWER_SECRET dsh web", ["LOWER_SECRET"]],
+    ['set "Dsh_Token=FIRST SECOND" && dsh web', ["FIRST", "SECOND"]],
     ["Cookie: session=COOKIE_SECRET; theme=dark", ["COOKIE_SECRET"]],
     ["Set-Cookie: sid=SET_COOKIE_SECRET; HttpOnly", ["SET_COOKIE_SECRET"]],
     ["https://ONLY_USERINFO_SECRET@example.test/", ["ONLY_USERINFO_SECRET"]],
     ["https://user:PASSWORD_SECRET@example.test/path", ["user:PASSWORD_SECRET", "PASSWORD_SECRET"]],
     ["https://example.test/?token=QUERY_SECRET&mode=x", ["QUERY_SECRET"]],
+    ["https://example.test/?CUSTOM_TOKEN=MIXED_SECRET&mode=x", ["MIXED_SECRET"]],
   ];
   for (const [input, secrets] of credentialInputs) {
     const output = redactPanelText(input);
     for (const secret of secrets) {
       assert.ok(!output.includes(secret), `脱敏输出不含 ${secret}：${input}`);
     }
-    assert.ok(output.includes("<已隐去>"), `脱敏输出保留隐去标记：${input}`);
+    assert.ok(output.includes("<***>"), `脱敏输出保留隐去标记：${input}`);
   }
-  assert.ok(redactPanelText('dsh web --token "TWO WORD SECRET"').includes("dsh web --token <已隐去>"), "带空格引号参数保留参数名");
+  assert.ok(redactPanelText('dsh web --token "TWO WORD SECRET"').includes("dsh web --token <***>"), "带空格引号参数保留参数名");
+  assert.strictEqual(redactPanelText("Authorization: Custom data\nready"), "Authorization: <***>\nready");
   assert.ok(redactPanelText("https://example.test/?token=QUERY_SECRET&mode=x").includes("mode=x"), "无凭据查询参数保留");
   const mailUrl = "https://example.com/?email=user@example.com&mode=x";
   assert.strictEqual(redactPanelText(mailUrl), mailUrl, "无 userinfo 的邮箱查询参数不误判为 URL 凭据");
@@ -731,6 +748,11 @@ function createHarness(pollIntervalMs = 10) {
   assert.strictEqual(controller.refreshes, refreshesBeforePoll, "定时轮询不调用 refreshControlPanel（不反复强制检测）");
   assert.strictEqual(server.logTailCalls, logTailCallsBeforePoll, "定时轮询不反复读日志文件");
   assert.strictEqual((stateFrames(panel).at(-1)!.state as any).live.connection, "connecting");
+  assert.ok((stateFrames(panel).at(-1)!.state as any).diagnostics.logTail, "切换前已有内部日志缓存");
+  controller.live = liveState({ connection: "connected", target: "external" });
+  await waitFor(() => (stateFrames(panel).at(-1)!.state as any).live.target === "external", "面板外切换目标");
+  assert.strictEqual((stateFrames(panel).at(-1)!.state as any).diagnostics.logTail, undefined);
+  assert.strictEqual(server.logTailCalls, logTailCallsBeforePoll, "切走时过滤缓存，不额外读日志");
 
   // 隐藏时停轮询；重新可见时立刻补变化帧，仍然不强制探测。
   panel.setVisible(false);
@@ -778,7 +800,7 @@ function createHarness(pollIntervalMs = 10) {
 
   // 面板只拿到脱敏预览：把带隐去标记的显示值写回会覆盖真实令牌，必须拒绝且不应用。
   setTestConfigValue("url", "http://127.0.0.1:4321/?token=REAL_URL_SECRET");
-  panel.fireMessage({ type: "setSetting", key: "url", value: "http://127.0.0.1:4321/?token=<已隐去>" });
+  panel.fireMessage({ type: "setSetting", key: "url", value: "http://127.0.0.1:4321/?token=<***>" });
   await waitFor(
     () =>
       results(panel, "settingsResult").some(
@@ -810,7 +832,7 @@ function createHarness(pollIntervalMs = 10) {
     () =>
       stateFrames(panel).some((m) => {
         const command = (m.state as any).settings.command as string;
-        return command.includes("<已隐去>") && !command.includes("NEW_COMMAND_SECRET");
+        return command.includes("<***>") && !command.includes("NEW_COMMAND_SECRET");
       }),
     "写入成功后推回的 state 只含脱敏后的命令预览",
   );
@@ -903,7 +925,7 @@ function createHarness(pollIntervalMs = 10) {
   panel.fireMessage({ type: "copyDiagnostics" });
   await waitFor(() => results(panel, "copyResult").some((r) => r.ok === true), "复制成功回执");
   assert.ok(copied.includes("COPY_SECRET") === false, "复制文本隐去日志令牌");
-  assert.ok(copied.includes("<已隐去>"), "复制文本保留隐去标记");
+  assert.ok(copied.includes("<***>"), "复制文本保留隐去标记");
   for (const secret of ["HEADER_SECRET", "COOKIE_SECRET", "TWO WORD SECRET", "QUOTED_SECRET", "ENV QUOTED SECRET", "ONLY_USERINFO_SECRET"]) {
     assert.ok(!copied.includes(secret), `复制文本不含日志尾部凭据 ${secret}`);
   }

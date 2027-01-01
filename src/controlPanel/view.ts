@@ -21,7 +21,7 @@ import type {
 import { readControlPanelSettings, type SettingsReader } from "./settings";
 
 /** 隐去标记：显示、日志、诊断与复制文本共用；带它的显示值不得写回原生设置。 */
-export const REDACTED_PLACEHOLDER = "<已隐去>";
+export const REDACTED_PLACEHOLDER = "<***>";
 
 /**
  * 面板文本脱敏：复用管理器的 `redactSecrets`（`?token=` 与日志同口径），再补上
@@ -32,13 +32,9 @@ export const REDACTED_PLACEHOLDER = "<已隐去>";
  */
 export function redactPanelText(text: string): string {
   let out = redactSecrets(text);
-  // 请求头：Authorization（任意方案）与 Cookie / Set-Cookie 整段凭据。
+  // 按整行隐去请求头值，覆盖自定义方案以及包含多个逗号分隔字段的 Digest。
   out = out.replace(
-    /\b((?:Proxy-)?Authorization\s*:\s*(?:Bearer|Basic|Token|Digest)\s+)[^\s,;]+/gi,
-    `$1${REDACTED_PLACEHOLDER}`,
-  );
-  out = out.replace(
-    /\b((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi,
+    /\b((?:(?:Proxy-)?Authorization|(?:Set-)?Cookie)[ \t]*:[ \t]*)[^\r\n]+/gi,
     `$1${REDACTED_PLACEHOLDER}`,
   );
   out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${REDACTED_PLACEHOLDER}`);
@@ -57,8 +53,14 @@ export function redactPanelText(text: string): string {
     /(--?(?:access[-_]?token|refresh[-_]?token|id[-_]?token|token|client[-_]?secret|api[-_]?key|apikey|secret|password|passwd|pass|auth[-_]?token|authorization|auth|credential|cookie)(?:=|\s+))(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'`]+)/gi,
     `$1${REDACTED_PLACEHOLDER}`,
   );
+  // Windows 的 set "NAME=value with spaces" 把引号放在整个赋值外。
   out = out.replace(
-    /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|AUTH|COOKIE|SESSION)[A-Z0-9_]*=)(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'`]+)/g,
+    /(\bset[ \t]+"[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|AUTH|COOKIE|SESSION)[A-Z0-9_]*=)[^"\r\n]*/gi,
+    `$1${REDACTED_PLACEHOLDER}`,
+  );
+  // 未加引号的赋值在 & 处分隔，避免吞掉 URL 中后续的普通参数。
+  out = out.replace(
+    /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|AUTH|COOKIE|SESSION)[A-Z0-9_]*=)(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'`&]+)/gi,
     `$1${REDACTED_PLACEHOLDER}`,
   );
   return out;
@@ -224,10 +226,13 @@ export function diagnosticsOf(
           serverPid: server.state.serverPid,
         }
       : undefined;
+  // 外部和桌面端断开后管理器会保留上次就绪快照，不能把它当成本窗口的实际连接。
+  const standalone = live.target === "external" || live.target === "desktop";
+  const staleReady = standalone && live.connection === "stopped" && server.status.state === "ready";
   return {
-    serverState: server.status.state,
+    serverState: staleReady ? undefined : server.status.state,
     target: live.target,
-    baseUrl: redact(live.baseUrl ?? server.activeBaseUrl),
+    baseUrl: redact(live.baseUrl),
     ownership,
     hostCount: server.hostCount,
     detail: redact(live.detail ?? server.status.detail),
@@ -235,7 +240,7 @@ export function diagnosticsOf(
     rendezvousDirectory: server.rendezvousDirectory,
     logPath: server.logPath,
     extensionLogChannel: "DSH Chat",
-    logTail: redact(input.logTail),
+    logTail: standalone ? undefined : redact(input.logTail),
   };
 }
 

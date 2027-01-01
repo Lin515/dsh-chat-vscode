@@ -252,7 +252,7 @@ export async function run(): Promise<{ checks: number }> {
     check(field("command").textContent?.includes(zh.controlPanelUnsaved) !== true, "保存成功后不再显示未保存");
 
     // 含令牌的命令：宿主下发的 state 会脱敏，成功保存后仍要在下一份 state 撤销草稿与接受态。
-    const maskedCommand = "dsh web --token <已隐去>";
+    const maskedCommand = "dsh web --token <***>";
     const maskedState = stateOf("internal-connected");
     maskedState.settings.command = maskedCommand;
     await hostMessage({ type: "state", state: maskedState });
@@ -274,7 +274,7 @@ export async function run(): Promise<{ checks: number }> {
     posted.length = 0;
     await click(buttonIn(host, zh.controlPanelSave));
     check(
-      posted.some((frame) => frame.type === "setSetting" && frame.key === "command" && frame.value.includes("<已隐去>")),
+      posted.some((frame) => frame.type === "setSetting" && frame.key === "command" && frame.value.includes("<***>")),
       "基于脱敏值编辑会提交给宿主拒绝",
     );
     await hostMessage({ type: "settingsResult", ok: false, key: "command", code: "invalid" });
