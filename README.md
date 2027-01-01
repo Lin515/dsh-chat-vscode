@@ -111,7 +111,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
-- 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
+- 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、收藏、消息通知、查看日志、诊断信息，以及「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）。
 - 将鼠标悬停在会话标题上可查看当前执行目录。如果创建目录不同，提示中会同时列出两个路径。使用远端执行主机时，提示中还会列出主机 ID。
 - 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，打开「更多操作 → 工作区管理」。VS Code 只打开一个文件夹时直接编辑对应工作区；打开多个文件夹时只列出这些文件夹对应的工作区；未打开文件夹时列出全部 DSH 工作区。
 - 在同一 VS Code 窗口中，「工作区管理」和「特殊配置」各自只打开一处。从编辑区、主侧栏或辅助栏再次打开同一面板，会跳转到原视图，保留当前草稿或页签。关闭后可在其他视图重新打开。
@@ -123,6 +123,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 在历史对话中输入关键词可立即筛选标题。扩展会将关键词发送到当前连接的 DSH 进行全文搜索，仅显示所选目录范围和归档状态下的会话及命中摘录。旧版服务端或未启用索引时仍可搜索标题。
 - 会话已选定远端执行主机时，支持主机路由的 DSH 可从该主机只读打开文件、加载消息中的图片。主机离线、未授权或服务端不支持时，不会改读本机同名文件。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
+- 点击回答下方的书签图标即可收藏该回答，再点一次取消。有收藏时顶栏会出现书签按钮，点击后列出本对话的收藏，选择一条可跳回原文；也可从「更多操作 → 收藏」打开。收藏只保存在本机 VS Code 中，删除对话时一并清除。
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
 - 后台任务抽屉分两个分区：**自动化任务**（显示频率、下次运行与当前状态，可展开看执行记录）与**后台任务**（bash / pwsh 等，可展开看实时输出）。自动化任务支持手动创建（名称、指令、运行时间、投递目标）、修改名称 / 指令 / 目标 / 运行时间、暂停与恢复、立即运行（需确认：会向目标会话投递一次，可能消耗模型 token，且不改变原计划时刻）与删除，并可切换「本会话 / 全部任务」两种视图查看所有会话的任务。抽屉里有后台任务在跑、或还有待执行的自动化任务时，顶栏那颗入口按钮会亮起（有任务真的在跑时还会呼吸；只是排着时不闪）。
 - 轨迹提供账本、时间线与详情检查器。
@@ -322,7 +323,7 @@ Toolbar retention priority and file opening methods are not settings; manage the
 ### Panels and sessions
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
-- The chat header's **More Actions** menu offers Extension Settings, Special Settings, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
+- The chat header's **More Actions** menu offers Extension Settings, Special Settings, Bookmarks, Notifications, Show logs, Diagnostics, **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), and **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service.
 - Hover over the chat title to see the current execution directory. If the chat was created in a different directory, both paths are shown. For remote sessions, the tooltip also shows the execution host ID.
 - With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open **More Actions → Workspace management**. With one folder open in VS Code, you go straight to its workspace editor. With multiple folders, the list shows only matching workspaces. With no folders open, it shows all DSH workspaces.
 - **Workspace management** and **Special Settings** each open in one chat view per VS Code window. Opening the same panel again from an editor or either sidebar takes you back to the original view, preserving your draft or selected tab. Close the panel to reopen it elsewhere.
@@ -334,6 +335,7 @@ Toolbar retention priority and file opening methods are not settings; manage the
 - Typing in History filters titles immediately. For full-text search, the extension sends your query to the connected DSH server and shows matching excerpts only for sessions in the selected folder scope and archive view. Title search remains available on older servers and when indexing is disabled.
 - If a session has a remote execution host, DSH servers that support host routing can open files read-only and load images in messages from that host. If the host is offline, access is denied, or the server lacks support, the extension never substitutes a local file with the same path.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.
+- Select the bookmark icon below a reply to bookmark it, and select it again to remove the bookmark. Once a chat has bookmarks, a bookmark button appears in the top bar; it lists that chat's bookmarks, and selecting one takes you back to the reply. You can also open the list from **More Actions → Bookmarks**. Bookmarks are stored only in VS Code on this machine and are removed when the chat is deleted.
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.
 - The jobs drawer has two sections: **Scheduled tasks** (frequency, next run and current state, with expandable execution records) and **Background jobs** (bash / pwsh and similar jobs, with expandable live output). Scheduled tasks can be created manually (name, instruction, run time, delivery target), renamed, re-instructed, retargeted or rescheduled, paused and resumed, run once now (with a confirmation: it delivers to the target conversation immediately, may consume model tokens, and does not change the scheduled occurrence) and deleted; a "This session / All tasks" switch shows tasks across sessions. The header button lights up while a background job is running or a scheduled task is pending; it pulses only while something is actually running, not just scheduled.
 - Trajectory provides a ledger, timeline and inspector.

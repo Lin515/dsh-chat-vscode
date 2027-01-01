@@ -156,6 +156,8 @@
 - [toolbarPreferencesHost.test.ts](<toolbarPreferencesHost.test.ts>) — 特殊配置命令的视图路由、偏好归一化与持久化、多视图同步和保存失败恢复；文件打开偏好含单击开关的修改 / 重置与旧 `openRealFileOnClick` 用户级迁移。
 - [specialPreferences.test.tsx](<specialPreferences.test.tsx>) — 特殊配置面板的页签切换与页签记忆、文件打开方式顶部开关与文件类型编辑（添加 / 筛选共用输入框、完全匹配禁用添加）、恢复默认交互。
 - [specialPreferencesBrowser.tsx](<specialPreferencesBrowser.tsx>) — 在离线浏览器中挂载特殊配置面板，模拟用户交互及宿主回帧（含添加 / 筛选共用输入框、无匹配添加与回帧焦点交接）。
+- [bookmarks.test.ts](<bookmarks.test.ts>) — 按对话收藏回答：存储口径、宿主写入与删除清理、抽屉与跳转。
+- [bookmarksBrowser.tsx](<bookmarksBrowser.tsx>) — 在离线 DOM 里挂载收藏按钮、抽屉与跳转 hook。
 - [moreActions.test.ts](<moreActions.test.ts>) — 顶栏更多操作菜单的入口、路由与键盘交互回归。
 - [moreActionsBrowser.tsx](<moreActionsBrowser.tsx>) — 在离线浏览器中挂载更多操作菜单并记录动作。
 - [connectView.test.ts](<connectView.test.ts>) — 连接条三类状态、已连接但服务没有响应时的提示、文案与按钮矩阵。

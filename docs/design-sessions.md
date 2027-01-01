@@ -94,6 +94,16 @@ VS Code 的根是候选目录，不是 DSH 的环境清单。打开、移除或�
 - 每会话一个 `globalState` 键 `unread:<会话 id>`，清除即删键，窗口只写自己刚改过的项。整份数组覆写会把其他窗口已经清掉的旧标记写回来；逐项键消除这条覆写通道，但不提供跨窗口实时同步。
 - 启动时作废旧口径的整份数组：旧规则产生的标记无法按现规则解释，宁可少亮一次也不保留错误未读。删除 / 归档会话同时清除标记，避免已无列表入口的旗标永不清理。
 
+## 收藏回答
+
+官方没有收藏功能，这是扩展自己的客户端状态。
+
+- 每条收藏一个 `globalState` 键 `bookmark:<会话 id>:<消息 id>`，理由与未读相同：窗口只写自己刚改的那一条。值里另存会话标题；将来做跨对话列表只需按前缀扫描，不必改存储格式。
+- 助手消息 id 由轮号与段号派生，重载与重新取历史后不变，因此直接当作锚点，不另存 seq。
+- 界面只发消息 id 与开关；预览与时刻由宿主从自己的消息里取，界面以 `bookmarks` 补丁为准，不先改本地状态。取消收藏不要求消息已加载。
+- 跳转与轮次横条共用同一个阅读端口（`useTurnRailNav` 的 `navigateToMessage`）：已加载的直接落到那条回答，未加载的按轮次大纲的 seq 取历史后再落位；到不了时抽屉保持打开并说明。
+- 归档保留收藏，删除会话时清除。
+
 ## 运行状态对账
 
 `api-session/status` 与 durable `turn/end` 是两条流，收尾先后无保证。列表行与会话域须同步对账：
@@ -121,7 +131,7 @@ VS Code 的根是候选目录，不是 DSH 的环境清单。打开、移除或�
 
 ## 验证与未覆盖边界
 
-回归入口：blankSessionReuse、blankRestoreRace、blankPresetAdopt、blankSessionNoop、emptyComposer、workspaceDirRepick、historyDirectory、directoryPathKey、sessionSelection、composerSessionDraft、commandNode、unreadMarker。覆盖空壳参与状态、首条消息归属与本地 blank 位折算、恢复让位、认领与预设兜底、**停在空壳上点「+」完全 no-op**（改过模型 / 思考强度 / 权限 / 预设、留着草稿附件与失败回显、有标题 / 计划 / 目标 / 自动化任务、断连、模型目录不可用各档都不发一帧也不发一笔 RPC，反复点仍是同一条壳）、无壳 / 内容会话照旧落壳（接回现成壳要一次指名认领，否则真新建）、**空壳由窗口共享**（第二个窗口接回同一条、两个窗口并发也只落一条、共享之后各自点「+」都是 no-op）、落壳期间关窗收手、历史列表的占用锁、运行状态对账、逐项未读持久化、删除清理与多选判据，不替代全部跨宿主时序验证。
+回归入口：blankSessionReuse、blankRestoreRace、blankPresetAdopt、blankSessionNoop、emptyComposer、workspaceDirRepick、historyDirectory、directoryPathKey、sessionSelection、composerSessionDraft、commandNode、unreadMarker、bookmarks。覆盖空壳参与状态、首条消息归属与本地 blank 位折算、恢复让位、认领与预设兜底、**停在空壳上点「+」完全 no-op**（改过模型 / 思考强度 / 权限 / 预设、留着草稿附件与失败回显、有标题 / 计划 / 目标 / 自动化任务、断连、模型目录不可用各档都不发一帧也不发一笔 RPC，反复点仍是同一条壳）、无壳 / 内容会话照旧落壳（接回现成壳要一次指名认领，否则真新建）、**空壳由窗口共享**（第二个窗口接回同一条、两个窗口并发也只落一条、共享之后各自点「+」都是 no-op）、落壳期间关窗收手、历史列表的占用锁、运行状态对账、逐项未读持久化、删除清理与多选判据，不替代全部跨宿主时序验证。
 
 - 不跨独立 VS Code 窗口登记“哪个窗口打开哪条会话”；要支持它，须在 supervisor 共享通道增加登记协议。
 - 不与浏览器 dsh web 同步未读：服务端没有这项客户端状态。

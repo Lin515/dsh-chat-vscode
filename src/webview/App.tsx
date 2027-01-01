@@ -17,6 +17,7 @@ import { FindBar } from "./components/FindBar";
 import { Message } from "./components/Message";
 import { JobsPanel } from "./components/Panels";
 import { NotificationBar, NotificationsPanel } from "./components/Notifications";
+import { BookmarksPanel } from "./components/Bookmarks";
 import { TrajectoryView } from "./components/Trajectory";
 import { TodoPanel } from "./components/TodoPanel";
 import { ToolbarPreferences } from "./components/ToolbarPreferences";
@@ -43,6 +44,7 @@ import { useTurnRailItems, useTurnRailNav } from "./turnRailNav";
 import { deferredCollapseMessageIds } from "./turnProcess";
 import {
   IconAttach,
+  IconBookmark,
   IconChat,
   IconChevronDown,
   IconChevronRight,
@@ -172,6 +174,7 @@ function Header({
     </>
   ) : null;
   const inTrajectory = state.panel === "trajectory";
+  const hasBookmarks = (state.bookmarks?.length ?? 0) > 0;
   const hostId = state.workingDirectoryHost?.id;
   const hostBody = hostId ? (
     <>
@@ -248,7 +251,22 @@ function Header({
           {inTrajectory ? <IconChat size={15} /> : <IconTrajectory size={15} />}
         </button>
       ) : null}
-      {/* 最右侧常驻「更多操作」：扩展设置 / 特殊配置 / 消息通知 / 查看日志 /
+      {/* 收藏：有收藏才占标题栏的位置；没有或放不下时从「更多操作」进。 */}
+      {hasBookmarks ? (
+        <span className="header-fit-measure" aria-hidden="true">
+          <span className="icon-btn" data-header-fit="bookmarks" />
+        </span>
+      ) : null}
+      {hasBookmarks && shown.has("bookmarks") ? (
+        <button
+          className={`icon-btn${state.panel === "bookmarks" ? " is-active" : ""}`}
+          title={texts.bookmarks}
+          onClick={() => toggle("bookmarks")}
+        >
+          <IconBookmark size={15} />
+        </button>
+      ) : null}
+      {/* 最右侧常驻「更多操作」：扩展设置 / 特殊配置 / 收藏 / 消息通知 / 查看日志 /
           诊断信息 / 在编辑器中打开（仅侧栏与辅助栏）/ 按 `state.desktopConnected`
           二选一的「在浏览器打开 / 打开桌面端」。它不挂 `data-mini="hide"`，窄栏里
           也留着（见 `MoreActions`）。 */}
@@ -921,7 +939,7 @@ export function App() {
   // `hasMoreHistory` 传下去：窗口第一轮的用户消息常被条数切点切在窗口外，该刻点要按
   // 「可加载」呈现（点击取回用户消息），而不是退化成助手消息（见 `mergeTurnRailItems`）。
   const railItems = useTurnRailItems(state.messages, state.turnOutline, state.hasMoreHistory === true);
-  const { activeTurn, busyTurn, navigate } = useTurnRailNav({
+  const { activeTurn, busyTurn, navigate, navigateToMessage } = useTurnRailNav({
     port: reading,
     items: railItems,
     active: chatActive,
@@ -1177,6 +1195,11 @@ export function App() {
     post({ type: "listTrajectory" });
   };
 
+  const bookmarkedIds = useMemo(
+    () => new Set(state.bookmarks?.map((bookmark) => bookmark.messageId)),
+    [state.bookmarks],
+  );
+
   const media = useMemo(() => ({ features: state.mediaFeatures, sessionId: state.session?.id }), [state.mediaFeatures, state.session?.id]);
   useEffect(() => () => leaveReading(media.sessionId), [media.sessionId, media.features?.readAloudEpoch]);
 
@@ -1317,6 +1340,7 @@ export function App() {
                         }
                         // 只有非最后一条（= 不是正在跑的那一轮）才能作为分支锚点
                         canBranch={row.canBranch}
+                        bookmarked={bookmarkedIds.has(row.message.id)}
                         takenOver={takenOver}
                         // 「在轨迹里查看这次调用」（官方 `inspectCall`）：一路透到工具行
                         onInspectCall={inspectCall}
@@ -1410,6 +1434,18 @@ export function App() {
           <NotificationsPanel
             notifications={state.notifications}
             sessionId={sessionId}
+            onClose={closePanel}
+          />
+        ) : null}
+
+        {state.panel === "bookmarks" ? (
+          <BookmarksPanel
+            bookmarks={state.bookmarks ?? []}
+            onOpen={(messageId) => {
+              const reached = navigateToMessage(messageId);
+              if (reached) closePanel();
+              return reached;
+            }}
             onClose={closePanel}
           />
         ) : null}

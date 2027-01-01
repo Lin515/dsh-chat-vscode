@@ -6136,6 +6136,62 @@ textarea.composer-input {
   font-size: var(--font-size-2xs);
 }
 
+/* ============================ bookmarks ============================ */
+
+/* 已收藏用强调色的实心书签。颜色落在图标上：按钮自己的颜色会被轮尾操作行的弱化色压掉。 */
+.bookmark-btn.is-bookmarked svg {
+  color: var(--info);
+}
+
+.bookmark-item {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(4 * var(--dp));
+  margin-bottom: calc(2 * var(--dp));
+  padding: calc(4 * var(--dp));
+  border-radius: var(--radius);
+}
+
+.bookmark-item:hover,
+.bookmark-item:focus-within {
+  background: var(--hover);
+}
+
+.bookmark-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--dp));
+  padding: calc(2 * var(--dp));
+  border: none;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bookmark-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+}
+
+.bookmark-time,
+.bookmark-unreachable {
+  color: var(--description);
+  font-size: var(--font-size-2xs);
+}
+
+.bookmark-unreachable {
+  color: var(--warning);
+}
+
 /* ============================ notification drawer ============================ */
 
 /* 抽屉里的一条：正文 + 元信息（状态 / 时间 / 次数 / 会话 ID）+ 逐条确认。

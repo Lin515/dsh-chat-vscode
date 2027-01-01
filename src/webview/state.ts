@@ -42,7 +42,7 @@ import {
  * 写成**允许名单**（`as const` 数组派生联合类型）：`ui/openPanel` 是宿主发来的字符串，
  * 界面必须只接受登记过的值，未知值一律忽略——见 `isPanelKind`。
  */
-export const PANEL_KINDS = ["none", "history", "jobs", "trajectory", "notifications", "workspaces"] as const;
+export const PANEL_KINDS = ["none", "history", "jobs", "trajectory", "notifications", "workspaces", "bookmarks"] as const;
 
 export type PanelKind = (typeof PANEL_KINDS)[number];
 

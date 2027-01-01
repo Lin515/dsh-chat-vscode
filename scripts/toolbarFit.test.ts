@@ -33,6 +33,10 @@ const BAR_ORDER = toolbarOrder(DEFAULT_TOOLBAR_PREFERENCE.enabled, () => true);
   assert.deepEqual(shown(all - 1), ["trajectory", "subagent-count"], "缩窄先隐藏 workspace 槽位（远端主机标识）");
   assert.deepEqual(shown(count - 1), ["trajectory"], "其次隐藏子代理计数");
   assert.deepEqual(shown(trajectory - 1), [], "最后隐藏轨迹入口");
+  assert.deepEqual(
+    [...pickHeaderOptions(required, new Map([...optional, ["bookmarks", 24]]), trajectory + 24 + gap, gap)],
+    ["trajectory", "bookmarks"], "收藏入口排在轨迹之后、子代理计数之前",
+  );
   assert.deepEqual(shown(0), [], "极窄时没有可选项，保底入口由顶栏始终渲染");
   assert.deepEqual(
     [...pickHeaderOptions(required, new Map([["trajectory", 24]]), base + 24 + gap, gap)],

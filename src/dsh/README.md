@@ -106,4 +106,5 @@
 - [selectionContext.ts](<selectionContext.ts>) — 自动引用的投递与发送资格：防抖中的待投递内容和已显示占位共用一个目标，窗口恢复与首次补壳只替换投递归属，不修改按下发送时的快照。控制器提供活动窗口、会话、执行主机、目录与连接事实，并负责 IPC 和取消回填；远端主机不投递本机选区，只读副本还须 `hostId` 与当前执行主机一致。
 - [windowState.ts](<windowState.ts>) — workspaceState 会话窗口缓存。
 - [unreadStore.ts](<unreadStore.ts>) — 每会话一个 globalState 键的未读存储。
+- [bookmarkStore.ts](<bookmarkStore.ts>) — 每条收藏一个 globalState 键的回答收藏存储。
 - [notificationQueue.ts](<notificationQueue.ts>) — 宿主权威的消息通知队列（合并 / 确认 / seq 水位 / 容量；不 import vscode、不落盘）。

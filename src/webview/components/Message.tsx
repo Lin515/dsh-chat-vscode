@@ -41,6 +41,7 @@ import {
   type ProcessGroup,
 } from "../turnProcess";
 import { hasUserOpenedNode, useNodeOpen } from "../nodeOpen";
+import { BookmarkButton } from "./Bookmarks";
 import { ChangesCard } from "./ChangesCard";
 
 /**
@@ -308,6 +309,7 @@ export const Message = memo(function Message({
   foldedReplies,
   deferCollapse = false,
   canBranch = false,
+  bookmarked = false,
   takenOver,
   sessionId,
   changesSummary,
@@ -348,6 +350,8 @@ export const Message = memo(function Message({
    * 以 `OPEN_TURN` 拒绝，而不是往前裁剪——所以按钮在这里就要禁用。
    */
   canBranch?: boolean;
+  /** 这条回答是否已收藏（`ChatState.bookmarks`）。 */
+  bookmarked?: boolean;
   /**
    * 要**交给输入区渲染**的那些段的 id（`resolveInteractions(...).takenOver`）。
    *
@@ -871,6 +875,9 @@ export const Message = memo(function Message({
               复制入口只在轮尾这一处，不在每段正文上（用户 2026-11-02 口径）。 */}
           {replyText.trim() !== "" ? (
             <CopyButton text={replyText} title={texts.copy} size={14} />
+          ) : null}
+          {replyText.trim() !== "" ? (
+            <BookmarkButton messageId={message.id} active={bookmarked} />
           ) : null}
           {readingMessageId ? <ReadAloudButton messageId={readingMessageId} /> : null}
           {/* 轮尾「用时 X」胶囊：官方把它挂在操作条的 usageAction 槽里（最新一轮常显、

@@ -507,6 +507,24 @@
                 previewNotificationAcknowledge(message.id, message.count);
               }, 0);
             }
+            if (message && message.type === "setBookmark") {
+              // 收藏：宿主写完账把整份列表推回来（界面自己不先改）
+              setTimeout(function () {
+                var kept = (window.__bookmarks || []).filter(function (item) { return item.messageId !== message.messageId; });
+                if (message.on) {
+                  var found = window.__buildState().messages.find(function (item) { return item.id === message.messageId; });
+                  var reply = found && found.segments.filter(function (item) { return item.kind === "text" && item.text.trim(); }).pop();
+                  if (!reply) return;
+                  kept.push({
+                    messageId: found.id,
+                    preview: reply.text.replace(/\*\*|`|^#+ /gm, "").replace(/\s+/g, " ").slice(0, 160),
+                    ts: found.endedAt || found.ts,
+                  });
+                }
+                window.__bookmarks = kept;
+                window.__push({ type: "patch", patch: { bookmarks: kept } });
+              }, 0);
+            }
             if (message && message.type === "reportImageCopyFailure") {
               // 本地复制图片失败：宿主校验归属与每窗口请求号水位后按**固定文案**入队
               // （级别 / 文案都由宿主定，界面只带 sessionId 与 requestId）

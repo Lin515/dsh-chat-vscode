@@ -69,7 +69,7 @@ function preview(text: string, limit: number): string {
  * 助手消息 id 里的轮号与段号：`a:5` → `{ turn: 5, part: 1 }`；
  * `a:5:2`（插话切分的第二段）→ `{ turn: 5, part: 2 }`；其余 id → undefined。
  */
-function assistantTurnPart(id: string): { turn: number; part: number } | undefined {
+export function assistantTurnPart(id: string): { turn: number; part: number } | undefined {
   const match = /^a:(\d+)(?::(\d+))?$/.exec(id);
   if (!match) return undefined;
   return { turn: Number(match[1]), part: match[2] === undefined ? 1 : Number(match[2]) };

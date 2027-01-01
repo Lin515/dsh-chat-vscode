@@ -13,6 +13,7 @@ import { post, postUserAction } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import {
   IconBell,
+  IconBookmark,
   IconDesktop,
   IconFolder,
   IconGlobe,
@@ -142,6 +143,12 @@ export function MoreActions({
             },
           ]
         : []),
+      {
+        id: "bookmarks",
+        label: texts.bookmarks,
+        icon: <IconBookmark size={14} />,
+        run: () => dispatch({ type: "ui/openPanel", panel: "bookmarks" }),
+      },
       {
         id: "notifications",
         label: texts.notifications,

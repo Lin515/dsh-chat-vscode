@@ -4,6 +4,7 @@ import { atBottom, bottomGap } from "./autoScroll";
 import type { ReadingPort, RowTarget } from "./readingPlacement";
 import {
   anchorTurnIndex,
+  assistantTurnPart,
   mergeTurnRailItems,
   sameTurnRailItem,
   turnAtLine,
@@ -80,6 +81,11 @@ export interface TurnRailNav {
   busyTurn: number | null;
   /** 点击刻点。 */
   navigate: (item: TurnRailItem) => void;
+  /**
+   * 跳到某一条助手消息（收藏列表）：在窗口里就直接落位，不在就先取历史。
+   * 返回 `false` = 此刻到不了（没有更早的历史、正在取、或大纲里没有这一轮）。
+   */
+  navigateToMessage: (messageId: string) => boolean;
 }
 
 export function useTurnRailNav({
@@ -279,5 +285,27 @@ export function useTurnRailNav({
     [port, hasMoreHistory, historyLoading, setActiveTurnStable, rowTargetOf, clearBusy],
   );
 
-  return { activeTurn, busyTurn, navigate };
+  const navigateToMessage = useCallback(
+    (messageId: string): boolean => {
+      const turn = assistantTurnPart(messageId)?.turn;
+      if (turn === undefined) return false;
+      const target: RowTarget = {
+        resolve: () => messageId,
+        placed: () => setActiveTurnStable(turn),
+      };
+      if (port.landRow(target)) {
+        clearBusy();
+        return true;
+      }
+      const item = itemsRef.current.find((candidate) => candidate.turn === turn);
+      if (item?.anchor.kind !== "unloaded" || !hasMoreHistory || historyLoading) return false;
+      const seq = item.anchor.seq;
+      const started = port.awaitRow(target, () => loadThroughRef.current?.(seq));
+      if (started) setBusyTurn(turn);
+      return started;
+    },
+    [port, hasMoreHistory, historyLoading, setActiveTurnStable, clearBusy],
+  );
+
+  return { activeTurn, busyTurn, navigate, navigateToMessage };
 }

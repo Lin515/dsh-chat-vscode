@@ -93,6 +93,8 @@ export interface SessionView {
   sessionStats?: ChatState["sessionStats"];
   tokenUsage?: ChatState["tokenUsage"];
   turnOutline?: ChatState["turnOutline"];
+  /** 本会话收藏的回答；随会话切换整份替换。 */
+  bookmarks: NonNullable<ChatState["bookmarks"]>;
   imageLimits?: ChatState["imageLimits"];
   /**
    * 本会话运行的 agent 预设（`agentPreset` 投影）。
@@ -158,6 +160,7 @@ export const SESSION_VIEW_KEYS = [
   "sessionStats",
   "tokenUsage",
   "turnOutline",
+  "bookmarks",
   "imageLimits",
   "agentPreset",
   "agentPresetChoice",
@@ -300,6 +303,9 @@ export const SESSION_FIELDS = {
   },
   turnOutline: {
     read: (source) => source.turnOutline?.() as SessionView["turnOutline"],
+  },
+  bookmarks: {
+    read: (source) => (source.bookmarks?.() ?? []) as SessionView["bookmarks"],
   },
   imageLimits: {
     read: (source) => source.imageLimits?.() as SessionView["imageLimits"],
@@ -480,6 +486,8 @@ export function sessionSourceOf(
   queueResume?: { available?: boolean; resuming?: boolean },
   /** 仅在生成自动化字段时计算界面范围；会话域仍保存完整目录。 */
   schedules?: SessionViewSource["schedules"],
+  /** 收藏账在控制器持有的 globalState 里，同样由调用方传入。 */
+  bookmarks?: SessionViewSource["bookmarks"],
 ): SessionViewSource {
   const adapter: SessionAdapter | undefined = scope?.adapter;
   return {
@@ -518,6 +526,7 @@ export function sessionSourceOf(
     sessionStats: () => scope?.sessionStats,
     tokenUsage: () => scope?.tokenUsage,
     turnOutline: () => scope?.turnOutline,
+    bookmarks: () => bookmarks?.(),
     imageLimits: () => scope?.imageLimits,
     agentPreset: () => (scope ? scope.agentPreset ?? scope.composedPreset?.id : pending?.agentPreset?.()),
     agentPresetChoice: () => scope?.agentPresetChoice,

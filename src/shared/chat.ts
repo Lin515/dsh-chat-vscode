@@ -1738,6 +1738,15 @@ export interface AgentPresetsView {
  */
 export const AUTO_REVIEW_PRESET = "auto";
 
+/** 一条被收藏的回答（收藏列表与轮尾按钮共用）。 */
+export interface BookmarkView {
+  messageId: string;
+  /** 回答正文的一行预览（有界）。 */
+  preview: string;
+  /** 这条回答的时刻。 */
+  ts: number;
+}
+
 export interface ChatState {
   mediaFeatures?: import("./mediaFeatures").MediaFeatures;
   connection: ConnectionState;
@@ -2091,6 +2100,8 @@ export interface ChatState {
    * 全部轮次、并按 `seq` 往前加载到某一轮的依据。
    */
   turnOutline?: { turn: number; seq: number; prompt: string; response: string }[];
+  /** 本会话收藏的回答，按对话先后排（存储口径见 `dsh/bookmarkStore.ts`）。 */
+  bookmarks?: BookmarkView[];
   /**
    * 「繁忙时的发送行为」（`ui-conversation.busyEnter`，全局部署设置）。
    *
