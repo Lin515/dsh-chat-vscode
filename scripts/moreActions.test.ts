@@ -70,7 +70,7 @@ const main = read("src", "webview", "main.tsx");
     !/more-actions-trigger[\s\S]{0,300}?data-mini/.test(more) && !/data-mini/.test(more),
     "更多操作按钮不挂 data-mini=hide（窄栏 / 迷你模式也保留）",
   );
-  for (const icon of ["IconMore", "IconBell", "IconLogs", "IconInfo", "IconOpenInEditor"]) {
+  for (const icon of ["IconMore", "IconBell", "IconDsh", "IconOpenInEditor"]) {
     assert.ok(new RegExp(`export const ${icon}\\b`).test(icons), `icons.tsx 应有 ${icon}`);
   }
 }
@@ -82,8 +82,7 @@ const main = read("src", "webview", "main.tsx");
     ["openInEditor", /postUserAction\(\{ type: "openInEditor" \}\)/],
     ["openDesktop", /postUserAction\(\{ type: "openDesktop" \}\)/],
     ["openInBrowser", /postUserAction\(\{ type: "openInBrowser" \}\)/],
-    ["showLogs", /post\(\{ type: "showLogs" \}\)/],
-    ["showDiagnostics", /post\(\{ type: "showDiagnostics" \}\)/],
+    ["showControlPanel", /postUserAction\(\{ type: "showControlPanel" \}\)/],
   ] as const) {
     assert.ok(frame.test(more), `MoreActions 应使用既有动作 ${action}`);
   }
@@ -102,6 +101,17 @@ const main = read("src", "webview", "main.tsx");
   assert.ok(
     !/stopGeneration|type: "stop"|stopReconnect/.test(more),
     "菜单不得自己发停止生成的帧",
+  );
+  // 旧的日志 / 诊断独立项已并入控制面板：菜单里不能再出现这两条帧。
+  assert.ok(
+    !/type: "showLogs"|type: "showDiagnostics"/.test(more) && !/texts\.moreShowDiagnostics/.test(more),
+    "更多操作菜单不再有日志 / 诊断独立条目",
+  );
+  const panelIndex = more.indexOf('id: "control-panel"');
+  assert.ok(panelIndex > 0, "更多操作菜单应有 DSH 控制面板入口");
+  assert.ok(
+    panelIndex < more.indexOf('id: "open-in-editor"') && panelIndex < more.indexOf('id: "open-in-browser"'),
+    "控制面板入口排在在编辑器中打开与打开浏览器 / 桌面端上方",
   );
 }
 

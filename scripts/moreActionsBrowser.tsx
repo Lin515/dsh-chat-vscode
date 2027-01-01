@@ -144,7 +144,7 @@ export async function run(): Promise<{ checks: number }> {
     const order = items().map((node) => node.getAttribute("data-action"));
     check(
       order.join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
       `条目顺序固定：实际 ${order.join(",")}`,
     );
     check(document.activeElement === items()[0], "打开后焦点落在第一条菜单项");
@@ -157,8 +157,7 @@ export async function run(): Promise<{ checks: number }> {
       texts.specialPreferencesTitle,
       texts.bookmarks,
       texts.notifications,
-      texts.showLogs,
-      texts.moreShowDiagnostics,
+      texts.controlPanel,
       texts.openInEditor,
       texts.openInBrowser,
     ];
@@ -222,18 +221,12 @@ export async function run(): Promise<{ checks: number }> {
     check(posted.length === 0, "消息通知不发宿主帧");
 
     posted.length = 0;
-    await act("show-logs");
+    await act("control-panel");
     check(
-      JSON.stringify(posted) === JSON.stringify([{ type: "showLogs" }]),
-      `查看日志发 showLogs：实际 ${JSON.stringify(posted)}`,
+      JSON.stringify(posted) === JSON.stringify([{ type: "showControlPanel" }]),
+      `控制面板发 showControlPanel：实际 ${JSON.stringify(posted)}`,
     );
-
-    posted.length = 0;
-    await act("diagnostics");
-    check(
-      JSON.stringify(posted) === JSON.stringify([{ type: "showDiagnostics" }]),
-      `诊断信息发 showDiagnostics：实际 ${JSON.stringify(posted)}`,
-    );
+    check(item("show-logs") === null && item("diagnostics") === null, "旧查看日志 / 诊断独立条目已移除");
 
     posted.length = 0;
     await act("open-in-editor");
@@ -256,7 +249,7 @@ export async function run(): Promise<{ checks: number }> {
     check(item("open-in-editor") === null, "编辑区标签组会话不显示「在编辑器中打开」");
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,show-logs,diagnostics,open-in-browser",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-browser",
       "编辑区标签组会话隐藏编辑器入口后，其余条目顺序不变",
     );
     await close();
@@ -270,13 +263,13 @@ export async function run(): Promise<{ checks: number }> {
     await open();
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,show-logs,diagnostics,open-in-editor,open-desktop",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-desktop",
       "连桌面端内置服务时最后一项换成 open-desktop（不再有 open-in-browser），编辑器入口仍在上方",
     );
     check(item("open-in-browser") === null, "桌面端形态下不渲染浏览器那一项");
-    check(items()[7]?.textContent === texts.openDesktop, "桌面端项的文字取 openDesktop");
+    check(items()[6]?.textContent === texts.openDesktop, "桌面端项的文字取 openDesktop");
     posted.length = 0;
-    click(items()[7]!);
+    click(items()[6]!);
     await settle();
     check(
       JSON.stringify(posted) === JSON.stringify([{ type: "openDesktop" }]),
@@ -289,7 +282,7 @@ export async function run(): Promise<{ checks: number }> {
     check(item("open-in-editor") === null, "编辑区标签组连桌面端时也不显示「在编辑器中打开」");
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,show-logs,diagnostics,open-desktop",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-desktop",
       "编辑区标签组隐藏编辑器入口后仍保留桌面端入口",
     );
     await close();
@@ -311,14 +304,14 @@ export async function run(): Promise<{ checks: number }> {
     check(document.activeElement === items()[0], "ArrowUp 回第一条");
     press(items()[0]!, "ArrowUp");
     await settle();
-    check(document.activeElement === items()[7], "第一条按 ArrowUp 回绕到最后一条");
-    press(items()[7]!, "ArrowDown");
+    check(document.activeElement === items()[6], "第一条按 ArrowUp 回绕到最后一条");
+    press(items()[6]!, "ArrowDown");
     await settle();
     check(document.activeElement === items()[0], "最后一条按 ArrowDown 回绕到第一条");
     press(items()[0]!, "End");
     await settle();
-    check(document.activeElement === items()[7], "End 到最后一条");
-    press(items()[7]!, "Home");
+    check(document.activeElement === items()[6], "End 到最后一条");
+    press(items()[6]!, "Home");
     await settle();
     check(document.activeElement === items()[0], "Home 到第一条");
     press(items()[0]!, "Tab");
@@ -327,7 +320,7 @@ export async function run(): Promise<{ checks: number }> {
     check(document.activeElement === trigger(), "Tab 关闭后焦点归还触发按钮");
     press(trigger(), "ArrowUp");
     await settle();
-    check(menu() !== null && document.activeElement === items()[7], "ArrowUp 打开并聚焦最后一条");
+    check(menu() !== null && document.activeElement === items()[6], "ArrowUp 打开并聚焦最后一条");
     await close();
     check(menu() === null, "前置：菜单已关闭");
 
@@ -383,8 +376,7 @@ export async function run(): Promise<{ checks: number }> {
       texts.specialPreferencesTitle,
       texts.bookmarks,
       texts.notifications,
-      texts.showLogs,
-      texts.moreShowDiagnostics,
+      texts.controlPanel,
       texts.openInEditor,
       texts.openInBrowser,
     ];
@@ -394,7 +386,7 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
       "英文界面条目顺序不变",
     );
     await close();
@@ -408,7 +400,7 @@ export async function run(): Promise<{ checks: number }> {
     check(item("workspace-manage") === null, "没有工作区管理能力时不渲染工作区管理入口");
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
       "没有工作区管理能力时原有条目顺序不变",
     );
     await close();
@@ -418,7 +410,7 @@ export async function run(): Promise<{ checks: number }> {
     await open();
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,workspace-manage,bookmarks,notifications,show-logs,diagnostics,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,workspace-manage,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
       "工作区管理排在消息通知之前，其余条目顺序不变",
     );
     check(

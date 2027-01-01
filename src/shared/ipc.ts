@@ -379,8 +379,14 @@ export type WebviewToHost =
   | { type: "panel/closed"; panel: SharedPanel }
   /** 在 VS Code 设置中打开本扩展的配置页（固定命令，界面不传命令名）。 */
   | { type: "openExtensionSettings" }
-  /** 打开本扩展的诊断信息（固定命令，界面不传命令名）。 */
-  | { type: "showDiagnostics" }
+  /**
+   * 打开 DSH 控制面板（固定命令 `dshChat.showControlPanel`，界面不传命令名）。
+   *
+   * 旧版这里只有「显示诊断信息」（`showDiagnostics`）：诊断已并入控制面板的
+   * 诊断区，菜单入口也由独立的「诊断信息」改为「DSH 控制面板」。诊断命令仍保留，
+   * 由命令面板聚焦面板的诊断区（不再经聊天 webview 发帧）。
+   */
+  | { type: "showControlPanel" }
   /**
    * 确认一条消息通知（用户明确知悉，不表示问题已解决）。
    *

@@ -9,16 +9,15 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { post, postUserAction } from "../bridge";
+import { postUserAction } from "../bridge";
 import { ESC_LAYER, useEscapeLayer } from "../escapeOwner";
 import {
   IconBell,
   IconBookmark,
+  IconDsh,
   IconDesktop,
   IconFolder,
   IconGlobe,
-  IconInfo,
-  IconLogs,
   IconMore,
   IconOpenInEditor,
   IconPlug,
@@ -36,9 +35,10 @@ import { useTexts } from "../texts";
  *
  * 其余条目复用已有入口：扩展设置（`openExtensionSettings`）、特殊配置和工作区管理
  * （`panel/open` 由宿主定位已有面板）、消息通知（`notifications` 抽屉）、
- * 查看日志 / 诊断信息（`showLogs` / `showDiagnostics`）、在编辑器中打开
- * （`openInEditor`）。最后一项按当前窗口是否在编辑区标签组里显隐：侧栏与辅助栏
- * 会话显示，编辑区会话隐藏；它排在浏览器 / 桌面端入口上方。
+ * DSH 控制面板（`showControlPanel`）、在编辑器中打开（`openInEditor`）。
+ * 旧的「查看日志」「诊断信息」独立条目已移除：日志与诊断都收进控制面板，
+ * 聊天连接条上的日志快捷动作继续保留。控制面板排最后组第一项，在编辑器入口与
+ * 浏览器 / 桌面端入口上方；编辑器入口仍按当前窗口是否在编辑区标签组里显隐。
  *
  * 菜单皮肤复用 `.ctx-menu` / `.ctx-menu-item`，只覆盖定位与层级
  * （`styles/moreActions.css`）。关闭路径与右键菜单一致：选了一条、点了别处、按 ESC。
@@ -155,20 +155,14 @@ export function MoreActions({
         icon: <IconBell size={14} />,
         run: () => dispatch({ type: "ui/openPanel", panel: "notifications" }),
       },
-      {
-        id: "show-logs",
-        label: texts.showLogs,
-        icon: <IconLogs size={14} />,
-        run: () => post({ type: "showLogs" }),
-      },
-      {
-        id: "diagnostics",
-        label: texts.moreShowDiagnostics,
-        icon: <IconInfo size={14} />,
-        run: () => post({ type: "showDiagnostics" }),
-      },
     ],
     [
+      {
+        id: "control-panel",
+        label: texts.controlPanel,
+        icon: <IconDsh size={14} />,
+        run: () => postUserAction({ type: "showControlPanel" }),
+      },
       ...(inEditorTab
         ? []
         : [

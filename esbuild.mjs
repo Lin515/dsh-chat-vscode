@@ -75,7 +75,32 @@ const previewFontZoom = {
   globalName: "previewFontZoom",
 };
 
-const builds = [host, webview, supervisor, previewFontZoom];
+/**
+ * DSH 控制面板（独立编辑器标签页）：独立浏览器 bundle 与独立样式表。
+ *
+ * 入口在 `src/controlPanelUi/`，产物固定为 `dist/controlPanel.js` 与
+ * `dist/controlPanel.css`（CSS 由入口 import 的 tokens.css / controlPanel.css
+ * 合并输出，esbuild 以 outfile 的同名 .css 落盘）。宿主只按这两个文件名挂 CSP
+ * 本地资源；聊天 webview 的 `dist/webview.js` / `dist/webview.css` 不受影响。
+ */
+/** @type {import('esbuild').BuildOptions} */
+const controlPanel = {
+  entryPoints: ["src/controlPanelUi/main.tsx"],
+  outfile: "dist/controlPanel.js",
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2022",
+  sourcemap: production ? false : "inline",
+  minify: production,
+  logLevel: "info",
+  jsx: "automatic",
+  define: {
+    "process.env.NODE_ENV": JSON.stringify(production ? "production" : "development"),
+  },
+};
+
+const builds = [host, webview, supervisor, previewFontZoom, controlPanel];
 if (watch) {
   await Promise.all(builds.map(async (options) => (await esbuild.context(options)).watch()));
   console.log("[dsh-chat] watching for changes...");
