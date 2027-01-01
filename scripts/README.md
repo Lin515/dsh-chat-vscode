@@ -71,8 +71,8 @@
 - [desktopOpen.test.ts](<desktopOpen.test.ts>) — 顶栏「打开 DSH 桌面端」的宿主接线（真 `ChatController`）：`desktopConnected` 的判据（归属 desktop 且这一轮已连上，其余一律保持浏览器）、切会话那一帧仍带它、点击只拉起桌面端且不动连接、起不来时给一条共享通知、没配可执行文件时不 spawn。
 - [connectSnapshot.test.ts](<connectSnapshot.test.ts>) — `SupervisorManager.snapshot()` 只读快照；其中一组钉住「收掉内部连接只作废内部那一份，外部与桌面端的就绪信息留着」（`status.info.ownership` 是界面那颗「打开」按钮的判据）。
 - [controlPanelHost.test.ts](<controlPanelHost.test.ts>) — 控制面板宿主：共享设置的监听、逐字段校验与作用域写回（machine 写用户级、`autoConnect` 保留已有覆盖层）、单例标签创建 / 恢复 / 释放、面板消息验形、诊断脱敏与宿主侧复制、动作映射到控制器、仅在可见时按便宜快照推送变化且不触发强制探测、关闭后清理订阅。
-- [controlPanelModel.test.ts](<controlPanelModel.test.ts>) — 控制面板纯模型：草稿与宿主值的差异比较、字段校验、待生效配置的快捷动作映射与内部 / 外部 / 桌面卡片状态派生。
-- [controlPanelUi.test.ts](<controlPanelUi.test.ts>) — 控制面板界面的隔离 jsdom 回归：宿主状态帧驱动的渲染与保存、未保存草稿在整份状态推送后保留、聚焦诊断、复制反馈、中英文与响应式样式（三列到单列），不连接真实 DSH、不证明真实浏览器布局。
+- [controlPanelModel.test.ts](<controlPanelModel.test.ts>) — 控制面板纯模型：草稿与宿主值的差异比较、字段校验、待生效配置的快捷动作映射与内部 / 外部 / 桌面卡片状态派生（待生效新命令只能断开本窗口连接，证书按实际目标，桌面端不提供系统证书重连）。
+- [controlPanelUi.test.ts](<controlPanelUi.test.ts>) — 控制面板界面的隔离 jsdom 回归：宿主状态帧驱动的渲染与保存、含令牌命令脱敏后的保存结算与拒绝回帧提示、未保存草稿在整份状态推送后保留、聚焦诊断、复制反馈、页首日志、外部令牌按钮与切换/启动按钮标签、中英文及响应式样式（容器查询三列/两列/单列），并逐字核对预览夹具与真实宿主 `buildControlPanelViewState` 产物一致；不连接真实 DSH、不证明真实浏览器布局。
 - [connectionStop.test.ts](<connectionStop.test.ts>) — 连接收场的**接线**：档位只在控制器账本拼（控制器不直接调管理器的停止入口）、回调身份判据走轮次、两道闸归账本；另一半是管理器侧的心跳兜底顺序与 `release` 同时断与挡，以及无活内部控制连接时不停止、不重启。
 - [connectionAttempts.test.ts](<connectionAttempts.test.ts>) — 连接收场的**行为**（真 `ChatController` + 假客户端 / 假服务端）：等待中停止、换目标留着同后台占用、旧客户端迟到回调不许写状态、收场不重复 dispose、迟到完成不覆盖新连接、叫停后心跳不接回、显式动作重连、停止与重启只走本窗口已有的活内部控制连接，以及模块面的终止顺序与「放弃一轮不动不属于它的连接」；另覆盖内部认证成功后首次模型目录 / 会话列表的证书终态不被吞、普通业务错误仍容错、旧轮迟到不污染新轮，以及内部 self / peer 的 HTTP 认证或 WSS 证书终态交还 supervisor 占用而外部不额外交还。
 - [clientDispose.test.ts](<clientDispose.test.ts>) — `DshClient.dispose()` 真能停掉自己的无限重连。
@@ -388,6 +388,7 @@
 - [previewFileOpenFrames.ts](<previewFileOpenFrames.ts>) — 文件打开偏好预览帧的纯生成逻辑：直接调用宿主 `fileOpenChoices` 与 `fileOpenPreferenceFromStored`，组装 win32 / darwin / linux 非远端与 Windows 远端四份 `fileOpen/preference` 帧。
 - [previewFileOpenFramesCli.ts](<previewFileOpenFramesCli.ts>) — 显式生成入口：`npm run build:scripts` 后 `node build/preview-file-open-frames.mjs`，把上述帧写到 `test/preview/file-open-preference-frames.json`；预览页与离线断言只读这份产物。
 - [previewMediaFrames.ts](<previewMediaFrames.ts>) / [previewMediaFramesCli.ts](<previewMediaFramesCli.ts>) — 用模拟后端驱动真实宿主适配器生成中英文媒体帧；用 `node build/preview-media-frames.mjs` 重录，不用真实麦克风或 DSH。
+- [previewControlPanelFrames.ts](<previewControlPanelFrames.ts>) / [previewControlPanelFramesCli.ts](<previewControlPanelFramesCli.ts>) — 控制面板离线预览帧的纯生成逻辑与显式入口：调用真实宿主 `buildControlPanelViewState` 生成各场景的中英文 `ControlPanelViewState`，用 `node build/preview-control-panel-frames.mjs` 写到 `test/preview/control-panel-frames.json`（仅占位命令、回环地址与假 PID，不含令牌）；`test/controlPanel.html` 只回放该产物。
 
 ## 工具脚本（`*.mjs`）
 

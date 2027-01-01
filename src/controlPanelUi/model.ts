@@ -45,8 +45,7 @@ export type PendingShortcutId =
   | "disconnect";
 
 export type PendingShortcut =
-  | { kind: "action"; id: PendingShortcutId; action: ControlPanelAction; hint?: "needsControl" }
-  | { kind: "hint"; hint: "needsControl" };
+  | { kind: "action"; id: PendingShortcutId; action: ControlPanelAction };
 
 export type PendingSettingKey =
   | "command"
@@ -193,7 +192,7 @@ export function internalCardStatus(state: ControlPanelViewState): InternalCardSt
 /** 桌面端服务卡片的展示态。 */
 export function desktopCardStatus(state: ControlPanelViewState): DesktopCardStatus {
   const { live, capabilities } = state;
-  if (capabilities.desktopConnected && live.connection === "connected") return "connected";
+  if (live.connection === "connected" && live.target === "desktop") return "connected";
   if (live.desktopRunning) return "running";
   return capabilities.desktopConfigured ? "notRunning" : "unconfigured";
 }
@@ -244,18 +243,12 @@ export function pendingShortcut(
 
   switch (key) {
     case "command": {
-      if (!live.internalRunning) return null;
-      if (settings.command.trim() === "") {
-        return cap.internalControlled
-          ? { kind: "action", id: "stopInternal", action: "stopInternal" }
-          : { kind: "hint", hint: "needsControl" };
-      }
-      if (cap.hasControlForRestart || cap.internalControlled) {
-        return { kind: "action", id: "restartInternal", action: "restartInternal" };
-      }
-      return cap.internalConfigured
-        ? { kind: "action", id: "connectInternal", action: "connectInternal", hint: "needsControl" }
-        : { kind: "hint", hint: "needsControl" };
+      // 重启只作用于当前连接的那一组（沿用旧命令）。新命令要生效，先由用户断开当前
+      // 窗口的内部连接（只影响本窗口），再显式连接内部 DSH 才会按新命令启动新组；
+      // 不能拿「重启内部」或「停止共享服务」冒充应用了新命令。
+      return connectedTarget === "internal"
+        ? { kind: "action", id: "disconnect", action: "stopReconnect" }
+        : null;
     }
     case "url": {
       if (settings.url.trim() === "") {
@@ -286,9 +279,6 @@ export function pendingShortcut(
         return { kind: "action", id: "reconnectInternal", action: "connectInternal" };
       }
       if (connectedTarget === "external") return externalApply(true);
-      if (connectedTarget === "desktop" && cap.desktopConfigured) {
-        return { kind: "action", id: "reconnectDesktop", action: "connectDesktop" };
-      }
       return null;
     }
   }

@@ -37,8 +37,8 @@ import { useTexts } from "../texts";
  * （`panel/open` 由宿主定位已有面板）、消息通知（`notifications` 抽屉）、
  * DSH 控制面板（`showControlPanel`）、在编辑器中打开（`openInEditor`）。
  * 旧的「查看日志」「诊断信息」独立条目已移除：日志与诊断都收进控制面板，
- * 聊天连接条上的日志快捷动作继续保留。控制面板排最后组第一项，在编辑器入口与
- * 浏览器 / 桌面端入口上方；编辑器入口仍按当前窗口是否在编辑区标签组里显隐。
+ * 聊天连接条上的日志快捷动作继续保留。编辑器入口仍按当前窗口是否在编辑区标签组里
+ * 显隐；控制面板紧挨在浏览器 / 桌面端入口上方，编辑器入口排在控制面板之前。
  *
  * 菜单皮肤复用 `.ctx-menu` / `.ctx-menu-item`，只覆盖定位与层级
  * （`styles/moreActions.css`）。关闭路径与右键菜单一致：选了一条、点了别处、按 ESC。
@@ -157,12 +157,6 @@ export function MoreActions({
       },
     ],
     [
-      {
-        id: "control-panel",
-        label: texts.controlPanel,
-        icon: <IconDsh size={14} />,
-        run: () => postUserAction({ type: "showControlPanel" }),
-      },
       ...(inEditorTab
         ? []
         : [
@@ -173,6 +167,12 @@ export function MoreActions({
               run: () => postUserAction({ type: "openInEditor" }),
             },
           ]),
+      {
+        id: "control-panel",
+        label: texts.controlPanel,
+        icon: <IconDsh size={14} />,
+        run: () => postUserAction({ type: "showControlPanel" }),
+      },
       desktopConnected
         ? {
             id: "open-desktop",

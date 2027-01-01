@@ -5,7 +5,7 @@
  * 但面板是编辑器标签页：底色取编辑器背景，不取侧栏底色；页面自己滚动。
  * 所有颜色都走 VS Code 主题变量或 color-mix，深浅色与高对比度主题随之切换。
  *
- * 响应式：服务卡片只有两档 —— 容器（.cp-frame）宽度 >= 860px 时三列，否则单列。
+ * 响应式：服务卡片三档 —— 容器（.cp-frame）宽度 < 560px 单列、>= 560px 两列、>= 860px 三列。
  * 断点用容器查询而不是视口 media query：离线预览可以约束容器宽度模拟窄面板。
  */
 
@@ -224,6 +224,12 @@ body {
   grid-template-columns: minmax(0, 1fr);
   gap: calc(12 * var(--dp));
   align-items: stretch;
+}
+
+@container control-panel (min-width: 560px) {
+  .cp-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @container control-panel (min-width: 860px) {

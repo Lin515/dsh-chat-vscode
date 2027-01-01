@@ -1636,7 +1636,8 @@ export const MESSAGES = {
     zh: "只断开当前窗口，不影响其他窗口或后台服务。",
     en: "Disconnects only this window. Other windows and background services are not affected.",
   },
-  controlPanelStartInternal: { zh: "启动内部 DSH", en: "Start internal DSH" },
+  controlPanelStartAndConnect: { zh: "启动并连接", en: "Start and connect" },
+  controlPanelSwitchHere: { zh: "切换至此服务", en: "Switch to this service" },
   controlPanelConnectInternal: { zh: "连接内部 DSH", en: "Connect to internal DSH" },
   controlPanelStopInternal: { zh: "停止内部 DSH", en: "Stop internal DSH" },
   controlPanelRestartInternal: { zh: "重启内部 DSH", en: "Restart internal DSH" },
@@ -1644,7 +1645,6 @@ export const MESSAGES = {
   controlPanelReconnectExternal: { zh: "重新连接外部 DSH", en: "Reconnect to external DSH" },
   controlPanelReconnectInternal: { zh: "重新连接内部 DSH", en: "Reconnect to internal DSH" },
   controlPanelSetToken: { zh: "设置令牌", en: "Set token" },
-  controlPanelStartDesktop: { zh: "启动桌面端", en: "Start desktop app" },
   controlPanelConnectDesktop: { zh: "连接桌面端", en: "Connect to desktop app" },
   controlPanelOpenDesktopButton: { zh: "打开桌面端", en: "Open desktop app" },
   controlPanelReconnectDesktop: { zh: "重新连接桌面端", en: "Reconnect to desktop app" },
@@ -1671,7 +1671,6 @@ export const MESSAGES = {
     zh: "连接桌面端内置的服务。扩展不会关闭桌面端进程。",
     en: "Attaches to the service built into the desktop app. The extension never closes the desktop process.",
   },
-  controlPanelInternalConnectedHint: { zh: "当前窗口已连接到内部 DSH。", en: "This window is connected to internal DSH." },
   controlPanelInternalRunningHint: { zh: "内部 DSH 正在运行。", en: "Internal DSH is running." },
   controlPanelInternalNotRunningHint: { zh: "内部 DSH 未在运行，可启动并连接。", en: "Internal DSH is not running. You can start it and connect." },
   controlPanelInternalNotConfiguredHint: {
@@ -1681,10 +1680,6 @@ export const MESSAGES = {
   controlPanelInternalNoControlHint: {
     zh: "只有本窗口持有活的内部控制连接时，才能停止或重启内部 DSH。",
     en: "Stopping or restarting internal DSH requires a live internal control connection from this window.",
-  },
-  controlPanelInternalSharedNote: {
-    zh: "停止与重启会影响共享该后台的所有窗口，操作前会再次确认。",
-    en: "Stopping or restarting affects every window sharing this supervisor. You will be asked to confirm.",
   },
   controlPanelExternalNotConfiguredHint: {
     zh: "在共享设置中填写外部地址后启用外部 DSH。",
@@ -1784,7 +1779,14 @@ export const MESSAGES = {
   controlPanelSettingSaveFailed: { zh: "保存失败，请重试。", en: "Could not save. Try again." },
   controlPanelSettingUnavailable: { zh: "当前环境不允许修改该设置。", en: "This setting cannot be changed in the current environment." },
   controlPanelSettingInvalid: { zh: "设置值无效。", en: "The setting value is invalid." },
-  controlPanelPendingNeedsControl: { zh: "先连接内部 DSH，本窗口才能重启它。", en: "Connect to internal DSH first to restart it from this window." },
+  controlPanelPendingCommandHint: {
+    zh: "新命令在下次启动内部 DSH 时生效：先断开当前内部连接，再重新连接内部 DSH。",
+    en: "The new command takes effect the next time internal DSH starts: disconnect the current internal connection, then connect to internal DSH again.",
+  },
+  controlPanelPendingSwitchHint: {
+    zh: "切换前会尽可能预检；有任务运行时先确认，出错时保留原连接。",
+    en: "Switching is checked first where possible; running tasks require confirmation, and a failure keeps the current connection.",
+  },
   controlPanelApplyPending: { zh: "应用：", en: "Apply:" },
   controlPanelOpenNativeSettings: { zh: "在 VS Code 设置中编辑", en: "Edit in VS Code Settings" },
   controlPanelDirtyCount: {

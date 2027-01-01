@@ -1032,7 +1032,8 @@ export interface Texts {
   controlPanelOpenInBrowser: string;
   controlPanelDisconnect: string;
   controlPanelDisconnectHint: string;
-  controlPanelStartInternal: string;
+  controlPanelStartAndConnect: string;
+  controlPanelSwitchHere: string;
   controlPanelConnectInternal: string;
   controlPanelStopInternal: string;
   controlPanelRestartInternal: string;
@@ -1040,7 +1041,6 @@ export interface Texts {
   controlPanelReconnectExternal: string;
   controlPanelReconnectInternal: string;
   controlPanelSetToken: string;
-  controlPanelStartDesktop: string;
   controlPanelConnectDesktop: string;
   controlPanelOpenDesktopButton: string;
   controlPanelReconnectDesktop: string;
@@ -1058,12 +1058,10 @@ export interface Texts {
   controlPanelInternalDescription: string;
   controlPanelExternalDescription: string;
   controlPanelDesktopDescription: string;
-  controlPanelInternalConnectedHint: string;
   controlPanelInternalRunningHint: string;
   controlPanelInternalNotRunningHint: string;
   controlPanelInternalNotConfiguredHint: string;
   controlPanelInternalNoControlHint: string;
-  controlPanelInternalSharedNote: string;
   controlPanelExternalNotConfiguredHint: string;
   controlPanelExternalCheckingHint: string;
   controlPanelExternalOccupiedHint: string;
@@ -1114,7 +1112,8 @@ export interface Texts {
   controlPanelSettingSaveFailed: string;
   controlPanelSettingUnavailable: string;
   controlPanelSettingInvalid: string;
-  controlPanelPendingNeedsControl: string;
+  controlPanelPendingCommandHint: string;
+  controlPanelPendingSwitchHint: string;
   controlPanelApplyPending: string;
   controlPanelOpenNativeSettings: string;
   controlPanelDirtyCount: (count: number) => string;

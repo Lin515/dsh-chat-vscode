@@ -9,3 +9,7 @@ test/fixtures/vendor-sources/** text eol=lf
 # vendor 副本同理固定成 LF：源锁的变异锚点（`scripts/vendorSourceLock.test.ts`）用含 `\n` 的
 # 原始字符串定位，CRLF 会让锚点找不到而报错。
 src/vendor/** text eol=lf
+
+# 控制面板预览夹具由真实宿主生成后用 LF 逐字对拍：固定成 LF，避免 Windows 检出时
+# 自动转成 CRLF 导致控制面板界面回归的首条夹具一致性断言失败。
+test/preview/control-panel-frames.json text eol=lf

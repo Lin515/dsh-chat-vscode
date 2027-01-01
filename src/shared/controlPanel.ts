@@ -61,6 +61,9 @@ export interface ControlPanelSettings {
   trustSystemCertificates: boolean;
 }
 
+/** 任一原生设置项的运行时取值（宿主写回与逐字段校验共用）。 */
+export type ControlPanelSettingValue = ControlPanelSettings[ControlPanelSettingKey];
+
 /** 连接状态（与控制器 `controlPanelState.connection` 同形）。 */
 export type ControlPanelConnectionStatus = "connected" | "connecting" | "stopped" | "error";
 

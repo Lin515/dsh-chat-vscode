@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DSH 控制面板离线预览 / Offline control panel preview</title>
+    <!-- 生产面板样式与脚本：产物由 `npm run build` 生成。 -->
+    <link rel="stylesheet" href="../dist/controlPanel.css" />
+    <style>
+      .preview-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        padding: 10px 14px;
+        border-bottom: 1px solid #3c3c3c;
+        background: #252526;
+        color: #cccccc;
+        font: 12px/1.5 system-ui, sans-serif;
+      }
+      .preview-bar strong { font-size: 13px; }
+      .preview-bar label { display: inline-flex; align-items: center; gap: 4px; }
+      .preview-bar select, .preview-bar button, .preview-bar input {
+        color: inherit;
+        background: #333333;
+        border: 1px solid #4a4a4a;
+        border-radius: 3px;
+        padding: 3px 8px;
+        font: inherit;
+      }
+      .preview-bar button[aria-pressed="true"] { background: #0e639c; border-color: #1177bb; }
+      .preview-bar .preview-spacer { flex: 1 1 auto; }
+      .preview-status { color: #9d9d9d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42ch; }
+      .preview-error { margin: 16px; padding: 12px; border: 1px solid #f14c4c; color: #f48771; white-space: pre-wrap; }
+      .preview-stage {
+        width: var(--preview-width, 980px);
+        max-width: 100%;
+        min-height: calc(100vh - 56px);
+        margin: 0 auto;
+        border-left: 1px solid #3c3c3c;
+        border-right: 1px solid #3c3c3c;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="preview-bar">
+      <strong>DSH 控制面板离线预览 / Offline preview</strong>
+      <label>场景 / Scenario
+        <select id="preview-scenario"></select>
+      </label>
+      <span>语言 / Language</span>
+      <button type="button" data-locale="zh">中文</button>
+      <button type="button" data-locale="en">English</button>
+      <span>宽度 / Width</span>
+      <button type="button" data-width="360">360</button>
+      <button type="button" data-width="720">720</button>
+      <button type="button" data-width="980">980</button>
+      <input id="preview-width" type="number" min="240" max="1400" step="1" aria-label="预览宽度 / Preview width" />
+      <label><input id="preview-fail-save" type="checkbox" /> 模拟保存失败 / Fail saves</label>
+      <button type="button" id="preview-focus">聚焦诊断 / Focus diagnostics</button>
+      <span class="preview-spacer"></span>
+      <span class="preview-status" id="preview-status">正在载入夹具… / Loading fixture…</span>
+    </div>
+    <div class="preview-error" id="preview-error" hidden></div>
+    <div class="preview-stage" id="preview-stage"><div id="root"></div></div>
+    <script>
+      // 离线模拟宿主：只回放真实宿主生成的夹具状态，并代替 VS Code 响应面板请求。
+      // 不启动真实 DSH、不连接网络服务、不读取真实配置或访问令牌。
+      (function () {
+        var fixture = null;
+        var current = null;
+        var currentScenario = "internal-connected";
+        var currentLocale = "zh";
+        var currentWidth = 980;
+        var pendingActionTimer = undefined;
+        var statusEl = document.getElementById("preview-status");
+        var errorEl = document.getElementById("preview-error");
+        var scenarioEl = document.getElementById("preview-scenario");
+        var widthEl = document.getElementById("preview-width");
+        var failSaveEl = document.getElementById("preview-fail-save");
+        var labels = {
+          "internal-connected": "内部已连接 / Internal connected",
+          "internal-connected-external-available": "内部已连接、外部可用 / Internal connected, external available",
+          "pending-command": "新命令待生效 / Pending command",
+          "internal-no-control": "内部无控制 / No control",
+          "external-occupied": "外部地址被内部占用 / Address used by internal",
+          "external-checking": "外部检测中 / Checking external",
+          "external-needs-auth": "外部需要认证 / Auth required",
+          "external-pending-url": "外部新地址待生效 / Pending external address",
+          "external-pending-tls": "外部证书待生效 / Pending external TLS settings",
+          "desktop-connected": "桌面端已连接 / Desktop connected",
+          "desktop-pending-exe": "桌面端新路径待生效 / Pending desktop executable",
+          "remote-external": "远程窗口 / Remote window",
+          "unconfigured": "尚未配置 / Unconfigured",
+        };
+        function setStatus(text) { statusEl.textContent = text; }
+        function clone(value) { return JSON.parse(JSON.stringify(value)); }
+        function postToPanel(message) { window.postMessage(message, "*"); }
+        function selectState() {
+          if (!fixture) return;
+          var byLocale = fixture.states[currentScenario];
+          if (!byLocale) return;
+          current = clone(byLocale[currentLocale] || byLocale.zh);
+          postToPanel({ type: "state", state: clone(current) });
+        }
+        function applyWidth(width) {
+          currentWidth = width;
+          document.documentElement.style.setProperty("--preview-width", width + "px");
+          widthEl.value = String(width);
+          for (var i = 0; i < document.querySelectorAll("[data-width]").length; i++) {
+            var button = document.querySelectorAll("[data-width]")[i];
+            button.setAttribute("aria-pressed", button.getAttribute("data-width") === String(width) ? "true" : "false");
+          }
+        }
+        function applyLocale(locale) {
+          currentLocale = locale === "en" ? "en" : "zh";
+          for (var i = 0; i < document.querySelectorAll("[data-locale]").length; i++) {
+            var button = document.querySelectorAll("[data-locale]")[i];
+            button.setAttribute("aria-pressed", button.getAttribute("data-locale") === currentLocale ? "true" : "false");
+          }
+        }
+        function handle(message) {
+          if (!message || typeof message !== "object") return;
+          setStatus("面板 → 宿主 / Panel → host: " + message.type + (message.key ? "(" + message.key + ")" : "") + (message.action ? "(" + message.action + ")" : ""));
+          if (!fixture) return;
+          if (message.type === "ready" || message.type === "refresh") {
+            selectState();
+            return;
+          }
+          if (message.type === "setSetting") {
+            if (!current) return;
+            if (failSaveEl.checked) {
+              postToPanel({ type: "settingsResult", ok: false, key: message.key, code: "failed" });
+              return;
+            }
+            var next = clone(current);
+            next.settings[message.key] = message.value;
+            current = next;
+            postToPanel({ type: "settingsResult", ok: true, key: message.key });
+            postToPanel({ type: "state", state: clone(next) });
+            return;
+          }
+          if (message.type === "action") {
+            if (!current) return;
+            if (pendingActionTimer !== undefined) window.clearTimeout(pendingActionTimer);
+            var busy = clone(current);
+            busy.live.busy = true;
+            current = busy;
+            postToPanel({ type: "state", state: clone(busy) });
+            var action = message.action;
+            pendingActionTimer = window.setTimeout(function () {
+              if (!current) return;
+              var settled = clone(current);
+              settled.live.busy = false;
+              current = settled;
+              postToPanel({ type: "state", state: clone(settled) });
+              setStatus("宿主已结算动作 / Host settled action: " + action);
+            }, 350);
+            return;
+          }
+          if (message.type === "copyDiagnostics") {
+            postToPanel({ type: "copyResult", ok: true });
+            return;
+          }
+          if (message.type === "openNativeSettings") {
+            setStatus("仅在真实扩展中打开 VS Code 设置 / Opens VS Code Settings in the real extension");
+          }
+        }
+        window.addEventListener("controlPanelPost", function (event) { handle(event.detail); });
+        document.getElementById("preview-focus").addEventListener("click", function () {
+          postToPanel({ type: "focus", section: "diagnostics" });
+        });
+        scenarioEl.addEventListener("change", function () {
+          currentScenario = scenarioEl.value;
+          selectState();
+        });
+        for (var l = 0; l < document.querySelectorAll("[data-locale]").length; l++) {
+          document.querySelectorAll("[data-locale]")[l].addEventListener("click", function (event) {
+            applyLocale(event.currentTarget.getAttribute("data-locale"));
+            selectState();
+          });
+        }
+        for (var w = 0; w < document.querySelectorAll("[data-width]").length; w++) {
+          document.querySelectorAll("[data-width]")[w].addEventListener("click", function (event) {
+            applyWidth(Number(event.currentTarget.getAttribute("data-width")));
+          });
+        }
+        widthEl.addEventListener("change", function () {
+          var value = Number(widthEl.value);
+          applyWidth(Number.isFinite(value) ? Math.min(1400, Math.max(240, Math.round(value))) : 980);
+        });
+        var search = new URLSearchParams(location.search);
+        var requestedScenario = search.get("scenario");
+        var requestedWidth = Number(search.get("width"));
+        applyLocale(search.get("locale") === "en" ? "en" : "zh");
+        applyWidth(Number.isFinite(requestedWidth) && requestedWidth >= 240 && requestedWidth <= 1400 ? Math.round(requestedWidth) : 980);
+        fetch("./preview/control-panel-frames.json")
+          .then(function (response) {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.json();
+          })
+          .then(function (data) {
+            fixture = data;
+            if (Array.isArray(fixture.scenarios)) {
+              for (var i = 0; i < fixture.scenarios.length; i++) {
+                var id = fixture.scenarios[i];
+                var option = document.createElement("option");
+                option.value = id;
+                option.textContent = labels[id] || id;
+                scenarioEl.appendChild(option);
+              }
+            }
+            if (requestedScenario && fixture.states[requestedScenario]) currentScenario = requestedScenario;
+            scenarioEl.value = currentScenario;
+            selectState();
+            setStatus("夹具已载入 / Fixture loaded: " + currentScenario + " (" + currentLocale + ")");
+          })
+          .catch(function (error) {
+            errorEl.hidden = false;
+            errorEl.textContent = "无法载入预览夹具（test/preview/control-panel-frames.json）：" + error.message +
+              "\n请先在仓库根目录运行 npm run build:scripts 与 node build/preview-control-panel-frames.mjs，并运行 npm run build 生成 dist/controlPanel.js。";
+            setStatus("夹具载入失败 / Fixture load failed");
+          });
+      })();
+    </script>
+    <script src="../dist/controlPanel.js"></script>
+  </body>
+</html>

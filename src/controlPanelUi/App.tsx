@@ -244,7 +244,7 @@ function shortcutLabel(t: Texts, id: PendingShortcutId): string {
     case "setToken":
       return t.controlPanelSetToken;
     case "startDesktop":
-      return t.controlPanelStartDesktop;
+      return t.controlPanelStartAndConnect;
     case "reconnectDesktop":
       return t.controlPanelReconnectDesktop;
     case "disconnect":
@@ -431,21 +431,20 @@ export function App() {
         clearTimer(actionTimerRef);
         setPendingAction(null);
 
-        // 已保存且宿主设置已追上的字段：撤掉草稿，显示宿主原值。
+        // 已保存的字段在下一份宿主状态到达后结算：撤销草稿、清掉接受态，显示宿主值。
+        // 不能拿 sent === next.settings[key] 作唯一判据：含令牌的设置经宿主脱敏后，
+        // 状态里的值（例如 `<已隐去>`）永远不等于面板发出的原文，草稿会永远留着。
         let nextDraft = draftRef.current;
         let draftChanged = false;
         const nextAccepted = { ...acceptedRef.current };
         let acceptedChanged = false;
         for (const key of CONTROL_PANEL_SETTING_KEYS) {
           if (!nextAccepted[key]) continue;
-          const sent = sentValuesRef.current.get(key);
-          if (sent !== undefined && sent === next.settings[key]) {
-            delete nextAccepted[key];
-            sentValuesRef.current.delete(key);
-            nextDraft = withoutDraft(nextDraft, key);
-            draftChanged = true;
-            acceptedChanged = true;
-          }
+          delete nextAccepted[key];
+          sentValuesRef.current.delete(key);
+          nextDraft = withoutDraft(nextDraft, key);
+          draftChanged = true;
+          acceptedChanged = true;
         }
         if (draftChanged) {
           draftRef.current = nextDraft;
@@ -468,7 +467,8 @@ export function App() {
             const nextAccepted = { ...acceptedRef.current, [key]: true };
             const current = stateRef.current;
             if (current && sentValuesRef.current.get(key) === current.settings[key]) {
-              // 宿主 state 已经先到：不必再等下一帧。
+              // 未脱敏且宿主 state 已经先到：不必再等下一帧。脱敏值无法逐字相等，
+              // 留在 accepted 里，等下一份 state 到达时由上面的无条件结算清掉。
               delete nextAccepted[key];
               sentValuesRef.current.delete(key);
               const nextDraft = withoutDraft(draftRef.current, key);
@@ -692,7 +692,7 @@ export function App() {
   const internalActive = internalStatus === "connected";
   const internalHint =
     internalStatus === "connected"
-      ? texts.controlPanelInternalConnectedHint
+      ? ""
       : internalStatus === "running"
         ? texts.controlPanelInternalRunningHint
         : internalStatus === "notRunning"
@@ -710,6 +710,12 @@ export function App() {
           : texts.controlPanelUnconfigured;
   const internalConnecting = live.connection === "connecting" && live.target === "internal";
   const showInternalControls = cap.internalConfigured || live.internalRunning;
+  const internalConnectedElsewhere = live.connection === "connected" && live.target !== "internal";
+  const internalPrimaryLabel = !live.internalRunning
+    ? texts.controlPanelStartAndConnect
+    : internalConnectedElsewhere
+      ? texts.controlPanelSwitchHere
+      : texts.controlPanelConnectInternal;
 
   // ---------- 外部卡 ----------
   const externalState = externalCardState(state);
@@ -719,6 +725,13 @@ export function App() {
     externalState === "unreachable" || externalState === "available" || externalState === "connected";
   const externalPrimaryDisabled =
     locked || (externalState !== "needsAuth" && !externalCanConnect);
+  const externalCanSetToken =
+    cap.externalConfigured &&
+    (externalState === "available" || externalState === "connected" || externalState === "needsAuth");
+  const externalSwitchesHere = live.connection === "connected" && externalState !== "connected";
+  const externalPrimaryLabel = externalSwitchesHere
+    ? texts.controlPanelSwitchHere
+    : texts.controlPanelConnectExternal;
 
   // ---------- 桌面端卡 ----------
   const desktopStatus = desktopCardStatus(state);
@@ -741,6 +754,12 @@ export function App() {
           ? texts.controlPanelNotRunning
           : texts.controlPanelUnconfigured;
   const desktopConnecting = live.connection === "connecting" && live.target === "desktop";
+  const desktopConnectedElsewhere = live.connection === "connected" && live.target !== "desktop";
+  const desktopPrimaryLabel = !live.desktopRunning
+    ? texts.controlPanelStartAndConnect
+    : desktopConnectedElsewhere
+      ? texts.controlPanelSwitchHere
+      : texts.controlPanelConnectDesktop;
 
   // ---------- 诊断行 ----------
   const diagnostics = state.diagnostics;
@@ -796,15 +815,25 @@ export function App() {
               <p>{texts.controlPanelSubtitle}</p>
             </div>
           </div>
-          <ActionButton
-            variant="secondary"
-            onClick={refresh}
-            disabled={refreshing}
-            title={texts.controlPanelRefreshHint}
-            icon={<IconRefresh size={14} />}
-          >
-            {refreshing ? texts.controlPanelRefreshing : texts.controlPanelRefresh}
-          </ActionButton>
+          <div className="cp-head-actions">
+            <ActionButton
+              variant="secondary"
+              onClick={refresh}
+              disabled={refreshing}
+              title={texts.controlPanelRefreshHint}
+              icon={<IconRefresh size={14} />}
+            >
+              {refreshing ? texts.controlPanelRefreshing : texts.controlPanelRefresh}
+            </ActionButton>
+            <ActionButton
+              variant="secondary"
+              onClick={() => runAction("showLogs")}
+              title={texts.controlPanelViewLogs}
+              icon={<IconLogs size={14} />}
+            >
+              {texts.controlPanelViewLogs}
+            </ActionButton>
+          </div>
         </header>
 
         <main className="cp-main">
@@ -903,29 +932,18 @@ export function App() {
                   </Pill>
                 </header>
                 <p className="cp-card-desc">{texts.controlPanelInternalDescription}</p>
-                <p className="cp-card-hint">{internalHint}</p>
-                <div className="cp-badges">
-                  {internalActive ? (
-                    <Pill tone="info" icon={<IconCheck size={13} />}>
-                      {texts.controlPanelCurrentTarget}
-                    </Pill>
-                  ) : null}
-                  {cap.internalControlled ? (
+                {internalHint ? <p className="cp-card-hint">{internalHint}</p> : null}
+                {cap.internalControlled ? (
+                  <div className="cp-badges">
                     <Pill tone="success" icon={<IconCheck size={13} />}>
                       {texts.controlPanelControlled}
                     </Pill>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
                 {live.internalRunning && !cap.internalControlled ? (
                   <p className="cp-card-note cp-card-warn">
                     <IconAlert size={13} />
                     <span>{texts.controlPanelInternalNoControlHint}</span>
-                  </p>
-                ) : null}
-                {live.internalRunning && cap.internalControlled ? (
-                  <p className="cp-card-note">
-                    <IconInfo size={13} />
-                    <span>{texts.controlPanelInternalSharedNote}</span>
                   </p>
                 ) : null}
                 <div className="cp-card-actions">
@@ -942,7 +960,7 @@ export function App() {
                         title={!cap.internalConfigured ? texts.controlPanelInternalNotConfiguredHint : undefined}
                         icon={<IconPlug size={14} />}
                       >
-                        {live.internalRunning ? texts.controlPanelConnectInternal : texts.controlPanelStartInternal}
+                        {internalPrimaryLabel}
                       </ActionButton>
                     )
                   ) : null}
@@ -1013,14 +1031,15 @@ export function App() {
                   ) : null}
                 </dl>
                 <div className="cp-card-actions">
-                  {externalState === "needsAuth" ? (
+                  {externalState === "needsAuth" ? null : externalConnectedHere ? (
                     <ActionButton
                       variant="primary"
-                      onClick={() => runAction("setToken")}
-                      disabled={externalPrimaryDisabled}
-                      icon={<IconKey size={14} />}
+                      onClick={() => runAction("stopReconnect")}
+                      disabled={pendingAction !== null}
+                      title={texts.controlPanelDisconnectHint}
+                      icon={<IconPlug size={14} />}
                     >
-                      {texts.controlPanelSetToken}
+                      {texts.controlPanelDisconnect}
                     </ActionButton>
                   ) : (
                     <ActionButton
@@ -1030,11 +1049,19 @@ export function App() {
                       title={!externalCanConnect ? externalHint(texts, externalState) : undefined}
                       icon={<IconGlobe size={14} />}
                     >
-                      {externalState === "connected"
-                        ? texts.controlPanelReconnectExternal
-                        : texts.controlPanelConnectExternal}
+                      {externalPrimaryLabel}
                     </ActionButton>
                   )}
+                  {externalCanSetToken ? (
+                    <ActionButton
+                      variant={externalState === "needsAuth" ? "primary" : "secondary"}
+                      onClick={() => runAction("setToken")}
+                      disabled={locked}
+                      icon={<IconKey size={14} />}
+                    >
+                      {texts.controlPanelSetToken}
+                    </ActionButton>
+                  ) : null}
                 </div>
               </article>
 
@@ -1076,6 +1103,16 @@ export function App() {
                     <ActionButton variant="primary" disabled icon={<IconDesktop size={14} />}>
                       {texts.connectingDesktop}
                     </ActionButton>
+                  ) : desktopActive ? (
+                    <ActionButton
+                      variant="primary"
+                      onClick={() => runAction("stopReconnect")}
+                      disabled={pendingAction !== null}
+                      title={texts.controlPanelDisconnectHint}
+                      icon={<IconPlug size={14} />}
+                    >
+                      {texts.controlPanelDisconnect}
+                    </ActionButton>
                   ) : (
                     <ActionButton
                       variant="primary"
@@ -1084,9 +1121,7 @@ export function App() {
                       title={!cap.desktopConfigured ? texts.controlPanelDesktopNotConfiguredHint : undefined}
                       icon={<IconDesktop size={14} />}
                     >
-                      {live.desktopRunning
-                        ? texts.controlPanelConnectDesktop
-                        : texts.controlPanelStartDesktop}
+                      {desktopPrimaryLabel}
                     </ActionButton>
                   )}
                   <ActionButton
@@ -1220,6 +1255,9 @@ export function App() {
                         <Pill tone="info" dot>
                           {texts.controlPanelPending}
                         </Pill>
+                        {key === "command" ? (
+                          <span className="cp-pending-hint">{texts.controlPanelPendingCommandHint}</span>
+                        ) : null}
                         {shortcut?.kind === "action" ? (
                           <span className="cp-pending-apply">
                             <span className="cp-pending-label">{texts.controlPanelApplyPending}</span>
@@ -1234,8 +1272,8 @@ export function App() {
                             </ActionButton>
                           </span>
                         ) : null}
-                        {shortcut?.kind === "hint" || shortcut?.hint === "needsControl" ? (
-                          <span className="cp-pending-hint">{texts.controlPanelPendingNeedsControl}</span>
+                        {shortcut?.kind === "action" && key !== "command" && shortcut.action !== "stopReconnect" ? (
+                          <span className="cp-pending-hint">{texts.controlPanelPendingSwitchHint}</span>
                         ) : null}
                       </div>
                     ) : null}
@@ -1294,15 +1332,6 @@ export function App() {
                   icon={copied === "ok" ? <IconCheck size={14} /> : <IconCopy size={14} />}
                 >
                   {texts.controlPanelCopyDiagnostics}
-                </ActionButton>
-                <ActionButton
-                  variant="secondary"
-                  small
-                  onClick={() => runAction("showLogs")}
-                  title={texts.controlPanelViewLogs}
-                  icon={<IconLogs size={14} />}
-                >
-                  {texts.controlPanelViewLogs}
                 </ActionButton>
               </div>
             </div>

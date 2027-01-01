@@ -10,6 +10,7 @@
 - 文件打开偏好帧也从[预览帧目录](<preview/README.md>)读取，由宿主 `fileOpenChoices` / `fileOpenPreferenceFromStored` 生成：默认 win32 非远端，`platform=darwin|linux|remote` 切换录制形态；`realClick=1` 只模拟普通单击直接打开本机原件，不改其它字段。
 - `media=1&width=320&locale=en|zh` 回放[离线媒体宿主帧](<preview/README.md>)，可操作录音／停止／取消、分段朗读和推理翻译；不使用真实麦克风、后端或服务提供方。
 - `timing=1` 给标题清单的目录行挂上子代理计时素材（运行中 / 已中断 / 最近一轮已结束 / 旧版只有累计四种形态，数值取自官方投影回归的边界并说明出处）；默认不挂，保留旧版缺字段的界面形态。
+- [控制面板预览页](<controlPanel.html>) 消费正式面板产物 `dist/controlPanel.js` / `dist/controlPanel.css`，回放[真实宿主生成的双语夹具](<preview/README.md>)：在仓库根目录运行 `npm run build` 后 `npm run preview`，访问 `/test/controlPanel.html?scenario=pending-command&locale=en&width=360`。页面工具栏切换场景、中英文、宽度（360 单列 / 720 两列 / 980 三列）与“模拟保存失败 / 聚焦诊断”；不启动真实 DSH、不读取用户配置、不包含令牌。
 - [预览回归](<../scripts/previewFixture.test.ts>)检查真实载荷接线、失败路径、预览状态和既有语法／重复键启发式；不能把 `Function` 编译成功当成重复键不存在的证明。
 - [滚动探针页](<scroll-probe.html>)是单独的离线量测入口；不能替代真实完整载荷的组件与连续 DOM 验收。
 - [夹具根索引](<fixtures/README.md>)区分用户会话脱敏材料与固定上游源码见证，两者都可离线消费，不读用户日志。

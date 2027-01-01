@@ -1,0 +1,1471 @@
+{
+  "generatedBy": "scripts/previewControlPanelFramesCli.ts",
+  "source": "buildControlPanelViewState",
+  "scenarios": [
+    "internal-connected",
+    "internal-connected-external-available",
+    "pending-command",
+    "internal-no-control",
+    "external-occupied",
+    "external-checking",
+    "external-needs-auth",
+    "external-pending-url",
+    "external-pending-tls",
+    "desktop-connected",
+    "desktop-pending-exe",
+    "remote-external",
+    "unconfigured"
+  ],
+  "states": {
+    "internal-connected": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "unreachable",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "self",
+          "hostCount": 1,
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "unreachable",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "self",
+          "hostCount": 1,
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "en"
+      }
+    },
+    "internal-connected-external-available": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "available",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "self",
+          "hostCount": 1,
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "available",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "self",
+          "hostCount": 1,
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "en"
+      }
+    },
+    "pending-command": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0 --updated",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "unreachable",
+          "canOpenBrowser": true,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": true,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "self",
+          "hostCount": 1,
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0 --updated",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "unreachable",
+          "canOpenBrowser": true,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": true,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "self",
+          "hostCount": 1,
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "en"
+      }
+    },
+    "internal-no-control": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": true,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "detail": "preview: the server did not answer the last health check"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": false,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": true,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "peer",
+          "hostCount": 2,
+          "detail": "preview: the server did not answer the last health check",
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": true,
+          "busy": false,
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "detail": "preview: the server did not answer the last health check"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": false,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": true,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "internal",
+          "baseUrl": "http://127.0.0.1:51234",
+          "ownership": "peer",
+          "hostCount": 2,
+          "detail": "preview: the server did not answer the last health check",
+          "processes": {
+            "supervisorPid": 4321,
+            "serverPid": 4322
+          },
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "en"
+      }
+    },
+    "external-occupied": {
+      "zh": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": true,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:51234",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "occupied",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": true,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "detail": "preview: internal DSH owns the configured external address",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": true,
+          "desktopRunning": false,
+          "externalIsInternal": true,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:51234",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": true,
+          "hasControlForRestart": true,
+          "externalState": "occupied",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": true,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "detail": "preview: internal DSH owns the configured external address",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat",
+          "logTail": "preview: supervisor ready\npreview: dsh listening on 127.0.0.1:51234"
+        },
+        "language": "en"
+      }
+    },
+    "external-checking": {
+      "zh": {
+        "live": {
+          "connection": "connecting",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "checking",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "connecting",
+          "target": "external",
+          "ownership": "external",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connecting",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "checking",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "connecting",
+          "target": "external",
+          "ownership": "external",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    },
+    "external-needs-auth": {
+      "zh": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": true,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "needsAuth",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "target": "external",
+          "ownership": "external",
+          "detail": "preview: access token required",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": true,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3080",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "needsAuth",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "target": "external",
+          "ownership": "external",
+          "detail": "preview: access token required",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    },
+    "external-pending-url": {
+      "zh": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3081",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "available",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": true,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "http://127.0.0.1:3081",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "available",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": true,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    },
+    "external-pending-tls": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": true,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "https://127.0.0.1:3443",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "preview/external-ca.pem",
+          "trustSystemCertificates": false
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "connected",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": true,
+          "trustSystemCertificates": true
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443",
+          "ownership": "external",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": true,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "https://127.0.0.1:3443",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "preview/external-ca.pem",
+          "trustSystemCertificates": false
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "connected",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": true,
+          "trustSystemCertificates": true
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443",
+          "ownership": "external",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    },
+    "desktop-connected": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": true,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": false,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": true,
+          "desktopConnected": true,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700",
+          "ownership": "desktop",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": true,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": false,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": true,
+          "desktopConnected": true,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700",
+          "ownership": "desktop",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    },
+    "desktop-pending-exe": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": true,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": false,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": true,
+          "desktopConnected": true,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": true,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700",
+          "ownership": "desktop",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": true,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": false,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": true,
+          "desktopConnected": true,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": true,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "desktop",
+          "baseUrl": "http://127.0.0.1:52700",
+          "ownership": "desktop",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    },
+    "remote-external": {
+      "zh": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "https://127.0.0.1:3443",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "connected",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": true
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443",
+          "ownership": "external",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "connected",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": true,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false,
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443"
+        },
+        "settings": {
+          "autoConnect": true,
+          "command": "dsh web --port 0",
+          "url": "https://127.0.0.1:3443",
+          "desktopExecutable": "/Applications/DSH.app",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": true,
+          "externalConfigured": true,
+          "desktopConfigured": true,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "connected",
+          "canOpenBrowser": true,
+          "canOpenDesktop": true,
+          "desktopConnected": false,
+          "remote": true
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "ready",
+          "target": "external",
+          "baseUrl": "https://127.0.0.1:3443",
+          "ownership": "external",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    },
+    "unconfigured": {
+      "zh": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": false,
+          "command": "",
+          "url": "",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": false,
+          "externalConfigured": false,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "zh"
+      },
+      "en": {
+        "live": {
+          "connection": "stopped",
+          "internalRunning": false,
+          "desktopRunning": false,
+          "externalIsInternal": false,
+          "externalReachable": false,
+          "needsToken": false,
+          "unresponsive": false,
+          "busy": false
+        },
+        "settings": {
+          "autoConnect": false,
+          "command": "",
+          "url": "",
+          "desktopExecutable": "",
+          "supervisorIdleSec": 30,
+          "internalCaFile": "",
+          "externalCaFile": "",
+          "trustSystemCertificates": true
+        },
+        "capabilities": {
+          "internalConfigured": false,
+          "externalConfigured": false,
+          "desktopConfigured": false,
+          "internalControlled": false,
+          "hasControlForRestart": false,
+          "externalState": "unconfigured",
+          "canOpenBrowser": false,
+          "canOpenDesktop": false,
+          "desktopConnected": false,
+          "remote": false
+        },
+        "pending": {
+          "command": false,
+          "url": false,
+          "desktopExecutable": false,
+          "internalCaFile": false,
+          "externalCaFile": false,
+          "trustSystemCertificates": false
+        },
+        "diagnostics": {
+          "serverState": "stopped",
+          "rendezvousDirectory": "preview/supervisor",
+          "logPath": "preview/supervisor.log",
+          "extensionLogChannel": "DSH Chat"
+        },
+        "language": "en"
+      }
+    }
+  }
+}

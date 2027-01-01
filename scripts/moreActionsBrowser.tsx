@@ -144,7 +144,7 @@ export async function run(): Promise<{ checks: number }> {
     const order = items().map((node) => node.getAttribute("data-action"));
     check(
       order.join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,open-in-editor,control-panel,open-in-browser",
       `条目顺序固定：实际 ${order.join(",")}`,
     );
     check(document.activeElement === items()[0], "打开后焦点落在第一条菜单项");
@@ -157,8 +157,8 @@ export async function run(): Promise<{ checks: number }> {
       texts.specialPreferencesTitle,
       texts.bookmarks,
       texts.notifications,
-      texts.controlPanel,
       texts.openInEditor,
+      texts.controlPanel,
       texts.openInBrowser,
     ];
     check(
@@ -263,8 +263,8 @@ export async function run(): Promise<{ checks: number }> {
     await open();
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-desktop",
-      "连桌面端内置服务时最后一项换成 open-desktop（不再有 open-in-browser），编辑器入口仍在上方",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,open-in-editor,control-panel,open-desktop",
+      "连桌面端内置服务时最后一项换成 open-desktop（不再有 open-in-browser），编辑器入口在控制面板上方",
     );
     check(item("open-in-browser") === null, "桌面端形态下不渲染浏览器那一项");
     check(items()[6]?.textContent === texts.openDesktop, "桌面端项的文字取 openDesktop");
@@ -376,8 +376,8 @@ export async function run(): Promise<{ checks: number }> {
       texts.specialPreferencesTitle,
       texts.bookmarks,
       texts.notifications,
-      texts.controlPanel,
       texts.openInEditor,
+      texts.controlPanel,
       texts.openInBrowser,
     ];
     check(
@@ -386,7 +386,7 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,open-in-editor,control-panel,open-in-browser",
       "英文界面条目顺序不变",
     );
     await close();
@@ -400,7 +400,7 @@ export async function run(): Promise<{ checks: number }> {
     check(item("workspace-manage") === null, "没有工作区管理能力时不渲染工作区管理入口");
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,bookmarks,notifications,open-in-editor,control-panel,open-in-browser",
       "没有工作区管理能力时原有条目顺序不变",
     );
     await close();
@@ -410,7 +410,7 @@ export async function run(): Promise<{ checks: number }> {
     await open();
     check(
       items().map((node) => node.getAttribute("data-action")).join(",") ===
-        "extension-settings,toolbar-preferences,workspace-manage,bookmarks,notifications,control-panel,open-in-editor,open-in-browser",
+        "extension-settings,toolbar-preferences,workspace-manage,bookmarks,notifications,open-in-editor,control-panel,open-in-browser",
       "工作区管理排在消息通知之前，其余条目顺序不变",
     );
     check(

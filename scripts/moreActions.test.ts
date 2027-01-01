@@ -110,8 +110,8 @@ const main = read("src", "webview", "main.tsx");
   const panelIndex = more.indexOf('id: "control-panel"');
   assert.ok(panelIndex > 0, "更多操作菜单应有 DSH 控制面板入口");
   assert.ok(
-    panelIndex < more.indexOf('id: "open-in-editor"') && panelIndex < more.indexOf('id: "open-in-browser"'),
-    "控制面板入口排在在编辑器中打开与打开浏览器 / 桌面端上方",
+    more.indexOf('id: "open-in-editor"') < panelIndex && panelIndex < more.indexOf('id: "open-in-browser"'),
+    "编辑器入口在控制面板之前，控制面板紧挨在打开浏览器 / 桌面端上方",
   );
 }
 

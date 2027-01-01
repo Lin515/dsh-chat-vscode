@@ -20,6 +20,8 @@
   "include": [
     "src/webview/**/*.ts",
     "src/webview/**/*.tsx",
+    "src/controlPanelUi/**/*.ts",
+    "src/controlPanelUi/**/*.tsx",
     "src/shared/**/*.ts",
     "src/vendor/**/*.ts",
     "src/vendor/**/*.tsx"

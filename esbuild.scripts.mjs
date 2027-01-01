@@ -194,6 +194,8 @@ const entries = {
   // 预览夹具：文件打开偏好帧由真实宿主判据显式生成（改宿主判据后重跑再提交夹具）
   "build/preview-file-open-frames.mjs": "scripts/previewFileOpenFramesCli.ts",
   "build/preview-media-frames.mjs": "scripts/previewMediaFramesCli.ts",
+  // 控制面板预览夹具：真实宿主 buildControlPanelViewState 生成的双语状态，只含占位数据
+  "build/preview-control-panel-frames.mjs": "scripts/previewControlPanelFramesCli.ts",
   "build/preview-fixture.test.mjs": "scripts/previewFixture.test.ts",
   "build/i18n.test.mjs": "scripts/i18n.test.ts",
   "build/occupancy.test.mjs": "scripts/occupancy.test.ts",
@@ -335,6 +337,10 @@ const entries = {
   "build/connect-snapshot.test.mjs": "scripts/connectSnapshot.test.ts",
   // 控制面板宿主（配置监听 / 作用域写回 / 单例标签 / 消息验形 / 诊断脱敏复制 / 动作映射 / 可见时快照）：必须登记
   "build/control-panel-host.test.mjs": "scripts/controlPanelHost.test.ts",
+  // 控制面板纯模型（草稿比较 / 校验 / 待生效快捷动作 / 卡片状态）：必须登记
+  "build/control-panel-model.test.mjs": "scripts/controlPanelModel.test.ts",
+  // 控制面板界面（真实 React DOM + 宿主状态帧；离线 jsdom，不证明真实浏览器布局）：必须登记
+  "build/control-panel-ui.test.mjs": "scripts/controlPanelUi.test.ts",
   "build/connect-view.test.mjs": "scripts/connectView.test.ts",
   "build/server-liveness.test.mjs": "scripts/serverLiveness.test.ts",
   "build/session-view.test.mjs": "scripts/sessionView.test.ts",
