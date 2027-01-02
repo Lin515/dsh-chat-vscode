@@ -7915,18 +7915,34 @@ export class ChatController implements vscode.Disposable {
   private async forgetHostDeletedSessions(ids: readonly string[]): Promise<void> {
     const unique = new Set(ids.filter(id => !this.removedSessionIds.has(id)));
     if (!unique.size) return;
-    this.sessions = this.sessions.filter(row => !unique.has(row.id));
-    this.historySessions = this.historySessions.filter(row => !unique.has(row.id));
-    // 其他窗口发起的删除也能命中本窗口；只解绑并保留未发送的草稿，不自动创建新会话。
-    for (const [viewId, id] of this.viewSessions) {
-      if (!unique.has(id)) continue;
-      this.detachView(viewId);
-      this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
+    await this.forgetDeletedSessions(unique, { detachViews: true, markRemoved: true });
+  }
+
+  /**
+   * 已删会话的公共终结清理：列表、会话状态账本、草稿 / 附件 / 回显、通知、收藏与视图刷新。
+   *
+   * 新版官方删除额外解绑窗口并记本连接临时标记；旧版本机删除只保留磁盘处理与
+   * `rememberDeleted` 持久标记，不传这两个开关。草稿 / 附件 / 回显的处理见
+   * `forgetDeletedSessionKey`。
+   */
+  private async forgetDeletedSessions(
+    ids: ReadonlySet<string>,
+    options: { detachViews?: boolean; markRemoved?: boolean } = {},
+  ): Promise<void> {
+    this.sessions = this.sessions.filter(row => !ids.has(row.id));
+    this.historySessions = this.historySessions.filter(row => !ids.has(row.id));
+    if (options.detachViews) {
+      // 其他窗口发起的删除也能命中本窗口；只解绑并保留未发送的草稿，不自动创建新会话。
+      for (const [viewId, id] of this.viewSessions) {
+        if (!ids.has(id)) continue;
+        this.detachView(viewId);
+        this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
+      }
     }
-    for (const id of unique) {
+    for (const id of ids) {
       this.archivedSessionIds.delete(id);
       // 只在本连接内记住：下一次权威列表不再列出它即退掉，绝不写 globalState 删除黑名单。
-      this.removedSessionIds.add(id);
+      if (options.markRemoved) this.removedSessionIds.add(id);
       this.forgetDeletedSessionKey(id);
       this.sessionCwds.delete(id);
       this.sessionPresets.delete(id);
@@ -7949,7 +7965,7 @@ export class ChatController implements vscode.Disposable {
     this.selection.refresh();
     this.emitSessionLists();
     this.redeliverSubagentTrees();
-    for (const id of unique) {
+    for (const id of ids) {
       try {
         await forgetBookmarks(this.state, id);
       } catch (error) {
@@ -8004,26 +8020,8 @@ export class ChatController implements vscode.Disposable {
         return;
       }
     }
-    this.sessions = this.sessions.filter((s) => s.id !== sessionId);
-    this.historySessions = this.historySessions.filter((s) => s.id !== sessionId);
     this.rememberDeleted(sessionId);
-    this.forgetDeletedSessionKey(sessionId);
-    // 删掉的会话在未读账上也不该留一条：`deletedSessionIds` 让它从列表里永远消失（连归档
-    // 列表都不进），那条旗标就成了永远不会被清掉的死重量（真机 globalState 里见过实例）。
-    this.setSessionUnread(sessionId, false);
-    this.leftGeneratingSessionIds.delete(sessionId);
-    // 状态账本同理：这条会话不可能再出现在任何目录里
-    this.subagentRunning.delete(sessionId);
-    this.forgetSubagentTiming(sessionId);
-    this.forgetSubagentIndex(sessionId);
-    this.clearSubagentOrder(sessionId);
-    this.emitSessionLists();
-    this.redeliverSubagentTrees();
-    try {
-      await forgetBookmarks(this.state, sessionId);
-    } catch (error) {
-      this.reportError(vscode.l10n.t("Failed to clear bookmarks for the deleted session"), error);
-    }
+    await this.forgetDeletedSessions(new Set([sessionId]));
     if (!removed) {
       this.log(
         `[sessions] 会话 ${sessionId} 的日志目录已不存在，已从列表中移除（服务端内存中的副本仍存活到 dsh 进程退出）`,

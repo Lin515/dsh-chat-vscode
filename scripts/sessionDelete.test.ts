@@ -57,6 +57,13 @@ interface Row {
   parentSessionId?: string;
 }
 
+interface UploadResult {
+  receiptId: string;
+  file: { attachmentId: string; name: string; bytes: number };
+}
+
+type EchoEntry = { requestId: string; status: "sending" | "failed" };
+
 interface Captured {
   target: string;
   frame: Record<string, unknown>;
@@ -110,11 +117,7 @@ function fakeClient(seed: Row[]) {
     rows.splice(at, 1);
     return { deletedSessionIds: [sessionId] };
   };
-  let uploadImpl = async (
-    _sessionId: string,
-    bytes: Uint8Array,
-    name: string,
-  ): Promise<{ receiptId: string; file: { attachmentId: string; name: string; bytes: number } }> => ({
+  let uploadImpl = async (_sessionId: string, bytes: Uint8Array, name: string): Promise<UploadResult> => ({
     receiptId: `rcpt-${name}`,
     file: { attachmentId: `sha256:${name}`, name, bytes: bytes.byteLength },
   });
@@ -130,11 +133,7 @@ function fakeClient(seed: Row[]) {
       deleteImpl = impl;
     },
     setUpload(
-      impl: (
-        sessionId: string,
-        bytes: Uint8Array,
-        name: string,
-      ) => Promise<{ receiptId: string; file: { attachmentId: string; name: string; bytes: number } }>,
+      impl: (sessionId: string, bytes: Uint8Array, name: string) => Promise<UploadResult>,
     ) {
       uploadImpl = impl;
     },
@@ -204,6 +203,9 @@ interface Internals {
   sessionCwds: Map<string, string>;
   sessionTitles: Map<string, unknown>;
   sessionPresets: Map<string, string>;
+  archivedSessionIds: Set<string>;
+  pendingStatuses: Map<string, boolean>;
+  leftGeneratingSessionIds: Set<string>;
   subagentActivityAt: Map<string, number>;
   subagentSettlementsPending: Set<string>;
   subagentIndex: Map<string, unknown>;
@@ -227,7 +229,7 @@ interface Internals {
   openSession(viewId: string, sessionId: string): Promise<void>;
   bindView(viewId: string): void;
   drafts: Map<string, string>;
-  pendingMessages: Map<string, { requestId: string; status: "sending" | "failed" }[]>;
+  pendingMessages: Map<string, EchoEntry[]>;
   attachments: {
     list(key: string | undefined): readonly Attachment[];
     add(key: string, attachments: readonly Attachment[]): void;
@@ -892,7 +894,7 @@ console.log("  unknown / none / legacy 外部回环：拒绝删除且不碰本�
   assert.ok(!h.c.sessions.some((item) => item.id === ROOT), "请求完成后会话离开列表");
   await h.c.deleteSession(ROOT);
   assert.strictEqual(h.client.deleteCalls.length, 1, "成功后再点已不存在的会话也不重复请求");
-console.log("  同会话连点：只发一次请求 ✓");
+  console.log("  同会话连点：只发一次请求 ✓");
 }
 
 // ---------- 十一、删除会话键上的草稿 / 附件 / 已终结回显租约，保留在飞提交与其它会话 ----------
@@ -912,10 +914,7 @@ console.log("  同会话连点：只发一次请求 ✓");
   h.c.pendingMessages.set(OTHER, [echoEntry("echo-other", "failed")]);
   h.c.attachments.add(OTHER, [fileAttachment("other-draft.txt")]);
 
-  const gate = deferred<{
-    receiptId: string;
-    file: { attachmentId: string; name: string; bytes: number };
-  }>();
+  const gate = deferred<UploadResult>();
   h.client.setUpload(() => gate.promise);
   h.c.attachments.add(ROOT, [fileAttachment("late.txt")]);
   h.c.attachments.start(ROOT, "att:late.txt", ROOT, { kind: "bytes", bytes: new Uint8Array([1, 2, 3]) });
@@ -987,10 +986,11 @@ console.log("  同会话连点：只发一次请求 ✓");
   console.log("  其他窗口删除：窗口草稿与附件搬回窗口键，不随会话键回收 ✓");
 }
 
-// ---------- 十三、旧版本机删除同样释放会话键上的草稿 / 附件 / 已终结回显租约 ----------
+// ---------- 十三、旧版本机删除走公共终结清理（目录 / 预设 / 状态 / 草稿 / 回显 / 收藏） ----------
 {
   resetReports();
   const h = await setup([row(ROOT), row(OTHER)], { capability: "legacy", target: "internal" });
+  await seedUserState(h, [ROOT, OTHER]);
   h.c.drafts.set(ROOT, "旧版待删草稿");
   h.c.drafts.set(OTHER, "旧版未删草稿");
   leaseFor(h, ROOT, "legacy-failed", "legacy-failed.txt");
@@ -1001,9 +1001,68 @@ console.log("  同会话连点：只发一次请求 ✓");
   ]);
   h.c.attachments.add(ROOT, [fileAttachment("legacy-draft.txt")]);
   h.c.attachments.add(OTHER, [fileAttachment("legacy-other.txt")]);
+  h.c.sessionCwds.set(ROOT, CWD);
+  h.c.sessionCwds.set(OTHER, CWD);
+  h.c.sessionPresets.set(ROOT, "preset-root");
+  h.c.sessionPresets.set(OTHER, "preset-other");
+  h.c.sessionTitles.set(ROOT, { title: "旧版待删" });
+  h.c.sessionTitles.set(OTHER, { title: "旧版未删" });
+  h.c.engagedSessions.add(ROOT);
+  h.c.engagedSessions.add(OTHER);
+  h.c.pendingStatuses.set(ROOT, true);
+  h.c.pendingStatuses.set(OTHER, false);
+  h.c.leftGeneratingSessionIds.add(ROOT);
+  h.c.leftGeneratingSessionIds.add(OTHER);
+  h.c.archivedSessionIds.add(ROOT);
+  h.c.archivedSessionIds.add(OTHER);
+  h.c.subagentSessionIds.add(ROOT);
+  h.c.subagentSessionIds.add(OTHER);
+  h.c.subagentRunning.set(ROOT, true);
+  h.c.subagentRunning.set(OTHER, false);
+  h.c.subagentTitles.set(ROOT, "旧版子代理");
+  h.c.subagentTitles.set(OTHER, "旧版其它子代理");
+  h.c.subagentActivityAt.set(ROOT, 100);
+  h.c.subagentActivityAt.set(OTHER, 200);
+  h.c.subagentSettlementsPending.add(ROOT);
+  h.c.subagentSettlementsPending.add(OTHER);
   await h.c.deleteSession(ROOT);
   assert.ok(h.c.deletedSessionIds.has(ROOT), "旧版仍写持久删除集合");
   assert.ok(!h.c.removedSessionIds.has(ROOT), "旧版不写仅本连接隐藏集合");
+  assert.ok(!idsOf(h.c.sessions).includes(ROOT), "旧版清理活动列表");
+  assert.ok(!idsOf(h.c.historySessions).includes(ROOT), "旧版清理历史列表");
+  assert.ok(idsOf(h.c.sessions).includes(OTHER), "旧版保留其它会话行");
+  assert.strictEqual(h.c.sessionCwds.has(ROOT), false, "旧版清理会话目录账本");
+  assert.strictEqual(h.c.sessionCwds.get(OTHER), CWD, "旧版不动未删会话目录");
+  assert.strictEqual(h.c.sessionPresets.has(ROOT), false, "旧版清理会话预设账本");
+  assert.strictEqual(h.c.sessionPresets.get(OTHER), "preset-other", "旧版不动未删会话预设");
+  assert.strictEqual(h.c.sessionTitles.has(ROOT), false, "旧版清理会话标题账本");
+  assert.deepStrictEqual(h.c.sessionTitles.get(OTHER), { title: "旧版未删" }, "旧版不动未删会话标题");
+  assert.strictEqual(h.c.engagedSessions.has(ROOT), false, "旧版清理已参与集合");
+  assert.strictEqual(h.c.engagedSessions.has(OTHER), true, "旧版不动未删会话的参与状态");
+  assert.strictEqual(h.c.pendingStatuses.has(ROOT), false, "旧版清理待定状态账本");
+  assert.strictEqual(h.c.pendingStatuses.get(OTHER), false, "旧版不动未删会话的待定状态");
+  assert.strictEqual(h.c.leftGeneratingSessionIds.has(ROOT), false, "旧版清理离开生成标记");
+  assert.strictEqual(h.c.leftGeneratingSessionIds.has(OTHER), true, "旧版不动未删会话的离开生成标记");
+  assert.strictEqual(h.c.archivedSessionIds.has(ROOT), false, "旧版清理归档集合");
+  assert.strictEqual(h.c.archivedSessionIds.has(OTHER), true, "旧版不动未删会话的归档状态");
+  assert.strictEqual(h.c.subagentSessionIds.has(ROOT), false, "旧版清理子代理提及集合");
+  assert.strictEqual(h.c.subagentSessionIds.has(OTHER), true, "旧版不动未删会话的子代理提及");
+  assert.strictEqual(h.c.subagentRunning.has(ROOT), false, "旧版清理子代理运行状态");
+  assert.strictEqual(h.c.subagentRunning.get(OTHER), false, "旧版不动未删会话的子代理状态");
+  assert.strictEqual(h.c.subagentTitles.has(ROOT), false, "旧版清理子代理标题");
+  assert.strictEqual(h.c.subagentTitles.get(OTHER), "旧版其它子代理", "旧版不动未删会话的子代理标题");
+  assert.strictEqual(h.c.subagentActivityAt.has(ROOT), false, "旧版清理子代理排序时间");
+  assert.strictEqual(h.c.subagentActivityAt.get(OTHER), 200, "旧版不动未删会话的子代理排序时间");
+  assert.strictEqual(h.c.subagentSettlementsPending.has(ROOT), false, "旧版清理子代理待收尾证据");
+  assert.strictEqual(h.c.subagentSettlementsPending.has(OTHER), true, "旧版不动未删会话的待收尾证据");
+  assert.strictEqual(h.c.unreadSessionIds.has(ROOT), false, "旧版清理未读集合");
+  assert.strictEqual(h.c.unreadSessionIds.has(OTHER), true, "旧版不动未删会话未读");
+  assert.strictEqual(h.state.map.has(`unread:${ROOT}`), false, "旧版清理未读持久键");
+  assert.strictEqual(h.state.map.get(`unread:${OTHER}`), true, "旧版不动未删会话未读持久键");
+  assert.deepStrictEqual(h.c.notifications.visible(ROOT).map((item) => item.text), ["@shared"], "旧版清理该会话通知");
+  assert.strictEqual(h.c.notifications.pendingCount(), 2, "旧版只留未删会话与共享通知");
+  assert.deepStrictEqual(loadBookmarks(h.state as never, ROOT), [], "旧版清理会话收藏");
+  assert.strictEqual(loadBookmarks(h.state as never, OTHER).length, 1, "旧版不动未删会话收藏");
   assert.strictEqual(h.c.drafts.has(ROOT), false, "旧版删除清掉会话键上的草稿");
   assert.strictEqual(h.c.drafts.get(OTHER), "旧版未删草稿", "旧版不动未删会话草稿");
   assert.strictEqual(h.c.attachments.list(ROOT).length, 0, "旧版删除释放会话键上的附件草稿");
@@ -1019,7 +1078,7 @@ console.log("  同会话连点：只发一次请求 ✓");
     ["legacy-sending"],
     "旧版清掉已终结回显、保留在飞回显",
   );
-  console.log("  旧版本机删除：同样清理会话键残留，保留在飞提交与其它会话 ✓");
+  console.log("  旧版本机删除：公共终结清理与保留未删会话 / 在飞提交 ✓");
 }
 
 console.log("\nsessionDelete: all assertions passed");
