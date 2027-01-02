@@ -7,6 +7,8 @@
 - **显式工具 / 量测**（`*.ts`）：夹具生成、离线校验与载荷量测，`node build/<名>.mjs` 调用，不进默认测试。
 - **流水线工具**（`*.mjs`）：测试、类型检查、打包、安装与发布。
 
+- **冒烟**（[smoke.ts](<smoke.ts>)）：默认含真实模型调用（停止 / 审批场景），须当次批准；`node build/smoke.mjs --no-model` 只跑零模型基础链路（连接、鉴权、会话、工作区、模型目录、命令、投影、回放、面板数据源），可自由运行。
+
 **耗模型 token 或读取本机会话日志须当次批准，一次批准一次运行**；零 token 也不扩大当前任务的服务 / 日志访问范围。常规验证与批准规则见[AGENTS](<../AGENTS.md>)。
 
 断言与探针复用源码纯模块；[vscodeTestStub.ts](<vscodeTestStub.ts>) 经 esbuild alias 替代 vscode，[supervisorProbeEnv.ts](<supervisorProbeEnv.ts>) 提供一次性隔离环境。

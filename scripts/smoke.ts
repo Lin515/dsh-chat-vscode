@@ -1,20 +1,32 @@
 /**
- * 【探针定位】防线型 · 耗 token —— 扩展 ↔ dsh 契约对拍，钉的是服务端行为语义，
- *   不是「基础功能能不能跑」；dsh 演进时靠它抓静默错配（审批通道、命令协议、
- *   流式与回放的形状）。按 AGENTS.md 硬约束，不得随构建自动执行，每次运行前
- *   须获用户批准（一次批准一次有效）。
+ * 【探针定位】防线型 · 耗 token（`--no-model` 模式零模型 token）—— 扩展 ↔ dsh 契约对拍，
+ *   钉的是服务端行为语义，不是「基础功能能不能跑」；dsh 演进时靠它抓静默错配
+ *   （认证、会话与工作区注册、命令通道、投影与回放、审批通道、流式与取消）。
+ *   按 AGENTS.md 硬约束，不得随构建自动执行；默认模式含真实模型调用，每次运行前
+ *   须获用户批准（一次批准一次有效）。`--no-model` 跳过全部模型调用，可自由运行。
  *
- * 端到端冒烟测试：拉起真实的 dsh web，走完「连接 → 建会话 → 发消息 → 收流」。
+ * 端到端冒烟测试：拉起真实的 dsh web，覆盖与 vscode 无关的三层
+ * （SupervisorManager / DshClient / SessionAdapter）：
+ *   - 零模型基础链路：连接与鉴权（含错误令牌被拒绝、cookie 复用）、会话列表/新建/
+ *     重命名/归档/恢复/删除、工作区注册与归属、模型目录与 selectModel 报文、
+ *     命令通道与 plan 投影、命令事件折叠与历史回放、面板数据源；
+ *   - 模型场景（默认执行，`--no-model` 跳过）：选一个能跑通的模型，验证流式取消
+ *     与只读权限下的审批 waterfall 应答。
  *
- * 只覆盖与 vscode 无关的三层（SupervisorManager / DshClient / SessionAdapter），
- * 因此可以在没有 VS Code 的环境里直接跑：
+ * 最小真实对话（「只回复两个字：收到」）刻意不在这里：正常生产对话本身就是它的
+ * 验收，没必要为一条固定回复反复消耗模型调用。
+ *
+ * 运行：
  *   npm run smoke
+ *   node build/smoke.mjs --no-model
  */
 // 必须排在最前面：把会合目录指到本次冒烟专用的临时目录（模块求值期读一次）。
 // 少了它，冒烟会往**用户的真实** `~/.dsh/dsh-chat-vscode/supervisors` 里起一套后台。
 import { PROBE_SUPERVISOR_ROOT } from "./supervisorProbeEnv";
 import { SessionAdapter } from "../src/dsh/adapter";
 import { DshClient } from "../src/dsh/client";
+import { jobItemsFromWire, jobRowsFromFrame } from "../src/dsh/jobView";
+import { planModeFromProjection } from "../src/dsh/projections";
 import { SupervisorManager } from "../src/dsh/supervisorManager";
 
 if (!PROBE_SUPERVISOR_ROOT || !/dsh-chat-sup-probe-/.test(PROBE_SUPERVISOR_ROOT)) {
@@ -29,6 +41,18 @@ function fail(message: string): never {
   process.exit(1);
 }
 
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** 轮询直到条件成立或超时；条件里可以发只读 RPC。 */
+async function until(check: () => boolean | Promise<boolean>, timeoutMs: number, stepMs = 200): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await check()) return true;
+    if (Date.now() >= deadline) return false;
+    await wait(stepMs);
+  }
+}
+
 const server = new SupervisorManager({
   url: "",
   // 与扩展默认值、与其它探针一致：裸 `dsh` 在需要 `--profile` 的版本上会直接退出
@@ -40,15 +64,92 @@ const server = new SupervisorManager({
 
 let client: DshClient | undefined;
 
-/** 当前会话跟随句柄（切换会话时要先取消旧的，和扩展的 openSession 一致）。 */
+/** `--no-model` 只跑零模型基础链路（用于无 token 冒烟与本地验证）。 */
+const noModel = process.argv.includes("--no-model");
+
+/** 当前会话跟随句柄（停止测试切换跟随流时取消旧的，和扩展的 openSession 一致）。 */
 let followHandle: { cancel(): void } | undefined;
 /** 测试 9d 挂上的审批观察者；为空时 $events 收到 waterfall 一律回 next 放行。 */
 let approvalWatcher: ((frame: any) => void) | undefined;
 /** 审批 waterfall 是否收到并成功应答。 */
 let approvalVerified = false;
-/** 主对话轮是否以错误收场（例如选中的 provider 掉线）。 */
-let turnFailed = false;
-let turnFailureReason = "";
+
+/** 给一个会话挂上新的真实适配器并开始跟随（实时事件与快照回放共用）。 */
+function followWithAdapter(sessionId: string) {
+  const adapter = new SessionAdapter(() => {});
+  adapter.setSession({ id: sessionId, title: "smoke", updatedAt: Date.now(), running: false });
+  const events: any[] = [];
+  let snapshot: any;
+  const handle = client!.followSession(sessionId, {
+    onItem: (value: any) => {
+      adapter.applyFrame(value);
+      if (value?.type === "snapshot") snapshot = value;
+      if (value?.type === "event" && value.event) events.push(value.event);
+    },
+    onError: (error: any) => console.error(`   [smoke] 跟随流错误：${error.code} ${error.message}`),
+  });
+  return {
+    adapter,
+    events,
+    snapshot: () => snapshot,
+    cancel: () => handle.cancel(),
+  };
+}
+
+/** 读取 `workspace/follow` 的首帧 baseline（10s 超时）。 */
+function readWorkspaceBaseline(): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let handle: ReturnType<DshClient["openStream"]> | undefined;
+    const timer = setTimeout(() => {
+      handle?.cancel();
+      reject(new Error("10s 内没有收到 workspace/follow 的 baseline"));
+    }, 10_000);
+    handle = client!.openStream("workspace/follow", {}, {
+      onItem: (value: any) => {
+        if (value?.type !== "baseline") return;
+        clearTimeout(timer);
+        handle?.cancel();
+        resolve(value.value);
+      },
+      onError: (error: any) => {
+        clearTimeout(timer);
+        reject(new Error(`${error.code} ${error.message}`));
+      },
+      onEnd: () => {
+        clearTimeout(timer);
+        reject(new Error("workspace/follow 在 baseline 之前结束"));
+      },
+    });
+  });
+}
+
+/** 等待 job/list 的 rows 帧并验明每个任务都有 id（10s 超时）。 */
+async function readJobRows(sessionId: string): Promise<number> {
+  let handle: ReturnType<DshClient["followJobs"]> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("10s 内没有收到 job/list 的 rows 帧")), 10_000);
+      handle = client!.followJobs(sessionId, {
+        onItem: (value) => {
+          const rows = jobRowsFromFrame(value);
+          if (!rows) return;
+          const jobs = jobItemsFromWire(rows);
+          if (jobs.length !== rows.length) {
+            reject(new Error("job/list 的 rows 帧包含缺少 id 的任务"));
+            return;
+          }
+          resolve(jobs.length);
+        },
+        onEnd: () => reject(new Error("job/list 在发出 rows 帧之前结束")),
+        onError: (error) => reject(new Error(`${error.code} ${error.message}`)),
+      });
+    });
+  } finally {
+    clearTimeout(timer);
+    handle?.cancel();
+  }
+}
 
 try {
   console.log("1) 启动服务器 …");
@@ -137,15 +238,257 @@ try {
     console.error(`   斜杠命令失败：${error instanceof Error ? error.message : String(error)}`);
   }
 
-  // 模型切换的线格式验证放到对话之后：先用真实跑通的模型，再切一次同样的模型，
-  // 既证明报文形状正确，又不会把会话留在本机不可用的 provider 上。
-  console.log("7b) session/selectModel …（延后到对话之后验证）");
+  // ---------- 7a) 鉴权负向与 cookie 复用 ----------
+  console.log("7a) 鉴权负向与 cookie 复用 …");
+  {
+    if (!client.sessionCookie) fail("认证成功后没有拿到会话 cookie。");
+    const bad = new DshClient(info.baseUrl, "smoke-invalid-token", log);
+    let rejected = false;
+    try {
+      await bad.authenticate();
+    } catch {
+      rejected = true;
+    } finally {
+      bad.dispose();
+    }
+    if (!rejected) fail("错误令牌没有被拒绝 —— 认证链没有校验启动令牌。");
 
-  const frames: string[] = [];
-  const adapter = new SessionAdapter((frame) => {
-    frames.push(frame.type);
-  });
-  adapter.setSession({ id: created.sessionId, title: "smoke", updatedAt: Date.now(), running: false });
+    const cookieClient = new DshClient(info.baseUrl, "", log);
+    cookieClient.useSessionCookie(client.sessionCookie);
+    try {
+      await cookieClient.authenticate();
+      const cookieSessions = await cookieClient.listSessions();
+      if (!Array.isArray(cookieSessions?.items)) fail("cookie 复用后 session/list 返回了非预期形状。");
+      console.log(`   cookie 复用后会话 ${cookieSessions.items.length} 个`);
+    } finally {
+      cookieClient.dispose();
+    }
+  }
+
+  // ---------- 7b) 模型目录与 selectModel 线格式（不调用模型） ----------
+  console.log("7b) 模型目录与 selectModel 线格式 …");
+  {
+    const groups = (catalog.groups ?? []).filter((group) => (group.models ?? []).length > 0);
+    if (!groups.length) fail("模型目录为空 —— 无法读取 provider 与模型列表。");
+    const provider = groups[0];
+    const model = provider.models[0];
+    const selected = await client.selectModel(
+      created.sessionId,
+      provider.id,
+      model.id,
+      model.reasoning?.defaultEffort,
+    );
+    if (selected?.selected?.provider !== provider.id || selected?.selected?.model !== model.id) {
+      fail(`session/selectModel 返回的模型与请求不一致：${JSON.stringify(selected)}`);
+    }
+    const projectionSeen = await until(async () => {
+      const view = await client!.sessionProjections(created.sessionId);
+      const selection = view?.values?.modelSelection as
+        | { next?: { provider?: string; model?: string } | null }
+        | undefined;
+      return selection?.next?.provider === provider.id && selection?.next?.model === model.id;
+    }, 5_000);
+    if (!projectionSeen) fail("selectModel 后 modelSelection 投影没有更新。");
+    console.log(`   selectModel → ${selected.selected.provider}/${selected.selected.model}`);
+  }
+
+  // ---------- 7c) 工作区注册与会话归属 ----------
+  console.log("7c) 工作区注册与会话归属 …");
+  let managedSessionId: string;
+  {
+    const firstWorkspace = await client.createWorkspace(process.cwd());
+    const secondWorkspace = await client.createWorkspace(process.cwd());
+    const workspaceId = firstWorkspace?.workspace?.workspaceId;
+    if (typeof workspaceId !== "string" || !workspaceId) fail("workspace/create 没有返回 workspaceId。");
+    if (
+      secondWorkspace?.workspace?.workspaceId !== workspaceId ||
+      secondWorkspace?.created !== false
+    ) {
+      fail("重复 workspace/create 不是幂等的（没返回同一条记录）。");
+    }
+    const grouped = await client.createSession({ workspaceId });
+    managedSessionId = grouped.sessionId;
+    const baseline = await readWorkspaceBaseline();
+    const row = (baseline?.items ?? []).find((item: any) => item?.workspaceId === workspaceId);
+    if (!row || !Array.isArray(row.sessionIds) || !row.sessionIds.includes(grouped.sessionId)) {
+      fail("按 workspaceId 建的会话没有进入 workspace/follow 的工作区归属。");
+    }
+    console.log(
+      `   workspace/follow 基线：工作区 ${baseline.items?.length ?? 0} 个，归属会话已确认` +
+        `（sessionDelete=${String(baseline?.capabilities?.sessionDelete)}）`,
+    );
+  }
+
+  // ---------- 7d) 会话重命名、归档、恢复、删除 ----------
+  console.log("7d) 会话重命名、归档、恢复、删除 …");
+  {
+    const renamedTitle = "smoke-renamed";
+    const renamed = await client.rename(managedSessionId, renamedTitle);
+    if (renamed?.title !== renamedTitle) fail(`session/rename 返回的标题不正确：${JSON.stringify(renamed)}`);
+    const titleSeen = await until(async () => {
+      const view = await client!.sessionProjections(managedSessionId);
+      const values = view?.values as Record<string, unknown> | undefined;
+      return values?.title === renamedTitle;
+    }, 5_000);
+    if (!titleSeen) fail("重命名后会话标题投影没有更新。");
+    const renamedRows = await client.listSessions();
+    const renamedRow = (renamedRows.items ?? []).find((row: any) => row.sessionId === managedSessionId) as any;
+    if (renamedRow?.projections?.values?.title !== renamedTitle) {
+      fail("重命名后的标题没有出现在 session/list 里。");
+    }
+
+    const archived = await client.archiveSession(managedSessionId);
+    if (!Array.isArray(archived?.archivedSessionIds) || !archived.archivedSessionIds.includes(managedSessionId)) {
+      fail("workspace/archiveSession 的回执没有包含该会话。");
+    }
+    const unarchived = await client.unarchiveSession(managedSessionId);
+    if (
+      !Array.isArray(unarchived?.archivedSessionIds) ||
+      unarchived.archivedSessionIds.includes(managedSessionId)
+    ) {
+      fail("workspace/unarchiveSession 的回执仍包含该会话。");
+    }
+    const deleted = await client.deleteSession(managedSessionId);
+    const deletedIds = deleted?.deletedSessionIds;
+    if (!Array.isArray(deletedIds) || !deletedIds.includes(managedSessionId)) {
+      fail(`workspace/deleteSession 的回执没有包含该会话：${JSON.stringify(deleted)}`);
+    }
+    const gone = await until(async () => {
+      const rows = await client!.listSessions();
+      return !(rows.items ?? []).some((row: any) => row.sessionId === managedSessionId);
+    }, 5_000);
+    if (!gone) fail("删除后会话仍出现在 session/list 里。");
+    console.log("   重命名、归档、恢复、删除均正常");
+  }
+
+  // ---------- 7e) 命令通道与计划投影（不调用模型） ----------
+  console.log("7e) 命令通道与计划投影 …");
+  const commandSession = await client.createSession(process.cwd());
+  const liveCommand = followWithAdapter(commandSession.sessionId);
+  {
+    if (!(await until(() => Boolean(liveCommand.snapshot()), 10_000))) {
+      fail("命令会话没有收到 session/follow 的 snapshot。");
+    }
+    const execute = (line: string) =>
+      client!.request<any>("commands/execute", {
+        agentId: commandSession.sessionId,
+        line,
+        submittedAttachments: [],
+      });
+    const planResult = await execute("/plan");
+    if (planResult?.result?.kind !== "success") {
+      fail(`commands/execute /plan 没有成功：${JSON.stringify(planResult)}`);
+    }
+    const eventsSeen = await until(
+      () =>
+        liveCommand.events.some((event) => event.type === "command/run") &&
+        liveCommand.events.some((event) => event.type === "command/done"),
+      10_000,
+    );
+    if (!eventsSeen) fail("没有收到 command/run 与 command/done 事件。");
+    const runs = liveCommand.events.filter((event) => event.type === "command/run");
+    const dones = liveCommand.events.filter((event) => event.type === "command/done");
+    if (!runs.some((run) => dones.some((done) => done.data?.commandId === run.data?.commandId))) {
+      fail("command/run 与 command/done 没有按 commandId 配对。");
+    }
+    const liveSegments = liveCommand.adapter.snapshotMessages().flatMap((message) => message.segments);
+    const planNode = liveSegments.find(
+      (segment) => segment.kind === "command" && segment.command.name === "plan",
+    );
+    if (!planNode || planNode.kind !== "command" || planNode.command.state !== "ok") {
+      fail("适配器没有把 /plan 的命令事件折成已结算节点。");
+    }
+    const planActive = await until(async () => {
+      const view = await client!.sessionProjections(commandSession.sessionId);
+      return planModeFromProjection((view?.values as Record<string, unknown> | undefined)?.plan) === true;
+    }, 5_000);
+    if (!planActive) fail("/plan 后计划模式投影没有生效。");
+    const offResult = await execute("/plan off");
+    if (offResult?.result?.kind !== "success") {
+      fail(`commands/execute /plan off 没有成功：${JSON.stringify(offResult)}`);
+    }
+    const planOff = await until(async () => {
+      const view = await client!.sessionProjections(commandSession.sessionId);
+      return planModeFromProjection((view?.values as Record<string, unknown> | undefined)?.plan) === false;
+    }, 5_000);
+    if (!planOff) fail("/plan off 后计划模式投影没有退出。");
+    const unknown = await execute("/definitely-not-a-command");
+    if (unknown !== undefined) fail(`未知斜杠命令应返回 undefined：${JSON.stringify(unknown)}`);
+    console.log("   /plan 投影、命令事件折叠与未知命令均正常");
+  }
+
+  // ---------- 7f) 历史回放：仅凭 snapshot.records 重建命令节点 ----------
+  console.log("7f) 历史回放（仅凭 snapshot 重建命令节点）…");
+  {
+    liveCommand.cancel();
+    await wait(500);
+    const replayAdapter = new SessionAdapter(() => {});
+    replayAdapter.setSession({
+      id: commandSession.sessionId,
+      title: "smoke-replay",
+      updatedAt: Date.now(),
+      running: false,
+    });
+    let replaySnapshot: any;
+    const replayHandle = client.followSession(commandSession.sessionId, {
+      onItem: (value: any) => {
+        if (value?.type === "snapshot") replaySnapshot = value;
+        replayAdapter.applyFrame(value);
+      },
+      onError: (error: any) => console.error(`   [smoke] 回放流错误：${error.code} ${error.message}`),
+    });
+    const replayReady = await until(() => Boolean(replaySnapshot), 10_000);
+    replayHandle.cancel();
+    if (!replayReady) fail("重新跟随时没有收到 snapshot —— 历史回放不可用。");
+    const replayRecords = replaySnapshot.records?.length ?? 0;
+    const replaySegments = replayAdapter.snapshotMessages().flatMap((message) => message.segments);
+    const replayPlan = replaySegments.find(
+      (segment) =>
+        segment.kind === "command" &&
+        segment.command.name === "plan" &&
+        segment.command.state === "ok",
+    );
+    if (replayRecords === 0 || !replayPlan) {
+      fail("历史回放没有从 snapshot.records 重建出命令节点。");
+    }
+    console.log(`   snapshot 记录 ${replayRecords} 条 → 重建 ${replayAdapter.snapshotMessages().length} 条消息`);
+  }
+
+  // ---------- 7g) 面板数据源（全部只读、零模型 token） ----------
+  console.log("7g) 面板数据源 …");
+  {
+    const commandList = await client.request<any[]>("commands/list", { agentId: created.sessionId });
+    if (!Array.isArray(commandList) || commandList.length === 0) fail("commands/list 返回空。");
+    const fileRefs = await client.request<any[]>("fileReferences/list", {
+      agentId: created.sessionId,
+      query: "src",
+    });
+    if (!Array.isArray(fileRefs) || fileRefs.length === 0) fail("fileReferences/list 返回空。");
+    const presetRoster = (await client.listAgentPresets()) as { presets?: unknown } | undefined;
+    if (!Array.isArray(presetRoster?.presets) || presetRoster.presets.length === 0) {
+      fail("agentPresets/list 没有返回预设名单。");
+    }
+    const permissionCatalog = (await client.permissionCatalog()) as { options?: unknown } | undefined;
+    if (!Array.isArray(permissionCatalog?.options) || permissionCatalog.options.length === 0) {
+      fail("permissionPresets/catalog 没有返回可选档位。");
+    }
+    const deliveryLimits = (await client.scheduleDeliveryLimits()) as
+      | { newSessionIntervalSeconds?: unknown }
+      | undefined;
+    if (typeof deliveryLimits?.newSessionIntervalSeconds !== "number") {
+      fail("schedule/deliveryLimits 没有返回 newSessionIntervalSeconds。");
+    }
+    const jobCount = await readJobRows(created.sessionId);
+    const projectionView = await client.sessionProjections(created.sessionId);
+    if (!projectionView || !projectionView.values || typeof projectionView.values !== "object") {
+      fail("session/projections 没有返回投影值。");
+    }
+    console.log(
+      `   命令 ${commandList.length} 条、文件引用 ${fileRefs.length} 条、` +
+        `预设 ${presetRoster.presets.length} 个、权限档位 ${permissionCatalog.options.length} 个、后台任务 ${jobCount} 个`,
+    );
+  }
+  await client.deleteSession(commandSession.sessionId).catch(() => undefined);
 
   // 控制流：投影（模型选择/权限/待办/标题）经此推送，客户端界面靠它初始化胶囊
   const projections: Record<string, unknown> = {};
@@ -165,348 +508,210 @@ try {
       }
     },
   });
+  if (!(await until(() => sawControlBaseline, 10_000))) {
+    fail("session/control 没有返回 baseline —— 模型/权限胶囊将无法初始化。");
+  }
 
-  let sawSnapshot = false;
-  let done = false;
-  const settled = new Promise<void>((resolve) => {
-    followHandle = client!.followSession(created.sessionId, {
-      onItem: (value: any) => {
-        if (value?.type === "snapshot") {
-          sawSnapshot = true;
-          console.log(`   收到 snapshot：cursor=${value.cursor} 记录=${value.records?.length ?? 0}`);
-          const values = value.projections?.values ?? {};
-          const keys = Object.keys(values);
-          console.log(`   投影键（${keys.length}）：${keys.join(", ")}`);
-          for (const key of ["title", "modelSelection", "permissions", "plan", "contextPressure"]) {
-            if (key in values) console.log(`     ${key} = ${JSON.stringify(values[key])}`);
-          }
-        }
-        adapter.applyFrame(value);
-        const event = value?.type === "event" ? value.event : undefined;
-        if (event) {
-          if (event.type === "assistant/message") {
-            const text = (event.data?.message?.content ?? [])
-              .filter((b: any) => b.type === "text")
-              .map((b: any) => b.text)
-              .join("");
-            if (text.trim()) console.log(`   助手正文：${text.trim().slice(0, 120)}`);
-          }
-          if (event.type === "turn/end") {
-            console.log(`   turn/end：${JSON.stringify(event.data?.reason)}`);
-            const reason = event.data?.reason as { kind?: string } | undefined;
-            if (reason?.kind === "error") {
-              turnFailed = true;
-              turnFailureReason = JSON.stringify(reason);
-            }
-            done = true;
+  if (!noModel) {
+    // ---------- 8) 找一个真的能跑通的模型 ----------
+    // 本机可能配了多个 provider，某个（如本地推理服务）随时可能不可达。
+    // 后面的停止 / 审批场景必须建立在一个能真正完成一轮的模型上，否则失败原因会被
+    // 误读成客户端缺陷。
+    console.log("8) 挑选可用模型（依次试目录，直到有一轮跑通）…");
+    const candidates: { provider: string; model: string; effort?: string }[] = [];
+    if (defaultBefore?.provider && defaultBefore.model) {
+      candidates.push({
+        provider: defaultBefore.provider,
+        model: defaultBefore.model,
+        effort: defaultBefore.reasoningEffort,
+      });
+    }
+    for (const group of catalog.groups ?? []) {
+      for (const model of group.models ?? []) {
+        if (candidates.some((c) => c.provider === group.id && c.model === model.id)) continue;
+        candidates.push({ provider: group.id, model: model.id, effort: model.reasoning?.defaultEffort });
+      }
+    }
+
+    let working: { provider: string; model: string; effort?: string } | undefined;
+    let failReason = "";
+    for (const candidate of candidates) {
+      const probe = await client.createSession(process.cwd());
+      const outcome = await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+        const timer = setTimeout(() => resolve({ ok: false, reason: "超时 60s" }), 60_000);
+        client!.followSession(probe.sessionId, {
+          onItem: (value: any) => {
+            if (value?.type !== "event" || value.event?.type !== "turn/end") return;
+            clearTimeout(timer);
+            const reason = value.event.data?.reason;
+            resolve({ ok: reason?.kind === "completed", reason: JSON.stringify(reason) });
+          },
+          onError: (error: any) => {
+            clearTimeout(timer);
+            resolve({ ok: false, reason: `${error.code} ${error.message}` });
+          },
+        });
+        void client!
+          .selectModel(probe.sessionId, candidate.provider, candidate.model, candidate.effort)
+          .catch(() => {})
+          .then(() => client!.prompt(probe.sessionId, [{ type: "text", text: "hi" }], "queue"))
+          .catch((error) => {
+            clearTimeout(timer);
+            resolve({ ok: false, reason: error instanceof Error ? error.message : String(error) });
+          });
+      });
+      if (outcome.ok) {
+        working = candidate;
+        console.log(`   ✓ ${candidate.provider}/${candidate.model} 可用`);
+        break;
+      }
+      failReason = outcome.reason ?? "";
+      console.log(`   ✗ ${candidate.provider}/${candidate.model} 不可用：${failReason}`);
+    }
+    if (!working) {
+      fail(`目录里没有任何模型能完成一轮对话（最后一个失败原因：${failReason}）。`);
+    }
+
+    await client.selectModel(created.sessionId, working.provider, working.model, working.effort);
+    console.log("8b) 跳过固定短回复；后续直接用停止 / 审批场景验证真实模型调用");
+  } else {
+    console.log("8) --no-model：跳过模型探测、流式取消与审批应答");
+  }
+
+  if (!noModel) {
+    // ---------- 9c) 停止：中途取消必须真的结束该轮 ----------
+    console.log("9c) 停止（发一条长回复，中途 session/cancel）…");
+    const stopAdapter = new SessionAdapter(() => {});
+    stopAdapter.setSession({ id: created.sessionId, title: "stop", updatedAt: Date.now(), running: false });
+    let stopStreamStarted = false;
+    let stopEnded: any;
+    const stopEnd = new Promise<void>((resolve) => {
+      followHandle = client!.followSession(created.sessionId, {
+        onItem: (value: any) => {
+          stopAdapter.applyFrame(value);
+          if (value?.type === "assistant-stream") stopStreamStarted = true;
+          if (value?.type === "event" && value.event?.type === "turn/end") {
+            stopEnded = value.event.data?.reason;
             resolve();
           }
-        }
-        if (value?.type === "assistant-stream" && value.frame?.type === "chunk") {
-          // 逐 token 增量确实存在即可，不打印全部
-        }
-      },
-      onError: (error: any) => {
-        console.error(`   流错误：${error.code} ${error.message}`);
-        resolve();
-      },
-    });
-  });
-
-  // ---------- 8) 找一个真的能跑通的模型 ----------
-  // 本机可能配了多个 provider，某个（如本地推理服务）随时可能不可达。
-  // 内容相关的断言必须建立在一个能真正完成一轮的模型上，否则失败原因会被
-  // 误读成客户端缺陷。
-  console.log("8) 挑选可用模型（依次试目录，直到有一轮跑通）…");
-  const candidates: { provider: string; model: string; effort?: string }[] = [];
-  if (defaultBefore?.provider && defaultBefore.model) {
-    candidates.push({
-      provider: defaultBefore.provider,
-      model: defaultBefore.model,
-      effort: defaultBefore.reasoningEffort,
-    });
-  }
-  for (const group of catalog.groups ?? []) {
-    for (const model of group.models ?? []) {
-      if (candidates.some((c) => c.provider === group.id && c.model === model.id)) continue;
-      candidates.push({ provider: group.id, model: model.id, effort: model.reasoning?.defaultEffort });
-    }
-  }
-
-  let working: { provider: string; model: string; effort?: string } | undefined;
-  let failReason = "";
-  for (const candidate of candidates) {
-    const probe = await client.createSession(process.cwd());
-    const outcome = await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
-      const timer = setTimeout(() => resolve({ ok: false, reason: "超时 60s" }), 60_000);
-      client!.followSession(probe.sessionId, {
-        onItem: (value: any) => {
-          if (value?.type !== "event" || value.event?.type !== "turn/end") return;
-          clearTimeout(timer);
-          const reason = value.event.data?.reason;
-          resolve({ ok: reason?.kind === "completed", reason: JSON.stringify(reason) });
         },
-        onError: (error: any) => {
-          clearTimeout(timer);
-          resolve({ ok: false, reason: `${error.code} ${error.message}` });
-        },
+        onError: () => resolve(),
       });
-      void client!
-        .selectModel(probe.sessionId, candidate.provider, candidate.model, candidate.effort)
-        .catch(() => {})
-        .then(() => client!.prompt(probe.sessionId, [{ type: "text", text: "hi" }], "queue"))
-        .catch((error) => {
-          clearTimeout(timer);
-          resolve({ ok: false, reason: error instanceof Error ? error.message : String(error) });
-        });
     });
-    if (outcome.ok) {
-      working = candidate;
-      console.log(`   ✓ ${candidate.provider}/${candidate.model} 可用`);
-      break;
+
+    await client.prompt(
+      created.sessionId,
+      [{ type: "text", text: "从 1 数到 300，每个数字单独占一行，不要省略。" }],
+      "queue",
+    );
+
+    // 等它真正开始输出再打断，否则取消会落空
+    const streamDeadline = Date.now() + 60_000;
+    while (!stopStreamStarted && Date.now() < streamDeadline) {
+      await new Promise((r) => setTimeout(r, 200));
     }
-    failReason = outcome.reason ?? "";
-    console.log(`   ✗ ${candidate.provider}/${candidate.model} 不可用：${failReason}`);
-  }
-  if (!working) {
-    fail(`目录里没有任何模型能完成一轮对话（最后一个失败原因：${failReason}）。`);
-  }
+    console.log(`   已开始流式输出：${stopStreamStarted ? "是" : "否（仍继续取消测试）"}`);
+    await client.cancel(created.sessionId);
+    await Promise.race([stopEnd, new Promise((r) => setTimeout(r, 30_000))]);
 
-  console.log("8b) session/prompt …（真实调用模型，输出很短）");
-  await client.selectModel(created.sessionId, working.provider, working.model, working.effort);
-  await client.prompt(created.sessionId, [{ type: "text", text: "只回复两个字：收到" }], "queue");
+    const abortKind = stopEnded?.kind;
+    console.log(`   取消后 turn/end = ${JSON.stringify(stopEnded)}`);
+    if (abortKind !== "aborted") {
+      fail(`停止没有让本轮正常中止（turn/end reason=${JSON.stringify(stopEnded)}）。`);
+    }
+    const stopNotices = stopAdapter
+      .snapshotMessages()
+      .flatMap((m) => m.segments)
+      .filter((s) => s.kind === "notice");
+    console.log(`   界面会显示 ${stopNotices.length} 条提示（已停止）`);
 
-  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 180_000));
-  await Promise.race([settled, timeout]);
-  if (!sawSnapshot) fail("没有收到 session/follow 的首帧 snapshot。");
-  if (!done) fail("等待 turn/end 超时（180s）。");
-  if (turnFailed) {
-    fail(`已选中的可用模型本轮仍失败：${turnFailureReason}`);
-  }
-
-  const messages = adapter.snapshotMessages();
-  console.log(`9) 适配结果：${messages.length} 条消息`);
-  for (const message of messages) {
-    const kinds = message.segments.map((s) => s.kind).join("+") || "-";
-    const preview =
-      message.role === "user"
-        ? (message.text ?? "").slice(0, 40)
-        : message.segments
-            .map((s) =>
-              s.kind === "text"
-                ? s.text
-                : s.kind === "thinking"
-                  ? "(思考)"
-                  : s.kind === "command"
-                    ? `(命令 /${s.command.name} → ${s.command.state})`
-                    : "",
-            )
-            .join("")
-            .slice(0, 80);
-    console.log(`   [${message.role}] 段落=${kinds} ${JSON.stringify(preview)}`);
-  }
-  const usage = messages.find((m) => m.usage)?.usage;
-  console.log(`   usage = ${usage ? JSON.stringify(usage) : "(无)"}`);
-
-  // ---------- 9b) 历史回放：切换会话时必须只凭 snapshot.records 重建转写 ----------
-  // 这正是「打开历史对话」的路径：取消旧跟随、开一条新跟随流，
-  // 新适配器此前没见过任何实时帧，能重建出内容才说明历史可用。
-  console.log("9b) 历史回放（重新跟随同一会话，仅靠 snapshot 重建）…");
-  followHandle?.cancel();
-  await new Promise((r) => setTimeout(r, 500));
-
-  const replayAdapter = new SessionAdapter(() => {});
-  replayAdapter.setSession({ id: created.sessionId, title: "replay", updatedAt: Date.now(), running: false });
-  let replayRecords = 0;
-  let sawReplaySnapshot = false;
-  const replayed = new Promise<void>((resolve) => {
-    client!.followSession(created.sessionId, {
-      onItem: (value: any) => {
-        if (value?.type === "snapshot") {
-          sawReplaySnapshot = true;
-          replayRecords = value.records?.length ?? 0;
-        }
-        replayAdapter.applyFrame(value);
-        if (value?.type === "event" || value?.type === "snapshot") resolve();
-      },
-      onError: () => resolve(),
+    // ---------- 9d) 审批：只读权限下写文件必须弹 waterfall，且必须能应答 ----------
+    console.log("9d) 审批（切只读 → 请求写文件 → 应答拒绝）…");
+    await client.request("commands/execute", {
+      agentId: created.sessionId,
+      line: "/permission read-only",
+      submittedAttachments: [],
     });
-  });
-  await Promise.race([replayed, new Promise((r) => setTimeout(r, 20_000))]);
-  if (!sawReplaySnapshot) fail("重新跟随时没有收到 snapshot —— 历史回放不可用。");
+    await new Promise((r) => setTimeout(r, 1500));
 
-  const replayedMessages = replayAdapter.snapshotMessages();
-  const replayUser = replayedMessages.find((m) => m.role === "user");
-  const replayAssistant = replayedMessages.find(
-    (m) => m.role === "assistant" && m.segments.some((s) => s.kind === "text"),
-  );
-  console.log(`   快照记录 ${replayRecords} 条 → 重建 ${replayedMessages.length} 条消息`);
-  if (!replayUser) fail("历史回放里没有用户消息 —— 打开历史对话会看到空白。");
-  if (!replayAssistant) fail("历史回放里没有助手正文 —— 打开历史对话会看到空白。");
-  const replayText =
-    replayUser.text ?? "";
-  if (!replayText.includes("收到")) {
-    console.log(`   回放到的用户消息：${JSON.stringify(replayText.slice(0, 40))}`);
-  }
-
-  // ---------- 9c) 停止：中途取消必须真的结束该轮 ----------
-  console.log("9c) 停止（发一条长回复，中途 session/cancel）…");
-  const stopAdapter = new SessionAdapter(() => {});
-  stopAdapter.setSession({ id: created.sessionId, title: "stop", updatedAt: Date.now(), running: false });
-  let stopStreamStarted = false;
-  let stopEnded: any;
-  const stopEnd = new Promise<void>((resolve) => {
-    followHandle = client!.followSession(created.sessionId, {
-      onItem: (value: any) => {
-        stopAdapter.applyFrame(value);
-        if (value?.type === "assistant-stream") stopStreamStarted = true;
-        if (value?.type === "event" && value.event?.type === "turn/end") {
-          stopEnded = value.event.data?.reason;
+    let approvalFrame: any;
+    const approvalPromise = new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (approvalFrame) {
+          clearInterval(timer);
           resolve();
         }
-      },
-      onError: () => resolve(),
-    });
-  });
-
-  await client.prompt(
-    created.sessionId,
-    [{ type: "text", text: "从 1 数到 300，每个数字单独占一行，不要省略。" }],
-    "queue",
-  );
-
-  // 等它真正开始输出再打断，否则取消会落空
-  const streamDeadline = Date.now() + 60_000;
-  while (!stopStreamStarted && Date.now() < streamDeadline) {
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  console.log(`   已开始流式输出：${stopStreamStarted ? "是" : "否（仍继续取消测试）"}`);
-  await client.cancel(created.sessionId);
-  await Promise.race([stopEnd, new Promise((r) => setTimeout(r, 30_000))]);
-
-  const abortKind = stopEnded?.kind;
-  console.log(`   取消后 turn/end = ${JSON.stringify(stopEnded)}`);
-  if (abortKind !== "aborted") {
-    fail(`停止没有让本轮正常中止（turn/end reason=${JSON.stringify(stopEnded)}）。`);
-  }
-  const stopNotices = stopAdapter
-    .snapshotMessages()
-    .flatMap((m) => m.segments)
-    .filter((s) => s.kind === "notice");
-  console.log(`   界面会显示 ${stopNotices.length} 条提示（已停止）`);
-
-  // ---------- 9d) 审批：只读权限下写文件必须弹 waterfall，且必须能应答 ----------
-  console.log("9d) 审批（切只读 → 请求写文件 → 应答拒绝）…");
-  await client.request("commands/execute", {
-    agentId: created.sessionId,
-    line: "/permission read-only",
-    submittedAttachments: [],
-  });
-  await new Promise((r) => setTimeout(r, 1500));
-
-  let approvalFrame: any;
-  const approvalPromise = new Promise<void>((resolve) => {
-    const timer = setInterval(() => {
-      if (approvalFrame) {
+      }, 200);
+      setTimeout(() => {
         clearInterval(timer);
         resolve();
-      }
-    }, 200);
-    setTimeout(() => {
-      clearInterval(timer);
-      resolve();
-    }, 120_000);
-  });
+      }, 120_000);
+    });
 
-  // 复用 $events 流：把 waterfall 记下来并由测试统一应答
-  approvalWatcher = (frame: any) => {
-    if (!approvalFrame) approvalFrame = frame;
-  };
+    // 复用 $events 流：把 waterfall 记下来并由测试统一应答
+    approvalWatcher = (frame: any) => {
+      if (!approvalFrame) approvalFrame = frame;
+    };
 
-  await client.prompt(
-    created.sessionId,
-    [{ type: "text", text: "用 write 工具在当前目录下创建文件 dsh-approval-probe.txt，内容写 ok。" }],
-    "queue",
-  );
-  await approvalPromise;
-  approvalWatcher = undefined;
-
-  if (!approvalFrame) {
-    // 模型可能自己拒绝执行；这不算客户端缺陷，但要明确说出来
-    console.log("   ⚠ 没有收到 approval/request（模型可能自行拒绝写文件），该链路本次未验证");
-  } else {
-    console.log(
-      `   收到 approval/request：tool=${approvalFrame.request?.toolName} reason=${JSON.stringify(approvalFrame.request?.reason ?? "")}`,
+    await client.prompt(
+      created.sessionId,
+      [{ type: "text", text: "用 write 工具在当前目录下创建文件 dsh-approval-probe.txt，内容写 ok。" }],
+      "queue",
     );
-    await client.answerEvent(eventsClientId!, approvalFrame.eventId, { kind: "result", value: "rejected" });
-    console.log("   已应答 rejected（未写入任何文件）");
-    await new Promise((r) => setTimeout(r, 3000));
-    approvalVerified = true;
+    await approvalPromise;
+    approvalWatcher = undefined;
+
+    if (!approvalFrame) {
+      // 模型可能自己拒绝执行；这不算客户端缺陷，但要明确说出来
+      console.log("   ⚠ 没有收到 approval/request（模型可能自行拒绝写文件），该链路本次未验证");
+    } else {
+      console.log(
+        `   收到 approval/request：tool=${approvalFrame.request?.toolName} reason=${JSON.stringify(approvalFrame.request?.reason ?? "")}`,
+      );
+      await client.answerEvent(eventsClientId!, approvalFrame.eventId, { kind: "result", value: "rejected" });
+      console.log("   已应答 rejected（未写入任何文件）");
+      await new Promise((r) => setTimeout(r, 3000));
+      approvalVerified = true;
+    }
+
+    // 恢复工作区可写，别把会话留在只读
+    await client.request("commands/execute", {
+      agentId: created.sessionId,
+      line: "/permission workspace-write",
+      submittedAttachments: [],
+    });
   }
 
-  // 恢复工作区可写，别把会话留在只读
-  await client.request("commands/execute", {
-    agentId: created.sessionId,
-    line: "/permission workspace-write",
-    submittedAttachments: [],
-  });
-
-  const hasUser = messages.some((m) => m.role === "user");
-  const hasAssistant = messages.some((m) => m.role === "assistant" && m.segments.some((s) => s.kind === "text"));
-  if (!hasUser) fail("转写里没有用户消息。");
-  if (!hasAssistant) fail("转写里没有助手正文。");
   if (!eventsReady) fail("$events 流没有返回 ready —— 审批与提问将永远收不到。");
   if (!commandOk) fail("commands/execute 调用失败 —— 权限切换不可用。");
   if (!sawControlBaseline) fail("session/control 没有返回 baseline —— 模型/权限胶囊将无法初始化。");
 
-  // 模型切换：用刚跑通的模型再切一次（相同 provider/model + 显式 effort），
-  // 证明 session/selectModel 的报文形状正确
-  const effective = (projections.modelSelection as any)?.lastUsed ?? (projections.modelSelection as any)?.next;
-  if (effective?.provider && effective.model) {
-    try {
-      const result = await client.selectModel(
-        created.sessionId,
-        effective.provider,
-        effective.model,
-        effective.reasoningEffort,
-      );
-      const ok = result.selected?.model === effective.model;
-      console.log(`11) session/selectModel → ${result.selected?.provider}/${result.selected?.model}`);
-      if (!ok) fail("session/selectModel 返回的模型与请求不一致。");
-    } catch (error) {
-      fail(
-        `session/selectModel 失败：${error instanceof Error ? error.message : String(error)} —— 模型与思考深度切换不可用。`,
-      );
-    }
-  } else {
-    console.log("11) 跳过模型切换验证（投影里没有生效的模型选择）");
-  }
-
-  // 还原部署默认模型（若被上面的切换改动）
+  // 还原部署默认模型（若被上面的模型切换改动），并读回确认。
+  // 用 replace 而不是 update：selectModel 写进用户层的 reasoningEffort 在原始默认
+  // 没有该字段时会被 update 合并保留下来，只改 provider/model 还原不干净。
   if (defaultBefore?.provider && defaultBefore.model) {
-    const settingsAfter = await client.settingsDescribe();
-    const defaultAfter = (
-      (settingsAfter.namespaces ?? []).find((ns: any) => ns.ns === "agent-default-model") as any
-    )?.value as { provider?: string; model?: string; reasoningEffort?: string } | undefined;
-    const changed =
-      defaultAfter &&
-      (defaultAfter.provider !== defaultBefore.provider ||
-        defaultAfter.model !== defaultBefore.model ||
-        (defaultAfter.reasoningEffort ?? "") !== (defaultBefore.reasoningEffort ?? ""));
-    if (changed) {
-      await client.request("settings/update", {
-        ns: "agent-default-model",
-        patch: {
-          provider: defaultBefore.provider,
-          model: defaultBefore.model,
-          ...(defaultBefore.reasoningEffort ? { reasoningEffort: defaultBefore.reasoningEffort } : {}),
-        },
-      });
-      console.log(
-        `12) 已还原部署默认模型为 ${defaultBefore.provider}/${defaultBefore.model}` +
-          `${defaultBefore.reasoningEffort ? ` (${defaultBefore.reasoningEffort})` : ""}`,
-      );
+    const readDefault = (described: { namespaces?: { ns: string; value?: unknown }[] }) =>
+      ((described.namespaces ?? []).find((ns: any) => ns.ns === "agent-default-model") as any)?.value as
+        | { provider?: string; model?: string; reasoningEffort?: string }
+        | undefined;
+    const section: Record<string, unknown> = {
+      provider: defaultBefore.provider,
+      model: defaultBefore.model,
+    };
+    if (defaultBefore.reasoningEffort) section.reasoningEffort = defaultBefore.reasoningEffort;
+    await client.request("settings/replace", { ns: "agent-default-model", section });
+    const restored = readDefault(await client.settingsDescribe());
+    if (
+      restored?.provider !== defaultBefore.provider ||
+      restored?.model !== defaultBefore.model ||
+      (restored?.reasoningEffort ?? "") !== (defaultBefore.reasoningEffort ?? "")
+    ) {
+      fail(`settings/replace 没有把部署默认模型还原：${JSON.stringify(restored)}`);
     }
+    console.log(
+      `12) 已还原部署默认模型为 ${defaultBefore.provider}/${defaultBefore.model}` +
+        `${defaultBefore.reasoningEffort ? ` (${defaultBefore.reasoningEffort})` : ""}`,
+    );
   }
 
   const permissions = projections.permissions as { currentValue?: string } | undefined;
@@ -518,7 +723,9 @@ try {
   console.log(`    模型投影 = ${selected?.model ?? "(仍未选择)"}`);
 
   console.log(
-    "\n✓ 端到端通过：连接、鉴权、建会话、审批通道、斜杠命令、发消息、流式、事件→视图全部正常。",
+    noModel
+      ? "\n✓ 基础链路通过（--no-model）：连接、鉴权、会话、工作区、模型目录、命令、投影、回放、面板数据源全部正常。"
+      : "\n✓ 端到端通过：连接、鉴权、会话、工作区、模型目录、命令、投影、回放、面板数据源、流式取消、审批通道全部正常。",
   );
 } catch (error) {
   fail(error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error));
