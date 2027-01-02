@@ -132,7 +132,7 @@ DSH 必须与 VS Code 扩展宿主运行在同一环境，同一绝对路径指�
 
 - 可在活动栏、辅助侧栏或编辑器中使用。命令「DSH: 在编辑器中打开对话」与活动栏头部按钮将对话开到已有编辑器分组；编辑器标题栏的鲸鱼按钮单击在**当前分组**新建会话窗口，按住 `Alt` 单击则在**代码区右侧并排**新建，代码与对话可同时查看
 
-- 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、收藏、消息通知，最后一组依次为「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「DSH 控制面板」，以及「在浏览器中打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）；编辑区标签内没有编辑器项，控制面板紧接在浏览器 / 桌面端入口上方。原先独立的「查看日志」「诊断信息」入口已移入控制面板，原命令仍保留。
+- 聊天页顶栏的「更多操作」菜单提供扩展设置、特殊配置、收藏、消息通知，最后一组依次为「在编辑器中打开」（仅辅助栏和侧栏会话显示，编辑区标签内不显示）、「DSH 控制面板」，以及「打开 DSH Web」或「打开 DSH 桌面端」（当前连接桌面端内置服务时）；编辑区标签内没有编辑器项，控制面板紧接在浏览器 / 桌面端入口上方。原先独立的「查看日志」「诊断信息」入口已移入控制面板，原命令仍保留。
 - 将鼠标悬停在会话标题上可查看当前执行目录。如果创建目录不同，提示中会同时列出两个路径。会话另选了执行主机时，提示中还会列出主机 ID。
 - **选择新会话的工作目录**：单击空白会话中的目录按钮，在 VS Code 中选择文件夹。已有工作区时，可切换到其他根目录或选择「选择其他文件夹…」。远程窗口或另选执行主机的会话只能使用已打开的工作区根，不能另选文件夹。
 - 连接支持多目录的 DSH（自 `0.4.0-alpha.1` 起）后，打开「更多操作 → 工作区管理」。VS Code 只打开一个文件夹时直接编辑对应工作区；打开多个文件夹时只列出这些文件夹对应的工作区；未打开文件夹时列出全部 DSH 工作区。
@@ -150,7 +150,7 @@ DSH 必须与 VS Code 扩展宿主运行在同一环境，同一绝对路径指�
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
 - 后台任务抽屉分两个分区：**自动化任务**（显示频率、下次运行与当前状态，可展开看执行记录）与**后台任务**（bash / pwsh 等，可展开看实时输出）。自动化任务支持手动创建（名称、指令、运行时间、投递目标）、修改名称 / 指令 / 目标 / 运行时间、暂停与恢复、立即运行（需确认：会向目标会话投递一次，可能消耗模型 token，且不改变原计划时刻）与删除，并可切换「本会话 / 全部任务」两种视图查看所有会话的任务。抽屉里有后台任务在跑、或还有待执行的自动化任务时，顶栏那颗入口按钮会亮起（有任务真的在跑时还会呼吸；只是排着时不闪）。
 - 轨迹提供账本、时间线与详情检查器。
-- 如需进行服务端设置，可通过「更多操作」菜单中的「在浏览器中打开 DSH Web」进入官方 Web UI；当前连的是桌面端内置服务时，菜单项为「打开 DSH 桌面端」（那套服务不向浏览器开放）。
+- 如需进行服务端设置，可通过「更多操作」菜单中的「打开 DSH Web」进入官方 Web UI；当前连的是桌面端内置服务时，菜单项为「打开 DSH 桌面端」（那套服务不向浏览器开放）。
 
 ### DSH 控制面板
 
@@ -378,7 +378,7 @@ Actual connection state, configuration values and whether this window may contro
 ### Panels and sessions
 
 - Use the activity bar, secondary sidebar or editor area. **DSH: Open in Editor** and the activity-bar header button open a conversation in an existing editor group; the whale button in the editor title bar creates a session in the **current group**, or opens it **beside the code** when you hold `Alt` and click, so code and conversation stay visible together.
-- The chat header's **More Actions** menu offers Extension Settings, Special Settings, Bookmarks, Notifications, and a final group ordered **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), **DSH Control Panel**, then **Open DSH Web in browser** or **Open the DSH desktop app** when connected to the desktop app's built-in service. In editor tabs the editor item is absent, so the Control Panel sits directly above the browser / desktop entry. The former separate **Show logs** and **Diagnostics** items now live in the Control Panel; their commands remain.
+- The chat header's **More Actions** menu offers Extension Settings, Special Settings, Bookmarks, Notifications, and a final group ordered **Open in editor** (shown only in the sidebar and secondary sidebar, hidden in editor tabs), **DSH Control Panel**, then **Open DSH Web** or **Open the DSH desktop app** when connected to the desktop app's built-in service. In editor tabs the editor item is absent, so the Control Panel sits directly above the browser / desktop entry. The former separate **Show logs** and **Diagnostics** items now live in the Control Panel; their commands remain.
 - Hover over the chat title to see the current execution directory. If the chat was created in a different directory, both paths are shown. When the session selects another execution host, the tooltip also shows the execution host ID.
 - **Choose a working directory for a new chat**: Click the folder button in an empty chat to open the VS Code folder picker. If a workspace is open, switch roots or select **Choose another folder…**. In remote windows and sessions using another execution host, you can switch between open workspace roots but cannot pick another folder.
 - With a multi-folder DSH server (introduced in `0.4.0-alpha.1`), open **More Actions → Workspace management**. With one folder open in VS Code, you go straight to its workspace editor. With multiple folders, the list shows only matching workspaces. With no folders open, it shows all DSH workspaces.
@@ -396,7 +396,7 @@ Actual connection state, configuration values and whether this window may contro
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.
 - The jobs drawer has two sections: **Scheduled tasks** (frequency, next run and current state, with expandable execution records) and **Background jobs** (bash / pwsh and similar jobs, with expandable live output). Scheduled tasks can be created manually (name, instruction, run time, delivery target), renamed, re-instructed, retargeted or rescheduled, paused and resumed, run once now (with a confirmation: it delivers to the target conversation immediately, may consume model tokens, and does not change the scheduled occurrence) and deleted; a "This session / All tasks" switch shows tasks across sessions. The header button lights up while a background job is running or a scheduled task is pending; it pulses only while something is actually running, not just scheduled.
 - Trajectory provides a ledger, timeline and inspector.
-- To change server-side settings, use **Open DSH Web in browser** in the **More Actions** menu to reach the official Web UI; while attached to the DSH desktop app's built-in service, that menu item is **Open the DSH desktop app** instead, because that service is not exposed to browsers.
+- To change server-side settings, use **Open DSH Web** in the **More Actions** menu to reach the official Web UI; while attached to the DSH desktop app's built-in service, that menu item is **Open the DSH desktop app** instead, because that service is not exposed to browsers.
 
 ### DSH Control Panel
 

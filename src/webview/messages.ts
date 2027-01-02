@@ -285,7 +285,7 @@ export const MESSAGES = {
   newChat: { zh: "新建对话", en: "New chat" },
   history: { zh: "历史对话", en: "Chat history" },
   openInEditor: { zh: "在编辑器中打开", en: "Open in editor" },
-  openInBrowser: { zh: "在浏览器中打开 DSH Web", en: "Open DSH Web in browser" },
+  openInBrowser: { zh: "打开 DSH Web", en: "Open DSH Web" },
   /**
    * 「更多操作」菜单中打开入口的另一种形态：当前连的**就是桌面端内置服务**时，它打开的是
    * 桌面端应用窗口（那套服务对浏览器是关着的，见 `docs/design-desktop.md`「浏览器访问」）。

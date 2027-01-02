@@ -4,7 +4,7 @@
 
 ## 入口与宿主
 
-- 聊天页顶栏「更多操作」移除原先独立的「查看日志」「诊断信息」两项；最后组顺序为「在编辑器中打开」→「DSH 控制面板 / DSH Control Panel」→「在浏览器中打开 DSH Web / 打开 DSH 桌面端」，控制面板紧挨浏览器 / 桌面端入口上方。编辑区标签页不显示「在编辑器中打开」，由控制面板直接接在浏览器 / 桌面端入口上方。原有两个命令 `dshChat.showLogs` 与 `dshChat.showDiagnostics` 保留：前者仍打开日志，后者打开控制面板并把焦点移到诊断区（宿主→面板的 `focus` 帧，`section` 为 `diagnostics`）。
+- 聊天页顶栏「更多操作」移除原先独立的「查看日志」「诊断信息」两项；最后组顺序为「在编辑器中打开」→「DSH 控制面板 / DSH Control Panel」→「打开 DSH Web / 打开 DSH 桌面端」，控制面板紧挨浏览器 / 桌面端入口上方。编辑区标签页不显示「在编辑器中打开」，由控制面板直接接在浏览器 / 桌面端入口上方。原有两个命令 `dshChat.showLogs` 与 `dshChat.showDiagnostics` 保留：前者仍打开日志，后者打开控制面板并把焦点移到诊断区（宿主→面板的 `focus` 帧，`section` 为 `diagnostics`）。
 - 命令面板新增 `dshChat.showControlPanel`，命令标题为「DSH: 控制面板 / DSH: Control Panel」；菜单与命令共用同一宿主入口。聊天连接条的快捷动作和全部既有命令不变。
 - 面板是每个 VS Code 窗口唯一的独立编辑器标签页，viewType 为 `CONTROL_PANEL_VIEW_TYPE`（`dshChat.controlPanel`，定义在 `src/shared/controlPanel.ts`）。再次打开只聚焦已有标签；切换到聊天、其他编辑器或关闭聊天视图不关闭面板，面板保持打开直到用户关闭或窗口关闭。
 - 面板页面是独立浏览器 bundle（`dist/controlPanel.js` 与 `dist/controlPanel.css`），与聊天 webview 不共享页面实例。宿主通过 `src/controlPanel/` 创建标签、加载本地资源并设置 CSP：`default-src 'none'`，`script-src` 只允许带 nonce 的脚本（页面只加载带该 nonce 的本地 `dist/controlPanel.js`），`style-src` 允许本地资源与内联，`font-src` 只允许 `webview.cspSource`，`img-src` 另允许 `data:` 与 `https:`；页面自身不发起网络请求，脚本与样式只来自本地 bundle。标签开启 `retainContextWhenHidden`，激活事件与 serializer 保证切换视图和窗口恢复后仍保持打开。共享契约 `src/shared/controlPanel.ts` 不依赖 vscode、DOM 或 React。
