@@ -562,6 +562,11 @@ for (const capability of ["server", "none"] as const) {
   await writeBookmark(h.state as never, OTHER, "m-x", { turn: 1, preview: "other", ts: 1, addedAt: 1 });
   await emit(h, "api-session/removed", [OTHER]);
   assert.strictEqual(loadBookmarks(h.state as never, OTHER).length, 1, "陌生 id 不清本地收藏");
+  await h.c.onEventFrame({ type: "emit", event: "api-session/removed", args: { 0: ROOT } });
+  await emit(h, "api-session/removed", [ROOT, OTHER]);
+  await emit(h, "api-session/added", [addedSummary(ADDED), ROOT]);
+  assert.ok(!h.c.sessions.some(item => item.id === ADDED), "非单项摘要不新增历史行");
+  assert.ok(h.c.sessions.some(item => item.id === ROOT), "畸形删除广播不清会话");
   await emit(h, "api-session/added", [addedSummary(ROOT, { agentAvailable: false })]);
   assert.strictEqual(loadBookmarks(h.state as never, ROOT).length, 1, "释放 Agent 不能清除持久历史收藏");
   await emit(h, "api-session/removed", [ROOT]);
@@ -651,6 +656,31 @@ for (const capability of ["legacy", "unknown"] as const) {
 console.log("  legacy / unknown：added 与 removed 整条忽略 ✓");
 
 // ---------- 八、能力分流：unknown / none / legacy 外部回环都不删本机日志 ----------
+// 同一条工作区流不会中途变成旧版，替换帧缺字段不能授予本机删除权限。
+for (const capability of ["server", "none", "unknown"] as const) {
+  const h = await setup([row(ROOT)], { capability, target: "internal" });
+  h.c.onWorkspaceFrame({ type: "replace", value: { items: [], archivedSessionIds: [], environments: [] } });
+  assert.strictEqual(h.c.sessionDeleteMode, undefined, `${capability}: 缺能力的替换帧不能降级本机删除`);
+  await h.c.deleteSession(ROOT);
+  assert.strictEqual(h.findSessionDirCalls, 0);
+  assert.strictEqual(h.client.deleteCalls.length, 0);
+}
+for (const value of [
+  { items: [] },
+  { items: [], archivedSessionIds: [null] },
+  { items: [{ workspaceId: "ws" }], archivedSessionIds: [] },
+  { items: [null], environments: [], archivedSessionIds: [], capabilities: { sessionDelete: true } },
+]) {
+  const h = await setup([row(ROOT)], { capability: "unknown", target: "desktop" });
+  h.c.onWorkspaceFrame({ type: "baseline", value });
+  assert.strictEqual(h.c.sessionDeleteMode, undefined, "残缺基线不能开启本机或官方删除");
+}
+{
+  const h = await setup([row(ROOT)], { capability: "legacy", target: "internal" });
+  const items = [{ workspaceId: "ws", path: CWD, sessionIds: [ROOT] }];
+  h.c.onWorkspaceFrame({ type: "replace", value: { items, archivedSessionIds: [] } });
+  assert.strictEqual(h.c.sessionDeleteMode, "local", "完整的旧版替换帧保留本机路径");
+}
 {
   const badCapabilities: { name: string; capabilities: unknown }[] = [
     { name: "null", capabilities: null },

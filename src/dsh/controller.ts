@@ -626,8 +626,14 @@ type SessionDeleteCapability = "unknown" | "server" | "none" | "legacy";
 
 /** 只有完整的旧工作区基线能开启兼容路径。字段残缺或坏帧都撤销先前的删除许可。 */
 function sessionDeleteCapabilityOf(value: WorkspaceFollowFrameWire["value"]): SessionDeleteCapability {
-  if (!value || !workspaceBaselineGeneration(value)) return "unknown";
-  if (!("capabilities" in value)) return value.items?.every(item => workspaceRow(item)) ? "legacy" : "unknown";
+  if (!value || !workspaceBaselineGeneration(value) || !Array.isArray(value.items)) return "unknown";
+  // 列表渲染可容错，删除却不能把残缺的工作区行或缺失的归档集合当作授权。
+  const validIds = (ids: unknown) => Array.isArray(ids) && ids.every(id => typeof id === "string" && id.trim() !== "");
+  if (!validIds(value.archivedSessionIds) || !value.items.every(item =>
+    typeof item?.workspaceId === "string" && item.workspaceId.trim() !== "" &&
+    typeof item.path === "string" && item.path !== "" && validIds(item.sessionIds),
+  )) return "unknown";
+  if (!("capabilities" in value)) return "legacy";
   const capabilities = value.capabilities;
   if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) return "unknown";
   const enabled = (capabilities as { sessionDelete?: unknown }).sessionDelete;
@@ -7230,6 +7236,7 @@ export class ChatController implements vscode.Disposable {
   private applySessionAdded(event: string, args: readonly unknown[]): boolean {
     if (event !== "api-session/added") return false;
     if (this.sessionDeleteCapability !== "server" && this.sessionDeleteCapability !== "none") return true;
+    if (!Array.isArray(args) || args.length !== 1) return true;
     const summary = sessionSummaryFromAdded(args[0]);
     if (!summary) {
       this.log("[sessions] api-session/added 摘要无效");
@@ -7282,6 +7289,7 @@ export class ChatController implements vscode.Disposable {
   private applySessionRemoved(event: string, args: readonly unknown[]): boolean {
     if (event !== "api-session/removed") return false;
     if (this.sessionDeleteCapability !== "server" && this.sessionDeleteCapability !== "none") return true;
+    if (!Array.isArray(args) || args.length !== 1) return true;
     const id = args[0];
     if (typeof id !== "string" || !id.trim() || this.isSessionOmitted(id)) return true;
     // 陌生 id 不能用来清除本地持久数据。
@@ -10724,7 +10732,10 @@ export class ChatController implements vscode.Disposable {
     // 边界当作坏帧忽略，不误清空）。
     const appliesFullValue = frame?.type === "baseline" || (frame?.type === "replace" && !!frame.value);
     if (frame?.type === "baseline" || frame?.type === "replace") {
-      this.sessionDeleteCapability = sessionDeleteCapabilityOf(frame.value);
+      const capability = sessionDeleteCapabilityOf(frame.value);
+      // replace 不开启新一代流。已声明能力的 Host 后续漏字段，绝不能切换成本机删目录。
+      this.sessionDeleteCapability = capability === "legacy" && frame.type === "replace" && this.sessionDeleteCapability !== "legacy"
+        ? "unknown" : capability;
       this.publishSessionDelete();
     }
     // 先消化注册表增量：`upsert` 换一条记录、`remove` 去掉一条、`order` 重排（候选的
