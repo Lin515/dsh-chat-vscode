@@ -19,7 +19,7 @@
 - `CodeBlock.tsx` — 代码块卡片（复制按钮；markdown 与工具卡共用同一张卡片）；仅在 settled 阶段异步初始化语法高亮，迟到结果按请求代次隔离，活动选区与代码相交时冻结结果，span 文本始终由原 code 切片。正文 Markdown 里保留自己的卡片分区；工具展开体用 `toolSection` 模式成为 `.tool-section`（抬头固定、正文独立滚动、收起态不挂贴底），不再画第二圈外框。字号取 `--font-size`，等宽只换字族。
 - `useCodeHighlight.ts` — 代码高亮共享接线：归一化语言 + code 身份、异步取消、渲染前 key 核对与选区冻结；CodeBlock / read 卡 / diff 两侧 / 预览与 JSON 输出都复用它。
 - `HighlightedText.tsx` — 受控 token 的 React 切片渲染与单块 `CodeText`（自带只提供主题变量的 `md-code-surface` 语义类，不引入卡片几何）。
-- `ToolCards.tsx` — 按工具语义画的卡片（读 / 搜索 / 终端 / 网页），有卡片时不再展示参数 JSON；读卡在挂载时一次性 tokenize 完整返回窗口再按行切分（不逐行重置、不按显示上限截断上下文）。卡片是 `.row-body.tool-detail` 里的 `.tool-section`：横幅固定、正文独立滚动；不再自带第二圈外框，内容字号取 `--font-size`。
+- `ToolCards.tsx` — 按工具语义画的卡片（读 / 搜索 / 终端 / 网页），有卡片时不再展示参数 JSON；读卡在挂载时一次性 tokenize 完整返回窗口再按行切分（不逐行重置、不按显示上限截断上下文）。卡片是 `.row-body.tool-detail` 里的 `.tool-section`：横幅固定、正文独立滚动；不再自带第二圈外框，内容字号取 `--font-size`。网页搜索卡的带图来源共用 [webImagePreviews.ts](<../../shared/webImagePreviews.ts>) 画缩略图格，优先 https 缩略图、回退 https 原图并带 `no-referrer`，来源链接只把 http(s) 变成外链。
 - `ToolLayout.tsx` — 工具展开体的统一布局：`ToolSection` 产出 `.tool-section`（固定的 `.tool-section-head` + 独立滚动并挂 `useStickyBody` 的 `.tool-section-body`），`IoSection` 给通用输入 / 输出段头挂局部复制；各专用视图共用它。
 - `ToolDetails.tsx` — 结构化详情的本地化行头、回执、列表、状态、字段与分组；caption 固定在 `.tool-section-head`，列表在 `.td-body` 独立滚动，不再有跨段复制动作；单项长代码给 `.td-body.is-single-code`，标题、说明、语言栏与复制固定，仅 `.code-block-body` 滚动。
 - `ExtraTools.tsx` — 文档操作、桌面操作、程序源码与时间线任务的专用正文；输入 / 输出复用 `IoSection`，复制只挂在可见段头。

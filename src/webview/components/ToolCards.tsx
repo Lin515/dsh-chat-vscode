@@ -18,8 +18,9 @@
  * 3. 终端卡在会话行里**不截断**（官方 `maxLines: Infinity`），没输出时给「无输出」。
  */
 import { useMemo, useRef, useState } from "react";
-import type { ToolCardView } from "../../shared/chat";
+import type { ToolCardView, WebSourceView } from "../../shared/chat";
 import { terminalFailed } from "../../shared/toolMeta";
+import { safeWebHref, webImageTileSource, webSourceLabel } from "../../shared/webImagePreviews";
 import { useTexts } from "../texts";
 import { IconChevronDown, IconChevronRight, IconGlobeOutline } from "../icons";
 import { Markdown } from "./Markdown";
@@ -368,14 +369,64 @@ function TerminalCard({
   );
 }
 
-/** 网页来源的显示名：标题优先，其次主机名（官方 `Rg(url, title)`）。 */
-function sourceLabel(url: string, title?: string): string {
-  if (title !== undefined && title.trim() !== "") return title;
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
+/** 网页来源的安全链接：只有 http(s) 成为外链，其余保持纯文本（官方 `SafeLink`）。 */
+function WebLink({ url, label, className }: { url: string; label: string; className: string }) {
+  const href = safeWebHref(url);
+  if (href === undefined) {
+    return <span className={className}><span className="tool-card-linktext">{label}</span></span>;
   }
+  return (
+    <a className={className} href={href} target="_blank" rel="noopener noreferrer" title={url}>
+      <IconGlobeOutline size={14} className="tool-card-link-icon" />
+      <span className="tool-card-linktext">{label}</span>
+    </a>
+  );
+}
+
+/** 缩略图：只加载 https；加载失败或不安全时回退到不重复标题的替代文本。 */
+function WebTileImage({ src, alt, caption }: { src: string | undefined; alt: string; caption: string }) {
+  const [failed, setFailed] = useState(false);
+  if (src !== undefined && !failed) {
+    return (
+      <img
+        className="tool-card-tile-image"
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => { setFailed(true); }}
+      />
+    );
+  }
+  if (alt === "" || alt === caption) return null;
+  return <span className="tool-card-tile-alt">{alt}</span>;
+}
+
+/** 图片搜索的一条来源：缩略图在上、标题在下，整块链接到可安全打开的来源页。 */
+function WebTile({ source }: { source: WebSourceView }) {
+  const src = source.image && webImageTileSource(source.image);
+  const caption = webSourceLabel(source.url, source.title);
+  // 链接只由来源页决定：图片没有可加载的 https 地址时，标题仍链接到来源页（官方 WebBlock）。
+  const href = safeWebHref(source.url);
+  const image = (
+    <>
+      <span className="tool-card-tile-frame">
+        {/* 换地址后重新尝试加载。 */}
+        <WebTileImage key={src} src={src} alt={source.image?.alt ?? ""} caption={caption} />
+      </span>
+      <span className="tool-card-tile-caption" title={caption}>{caption}</span>
+    </>
+  );
+  return (
+    <li className="tool-card-tile">
+      {href === undefined ? (
+        <span className="tool-card-tile-link">{image}</span>
+      ) : (
+        <a className="tool-card-tile-link" href={href} target="_blank" rel="noopener noreferrer">{image}</a>
+      )}
+    </li>
+  );
 }
 
 /** 网页卡（官方 `WebBlock`）：搜索给答案 + 来源列表，获取给链接 + HTTP 状态。 */
@@ -394,10 +445,7 @@ function WebCard({
         bodyClassName="tool-card-body"
         openedWhileActive={openedWhileActive}
       >
-        <a className="tool-card-link tool-card-fetch-link" href={card.url} target="_blank" rel="noopener noreferrer" title={card.url}>
-          <IconGlobeOutline size={14} className="tool-card-link-icon" />
-          <span className="tool-card-linktext">{card.url}</span>
-        </a>
+        <WebLink url={card.url} label={card.url} className="tool-card-link tool-card-fetch-link" />
         <div className="tool-card-fetchmeta">
           <span className="tool-card-status">
             {texts.webHttp} {card.statusCode}
@@ -408,10 +456,14 @@ function WebCard({
     );
   }
   const empty = (card.answer === undefined || card.answer === "") && card.sources.length === 0;
+  const tiles = card.sources.flatMap((source, index) =>
+    source.image === undefined ? [] : [{ source, ordinal: index + 1 }]);
+  const rows = card.sources.flatMap((source, index) =>
+    source.image === undefined ? [{ source, ordinal: index + 1 }] : []);
   // 复制内容 = 答案 + 编号的来源（标题 + 链接）；摘要片段与发布时间是展示细节，不进剪贴板
   const webCopyText = [
     ...(card.answer !== undefined && card.answer !== "" ? [card.answer] : []),
-    ...card.sources.map((source, index) => `${index + 1}. ${sourceLabel(source.url, source.title)} ${source.url}`),
+    ...card.sources.map((source, index) => `${index + 1}. ${webSourceLabel(source.url, source.title)} ${source.url}`),
   ].join("\n\n");
   return (
     <ToolSection
@@ -433,28 +485,35 @@ function WebCard({
       {empty ? (
         <div className="tool-card-empty">{texts.webNoResults}</div>
       ) : (
-        <ol className="tool-card-sources">
-          {card.sources.map((source, index) => (
-            <li className="tool-card-source" key={`${source.url}:${index}`} value={index + 1}>
-              <a
-                className="tool-card-link"
-                href={source.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={source.url}
-              >
-                <IconGlobeOutline size={14} className="tool-card-link-icon" />
-                <span className="tool-card-linktext">{sourceLabel(source.url, source.title)}</span>
-              </a>
-              {source.snippet !== undefined && source.snippet !== "" ? (
-                <div className="tool-card-snippet">{source.snippet}</div>
-              ) : null}
-              {source.publishedAt !== undefined && source.publishedAt !== "" ? (
-                <div className="tool-card-published">{source.publishedAt}</div>
-              ) : null}
-            </li>
-          ))}
-        </ol>
+        <>
+          {tiles.length > 0 ? (
+            <ul className="tool-card-tiles">
+              {tiles.map(({ source, ordinal }) => (
+                <WebTile key={ordinal} source={source} />
+              ))}
+            </ul>
+          ) : null}
+          {/* 纯图片结果只画网格；混有普通来源时在网格下继续画编号列表（官方 WebBlock）。 */}
+          {tiles.length === 0 || rows.length > 0 ? (
+            <ol className="tool-card-sources">
+              {rows.map(({ source, ordinal }) => (
+                <li className="tool-card-source" key={`${source.url}:${ordinal}`} value={ordinal}>
+                  <WebLink
+                    url={source.url}
+                    label={webSourceLabel(source.url, source.title)}
+                    className="tool-card-link"
+                  />
+                  {source.snippet !== undefined && source.snippet !== "" ? (
+                    <div className="tool-card-snippet">{source.snippet}</div>
+                  ) : null}
+                  {source.publishedAt !== undefined && source.publishedAt !== "" ? (
+                    <div className="tool-card-published">{source.publishedAt}</div>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </>
       )}
       {card.truncated ? <div className="tool-card-empty">{texts.webSourcesTruncated}</div> : null}
     </ToolSection>

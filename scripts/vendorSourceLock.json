@@ -41,6 +41,17 @@
         "@deepseek-ai/dsh-client-ui-chat"
       ],
       "fixtureDir": "test/fixtures/vendor-sources"
+    },
+    {
+      "repo": "https://github.com/deepseek-ai/deepseek-harness",
+      "tag": "dsh-v0.4.1-alpha.2",
+      "version": "0.4.1-alpha.2",
+      "sha": "361c7c02f1cdfd9afb63042cbbdf7f909d127754",
+      "packages": [
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-tool"
+      ],
+      "fixtureDir": "test/fixtures/vendor-sources"
     }
   ],
   "normalization": {
@@ -554,6 +565,51 @@
       "vendorNormalizedSha256": "7c0d0d39285bfed832ee83aa526ecfe08891dbb85e06bd9920b3f3b34e56bb07",
       "relation": "verbatim",
       "declaredEdits": []
+    },
+    "src/vendor/ui-tool/search-image.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.2",
+        "path": "packages/client/ui-tool/src/client/tool/models/tool-call-model.ts",
+        "bytes": 23635,
+        "sha256": "6fa256639a5968d971d284e98ba7e26cc7cffe0c45addd28670db6be7e7d8c85"
+      },
+      "upstreamNormalizedSha256": "761fb330e9b76af5d913b01a9d45b0bb61b9c910e728a803f77b7dd14d534394",
+      "vendorNormalizedSha256": "eb39d7423a418b40612e527eae226a5e36a5c69f7596013cda92709ea2899902",
+      "relation": "excerpt",
+      "upstreamExtract": "SearchImageSource / searchImageSource（图片搜索来源分类）",
+      "declaredEdits": [
+        "摘录 SearchImageSource 与 searchImageSource；函数体逐字相同，仅补来源说明。"
+      ]
+    },
+    "src/vendor/ui-primitives/web-block.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.2",
+        "path": "packages/client/ui-primitives/src/client/WebBlock.tsx",
+        "bytes": 13157,
+        "sha256": "8c40b5d79c5aa334e5ce8472770ab9cfe9bcf6bb4b4aadf794059bb4955734e0"
+      },
+      "upstreamNormalizedSha256": "3d135a085fa9b97eea1ec22265a6b597b5a828ed7eb0e603bd4c7bb36ee9d24e",
+      "vendorNormalizedSha256": "a09b2205c26e7244aeb477711dd4554ffbb0f66a426283aec6b99c302819b948",
+      "relation": "excerpt",
+      "upstreamExtract": "WebSourceImageView / WebSourceView / WebImagePreview 与 safeHref / linkLabel / tileSource / webImagePreviews",
+      "declaredEdits": [
+        "摘录来源类型、链接与缩略图选择函数；仅为 safeHref、linkLabel、tileSource 补充 export，函数体保留原文。"
+      ]
+    },
+    "src/vendor/ui-tool/web-card.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.2",
+        "path": "packages/client/ui-tool/src/client/tool/models/web-card-model.ts",
+        "bytes": 7459,
+        "sha256": "206e0adc1d9c5f8d6d141331ea1d3548e972597c33118bae889c56e82140e5ac"
+      },
+      "upstreamNormalizedSha256": "004dc6aab281ae63c8553c98bca0a9acaa64f09ef51929fabb5a2c69ddd397a4",
+      "vendorNormalizedSha256": "64b237deb87ee39d6894bd48e0a6ef5085240f2e32d1015ec70ac9663e7cf764",
+      "relation": "excerpt",
+      "upstreamExtract": "isRecord / optionalString / nonBlank / validSearchArgs、WebSourceImage / WebSource、webSourceImage / webSources（网页卡参数校验与来源投影）",
+      "declaredEdits": [
+        "摘录纯校验与来源投影；去掉跨包 import 与组件侧包装，就地声明同名类型，函数体逐字相同。"
+      ]
     }
   }
 }

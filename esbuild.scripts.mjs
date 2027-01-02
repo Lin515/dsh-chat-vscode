@@ -157,6 +157,7 @@ const entries = {
   "build/supervisor-announcement.test.mjs": "scripts/supervisorAnnouncement.test.ts",
   "build/tool-view.test.mjs": "scripts/toolView.test.ts",
   "build/tool-card.test.mjs": "scripts/toolCard.test.ts",
+  "build/web-image-previews.test.mjs": "scripts/webImagePreviews.test.ts",
   "build/tool-routing.test.mjs": "scripts/toolRouting.test.ts",
   "build/tool-files.test.mjs": "scripts/toolFiles.test.ts",
   "build/tool-details.test.mjs": "scripts/toolDetails.test.ts",

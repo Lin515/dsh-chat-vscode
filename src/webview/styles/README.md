@@ -6,7 +6,7 @@ webview 的样式入口，上层见[界面导航](<../README.md>)。
 - [app.css](<app.css>) — 顶栏、消息流、输入框等各分区外观。
 - [moreActions.css](<moreActions.css>) — 顶栏更多操作菜单的定位、分组和窄栏布局。
 - [workspacePanel.css](<workspacePanel.css>) — 工作区管理的列表、编辑页与目录操作样式。
-- [toolCards.css](<toolCards.css>) — 读取、搜索、终端与网页卡的标题栏、正文与状态分区。
+- [toolCards.css](<toolCards.css>) — 读取、搜索、终端与网页卡的标题栏、正文与状态分区；网页搜索的缩略图格（4:3 图框、窄侧栏折列、限高内滚）与普通来源编号列表的混排间距。
 - [toolDiff.css](<toolDiff.css>) — 工具行差异卡的语言条、路径和单双栏增删标记。
 - [toolDetails.css](<toolDetails.css>) — 结构化详情、分组、回执与状态徽标。
 - [extraTools.css](<extraTools.css>) — Office、桌面操作、程序源码、PTC 程序调用子调用展开体与时间线任务。

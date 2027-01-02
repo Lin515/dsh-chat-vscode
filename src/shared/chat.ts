@@ -294,6 +294,11 @@ export interface ToolCallView {
    * IN/OUT——宁可难看，也不要凭猜测编一张缺内容的卡。
    */
   card?: ToolCardView;
+  /**
+   * 纯图搜索（官方 `searchesByConversationImage`）：调用的唯一输入是会话里的图片，
+   * 没有可显示的查询文本。界面用当前语言折出「按图片搜索」摘要。
+   */
+  searchByImage?: true;
   /** 成功且可识别的结构化详情，保留语言无关的标签与时间。 */
   details?: DetailsView;
   /** Office、桌面动作与时间线的专用投影；缺失时沿用通用输入输出。 */
@@ -331,12 +336,24 @@ export interface ToolCallView {
   open?: boolean;
 }
 
+/** 图片搜索来源附带的图片地址（官方 `WebSourceImage` 的展示字段）。 */
+export interface WebSourceImageView {
+  /** 图片地址；没有 https 缩略图时按此地址加载。 */
+  url: string;
+  /** 缩小后的缩略图地址；仅 https 时使用。 */
+  thumbnailUrl?: string;
+  /** 图片替代文本。 */
+  alt?: string;
+}
+
 /** 网页搜索结果里的一条来源（官方 `WebBlock` 的 source）。 */
 export interface WebSourceView {
   url: string;
   title?: string;
   snippet?: string;
   publishedAt?: string;
+  /** 图片搜索命中的图片；带图片的来源在卡里画成缩略图格。 */
+  image?: WebSourceImageView;
 }
 
 /** 补丁行里一个文件目标（官方 `ToolRowFileTarget`）。 */

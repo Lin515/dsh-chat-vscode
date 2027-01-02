@@ -100,6 +100,47 @@ function replayProgram() {
   return { active, done, files: snapshot() };
 }
 
+/** 嵌套 web_search：官方在程序调用里也折同一张网页卡，且纯图标记随调用走。 */
+function replayWebImageProgram(): { running: ToolCallView; settled: ToolCallView } {
+  let state = initialState
+  const adapter = new SessionAdapter((frame) => {
+    state = reducer(state, JSON.parse(JSON.stringify(jsonSafeFrame(frame))))
+  })
+  const snapshot = (): ToolCallView => {
+    const tools = state.messages.flatMap(m => m.segments).filter(s => s.kind === "tool")
+    assert.equal(tools.length, 1, "嵌套 web_search 不占独立聊天行")
+    return tools[0].tool
+  }
+  const callId = "program"
+  const digest = "cd".repeat(32)
+  const sub = {
+    rootCallId: callId, parentCallId: callId, subCallId: "web-image", name: "web_search",
+    arguments: { image: { source: `sha256:${digest}` } },
+  }
+  adapter.applyEvent({ type: "tool/call", seq: 1, time: 100, data: {
+    callId, name: "run_code", arguments: JSON.stringify({ code: "await tools.web_search({ image: { source: 'x' } })" }),
+  } })
+  adapter.applyEvent({ type: "tool/ptc-dispatch-start", seq: 2, time: 110, data: sub })
+  const running = snapshot().subCalls?.[0]
+  assert.ok(running, "嵌套子调用应在运行中出现")
+  assert.equal(running.card, undefined, "运行中的 web_search 还没有结果卡")
+  assert.equal(running.searchByImage, true, "运行中的纯图搜索带语言无关标记")
+  adapter.applyEvent({ type: "tool/ptc-dispatch", seq: 3, time: 120, data: {
+    ...sub, isError: false, content: [{ type: "text", text: "search output" }],
+    meta: { truncated: false, sources: [{
+      url: "https://photos.example.com/bridge", title: "Bridge at sunset",
+      image: { url: "https://images.example.com/full.jpg", thumbnailUrl: "https://images.example.com/thumb.webp", alt: "A bridge" },
+    }] },
+  } })
+  const settled = snapshot().subCalls?.[0]
+  assert.ok(settled, "嵌套子调用结算后仍挂在程序行下")
+  assert.equal(settled.card?.kind, "web_search", "嵌套 web_search 也折出网页卡")
+  assert.deepEqual(settled.card?.sources[0]?.image, {
+    url: "https://images.example.com/full.jpg", thumbnailUrl: "https://images.example.com/thumb.webp", alt: "A bridge",
+  }, "嵌套结果保留图片来源字段")
+  return { running, settled }
+}
+
 function replayTodo(): ToolCallView {
   let tool: ToolCallView | undefined;
   const adapter = new SessionAdapter((frame) => {
@@ -183,6 +224,11 @@ const writePreviewDone: ToolCallView = {
   output: "Wrote a.ts",
 };
 
+{
+  // 嵌套纯图搜索在运行与结算两侧都带着语言无关标记和同一张网页卡。
+  replayWebImageProgram()
+}
+
 // 取自离线验证时的 job_list、terminal_list 和 send_message 回执，替换不稳定的标识符。
 const cases = {
   jobs: replay("job_list", {}, "task-a [pwsh] completed — npm run typecheck; if ($LASTEXITCODE) {exit $LASTEXITCODE}; npm test"),
@@ -254,6 +300,31 @@ const cases = {
     url: "https://example.com/a",
     statusCode: 200,
     truncated: false,
+  }),
+  webSearchImages: replay("web_search", { type: "image", queries: ["bridge"] }, "…", false, {
+    truncated: false,
+    sources: [
+      {
+        url: "https://photos.example.com/bridge", title: "Bridge at sunset",
+        image: {
+          url: "https://images.example.com/full.jpg", thumbnailUrl: "https://images.example.com/thumb.webp",
+          originUrl: "https://origin.example.net/bridge.jpg", alt: "A bridge",
+        },
+      },
+      {
+        url: "http://plain.example.org/photo", title: "Plain page",
+        image: { url: "http://images.example.net/plain.jpg", alt: "Plain image" },
+      },
+      {
+        url: "javascript:alert(1)", title: "Unsafe page",
+        image: { url: "https://images.example.com/other.jpg", thumbnailUrl: "http://images.example.com/thumb.webp", alt: "Other image" },
+      },
+      { url: "https://article.example.com/post", title: "Article", snippet: "excerpt" },
+    ],
+  }),
+  webSearchByImage: replay("web_search", { image: { source: `sha256:${"ab".repeat(32)}` } }, "…", false, {
+    truncated: false,
+    sources: [],
   }),
   runCode: replay("run_code", { description: "calc", code: "return 1 + 1;" }, "2"),
   program: replayProgram(),

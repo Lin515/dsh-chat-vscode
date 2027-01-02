@@ -44,10 +44,12 @@
  *
  * 纯函数、不引宿主：断言见 `scripts/toolCard.test.ts`。
  */
-import type { ToolCardView, ToolImageCardRef, WebSourceView } from "./chat";
+import type { ToolCardView, ToolImageCardRef } from "./chat";
 import { classifyTool, summaryKeys } from "./toolMeta";
 import { isCompleteJsonObject, terminalCwdOf, ToolArgsReader } from "./toolPath";
 import { recordedAbsolutePath } from "./workspacePath";
+import { searchImageSource } from "../vendor/ui-tool/search-image";
+import { validSearchArgs, webSources } from "../vendor/ui-tool/web-card";
 
 /** 折卡片需要的全部事实（适配器在「建卡」与「结算」两处都能给齐）。 */
 export interface ToolCardFacts {
@@ -286,6 +288,10 @@ export function deriveToolSummary(name: string, argsRaw: string): string | undef
     const queries = args.queries.filter((query): query is string => typeof query === "string" && query !== "");
     if (queries.length > 0) return queries.map(firstLine).join(", ");
   }
+  // 官方 deriveSummary：图片搜索没有查询文本时由图片命名调用——网络图片给主机名，
+  // 会话图片只作识别（标记交给界面按当前语言描述），绝不把图片 id / 只读路径当摘要。
+  const image = variant === "search" ? searchImageSource(args.image) : undefined;
+  if (image !== undefined) return image.kind === "address" ? firstLine(image.name) : "";
   const picked = pickString(args, summaryKeys(variant));
   if (picked !== undefined) return firstLine(picked);
   for (const value of Object.values(args)) {
@@ -530,37 +536,26 @@ export function isStatuslessShellResult(facts: StatuslessShellFacts): boolean {
 
 // ---------- 网页 ----------
 
-function webSources(value: unknown): WebSourceView[] | null {
-  if (!Array.isArray(value)) return null;
-  const sources: WebSourceView[] = [];
-  for (const source of value) {
-    if (typeof source !== "object" || source === null || Array.isArray(source)) return null;
-    const { url, title, snippet, publishedAt } = source as Record<string, unknown>;
-    if (typeof url !== "string") return null;
-    if (title !== undefined && typeof title !== "string") return null;
-    if (snippet !== undefined && typeof snippet !== "string") return null;
-    if (publishedAt !== undefined && typeof publishedAt !== "string") return null;
-    sources.push({
-      url,
-      ...(title === undefined ? {} : { title }),
-      ...(snippet === undefined ? {} : { snippet }),
-      ...(publishedAt === undefined ? {} : { publishedAt }),
-    });
-  }
-  return sources;
-}
-
 function validWebCall(name: string, args: Record<string, unknown> | undefined): "web_search" | "web_fetch" | null {
   if (!args) return null;
-  if (name === "web_search") {
-    const queries = args.queries;
-    if (!Array.isArray(queries) || queries.length === 0) return null;
-    return queries.every((query) => typeof query === "string" && query.trim() !== "") ? "web_search" : null;
-  }
+  if (name === "web_search") return validSearchArgs(args) ? "web_search" : null;
   if (name === "web_fetch") {
     return typeof args.url === "string" && args.url.trim() !== "" ? "web_fetch" : null;
   }
   return null;
+}
+
+/**
+ * 这次 web_search 是否只以会话里的图片为输入（官方 `searchesByConversationImage`）：
+ * 没有任何非空白查询文本，且 image.source 不是 http(s) 图片地址。
+ */
+export function searchesByConversationImage(name: string, argsRaw: string): boolean {
+  if (name !== "web_search") return false;
+  const args = parseToolArgs(argsRaw);
+  if (!args) return false;
+  const { queries, image } = args;
+  if (Array.isArray(queries) && queries.some((query) => typeof query === "string" && query.trim() !== "")) return false;
+  return searchImageSource(image)?.kind === "conversation";
 }
 
 // ---------- todo ----------

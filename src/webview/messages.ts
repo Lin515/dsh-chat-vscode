@@ -2388,6 +2388,7 @@ export const MESSAGES = {
   searchCollapseAria: { zh: "收起结果", en: "Collapse results" },
   searchExpandRest: { zh: (count: number) => `… 其余 ${count} 行`, en: (count: number) => `… ${count} more lines` },
   webNoResults: { zh: "未找到结果", en: "No results found" },
+  webSearchByImage: { zh: "按图片搜索", en: "Search by image" },
   webSourcesTruncated: { zh: "来源列表已截断", en: "Source list truncated" },
   webHttp: { zh: "HTTP", en: "HTTP" },
   webContentTruncated: { zh: "内容已截断", en: "Content truncated" },

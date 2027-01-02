@@ -1368,6 +1368,8 @@ export interface Texts {
   searchExpandRest: (count: number) => string;
   /** 网页搜索卡：没有结果（官方 `web.noResults`）。 */
   webNoResults: string;
+  /** 纯图搜索且没有查询文本时，工具行折叠摘要（官方 `tool.webSearch.conversationImage`）。 */
+  webSearchByImage: string;
   /** 网页卡：来源列表被截断（官方 `web.sourcesTruncated`）。 */
   webSourcesTruncated: string;
   /** 网页获取卡：HTTP 状态码前缀（官方 `web.http`）。 */

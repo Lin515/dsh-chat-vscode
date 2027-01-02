@@ -410,6 +410,88 @@
   line-height: calc(19 * var(--dp));
 }
 
+/* 图片来源画成缩略图格（官方 WebBlock 的 tiles）：最小列宽 132dp，窄侧栏折成一列，
+   与来源列表一样在卡内限高滚动。容器 padding 给焦点环留位置，负外边距保持贴边。 */
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(calc(132 * var(--dp)), 100%), 1fr));
+  gap: calc(8 * var(--dp));
+  max-height: calc(320 * var(--dp));
+  margin: calc(-2 * var(--dp));
+  padding: calc(2 * var(--dp));
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* 图片与普通来源混排时，编号列表排在网格下面（官方 WebBlock 的 `.tiles + .sources`）。 */
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tiles + .tool-card-sources {
+  margin-top: calc(10 * var(--dp));
+}
+
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile {
+  min-width: 0;
+}
+
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile-link {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--dp));
+  min-width: 0;
+  color: var(--link);
+  text-decoration: none;
+}
+
+/* 缩略图框固定 4:3，加载中或失败不会让相邻图块跳动；图片脱离文档流，不反推框的尺寸。 */
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--node-body-solid);
+}
+
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 加载失败时，只有替代文本比标题多说了一些内容才留在框里。 */
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile-alt {
+  display: -webkit-box;
+  padding: 0 calc(8 * var(--dp));
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  line-height: calc(18 * var(--dp));
+  text-align: center;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile-caption {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--link);
+  font-size: var(--font-size);
+  font-weight: 500;
+  line-height: calc(19 * var(--dp));
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile-link:hover .tool-card-tile-caption,
+.row-body.tool-detail > .tool-card.is-web-search .tool-card-tile-link:focus-visible .tool-card-tile-caption {
+  text-decoration: underline dotted;
+  text-underline-offset: calc(3 * var(--dp));
+}
+
 .row-body.tool-detail > .tool-card.is-web-search .tool-card-empty {
   color: var(--muted);
   font-size: var(--font-size);

@@ -92,6 +92,8 @@ export function programTitle(name: string, input?: string): string {
 export function toolRowHeading(
   tool: ToolCallView, texts: Texts, open = false, description = programTitle(tool.name, tool.input),
 ): ToolHeading | undefined {
+  // 官方 WebRow：只以会话图片为输入的 web_search 用当前语言描述，图片 id / 只读路径本身不给读者看。
+  if (tool.searchByImage && !tool.detail) return { title: texts.toolWebSearch, detail: texts.webSearchByImage };
   return extraHeading(tool, texts, open) ?? detailsHeading(tool, texts, open) ??
     (description ? { title: description } : undefined);
 }

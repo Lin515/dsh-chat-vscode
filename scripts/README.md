@@ -234,7 +234,8 @@
 ### 工具行 / 工具卡契约
 
 - [toolMeta.test.ts](<toolMeta.test.ts>) — 工具行契约事实：分类、退出码解析、`stopped` 状态。
-- [toolCard.test.ts](<toolCard.test.ts>) — 工具卡数据推导与通用回退，含缺少描述的一次性命令、前台超时转后台等终端判据。
+- [toolCard.test.ts](<toolCard.test.ts>) — 工具卡数据推导与通用回退，含缺少描述的一次性命令、前台超时转后台等终端判据，以及网页搜索的图片参数与纯图摘要。
+- [webImagePreviews.test.ts](<webImagePreviews.test.ts>) — 网页搜索图片来源的共享视图：https 缩略图 / 原图回退、http(s) 来源链接与危险协议拒绝。
 - [toolRouting.test.ts](<toolRouting.test.ts>) / [toolRoutingBrowser.tsx](<toolRoutingBrowser.tsx>) — 工具事件经宿主结算、JSON 传输后在独立 DOM 中点击生产工具行，验证中英文详情、空态、通用回退与开合。
 - [toolDetails.test.ts](<toolDetails.test.ts>) — 结构化结果与本地化详情回归。
 - [toolFiles.test.ts](<toolFiles.test.ts>) — 补丁语法、打开目标与产物，图片卡、文件交付状态与回执的离线回放。

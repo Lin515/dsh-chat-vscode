@@ -32,7 +32,7 @@ import {
 import { classifyTool, parseExitStatus, summaryKeys, terminalFailed } from "../shared/toolMeta";
 import { skillNameFromArgs } from "../shared/skill";
 import { todoChangesFromArgs, TodoHistoryIndex, type TodoChanges } from "../shared/todoChanges";
-import { deriveToolSummary, isStatuslessShellResult, liveToolSummary, liveToolSummaryFromReader, parseToolArgs, presentFileNames, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
+import { deriveToolSummary, isStatuslessShellResult, liveToolSummary, liveToolSummaryFromReader, parseToolArgs, presentFileNames, searchesByConversationImage, todoProgressOf, toolCardOf, type ToolCardFacts } from "../shared/toolCard";
 import { applyPatchTargetsOf, argumentPathOf, mutationResultPath, patchSummaryOf, terminalCwdOf, toolRowFilePath, ToolArgsReader } from "../shared/toolPath";
 import { toolDetailsOf } from "../shared/toolDetails";
 import { extraToolOf } from "../shared/extraTools";
@@ -3648,6 +3648,7 @@ export class SessionAdapter {
       parentCallId,
       skillName: summary.skillName,
       card: runningCard,
+      ...(searchesByConversationImage(name, argsRaw) ? { searchByImage: true as const } : {}),
       extra,
       startedAt: ts,
     };
@@ -3894,6 +3895,10 @@ export class SessionAdapter {
     tool.extra = extraToolOf(facts);
     tool.details = toolDetailsOf(facts);
     tool.card = tool.extra || tool.details ? undefined : toolCardOf(facts);
+    // 纯图搜索的折叠摘要由界面按当前语言折出（官方 WebRow 的 searchesByConversationImage）；
+    // 只以会话图片为输入且没有查询文本时标记，运行中、结算与嵌套子调用同一口径。
+    if (searchesByConversationImage(tool.name, tool.input ?? "")) tool.searchByImage = true;
+    else delete tool.searchByImage;
     // 展示差异和行号不授予文件动作；后者只认上面按 parentCallId 校验的目标。
     const fromMeta = hunksFromMeta(meta);
     if (fromMeta) tool.diff = fromMeta;

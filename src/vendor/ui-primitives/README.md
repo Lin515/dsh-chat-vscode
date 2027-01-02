@@ -18,6 +18,9 @@ KaTeX → React 适配器与语法高亮核心逐字搬入，`MathView` 经
 高亮所需的扩展名 → 语言映射来自同仓库的 [code-language](<../code-language/README.md>) 副本。
 其余 UI 与 React 渲染仍由本地组件承担。
 
+[web-block.ts](<web-block.ts>) 来自同包 `0.4.1-alpha.2`（tag `dsh-v0.4.1-alpha.2`，commit `361c7c02f1cdfd9afb63042cbbdf7f909d127754`）：摘录官方 `WebBlock.tsx` 的来源显示名、安全链接与缩略图选择，供共享
+[webImagePreviews.ts](<../../shared/webImagePreviews.ts>) 和网页卡复用；仅增加导出，HTTPS 图片限制由共享适配层施加。
+
 生产正文在 streaming 走 GFM，settled 走本地数学解析，再由 `MathView` 经 `mathRender.ts`
 调用 vendor 的 KaTeX→React 适配器排版；失败、超限或未闭合的公式按原文回退。完成态代码高亮同样由 vendor
 的语法高亮核心 tokenize，本地适配层只做主题变量映射、原文偏移校验与资源上限。数学排版、

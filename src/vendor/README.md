@@ -18,9 +18,10 @@
 | 媒体、自动化选择器版本 | `0.4.0-rc.1`（上游 tag `dsh-v0.4.0-rc.1`，commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`） |
 | 媒体、自动化选择器来源包 | `@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、`@deepseek-ai/dsh-experimental-client-ui-voice-input`、`@deepseek-ai/dsh-client-ui-schedule`、`@deepseek-ai/dsh-client-ui-primitives` |
 | 失败诊断、会话模式、PTC 子调用活动与 PTC 派发边来源 | `@deepseek-ai/dsh-agent-preset-registry`、`@deepseek-ai/dsh-client-ui-agent-preset`、`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-client-ui-chat`（tag `dsh-v0.4.1-alpha.1`，commit `c66d0951286d8351e85186dc50d660ae2703ba4c`） |
+| 网页搜索图片、来源链接与网页卡参数来源 | `@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-tool`（tag `dsh-v0.4.1-alpha.2`，commit `361c7c02f1cdfd9afb63042cbbdf7f909d127754`） |
 | 上游仓库 | https://github.com/deepseek-ai/deepseek-harness |
 | 许可 | MIT（Copyright (c) 2026 DeepSeek）——归属说明见[第三方声明](<../../THIRD-PARTY-NOTICES.md>) |
-| 离线来源见证 | [35 份官方原文（覆盖 36 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
+| 离线来源见证 | [38 份官方原文（覆盖 39 份副本）](<../../test/fixtures/vendor-sources/README.md>) |
 | 自动来源锁 | [登记](<../../scripts/vendorSourceLock.json>)、[校验模块](<../../scripts/vendorSourceLock.ts>)、[正式回归](<../../scripts/vendorSourceLock.test.ts>) |
 
 每份副本固定于实际核对过的上游版本。更新媒体来源时无需挪动其他版本的来源锚。
@@ -32,10 +33,10 @@
 - [agent-preset-registry](<agent-preset-registry/README.md>) — 内置模式词典与自定义文案解析。
 - [ui-agent-preset](<ui-agent-preset/README.md>) — 模式可见性、可选项与历史元数据查询。
 - [ui-trajectory](<ui-trajectory/README.md>) — 失败诊断过滤、预览投影、记录身份、时间线、搜索索引、PTC 代码程序。
-- [ui-primitives](<ui-primitives/README.md>) — Markdown 纯文本投影与解析语法、KaTeX→React 数学适配器、客户端语法高亮核心。
+- [ui-primitives](<ui-primitives/README.md>) — Markdown 纯文本投影与解析语法、KaTeX→React 数学适配器、客户端语法高亮核心，以及网页搜索来源的安全链接与缩略图选择。
 - [util-time](<util-time/README.md>) — 严格 Cron 字段解析 / 规范化与原文错误类型摘录，不引入时区算术。
 - [dsh-util-time](<dsh-util-time/README.md>) — 完整 RRULE、严格日历 / 时区 / DST 与 recurrence 结果。仅 `rrule` 的默认导入改为命名空间导入以兼容 esbuild 的 CJS / browser ESM；函数体和常量保持官方原文，差异显式登记。
-- [ui-tool](<ui-tool/README.md>) — 终端退出状态解析与失败判定、PTC 子调用活动分类的官方纯函数摘录。
+- [ui-tool](<ui-tool/README.md>) — 终端退出状态解析与失败判定、PTC 子调用活动分类、图片搜索来源分类与网页卡参数 / 来源校验的官方纯函数摘录。
 - [ui-chat](<ui-chat/README.md>) — PTC 派发边 `acceptsEdge` 与 `MAX_DEPTH` 的官方纯函数摘录。
 - [code-language](<code-language/README.md>) — 扩展名 → 语法高亮语言表与 read 卡片短 id 的官方实现。
 - [media](<media/README.md>) — 官方推理翻译状态机、全量朗读状态机、PCM 播放器、录音波形绘制器与录音提供方判定。

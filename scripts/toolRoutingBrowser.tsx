@@ -105,6 +105,10 @@ export function run(wire: string): void {
     const head = () => host.querySelector<HTMLButtonElement>("button.row-head");
     check(head()?.getAttribute("aria-expanded") === "false" && !host.querySelector(".row-body"), "初始必须收起");
     if (tool === samples.output) check(head()?.textContent?.includes("j1 · "), "折叠摘要必须携带执行状态");
+    if (tool === samples.webSearchByImage) {
+      check(head()?.textContent?.includes(texts.toolWebSearch) && head()?.textContent?.includes(texts.webSearchByImage),
+        "纯图无查询搜索的折叠摘要必须本地化，不显示图片 id 或只读路径");
+    }
     if (tool === samples.patch) {
       const targets = head()!.querySelectorAll<HTMLElement>("[data-row-file-target]");
       check(targets.length === 2 && !head()!.querySelector("button, [role=link]"), "补丁行只有两个打开目标，无嵌套控件");
@@ -144,6 +148,21 @@ export function run(wire: string): void {
     const detail = auditFrame(`${tool.name} (${locale}/${tool.status})`);
     const body = detail.textContent ?? "";
     check(body.trim() && body.includes(expected), `展开体应包含 ${expected}`);
+    if (tool === samples.webSearchImages) {
+      const images = [...detail.querySelectorAll<HTMLImageElement>(".tool-card-tile-image")];
+      check(images.length === 2 && images[0]?.getAttribute("src") === "https://images.example.com/thumb.webp" &&
+        images[1]?.getAttribute("src") === "https://images.example.com/other.jpg",
+        "缩略图优先 https，http 缩略图回退到 https 原图，网络图片不加载 http");
+      check(images.every((image) => image.getAttribute("referrerpolicy") === "no-referrer"),
+        "网络缩略图必须使用 no-referrer");
+      check(detail.querySelectorAll(".tool-card-tile").length === 3 && detail.querySelectorAll(".tool-card-source").length === 1,
+        "图片来源画网格，普通来源仍画编号列表");
+      check(detail.querySelector(".tool-card-tile-alt")?.textContent === "Plain image",
+        "没有 https 图片地址时保留替代文本回退");
+      const hrefs = [...detail.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+      check(hrefs.includes("http://plain.example.org/photo") && !hrefs.some((href) => href?.startsWith("javascript:")),
+        `来源链接允许 http(s)，危险协议不成为 href：${JSON.stringify(hrefs)}`);
+    }
     if (tool === samples.output) {
       const code = detail.querySelector(".td-body.is-single-code .td-code .code-block");
       check(
@@ -651,6 +670,9 @@ export function run(wire: string): void {
         dedicatedBody(".tool-card.is-terminal .tool-card-banner .tool-card-commandlines"), "ok",
       );
       inspect(samples.webSearch, locale, dedicatedBody(".tool-card.is-web-search"), "答案是 X");
+      inspect(samples.webSearchImages, locale, dedicatedBody(".tool-card.is-web-search"), "Bridge at sunset");
+      inspect(samples.webSearchByImage, locale, dedicatedBody(".tool-card.is-web-search"),
+        dictionaryFor(locale).webNoResults);
       inspect(samples.webFetch, locale, dedicatedBody(".tool-card.is-web-fetch"), "https://example.com/a");
       inspect(samples.runCode, locale, dedicatedBody(".tool-section.code-block", "toolOutput"), "return 1 + 1;");
       inspectProgram(locale);

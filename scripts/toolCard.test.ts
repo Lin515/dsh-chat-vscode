@@ -23,6 +23,7 @@ import {
   isStatuslessShellResult,
   liveToolSummary,
   liveToolSummaryFromReader,
+  searchesByConversationImage,
   todoProgressOf,
   toolCardOf,
 } from "../src/shared/toolCard";
@@ -313,6 +314,70 @@ function settled(
   assert.strictEqual(fetch.statusCode, 200);
 
   assert.strictEqual(settled("web_search", { queries: [] }, { meta: searchMeta }), undefined, "空 queries 不合法");
+  const digest = "ab".repeat(32);
+  // 官方 validSearchArgs：有图片源时可以没有查询；查询与 type / region 可组合。
+  for (const args of [
+    { image: { source: digest } },
+    { image: { source: `sha256:${digest}` }, queries: [] },
+    { image: { source: "https://images.example.com/a.jpg", region: { x_min: 0.2, y_max: 0.8 } }, queries: ["bridge"], type: "image" },
+    { queries: ["bridge"], type: "image" },
+  ]) {
+    const card = settled("web_search", args, {
+      meta: { truncated: false, sources: [{ url: "https://example.com/photo" }] },
+    });
+    assert.ok(card && card.kind === "web_search", `合法图片搜索参数应给网页卡：${JSON.stringify(args)}`);
+  }
+  for (const args of [
+    { type: "image" },
+    { queries: ["q"], type: "video" },
+    { image: { source: " " } },
+    { image: "bridge.png" },
+    { image: { source: digest }, queries: [" "] },
+    { image: { source: digest, region: [0, 0, 1, 1] } },
+    { image: { source: digest, region: { x_min: "0.2" } } },
+  ]) {
+    assert.strictEqual(settled("web_search", args, {
+      meta: { truncated: false, sources: [] },
+    }), undefined, `不合法的搜索参数应退回通用路径：${JSON.stringify(args)}`);
+  }
+  // 官方 webSourceImage 校验 originUrl 后不保留它；其余图片字段与来源字段完整投影。
+  const imageMeta = {
+    truncated: false,
+    sources: [{
+      url: "https://photos.example.com/bridge",
+      title: "Bridge at sunset",
+      image: {
+        url: "https://images.example.com/full.jpg",
+        thumbnailUrl: "https://images.example.com/thumb.webp",
+        originUrl: "https://origin.example.net/bridge.jpg",
+        alt: "A bridge",
+      },
+    }],
+  };
+  const imageCard = settled("web_search", { type: "image", queries: ["bridge"] }, { meta: imageMeta });
+  assert.ok(imageCard && imageCard.kind === "web_search");
+  assert.deepStrictEqual(imageCard.sources[0]?.image, {
+    url: "https://images.example.com/full.jpg",
+    thumbnailUrl: "https://images.example.com/thumb.webp",
+    alt: "A bridge",
+  }, "来源图片保留 url / thumbnailUrl / alt，丢弃 originUrl");
+  const nestedImageCard = settled("web_search", { type: "image", queries: ["bridge"] }, {
+    meta: imageMeta, parentCallId: "program",
+  });
+  assert.deepStrictEqual(nestedImageCard, imageCard, "嵌套调用与根调用折出同一张网页卡");
+  for (const image of [
+    "https://images.example.com/a.jpg",
+    [{ url: "https://images.example.com/a.jpg" }],
+    { thumbnailUrl: "https://images.example.com/t.webp" },
+    { url: 7 },
+    { url: "https://images.example.com/a.jpg", thumbnailUrl: 7 },
+    { url: "https://images.example.com/a.jpg", originUrl: false },
+    { url: "https://images.example.com/a.jpg", alt: ["a"] },
+  ]) {
+    assert.strictEqual(settled("web_search", { queries: ["q"] }, {
+      meta: { truncated: false, sources: [{ url: "https://example.com", image }] },
+    }), undefined, `残缺图片来源应退回通用路径：${JSON.stringify(image)}`);
+  }
   assert.strictEqual(settled("web_fetch", { url: " " }, { meta: {} }), undefined, "空 url 不合法");
   assert.strictEqual(settled("web_fetch", { url: "https://x" }, { meta: { url: "https://x", statusCode: "200", truncated: false } }), undefined, "状态码必须是整数");
 }
@@ -339,6 +404,36 @@ function settled(
     "a, b",
     "queries 数组拼接（此前本扩展在这里什么都取不到，搜索行只有标题没有内容）",
   );
+  // 纯图无查询：网络图片以主机名命名，会话图片返回空串，由界面按当前语言描述。
+  assert.strictEqual(
+    deriveToolSummary("web_search", JSON.stringify({ image: { source: " https://images.example.com/full.jpg " } })),
+    "images.example.com",
+    "纯网络图片搜索用图片主机名作摘要",
+  );
+  const digest = "ab".repeat(32);
+  for (const args of [
+    { image: { source: digest } },
+    { image: { source: `sha256:${digest}` }, queries: [] },
+    { image: { source: `/attachments/${digest}.webp` }, type: "image" },
+  ]) {
+    assert.strictEqual(deriveToolSummary("web_search", JSON.stringify(args)), "", "会话图片不当摘要显示");
+    assert.strictEqual(searchesByConversationImage("web_search", JSON.stringify(args)), true, "纯会话图片搜索被标记");
+  }
+  assert.strictEqual(
+    deriveToolSummary("web_search", JSON.stringify({ image: { source: digest }, queries: ["at night"] })),
+    "at night",
+    "有查询文本时查询优先",
+  );
+  for (const args of [
+    { image: { source: "https://images.example.com/full.jpg" } },
+    { image: { source: digest }, queries: ["at night"] },
+    { image: { source: " " } },
+    { image: "sha256:abab" },
+    { queries: ["q"] },
+  ]) {
+    assert.strictEqual(searchesByConversationImage("web_search", JSON.stringify(args)), false, `不是纯会话图片：${JSON.stringify(args)}`);
+  }
+  assert.strictEqual(searchesByConversationImage("web_fetch", JSON.stringify({ image: { source: digest } })), false);
   // 变体字段表：bash 优先 description
   assert.strictEqual(
     deriveToolSummary("pwsh", JSON.stringify({ command: "git status", description: "Show repo state" })),
