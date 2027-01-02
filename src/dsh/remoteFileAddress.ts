@@ -5,8 +5,8 @@
  * 这里把三元组编码进自定义 scheme 的 query，让 VS Code 的文档/编辑器容器只承担
  * 展示，内容始终回问原连接。行号不是身份的一部分（导航参数另传）。
  *
- * `hostId` 只为识别并拒绝旧版执行主机地址而保留：新版只支持扩展宿主与 DSH 共用的
- * 执行环境，携带旧主机字段的地址解码时直接失效，绝不剥掉主机后按本机路径读取。
+ * 历史 token 若带旧版执行主机字段，解码时直接失效：新版只支持扩展宿主与 DSH 共用的
+ * 执行环境，绝不剥掉主机后按本机路径读取。
  *
  * 纯字符串模块，不 import `vscode`：URI 形态本身可离线断言。
  */
@@ -20,8 +20,6 @@ export interface RemoteFileAddress {
   readonly connectionId: string;
   /** 路径所属会话；资源路径是 `workspaceFiles.stat` 返回的执行世界绝对路径。 */
   readonly sessionId: string;
-  /** 旧版执行主机字段，仅用于校验并拒绝旧地址；新地址不得携带。 */
-  readonly hostId?: string;
   /**
    * `workspaceFiles.stat` 返回的**执行世界绝对路径**。
    *
@@ -33,7 +31,7 @@ export interface RemoteFileAddress {
 /** 把资源身份编码成 URL-safe 的 query 片段。 */
 export function encodeRemoteFileAddress(address: RemoteFileAddress): string {
   // 旧版带执行主机的输入不签发新地址；历史 token 由解码端按 `h` 字段拒绝。
-  if (address.hostId !== undefined) {
+  if ("hostId" in address) {
     throw new Error("remote file addresses cannot include an execution host");
   }
   return Buffer.from(

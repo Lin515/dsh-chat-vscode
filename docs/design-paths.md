@@ -27,7 +27,7 @@ DSH Host 必须与 VS Code 扩展宿主处于同一环境：任何现有合法�
 
 `workingDirectoryHost` 非空表示会话另选了执行主机。扩展只识别该身份并隔离结果，**不支持该主机的文件操作**。主动打开、编辑、对比和定位时拒绝并提示；后台图片、悬停与分类只返回不可用或空结果，不弹提示、不标删除。两类操作都不探测 Host 或扩展宿主上的同名路径。
 
-- **请求形态**：`workspaceFiles/*` 只向 Host 当前环境发起，新版 `location: { path }` 与旧版平铺 `path` 都不携带 `hostId`；旧形状兼容只服务 Host 目标。认证 `/api/file` 只携带 Host 路径与版本，不再带 `sessionId` / `host` 作用域。`hostId` 仍只取自已打开会话的该投影并以它隔离资源身份，不得从路径、cwd 或条目 id 推导。
+- **请求形态**：`workspaceFiles/*` 只向 Host 当前环境发起，新版 `location: { path }` 与旧版平铺 `path` 都不携带 `hostId`；旧形状兼容只服务 Host 目标。认证 `/api/file` 只携带 Host 路径与版本，不再带 `sessionId` / `host` 作用域。`hostId` 仍只取自已打开会话的该投影，用于拒绝另选执行主机并隔离异步结果与缓存身份，不进入文件资源地址，也不得从路径、cwd 或条目 id 推导。
 - **隔离**：切换执行主机（含相同 `cwd`、清空与 A→B→A）递增 `executionHostGeneration`，作废旧查询、选区、图片缓存、悬停探测、打开请求与芯片分类；异步结果还须匹配原连接、scope 与视图绑定。另选执行主机的文件动作不发送 RPC，回帧不能写入新范围。
 - **Host 入口**：带 `changes` 坐标的本轮对比与历史快照只由 Host 提供；另选执行主机带坐标打开同样拒绝并提示，不拿 Host 快照冒充该主机的历史。`reveal` 与 `openHostPath` 只服务 Host 环境，由 Host 裁决，仍保持原窗口、平台与桌面限制。只读资源的同步走 Host `workspaceFiles/changes`，不可用或失效时用有界 `stat` 轮询兜底；仍只有明确 `workspace-file/not-found` 才发删除。
 - **附件**：用户上传的文件附件按既有上传通道发送，不依赖目标路径留在 Host；本机来源的附件原件仍按原通道处理，不与模型输出的路径混用。扩展不做执行主机选择、管理或注册表发现，也不根据 `id` 猜测显示名。

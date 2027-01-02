@@ -16975,7 +16975,7 @@ export class ChatController implements vscode.Disposable {
   private remoteReferenceScope(viewId: string, address: RemoteFileAddress): SessionScope | undefined {
     const scope = this.scopeOfView(viewId);
     return scope?.sessionId === address.sessionId &&
-      address.hostId === scope.workingDirectoryHost?.id &&
+      !scope.workingDirectoryHost &&
       this.resolveHostFileConnection(address.connectionId)
       ? scope : undefined;
   }
@@ -16986,7 +16986,7 @@ export class ChatController implements vscode.Disposable {
     if (!viewId) return;
     const scope = this.scopeOfView(viewId);
     if (!this.remoteReferenceScope(viewId, address)) {
-      if (scope?.sessionId === address.sessionId && address.hostId !== scope.workingDirectoryHost?.id) {
+      if (scope?.sessionId === address.sessionId && scope.workingDirectoryHost) {
         this.log(`[mention] 只读副本属于另一个执行主机，不能在当前会话中添加引用`);
         this.notify({
           sessionId: scope.sessionId,
