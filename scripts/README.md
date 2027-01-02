@@ -255,7 +255,7 @@
 - [hostLog.test.ts](<hostLog.test.ts>) — 日志写入器在输出通道已关闭时必须活下来（防 `EADDRINUSE` 级联缺陷）。
 - [configChanges.test.ts](<configChanges.test.ts>) — 配置文件热重载：`$events` 的 emit 帧 → 客户端要重读的动作。
 - [invariants.test.ts](<invariants.test.ts>) — 源码与配置不变量，包括重复 `case`、机器级配置范围、打开偏好的用户层隔离与并发保存。
-- [manifest.test.ts](<manifest.test.ts>) — `package.json` 图标口径（编辑器标题栏「新建对话窗口」必须是鲸鱼），以及发布包白名单与 Node 版本单一来源（`.nvmrc`）。
+- [manifest.test.ts](<manifest.test.ts>) — `package.json` 图标口径（编辑器标题栏「新建对话窗口」必须是鲸鱼），以及发布包白名单、Node 版本单一来源（`.nvmrc`）与发布工作流的商店 OIDC 发布约束。
 - [windowState.test.ts](<windowState.test.ts>) — 工作区窗口状态缓存的跨重启往返语义。
 - [readRange.test.ts](<readRange.test.ts>) — `read` 工具行号区间解析（meta 优先，整篇读取不标注）。
 - [sessionCookie.test.ts](<sessionCookie.test.ts>) — `DshClient` 会话 cookie 复用、凭据拒绝和登录 503 后的重试。

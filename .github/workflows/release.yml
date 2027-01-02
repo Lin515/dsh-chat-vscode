@@ -1,11 +1,13 @@
-# 打包扩展并发布 GitHub Release。
+# 打包扩展并发布 GitHub Release；正式标签同时发布到 VS Code 扩展商店。
 #
 # 触发方式只有两个：推 `v*` 标签（正常的发布路径），或手工指定一个**已推送**的标签补发。
 # 为什么不做成「push master 自动发」：本仓库的发版口径是「版本号 + CHANGELOG + tag 三者一起到位」
 # （见 AGENTS.md 的发布纪律），少了任何一样都不会有正确的产物与说明。
 #
-# 这里**不发布到扩展商店**：商店的对齐基准是官方 DSH 的 npm `latest`，而标签本身看不出这件事，
-# 判据与流程见 docs/dsh-compat.md 的「判定 → 动作 → 发布去向」。商店发布仍是手工动作。
+# 正式标签（vX.Y.Z，不含 `-`）在 GitHub Release 之后把同一个 VSIX 发布到 VS Code 扩展商店；
+# 含 `-` 的预发布标签只发布 GitHub Release（商店不接受带预发布段的版本号）。
+# 商店发布走 Marketplace Trusted Publishing（GitHub OIDC），不保存 PAT 密钥；发布者管理页
+# 的 Trusted Publishing 策略需要一次性配置，判据与配置见 docs/dsh-compat.md 的发布去向。
 name: Release
 
 on:
@@ -19,7 +21,8 @@ on:
         type: string
 
 permissions:
-  contents: write # 创建 / 更新 Release 需要写权限；其余一律不需要
+  contents: write # 创建 / 更新 Release 需要写权限
+  id-token: write # 商店 Trusted Publishing 用 GitHub OIDC 换取短期发布凭据
 
 concurrency:
   # 同一个 ref 串行，且不取消进行中的那一次：发布要么完整发生，要么完整不发生。
@@ -100,14 +103,41 @@ jobs:
               "${prerelease[@]}"
           fi
 
+      # 预发布标签只发 GitHub；正式标签才进商店。凭据由 GitHub OIDC 现场换取，
+      # --skip-duplicate 让重跑幂等（版本已上架时跳过，不把重跑变成失败）。
+      - name: 发布到 VS Code 扩展商店
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "${RELEASE_TAG}" in
+            *-*)
+              echo "预发布标签 ${RELEASE_TAG} 只发布 GitHub Release，不进入扩展商店。"
+              exit 0
+              ;;
+          esac
+
+          version="$(node -p "require('./package.json').version")"
+          vsix="Releases/dsh-chat-${version}.vsix"
+          test -f "${vsix}" || { echo "没找到 ${vsix}" >&2; exit 1; }
+
+          node node_modules/@vscode/vsce/vsce publish \
+            --packagePath "${vsix}" \
+            --skip-duplicate \
+            --oidc
+
       - name: 汇总
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          case "${RELEASE_TAG}" in
+            *-*) store_summary="预发布标签不发布" ;;
+            *) store_summary="已发布（版本已存在时跳过）" ;;
+          esac
           {
             echo "### 已发布 ${RELEASE_TAG}"
             echo ""
             echo "- 产物：\`dsh-chat-$(node -p "require('./package.json').version").vsix\`"
             echo "- 正文：CHANGELOG.md 的对应版本一节"
-            echo "- 扩展商店：本流程不发布（见 docs/dsh-compat.md）"
+            echo "- 扩展商店：${store_summary}"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -50,6 +50,15 @@
 
 逐版分级与处理结论写进提交说明。若发布含对齐改动的扩展版本，在该版 CHANGELOG 里写明**对齐的 DSH 版本**和用户可见的变化。
 
+### 发布流程与扩展商店
+
+`.github/workflows/release.yml` 按标签形态决定发布去向：
+
+- **正式标签 `vX.Y.Z`（不含 `-`）**：创建 GitHub Release，并把同一个 VSIX 发布到 VS Code 扩展商店。版本已上架时跳过商店上传，重跑工作流不会失败。
+- **预发布标签 `vX.Y.Z-…`**：只创建 GitHub Release。市场不接受带预发布段的版本号，需要按上表只发 GitHub 的发版使用这种标签。
+
+是否发正式标签由发版人按「判定 → 动作 → 发布去向」决定，工作流不再替人判断是否应当进入商店。商店发布使用 Marketplace Trusted Publishing（GitHub OIDC，`vsce publish --oidc`），仓库不保存 PAT；`@vscode/vsce` 因此要求 4.x。发布者管理页的 Trusted Publishing 策略是仓库外的一次性配置：仓库所有者 `Lin515`、仓库 `dsh-chat-vscode`、工作流 `release.yml`、环境留空。缺少策略或 OIDC 授权时，商店发布步骤失败；GitHub Release 已创建，修复后重跑工作流即可补齐商店发布。
+
 ### 对齐流程：先列差异，再定范围
 
 1. 先跑 `npm run dsh:watch`，按发布顺序逐版跑 `npm run dsh:check -- <版本>`。有多个待核对版本时，

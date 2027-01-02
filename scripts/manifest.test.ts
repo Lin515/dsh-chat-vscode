@@ -266,6 +266,30 @@ console.log("manifest: 发布包走 files 白名单，且清单引用的位置�
 }
 console.log("manifest: Node 版本由 .nvmrc 单一来源固定，CI 与 engines 跟它一致 ✓");
 
+// 发布工作流：正式标签要把同一个 VSIX 发布到扩展商店，凭据只能用 GitHub OIDC
+// （Marketplace Trusted Publishing），不保存 PAT；预发布标签由脚本跳过商店。
+{
+  const root = process.cwd();
+  const workflow = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+  const vsceRange = (
+    JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+      devDependencies?: Record<string, string>;
+    }
+  ).devDependencies?.["@vscode/vsce"];
+  assert.ok(
+    typeof vsceRange === "string" && /^\^?4\./.test(vsceRange),
+    `--oidc 需要 @vscode/vsce 4.x（当前 ${vsceRange ?? "未声明"}）`,
+  );
+  assert.match(workflow, /^\s*id-token:\s*write\b/m, "release 工作流必须声明 id-token: write");
+  assert.match(
+    workflow,
+    /vsce publish[\s\S]*?--packagePath[\s\S]*?--skip-duplicate[\s\S]*?--oidc/,
+    "release 工作流必须用 vsce publish --packagePath --skip-duplicate --oidc 发布已打包的 vsix",
+  );
+  assert.ok(!workflow.includes("VSCE_PAT"), "release 工作流不得依赖 VSCE_PAT 密钥");
+}
+console.log("manifest: 正式标签经 Trusted Publishing（OIDC）发布到扩展商店，不保存 PAT ✓");
+
 // ---------- 5. 特殊配置的同步键在激活时统一登记 ----------
 //
 // 工具栏保留优先级与文件打开方式都通过 globalState 的同步键随 VS Code Settings Sync
