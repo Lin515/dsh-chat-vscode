@@ -120,7 +120,7 @@
 - [imageFiles.test.ts](<imageFiles.test.ts>) — 图片地址 → 字节与保存对话框默认文件名（扩展名按真实媒体类型）。
 - [imageRender.test.ts](<imageRender.test.ts>) — 会话图片渲染断言（服务端渲染出 HTML，覆盖三处来源）。
 - [imagePreview.test.ts](<imagePreview.test.ts>) — 原图浮层的缩放方向 / 上下限 / 光标锚定 / 拖动边界 / 复原端口，以及滚轮、指针、右键菜单与样式的接线。
-- [localImages.test.ts](<localImages.test.ts>) — 正文图片经执行世界 `stat` + 认证 `/api/file` 取字节：同形同名不读本机、根外/缺 cwd 交 Host、UNC/控制字符拒绝、权限未知不伪装删除、全部引用只限并发不截断、单图大小交 Host、远端媒体坐标编码、MIME、旧版兼容与错误不降级。
+- [localImages.test.ts](<localImages.test.ts>) — 正文图片经执行世界 `stat` + 认证 `/api/file` 取字节：同形同名不读本机、根外/缺 cwd 交 Host、UNC/控制字符拒绝、权限未知不伪装删除、全部引用只限并发不截断、单图大小交 Host、媒体路径与版本编码、MIME 与错误不降级。
 
 ### 视图与界面行为
 
