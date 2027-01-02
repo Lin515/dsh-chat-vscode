@@ -388,6 +388,7 @@
 
 ## 工具脚本（`*.mjs`）
 
+- [highlightWarmup.mjs](<highlightWarmup.mjs>) — 聊天 webview 的 esbuild 插件：在构建时将官方高亮引擎的预热推迟到浏览器空闲时执行；上游预热代码不再唯一匹配时中止构建。
 - [runTests.mjs](<runTests.mjs>) — 并行跑全部离线断言（`build/*.test.mjs`），固定顺序缓冲输出（`npm test` 背后）。
 - [typecheck.mjs](<typecheck.mjs>) — 并行检查宿主、webview、夹具工具与轨迹工具四个工程（`--noEmit`）；范围以各 tsconfig 的 `include` 为准，不覆盖全部历史脚本。测试执行登记另见[esbuild.scripts.mjs](<../esbuild.scripts.mjs>)的 `entries`。
 - [package.mjs](<package.mjs>) — 打包 vsix：读 `package.json` 的 version，产出 `Releases/dsh-chat-<version>.vsix`（绕开 npm 在 Windows 上展开 `$npm_package_version` 失败的坑）。
