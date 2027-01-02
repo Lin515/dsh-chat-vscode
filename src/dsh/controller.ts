@@ -126,6 +126,7 @@ import {
 import {
   basenameWorkspacePath,
   directoryPathKey,
+  isAbsoluteWorkspacePath,
   normalizeLinkTargetPath,
   resolveWorkspacePath,
   workspaceInScope,
@@ -631,7 +632,8 @@ function sessionDeleteCapabilityOf(value: WorkspaceFollowFrameWire["value"]): Se
   const validIds = (ids: unknown) => Array.isArray(ids) && ids.every(id => typeof id === "string" && id.trim() !== "");
   if (!validIds(value.archivedSessionIds) || !value.items.every(item =>
     typeof item?.workspaceId === "string" && item.workspaceId.trim() !== "" &&
-    typeof item.path === "string" && item.path !== "" && validIds(item.sessionIds),
+    typeof item.path === "string" && isAbsoluteWorkspacePath(item.path) && !item.path.includes("\0") &&
+    validIds(item.sessionIds),
   )) return "unknown";
   if (!("capabilities" in value)) return "legacy";
   const capabilities = value.capabilities;

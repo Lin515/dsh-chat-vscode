@@ -669,15 +669,25 @@ for (const value of [
   { items: [] },
   { items: [], archivedSessionIds: [null] },
   { items: [{ workspaceId: "ws" }], archivedSessionIds: [] },
+  ...["   ", "relative/workspace", "C:relative", "/work\0space"].flatMap(path => {
+    const items = [{ workspaceId: "ws", path, sessionIds: [ROOT] }];
+    return [
+      { items, archivedSessionIds: [] },
+      { items, archivedSessionIds: [], capabilities: { sessionDelete: true } },
+    ];
+  }),
   { items: [null], environments: [], archivedSessionIds: [], capabilities: { sessionDelete: true } },
 ]) {
   const h = await setup([row(ROOT)], { capability: "unknown", target: "desktop" });
   h.c.onWorkspaceFrame({ type: "baseline", value });
   assert.strictEqual(h.c.sessionDeleteMode, undefined, "残缺基线不能开启本机或官方删除");
+  await h.c.deleteSession(ROOT);
+  assert.strictEqual(h.findSessionDirCalls, 0);
+  assert.strictEqual(h.client.deleteCalls.length, 0);
 }
-{
+for (const path of [CWD, "/work/project", "C:\\work\\project", "\\\\host\\share\\project"]) {
   const h = await setup([row(ROOT)], { capability: "legacy", target: "internal" });
-  const items = [{ workspaceId: "ws", path: CWD, sessionIds: [ROOT] }];
+  const items = [{ workspaceId: "ws", path, sessionIds: [ROOT] }];
   h.c.onWorkspaceFrame({ type: "replace", value: { items, archivedSessionIds: [] } });
   assert.strictEqual(h.c.sessionDeleteMode, "local", "完整的旧版替换帧保留本机路径");
 }
