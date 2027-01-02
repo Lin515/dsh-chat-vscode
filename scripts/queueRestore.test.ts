@@ -77,14 +77,14 @@ const SUBMITTED_CONTENT = [
  * `attachment{attachmentId,name,bytes}`——**都没有上传回执**。
  */
 const DURABLE_CONTENT = [
-  { type: "image", attachment: { attachmentId: "sha256:img-1", mediaType: "image/png", bytes: 3, name: "图.png" } },
+  { type: "image", attachment: { attachmentId: "sha256:img-1", mediaType: "image/png", bytes: 3, width: 7, height: 5, name: "图.png" } },
   { type: "file", attachment: { attachmentId: "sha256:file-1", name: "报告.pdf", bytes: 10 } },
   { type: "text", text: TEXT },
 ];
 
 /** 只有图片的 durable 内容：重载后**完全**可还原（字节经 `session/attachment` 取回）。 */
 const DURABLE_IMAGE_ONLY = [
-  { type: "image", attachment: { attachmentId: "sha256:img-1", mediaType: "image/png", bytes: 3, name: "图.png" } },
+  { type: "image", attachment: { attachmentId: "sha256:img-1", mediaType: "image/png", bytes: 3, width: 7, height: 5, name: "图.png" } },
   { type: "text", text: TEXT },
 ];
 
@@ -406,9 +406,10 @@ console.log("queueRestore: 驱动真控制器（offline stub）");
   const image = list.find((a) => a.kind === "image");
   assert.ok(image, `durable 图片块应换成图片附件：${namesOf(list)}`);
   assert.strictEqual(image?.dataUrl, "data:image/png;base64,AAAA", "图片字节来自 session/attachment");
-  assert.ok(
-    h.requests.some((r) => r.method === "session/attachment"),
-    "还原 durable 图片必须走 session/attachment",
+  assert.deepStrictEqual(
+    h.requests.filter((r) => r.method === "session/attachment").map((r) => r.params),
+    [{ request: { sessionId: S1, attachment: DURABLE_IMAGE_ONLY[0]!.attachment } }],
+    "取回队列图片时只发送一次完整引用",
   );
   assert.strictEqual(toastsOf(h, "v1").length, 0, `完全可还原时不该有丢失提示：${toastsOf(h, "v1").join(" / ")}`);
   assert.deepStrictEqual(

@@ -1446,9 +1446,10 @@ async function openHarness() {
   h.c.bindView("v1");
   await h.c.openSession("v1", A);
   h.c.fileExistence = async (uri) => existsSync(uri.fsPath) ? "present" : "absent";
-  const reads: { sessionId: string; attachmentId: string }[] = [];
+  type ReadRequest = { sessionId: string; attachment: ImageRef };
+  const reads: ReadRequest[] = [];
   const source = { answer: async (): Promise<unknown> => undefined };
-  (h.c.client as { request: (method: string, params: { request: { sessionId: string; attachmentId: string } }) => Promise<unknown> }).request = async (method, params) => {
+  (h.c.client as { request: (method: string, params: { request: ReadRequest }) => Promise<unknown> }).request = async (method, params) => {
     assert.strictEqual(method, "session/attachment", "只允许离线附件读数");
     reads.push(params.request);
     return source.answer();
@@ -1503,7 +1504,8 @@ await scenario("二.23 失效原路径后先取上传索引，再取 durable 图
   h.c.attachmentTargets!.remember("sha256:fallback", indexed);
   putAttachment(h.c, A, { id: "durable", kind: "image", name, path: join(root, "gone.png"), attachmentId: "sha256:fallback" });
   h.source.answer = async () => ({ data: bytes.toString("base64"), attachment: { mediaType: "image/png" } });
-  const message = { type: "openAttachment", kind: "image", name, id: "durable", path: join(root, "gone.png") };
+  const metadata = { mediaType: "image/png", bytes: bytes.byteLength, width: 7, height: 5 };
+  const message = { type: "openAttachment", kind: "image", ...metadata, name, id: "durable", path: join(root, "gone.png") };
   try {
     await h.c.handle(message, "v1");
     assert.deepStrictEqual(editorCalls.openedViaCommand, [indexed], "有效索引优先于服务端副本");
@@ -1511,7 +1513,7 @@ await scenario("二.23 失效原路径后先取上传索引，再取 durable 图
     rmSync(indexed);
     editorCalls.reset();
     await h.c.handle(message, "v1");
-    assert.deepStrictEqual(h.reads, [{ sessionId: A, attachmentId: "sha256:fallback" }]);
+    assert.deepStrictEqual(h.reads, [{ sessionId: A, attachment: { attachmentId: "sha256:fallback", name, ...metadata } }]);
     assert.deepStrictEqual(editorCalls.openedViaCommand, [copy]);
     assert.strictEqual(readFileSync(copy, "utf8"), bytes.toString());
     assert.strictEqual(await h.c.attachmentTargets!.pathFor("sha256:fallback"), copy, "恢复副本写回索引");
@@ -1522,129 +1524,26 @@ await scenario("二.23 失效原路径后先取上传索引，再取 durable 图
   }
 });
 
-await scenario("二.23b 附件读取按完整引用发请求，旧服务端回退 id 并记住", async () => {
+await scenario("二.23b 图片引用不完整时不发请求，读取失败不改变请求格式或重发", async () => {
   const h = await openHarness();
-  const bytes = Buffer.from("reference-read-bytes");
-  const name = "reference-read.png";
-  const copy = join(attachmentTempRoot(tmpdir()), contentDigest(bytes).slice(0, 12), name);
-  const requests: unknown[] = [];
-  const client = h.c.client as unknown as {
-    request: (method: string, params: { request: Record<string, unknown> }) => Promise<unknown>;
-  };
-  client.request = async (method, params) => {
-    assert.strictEqual(method, "session/attachment", "只允许离线附件读数");
-    requests.push(params.request);
-    // 按旧服务端的行为：认不出 `attachment`，缺 `attachmentId` → input-invalid
-    if ("attachment" in params.request) {
-      throw new DshApiError("gateway/input-invalid", `wire field "request" failed boundary validation`);
-    }
-    return { data: bytes.toString("base64"), attachment: { mediaType: "image/png" } };
-  };
-  const open = (attachmentId: string) => h.c.handle({
-    type: "openAttachment",
-    kind: "image",
-    name,
-    attachmentId,
-    mediaType: "image/png",
-    bytes: bytes.byteLength,
-    width: 7,
-    height: 5,
-  }, "v1");
-  try {
-    await open("sha256:reference");
-    assert.deepStrictEqual(requests, [
-      {
-        sessionId: A,
-        attachment: {
-          attachmentId: "sha256:reference",
-          mediaType: "image/png",
-          bytes: bytes.byteLength,
-          width: 7,
-          height: 5,
-          name,
-        },
-      },
-      { sessionId: A, attachmentId: "sha256:reference" },
-    ], "先发完整引用；只有 input-invalid 才回退 id");
-    assert.strictEqual(readFileSync(copy, "utf8"), bytes.toString(), "回退后的字节照样落成临时副本");
-
-    // 同一连接换了另一枚句柄：旧代结论要保留，不再先撞一次 input-invalid。
-    editorCalls.reset();
-    requests.length = 0;
-    await open("sha256:reference-2");
-    assert.deepStrictEqual(
-      requests,
-      [{ sessionId: A, attachmentId: "sha256:reference-2" }],
-      "同一连接记住旧代请求体",
-    );
-    assert.deepStrictEqual(editorCalls.openedViaCommand, [copy], "旧代结论不影响打开");
-  } finally {
-    rmSync(dirname(copy), { recursive: true, force: true });
+  const ref = { attachmentId: "sha256:reference", mediaType: "image/png", bytes: 3, width: 7, height: 5 };
+  for (const field of ["mediaType", "bytes", "width", "height"] as const) {
+    assert.strictEqual(await h.c.fetchAttachmentBytes(A, { ...ref, [field]: undefined }), undefined);
   }
-});
-
-await scenario("二.23c 同一客户端升级或回滚后重新协商，其他错误不重试", async () => {
-  const h = harness();
-  const bytes = Buffer.from("protocol-renegotiation");
-  const ref: ImageRef = {
-    attachmentId: `sha256:${"a".repeat(64)}`,
-    mediaType: "image/png",
-    bytes: bytes.byteLength,
-    width: 7,
-    height: 5,
-  };
-  const requests: string[] = [];
-  let server: "old" | "new" = "old";
-  let failure: Error | undefined;
-  const client = h.c.client as {
-    request: (method: string, params: { request: Record<string, unknown> }) => Promise<unknown>;
-  };
-  client.request = async (method, params) => {
-    assert.strictEqual(method, "session/attachment");
-    const shape = "attachment" in params.request ? "reference" : "id";
-    requests.push(shape);
-    if (failure) throw failure;
-    if ((server === "old" && shape === "reference") || (server === "new" && shape === "id")) {
-      throw new DshApiError("gateway/input-invalid", "missing required field");
-    }
-    return { data: bytes.toString("base64"), attachment: { mediaType: "image/png" } };
-  };
-  const read = async (expected: string[]) => {
-    requests.length = 0;
-    const value = await h.c.fetchAttachmentBytes(A, ref);
-    assert.deepStrictEqual(requests, expected);
-    assert.deepStrictEqual(value, { bytes, mediaType: "image/png" });
-    assert.strictEqual(h.c.client, client, "协议变化没有更换客户端对象");
-  };
-  const rejectWithoutRetry = async (shape: string) => {
-    for (const error of [
-      new Error("offline network failure"),
-      new DshApiError("gateway/unauthorized", "unauthorized"),
-      new DshApiError("gateway/internal", "internal error"),
-      new DshApiError("session/attachment-invalid", "reference mismatch"),
-    ]) {
-      failure = error;
-      requests.length = 0;
-      assert.strictEqual(await h.c.fetchAttachmentBytes(A, ref), undefined);
-      assert.deepStrictEqual(requests, [shape], "非格式错误不触发协议协商");
-    }
-    failure = undefined;
-  };
-
-  await read(["reference", "id"]);
-  await read(["id"]);
-  await rejectWithoutRetry("id");
-  server = "new";
-  await read(["id", "reference"]);
-  await read(["reference"]);
-  await rejectWithoutRetry("reference");
-  requests.length = 0;
-  assert.strictEqual(await h.c.fetchAttachmentBytes(A, { attachmentId: ref.attachmentId }), undefined);
-  assert.deepStrictEqual(requests, ["id"], "缺少元数据时只尝试可构造的请求体");
-  await read(["reference"]);
-  server = "old";
-  await read(["reference", "id"]);
-  await read(["id"]);
+  assert.deepStrictEqual(h.reads, []);
+  for (const error of [
+    new DshApiError("gateway/input-invalid", "invalid request"),
+    new DshApiError("gateway/unauthorized", "unauthorized"),
+    new DshApiError("session/attachment-invalid", "reference mismatch"),
+    new Error("offline"),
+  ]) {
+    h.source.answer = async () => { throw error; };
+    assert.strictEqual(await h.c.fetchAttachmentBytes(A, ref), undefined);
+    assert.deepStrictEqual(h.reads.splice(0), [{ sessionId: A, attachment: ref }]);
+  }
+  h.source.answer = async () => ({ data: "AAAA", attachment: { mediaType: ref.mediaType } });
+  assert.deepStrictEqual(await h.c.fetchAttachmentBytes(A, ref), { bytes: Buffer.alloc(3), mediaType: ref.mediaType });
+  assert.deepStrictEqual(h.reads, [{ sessionId: A, attachment: ref }]);
 });
 
 await scenario("二.24 全来源不可用只报一次附件提示，普通删文件仍走 git diff", async () => {
@@ -1653,7 +1552,7 @@ await scenario("二.24 全来源不可用只报一次附件提示，普通删文
   h.c.attachmentTargets!.remember("sha256:unavailable", missing);
   putAttachment(h.c, A, { id: "unavailable", kind: "image", name: "unavailable.png", path: missing, attachmentId: "sha256:unavailable" });
   h.source.answer = async () => { throw new Error("离线：没有服务端副本"); };
-  await h.c.handle({ type: "openAttachment", kind: "image", name: "unavailable.png", path: missing, id: "unavailable" }, "v1");
+  await h.c.handle({ type: "openAttachment", kind: "image", mediaType: "image/png", bytes: 3, width: 7, height: 5, name: "unavailable.png", path: missing, id: "unavailable" }, "v1");
   assert.deepStrictEqual(editorCalls.openedViaCommand, []);
   assert.strictEqual(h.reads.length, 1, "前面失效不阻断最后的字节来源");
   assert.deepStrictEqual(noticesOf(h, "v1").map((notice) => notice.text), ["@attachmentUnavailable"]);

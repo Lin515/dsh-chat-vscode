@@ -203,9 +203,6 @@ DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特�
 <!-- dsh-compat:layers:start -->
 | 兼容项 | 兼容的 DSH 区间 | 落点 | 起算日 | 移除期限 | 为什么留着 |
 | --- | --- | --- | --- | --- | --- |
-| `session/attachment` 的旧请求体（`{sessionId, attachmentId}`） | ≤ 0.2.1-rc.3 | `src/dsh/controller.ts` 的 `fetchAttachmentBytes`（`attachmentReferencePayload`） | 2026-10-28 | 2026-12-28 | 0.2.2-alpha.2 把请求体改成完整 `ImageAttachmentRef`：服务端按引用自带的 `mediaType/bytes/width/height` 校验存储对象，不再扫会话历史授权。旧服务端仍只认 id，且收到新字段会因缺 `attachmentId` 报 `gateway/input-invalid`；首次优先新代，后续优先成功过的格式；只在这个错误上尝试另一代并更新记忆，同一客户端重连后的升级与回滚均可重新协商 |
-| 浏览器会话 cookie 的内部形状（名字前缀 `dsh-auth-`、v1 载荷、HMAC 口径、凭据记录键 `client-connection/browser-session`） | 依赖内部实现，非公开契约（0.2.1-rc.2 起，含桌面端内置宿主） | `src/dsh/browserSession.ts`、`src/dsh/desktopAttach.ts` | 2026-10-18 | 2026-12-18 | 桌面私有认证没有对外接入入口，扩展仍依赖 Token 对旧版 v1 的支持。升级时人工核对旧票准入与撤销语义，见[桌面端接入](<design-desktop.md>) |
-| `dsh-desktop-host` 的入口与启动形态（命令行含该签名、监听回环端口、无票 `GET /` 回 401） | 依赖桌面端实现，非公开契约（0.2.1-rc.2 起） | `src/dsh/desktopSession.ts`、`src/dsh/processTable.ts`、`src/dsh/desktopAttach.ts` | 2026-10-18 | 2026-12-18 | 扩展仍依赖入口签名与回环监听定位宿主，不依赖命令行传入端口。401 仅筛选候选，必须通过认证后的只读调用。见[桌面端接入](<design-desktop.md>)「端点发现」 |
 | 控制流投影的旧单键帧（`key` / `value`） | ≤ 0.2.2-alpha.2 | `src/dsh/projectionIngest.ts` 的 `ingestProjectionFrame` | 2026-11-05 | 2027-01-05 | 新代改为同水位 `changes` 批量；仅缺新字段时读取旧单键，防止空批被旧值覆盖 |
 | 自动化任务旧目录与管理端点（`sessionId`、`schedule/update` / `schedule/delete`） | ≤ 0.2.2-alpha.2 | `src/dsh/scheduleView.ts`、`src/dsh/client.ts`、`src/dsh/controller.ts` | 2026-11-05 | 2027-01-05 | 新目录以相关会话集合过滤，使用全局 history 与带时间戳比较基准的 edit；按目录形状选择代际，不对变更请求试错 |
 | 子代理续发旧请求与父地址停止端点 | ≤ 0.2.2-rc.1 | `src/dsh/client.ts` 的 `promptSubagent` / `interruptSubagent` | 2026-11-12 | 2027-01-12 | rc.2 的续发请求删除父地址与 mode，停止改为仅收目标 id 的用户端点。首次优先新代，仅执行前的 request 边界校验拒绝才切换续发载荷，仅明确缺路由才切换停止端点；成功后记住格式，同一客户端可适应升级与回滚，业务拒绝、认证与传输失败均不触发重发 |
@@ -226,6 +223,8 @@ DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特�
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：
+
+- **桌面接入**：浏览器会话认证和宿主发现属于长期适配，每版人工核对[桌面端接入](<design-desktop.md#兼容与版本风险>)所列判据。
 
 - **新建与新增工作区目录都不预授权**：首次请求不传 `acceptInstallationDirectory`，仅明确拒绝、路径核对且用户同意后重试一次。旧版无此拒绝；停止支持旧版后仍须保留确认。
 - **审批原因 `displayReason` 缺席时退回 `reason`**：这不是版本兼容——`displayReason` 在当前

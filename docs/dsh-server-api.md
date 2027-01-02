@@ -179,8 +179,7 @@
 - **图片读取改收完整引用**（0.2.2-alpha.2）：`session/attachment` 的请求体由
   `{sessionId, attachmentId}` 改成 `{sessionId, attachment: ImageAttachmentRef}`。新服务端
   只按引用自带的 `mediaType/bytes/width/height` 校验存储对象，**不再扫会话历史**确认这枚图
-  属于该会话（`sessionId` 只剩网关权限范围）。旧服务端仍只认 `attachmentId`；两代靠
-  请求体识别（见「附件引用」）。
+  属于该会话（`sessionId` 只剩网关权限范围）。扩展只发送完整引用。
 - **`session/follow` 默认不再激活会话**（0.2.2-alpha.2）：新增可选 `activate`，不传就是只读
   跟随；旧版没有这个字段而是**无条件**把准备好的会话提升成活 Agent。官方 Web 客户端固定传
   `activate: true`。网关对 `request` 内的未知字段是剥离，所以两代可以同发。
@@ -1223,7 +1222,7 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 |---|---|---|
 | `fileReferences/list` | `{agentId, query}` | `@` 文件/目录候选，`{path, kind:'file'\|'directory'}[]` |
 | `sessionReferenceResolver/candidates` | `{agentId, query}` | `@` 会话候选，`{sessionId, label, cwd?, createdAt, mention}[]` |
-| `session/attachment` | `{request:{sessionId, attachment: ImageAttachmentRef}}`（≤ 0.2.1-rc.3 为 `{sessionId, attachmentId}`） | 读 durable 图片，`{attachment, data: base64}` |
+| `session/attachment` | `{request:{sessionId, attachment: ImageAttachmentRef}}` | 读 durable 图片，`{attachment, data: base64}` |
 | `desktopFiles/canOpen` | `{}` | `boolean`（≤ 0.2.3-alpha.3 叫 `session/canOpenWorkspacePath`） |
 | `desktopFiles/open` | `{request:{path, action?:'reveal'}}` | `{opened:true}`（旧名 `session/openWorkspacePath`） |
 | `workspace/create` | `{request:{path, acceptInstallationDirectory?:boolean}}` | `{workspace: WorkspaceView, created: boolean}` |
@@ -1879,13 +1878,8 @@ export interface FileAttachmentRef {
 `session/attachment` 的请求体在 0.2.2-alpha.2 改成**完整引用**：
 `SessionAttachmentRequest = {sessionId, attachment: ImageAttachmentRef}`。新服务端按引用自带的
 `mediaType / bytes / width / height` 校验存储对象（`readImageFile` 会与字节头逐项比对），
-`sessionId` 只剩网关权限范围；旧服务端（≤ 0.2.1-rc.3）只认不透明 `attachmentId`，并且会扫
-会话历史确认这枚图属于该会话。跨版本客户端首次优先完整引用，后续优先成功过的格式；只有
-`gateway/input-invalid` 才尝试另一代并更新记忆，以适应同一客户端重连后的升级或回滚。
-网关分发用的是**普通** codec，未知字段会被剥离，所以旧
-服务端收到完整引用时会因缺 `attachmentId` 报 `gateway/input-invalid`；新服务端收到 id 也同样
-拒绝。两个字段一起给在当前的剥离语义下也能通过，但客户端不该把兼容性建立在「未知字段一定被
-剥离」上——严格 codec 一旦启用，双写就会整条失败。
+`sessionId` 只剩网关权限范围。回放、队列取回和打开附件共用完整引用；缺少必需元数据时不发请求，
+不得用本地原文件的元数据补齐，原文件与服务端存储的图片可能不同。
 
 ### 6.7 流式块（StreamChunk）
 
