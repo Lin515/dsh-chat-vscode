@@ -65,7 +65,7 @@ DSH 0.4.0-rc.1 的 Electron 主进程通过私有 IPC 为每次启动的宿主�
 四步，判据都不含机器相关固定值：
 
 1. **认人**：命令行含 `dsh-desktop-host` 的进程即 DSH 子进程（spawn 形态见 `host-process`）。Windows 复用扩展已有的命令行快照（`processTable.fetchCommandLines`，CIM 批量查询）；macOS / Linux 用 `ps -A -o pid=,args=`。
-2. **找口**：取该 pid 的 loopback LISTEN 端口（Windows `Get-NetTCPConnection`，macOS / Linux `lsof -F n`，Linux 无 lsof 时退到 `ss -ltnp` 并按 `pid=` 过滤）。同一个 pid 可能同时有别的端口，不能只取一个——候选按端口升序逐个确认。
+2. **找口**：取该 pid 的 loopback LISTEN 端口（Windows `netstat -ano`，不可用时退到慢得多的 `Get-NetTCPConnection`；macOS / Linux `lsof -F n`，Linux 无 lsof 时退到 `ss -ltnp` 并按 `pid=` 过滤）。同一个 pid 可能同时有别的端口，不能只取一个——候选按端口升序逐个确认。
 3. **确认**：仅向已识别宿主进程的回环监听端口发无票 `GET /`。要求返回 401；正文非空时，只认 Web Host 的 `unauthorized`（0.2.3-alpha.1 起）或旧版带 DSH 标记的认证提示。这一步只筛选候选，不能用来判定可连接。
 4. **鉴权**：按该端口的 authority 签票，调用只读的 `settings/describe`，HTTP 成功且 `result.ok === true` 才算可连接。新票先按官方默认的 30 天签，遇到 401/403 就重读密钥、改用 1 天（`cookieMaxAgeDays` 的下限）再签一次。其他失败响应（包括 HTTP 200 的 RPC 错误和 503）是 `not-ready`，只有网络错误或无应答才是 `unreachable`。见「失败与回落」。
 

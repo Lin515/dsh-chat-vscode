@@ -48,7 +48,8 @@ export async function fetchCommandLines(parents?: Map<number, number>): Promise<
  * 取「这个 pid 正在监听的地址」（TCP LISTEN）。拿不到返回 undefined。
  *
  * 查询按平台分派，解析各自一个纯函数（可离线断言）：
- * - Windows：单进程用 `Get-NetTCPConnection`，进程树用 `netstat -ano` 同时覆盖 IPv4 与 IPv6；
+ * - Windows：`netstat -ano` 同时覆盖 IPv4 与 IPv6，实测约 0.2 秒；`Get-NetTCPConnection` 要数秒，而心跳会
+ *   反复查，所以只在 netstat 跑不了、或系统语言把 `LISTENING` 译掉时给单进程兜底；
  * - macOS / Linux：`lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN -F n`（`-F n` 是机器可读的字段输出）；
  * - Linux 上 lsof 可能没装：退到 `ss -H -ltnp`（按命令行里的 `pid=` 过滤）。
  */
@@ -56,11 +57,10 @@ export async function fetchListenPorts(pid: number | readonly number[]): Promise
   const pids = typeof pid === "number" ? [pid] : pid;
   if (!pids.length || pids.some((value) => !Number.isSafeInteger(value) || value <= 0)) return undefined;
   if (process.platform === "win32") {
-    // shell 与后代批量查询，避免为每个 PID 启动 PowerShell。
-    if (typeof pid !== "number") {
-      const result = await runCapture("netstat", ["-ano"]);
-      return result.code === 0 ? parseNetstatListen(result.stdout, new Set(pids)) : undefined;
-    }
+    const result = await runCapture("netstat", ["-ano"]);
+    if (result.code === 0 && /\sLISTENING\s/u.test(result.stdout)) return parseNetstatListen(result.stdout, new Set(pids));
+    // 兜底只给单进程：不为进程树里的每个 PID 各起一次 PowerShell。
+    if (typeof pid !== "number") return undefined;
     const script =
       `Get-NetTCPConnection -State Listen -OwningProcess ${pid} | ` +
       "Select-Object LocalAddress,LocalPort | ConvertTo-Json -Compress";

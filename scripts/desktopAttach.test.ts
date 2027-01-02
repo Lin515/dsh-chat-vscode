@@ -17,6 +17,7 @@
  * 运行：npm test（已登记到 esbuild.scripts.mjs 的 entries）
  */
 import assert from "node:assert";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import {
   DesktopExitedError,
@@ -47,6 +48,7 @@ import {
 } from "../src/dsh/desktopSession";
 import {
   parseLsofListen,
+  fetchListenPorts,
   parseNetstatListen,
   parsePsCommandLines,
   parseSsListen,
@@ -177,6 +179,35 @@ const HOST_COMMAND =
     "  TCP  localhost:3080  0.0.0.0:0  LISTENING  8",
   ].join("\n"), new Set([8, 9]));
   check("netstat 只认进程树内的本地监听列", netstat.length === 1 && netstat[0].address === "::1" && netstat[0].port === 3080);
+
+  if (process.platform === "win32") {
+    // 保留一个对照端口：PowerShell 回退在没有匹配项时可能查询失败，不能把 undefined 当成空列表。
+    const target = createServer();
+    const control = createServer();
+    const listen = async (server: typeof target) => {
+      await once(server.listen(0, "127.0.0.1"), "listening");
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      return address.port;
+    };
+    const query = async () => {
+      const rows = await fetchListenPorts(process.pid);
+      assert.ok(rows, "Windows 单进程监听端口查询失败");
+      return rows.filter((row) => row.address === "127.0.0.1").map((row) => row.port);
+    };
+    try {
+      const port = await listen(target);
+      const other = await listen(control);
+      const before = await query();
+      check("Windows 单进程能同时查到两个监听端口", before.includes(port) && before.includes(other));
+      await new Promise<void>((resolve) => target.close(() => resolve()));
+      const after = await query();
+      check("Windows 关闭目标端口后仍能查到对照端口", !after.includes(port) && after.includes(other));
+    } finally {
+      if (target.listening) target.close();
+      if (control.listening) control.close();
+    }
+  }
 
   const win = parseWindowsListen(JSON.stringify({ LocalAddress: "127.0.0.1", LocalPort: 5674 }));
   check("Get-NetTCPConnection 单个对象", win.length === 1 && win[0].port === 5674 && win[0].address === "127.0.0.1");
