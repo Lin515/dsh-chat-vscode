@@ -103,6 +103,8 @@ const entries = {
   "build/local-image-resolve.test.mjs": "scripts/localImageResolve.test.ts",
   "build/local-images.test.mjs": "scripts/localImages.test.ts",
   "build/highlight.test.mjs": "scripts/highlight.test.ts",
+  // 官方懒加载语法失败的构建适配（导入拒绝 / 注册失败 / 重试 / 并发 / 正常路径）：必须登记
+  "build/highlight-grammar-failure.test.mjs": "scripts/highlightGrammarFailure.test.ts",
   // 官方高亮到正文 / 工具 DOM、语法就绪与选区屏障：必须登记
   "build/highlight-dom.test.mjs": "scripts/highlightDom.test.ts",
   "build/diff-highlight.test.mjs": "scripts/diffHighlight.test.ts",

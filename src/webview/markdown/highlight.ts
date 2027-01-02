@@ -82,7 +82,7 @@ function hasOversizedLine(code: string): boolean {
   return false;
 }
 
-// —— 缓存：key = code + 规范语言 + 主题策略版本；成功与失败都缓存 ——
+// —— 缓存：key = code + 规范语言 + 主题策略版本；语法加载失败或超时不缓存 ——
 
 interface CacheEntry {
   readonly value: HighlightSpan[] | null;
@@ -185,27 +185,42 @@ function spansFromRuns(code: string, lines: readonly VendorSpan[][]): HighlightS
 }
 
 /**
+ * 官方语法加载或 tokenize 的当次结果；语法未就绪不写入失败缓存，后续请求可重新加载。
+ */
+type OfficialRuns =
+  | { readonly status: "runs"; readonly lines: readonly VendorSpan[][] }
+  | { readonly status: "unavailable" }
+  | { readonly status: "failed" };
+
+/**
  * 使用官方会保留字形的 span 臂；新会话只做一次完整高亮，不开启产品流式高亮。
  * 先订阅再请求，异步语法就绪后重试；超时解绑，不永久持有源码 / listener。
+ * 构建时 highlightWarmup.mjs 给官方加载器补上失败分支：语法导入或注册失败时会把
+ * 失败的 grammar id 传给订阅者。这里只结束同一 grammar 的等待，其他语言的等待者
+ * 继续等自己的加载通知；语法未就绪或加载失败都尽快回到当次纯文本。
  */
-function officialRuns(code: string, lang: string): Promise<readonly VendorSpan[][] | undefined> {
+function officialRuns(code: string, lang: string): Promise<OfficialRuns> {
   return new Promise((resolve) => {
     const session = new StreamingHighlightSession();
     let detach: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (value: readonly VendorSpan[][] | undefined) => {
+    const finish = (result: OfficialRuns) => {
       detach?.();
       if (timer !== undefined) clearTimeout(timer);
-      resolve(value);
+      resolve(result);
     };
-    const attempt = () => {
+    const attempt = (failedGrammar?: string) => {
+      if (failedGrammar !== undefined) {
+        if (grammarForHint(lang) === failedGrammar) finish({ status: "unavailable" });
+        return;
+      }
       try {
         const runs = session.update(code, lang);
-        if (runs !== undefined) finish(runs);
-      } catch { finish(undefined); }
+        if (runs !== undefined) finish({ status: "runs", lines: runs });
+      } catch { finish({ status: "failed" }); }
     };
     detach = subscribeGrammarLoaded(attempt);
-    timer = setTimeout(() => finish(undefined), 10_000);
+    timer = setTimeout(() => finish({ status: "unavailable" }), 10_000);
     attempt();
   });
 }
@@ -262,7 +277,9 @@ export async function highlightLines(code: string, lang: string | undefined): Pr
 
 /**
  * 高亮一段代码。返回源码偏移段；`null` 表示按纯文本显示（不支持 / 超长 / 引擎或
- * token 校验失败）。失败也进缓存，避免每次重渲染重复尝试。
+ * token 校验失败，或官方语法本次未就绪 / 加载失败）。语法未就绪或加载失败不写入
+ * 失败缓存，让同语言同文本在后续请求中重新发起加载；引擎或 token 校验失败仍进缓存，
+ * 避免每次重渲染重复尝试。
  *
  * 同一 key 的并发调用共享同一个任务：只有一次 tokenize 与一次 `remember`，缓存
  * 记账不会翻倍。任务完成后从 inflight 摘除，后续调用走缓存。
@@ -288,8 +305,9 @@ export async function highlightCode(code: string, lang: string | undefined): Pro
 
 async function tokenize(code: string, lang: string, key: string): Promise<HighlightSpan[] | null> {
   try {
-    const lines = await officialRuns(code, lang);
-    const spans = lines === undefined ? undefined : spansFromRuns(code, lines);
+    const result = await officialRuns(code, lang);
+    if (result.status === "unavailable") return null;
+    const spans = result.status === "runs" ? spansFromRuns(code, result.lines) : undefined;
     remember(key, spans ?? null, code.length);
     return spans ?? null;
   } catch {
