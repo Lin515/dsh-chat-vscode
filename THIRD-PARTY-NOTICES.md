@@ -52,7 +52,7 @@ MIT 许可证全文见本文末「附录 A」。
 - 媒体来源包：`@deepseek-ai/dsh-experimental-client-ui-cot-translation`、`@deepseek-ai/dsh-client-ui-read-aloud`、
   `@deepseek-ai/dsh-experimental-client-ui-voice-input`，来自上游 tag `dsh-v0.4.0-rc.1`（commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`）。
 - 失败诊断、会话模式、PTC 子调用活动与 PTC 派发边：`@deepseek-ai/dsh-client-ui-trajectory`、`@deepseek-ai/dsh-agent-preset-registry`、`@deepseek-ai/dsh-client-ui-agent-preset`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-client-ui-chat`，来自上游 tag dsh-v0.4.1-alpha.1（commit c66d0951286d8351e85186dc50d660ae2703ba4c）。
-- 网页搜索图片来源分类、来源安全链接、缩略图选择与行内图片预览：`@deepseek-ai/dsh-client-ui-attachment`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-client-ui-primitives`，来自上游 tag dsh-v0.4.1-alpha.2（commit 361c7c02f1cdfd9afb63042cbbdf7f909d127754）。
+- 网页搜索图片来源分类、来源安全链接、缩略图选择、行内图片预览与文件媒体地址：`@deepseek-ai/dsh-util-workspace-path`、`@deepseek-ai/dsh-client-ui-attachment`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-client-ui-primitives`，来自上游 tag dsh-v0.4.1-alpha.2（commit 361c7c02f1cdfd9afb63042cbbdf7f909d127754）。
 - 自动化选择器来源包：同一 tag 的 `@deepseek-ai/dsh-client-ui-schedule` 和 `@deepseek-ai/dsh-client-ui-primitives`。
 - 版权：Copyright (c) 2026 DeepSeek
 - 许可：MIT
@@ -83,6 +83,7 @@ MIT 许可证全文见本文末「附录 A」。
 | `src/vendor/ui-tool/web-card.ts` | `models/web-card-model.ts` | 摘录参数校验与来源 / 图片来源投影；函数体逐字相同，来源图片丢弃 `originUrl`（dsh-v0.4.1-alpha.2） |
 | `src/vendor/ui-primitives/web-block.ts` | `WebBlock.tsx` | 摘录来源类型、显示名、安全链接与缩略图选择，仅补充函数导出（dsh-v0.4.1-alpha.2） |
 | `src/vendor/ui-attachment/inline-images.ts` | `InlineImages.tsx` | 摘录展示常量、图片标识和可见性钩子，仅补充导出与必要输入类型（dsh-v0.4.1-alpha.2） |
+| `src/vendor/util-workspace-path/file-media-url.ts` | `packages/util/workspace-path/src/index.ts` | 摘录绝对路径判据与文件媒体地址，仅补充 Windows 路径判据导出（dsh-v0.4.1-alpha.2） |
 | `src/vendor/ui-chat/ptc-edge.ts` | `conversation-nodes/tool.ts` 的 `MAX_DEPTH` / `acceptsEdge` 摘录 | 仅导出两者并就地声明最小 `ToolState` 类型壳；函数体逐字相同（dsh-v0.4.1-alpha.1） |
 | `src/vendor/util-time/cron-fields.ts` | `cron.ts` 的字段解析闭包摘录 | 函数体 / 常量逐字相同，仅导出解析入口、调整错误类型 import；不搬时区算术 |
 | `src/vendor/util-time/recurrence-error.ts` | `recurrence.ts` 的错误类型 / 类摘录 | 定义逐字相同 |

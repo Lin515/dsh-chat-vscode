@@ -50,7 +50,8 @@
       "packages": [
         "@deepseek-ai/dsh-client-ui-attachment",
         "@deepseek-ai/dsh-client-ui-primitives",
-        "@deepseek-ai/dsh-client-ui-tool"
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-util-workspace-path"
       ],
       "fixtureDir": "test/fixtures/vendor-sources"
     }
@@ -625,6 +626,21 @@
       "upstreamExtract": "VISIBLE_IMAGES、MAGNIFY_DELAY_MS、imageKey、useSeen（行内图片标识、可见性与展示常量）",
       "declaredEdits": [
         "仅引入所需 React 钩子和类型，就地声明 MessageImageSpec 所需字段；为常量和 useSeen 补充 export，函数体保留原文。"
+      ]
+    },
+    "src/vendor/util-workspace-path/file-media-url.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.2",
+        "path": "packages/util/workspace-path/src/index.ts",
+        "bytes": 9931,
+        "sha256": "707fad17382360171c41b6c60b8f4c98abec7b0fb283f0bcf02a5d0280f96071"
+      },
+      "upstreamNormalizedSha256": "b4afba03e72f15c07503d087a35214c7ff9bb831c072ab839fd2d15bc5b1ae06",
+      "vendorNormalizedSha256": "dfaa0afa7ad061d1d8ac9ffffe628cebc094faca04cd4dc1e48bdaf1933f6d81",
+      "relation": "excerpt",
+      "upstreamExtract": "isWindowsStylePath、isAbsoluteWorkspacePath、FileMediaTarget、fileMediaUrl",
+      "declaredEdits": [
+        "仅为 isWindowsStylePath 补充 export，供共享路径层复用。"
       ]
     }
   }

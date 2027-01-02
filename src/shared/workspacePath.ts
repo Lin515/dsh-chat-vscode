@@ -15,10 +15,8 @@
  * `ui-tool` 的 `terminal-card-model.normalizeSegments`。
  */
 
-/** 盘符（`C:/`、`C:\`）或 UNC（`\\server`）形态。 */
-export function isWindowsStylePath(value: string): boolean {
-  return /^[A-Za-z]:[/\\]/.test(value) || value.startsWith("\\\\");
-}
+import { isAbsoluteWorkspacePath, isWindowsStylePath } from "../vendor/util-workspace-path/file-media-url";
+export { isAbsoluteWorkspacePath, isWindowsStylePath };
 
 /**
  * Windows 设备命名空间（`\\?\C:\…`、`\\.\COM1`，两种分隔符写法都认）。
@@ -28,16 +26,6 @@ export function isWindowsStylePath(value: string): boolean {
  */
 export function isDeviceNamespacePath(value: string): boolean {
   return /^[/\\]{2}[?.][/\\]/.test(value);
-}
-
-/**
- * 是否按绝对路径处理（官方 `isAbsoluteWorkspacePath`）。
- *
- * 只认两种拼写：POSIX 的 `/a/b`，以及 Windows 盘符 / UNC。单个反斜杠开头的
- * `\a\b` **不算**绝对路径——官方也不认，它是相对拼写。
- */
-export function isAbsoluteWorkspacePath(path: string): boolean {
-  return path.startsWith("/") || isWindowsStylePath(path);
 }
 
 /**
