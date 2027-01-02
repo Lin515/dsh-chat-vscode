@@ -46,6 +46,9 @@
 本扩展当前对齐到哪一版、以及每条兼容代码的登记与退役期限，见 `docs/dsh-compat.md`。
 读下面任何一节时先扫一眼这张清单。
 
+- **会话永久删除**（0.4.1-alpha.2）：`workspace/follow` 的 `baseline` 和 `replace` 在 `value.capabilities.sessionDelete` 声明当前 Host 是否支持删除。`workspace/deleteSession` 接收 `{request: {sessionId}}`，返回 `{deletedSessionIds}`，目标在前，其后是关联的子代理和侧聊。它与归档不同，不应对失败请求改用本地文件删除。
+  `session/delete-unsupported` 表示存储不支持，`workspace/session-delete-busy` 表示会话仍被占用；`workspace/session-delete-failed` 可能只完成部分删除，`details.remainingSessionIds` 是**仍存在**的成员。
+  `api-session/removed` 表示该会话已不存在；仅释放 Agent 且历史仍在时，改发 `api-session/added`，摘要中 `agentAvailable`、`running` 均为 `false`。旧版的 `removed` 也可表示释放，不能一概当成永久删除。
 - **工作区文件按显式主机与绝对路径寻址**（0.4.0-alpha.2）：六个 `workspaceFiles` RPC
   （`list` / `stat` / `read` / `readBytes` / `search` / `changes`）的第二参数由平铺 `path`
   改为 `location: WorkspaceLocation`（`{path: string; hostId?: string}`）。`location.path`
@@ -883,8 +886,7 @@ export type SessionControlFrame =
 ```
 
 `WorkspaceArchiveSessionRequest = {sessionId}`，`WorkspaceArchiveValue = {archivedSessionIds: readonly SessionId[]}`（`⟨P⟩\dsh-api-workspace-controller\lib\types\types.d.ts`）。
-**注意：seam 没有删除会话的 API**——日志文件只增不减（`⟨P⟩\dsh-session-persistence-jsonl\README.md`「Nothing deletes session files」）。
-（恢复归档的端点晚于本摘录，见上面的「后续版本的契约变更」。）
+本摘录版本只有归档。恢复归档和永久删除见「后续版本的契约变更」。
 
 工作区状态流 `workspace/follow`（`WorkspaceFollowFrame`，`@deepseek-ai/dsh-api-workspace-controller` 0.2.1-rc.2）承载本扩展要的两样历史列表判据：**工作区注册表**（`WorkspaceBaseline.items`，每条 `{workspaceId, path, sessionIds}`，是「这条会话属于哪个工作区」的来源；`session/list` 不带 workspaceId）与**已归档会话集合**。每代以一个 `baseline` 开场，其后是增量：`upsert{workspace}` / `remove{workspaceId}` / `order{workspaceIds}` / `archived{archivedSessionIds}` / `pinned{pinnedSessionIds}` / `replace{value}`；`archived` 每次都是**完整集合**（`session/list` 不分归档与否，归档过滤在客户端做）。
 

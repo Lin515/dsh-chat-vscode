@@ -143,6 +143,7 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 - 会话已选定远端执行主机时，支持主机路由的 DSH 可从该主机只读打开文件、加载消息中的图片。主机离线、未授权或服务端不支持时，不会改读本机同名文件。
 - 可从会话具体节点分支，分支标题带「分支: 」前缀。
 - 点击回答下方的书签图标即可收藏该回答，再点一次取消。有收藏时顶栏会出现书签按钮，点击后列出本对话的收藏，选择一条可跳回原文；也可从「更多操作 → 收藏」打开。历史对话列表会用小书签标出有收藏的对话。收藏只保存在本机 VS Code 中，删除对话时一并清除。
+- 删除单条或多条对话时，请在 3 秒内再次点击原删除按钮确认。在支持永久删除的 DSH 上，删除对话也会删除关联的子代理和侧聊历史，以及向已删对话投递的定时任务。此操作无法撤销。若要保留历史，请使用归档。
 - 有子代理时点击标题可展开顶层会话与多层子代理树，切换任意层级；标题后显示当前会话的子代理数，一次性子代理只读，可继续子代理支持续聊。
 - 后台任务抽屉分两个分区：**自动化任务**（显示频率、下次运行与当前状态，可展开看执行记录）与**后台任务**（bash / pwsh 等，可展开看实时输出）。自动化任务支持手动创建（名称、指令、运行时间、投递目标）、修改名称 / 指令 / 目标 / 运行时间、暂停与恢复、立即运行（需确认：会向目标会话投递一次，可能消耗模型 token，且不改变原计划时刻）与删除，并可切换「本会话 / 全部任务」两种视图查看所有会话的任务。抽屉里有后台任务在跑、或还有待执行的自动化任务时，顶栏那颗入口按钮会亮起（有任务真的在跑时还会呼吸；只是排着时不闪）。
 - 轨迹提供账本、时间线与详情检查器。
@@ -205,6 +206,8 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 启用官方语音朗读且服务就绪时，可从回答末尾开始或停止朗读，远端 DSH 也支持。启用官方推理翻译后，展开思考行会按 DSH 配置的提供方和语言翻译，仍可查看原文。若使用云端提供方，录音或文字由 DSH 按其设置交给该提供方处理。
 
 工具行可展开查看输入输出、结果、专用卡片或结构化 diff，运行时显示耗时。编辑行有 diff 时由 diff 承担正文，无 diff 时保留通用输入输出，失败、中断或尚无预览的未完成编辑也保留参数，轨迹入口保留。审批、问卷和计划审阅有专属卡片；问卷可放弃整组回答。未被图片、菜单或编辑操作消费的 `Esc` 停止当前轮；队列非空时会按原序重发待发消息。
+
+当 DSH 返回图片搜索结果时，展开工具行可查看图片网格并访问来源页。收起的读图、搜图和程序调用行也可显示缩略图；悬停可放大，单击可查看原图或访问搜索来源页。网络缩略图会直接从图片站点加载。
 
 工作步骤跟随 DSH 通用设置中的「工作步骤展示」「工作步骤收起时机」「收起后显示的回复」（`ui-chat.transcriptView` / `ui-chat.collapseTiming` / `ui-chat.foldedReplies`）。展示分简洁、标准、详细、完全展开四档：简洁 / 标准 / 详细把已完成轮次的过程收在带分隔线的整轮控件后，并按档位显示过程组头、运行中实时详情或已结算思考预览；详细在运行中直接平铺过程行；完全展开不折叠整轮、不分组，并始终展开程序调用行。收起时机可选回答结束后或下次有新消息时（最新交互段保持运行中的展开 / 平铺呈现，直到下一次普通输入）；收起后显示的回复可选全部回复或仅最终回答（阶段回复随过程收起，只保留最终回答）。未保存偏好时按官方默认：Desktop 用标准、Web 用详细，回答结束后收起，显示全部回复。
 
@@ -382,6 +385,7 @@ Actual connection state, configuration values and whether this window may contro
 - If a session has a remote execution host, DSH servers that support host routing can open files read-only and load images in messages from that host. If the host is offline, access is denied, or the server lacks support, the extension never substitutes a local file with the same path.
 - You can branch from a specific session node; branch titles have a “Branch: ” prefix.
 - Select the bookmark icon below a reply to bookmark it, and select it again to remove the bookmark. Once a chat has bookmarks, a bookmark button appears in the top bar; it lists that chat's bookmarks, and selecting one takes you back to the reply. You can also open the list from **More Actions → Bookmarks**. Chats with bookmarks show a small bookmark icon in chat history. Bookmarks are stored only in VS Code on this machine and are removed when the chat is deleted.
+- To delete one or more chats, click the same delete button again within 3 seconds to confirm. On DSH hosts that support permanent deletion, deleting a chat also deletes its subagent and side chat histories and scheduled tasks that deliver to the deleted chats. This cannot be undone. Archive the chat instead to keep its history.
 - Click the title when subagents exist to expand the top-level session and the multi-level subagent tree and switch across any level; the count after the title shows how many subagents the current session has. One-shot agents are read-only, continuable agents support follow-up chat.
 - The jobs drawer has two sections: **Scheduled tasks** (frequency, next run and current state, with expandable execution records) and **Background jobs** (bash / pwsh and similar jobs, with expandable live output). Scheduled tasks can be created manually (name, instruction, run time, delivery target), renamed, re-instructed, retargeted or rescheduled, paused and resumed, run once now (with a confirmation: it delivers to the target conversation immediately, may consume model tokens, and does not change the scheduled occurrence) and deleted; a "This session / All tasks" switch shows tasks across sessions. The header button lights up while a background job is running or a scheduled task is pending; it pulses only while something is actually running, not just scheduled.
 - Trajectory provides a ledger, timeline and inspector.
@@ -444,6 +448,8 @@ In local VS Code desktop windows, when the connected DSH host enables official v
 When official read-aloud is enabled and ready, the reply-end button starts or stops playback, including for remote DSH connections. If official reasoning translation is enabled, expanding a reasoning row translates it with the provider and language configured in DSH; the original remains available. If a cloud provider is configured, DSH sends the audio or text to that provider for processing.
 
 Expand tool rows to view inputs and outputs, results, dedicated cards or structured diffs; running tools show elapsed time. Edit rows with a diff use the diff as their body, while rows without a diff keep generic input/output; failed, interrupted or unfinished edits without a preview also keep their arguments, and the trajectory entry remains available. Approvals, questionnaires and plan reviews have dedicated cards, and a questionnaire can be abandoned as a group. An `Esc` not consumed by an image, menu or edit stops the turn; queued messages are then resent in their original order.
+
+When DSH returns image search results, expand the tool row to browse the image grid and open source pages. Collapsed image reads, searches and program calls can also show thumbnails. Hover to preview an image, or click to view it or visit its source page. Web thumbnails load directly from image sites.
 
 Work details follow DSH's General settings for Work details, Collapse work details and Replies after collapse (`ui-chat.transcriptView` / `ui-chat.collapseTiming` / `ui-chat.foldedReplies`). Compact, Standard and Detailed fold a completed turn's process behind the ruled turn control and show process group headers, live task detail or settled reasoning previews according to the mode; Detailed keeps a running turn flat; Verbose never folds the turn or groups process rows and always expands program-call rows. Collapse timing can fold after the answer or on the next new message (the latest exchange keeps its running, expanded or flat presentation until the next ordinary input); Replies after collapse can keep all replies or only the final answer (intermediate replies fold with the process). Without a saved preference the official defaults apply: Standard for Desktop, Detailed for Web, collapse after the answer, keep all replies.
 

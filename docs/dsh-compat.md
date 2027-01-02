@@ -147,7 +147,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 - 基准**单调向前**：它之前的官方版本不需要核对（从最早的 tag 补起会把二十多个历史版本变成待办）。
   要看两个历史版本之间的差异，用 `npm run dsh:diff -- <旧版本> <新版本>`。
 
-本扩展当前对齐：DSH `0.4.1-alpha.1`（npm alpha，非 latest；2026-12-31 核对）。<!-- dsh-compat:baseline -->
+本扩展当前对齐：DSH `0.4.1-alpha.2`（npm alpha，非 latest；2027-01-02 核对）。<!-- dsh-compat:baseline -->
 
 DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特有的管理面；本基准的官方实现中没有可直接调用的对应接口，核对范围与结论见[控制面板](<design-control-panel.md>)「官方复用核对」。
 
