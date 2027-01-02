@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { SessionAdapter } from "../src/dsh/adapter";
 import { DshApiError, type DshClient } from "../src/dsh/client";
-import { allowsVoiceInput, OfficialMedia, readingPlan, speechCatalog, translationLimits } from "../src/dsh/mediaFeatures";
+import { OfficialMedia, readingPlan, speechCatalog, translationLimits } from "../src/dsh/mediaFeatures";
 import { captureMicrophoneProcess, createVoiceLevelMeter, encodeMicrophoneWave, MicrophoneUnavailable, type NativeRecordingOptions } from "../src/dsh/nativeMicrophone";
 import { VOICE_LEVEL_BATCH_LIMIT, type MediaFrame, type MediaRequest } from "../src/shared/mediaFeatures";
 import { readingTarget } from "../src/shared/readingTarget";
@@ -39,13 +39,6 @@ assert.equal(speechCatalog({ ...speech, maxAudioBytes: 32044 })?.capture?.maxSec
 assert.equal(translationLimits({ ...limits, maxTextChars: 0 }), undefined);
 assert.equal(readingPlan({ ...plan, segments: [{ start: 3, end: 4 }, { start: 2, end: 9 }] }), undefined);
 assert.deepEqual(readingPlan({ ...plan, segments: [] }), { ...plan, segments: [] });
-assert.equal(allowsVoiceInput("internal", "http://127.0.0.1:6001"), true);
-assert.equal(allowsVoiceInput("desktop", "https://127.0.0.1:6001"), true);
-assert.equal(allowsVoiceInput("external", "https://127.0.0.1:6001"), true);
-for (const url of ["http://localhost:6001", "http://127.0.0.2", "https://[::1]", "https://127.0.0.1.example.org", "https://127.0.0.1@192.168.0.1", "broken"]) {
-  assert.equal(allowsVoiceInput("external", url), false, url);
-}
-
 const adapter = new SessionAdapter(() => {});
 adapter.applyEvent({ type: "turn/start", data: { turn: 1 }, time: 1, seq: 1 });
 adapter.applyEvent({ type: "assistant/message", data: { turn: 1, step: 1, message: {
@@ -228,17 +221,87 @@ assert.ok(!frames.some((frame) => frame.type === "media/translated" && frame.id 
 const closingEpoch = media.snapshot().readAloudEpoch ?? 0;
 media.close();
 assert.deepEqual(JSON.parse(JSON.stringify(media.snapshot())), { readAloudEpoch: closingEpoch + 1 });
-const callsBeforeRemote = hits.length;
-media.connect(client, allowsVoiceInput("external", "https://example.org"));
+// 录音许可由控制器按非远程窗口、受支持平台与服务给来；这里只认它，不解析连接 URL。
+const speechStreamsBeforeDenied = streams.filter((stream) => stream.endpoint === "speech/follow").length;
+const callsBeforeDenied = hits.length;
+media.connect(client, false);
+await settle();
+streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
+assert.equal(media.snapshot().voice, undefined, "未给录音许可时不跟随语音目录");
+assert.equal(media.snapshot().readAloud, "ready", "朗读不依赖录音许可");
+assert.equal(media.snapshot().translation?.provider, "bing");
+media.handle("view", { type: "media/record", id: 15, selection: local });
+await settle();
+assert.deepEqual(frames.at(-1), { type: "media/recorded", id: 15, result: "failed" }, "未给许可时不启动录音");
+assert.ok(!hits.slice(callsBeforeDenied).some(({ endpoint }) => endpoint.startsWith("speech/")));
+assert.equal(streams.filter((stream) => stream.endpoint === "speech/follow").length, speechStreamsBeforeDenied, "未给许可时不建立语音观察流");
+assert.equal(recordings.length, 3);
+// 非回环地址同样可以录音：许可已经由控制器给出，连接 URL 不参与判定。
+const remoteClient = { ...client, baseUrl: "https://remote.example" };
+const streamsBeforeAllowed = streams.length;
+media.connect(remoteClient, true);
+await settle();
+const allowedSpeech = streams.slice(streamsBeforeAllowed).find((stream) => stream.endpoint === "speech/follow");
+assert.ok(allowedSpeech, "给出许可后即使是非回环地址也建立语音观察流");
+allowedSpeech.callbacks.onItem(speech);
+assert.deepEqual(media.snapshot().voice, { status: "ready", selection: local }, "服务目录就绪后才可录音");
+media.handle("view", { type: "media/record", id: 16, selection: local });
+assert.equal(recordings.length, 4, "非回环地址同样打开本机录音");
+assert.deepEqual(frames.at(-1), { type: "media/voiceStage", id: 16, stage: "recording" });
+media.cancelRecording("view");
+assert.equal(recordings[3].signal.aborted, true, "取消沿用本次录音的作废句柄");
+await settle();
+assert.deepEqual(frames.at(-1), { type: "media/cancelled", id: 16 });
+media.connect(client, false);
 await settle();
 streams.findLast((stream) => stream.endpoint === "readAloud/follow")!.callbacks.onItem({ state: "ready" });
 assert.equal(media.snapshot().voice, undefined);
 assert.equal(media.snapshot().readAloud, "ready");
-assert.equal(media.snapshot().translation?.provider, "bing");
-media.handle("view", { type: "media/record", id: 15, selection: local });
-await settle();
-assert.ok(!hits.slice(callsBeforeRemote).some(({ endpoint }) => endpoint.startsWith("speech/")));
-assert.equal(recordings.length, 3);
+
+// 控制器的录音开关：只看非远程窗口与受支持平台，连接目标与 URL 不参与；服务就绪由 OfficialMedia 判定。
+{
+  const { ChatController } = await import("../src/dsh/controller");
+  const vscode = await import("vscode");
+  const originalRemoteName = vscode.env.remoteName;
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const seen: { voice: boolean; baseUrl: string | undefined; target: unknown }[] = [];
+  const run = async (remoteName: string | undefined, platform: string, baseUrl: string, target: unknown) => {
+    Object.assign(vscode.env, { remoteName });
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    const client = { baseUrl };
+    const controller = Object.create(ChatController.prototype) as Record<string, unknown>;
+    Object.assign(controller, {
+      client, target,
+      media: { connect(connected: { baseUrl?: string }, voice: boolean) { seen.push({ voice, baseUrl: connected.baseUrl, target }); } },
+      trajectoryResults: { resume() {} },
+      followRetryTimers: new Map(), followRetries: new Map(), scopes: new Map(), jobWatches: new Map(),
+      restoreHints: new Map(), readyViews: new Set(),
+      invalidateSubagentCatalogs() {}, openScopeFollow() {}, openScopeJobs() {}, closeFollowRetry() {},
+      closeJobWatch() {}, openJobWatch() {}, replayHeldToScope() {}, activeCatalogs: () => [],
+      readGoalActivation() {}, openControlStream() {}, openEventsStream() {}, openWorkspaceStream() {},
+      loadAgentPresets: async () => {}, loadPermissionCatalog: async () => {}, refreshWorkspace() {},
+      refreshSessions: async () => {}, adoptBlankForUnboundViews: async () => {},
+    });
+    await (ChatController.prototype as unknown as { onConnected(): Promise<void> }).onConnected.call(controller);
+    return seen.at(-1);
+  };
+  try {
+    for (const [remoteName, platform, expected] of [
+      [undefined, "win32", true], [undefined, "darwin", true], [undefined, "linux", true],
+      ["ssh-remote", "win32", false], ["wsl", "linux", false], [undefined, "aix", false],
+    ] as const) {
+      const result = await run(remoteName, platform, "https://remote.example", { kind: "external" });
+      assert.equal(result?.voice, expected, `${remoteName ?? "本地窗口"}/${platform} 的录音许可`);
+      assert.equal(result?.baseUrl, "https://remote.example", "非回环地址同样进入媒体连接，不按 URL 拒绝");
+    }
+    for (const target of [{ kind: "internal" }, { kind: "desktop" }]) {
+      assert.equal((await run(undefined, "win32", "https://remote.example", target))?.voice, true);
+    }
+  } finally {
+    Object.assign(vscode.env, { remoteName: originalRemoteName });
+    Object.defineProperty(process, "platform", originalPlatform);
+  }
+}
 
 // 真正的 Reader 经 Webview IPC 适配向宿主取计划和片段；测试只代替 PCM 设备和 DSH。
 const readers = new Set<(frame: MediaFrame) => void>();

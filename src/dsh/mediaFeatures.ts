@@ -1,6 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { DshApiError, endpointRemoved, type DshClient } from "./client";
-import type { DshTarget } from "./connectTarget";
 import type { MediaFeatures, MediaFrame, MediaRequest, VoiceSelection } from "../shared/mediaFeatures";
 import { canRecord, selectedProvider } from "../vendor/media/guidance";
 import type { ReadingPlan, ReadingTarget, SynthesisFailureCode } from "../vendor/media/reader";
@@ -28,16 +27,6 @@ const integer = (n: unknown, min: number, max = Number.MAX_SAFE_INTEGER): n is n
   typeof n === "number" && Number.isSafeInteger(n) && n >= min && n <= max;
 const word = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= 256;
 const language = (s: unknown): s is string => typeof s === "string" && /^[a-z]{2,8}(?:-[a-z\d]{1,8})*$/i.test(s);
-
-/** 外部模式仅允许明确指定 IPv4 本机回环的连接；不靠 DNS 或其它文件能力的判据放行。 */
-export function allowsVoiceInput(target: DshTarget | undefined, baseUrl: string): boolean {
-  if (target === "internal" || target === "desktop") return true;
-  if (target !== "external") return false;
-  try {
-    const { protocol, hostname } = new URL(baseUrl);
-    return (protocol === "http:" || protocol === "https:") && hostname === "127.0.0.1";
-  } catch { return false; }
-}
 
 export function speechCatalog(value: unknown): { voice: NonNullable<MediaFeatures["voice"]>; capture?: Capture } | undefined {
   const { providers, selection: selectedPreference, maxAudioBytes, maxDurationSeconds } = record(value);

@@ -159,7 +159,7 @@ import {
 import { SelectionContext, type SelectionSubmission } from "./selectionContext";
 import { presetMatchCandidates, presetMetadata } from "../webview/presetDisplay";
 import { resolveForVsCode } from "./hostText";
-import { allowsVoiceInput, OfficialMedia } from "./mediaFeatures";
+import { OfficialMedia } from "./mediaFeatures";
 import { recordDesktopMicrophone } from "./nativeMicrophone";
 import {
   DEFAULT_COLLAPSE_TIMING,
@@ -5850,8 +5850,7 @@ export class ChatController implements vscode.Disposable {
   private async onConnected(): Promise<void> {
     this.invalidateSubagentCatalogs();
     if (this.client) {
-      this.media?.connect(this.client, !vscode.env.remoteName && ["win32", "darwin", "linux"].includes(process.platform)
-        && allowsVoiceInput(this.target?.kind, this.client.baseUrl));
+      this.media?.connect(this.client, !vscode.env.remoteName && ["win32", "darwin", "linux"].includes(process.platform));
       this.trajectoryResults.resume(this.client, (viewId) => this.viewSessions.get(viewId));
     }
     // socket 重建后长活流都要重开：每个打开的域重新跟随（适配器整个重建，

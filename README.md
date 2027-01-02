@@ -201,9 +201,9 @@ npm run package  # Releases/dsh-chat-<version>.vsix
 
 ### 生成与交互
 
-在本机 VS Code 桌面版中，连接的 DSH 启用官方语音输入后，点击输入框的麦克风可用系统默认麦克风录音。点击「停止并识别」提交录音，或按 `Esc` 取消。每次录音使用开始时 DSH 选定的提供方和语言；若使用云端识别，麦克风按钮会提示。识别结果不会自动发送：草稿未改动时插入开录位置，否则保留结果供手动插入。Windows 使用系统录音组件；macOS 和 Linux 需要安装 FFmpeg 并使其在 VS Code 的 `PATH` 中可用（分别使用 AVFoundation 和 ALSA）。外部 DSH 仅在地址为 `127.0.0.1` 时提供语音输入。
+在本机 VS Code 桌面版中，连接的 DSH 启用官方语音输入后，点击输入框的麦克风可用系统默认麦克风录音。点击「停止并识别」提交录音，或按 `Esc` 取消。每次录音使用开始时 DSH 选定的提供方和语言；若使用云端识别，麦克风按钮会提示。识别结果不会自动发送：草稿未改动时插入开录位置，否则保留结果供手动插入。Windows 使用系统录音组件；macOS 和 Linux 需要安装 FFmpeg 并使其在 VS Code 的 `PATH` 中可用（分别使用 AVFoundation 和 ALSA）。录音能力不按外部地址区分；VS Code 远程窗口（Remote-SSH / WSL / 容器）不开放本机录音设备。
 
-启用官方语音朗读且服务就绪时，可从回答末尾开始或停止朗读，远端 DSH 也支持。启用官方推理翻译后，展开思考行会按 DSH 配置的提供方和语言翻译，仍可查看原文。若使用云端提供方，录音或文字由 DSH 按其设置交给该提供方处理。
+启用官方语音朗读且服务就绪时，可从回答末尾开始或停止朗读。启用官方推理翻译后，展开思考行会按 DSH 配置的提供方和语言翻译，仍可查看原文。若使用云端提供方，录音或文字由 DSH 按其设置交给该提供方处理。
 
 工具行可展开查看输入输出、结果、专用卡片或结构化 diff，运行时显示耗时。编辑行有 diff 时由 diff 承担正文，无 diff 时保留通用输入输出，失败、中断或尚无预览的未完成编辑也保留参数，轨迹入口保留。审批、问卷和计划审阅有专属卡片；问卷可放弃整组回答。未被图片、菜单或编辑操作消费的 `Esc` 停止当前轮；队列非空时会按原序重发待发消息。
 
@@ -443,9 +443,9 @@ Run **DSH: Special Settings** from the Command Palette or choose **Special Setti
 
 ### Generation and interaction
 
-In local VS Code desktop windows, when the connected DSH host enables official voice input, click the microphone in the composer to record from your system default microphone. Click **Stop and transcribe** to submit the recording, or press `Esc` to cancel. Each recording uses the provider and language DSH selected at the start; the microphone button indicates when transcription uses the cloud. The transcript is never sent as a message. It goes into the draft at the original cursor position if the draft is unchanged; otherwise, you can insert it manually. Windows uses a system recorder. On macOS and Linux, FFmpeg must be available on VS Code's `PATH` (with AVFoundation or ALSA, respectively). External DSH connections offer voice input only at `127.0.0.1`.
+In local VS Code desktop windows, when the connected DSH host enables official voice input, click the microphone in the composer to record from your system default microphone. Click **Stop and transcribe** to submit the recording, or press `Esc` to cancel. Each recording uses the provider and language DSH selected at the start; the microphone button indicates when transcription uses the cloud. The transcript is never sent as a message. It goes into the draft at the original cursor position if the draft is unchanged; otherwise, you can insert it manually. Windows uses a system recorder. On macOS and Linux, FFmpeg must be available on VS Code's `PATH` (with AVFoundation or ALSA, respectively). Recording does not depend on the external address; VS Code remote windows (Remote-SSH / WSL / containers) do not grant access to local recording devices.
 
-When official read-aloud is enabled and ready, the reply-end button starts or stops playback, including for remote DSH connections. If official reasoning translation is enabled, expanding a reasoning row translates it with the provider and language configured in DSH; the original remains available. If a cloud provider is configured, DSH sends the audio or text to that provider for processing.
+When official read-aloud is enabled and ready, the reply-end button starts or stops playback. If official reasoning translation is enabled, expanding a reasoning row translates it with the provider and language configured in DSH; the original remains available. If a cloud provider is configured, DSH sends the audio or text to that provider for processing.
 
 Expand tool rows to view inputs and outputs, results, dedicated cards or structured diffs; running tools show elapsed time. Edit rows with a diff use the diff as their body, while rows without a diff keep generic input/output; failed, interrupted or unfinished edits without a preview also keep their arguments, and the trajectory entry remains available. Approvals, questionnaires and plan reviews have dedicated cards, and a questionnaire can be abandoned as a group. An `Esc` not consumed by an image, menu or edit stops the turn; queued messages are then resent in their original order.
 
