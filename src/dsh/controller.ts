@@ -657,8 +657,11 @@ function deletedSessionIdsFromValue(value: unknown): string[] | undefined {
   return out;
 }
 
+/** 通过形状校验的 `api-session/added` 摘要：列表行与实时账本共用同一份字段。 */
+type AddedSessionSummary = SessionSummaryWire & { agentAvailable: boolean; running: boolean };
+
 /** `api-session/added` 的 `[SessionSummary]`：只收列表会用到的字段，必填形状不对整帧丢弃。 */
-function sessionSummaryFromAdded(value: unknown): (SessionSummaryWire & { agentAvailable: boolean; running: boolean }) | undefined {
+function sessionSummaryFromAdded(value: unknown): AddedSessionSummary | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const row = value as Record<string, unknown>;
   if (typeof row.sessionId !== "string" || row.sessionId.trim().length === 0) return undefined;
@@ -1753,6 +1756,12 @@ export class ChatController implements vscode.Disposable {
   private subagentListAppliedSeq = 0;
   /** 每份在途完整列表各记一组等待期间有实时更新的 id，所有子代理账本共用。 */
   private readonly subagentListLiveIds = new Set<Set<string>>();
+  /**
+   * 每份在途 `refreshSessions` 各记一组等待期间收到 `api-session/added` 的会话 id。
+   * 这些 id 的列表行、cwd / 预设 / 标题与 running 以已落下的实时状态为准，旧列表不覆盖；
+   * 与刷新同寿命（采纳、失败或换线即移除），后续权威列表不再受保护。
+   */
+  private readonly sessionListAddedIds = new Set<Set<string>>();
   /**
    * 子代理会话的**标题**账本（`childSessionId → 会话标题`）：目录行缺 label 时的显示名兜底。
    *
@@ -5834,6 +5843,7 @@ export class ChatController implements vscode.Disposable {
       if (!this.isChildTitle(id, scope)) scope.projections.forget("title");
     }
     this.subagentListLiveIds.clear();
+    this.sessionListAddedIds.clear();
     this.subagentTitlesInflight = undefined;
     this.subagentTimings.clear();
     this.subagentTimingCuts.clear();
@@ -6191,6 +6201,7 @@ export class ChatController implements vscode.Disposable {
     // ready 会在历史候选为空时回退到 sessions。两份行和在途响应都不能跨客户端复用。
     const listsChanged = this.sessions?.length > 0 || this.historySessions?.length > 0;
     if (this.client) this.subagentOrderGeneration += 1;
+    this.sessionListAddedIds.clear();
     this.sessionTitles?.clear();
     this.sessions = [];
     this.historySessions = [];
@@ -7039,6 +7050,8 @@ export class ChatController implements vscode.Disposable {
    */
   async refreshSessions(round?: ConnectionRound): Promise<void> {
     if (!this.client) return;
+    const addedIds = new Set<string>();
+    this.sessionListAddedIds.add(addedIds);
     try {
       const { value, applied, generation, requestSeq, activityChanges, timingChanges } =
         await this.listSessionsForSubagentOrder(this.client);
@@ -7055,12 +7068,18 @@ export class ChatController implements vscode.Disposable {
         for (const id of this.removedSessionIds) if (!listed.has(id)) this.removedSessionIds.delete(id);
         items = items.filter(item => !this.removedSessionIds.has(item.sessionId));
       }
+      // 请求发出后收到 added 的会话以实时行与账本为准：这份列表还停在旧快照，不能拿它重建这些 id。
+      if (addedIds.size) items = items.filter((item) => !addedIds.has(item.sessionId));
       // **权威 cwd 账本**：从**原始行**整份重建（任何可见性过滤之前）。子代理会话被
       // `visibleSessionRows` 全局藏掉、不进 `this.sessions`，但它的 cwd 是权威事实——
       // 窗口切进子代理页时「当前会话的 cwd」还要靠它（见 `sessionCwds` 与 `viewCwd`）。
       const cwds = new Map<string, string>();
       for (const item of items) {
         if (typeof item.cwd === "string" && item.cwd) cwds.set(item.sessionId, item.cwd);
+      }
+      for (const id of addedIds) {
+        const cwd = this.sessionCwds.get(id);
+        if (cwd !== undefined) cwds.set(id, cwd);
       }
       this.sessionCwds = cwds;
       // **权威预设账本**：与 cwd 同一份原始行（`agentPreset` 投影的 wire 值），同样整份
@@ -7070,6 +7089,10 @@ export class ChatController implements vscode.Disposable {
       for (const item of items) {
         const value = item.projections?.values?.agentPreset;
         if (typeof value === "string" && value) presets.set(item.sessionId, value);
+      }
+      for (const id of addedIds) {
+        const preset = this.sessionPresets.get(id);
+        if (preset !== undefined) presets.set(id, preset);
       }
       this.sessionPresets = presets;
       // 子代理显示名的**标题账本**：同一份原始行顺带收下（workflow 派发的子代理没有
@@ -7106,13 +7129,24 @@ export class ChatController implements vscode.Disposable {
         .filter((item) => !this.isSessionOmitted(item.sessionId));
       const listIds = new Set(listRows.map((item) => item.sessionId));
       for (const item of items) {
-        if (!listIds.has(item.sessionId)) this.sessionTitles.delete(item.sessionId);
+        if (!listIds.has(item.sessionId) && !addedIds.has(item.sessionId)) this.sessionTitles.delete(item.sessionId);
       }
       for (const id of this.sessionTitles.keys()) {
         // 刚打开但还没出现在列表里的会话可保留到域回收。
-        if (!listIds.has(id) && !this.scopes.has(id)) this.sessionTitles.delete(id);
+        if (!listIds.has(id) && !this.scopes.has(id) && !addedIds.has(id)) this.sessionTitles.delete(id);
       }
       const all = listRows.map((item) => this.toSessionView(item, requestSeq));
+      // 在途期间 added 已落好的行（新建 / 释放 / 后续实时更新）原样并入，其余行仍用这份列表。
+      if (addedIds.size) {
+        const present = new Set(all.map((item) => item.id));
+        for (const rows of [this.historySessions, this.sessions]) {
+          for (const row of rows) {
+            if (!addedIds.has(row.id) || present.has(row.id)) continue;
+            all.push(row);
+            present.add(row.id);
+          }
+        }
+      }
       // 本地 blank 位（`engagedSessions`）在这里**收敛**（见它的字段注释）：服务端自己
       // 已经把这条翻成不空、或它已经不在列表里，本地这一位就没有留下的理由——它只负责
       // 顶住两次拉取之间的空档。判据用**服务端那一行**，不是折过之后的行。
@@ -7176,6 +7210,8 @@ export class ChatController implements vscode.Disposable {
       // 否则初始化结束仍会把连接标成 connected。其他后台刷新不传 round，继续容错。
       if (round && error instanceof DshTlsError) throw error;
       this.log(`[sessions] 列表获取失败：${this.describeError(error)}`);
+    } finally {
+      this.sessionListAddedIds.delete(addedIds);
     }
   }
 
@@ -7237,6 +7273,8 @@ export class ChatController implements vscode.Disposable {
     if (this.deletedSessionIds.has(id)) return true;
     this.removedSessionIds.delete(id);
     if (summary.origin === "side") return true;
+    // 在途刷新发出时还没有这条摘要：记下 id，采纳旧列表时保留这里已经落好的实时状态。
+    for (const added of this.sessionListAddedIds) added.add(id);
     const running = summary.agentAvailable && summary.running;
     const preset = summary.projections?.values?.agentPreset;
     if (typeof preset === "string" && preset) this.sessionPresets.set(id, preset);
