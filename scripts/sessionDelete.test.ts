@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DshApiError, DshClient } from "../src/dsh/client";
 import { loadBookmarks, writeBookmark } from "../src/dsh/bookmarkStore";
+import type { Attachment } from "../src/shared/chat";
 import { nativeErrors, resetWarnings, warningCalls } from "./vscodeTestStub";
 
 // 旧版本机删除会按家目录拼 `~/.dsh/sessions`：把家目录换到自建空目录，绝不碰真实会话。
@@ -101,6 +102,7 @@ function fakeClient(seed: Row[]) {
   const rows = seed.map((item) => ({ ...item }));
   const calls: string[] = [];
   const deleteCalls: string[] = [];
+  const uploadCalls: { sessionId: string; name: string }[] = [];
   let listCalls = 0;
   let deleteImpl: (sessionId: string) => Promise<unknown> = async (sessionId) => {
     const at = rows.findIndex((item) => item.sessionId === sessionId);
@@ -108,15 +110,33 @@ function fakeClient(seed: Row[]) {
     rows.splice(at, 1);
     return { deletedSessionIds: [sessionId] };
   };
+  let uploadImpl = async (
+    _sessionId: string,
+    bytes: Uint8Array,
+    name: string,
+  ): Promise<{ receiptId: string; file: { attachmentId: string; name: string; bytes: number } }> => ({
+    receiptId: `rcpt-${name}`,
+    file: { attachmentId: `sha256:${name}`, name, bytes: bytes.byteLength },
+  });
   return {
     rows,
     calls,
     deleteCalls,
+    uploadCalls,
     get listCalls() {
       return listCalls;
     },
     setDelete(impl: (sessionId: string) => Promise<unknown>) {
       deleteImpl = impl;
+    },
+    setUpload(
+      impl: (
+        sessionId: string,
+        bytes: Uint8Array,
+        name: string,
+      ) => Promise<{ receiptId: string; file: { attachmentId: string; name: string; bytes: number } }>,
+    ) {
+      uploadImpl = impl;
     },
     async listSessions() {
       listCalls += 1;
@@ -127,6 +147,11 @@ function fakeClient(seed: Row[]) {
       deleteCalls.push(sessionId);
       calls.push(`delete:${sessionId}`);
       return await deleteImpl(sessionId);
+    },
+    async uploadFile(sessionId: string, bytes: Uint8Array, name: string) {
+      uploadCalls.push({ sessionId, name });
+      calls.push(`upload:${name}`);
+      return await uploadImpl(sessionId, bytes, name);
     },
     async request(method: string) {
       calls.push(method);
@@ -201,6 +226,17 @@ interface Internals {
   deleteSession(sessionId: string): Promise<void>;
   openSession(viewId: string, sessionId: string): Promise<void>;
   bindView(viewId: string): void;
+  drafts: Map<string, string>;
+  pendingMessages: Map<string, { requestId: string; status: "sending" | "failed" }[]>;
+  attachments: {
+    list(key: string | undefined): readonly Attachment[];
+    add(key: string, attachments: readonly Attachment[]): void;
+    detach(key: string, requestId: string): readonly Attachment[] | undefined;
+    release(key: string): void;
+    lease(requestId: string): readonly Attachment[] | undefined;
+    start(key: string, id: string, sessionId: string | undefined, source: { kind: "bytes"; bytes: Uint8Array }): void;
+    releaseLease(requestId: string): void;
+  };
 }
 
 interface Harness {
@@ -271,6 +307,34 @@ async function setup(
 }
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+const fileAttachment = (name: string): Attachment => ({
+  id: `att:${name}`,
+  kind: "file",
+  name,
+  path: join(tmpdir(), name),
+});
+
+const echoEntry = (requestId: string, status: "sending" | "failed") => ({
+  requestId,
+  ts: 1,
+  text: requestId,
+  attachments: [],
+  status,
+  ...(status === "failed" ? { error: "@sendFailed:stub" } : {}),
+});
+
+/** 把某一枚草稿附件移进提交租约（模拟提交已发生、回显仍引用租约里的活条目）。 */
+function leaseFor(h: Harness, key: string, requestId: string, name: string): void {
+  h.c.attachments.add(key, [fileAttachment(name)]);
+  assert.ok(h.c.attachments.detach(key, requestId), `${requestId}: 前置提交租约存在`);
+}
 
 function resetReports(): void {
   resetWarnings();
@@ -828,7 +892,134 @@ console.log("  unknown / none / legacy 外部回环：拒绝删除且不碰本�
   assert.ok(!h.c.sessions.some((item) => item.id === ROOT), "请求完成后会话离开列表");
   await h.c.deleteSession(ROOT);
   assert.strictEqual(h.client.deleteCalls.length, 1, "成功后再点已不存在的会话也不重复请求");
-  console.log("  同会话连点：只发一次请求 ✓");
+console.log("  同会话连点：只发一次请求 ✓");
+}
+
+// ---------- 十一、删除会话键上的草稿 / 附件 / 已终结回显租约，保留在飞提交与其它会话 ----------
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(OTHER)], { capability: "server" });
+  h.c.drafts.set(ROOT, "删除会话键上的残留草稿");
+  h.c.drafts.set(OTHER, "未删会话草稿");
+  leaseFor(h, ROOT, "echo-failed", "failed.txt");
+  leaseFor(h, ROOT, "echo-sending", "sending.txt");
+  h.c.pendingMessages.set(ROOT, [
+    echoEntry("echo-failed", "failed"),
+    echoEntry("echo-sending", "sending"),
+  ]);
+  h.c.attachments.add(ROOT, [fileAttachment("draft.txt")]);
+  leaseFor(h, OTHER, "echo-other", "other-failed.txt");
+  h.c.pendingMessages.set(OTHER, [echoEntry("echo-other", "failed")]);
+  h.c.attachments.add(OTHER, [fileAttachment("other-draft.txt")]);
+
+  const gate = deferred<{
+    receiptId: string;
+    file: { attachmentId: string; name: string; bytes: number };
+  }>();
+  h.client.setUpload(() => gate.promise);
+  h.c.attachments.add(ROOT, [fileAttachment("late.txt")]);
+  h.c.attachments.start(ROOT, "att:late.txt", ROOT, { kind: "bytes", bytes: new Uint8Array([1, 2, 3]) });
+  await tick();
+  assert.strictEqual(h.client.uploadCalls.length, 1, "前置：删除前已有一轮在飞上传");
+
+  await h.c.deleteSession(ROOT);
+  assert.strictEqual(h.c.drafts.has(ROOT), false, "删除会话键上的草稿一并清掉");
+  assert.strictEqual(h.c.attachments.list(ROOT).length, 0, "删除会话键上的可见附件草稿一并释放");
+  assert.strictEqual(h.c.attachments.lease("echo-failed"), undefined, "已终结失败回显的附件租约释放");
+  assert.ok(h.c.attachments.lease("echo-sending"), "在飞提交的附件租约不被误释放");
+  assert.deepStrictEqual(
+    (h.c.pendingMessages.get(ROOT) ?? []).map((echo) => echo.requestId),
+    ["echo-sending"],
+    "已终结回显清掉，在飞回显保留",
+  );
+  assert.strictEqual(h.c.drafts.get(OTHER), "未删会话草稿", "未删会话的草稿保留");
+  assert.deepStrictEqual(
+    h.c.attachments.list(OTHER).map((attachment) => attachment.name),
+    ["other-draft.txt"],
+    "未删会话的附件草稿保留",
+  );
+  assert.ok(h.c.attachments.lease("echo-other"), "未删会话的失败回显租约保留");
+  assert.deepStrictEqual(
+    (h.c.pendingMessages.get(OTHER) ?? []).map((echo) => echo.requestId),
+    ["echo-other"],
+    "未删会话的回显保留",
+  );
+
+  gate.resolve({
+    receiptId: "late",
+    file: { attachmentId: "sha256:late.txt", name: "late.txt", bytes: 3 },
+  });
+  await tick();
+  await tick();
+  assert.strictEqual(h.c.attachments.list(ROOT).length, 0, "迟到上传不复活已删会话的附件草稿");
+  assert.strictEqual(
+    h.state.map.has("attachmentTarget:sha256:late.txt"),
+    false,
+    "迟到上传不记已删会话附件的本机目标",
+  );
+  console.log("  删除会话键残留：清理草稿 / 附件 / 已终结回显租约，保留在飞提交与其它会话 ✓");
+}
+
+// ---------- 十二、其他窗口删除时，已打开窗口的草稿与附件搬回窗口键 ----------
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(OTHER)], { capability: "server" });
+  h.c.bindView("v2");
+  await h.c.openSession("v2", ROOT);
+  assert.strictEqual(h.c.viewSessions.get("v2"), ROOT, "前置：窗口停在待删会话上");
+  leaseFor(h, ROOT, "view-failed", "view-failed.txt");
+  h.c.pendingMessages.set(ROOT, [echoEntry("view-failed", "failed")]);
+  h.c.drafts.set(ROOT, "已打开窗口尚未发送的草稿");
+  h.c.attachments.add(ROOT, [fileAttachment("moved.txt")]);
+
+  await emit(h, "api-session/removed", [ROOT]);
+  assert.notStrictEqual(h.c.viewSessions.get("v2"), ROOT, "视图解绑");
+  assert.strictEqual(h.c.drafts.has(ROOT), false, "已删会话键上不留草稿副本");
+  assert.strictEqual(h.c.drafts.get("v2"), "已打开窗口尚未发送的草稿", "草稿搬回窗口键并保留");
+  assert.strictEqual(h.c.attachments.list(ROOT).length, 0, "已删会话键上不留附件副本");
+  assert.deepStrictEqual(
+    h.c.attachments.list("v2").map((attachment) => attachment.name),
+    ["moved.txt"],
+    "附件草稿搬回窗口键并保留",
+  );
+  assert.strictEqual(h.c.attachments.lease("view-failed"), undefined, "已终结回显租约释放");
+  assert.strictEqual(h.c.pendingMessages.has(ROOT), false, "已终结回显随会话键清掉");
+  console.log("  其他窗口删除：窗口草稿与附件搬回窗口键，不随会话键回收 ✓");
+}
+
+// ---------- 十三、旧版本机删除同样释放会话键上的草稿 / 附件 / 已终结回显租约 ----------
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(OTHER)], { capability: "legacy", target: "internal" });
+  h.c.drafts.set(ROOT, "旧版待删草稿");
+  h.c.drafts.set(OTHER, "旧版未删草稿");
+  leaseFor(h, ROOT, "legacy-failed", "legacy-failed.txt");
+  leaseFor(h, ROOT, "legacy-sending", "legacy-sending.txt");
+  h.c.pendingMessages.set(ROOT, [
+    echoEntry("legacy-failed", "failed"),
+    echoEntry("legacy-sending", "sending"),
+  ]);
+  h.c.attachments.add(ROOT, [fileAttachment("legacy-draft.txt")]);
+  h.c.attachments.add(OTHER, [fileAttachment("legacy-other.txt")]);
+  await h.c.deleteSession(ROOT);
+  assert.ok(h.c.deletedSessionIds.has(ROOT), "旧版仍写持久删除集合");
+  assert.ok(!h.c.removedSessionIds.has(ROOT), "旧版不写仅本连接隐藏集合");
+  assert.strictEqual(h.c.drafts.has(ROOT), false, "旧版删除清掉会话键上的草稿");
+  assert.strictEqual(h.c.drafts.get(OTHER), "旧版未删草稿", "旧版不动未删会话草稿");
+  assert.strictEqual(h.c.attachments.list(ROOT).length, 0, "旧版删除释放会话键上的附件草稿");
+  assert.deepStrictEqual(
+    h.c.attachments.list(OTHER).map((attachment) => attachment.name),
+    ["legacy-other.txt"],
+    "旧版不动未删会话附件",
+  );
+  assert.strictEqual(h.c.attachments.lease("legacy-failed"), undefined, "旧版释放已终结回显租约");
+  assert.ok(h.c.attachments.lease("legacy-sending"), "旧版保留在飞提交租约");
+  assert.deepStrictEqual(
+    (h.c.pendingMessages.get(ROOT) ?? []).map((echo) => echo.requestId),
+    ["legacy-sending"],
+    "旧版清掉已终结回显、保留在飞回显",
+  );
+  console.log("  旧版本机删除：同样清理会话键残留，保留在飞提交与其它会话 ✓");
 }
 
 console.log("\nsessionDelete: all assertions passed");

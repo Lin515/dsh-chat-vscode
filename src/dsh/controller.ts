@@ -7927,6 +7927,7 @@ export class ChatController implements vscode.Disposable {
       this.archivedSessionIds.delete(id);
       // 只在本连接内记住：下一次权威列表不再列出它即退掉，绝不写 globalState 删除黑名单。
       this.removedSessionIds.add(id);
+      this.forgetDeletedSessionKey(id);
       this.sessionCwds.delete(id);
       this.sessionPresets.delete(id);
       this.sessionTitles.delete(id);
@@ -7956,6 +7957,33 @@ export class ChatController implements vscode.Disposable {
       }
     }
   }
+
+  /**
+   * 清理已删会话键上残留的本机草稿、附件与回显租约（官方删除与旧版本机删除共用）。
+   *
+   * 只处理会话键自身：已打开窗口在调用前解绑时已把草稿搬到窗口键（见 `detachView`），
+   * 其他会话的键不受影响。回显里仍处于 `sending` 的是在飞提交，保留给它的回执路径
+   * 收场；只有已经终结的 `failed` 回显才释放各自持有的附件租约。
+   */
+  private forgetDeletedSessionKey(sessionId: string): void {
+    this.drafts.delete(sessionId);
+    // 可见草稿的回收由账本取消在飞上传并释放暂存字节；提交租约按 requestId 另记，
+    // 下面只释放已终结回显持有的那些，在飞提交的租约保留。
+    this.attachments.release(sessionId);
+    const echoes = this.pendingMessages.get(sessionId);
+    if (!echoes) return;
+    const live: PendingMessageView[] = [];
+    for (const echo of echoes) {
+      if (echo.status === "failed") {
+        this.attachments.releaseLease(echo.requestId);
+        continue;
+      }
+      live.push(echo);
+    }
+    if (live.length) this.pendingMessages.set(sessionId, live);
+    else this.pendingMessages.delete(sessionId);
+  }
+
   /** 旧端没有永久删除接口。清除本机日志后，持久过滤仍驻留在旧端内存中的记录。 */
   private async deleteSessionLegacyLocal(sessionId: string): Promise<void> {
     // 会话 id 来自服务端；拼目录前先验证纯目录名，findSessionDir 再验证路径包含关系。
@@ -7979,6 +8007,7 @@ export class ChatController implements vscode.Disposable {
     this.sessions = this.sessions.filter((s) => s.id !== sessionId);
     this.historySessions = this.historySessions.filter((s) => s.id !== sessionId);
     this.rememberDeleted(sessionId);
+    this.forgetDeletedSessionKey(sessionId);
     // 删掉的会话在未读账上也不该留一条：`deletedSessionIds` 让它从列表里永远消失（连归档
     // 列表都不进），那条旗标就成了永远不会被清掉的死重量（真机 globalState 里见过实例）。
     this.setSessionUnread(sessionId, false);
