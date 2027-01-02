@@ -1049,6 +1049,37 @@ interface DirectoryTarget {
   desktop: ReturnType<typeof directoryDesktopTarget>;
 }
 
+/**
+ * 一组在途列表各自的「等待期间有实时更新」id 集合：列表开始时 `begin()` 登记一份，
+ * 实时证据经 `mark()` 记入每一份仍在途的集合，列表收尾用 `release()` 摘掉；换线或
+ * 整代作废用 `clear()`。哪些 id 算实时证据、这些 id 如何保护业务账本由调用方决定。
+ */
+class InFlightIdSets {
+  private readonly live = new Set<Set<string>>();
+  /** 已登记、尚未收尾的在途列表份数。 */
+  get size(): number {
+    return this.live.size;
+  }
+  /** 登记一份在途列表，返回它专属的 id 集合。 */
+  begin(): Set<string> {
+    const ids = new Set<string>();
+    this.live.add(ids);
+    return ids;
+  }
+  /** 把一次实时更新记入每一份仍在途的列表。 */
+  mark(id: string): void {
+    for (const ids of this.live) ids.add(id);
+  }
+  /** 摘掉一份已收尾的列表，后续权威列表不再受它保护。 */
+  release(ids: Set<string>): void {
+    this.live.delete(ids);
+  }
+  /** 整体作废所有在途列表的保护。 */
+  clear(): void {
+    this.live.clear();
+  }
+}
+
 /** 服务器 → webview 的会话内容总控。 */
 export class ChatController implements vscode.Disposable {
   /**
@@ -1755,13 +1786,13 @@ export class ChatController implements vscode.Disposable {
   private subagentListSeq = 0;
   private subagentListAppliedSeq = 0;
   /** 每份在途完整列表各记一组等待期间有实时更新的 id，所有子代理账本共用。 */
-  private readonly subagentListLiveIds = new Set<Set<string>>();
+  private readonly subagentListLiveIds = new InFlightIdSets();
   /**
    * 每份在途 `refreshSessions` 各记一组等待期间收到 `api-session/added` 的会话 id。
    * 这些 id 的列表行、cwd / 预设 / 标题与 running 以已落下的实时状态为准，旧列表不覆盖；
    * 与刷新同寿命（采纳、失败或换线即移除），后续权威列表不再受保护。
    */
-  private readonly sessionListAddedIds = new Set<Set<string>>();
+  private readonly sessionListAddedIds = new InFlightIdSets();
   /**
    * 子代理会话的**标题**账本（`childSessionId → 会话标题`）：目录行缺 label 时的显示名兜底。
    *
@@ -7050,8 +7081,7 @@ export class ChatController implements vscode.Disposable {
    */
   async refreshSessions(round?: ConnectionRound): Promise<void> {
     if (!this.client) return;
-    const addedIds = new Set<string>();
-    this.sessionListAddedIds.add(addedIds);
+    const addedIds = this.sessionListAddedIds.begin();
     try {
       const { value, applied, generation, requestSeq, activityChanges, timingChanges } =
         await this.listSessionsForSubagentOrder(this.client);
@@ -7069,6 +7099,13 @@ export class ChatController implements vscode.Disposable {
       }
       // 在重建任何账本之前排除已删行和请求发出后已有实时摘要的旧行。
       const items = raw.filter(item => !this.isSessionOmitted(item.sessionId) && !addedIds.has(item.sessionId));
+      // 在途期间 added 已落下的 cwd / 预设以实时账本为准，旧列表快照不覆盖。
+      const mergeAddedLive = <T>(target: Map<string, T>, live: Map<string, T>): void => {
+        for (const id of addedIds) {
+          const value = live.get(id);
+          if (value !== undefined) target.set(id, value);
+        }
+      };
       // **权威 cwd 账本**：从**原始行**整份重建（任何可见性过滤之前）。子代理会话被
       // `visibleSessionRows` 全局藏掉、不进 `this.sessions`，但它的 cwd 是权威事实——
       // 窗口切进子代理页时「当前会话的 cwd」还要靠它（见 `sessionCwds` 与 `viewCwd`）。
@@ -7076,10 +7113,7 @@ export class ChatController implements vscode.Disposable {
       for (const item of items) {
         if (typeof item.cwd === "string" && item.cwd) cwds.set(item.sessionId, item.cwd);
       }
-      for (const id of addedIds) {
-        const cwd = this.sessionCwds.get(id);
-        if (cwd !== undefined) cwds.set(id, cwd);
-      }
+      mergeAddedLive(cwds, this.sessionCwds);
       this.sessionCwds = cwds;
       // **权威预设账本**：与 cwd 同一份原始行（`agentPreset` 投影的 wire 值），同样整份
       // 重建。只收非空字符串：能力缺失（部署没装预设注册表）时那个键根本不在，别记一个
@@ -7089,10 +7123,7 @@ export class ChatController implements vscode.Disposable {
         const value = item.projections?.values?.agentPreset;
         if (typeof value === "string" && value) presets.set(item.sessionId, value);
       }
-      for (const id of addedIds) {
-        const preset = this.sessionPresets.get(id);
-        if (preset !== undefined) presets.set(id, preset);
-      }
+      mergeAddedLive(presets, this.sessionPresets);
       this.sessionPresets = presets;
       // 子代理显示名的**标题账本**：同一份原始行顺带收下（workflow 派发的子代理没有
       // 描述符 label，目录里只拿得到会话 id，见 `subagentTitles`）。变化在列表整份
@@ -7200,7 +7231,7 @@ export class ChatController implements vscode.Disposable {
       if (round && error instanceof DshTlsError) throw error;
       this.log(`[sessions] 列表获取失败：${this.describeError(error)}`);
     } finally {
-      this.sessionListAddedIds.delete(addedIds);
+      this.sessionListAddedIds.release(addedIds);
     }
   }
 
@@ -7266,7 +7297,7 @@ export class ChatController implements vscode.Disposable {
     const current = summary.origin === "subagent" ? undefined : this.sessionRow(id);
     const cwd = current?.cwd ?? summary.cwd;
     if (cwd || summary.origin === "subagent") {
-      for (const added of this.sessionListAddedIds) added.add(id);
+      this.sessionListAddedIds.mark(id);
     }
     const running = summary.agentAvailable && summary.running;
     const preset = summary.projections?.values?.agentPreset;
@@ -11480,7 +11511,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 实时目录、状态、计时和用户消息保护同一份生命周期；并发列表的返回值不算实时证据。 */
   private noteSubagentLiveEvidence(childSessionId: string): void {
-    for (const live of this.subagentListLiveIds) live.add(childSessionId);
+    this.subagentListLiveIds.mark(childSessionId);
   }
 
   /**
@@ -12128,8 +12159,7 @@ export class ChatController implements vscode.Disposable {
   private async listSessionsForSubagentOrder(client: DshClient) {
     const generation = this.subagentOrderGeneration;
     const requestSeq = (this.subagentListSeq += 1);
-    const live = new Set<string>();
-    this.subagentListLiveIds.add(live);
+    const live = this.subagentListLiveIds.begin();
     try {
       const value = await client.listSessions();
       const items = (value.items ?? []).filter(item => !this.isSessionOmitted(item.sessionId));
@@ -12154,7 +12184,7 @@ export class ChatController implements vscode.Disposable {
       }
       return { value, generation, requestSeq, activityChanges, timingChanges, applied };
     } finally {
-      this.subagentListLiveIds.delete(live);
+      this.subagentListLiveIds.release(live);
     }
   }
 
