@@ -406,10 +406,12 @@ console.log("sessionList: 窗口级收窄（有 cwd 跟随、空态按未分组�
 // ---------- 4. 结构不变量：控制器必须走这两个函数，不能自己写过滤 ----------
 {
   const controller = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
+  const refreshStart = controller.indexOf("async refreshSessions(");
+  const refresh = controller.slice(refreshStart, controller.indexOf("\n  private ", refreshStart));
+  const omitted = refresh.indexOf("!this.isSessionOmitted(item.sessionId)");
   assert.ok(
-    controller.includes("const listRows = visibleSessionRows(items)") &&
-      controller.includes("items = items.filter(item => !this.removedSessionIds.has(item.sessionId))"),
-    "refreshSessions 必须用 visibleSessionRows 过滤子代理（判据在 sessionList.ts 里注释着）",
+    omitted >= 0 && refresh.indexOf("visibleSessionRows(items)") > omitted,
+    "refreshSessions 必须先按共享判据排除新旧已删记录，再用 visibleSessionRows 过滤子代理",
   );
   assert.ok(
     controller.includes("this.currentWorkspaceViews(allViews)") &&
