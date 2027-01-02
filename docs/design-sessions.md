@@ -137,11 +137,11 @@ VS Code 的根是候选目录，不是 DSH 的环境清单。打开、移除或�
 - **选择集跟随当前列表**：搜索改变可见行、切视图换一份列表、归档 / 恢复 / 删除后行消失，看不见的选中项都要退掉（`pruneSelection`）——留着就是看不见却会被批量操作命中的幽灵选择。切视图保留形态本身（用户切过去多半接着挑），只清选择。
 - **「全选」是翻转**：还没全选就选中全部，已经全选就取消全部；作用范围是**当前可见且可选**的那些行（搜索是筛选、不是另一次选择）。
 - **删除确认**：单条和批量删除均在原按钮上确认。首次点击后按钮变红，行内或工具条显示提示，3 秒内再次点击才执行。切换删除方式、视图、范围或搜索词，以及目标不可选或批量选择变化时，撤销待确认状态。悬停提示区分旧版本机日志删除和官方永久删除，并说明永久删除无法恢复及关联删除范围。
-- **恢复归档**走 `workspace/unarchiveSession`（与归档同一个 `WorkspaceArchiveValue`）：本地先把 id 从 `archivedSessionIds` 退掉让列表立刻回到普通视图，权威值仍由 `workspace/follow` 的 `archived` 增量确认——与归档是同一条链路，不另设一套。
+- **恢复归档**走 `workspace/unarchiveSession`（与归档同一个 `WorkspaceArchiveValue`）：本地先把 id 从 `archivedSessionIds` 退掉让列表回到普通视图，权威值仍由 `workspace/follow` 的 `archived` 增量确认——与归档是同一条链路，不另设一套。
 - **批量归档**先核对选中集是否恰好由同一个工作区记账、且等于该工作区的全部未归档成员（`workspace/follow` 行的 `sessionIds` 减去权威归档集合）。满足时只发一次 `workspace/archiveAllSessions`（DSH 0.2.3-alpha.4 起），一次落盘归档该工作区的未归档会话；只选一部分、跨工作区、未分组或同目录存在多个工作区时仍逐条 `workspace/archiveSession`。缺端点、`workspace/sessions-active` 与 `workspace/not-found` 的写前拒绝退回逐条；其他结果未知的失败只报错，不重发。
 - 历史范围按会话创建目录筛选，不按 DSH 工作区：一个工作区的默认环境可以包含多个目录资源，会话归属只由注册表 `sessionIds` 决定，因此一次目录范围内的批量选择不一定是整个工作区，反之同目录也可能是多个工作区或含未分组会话（同名多工作区）。
-- 批量恢复与批量删除仍对选中项**逐条**发既有的单条消息（`unarchiveSession` / `deleteSession`），DSH 没有对应批量端点。单项与批量删除都通过 `sessionRow` 查找会话，包含旧列表未覆盖的其他根目录；逐条检查运行状态与窗口绑定。
-- 归档 / 恢复归档成功后的列表兜底刷新按同一批合并成一次 `session/list`（500ms 防抖计时器，换连接 / 停用清理）；权威归档集合仍由 `workspace/follow` 的 `archived` 帧确认。
+- 批量恢复与批量删除仍对选中项**逐条调用官方端点**（`workspace/unarchiveSession` / `workspace/deleteSession`），DSH 没有对应批量端点；批量恢复只合并为一条扩展 IPC `unarchiveSessions`，宿主收齐整批后再统一广播列表。单项与批量删除都通过 `sessionRow` 查找会话，包含旧列表未覆盖的其他根目录；逐条检查运行状态与窗口绑定。
+- 归档 / 恢复归档成功后的列表兜底刷新按同一批合并成一次 `session/list`（500ms 防抖计时器，换连接 / 停用清理）；权威归档集合仍由 `workspace/follow` 的 `archived` 帧确认。批量恢复期间归档帧只更新本地账本，整批结束后统一重发一次会话列表与子代理树；换连接丢弃迟到回执且不扣减新连接的批次状态。
 
 ## 永久删除与列表同步
 

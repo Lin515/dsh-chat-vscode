@@ -548,6 +548,11 @@ export type WebviewToHost =
   | { type: "archiveSessions"; sessionIds: string[] }
   /** 恢复归档会话（服务端 workspace/unarchiveSession：移回工作区分组）。 */
   | { type: "unarchiveSession"; sessionId: string }
+  /**
+   * 批量恢复归档：宿主对选中项逐条调用 `workspace/unarchiveSession`，
+   * 收齐整批后统一重发列表并合并兜底刷新。
+   */
+  | { type: "unarchiveSessions"; sessionIds: string[] }
   /** 用户确认删除；由宿主按当前连接能力决定删除路径。 */
   | { type: "deleteSession"; sessionId: string }
   /**

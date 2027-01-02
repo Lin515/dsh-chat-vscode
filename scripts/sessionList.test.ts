@@ -204,6 +204,10 @@ console.log("sessionList: 复制会话 ID 常驻且在归档左边 ✓");
     /onClick=\{archived \? restoreSelected : archiveSelected\}/.test(history),
     "多选工具条那颗按钮按视图在恢复 / 归档之间翻转",
   );
+  assert.ok(
+    /const restoreSelected = \(\) => \{[\s\S]{0,120}?post\(\{ type: "unarchiveSessions", sessionIds: visibleSelected \}\);/.test(history),
+    "批量恢复只发一条 unarchiveSessions，由宿主逐条调用官方端点并合并收批后的广播",
+  );
   // 批量删除的二次确认：与行内同一条时长常量，确认文案带影响条数
   assert.ok(
     /if \(!armed\) \{/.test(history) &&
@@ -238,6 +242,15 @@ console.log("sessionList: 复制会话 ID 常驻且在归档左边 ✓");
   assert.ok(
     /archivedSessionIds\.delete\(sessionId\)/.test(controller),
     "恢复后要把它从归档集合退掉（列表立刻回到普通视图），权威值仍由 workspace/follow 流确认",
+  );
+  assert.ok(
+    /\{ type: "unarchiveSessions"; sessionIds: string\[\] \}/.test(ipc),
+    "界面要能发批量恢复消息 unarchiveSessions（ipc.ts 的消息联合）",
+  );
+  assert.ok(
+    /case "unarchiveSessions":/.test(controller) &&
+      /private async unarchiveSessions\(sessionIds: unknown\)/.test(controller),
+    "控制器要有批量恢复分派与实现",
   );
 
   // 文案：条数必须真的进到确认文案里（中英各一份）

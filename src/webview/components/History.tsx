@@ -304,7 +304,7 @@ export function HistoryPanel({
   };
 
   const restoreSelected = () => {
-    for (const sessionId of visibleSelected) post({ type: "unarchiveSession", sessionId });
+    post({ type: "unarchiveSessions", sessionIds: visibleSelected });
     clearSelection();
   };
 

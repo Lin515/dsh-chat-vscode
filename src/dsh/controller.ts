@@ -1826,6 +1826,10 @@ export class ChatController implements vscode.Disposable {
   private subagentTitlesInflight: Promise<void> | undefined;
   /** 归档 / 恢复归档后的列表兜底刷新计时器：同一批只安排一次（见 `scheduleArchiveRefresh`）。 */
   private archiveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 批量恢复归档在途批数：期间 `archived` 帧只更新账本，收批后统一广播（见 `unarchiveSessions`）。 */
+  private restoreBatchDepth = 0;
+  /** 批量恢复期间是否有待统一广播的归档状态变化（含本地回执与 `archived` 帧）。 */
+  private restoreBatchDirty = false;
   /** 后台列表刷新合并状态；见 `refreshSessionsCoalesced`。 */
   private backgroundRefresh: CoalescedRefreshState | undefined;
   /**
@@ -6230,6 +6234,8 @@ export class ChatController implements vscode.Disposable {
     this.archiveAllSessionsAvailable = undefined;
     if (this.archiveRefreshTimer !== undefined) clearTimeout(this.archiveRefreshTimer);
     this.archiveRefreshTimer = undefined;
+    this.restoreBatchDepth = 0;
+    this.restoreBatchDirty = false;
     this.workspaceGeneration += 1;
     for (const [viewId, choice] of this.viewRootChoices ?? []) {
       if (choice.workspaceId) this.viewRootChoices.set(viewId, { kind: choice.kind, path: choice.path });
@@ -8059,6 +8065,57 @@ export class ChatController implements vscode.Disposable {
     } catch (error) {
       this.reportError(vscode.l10n.t("Failed to restore the session"), error);
     }
+  }
+
+  /**
+   * 批量恢复归档：DSH 没有批量恢复端点，仍对选中项逐条调用 `workspace/unarchiveSession`。
+   * 一条扩展 IPC 收齐整批，期间 `workspace/follow` 的归档增量只更新本地账本；整批结束后
+   * 统一重发一次会话列表与子代理树，并只安排一次兜底刷新，避免按条数放大本地广播和扫描。
+   */
+  private async unarchiveSessions(sessionIds: unknown): Promise<void> {
+    if (!Array.isArray(sessionIds) || !sessionIds.every((id): id is string =>
+      typeof id === "string" && id.trim().length > 0)) {
+      this.log("[sessions] 批量恢复归档请求形状不认识，整条拒绝");
+      return;
+    }
+    const ids = [...new Set(sessionIds)];
+    if (ids.length === 0) return;
+    const client = this.client;
+    if (!client) return;
+    const generation = this.connectionGeneration;
+    const sameConnection = () => client === this.client && generation === this.connectionGeneration;
+    this.restoreBatchDepth += 1;
+    try {
+      await Promise.all(ids.map(async (sessionId) => {
+        try {
+          await client.unarchiveSession(sessionId);
+          if (!sameConnection()) {
+            this.log(`[sessions] 迟到的 workspace/unarchiveSession 回执已丢弃（${sessionId}）`);
+            return;
+          }
+          this.archivedSessionIds.delete(sessionId);
+          this.restoreBatchDirty = true;
+        } catch (error) {
+          if (!sameConnection()) {
+            this.log(`[sessions] 迟到的 workspace/unarchiveSession 失败已丢弃（${sessionId}）`);
+            return;
+          }
+          this.reportError(vscode.l10n.t("Failed to restore the session"), error);
+        }
+      }));
+    } finally {
+      // 换连接时 adoptClient 已清空批次状态；旧批不得扣减新连接的计数。
+      if (sameConnection()) this.restoreBatchDepth = Math.max(0, this.restoreBatchDepth - 1);
+    }
+    if (!sameConnection()) {
+      if (this.restoreBatchDepth === 0) this.restoreBatchDirty = false;
+      return;
+    }
+    if (this.restoreBatchDepth > 0 || !this.restoreBatchDirty) return;
+    this.restoreBatchDirty = false;
+    this.emitSessionLists();
+    this.redeliverSubagentTrees();
+    this.scheduleArchiveRefresh();
   }
 
   /**
@@ -10703,6 +10760,8 @@ export class ChatController implements vscode.Disposable {
     }
     if (this.archiveRefreshTimer !== undefined) clearTimeout(this.archiveRefreshTimer);
     this.archiveRefreshTimer = undefined;
+    this.restoreBatchDepth = 0;
+    this.restoreBatchDirty = false;
     for (const scope of this.scopes.values()) {
       scope.followHandle?.cancel();
       scope.followHandle = undefined;
@@ -11111,6 +11170,11 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     if (!archivedChanged) return;
+    if (this.restoreBatchDepth > 0) {
+      // 批量恢复在途：归档帧仍先更新权威账本，整批结束后只广播一次最终列表。
+      this.restoreBatchDirty = true;
+      return;
+    }
     this.emitSessionLists();
     // 归档集合变了也要重推树：否则标题清单 / 计数停在归档前的节点上
     this.redeliverSubagentTrees();
@@ -13833,6 +13897,10 @@ export class ChatController implements vscode.Disposable {
 
       case "unarchiveSession":
         await this.unarchiveSession(message.sessionId);
+        break;
+
+      case "unarchiveSessions":
+        await this.unarchiveSessions(message.sessionIds);
         break;
 
       case "deleteSession":
@@ -19279,6 +19347,8 @@ export class ChatController implements vscode.Disposable {
     this.workspaceMembershipListeners?.clear();
     if (this.archiveRefreshTimer !== undefined) clearTimeout(this.archiveRefreshTimer);
     this.archiveRefreshTimer = undefined;
+    this.restoreBatchDepth = 0;
+    this.restoreBatchDirty = false;
   }
 }
 

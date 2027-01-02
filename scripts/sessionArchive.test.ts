@@ -83,21 +83,27 @@ function fakeClient(seed: Row[]) {
   const calls: string[] = [];
   const archiveCalls: string[] = [];
   const archiveAllCalls: string[] = [];
+  const unarchiveCalls: string[] = [];
   let listCalls = 0;
   let archiveAllImpl: (workspaceId: string) => Promise<unknown> = async () => ({
     archivedSessionIds: [],
     newlyArchivedSessionIds: [],
   });
+  let unarchiveImpl: (sessionId: string) => Promise<unknown> = async () => ({ archivedSessionIds: [] });
   return {
     rows,
     calls,
     archiveCalls,
     archiveAllCalls,
+    unarchiveCalls,
     get listCalls() {
       return listCalls;
     },
     setArchiveAll(impl: (workspaceId: string) => Promise<unknown>) {
       archiveAllImpl = impl;
+    },
+    setUnarchive(impl: (sessionId: string) => Promise<unknown>) {
+      unarchiveImpl = impl;
     },
     async listSessions() {
       listCalls += 1;
@@ -115,8 +121,9 @@ function fakeClient(seed: Row[]) {
       return await archiveAllImpl(workspaceId);
     },
     async unarchiveSession(sessionId: string) {
+      unarchiveCalls.push(sessionId);
       calls.push(`unarchive:${sessionId}`);
-      return { archivedSessionIds: [] };
+      return await unarchiveImpl(sessionId);
     },
     async request(method: string) {
       calls.push(method);
@@ -169,6 +176,8 @@ interface Internals {
   subagentSettlementsPending: Set<string>;
   subagentIndex: Map<string, unknown>;
   archiveAllSessionsAvailable: boolean | undefined;
+  bindView(viewId: string): void;
+  onWorkspaceFrame(frame: unknown): void;
   refreshSessions(): Promise<void>;
   handle(message: Record<string, unknown>, viewId: string): Promise<void>;
   adoptClient(client: unknown): void;
@@ -180,6 +189,7 @@ interface Harness {
   c: Internals;
   client: ReturnType<typeof fakeClient>;
   state: ReturnType<typeof fakeMemento>;
+  frames: { target: string; frame: Record<string, unknown> }[];
 }
 
 async function setup(
@@ -195,6 +205,12 @@ async function setup(
     workspaceState as never,
     { delete: async () => undefined, get: async () => undefined, store: async () => undefined } as never,
   );
+  const frames: { target: string; frame: Record<string, unknown> }[] = [];
+  (
+    controller as unknown as {
+      subscribe(listener: (target: string, frame: Record<string, unknown>) => void): unknown;
+    }
+  ).subscribe((target, frame) => frames.push({ target, frame }));
   const c = controller as unknown as Internals;
   const client = fakeClient(seed);
   c.client = client;
@@ -205,8 +221,9 @@ async function setup(
     sessionIds: [...item.sessionIds],
   }));
   c.archivedSessionIds = new Set(options.archived ?? []);
+  c.bindView("v1");
   await c.refreshSessions();
-  return { c, client, state };
+  return { c, client, state, frames };
 }
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -440,6 +457,118 @@ function resetReports(): void {
   await sleep(620);
   assert.strictEqual(h.client.listCalls, listBefore + 1, "多次归档 / 恢复只补一次 session/list");
   console.log("  归档刷新合并为一次 ✓");
+}
+
+const sessionListFrames = (h: Harness): number =>
+  h.frames.filter(({ frame }) => frame.type === "sessions").length;
+
+// ---------- 八、批量恢复归档：逐条 RPC、整批一次广播与兜底刷新 ----------
+{
+  resetReports();
+  const h = await setup([row("a1", CWD_A), row("a2", CWD_A)], {
+    workspaces: [{ workspaceId: WS_A, path: CWD_A, sessionIds: ["a1", "a2"] }],
+    archived: ["a1", "a2"],
+  });
+  await tick();
+  const framesBefore = sessionListFrames(h);
+  const listBefore = h.client.listCalls;
+  const gates = new Map<string, () => void>();
+  h.client.setUnarchive((sessionId) => new Promise((resolve) => {
+    gates.set(sessionId, () => resolve({ archivedSessionIds: [] }));
+  }));
+  const pending = h.c.handle({ type: "unarchiveSessions", sessionIds: ["a1", "a2", "a1"] }, "v1");
+  await tick();
+  assert.deepStrictEqual([...gates.keys()].sort(), ["a1", "a2"], "去重后逐条调用官方恢复端点");
+  h.c.onWorkspaceFrame({ type: "archived", archivedSessionIds: ["a2"] });
+  h.c.onWorkspaceFrame({ type: "archived", archivedSessionIds: [] });
+  await tick();
+  assert.strictEqual(sessionListFrames(h), framesBefore, "批量恢复在途：归档帧只更新账本，不逐帧广播");
+  assert.strictEqual(h.c.archivedSessionIds.size, 0, "前置：权威归档集合同步到空");
+  gates.get("a1")!();
+  gates.get("a2")!();
+  await pending;
+  await tick();
+  assert.strictEqual(sessionListFrames(h), framesBefore + 1, "收批后只重发一次会话列表");
+  assert.deepStrictEqual([...h.c.archivedSessionIds], [], "本地归档集合保持为空");
+  assert.strictEqual(h.client.listCalls, listBefore, "兜底刷新尚未到期");
+  await sleep(620);
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "整批只补一次 session/list");
+  console.log("  批量恢复：逐条 RPC、整批一次广播与兜底刷新 ✓");
+}
+
+// 部分失败：成功项退掉、失败项保留，仍只在收批后广播一次并报失败。
+{
+  resetReports();
+  const h = await setup([row("a1", CWD_A), row("a2", CWD_A), row("a3", CWD_A)], {
+    workspaces: [{ workspaceId: WS_A, path: CWD_A, sessionIds: ["a1", "a2", "a3"] }],
+    archived: ["a1", "a2", "a3"],
+  });
+  await tick();
+  const framesBefore = sessionListFrames(h);
+  const listBefore = h.client.listCalls;
+  h.client.setUnarchive(async (sessionId) => {
+    if (sessionId === "a2") throw new Error("restore failed");
+    return { archivedSessionIds: [] };
+  });
+  await h.c.handle({ type: "unarchiveSessions", sessionIds: ["a1", "a2", "a3"] }, "v1");
+  assert.deepStrictEqual([...h.c.archivedSessionIds], ["a2"], "成功项退出归档集合，失败项保留");
+  assert.strictEqual(
+    nativeErrors.filter((line) => line.startsWith("Failed to restore the session")).length,
+    1,
+    "失败项各报一次恢复失败",
+  );
+  assert.strictEqual(sessionListFrames(h), framesBefore + 1, "部分失败也只在收批后广播一次");
+  await sleep(620);
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "部分失败整批只补一次 session/list");
+  console.log("  批量恢复部分失败：成功项生效、失败项保留、只广播一次 ✓");
+}
+
+// 请求形状校验：空集与坏成员整条拒绝，不发 RPC、不改归档账本。
+{
+  resetReports();
+  const h = await setup([row("a1", CWD_A)], {
+    workspaces: [{ workspaceId: WS_A, path: CWD_A, sessionIds: ["a1"] }],
+    archived: ["a1"],
+  });
+  await tick();
+  const framesBefore = sessionListFrames(h);
+  await h.c.handle({ type: "unarchiveSessions", sessionIds: [] }, "v1");
+  await h.c.handle({ type: "unarchiveSessions", sessionIds: "a1" }, "v1");
+  await h.c.handle({ type: "unarchiveSessions", sessionIds: ["a1", 7] }, "v1");
+  await h.c.handle({ type: "unarchiveSessions", sessionIds: ["   "] }, "v1");
+  assert.strictEqual(h.client.unarchiveCalls.length, 0, "空集与坏形状不发恢复请求");
+  assert.strictEqual(h.c.archivedSessionIds.has("a1"), true, "坏形状不改本地归档集合");
+  assert.strictEqual(sessionListFrames(h), framesBefore, "坏形状不广播列表");
+  console.log("  批量恢复请求形状：空集 / 坏成员整条拒绝 ✓");
+}
+
+// 换连接：迟到的批量恢复回执不写新连接的归档集合，也不安排新连接的刷新。
+{
+  resetReports();
+  const h = await setup([row("a1", CWD_A)], {
+    workspaces: [{ workspaceId: WS_A, path: CWD_A, sessionIds: ["a1"] }],
+    archived: ["a1"],
+  });
+  await tick();
+  const gate = deferred<unknown>();
+  h.client.setUnarchive(() => gate.promise);
+  const pending = h.c.handle({ type: "unarchiveSessions", sessionIds: ["a1"] }, "v1");
+  await tick();
+  const next = fakeClient([row("a1", CWD_A)]);
+  h.c.adoptClient(next as never);
+  h.c.connection = "connected";
+  h.c.workspaces = [{ workspaceId: WS_A, path: CWD_A, sessionIds: ["a1"] }];
+  h.c.archivedSessionIds = new Set(["a1"]);
+  await h.c.refreshSessions();
+  const nextListBefore = next.listCalls;
+  gate.resolve({ archivedSessionIds: [] });
+  await pending;
+  await sleep(620);
+  assert.strictEqual(h.c.archivedSessionIds.has("a1"), true, "迟到成功不得写新连接的归档集合");
+  assert.deepStrictEqual(next.unarchiveCalls, [], "迟到成功不转发给新连接");
+  assert.strictEqual(next.listCalls, nextListBefore, "迟到成功不安排新连接的兜底刷新");
+  assert.strictEqual(nativeErrors.length, 0, "迟到成功不报错");
+  console.log("  批量恢复换连接：迟到回执隔离 ✓");
 }
 
 console.log("sessionArchive.test: ok");
