@@ -276,6 +276,8 @@ const entries = {
   "build/session-list-scope.test.mjs": "scripts/sessionListScope.test.ts",
   // 历史列表的多选（可选判据 / 选择集跟随列表 / 全选翻转）：必须登记，否则 npm test 静默不跑
   "build/session-selection.test.mjs": "scripts/sessionSelection.test.ts",
+  // 会话永久删除与列表增删事件（真控制器 + offline stub）：必须登记，否则 npm test 静默不跑
+  "build/session-delete.test.mjs": "scripts/sessionDelete.test.ts",
   "build/process-registry.test.mjs": "scripts/processRegistry.test.ts",
   "build/config-changes.test.mjs": "scripts/configChanges.test.ts",
   "build/footnotes.test.mjs": "scripts/footnotes.test.ts",

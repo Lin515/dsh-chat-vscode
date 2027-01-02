@@ -220,6 +220,8 @@ DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特�
 | 旧 Host 的 `workspaceFiles/stat` 非普通文件详情缺少 `details.kind` | 缺 `workspace-file/not-regular-file` 的 `details.kind` 的旧 Host（版本未核实，按能力判定） | `src/dsh/controller.ts` 的 `directoryTargetOf`（悬停 `resolveFileLinks`、`openFile` 与 `revealPath` 共用） | 2026-12-27 | 2027-02-27 | 新 Host 直接以 `kind: "directory"` 证明目录；只有缺详情时在确认的本机连接上用宿主目录检查补判，非回环外部连接只凭 Host 目录证据交 Host，不探测本机同名路径。详情为 `symlink` 时在本机执行世界解析到目录是现行有意行为，不属于这条旧版兼容，到期不应删除 |
 | 旧版模式目录、可见性与内置文案 | ≤ 0.4.0-rc.2 | `src/dsh/projections.ts` 的 `agentPresetsFromList`、`src/dsh/controller.ts` 的 `applyChatPreference`、`src/webview/presetDisplay.ts` | 2026-12-30 | 2027-02-28 | 旧版缺少传统模式目录字段和 `ui-agent-preset` 设置，仍按 `ui-settings.enabled` 控制选择；保留旧版内置 `cordis` 及改名前文案。新版以 Host 提供的可选项与历史元数据为准 |
 | 旧会话模式配置名 | ≤ 0.4.0-rc.2 保存的配置 | `src/webview/presetDisplay.ts` 的 `presetMatchCandidates`、`src/dsh/controller.ts` 的 `configuredAgentPreset` | 2026-12-30 | 2027-02-28 | 新旧中英显示名均可匹配，避免升级后把旧显示名误作 ID。移除前须确认用户配置迁移；历史 `cordis` 的实际声明和自定义同名优先级仍由 Host 解析 |
+| `COMPAT: legacy-session-delete` 旧版本机会话删除 | ≤ 0.4.1-alpha.1 | `src/dsh/controller.ts` 的 `sessionDeleteMode`、`deleteSessionLegacyLocal` | 2027-01-02 | 2027-03-02 | 能力分流：仅完整基线无 `capabilities` 且连接内部或桌面端时，校验目录后删除本机日志。退役时移除本机删除及其能力分流；保留共用两击确认、运行与查看保护、请求不重发和历史已删记录过滤 |
+| `COMPAT: legacy-session-delete-confirm` 旧版本机删除提示 | ≤ 0.4.1-alpha.1 | `src/webview/components/History.tsx` 的 `HistoryPanel` | 2027-01-02 | 2027-03-02 | 仅 `local` 提示删除本机日志。退役时移除本机删除入口及其提示文案；保留官方永久删除提示、单条与批量共用的两击确认及计时器 |
 <!-- dsh-compat:layers:end -->
 
 登记之外还有几条仍然有效的口径（来自核对时的取舍，不随上述条目到期）：

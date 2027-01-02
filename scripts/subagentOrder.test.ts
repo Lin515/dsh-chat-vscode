@@ -99,6 +99,10 @@ const fakeClient = (state: { items: SummaryRow[] }) => ({
     return { items: state.items };
   },
   async archiveSession() {},
+  async deleteSession(sessionId: string) {
+    // 官方删除后旧列表仍可能残留该行：保留它，验证账本不被残留行 / 迟到 status 复活。
+    return { deletedSessionIds: [sessionId] };
+  },
   async request(method: string) {
     if (method === "commands/list") return [];
     return undefined;
@@ -179,12 +183,15 @@ function makeDriver(state: { items: SummaryRow[] }) {
     teardownStreams(): void;
     archiveSession(sessionId: string): Promise<void>;
     deleteSession(sessionId: string): Promise<void>;
+    /** 当前连接确认走官方服务端删除（不是未知代际）。 */
+    sessionDeleteCapability: string;
     onWorkspaceFrame(frame: unknown): void;
     sessions: { id: string; running: boolean }[];
     findSessionDir(sessionId: string): undefined;
   };
   internals.client = fakeClient(state) as never;
   internals.connection = "connected";
+  internals.sessionDeleteCapability = "server";
   let seq = 100;
   return {
     frames,

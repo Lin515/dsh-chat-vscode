@@ -1994,14 +1994,15 @@ export const MESSAGES = {
   archiveList: { zh: "归档列表", en: "Archived sessions" },
   deleteSession: { zh: "删除（删除本地日志文件）", en: "Delete (remove local log files)" },
   deleteSessionConfirm: { zh: "再次点击确认删除", en: "Click again to confirm" },
+  deleteSessionServer: {
+    zh: "永久删除会话，无法恢复。关联的子智能体会话、侧边对话以及向已删会话投递的定时任务也会一并删除。",
+    en: "Permanently delete sessions. This cannot be undone. Associated subagent sessions, side conversations, and scheduled tasks that deliver to the deleted sessions will also be deleted.",
+  },
   noArchivedSessions: { zh: "暂无归档会话", en: "No archived sessions" },
   // 历史列表多选：复选框的无障碍名（带标题）与禁用提示（运行中 / 当前会话）
   selectSession: { zh: (title: string) => `选择：${title}`, en: (title: string) => `Select: ${title}` },
   // 顶部多选形态开关（与归档切换同一个位置组：多选在归档左边）
-  multiSelect: {
-    zh: "多选（批量归档、恢复或删除）",
-    en: "Multi-select (batch archive, restore or delete)",
-  },
+  multiSelect: { zh: "多选会话", en: "Select multiple sessions" },
   multiSelectExit: { zh: "退出多选", en: "Exit multi-select" },
   selectLocked: {
     zh: "运行中的会话与当前会话不可选择",

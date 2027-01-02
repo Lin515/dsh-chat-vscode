@@ -1402,6 +1402,7 @@ export function App() {
             history={state.history}
             currentId={state.session?.id}
             connected={state.connection === "ready"}
+            deleteMode={state.sessionDelete}
             onClose={closePanel}
           />
         ) : null}

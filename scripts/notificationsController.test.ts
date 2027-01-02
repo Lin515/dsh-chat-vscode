@@ -562,13 +562,18 @@ console.log("notificationsController: 通知的宿主侧接线与授权（真控
 
     const harness = makeHarness([row(A), row(B)]);
     const { controller, queue, client } = harness;
+    // 这一段验证旧版本机删除：显式确认旧代际，且连接是本窗口内部连接。
+    const legacy = controller as unknown as {
+      sessionDeleteCapability: string;
+      target: { kind: string };
+      findSessionDir(sessionId: string): string | undefined;
+    };
+    legacy.sessionDeleteCapability = "legacy";
+    legacy.target = { kind: "internal" };
     controller.bindView("onA");
     await controller.openSession("onA", A);
     await controller.refreshSessions();
-    const internals = controller as unknown as {
-      findSessionDir(sessionId: string): string | undefined;
-    };
-    internals.findSessionDir = (sessionId: string) => (sessionId === B ? sessionDir : undefined);
+    legacy.findSessionDir = (sessionId: string) => (sessionId === B ? sessionDir : undefined);
 
     // 只有 durable 未知事件会带 `seq`；直接走队列的同一入口铺一条水位，避免为一条水位搭整条适配器链
     queue.enqueue({

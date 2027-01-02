@@ -1094,11 +1094,19 @@ export class DshClient {
 
   /**
    * 归档会话：从工作区分组移出（`WorkspaceArchiveValue`）。
-   * 服务端**没有**删除会话的 API（日志文件只增不减）；权威归档集合经
-   * `workspace/follow` 流的 baseline / `archived` 增量下发。
+   * 权威归档集合经 `workspace/follow` 流的 baseline / `archived` 增量下发。
    */
   archiveSession(sessionId: string): Promise<{ archivedSessionIds: string[] }> {
     return this.request("workspace/archiveSession", { request: { sessionId } });
+  }
+
+  /**
+   * 永久删除一个会话及其子代理、侧边对话（`workspace/deleteSession`，DSH 0.4.1-alpha.2 起）。
+   * 回包是 `WorkspaceDeleteSessionValue`（`{deletedSessionIds}`），请求的会话排第一，
+   * 其后是本次实际删除的关联会话；形状由调用方逐字段校验。
+   */
+  deleteSession(sessionId: string): Promise<{ deletedSessionIds?: unknown }> {
+    return this.request("workspace/deleteSession", { request: { sessionId } });
   }
 
   /**

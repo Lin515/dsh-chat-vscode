@@ -2050,6 +2050,13 @@ export interface ChatState {
    * 避免旧服务端静默丢掉 `workspaceId`。它不是部署级持久事实，不写进会话片段。
    */
   scheduleWorkspaceTargets?: boolean;
+  /**
+   * 当前连接的删除能力（DSH 0.4.1-alpha.2 起）：`server` 走官方 `workspace/deleteSession`；
+   * `local` 是已确认旧版且连接在本窗口的内部 / 桌面端后台时保留的本机安全旧路径；
+   * `none` 为 Host 明确不支持（外部旧版连接也归此，不能误删本机）；缺席 = 尚未确认。
+   * 只由 `workspace/follow` 完整基线建立，换连接 / 断线 / 重开流时回到缺席。
+   */
+  sessionDelete?: "server" | "local" | "none";
   /** 历史是否还有更早的内容可加载。 */
   hasMoreHistory?: boolean;
   /**

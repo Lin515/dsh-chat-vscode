@@ -14,10 +14,12 @@
  */
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { normalizePath, upperDriveLetter, visibleForView, visibleForWorkspace, visibleSessionCandidates, visibleSessionRows } from "../src/dsh/sessionList";
+import type { SessionSummaryView } from "../src/shared/chat";
 import { dictionaryFor, TextsContext } from "../src/webview/texts";
 
 // `bridge.ts`（`History.tsx` 间接引入）在模块求值期就挂了 `window.addEventListener`
@@ -405,11 +407,13 @@ console.log("sessionList: 窗口级收窄（有 cwd 跟随、空态按未分组�
 {
   const controller = readFileSync(join(process.cwd(), "src", "dsh", "controller.ts"), "utf8");
   assert.ok(
-    /visibleSessionRows\(value\.items \?\? \[\]\)/.test(controller),
+    controller.includes("const listRows = visibleSessionRows(items)") &&
+      controller.includes("items = items.filter(item => !this.removedSessionIds.has(item.sessionId))"),
     "refreshSessions 必须用 visibleSessionRows 过滤子代理（判据在 sessionList.ts 里注释着）",
   );
   assert.ok(
-    /visibleForWorkspaceViews\(/.test(controller),
+    controller.includes("this.currentWorkspaceViews(allViews)") &&
+      controller.includes("return visibleForWorkspaceViews(rows,"),
     "refreshSessions 的工作区可见性必须走共享判据（视图行版 visibleForWorkspaceViews）",
   );
   assert.ok(
@@ -586,5 +590,212 @@ console.log("sessionList: @ 对话候选隐藏子代理会话与空会话 ✓");
   assert.strictEqual(upperDriveLetter(""), "", "空串原样");
 }
 console.log("sessionList: 盘符大写 ✓");
+
+// ---------- 8. 删除能力门控与原按钮两击确认 ----------
+// 未知 / none 不显示删除入口；local 与 server 共用交互，悬停提示区分删除范围。
+// 能力切换、选择集变化与既有锁定（运行中 / 当前会话）都必须让确认失效。
+{
+  const zh = dictionaryFor("zh");
+  const en = dictionaryFor("en");
+  const now = Date.now();
+  const rows: SessionSummaryView[] = [
+    { id: "plain", title: "PLAIN", updatedAt: now, running: false },
+    { id: "busy", title: "BUSY", updatedAt: now, running: true },
+    { id: "current", title: "CURRENT", updatedAt: now, running: false },
+  ];
+  const renderWithMode = (deleteMode?: "server" | "local" | "none"): string =>
+    renderToStaticMarkup(
+      createElement(
+        TextsContext.Provider,
+        { value: zh },
+        createElement(HistoryPanel, {
+          sessions: rows,
+          archivedSessions: [],
+          currentId: "current",
+          connected: true,
+          deleteMode,
+          onClose: () => {},
+        }),
+      ),
+    );
+  const countTitle = (markup: string, title: string): number =>
+    markup.split(`title="${title}"`).length - 1;
+
+  // 未知与 none：删除入口整个不渲染，归档入口不受影响。
+  for (const mode of [undefined, "none"] as const) {
+    const markup = renderWithMode(mode);
+    assert.strictEqual(countTitle(markup, zh.deleteSession), 0, `删除能力 ${String(mode)} 时不能显示旧版本机删除`);
+    assert.strictEqual(
+      countTitle(markup, zh.deleteSessionServer),
+      0,
+      `删除能力 ${String(mode)} 时不能显示官方永久删除`,
+    );
+    assert.strictEqual(countTitle(markup, zh.archive), 1, "归档入口不受删除能力门控影响");
+  }
+
+  // local：保持旧入口文案，且只有未锁定的行有垃圾桶（运行中 / 当前会话仍是 locked）。
+  const localMarkup = renderWithMode("local");
+  assert.strictEqual(countTitle(localMarkup, zh.deleteSession), 1, "local 只给未锁定的行显示本地删除入口");
+  assert.strictEqual(countTitle(localMarkup, zh.deleteSessionServer), 0, "local 不使用官方永久删除文案");
+
+  // server：仅未锁定行显示永久删除入口。
+  const serverMarkup = renderWithMode("server");
+  assert.strictEqual(
+    countTitle(serverMarkup, zh.deleteSessionServer),
+    1,
+    "server 只给未锁定的行显示永久删除入口（运行中与当前会话保持既有锁定）",
+  );
+  assert.strictEqual(countTitle(serverMarkup, zh.deleteSession), 0, "server 不显示旧版本机删除文案");
+
+  // 服务端删除入口须说明不可撤销和关联清理。
+  assert.ok(zh.deleteSessionServer.includes("无法恢复"), "中文说明必须写明无法恢复");
+  assert.ok(zh.deleteSessionServer.includes("子智能体"), "中文说明必须写明关联子智能体会话");
+  assert.ok(zh.deleteSessionServer.includes("侧边对话"), "中文说明必须写明关联侧边对话");
+  assert.ok(zh.deleteSessionServer.includes("定时任务"), "中文说明必须写明绑定的定时任务");
+  assert.ok(/cannot be undone/i.test(en.deleteSessionServer), "英文说明必须写明无法撤销");
+  assert.ok(/subagent/i.test(en.deleteSessionServer), "英文说明必须写明关联子智能体会话");
+  assert.ok(/side conversations/i.test(en.deleteSessionServer), "英文说明必须写明关联侧边对话");
+  assert.ok(/scheduled tasks/i.test(en.deleteSessionServer), "英文说明必须写明绑定的定时任务");
+
+  // 证明 App 把能力投影接到抽屉上。
+  const app = readFileSync(join(process.cwd(), "src", "webview", "App.tsx"), "utf8");
+  assert.ok(
+    /<HistoryPanel[\s\S]{0,300}?deleteMode=\{state\.sessionDelete\}/.test(app),
+    "App 必须把 ChatState.sessionDelete 作为 deleteMode 交给 HistoryPanel",
+  );
+}
+console.log("sessionList: 删除能力门控、锁定保护与双语永久删除文案 ✓");
+
+// ---------- 8a. jsdom 交互：single / batch / local / 能力切换清空确认 ----------
+{
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require("jsdom") as typeof import("jsdom");
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "https://history-delete.test.invalid/",
+  });
+  const globals = globalThis as unknown as Record<string, unknown>;
+  globals.window = dom.window;
+  globals.document = dom.window.document;
+  globals.HTMLElement = dom.window.HTMLElement;
+  globals.Element = dom.window.Element;
+  globals.Node = dom.window.Node;
+  globals.Event = dom.window.Event;
+  globals.MouseEvent = dom.window.MouseEvent;
+  globals.MessageEvent = dom.window.MessageEvent;
+  globals.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  const frames: { type?: string; sessionId?: string }[] = [];
+  globals.acquireVsCodeApi = () => ({
+    postMessage(frame: unknown) {
+      frames.push(frame as { type?: string; sessionId?: string });
+    },
+    setState() {},
+  });
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { act } = React;
+  const zh = dictionaryFor("zh");
+  const rows: SessionSummaryView[] = [
+    { id: "plain", title: "PLAIN", updatedAt: Date.now(), running: false },
+    { id: "second", title: "SECOND", updatedAt: Date.now(), running: false },
+  ];
+  const byTitle = (container: HTMLElement, title: string): HTMLButtonElement | undefined =>
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.title === title);
+  const harness = () => {
+    const container = dom.window.document.createElement("div");
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    const mount = (deleteMode: "server" | "local" | "none", sessions = rows): void => {
+      act(() => {
+        root.render(
+          createElement(
+            TextsContext.Provider,
+            { value: zh },
+            createElement(HistoryPanel, {
+              sessions,
+              archivedSessions: [],
+              connected: true,
+              deleteMode,
+              onClose: () => {},
+            }),
+          ),
+        );
+      });
+    };
+    const dispose = (): void => {
+      act(() => root.unmount());
+      container.remove();
+    };
+    return { container, mount, dispose };
+  };
+  const postedDeletes = () => frames.filter((frame) => frame.type === "deleteSession");
+
+  for (const mode of ["server", "local"] as const) {
+    frames.length = 0;
+    const h = harness();
+    h.mount(mode);
+    const title = mode === "server" ? zh.deleteSessionServer : zh.deleteSession;
+    const single = byTitle(h.container, title)!;
+    act(() => single.click());
+    assert.strictEqual(h.container.querySelector('[role="alertdialog"]'), null);
+    assert.ok(single.classList.contains("is-danger"), `${mode} 首次点击只标红原按钮`);
+    assert.strictEqual(h.container.querySelector(".session-item-delete-hint")?.textContent, zh.deleteSessionConfirm);
+    assert.deepStrictEqual(postedDeletes(), []);
+    act(() => single.click());
+    assert.deepStrictEqual(postedDeletes(), [{ type: "deleteSession", sessionId: "plain" }]);
+    assert.strictEqual(single.title, title, "确认后恢复原提示");
+
+    frames.length = 0;
+    act(() => byTitle(h.container, zh.multiSelect)!.click());
+    const rowMain = (title: string): HTMLButtonElement =>
+      [...h.container.querySelectorAll<HTMLButtonElement>(".session-item-main")].find((button) =>
+        button.textContent?.includes(title),
+      )!;
+    const batch = h.container.querySelector<HTMLButtonElement>(".drawer-batch-delete")!;
+    const count = () => h.container.querySelector(".drawer-batch-count")?.textContent;
+    act(() => rowMain("PLAIN").click());
+    assert.strictEqual(batch.title, title);
+    act(() => batch.click());
+    assert.strictEqual(h.container.querySelector('[role="alertdialog"]'), null);
+    assert.ok(batch.classList.contains("is-danger"));
+    assert.strictEqual(count(), zh.deleteSelectedConfirm(1));
+    act(() => rowMain("SECOND").click());
+    assert.ok(!batch.classList.contains("is-danger"), "选择集变化后旧确认必须作废");
+    act(() => batch.click());
+    assert.strictEqual(count(), zh.deleteSelectedConfirm(2));
+    assert.deepStrictEqual(postedDeletes(), [], "目标改变后必须重新确认");
+    act(() => batch.click());
+    assert.deepStrictEqual(
+      postedDeletes().sort((a, b) => (a.sessionId ?? "").localeCompare(b.sessionId ?? "")),
+      [
+        { type: "deleteSession", sessionId: "plain" },
+        { type: "deleteSession", sessionId: "second" },
+      ],
+      "批量确认后逐条发送选中会话的 deleteSession",
+    );
+    assert.ok(batch.disabled, "批量删除后清空选择");
+    h.dispose();
+  }
+
+  // 目标重新可选或切换删除方式后，下一次点击仍须从第一步开始。
+  {
+    frames.length = 0;
+    const h = harness();
+    h.mount("server");
+    act(() => byTitle(h.container, zh.deleteSessionServer)!.click());
+    h.mount("server", rows.map(row => ({ ...row, running: true })));
+    h.mount("server");
+    assert.strictEqual(byTitle(h.container, zh.deleteSessionConfirm), undefined);
+    act(() => byTitle(h.container, zh.deleteSessionServer)!.click());
+    h.mount("local");
+    act(() => byTitle(h.container, zh.deleteSession)!.click());
+    assert.ok(byTitle(h.container, zh.deleteSessionConfirm));
+    h.mount("none");
+    assert.strictEqual(byTitle(h.container, zh.deleteSessionConfirm), undefined);
+    assert.deepStrictEqual(postedDeletes(), []);
+    h.dispose();
+  }
+}
+console.log("sessionList: 官方与本机共用原按钮两击删除（单条 / 批量 / 目标锁定 / 能力切换）✓");
 
 console.log("\nsessionList: all assertions passed");

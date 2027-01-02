@@ -959,12 +959,15 @@ export interface Texts {
    * 复制自己的 ID（用户 2026-10-01 口径），所以它在每一个会话行上都存在。
    */
   copySessionId: string;
-  /** 历史列表行内操作：归档（服务端从工作区移出）与删除（本地删除日志文件）。 */
+  /** 历史列表行内操作：归档（服务端从工作区移出）。 */
   archive: string;
   /** 归档视图入口按钮 / 抽屉标题。 */
   archiveList: string;
+  /** 旧版本机删除的入口提示。 */
   deleteSession: string;
   deleteSessionConfirm: string;
+  /** 官方永久删除的入口提示（只在该连接确认支持官方删除时出现）。 */
+  deleteSessionServer: string;
   noArchivedSessions: string;
   /** 历史列表多选：每行复选框的无障碍名与悬停提示（带会话标题）。 */
   selectSession: (title: string) => string;

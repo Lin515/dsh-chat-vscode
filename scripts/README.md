@@ -30,6 +30,7 @@
 - [sessionStatus.test.ts](<sessionStatus.test.ts>) — `api-session/status` 状态位中继的解码与采纳策略（服务端权威的「这轮在不在跑」）。
 - [sessionActivity.test.ts](<sessionActivity.test.ts>) — `api-session/activity` 活动时间中继的解码（子代理目录排序里用户消息的实时来路，形状不可信时返回 `undefined`）。
 - [sessionList.test.ts](<sessionList.test.ts>) — 会话列表行可见性与分支呈现（用 `origin` 而非 `parentSessionId` 区分子代理与侧栏会话），以及发帧前的**按窗口收窄**判据（无文件夹时跟随该窗口当前会话的 cwd）。
+- [sessionDelete.test.ts](<sessionDelete.test.ts>) — 会话永久删除与列表增删事件的宿主回归（真 `ChatController` + offline stub）：`workspace/follow` 能力分流（`server` / `none` / 旧版本机 `local` / 未知代际）、成功回包首项与关联清理、not-found / busy / failed / 坏回包、换连接迟到回执、`api-session/added` / `api-session/removed` 的新代际与旧版 / 未知忽略、同会话连点只请求一次；旧版本机删除只在自建临时目录上验证。
 - [parseToolResult.test.ts](<parseToolResult.test.ts>) — `dsh/adapter.ts` 的 `parseToolResult`（read 信封等工具结果解析）。
 - [commandNode.test.ts](<commandNode.test.ts>) — 斜杠命令节点与「本轮文件改动」适配（`command/run`↔`done`、deliverables 呈现、write/edit 推导）。
 - [historyReplay.test.ts](<historyReplay.test.ts>) — 「加载更早的历史」：重放期间不发帧，避免旧轮次被实时渲染一遍。

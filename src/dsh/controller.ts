@@ -566,6 +566,8 @@ interface WorkspaceFollowFrameWire {
     /** 0.4.0-alpha.1 起每个 baseline 带工作区默认环境；旧版没有这个字段。 */
     environments?: unknown;
     archivedSessionIds?: string[];
+    /** 0.4.1-alpha.2 起 Host 声明支持的工作区能力（`{sessionDelete: boolean}`）；旧版没有这个字段。 */
+    capabilities?: unknown;
   };
   workspace?: {
     workspaceId?: unknown;
@@ -618,6 +620,70 @@ function workspaceRowUpdatedAt(value: { updatedAt?: unknown } | undefined): stri
 }
 
 type WorkspaceBaselineGeneration = "current" | "legacy";
+
+/** 当前连接对官方永久删除的确认程度：未知 / 官方能力为真 / 明确不支持 / 已确认是旧版。 */
+type SessionDeleteCapability = "unknown" | "server" | "none" | "legacy";
+
+/** 只有完整的旧工作区基线能开启兼容路径。字段残缺或坏帧都撤销先前的删除许可。 */
+function sessionDeleteCapabilityOf(value: WorkspaceFollowFrameWire["value"]): SessionDeleteCapability {
+  if (!value || !workspaceBaselineGeneration(value)) return "unknown";
+  if (!("capabilities" in value)) return value.items?.every(item => workspaceRow(item)) ? "legacy" : "unknown";
+  const capabilities = value.capabilities;
+  if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) return "unknown";
+  const enabled = (capabilities as { sessionDelete?: unknown }).sessionDelete;
+  return enabled === true ? "server" : enabled === false ? "none" : "unknown";
+}
+
+/** `workspace/deleteSession` 的成功回包：关联 id 也在里面，坏形状整份拒绝（不是删除列表）。 */
+function deletedSessionIdsFromValue(value: unknown): string[] | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const ids = (value as { deletedSessionIds?: unknown }).deletedSessionIds;
+  if (!Array.isArray(ids)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (typeof id !== "string" || id.trim().length === 0 || seen.has(id)) return undefined;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** `api-session/added` 的 `[SessionSummary]`：只收列表会用到的字段，必填形状不对整帧丢弃。 */
+function sessionSummaryFromAdded(value: unknown): (SessionSummaryWire & { agentAvailable: boolean; running: boolean }) | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  if (typeof row.sessionId !== "string" || row.sessionId.trim().length === 0) return undefined;
+  if (typeof row.updatedAt !== "number" || !Number.isFinite(row.updatedAt)) return undefined;
+  if (typeof row.agentAvailable !== "boolean" || typeof row.running !== "boolean" || typeof row.blank !== "boolean") return undefined;
+  if (row.origin !== undefined && row.origin !== "subagent" && row.origin !== "side") return undefined;
+  for (const key of ["cwd", "parentSessionId"]) {
+    if (row[key] !== undefined && typeof row[key] !== "string") return undefined;
+  }
+  let projections: SessionSummaryWire["projections"];
+  if (row.projections !== undefined) {
+    const raw = row.projections;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+    const block = raw as Record<string, unknown>;
+    if (typeof block.asOfSeq !== "number" || !Number.isFinite(block.asOfSeq)) return undefined;
+    if (block.kind !== undefined && block.kind !== "cached" && block.kind !== "sequenced") return undefined;
+    if (typeof block.values !== "object" || block.values === null || Array.isArray(block.values)) return undefined;
+    projections = block as SessionSummaryWire["projections"];
+  }
+  return {
+    sessionId: row.sessionId,
+    updatedAt: row.updatedAt,
+    agentAvailable: row.agentAvailable,
+    running: row.running,
+    blank: row.blank,
+    ...(typeof row.cwd === "string" && row.cwd ? { cwd: row.cwd } : {}),
+    ...(typeof row.parentSessionId === "string" && row.parentSessionId
+      ? { parentSessionId: row.parentSessionId }
+      : {}),
+    ...(typeof row.origin === "string" && row.origin ? { origin: row.origin } : {}),
+    ...(projections === undefined ? {} : { projections }),
+  };
+}
 
 interface ScheduleVisibility {
   target(target: ScheduleTargetView | undefined, legacyId?: string): boolean;
@@ -1256,6 +1322,8 @@ export class ChatController implements vscode.Disposable {
   private controlHandle: { cancel(): void } | undefined;
   private eventsHandle: { cancel(): void } | undefined;
   private eventsClientId: string | undefined;
+  /** 事件流的本地世代：重开 / 收线后，旧流已排队的回调一律丢弃（跨连接迟到帧）。 */
+  private eventsStreamGeneration = 0;
   /**
    * 配置文件热重载：宿主侧的 watcher（`settings.yaml` / `cordis.patch.yml` /
    * `.credentials.yaml`）改了什么，这里就按服务端转发的 emit 帧重读什么。
@@ -1558,6 +1626,21 @@ export class ChatController implements vscode.Disposable {
   private resumeQueueRouteAbsent = false;
   /** 上一次广播出去的 `resumeQueueAvailable`（只在变化时发 patch）。 */
   private resumeQueueAvailablePublished = false;
+  /**
+   * 当前连接对官方永久删除的确认程度（只由 `workspace/follow` 的完整基线建立）。
+   * 连接清理、工作区流重开时回到 unknown：未知 / 明确 false 都禁止走本机删除。
+   */
+  private sessionDeleteCapability: SessionDeleteCapability = "unknown";
+  /** 上一次广播出去的 `sessionDelete` 模式（只在变化时发 patch）。 */
+  private sessionDeletePublished: ChatState["sessionDelete"] = undefined;
+  /** 同一连接上合并重复点击，换连接后旧请求只能释放自己的集合。 */
+  private deletingSessions = new Set<string>();
+  /**
+   * 本连接内已由官方删除回包 / `api-session/removed` 确认不再列出的会话 id。**只在内存里**，
+   * 换连接即清；会话列表下一次不再列出它时退掉。它不是跨 Host 的永久删除黑名单：
+   * 远端任意 `removed` 都不得写进持久化的 `deletedSessionIds`。
+   */
+  private readonly removedSessionIds = new Set<string>();
   /** 正在「停止后续发 / 手动续发」的会话（按会话合并，界面据此禁用入口）。 */
   private readonly queueResumes = new Map<string, Promise<void>>();
   /** 已归档会话的权威集合（来自 workspace/follow 流）。 */
@@ -1687,7 +1770,7 @@ export class ChatController implements vscode.Disposable {
   /**
    * 本地已删除的会话 id 集合（持久化于 globalState 的 `deletedSessionIds`）。
    *
-   * 服务端**没有**会话删除/detach API：当前 dsh 进程打开过的会话常驻服务端内存
+   * 旧服务端没有会话删除/detach API：当前 dsh 进程打开过的会话常驻服务端内存
    * 直到进程退出，删掉本地日志目录后 `session/list` 仍会列出它们。扩展因此把
    * 删除过的 id 持久化下来，从历史/归档两个列表里永久过滤，界面不再显示。
    *
@@ -3291,6 +3374,8 @@ export class ChatController implements vscode.Disposable {
   }
 
   private resetWorkspaceManagement(): void {
+    this.sessionDeleteCapability = "unknown";
+    this.publishSessionDelete();
     const visible = this.workspaceManager?.items !== undefined;
     this.sessionMembership?.invalidate();
     this.workspaceBaseline?.finish(false);
@@ -3304,6 +3389,34 @@ export class ChatController implements vscode.Disposable {
     this.workspacePanel = undefined;
     this.notifyWorkspaceMembershipIfChanged();
     if (visible) this.emitWorkspaceViews();
+  }
+
+  /**
+   * 这个连接当前怎样删除会话：`server` 走官方 `workspace/deleteSession`；`local` 是已确认旧版
+   * 且当前连接在本机时才保留的旧本机安全路径；`none` 为明确不支持；`undefined` 是尚未确认。
+   * 远端连接不会因为旧版没有能力字段就变成 `local`——本机日志与远端服务器无关。
+   */
+  private get sessionDeleteMode(): ChatState["sessionDelete"] {
+    if (this.sessionDeleteCapability === "server") return "server";
+    // COMPAT: legacy-session-delete
+    if (this.sessionDeleteCapability === "legacy") return this.canUseLegacyLocalDelete() ? "local" : "none";
+    return this.sessionDeleteCapability === "none" ? "none" : undefined;
+  }
+
+  /**
+   * 旧版本机删除只对本窗口自己拉起 / 接入的内部与桌面端后台开放。**外部连接即使是回环
+   * 也不开放**：回环可能是端口转发，对面的不可信 Host 不能借旧版缺能力字段触发删除本机文件。
+   */
+  private canUseLegacyLocalDelete(): boolean {
+    return this.target?.kind === "internal" || this.target?.kind === "desktop";
+  }
+
+  /** 只在 `sessionDelete` 模式真的变化时广播；界面据此决定是否提供删除入口。 */
+  private publishSessionDelete(): void {
+    const next = this.sessionDeleteMode;
+    if (next === this.sessionDeletePublished) return;
+    this.sessionDeletePublished = next;
+    this.emitAll({ type: "patch", patch: { sessionDelete: next } });
   }
 
   /**
@@ -3467,6 +3580,9 @@ export class ChatController implements vscode.Disposable {
       // 与 `scheduleProjects` 同一份部署级投影：当前连接是否已由新版 workspace baseline
       // 确认调度目标可用 `workspaceId`。未确认时界面继续走旧 `cwd` 目标。
       scheduleWorkspaceTargets: this.scheduleWorkspaceTargets,
+      // 当前连接的删除能力：server = 官方 workspace/deleteSession；local = 已确认旧版的本机
+      // 安全旧路径；none = 明确不可删；缺席 = 尚未确认。界面只在有值时显示删除入口。
+      sessionDelete: this.sessionDeleteMode,
       // 窗口级事实（不属于会话片段，也不属于部署设置）：本窗口是不是编辑区标签组里
       // 的会话，见 `ChatState.inEditorTab`
       inEditorTab: this.viewKinds.get(viewId ?? "") === "panel",
@@ -3548,6 +3664,15 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
+   * 这条会话是否已被从当前连接的本机会话列表里排除：持久化的旧版本机删除
+   * （`deletedSessionIds`）或本连接内官方删除 / `api-session/removed` 的临时隐藏
+   * （`removedSessionIds`）。后者随连接清理，不写 globalState。
+   */
+  private isSessionOmitted(sessionId: string): boolean {
+    return this.deletedSessionIds.has(sessionId) || this.removedSessionIds.has(sessionId);
+  }
+
+  /**
    * 会话摘要：会话列表行优先；**子代理会话不在列表里**（`sessionList.ts` 滤掉了），
    * 用子代理目录行合成一份（标题 = 目录里的 label，父会话 id 来自地址）。
    * 首帧快照与编辑区标签标题共用这一个读法，两者看到的子代理名字必然一致。
@@ -3556,7 +3681,7 @@ export class ChatController implements vscode.Disposable {
     const row = this.sessionRow(sessionId);
     if (row) return row;
     const scope = this.scopes.get(sessionId);
-    if (!scope || this.deletedSessionIds.has(sessionId)) return undefined;
+    if (!scope || this.isSessionOmitted(sessionId)) return undefined;
     const address = scope.subagentAddress;
     if (!address) {
       // 新会话的跟随流有时先于 session/list 返回；标题栏可显示，但不能为此造一条列表行。
@@ -3767,16 +3892,7 @@ export class ChatController implements vscode.Disposable {
    *
    * 与 `openSession` 的分工：那边是「用户点了历史里的一条」，只做重绑；这边是
    * 「工作区刚打开，这个窗口上次开的就是它」，多一步**先确认会话还在**——
-   * 缓存是上一次运行留下的，会话可能已经被删掉或归档（服务端没有删除 API，
-   * 本地删除只记了 id）。会话不在了就什么都不做，窗口保持空态。
-   */
-  /**
-   * 把一个已有的窗口绑到某个会话（恢复路径用：刷新会话列表 + 建域 + 推快照）。
-   *
-   * 与 `openSession` 的分工：那边是「用户点了历史里的一条」，只做重绑；这边是
-   * 「工作区刚打开，这个窗口上次开的就是它」，多一步**先确认会话还在**——
-   * 缓存是上一次运行留下的，会话可能已经被删掉或归档（服务端没有删除 API，
-   * 本地删除只记了 id）。会话不在了就什么都不做，窗口保持空态。
+   * 缓存是上一次运行留下的，会话可能已经被删掉或归档。会话不在时窗口保持空态。
    *
    * `subagent` 给出时目标是**子代理会话**：它不在会话列表里（列表是过滤过的），
    * 「还在不在」的判断跳过，能不能进由子代理地址的鉴权说了算——打不开时
@@ -6935,11 +7051,18 @@ export class ChatController implements vscode.Disposable {
       if (!applied || generation !== this.subagentOrderGeneration || requestSeq !== this.subagentListAppliedSeq) {
         return;
       }
+      // 在途旧快照不能重建已删会话的 cwd、标题或子代理状态。新列表不再包含它时解除保护。
+      let items = value.items ?? [];
+      if (this.removedSessionIds.size) {
+        const listed = new Set(items.map(item => item.sessionId));
+        for (const id of this.removedSessionIds) if (!listed.has(id)) this.removedSessionIds.delete(id);
+        items = items.filter(item => !this.removedSessionIds.has(item.sessionId));
+      }
       // **权威 cwd 账本**：从**原始行**整份重建（任何可见性过滤之前）。子代理会话被
       // `visibleSessionRows` 全局藏掉、不进 `this.sessions`，但它的 cwd 是权威事实——
       // 窗口切进子代理页时「当前会话的 cwd」还要靠它（见 `sessionCwds` 与 `viewCwd`）。
       const cwds = new Map<string, string>();
-      for (const item of value.items ?? []) {
+      for (const item of items) {
         if (typeof item.cwd === "string" && item.cwd) cwds.set(item.sessionId, item.cwd);
       }
       this.sessionCwds = cwds;
@@ -6947,7 +7070,7 @@ export class ChatController implements vscode.Disposable {
       // 重建。只收非空字符串：能力缺失（部署没装预设注册表）时那个键根本不在，别记一个
       // 空串进账，否则认领时会递一个 `agentPreset: ""` 出去（见 `sessionPresets`）。
       const presets = new Map<string, string>();
-      for (const item of value.items ?? []) {
+      for (const item of items) {
         const value = item.projections?.values?.agentPreset;
         if (typeof value === "string" && value) presets.set(item.sessionId, value);
       }
@@ -6955,13 +7078,13 @@ export class ChatController implements vscode.Disposable {
       // 子代理显示名的**标题账本**：同一份原始行顺带收下（workflow 派发的子代理没有
       // 描述符 label，目录里只拿得到会话 id，见 `subagentTitles`）。变化在列表整份
       // 装好之后再推（`sweepSubagentTitles` 要读新的会话列表算父会话标题）。
-      const titleChanges = this.collectSubagentTitles(value.items ?? []);
+      const titleChanges = this.collectSubagentTitles(items);
       // 血缘索引已由 `listSessionsForSubagentOrder` 用同一份原始行重建（含完整列表缺席的
       // 权威裁剪与在途候选保护）；这里不再重复并入，避免旧回调绕过裁剪。
       // 判定时间账本（用户消息那一半）与标题同一份原始行：会话列表就是它的权威来路，
       // 变化在列表整份装好之后再推（那时父会话标题也才是新的）
       // @ 提及候选过滤的打底（判据与用途见 `subagentSessionIds` 与 sessionList.ts）
-      for (const item of value.items ?? []) {
+      for (const item of items) {
         if (item.origin === "subagent") {
           this.subagentSessionIds.add(item.sessionId);
           // 子代理会话不在界面列表里，但它的 running 服务端照样给：
@@ -6977,34 +7100,15 @@ export class ChatController implements vscode.Disposable {
           this.subagentRunning.delete(item.sessionId);
         }
       }
-      const root = this.rootPath();
-      const workspacePath = root ? normalizePath(root) : undefined;
-      // 服务端注册表：这条会话被记在哪个工作区里（同一会话只属于一个工作区）
-      let ownIds: Set<string> | undefined;
-      for (const row of this.workspaces) {
-        if (workspacePath !== undefined && normalizePath(row.path) === workspacePath) {
-          ownIds = new Set(row.sessionIds);
-        }
-      }
-      // 基准放宽到**任何打开的域**的 cwd（见 `visibleForWorkspace` 的注释）。cwd 从
-      // **这次刚取回的权威列表**里读（`sessionCwds`，任何可见性过滤之前建的账本），
-      // 而不是上一份 `this.sessions`：刚建好 / 刚打开的会话可能还没进过上一份列表，
-      // 用旧快照会把它自己的 cwd 漏掉——那份列表里没有它，按窗口收窄那一步也就读不到
-      // 它的 cwd（见 `visibleForView`）。
-      const openCwds: string[] = [];
-      for (const scope of this.scopes.values()) {
-        const cwd = normalizePath(this.sessionCwds.get(scope.sessionId));
-        if (cwd) openCwds.push(cwd);
-      }
       // 权威候选（**可见性过滤之前**）：子代理全局藏掉、本地删除的滤掉；有 cwd 的会话
       // 全部留下。`this.sessions` 与 `historySessions` 是同一份的两个投影——前者仍按
       // 旧口径（当前工作区 / 已打开域）收窄，后者只给历史视图看，不在这里先剪掉。
-      const listRows = visibleSessionRows(value.items ?? [])
+      const listRows = visibleSessionRows(items)
         // 本地删过的会话若被当前 dsh 进程打开过，仍会留在服务端内存里被
         // session/list 列出——按持久化的删除集合过滤，保证界面干净
-        .filter((item) => !this.deletedSessionIds.has(item.sessionId));
+        .filter((item) => !this.isSessionOmitted(item.sessionId));
       const listIds = new Set(listRows.map((item) => item.sessionId));
-      for (const item of value.items ?? []) {
+      for (const item of items) {
         if (!listIds.has(item.sessionId)) this.sessionTitles.delete(item.sessionId);
       }
       for (const id of this.sessionTitles.keys()) {
@@ -7026,7 +7130,7 @@ export class ChatController implements vscode.Disposable {
         item.blank === true && this.engagedSessions.has(item.id) ? { ...item, blank: false } : item,
       );
       // 旧列表口径原样保留（`visibleForWorkspace` 只做减法）：历史视图是否跨目录与它无关。
-      const views = visibleForWorkspaceViews(allViews, { workspacePath, workspaceSessionIds: ownIds, openCwds });
+      const views = this.currentWorkspaceViews(allViews);
       // 分支不再缩进（用户 2026-09-19 口径：和普通会话同级，靠标题前缀「分支: 」区分），
       // 所以这里不再算血缘深度——那个字段的唯一用途就是缩进。
       // 列表整份替换也会造成 running 变化（服务端算的权威值落下来），同样要结算
@@ -7097,6 +7201,7 @@ export class ChatController implements vscode.Disposable {
       this.log(`[status] api-session/status 参数形状不认识：${JSON.stringify(args)}`);
       return true;
     }
+    if (this.isSessionOmitted(status.sessionId)) return true;
     const scope = this.scopes.get(status.sessionId);
     // 子代理的驻留状态**先同步**：这条中继对每个 agent 都发，子代理也在内。它与下面那条
     // `acceptSessionStatus` 判断无关（那条规则是给「窗口绑定的会话」用的，子代理没有本地
@@ -7119,6 +7224,89 @@ export class ChatController implements vscode.Disposable {
       this.writeScopeRunning(scope, status.running);
     }
     return true;
+  }
+
+  /** 新端用 added 表示创建或释放后保留的历史；已有行的空白位只降不升，cwd 和血缘只补缺。 */
+  private applySessionAdded(event: string, args: readonly unknown[]): boolean {
+    if (event !== "api-session/added") return false;
+    if (this.sessionDeleteCapability !== "server" && this.sessionDeleteCapability !== "none") return true;
+    const summary = sessionSummaryFromAdded(args[0]);
+    if (!summary) {
+      this.log("[sessions] api-session/added 摘要无效");
+      return true;
+    }
+    const id = summary.sessionId;
+    if (this.deletedSessionIds.has(id)) return true;
+    this.removedSessionIds.delete(id);
+    if (summary.origin === "side") return true;
+    const running = summary.agentAvailable && summary.running;
+    const preset = summary.projections?.values?.agentPreset;
+    if (typeof preset === "string" && preset) this.sessionPresets.set(id, preset);
+    if (summary.cwd && !this.sessionCwds.has(id)) this.sessionCwds.set(id, summary.cwd);
+    const scope = this.scopes.get(id);
+    if (!summary.agentAvailable) {
+      // 释放后旧 Agent 的序列号不再可比较；用本次摘要重建标题水位。
+      if (summary.origin !== "subagent") this.sessionTitles.delete(id);
+      this.pendingStatuses.delete(id);
+      if (scope) {
+        this.noteAuthorityRunning(scope, false);
+        this.writeScopeRunning(scope, false);
+      }
+    }
+    if (summary.origin === "subagent") {
+      this.subagentSessionIds.add(id);
+      this.syncSubagentActivity(id, running);
+      return true;
+    }
+    const current = this.sessionRow(id);
+    const cwd = current?.cwd ?? summary.cwd;
+    if (!cwd) return true;
+    const next = this.toSessionView(summary, this.subagentListSeq + 1);
+    const row: SessionSummaryView = {
+      ...next, cwd, running,
+      title: next.title || current?.title || "",
+      parentSessionId: current?.parentSessionId ?? next.parentSessionId,
+      blank: next.blank === true && current?.blank !== false && !running && !this.engagedSessions.has(id),
+    };
+    const upsert = (rows: SessionSummaryView[]) => rows.some(item => item.id === id)
+      ? rows.map(item => item.id === id ? row : item) : [...rows, row];
+    this.historySessions = upsert(this.historySessions);
+    if (this.currentWorkspaceViews([row]).length) this.sessions = upsert(this.sessions);
+    if (current && current.running !== running) this.settleRunningChange(id, running);
+    if (running) this.markSessionEngaged(id);
+    this.emitSessionLists();
+    return true;
+  }
+
+  /** 旧端释放 Agent 也发 removed；只有新端明确表示此会话已不存在。 */
+  private applySessionRemoved(event: string, args: readonly unknown[]): boolean {
+    if (event !== "api-session/removed") return false;
+    if (this.sessionDeleteCapability !== "server" && this.sessionDeleteCapability !== "none") return true;
+    const id = args[0];
+    if (typeof id !== "string" || !id.trim() || this.isSessionOmitted(id)) return true;
+    // 陌生 id 不能用来清除本地持久数据。
+    if (this.sessionRow(id) || this.scopes.has(id) || this.subagentIndex.has(id) || this.subagentSessionIds.has(id)) {
+      void this.forgetHostDeletedSessions([id]);
+    }
+    return true;
+  }
+
+  /** 完整列表与实时摘要共用工作区判据；已打开域的 cwd 从权威账本读取。 */
+  private currentWorkspaceViews(rows: SessionSummaryView[]): SessionSummaryView[] {
+    const root = this.rootPath();
+    const workspacePath = root ? normalizePath(root) : undefined;
+    let ownIds: Set<string> | undefined;
+    for (const row of this.workspaces) {
+      if (workspacePath !== undefined && normalizePath(row.path) === workspacePath) {
+        ownIds = new Set(row.sessionIds);
+      }
+    }
+    const openCwds: string[] = [];
+    for (const scope of this.scopes.values()) {
+      const cwd = normalizePath(this.sessionCwds.get(scope.sessionId));
+      if (cwd) openCwds.push(cwd);
+    }
+    return visibleForWorkspaceViews(rows, { workspacePath, workspaceSessionIds: ownIds, openCwds });
   }
 
   /**
@@ -7145,7 +7333,7 @@ export class ChatController implements vscode.Disposable {
       this.log(`[subagents] api-session/activity 参数形状不认识：${JSON.stringify(args)}`);
       return true;
     }
-    if (this.deletedSessionIds.has(activity.sessionId) || this.archivedSessionIds.has(activity.sessionId)) {
+    if (this.isSessionOmitted(activity.sessionId) || this.archivedSessionIds.has(activity.sessionId)) {
       return true;
     }
     if (!this.isKnownSubagent(activity.sessionId)) {
@@ -7627,18 +7815,13 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 删除会话。服务端**没有**删除/detach API（会话日志文件只增不减），这里
-   * 直接删除本地日志目录：`~/.dsh/sessions/<工作区>/session-<会话id>`（目录名
-   * 就是会话 id，见日志文件头 `id` 字段），并把会话 id 记入 `deletedSessionIds`
-   * （持久化）：被当前 dsh 进程打开过的会话常驻服务端内存、`session/list` 会
-   * 一直列出它，客户端必须过滤才能让列表干净。
+   * 删除会话的入口：按本连接从 `workspace/follow` 完整基线确认的删除能力分流。
    *
-   * 日志目录已不存在（此前已删过）时同样记录 id 并清理列表——那次删除已经把
-   * 文件删掉了，这里不再报错。
+   * - `server`：官方 `workspace/deleteSession`（0.4.1-alpha.2 起），按其回包清理；
+   * - `local`：已确认旧版且当前是本窗口的内部 / 桌面端后台，保留本机安全旧路径；
+   * - `none` / 尚未确认：不删本机文件，也不把未知能力当旧版试一次。
    *
-   * 保护：运行中的会话不能删（服务端还在往里写）；还有窗口正看着的会话不能删
-   * （删完无处可看，且服务端内存里还开着它）。**空壳同样走这一条**——本宿主有窗口停在
-   * 它上面时界面上那颗垃圾桶本就不给（`sessionSelection.sessionLocked` 的 `occupied`）。
+   * 保护：运行中的会话不能删；还有窗口正看着的会话不能删。**空壳同样走这一条**。
    */
   private async deleteSession(sessionId: string): Promise<void> {
     const session = this.sessionRow(sessionId);
@@ -7646,16 +7829,7 @@ export class ChatController implements vscode.Disposable {
       this.log(`[sessions] 删除失败：列表中不存在会话 ${sessionId}`);
       return;
     }
-    // **会话 id 必须是一个纯目录名**：它来自服务端列表（`dshChat.url` 指向别人
-    // 的服务器时那份列表是对方给的），而下面要拿它拼路径去 `rmSync(recursive)`。
-    // 不拦的话 `..\..\..\Desktop` 这种 id 会删掉会话根目录之外的任意目录
-    // （`findSessionDir` 的 containment 是第二道，这里是不该让脏 id 走到那里的第一道）。
-    if (!isSafeSessionId(sessionId)) {
-      this.log(`[sessions] 拒绝删除：会话 id 不是安全目录名（${sessionId}）`);
-      this.reportError(vscode.l10n.t("Failed to delete the session"), new Error("unsafe session id"));
-      return;
-    }
-    if (session.running) {
+    if (session.running || this.scopes.get(sessionId)?.running === true) {
       void vscode.window.showWarningMessage(
         vscode.l10n.t("This session is running and cannot be deleted."),
       );
@@ -7665,6 +7839,130 @@ export class ChatController implements vscode.Disposable {
       void vscode.window.showWarningMessage(
         vscode.l10n.t("Cannot delete the session you are currently viewing; switch to another session first."),
       );
+      return;
+    }
+    switch (this.sessionDeleteMode) {
+      case "server": {
+        const pending = this.deletingSessions;
+        if (pending.has(sessionId)) return;
+        pending.add(sessionId);
+        try {
+          await this.deleteSessionOnHost(sessionId);
+        } finally {
+          pending.delete(sessionId);
+        }
+        return;
+      }
+      case "local":
+        await this.deleteSessionLegacyLocal(sessionId);
+        return;
+      default:
+        this.log(`[sessions] 拒绝删除 ${sessionId}：当前连接没有确认可用的删除能力（${this.sessionDeleteCapability}）`);
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("This connection cannot delete sessions."),
+        );
+        return;
+    }
+  }
+
+  /** 官方永久删除：成功按回包清理；已消失按目标清理；其余失败先拉权威列表。 */
+  private async deleteSessionOnHost(sessionId: string): Promise<void> {
+    const client = this.client;
+    if (!client) return;
+    const generation = this.connectionGeneration;
+    let deleted: string[] | undefined;
+    try {
+      const value = await client.deleteSession(sessionId);
+      if (client !== this.client || generation !== this.connectionGeneration) {
+        this.log(`[sessions] 迟到的 workspace/deleteSession 回执已丢弃：连接已更换（${sessionId}）`);
+        return;
+      }
+      const ids = deletedSessionIdsFromValue(value);
+      if (ids?.[0] !== sessionId) throw new Error("invalid workspace/deleteSession response");
+      deleted = ids;
+    } catch (error) {
+      if (client !== this.client || generation !== this.connectionGeneration) {
+        this.log(`[sessions] 迟到的 workspace/deleteSession 失败已丢弃：连接已更换（${sessionId}）`);
+        return;
+      }
+      if (error instanceof DshApiError && error.code === "session/not-found") {
+        // 官方客户端同口径：目标已经消失，按已删除清理；不推断其他关联 id。
+        await this.forgetHostDeletedSessions([sessionId]);
+        return;
+      }
+      // 失败 / 部分失败：`remainingSessionIds` 不是删除列表，不拿它反推；拉权威列表。
+      await this.refreshSessions();
+      if (client !== this.client || generation !== this.connectionGeneration) return;
+      const code = error instanceof DshApiError ? error.code : undefined;
+      if (code === "workspace/session-delete-busy") {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("The session is still in use and cannot be deleted. Try again later."),
+        );
+        return;
+      }
+      if (code === "session/delete-unsupported") {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("This DSH server does not support deleting sessions."),
+        );
+        return;
+      }
+      this.reportError(vscode.l10n.t("Failed to delete the session"), error);
+      return;
+    }
+    await this.forgetHostDeletedSessions(deleted);
+  }
+
+  /** 按官方回包 `deletedSessionIds` 清理本地列表与终结状态（含关联子代理 / 侧边对话）。 */
+  private async forgetHostDeletedSessions(ids: readonly string[]): Promise<void> {
+    const unique = new Set(ids.filter(id => !this.removedSessionIds.has(id)));
+    if (!unique.size) return;
+    this.sessions = this.sessions.filter(row => !unique.has(row.id));
+    this.historySessions = this.historySessions.filter(row => !unique.has(row.id));
+    // 其他窗口发起的删除也能命中本窗口；只解绑并保留未发送的草稿，不自动创建新会话。
+    for (const [viewId, id] of this.viewSessions) {
+      if (!unique.has(id)) continue;
+      this.detachView(viewId);
+      this.emitToView(viewId, { type: "state", state: this.snapshotFor(viewId) });
+    }
+    for (const id of unique) {
+      this.archivedSessionIds.delete(id);
+      // 只在本连接内记住：下一次权威列表不再列出它即退掉，绝不写 globalState 删除黑名单。
+      this.removedSessionIds.add(id);
+      this.sessionCwds.delete(id);
+      this.sessionPresets.delete(id);
+      this.sessionTitles.delete(id);
+      this.engagedSessions.delete(id);
+      this.pendingStatuses.delete(id);
+      this.leftGeneratingSessionIds.delete(id);
+      this.subagentSessionIds.delete(id);
+      this.subagentRunning.delete(id);
+      this.subagentTitles.delete(id);
+      this.forgetSubagentTiming(id);
+      this.forgetSubagentIndex(id);
+      this.clearSubagentOrder(id);
+      if (this.unreadSessionIds.has(id)) {
+        this.unreadSessionIds.delete(id);
+        writeUnreadSession(this.state, id, false);
+      }
+      this.notifications.forgetSession(id);
+    }
+    this.selection.refresh();
+    this.emitSessionLists();
+    this.redeliverSubagentTrees();
+    for (const id of unique) {
+      try {
+        await forgetBookmarks(this.state, id);
+      } catch (error) {
+        this.reportError(vscode.l10n.t("Failed to clear bookmarks for the deleted session"), error);
+      }
+    }
+  }
+  /** 旧端没有永久删除接口。清除本机日志后，持久过滤仍驻留在旧端内存中的记录。 */
+  private async deleteSessionLegacyLocal(sessionId: string): Promise<void> {
+    // 会话 id 来自服务端；拼目录前先验证纯目录名，findSessionDir 再验证路径包含关系。
+    if (!isSafeSessionId(sessionId)) {
+      this.log(`[sessions] 拒绝删除：会话 id 不是安全目录名（${sessionId}）`);
+      this.reportError(vscode.l10n.t("Failed to delete the session"), new Error("unsafe session id"));
       return;
     }
     const dir = this.findSessionDir(sessionId);
@@ -7709,8 +8007,7 @@ export class ChatController implements vscode.Disposable {
    * 记住一个已删除的会话 id 并持久化（跨扩展重载，列表保持干净）。
    *
    * 真正删除是终结性的：通知队列里那条会话的 `seq` 水位到这里收掉（归档 / 恢复 /
-   * 关闭视图都不清——那条会话还会回来，水位留着才挡得住重发）。这也是水位表的
-   * **唯一**清理路径，所以必须挂在这里，不能只写在注释里。
+   * 关闭视图都不清）。新版的同一清理动作在 `forgetHostDeletedSessions`，不持久化删除集合。
    */
   private rememberDeleted(sessionId: string): void {
     if (this.deletedSessionIds.has(sessionId)) return;
@@ -8534,8 +8831,7 @@ export class ChatController implements vscode.Disposable {
       // `session/create` / `refreshSessions`），期间恢复路径或用户点历史里的一条
       // 完全可能已经把这个窗口绑走了。绑定是既成事实——让位，不要把它顶掉：顶掉的表现
       // 就是「会话内容先出现、随后一闪变成空会话」（用户 2026-10-02 报的现场）。
-      // 本次真新建的那条空壳留着（服务端没有删除 API，它本来就该给以后进空态的窗口
-      // 复用），只是不绑给这个窗口。
+      // 新建的空壳留给以后进入空态的窗口复用，不绑给这个窗口。
       const bound = this.scopeOfView(viewId);
       if (bound) return bound;
       if (this.managedWorkspaces() && !this.blankMatchesTarget(sessionId, resolvedTarget,
@@ -10179,6 +10475,9 @@ export class ChatController implements vscode.Disposable {
     this.invalidateSubagentCatalogs();
     this.controlHandle?.cancel();
     this.eventsHandle?.cancel();
+    this.eventsStreamGeneration += 1;
+    this.removedSessionIds.clear();
+    this.deletingSessions = new Set();
     this.workspaceHandle?.cancel();
     // 作废旧世代：即使某次回调已经排进事件循环，落地时也会被 `openWorkspaceStream` 的
     // 号判据丢掉，不能再把上一条连接的注册表写回来。
@@ -10424,6 +10723,10 @@ export class ChatController implements vscode.Disposable {
     // 完整值帧：`baseline` 与 `replace` 共用这条应用路径（缺 `value` 的 `replace` 按既有
     // 边界当作坏帧忽略，不误清空）。
     const appliesFullValue = frame?.type === "baseline" || (frame?.type === "replace" && !!frame.value);
+    if (frame?.type === "baseline" || frame?.type === "replace") {
+      this.sessionDeleteCapability = sessionDeleteCapabilityOf(frame.value);
+      this.publishSessionDelete();
+    }
     // 先消化注册表增量：`upsert` 换一条记录、`remove` 去掉一条、`order` 重排（候选的
     // 先后与官方 Workspace 列表同口径，必须跟上）。`items` 是完整集合，直接替换。
     let workspacesChanged = false;
@@ -10969,7 +11272,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   private applyTitleProjection(scope: SessionScope, value: string | undefined, seq?: number, emit = true): boolean {
-    if (!value || this.deletedSessionIds.has(scope.sessionId)) return false;
+    if (!value || this.isSessionOmitted(scope.sessionId)) return false;
     if (this.isChildTitle(scope.sessionId, scope)) {
       this.publishSessionTitle(scope, { id: scope.sessionId, title: value, updatedAt: Date.now(), running: false });
       return false;
@@ -10981,7 +11284,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 只改已有行，不造行、不移动归档/目录；两个缓存也可能不是同一个对象。 */
   private updateSessionTitle(id: string, title: string, seq: number | undefined, scope: SessionScope | undefined): boolean {
-    if (this.deletedSessionIds.has(id) || this.isChildTitle(id, scope)) return false;
+    if (this.isSessionOmitted(id) || this.isChildTitle(id, scope)) return false;
     const current = this.sessionRow(id);
     if (!current && !scope) return false;
     const oldTitle = scope?.adapter?.sessionTitle() ?? this.sessionTitles.get(id)?.title ?? current?.title;
@@ -11215,7 +11518,7 @@ export class ChatController implements vscode.Disposable {
     const retained = new Set<string>();
     for (const item of items) {
       if (item.origin !== "subagent") continue;
-      if (this.deletedSessionIds.has(item.sessionId) || this.archivedSessionIds.has(item.sessionId)) continue;
+      if (this.isSessionOmitted(item.sessionId) || this.archivedSessionIds.has(item.sessionId)) continue;
       retained.add(item.sessionId);
       const timing = subagentTimingFromProjection(item.projections?.values?.subagentTiming);
       if (timing === undefined) continue;
@@ -11311,7 +11614,7 @@ export class ChatController implements vscode.Disposable {
     // 状态中继同时保护运行状态与收尾时间。
     this.noteSubagentLiveEvidence(childSessionId);
     this.subagentRunning.set(childSessionId, running);
-    if (this.deletedSessionIds.has(childSessionId) || this.archivedSessionIds.has(childSessionId)) return false;
+    if (this.isSessionOmitted(childSessionId) || this.archivedSessionIds.has(childSessionId)) return false;
     if (running) {
       this.subagentSettlementsPending.add(childSessionId);
       return false;
@@ -11537,7 +11840,7 @@ export class ChatController implements vscode.Disposable {
   private noteSubagentIndex(parentSessionId: string, entry: SubagentView, source: "catalog" | "list" = "catalog"): void {
     if (!parentSessionId || !entry.id || parentSessionId === entry.id) return;
     // 删除 / 归档是肯定证据：任何来路（含迟到的目录重放）都不能把这条重新画回树里。
-    if (this.deletedSessionIds.has(entry.id) || this.archivedSessionIds.has(entry.id)) return;
+    if (this.isSessionOmitted(entry.id) || this.archivedSessionIds.has(entry.id)) return;
     if (source !== "list") this.noteSubagentLiveEvidence(entry.id);
     const existing = this.subagentIndex.get(entry.id);
     const label = entry.label && entry.label !== entry.id ? entry.label : existing?.label;
@@ -11568,7 +11871,7 @@ export class ChatController implements vscode.Disposable {
     const listed = new Set(items.map((item) => item.sessionId));
     for (const item of items) {
       const id = item.sessionId;
-      if (this.deletedSessionIds.has(id) || this.archivedSessionIds.has(id)) {
+      if (this.isSessionOmitted(id) || this.archivedSessionIds.has(id)) {
         // 只有**索引里确实是子代理**的 id 才连带清理下级；顶层会话不在索引里，
         // 不能因为它的状态变化把无辜的下级一起删掉。同一条列表里的普通化 / 归档行
         // 也走候选裁剪，等待期间新登记的后代不被旧快照连带误删。
@@ -11689,7 +11992,7 @@ export class ChatController implements vscode.Disposable {
     const rows: SubagentView[] = [];
     for (const entry of this.subagentIndex.values()) {
       if (entry.parentSessionId !== parentId) continue;
-      if (this.deletedSessionIds.has(entry.id) || this.archivedSessionIds.has(entry.id)) continue;
+      if (this.isSessionOmitted(entry.id) || this.archivedSessionIds.has(entry.id)) continue;
       rows.push(this.subagentRowOfIndex(entry));
     }
     return orderSubagentEntries(rows, this.subagentActivityAt);
@@ -11763,7 +12066,7 @@ export class ChatController implements vscode.Disposable {
   private noteSubagentTime(sessionId: string, at: number): boolean {
     if (!Number.isFinite(at) || at <= 0) return false;
     // 删除 / 归档是肯定证据：排序账本与血缘索引同一清理口径，任何迟到重放都不得再打底。
-    if (this.deletedSessionIds.has(sessionId) || this.archivedSessionIds.has(sessionId)) return false;
+    if (this.isSessionOmitted(sessionId) || this.archivedSessionIds.has(sessionId)) return false;
     const known = this.subagentActivityAt.get(sessionId) ?? 0;
     if (at <= known) return false;
     this.subagentActivityAt.set(sessionId, at);
@@ -11784,7 +12087,7 @@ export class ChatController implements vscode.Disposable {
   private noteSubagentTimes(items: readonly SessionSummaryWire[], pruneCandidates: ReadonlySet<string>): Set<string> {
     const changed = new Set<string>();
     const retained = new Set(items.filter((item) => item.origin === "subagent"
-      && !this.deletedSessionIds.has(item.sessionId) && !this.archivedSessionIds.has(item.sessionId))
+      && !this.isSessionOmitted(item.sessionId) && !this.archivedSessionIds.has(item.sessionId))
       .map((item) => item.sessionId));
     for (const id of pruneCandidates) {
       if (retained.has(id)) continue;
@@ -11808,7 +12111,7 @@ export class ChatController implements vscode.Disposable {
     this.subagentListLiveIds.add(live);
     try {
       const value = await client.listSessions();
-      const items = value.items ?? [];
+      const items = (value.items ?? []).filter(item => !this.removedSessionIds.has(item.sessionId));
       // 连接已换代，或**比已采纳的完整列表更旧**（同一连接的并发请求）：整份丢弃。
       // 两个调用者都据此拒收，标题 / running / 索引都不会被旧快照污染。
       const applied = generation === this.subagentOrderGeneration && requestSeq > this.subagentListAppliedSeq;
@@ -12446,9 +12749,15 @@ export class ChatController implements vscode.Disposable {
 
   private openEventsStream(): void {
     if (!this.client) return;
+    const client = this.client;
+    const generation = (this.eventsStreamGeneration += 1);
     this.eventsHandle?.cancel();
-    this.eventsHandle = this.client.openEvents({
-      onItem: (value) => void this.onEventFrame(value as RemoteEventFrame),
+    this.eventsHandle = client.openEvents({
+      onItem: (value) => {
+        // 换连接 / 重开事件流后旧端点已排队的 emit 不得再改动新连接的列表（含 removed / added）。
+        if (this.client !== client || generation !== this.eventsStreamGeneration) return;
+        void this.onEventFrame(value as RemoteEventFrame);
+      },
     });
   }
 
@@ -12472,6 +12781,9 @@ export class ChatController implements vscode.Disposable {
       // 变更，所以在交给配置路由之前先接住——此前它落进 `ConfigChangeRouter` 的 default
       // 被静默丢掉，而官方前端正是靠这条中继维护 running（见 `dsh/sessionStatus.ts`）。
       if (this.applySessionStatus(frame.event, frame.args ?? [])) return;
+      // 新端区分持久历史释放和永久删除，旧端广播不能作为删除证据。
+      if (this.applySessionAdded(frame.event, frame.args ?? [])) return;
+      if (this.applySessionRemoved(frame.event, frame.args ?? [])) return;
       // `api-session/activity` 是**用户消息时间**的实时来路（args = `[sessionId, updatedAt]`）：
       // 子代理目录的先后靠它当场跟上，而不是等打开清单那一次 `session/list`。
       if (this.applySessionActivity(frame.event, frame.args ?? [])) return;

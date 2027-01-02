@@ -288,6 +288,8 @@ interface Internals {
   onControlFrame(frame: Record<string, unknown>): void;
   openNotifications(): void;
   deleteSession(sessionId: string): Promise<void>;
+  /** 当前连接确认走官方服务端删除（不是未知代际）。 */
+  sessionDeleteCapability: string;
   /** 「新建空态」落壳用的待建目录（窗口没有打开文件夹时也能建会话）。 */
   newSessionCwd?: string;
   /** 会话日志目录查找：离线台把它钉成「不存在」，**绝不扫真实 `~/.dsh/sessions`**。 */
@@ -328,6 +330,8 @@ interface Harness {
   commandReply: unknown;
   /** 假客户端收到的命令执行请求（断言归属会话与命令行）。 */
   commandCalls: { agentId: string; line: string }[];
+  /** 本机日志目录查找次数：服务端删除不得触碰本机会话日志。 */
+  findSessionDirCalls: number;
 }
 
 function harness(options: { fresh?: boolean; commands?: string[] } = {}): Harness {
@@ -355,6 +359,7 @@ function harness(options: { fresh?: boolean; commands?: string[] } = {}): Harnes
     workspaceState,
     commandReply: undefined,
     commandCalls: [],
+    findSessionDirCalls: 0,
   };
   // `fresh` 用「新建空态」那一段：还没有任何会话行，窗口也未绑定。
   const rows = options.fresh
@@ -394,6 +399,12 @@ function harness(options: { fresh?: boolean; commands?: string[] } = {}): Harnes
     async listSessions() {
       return { items: rows.map((row) => ({ ...row })) };
     },
+    async deleteSession(sessionId: string) {
+      const at = rows.findIndex((row) => row.sessionId === sessionId);
+      if (at < 0) return { deletedSessionIds: [] };
+      rows.splice(at, 1);
+      return { deletedSessionIds: [sessionId] };
+    },
     sessionProjections: async () => ({ values: {} }),
     getJson: async () => undefined,
     settingsDescribe: async () => ({ namespaces: [] }),
@@ -403,8 +414,12 @@ function harness(options: { fresh?: boolean; commands?: string[] } = {}): Harnes
   };
   c.client = client as never;
   c.connection = "connected";
-  // 删除路径只验证「水位被清理」：目录查找钉成不存在，测试不碰真实会话日志
-  c.findSessionDir = () => undefined;
+  c.sessionDeleteCapability = "server";
+  // 服务端删除只验证「水位被清理」：目录查找钉成不存在并计数，测试不碰真实会话日志
+  c.findSessionDir = () => {
+    h.findSessionDirCalls += 1;
+    return undefined;
+  };
   c.newSessionCwd = process.cwd();
   c.sessions = options.fresh
     ? []
@@ -834,6 +849,7 @@ async function open(h: Harness, viewId: string, sessionId: string): Promise<void
   h.c.unbindView("v1");
   const before = h.c.notifications.watermarkCount();
   await h.c.deleteSession(S1);
+  assert.strictEqual(h.findSessionDirCalls, 0, "服务端删除不走本机日志目录删除路径");
   assert.strictEqual(before - h.c.notifications.watermarkCount(), 1, "真删除会话时清掉它的 seq 水位");
   assert.strictEqual(h.c.notifications.pendingCount(), 2, "被删会话的未确认通知一并收掉（共享与其他会话保留）");
   assert.deepStrictEqual(

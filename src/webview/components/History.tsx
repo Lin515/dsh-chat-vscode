@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { HistoryDirectoryView, SessionSummaryView } from "../../shared/chat";
+import type { ChatState, HistoryDirectoryView, SessionSummaryView } from "../../shared/chat";
 import { clampSessionSearchQuery, normalizeSessionSearchQuery } from "../../shared/sessionSearch";
 import { post } from "../bridge";
 import { dirKey } from "../composerDir";
@@ -62,6 +62,7 @@ export function HistoryPanel({
   history,
   currentId,
   connected,
+  deleteMode,
   onClose,
 }: {
   /** 旧宿主（没有 `history` 投影）的宽列表；有投影时只作回退，不参与渲染。 */
@@ -75,6 +76,8 @@ export function HistoryPanel({
   currentId?: string;
   /** 当前 DSH 连接是否就绪：断线时不发起搜索，重连后按当前查询重新发起（新号）。 */
   connected: boolean;
+  /** 官方永久删除与旧版本机删除共用两击确认；能力未知或不可用时隐藏入口。 */
+  deleteMode?: ChatState["sessionDelete"];
   onClose: () => void;
 }) {
   // 视图是浏览器级偏好：上次停在归档列表时，打开归档会话后再次打开历史仍回到这里，
@@ -105,6 +108,10 @@ export function HistoryPanel({
     [],
   );
   const texts = useTexts();
+  // COMPAT: legacy-session-delete-confirm
+  const localDelete = deleteMode === "local";
+  const canDelete = deleteMode === "server" || localDelete;
+  const deleteTitle = localDelete ? texts.deleteSession : texts.deleteSessionServer;
   // 抽屉一挂上就是开着（App 只在面板为 history 时渲染它）：ESC 归它，关掉自己。
   // 组件卸载即注销，不会留下吞键的空壳（见 `../escapeOwner.ts` 的 `useEscapeLayer`）；
   // 遮罩带全屏层级（`ESC_LAYER.drawer` 压过并列浮层），一次 ESC 只关抽屉本身
@@ -241,6 +248,19 @@ export function HistoryPanel({
     clearTimeout(armTimer.current);
     setArmedDelete(undefined);
   };
+
+  // 切换删除方式或列表范围后，即使目标仍可见，也需要重新确认。
+  useEffect(() => {
+    disarmRowDelete();
+    clearTimeout(batchTimer.current);
+    setArmedBatch(false);
+  }, [deleteMode, view, scopeValue, normalizedQuery]);
+
+  // 目标消失或被锁定后，再次出现时不能沿用上次点击。
+  useEffect(() => {
+    if (armedDelete !== undefined && !selectableIds.includes(armedDelete)) disarmRowDelete();
+  }, [armedDelete, selectableIds]);
+
   /**
    * 选择集一变，工具条上的二次确认就作废：确认文案里的数量是按当时那一批算的，
    * 换了目标再点一下不该当成「还是那一批」。用户点选与上面那条「对齐当前列表」都走这里
@@ -271,9 +291,8 @@ export function HistoryPanel({
   const visibleSelected = selectableIds.filter((sessionId) => selected.has(sessionId));
   const selectedCount = visibleSelected.length;
   const allChecked = allSelected(selected, selectableIds);
-  // 「准备删除」的渲染判据：确认态只在**真有选中项**时成立——选择集被对齐清空的那一帧
-  // （下面那条 effect 还没来得及复位）不该画出「再次点击确认删除 0 项」
-  const armed = armedBatch && selectedCount > 0;
+  // 对齐选择集的 effect 生效前，也不能把已缩小的选择集当作原来那一批。
+  const armed = canDelete && armedBatch && selectedCount > 0 && selectedCount === selected.size;
 
   const toggleAll = () => {
     changeSelection(toggleAllSelection(selected, selectableIds));
@@ -297,6 +316,7 @@ export function HistoryPanel({
   };
 
   const deleteSelected = () => {
+    if (!canDelete || selectedCount === 0) return;
     if (!armed) {
       armBatchDelete();
       return;
@@ -339,6 +359,7 @@ export function HistoryPanel({
           // 已被占用（运行中）或当前正在查看的会话：**不显示归档 / 恢复 / 删除按钮**，
           // 复选框也禁用（宿主对这两种情况一律拒，见 controller 的 `deleteSession`）
           const locked = sessionLocked(session, currentId);
+          const rowArmed = canDelete && !locked && armedDelete === session.id;
           // 分支（fork）会话：**和普通会话同级**（用户 2026-09-19 口径，不再缩进）——
           // 它继承源会话的标题，所以靠标题前缀「分支: 」区分，不靠缩进。
           const forked = session.parentSessionId !== undefined;
@@ -401,7 +422,7 @@ export function HistoryPanel({
                   {forked ? texts.forkedTitle(title) : title}
                 </span>
                 <span className="session-item-sub">
-                  {armedDelete === session.id ? (
+                  {rowArmed ? (
                     <span className="session-item-delete-hint">{texts.deleteSessionConfirm}</span>
                   ) : (
                     <>
@@ -462,21 +483,22 @@ export function HistoryPanel({
                     >
                       {archived ? <IconUnarchive size={13} /> : <IconArchive size={13} />}
                     </button>
-                    <button
-                      className={`icon-btn${armedDelete === session.id ? " is-danger" : ""}`}
-                      title={armedDelete === session.id ? texts.deleteSessionConfirm : texts.deleteSession}
-                      onClick={() => {
-                        if (armedDelete === session.id) {
-                          setArmedDelete(undefined);
-                          clearTimeout(armTimer.current);
-                          post({ type: "deleteSession", sessionId: session.id });
-                        } else {
-                          armDelete(session.id);
-                        }
-                      }}
-                    >
-                      <IconTrash size={13} />
-                    </button>
+                    {canDelete ? (
+                      <button
+                        className={`icon-btn${rowArmed ? " is-danger" : ""}`}
+                        title={rowArmed ? texts.deleteSessionConfirm : deleteTitle}
+                        onClick={() => {
+                          if (rowArmed) {
+                            disarmRowDelete();
+                            post({ type: "deleteSession", sessionId: session.id });
+                          } else {
+                            armDelete(session.id);
+                          }
+                        }}
+                      >
+                        <IconTrash size={13} />
+                      </button>
+                    ) : null}
                   </>
                 )}
               </span>
@@ -621,14 +643,16 @@ export function HistoryPanel({
             >
               {archived ? texts.batchUnarchive : texts.batchArchive}
             </button>
-            <button
-              className={`btn drawer-batch-action drawer-batch-delete${armed ? " is-danger" : ""}`}
-              title={armed ? texts.deleteSelectedConfirm(selectedCount) : texts.deleteSession}
-              disabled={selectedCount === 0}
-              onClick={deleteSelected}
-            >
-              {texts.batchDelete}
-            </button>
+            {canDelete ? (
+              <button
+                className={`btn drawer-batch-action drawer-batch-delete${armed ? " is-danger" : ""}`}
+                title={armed ? texts.deleteSelectedConfirm(selectedCount) : deleteTitle}
+                disabled={selectedCount === 0}
+                onClick={deleteSelected}
+              >
+                {texts.batchDelete}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

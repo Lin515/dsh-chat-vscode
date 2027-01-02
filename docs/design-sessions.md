@@ -14,7 +14,7 @@
 - `sessionListMetadata` 的 blank 位由列表提供折算后的值。
 - 空态是一条真实空壳，有则复用、无则创建。复用须结合客户端 `engagedSessions`，不能只信滞后的列表 blank，否则首条消息会落进旧会话。
 - **空壳照常进历史列表**：它是一条普通可管理行，只多一位 `occupied`——正被本宿主某个会话窗口停着的空壳在界面上锁住（`sessionSelection.sessionLocked`：不可勾选、不给归档 / 删除按钮），没人停着时照常可归档 / 删除。`occupied` 由宿主按当下绑定和 `isBlankShell` 现算（不落进 `this.sessions`）；首条消息一旦让本地记为已开始，即使列表未刷新也不再按空壳上锁。绑定变化会重发列表帧。**它表示「在用」，不是独占**：空壳由窗口共享（见下）。`@` 提及的对话候选**仍然**滤掉空壳（`visibleSessionCandidates`）：引一条还没有内容的新建壳没有意义。
-- **删掉一条空壳**只走本地那一条路（服务端没有删除端点，见下）：`deleteSession` 在 `isSafeSessionId`、运行中、当前窗口正在看之外不另设空壳专用闸——空壳与内容会话同一条判据（有窗口看着就不许删）。界面上那颗垃圾桶本就不给（`occupied`）。
+- **删除空壳**与删除有内容的会话共用同一套能力和锁定规则。运行中或本宿主仍有窗口查看的会话不能删除；有窗口占用的空壳不显示删除操作。
 - **打开历史不是新建**。`openSession` 只用 `session/follow` 的 `activate: true` 激活原会话。即便列表仍标为空壳，也不能并发补发 `session/create`：跟随流已持有写锁而 Agent 尚未发布时，指名认领可能另建一条，且原窗口仍停在旧会话上。
 - **失效预设单独恢复**。跟随流按日志中的预设重建 Agent，预设已删除或损坏时可能失败。自动恢复窗口、改选预设或首次发送时，`repairBlankPreset` 只在可用目录明确缺少已记录预设时认领空壳，核对声明时忽略旧版 `ui-settings.enabled` 的菜单开关，不把界面隐藏、legacy 关闭或 `unavailable` / `legacyIds` 里仍有声明当成失效。同一跟随流共用在途认领。`adoptBlankShell` 仍先按原预设请求，服务端回 `agent-preset/not-found` / `agent-preset/invalid` / `agent-preset/conflict` 时才不带预设重试，由部署默认组装。后台认领不改变窗口绑定或消息目标。
 - **当前停在一条空壳上时再点「+」是完全 no-op**（用户 2026-10-17 口径）：什么都不做——不清输入框 / 附件草稿 / 待发与失败回显 / 空态页那几项待建选择，不改模型 / 思考强度 / 权限 / 预设 / 工作目录，不换绑定、不认领、不连后台、不发任何 RPC、不另建也不删，只记一行开发者日志（`newSession` 的入口判据）。判据只有一条：`isBlankShell`（服务端 `blank` 位 + 本地 `engagedSessions` 都没说它已经说过话），**不做任何加料**——既不排除「正在生成」（生成中的会话会被 `markSessionEngaged` 翻掉 blank 位），也不读日志脏不脏：改过的标题、计划模式、目标 / 待办、自动化任务都与这一下无关。判据与返回都在占动作代号与任何 await **之前**，所以这一下不动窗口的动作代号，也不作废别人在飞的动作。
@@ -126,13 +126,20 @@ VS Code 的根是候选目录，不是 DSH 的环境清单。打开、移除或�
 - **可选判据与行内的归档 / 恢复 / 删除同源**（`sessionLocked`）：运行中的会话服务端还在往里写、当前会话删完无处可看、**正被某个窗口用着的空壳**（`occupied`），宿主都拒（controller 的 `deleteSession` 对前两类与「有窗口看着」这一条）。这些行勾不上、行也点不动，复选框只留一个淡描边空框（否则一次批量点击换来几条拒绝提示）。
 - **选择集跟随当前列表**：搜索改变可见行、切视图换一份列表、归档 / 恢复 / 删除后行消失，看不见的选中项都要退掉（`pruneSelection`）——留着就是看不见却会被批量操作命中的幽灵选择。切视图保留形态本身（用户切过去多半接着挑），只清选择。
 - **「全选」是翻转**：还没全选就选中全部，已经全选就取消全部；作用范围是**当前可见且可选**的那些行（搜索是筛选、不是另一次选择）。
-- **删除两段式**：与行内垃圾桶同一条口径（`DELETE_ARM_MS` 武装 3 秒，确认文案带影响条数）；同一时刻只留一个待确认目标，改选择或切视图即作废确认。
+- **删除确认**：单条和批量删除均在原按钮上确认。首次点击后按钮变红，行内或工具条显示提示，3 秒内再次点击才执行。切换删除方式、视图、范围或搜索词，以及目标不可选或批量选择变化时，撤销待确认状态。悬停提示区分旧版本机日志删除和官方永久删除，并说明永久删除无法恢复及关联删除范围。
 - **恢复归档**走 `workspace/unarchiveSession`（与归档同一个 `WorkspaceArchiveValue`）：本地先把 id 从 `archivedSessionIds` 退掉让列表立刻回到普通视图，权威值仍由 `workspace/follow` 的 `archived` 增量确认——与归档是同一条链路，不另设一套。
-- 批量操作对选中项**逐条**发既有的单条消息（`archiveSession` / `unarchiveSession` / `deleteSession`），不新开批量端点。单项与批量删除都通过 `sessionRow` 查找会话，包含旧列表未覆盖的其他根目录；仍执行安全会话 id、目录包含性、运行状态和窗口查看状态的检查。
+- 批量操作对选中项**逐条**发既有的单条消息（`archiveSession` / `unarchiveSession` / `deleteSession`），不新开批量端点。单项与批量删除都通过 `sessionRow` 查找会话，包含旧列表未覆盖的其他根目录；逐条检查运行状态与窗口绑定。
+
+## 永久删除与列表同步
+
+- `workspace/follow` 的完整基线或替换帧声明 `capabilities.sessionDelete: true` 时，使用 `workspace/deleteSession`。同一连接上合并重复点击。成功结果以请求目标为首，按返回集合清理会话、关联子代理和侧聊的列表、收藏、未读及通知；普通分支不因具有父会话就被推断为删除。
+- `session/not-found` 仅确认目标消失。其他错误或异常回包重新读取权威列表，不重发删除，不转本机路径；部分失败的 `remainingSessionIds` 表示保留下来的会话。换连接后丢弃迟到回包和旧流事件。
+- 新端释放 Agent 后仍有历史时发 `api-session/added` 更新摘要；`api-session/removed` 才移除会话，已打开的窗口退回空态。服务端删除不写入跨连接的本机删除集合。旧端的移除广播可能只是释放，不作为删除证据。
+- 仅在完整旧基线缺少能力字段且目标为内部或桌面端时，允许删除本机日志。先检查 `isSafeSessionId` 和解析后的目录包含关系，再持久过滤旧端内存中保留的行。外部回环也可能是端口转发，不允许走本机删除。明确不支持、缺乏证据或坏帧均禁用删除。
 
 ## 验证与未覆盖边界
 
-回归入口：blankSessionReuse、blankRestoreRace、blankPresetAdopt、blankSessionNoop、emptyComposer、workspaceDirRepick、historyDirectory、directoryPathKey、sessionSelection、composerSessionDraft、commandNode、unreadMarker、bookmarks。覆盖空壳参与状态、首条消息归属与本地 blank 位折算、恢复让位、认领与预设兜底、**停在空壳上点「+」完全 no-op**（改过模型 / 思考强度 / 权限 / 预设、留着草稿附件与失败回显、有标题 / 计划 / 目标 / 自动化任务、断连、模型目录不可用各档都不发一帧也不发一笔 RPC，反复点仍是同一条壳）、无壳 / 内容会话照旧落壳（接回现成壳要一次指名认领，否则真新建）、**空壳由窗口共享**（第二个窗口接回同一条、两个窗口并发也只落一条、共享之后各自点「+」都是 no-op）、落壳期间关窗收手、历史列表的占用锁、运行状态对账、逐项未读持久化、删除清理与多选判据，不替代全部跨宿主时序验证。
+回归入口：blankSessionReuse、blankRestoreRace、blankPresetAdopt、blankSessionNoop、emptyComposer、workspaceDirRepick、historyDirectory、sessionDelete、directoryPathKey、sessionSelection、composerSessionDraft、commandNode、unreadMarker、bookmarks。覆盖空壳参与状态、首条消息归属与本地 blank 位折算、恢复让位、认领与预设兜底、**停在空壳上点「+」完全 no-op**（改过模型 / 思考强度 / 权限 / 预设、留着草稿附件与失败回显、有标题 / 计划 / 目标 / 自动化任务、断连、模型目录不可用各档都不发一帧也不发一笔 RPC，反复点仍是同一条壳）、无壳 / 内容会话照旧落壳（接回现成壳要一次指名认领，否则真新建）、**空壳由窗口共享**（第二个窗口接回同一条、两个窗口并发也只落一条、共享之后各自点「+」都是 no-op）、落壳期间关窗收手、历史列表的占用锁、运行状态对账、逐项未读持久化、删除清理与多选判据，不替代全部跨宿主时序验证。
 
 - 不跨独立 VS Code 窗口登记“哪个窗口打开哪条会话”；要支持它，须在 supervisor 共享通道增加登记协议。
 - 不与浏览器 dsh web 同步未读：服务端没有这项客户端状态。

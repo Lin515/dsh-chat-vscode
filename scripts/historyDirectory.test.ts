@@ -202,6 +202,8 @@ interface Internals {
   archivedSessionIds: Set<string>;
   viewRootChoices: Map<string, { kind: string; path: string }>;
   deletedSessionIds: Set<string>;
+  /** 旧版本机删除路径：显式确认旧代际（本夹具目标为内部连接）。 */
+  sessionDeleteCapability: string;
   findSessionDir(sessionId: string): string | undefined;
   applySessionStatus(event: string, args: readonly unknown[]): boolean;
   bindView(viewId: string): void;
@@ -235,6 +237,7 @@ function makeHarness(seed: Row[], options: { folders?: string[]; dir?: string } 
     controller as never as { subscribe(listener: (target: string, frame: Record<string, unknown>) => void): unknown }
   ).subscribe((target, frame) => frames.push({ target, frame }));
   const c = controller as unknown as Internals;
+  c.sessionDeleteCapability = "legacy";
   if (options.dir !== undefined) c.newSessionCwd = options.dir;
   const client = fakeClient(seed);
   Object.assign(c, { client, target: { kind: "internal" } });

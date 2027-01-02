@@ -543,7 +543,7 @@ export type WebviewToHost =
   | { type: "archiveSession"; sessionId: string }
   /** 恢复归档会话（服务端 workspace/unarchiveSession：移回工作区分组）。 */
   | { type: "unarchiveSession"; sessionId: string }
-  /** 删除会话（服务端没有删除 API：本地删除会话日志文件目录）。 */
+  /** 用户确认删除；由宿主按当前连接能力决定删除路径。 */
   | { type: "deleteSession"; sessionId: string }
   /**
    * 加载更早的历史（`session/events`，旧服务端回退 `session/page`）。

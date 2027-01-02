@@ -158,8 +158,16 @@ try {
       sessions: { id: string; title: string; updatedAt: number; running: boolean }[];
       snapshotFor(viewId: string): { bookmarks?: unknown[] };
       deleteSession(sessionId: string): Promise<void>;
+      /** 旧版本机删除路径：显式确认旧代际，且只在本窗口内部连接上开放。 */
+      sessionDeleteCapability: string;
+      target: { kind: string };
+      /** 离线台不扫真实 `~/.dsh/sessions`：目录查找钉成不存在，只验证列表与收藏清理。 */
+      findSessionDir(sessionId: string): string | undefined;
       handle(message: Record<string, unknown>, viewId: string): Promise<void>;
     };
+    c.sessionDeleteCapability = "legacy";
+    c.target = { kind: "internal" };
+    c.findSessionDir = () => undefined;
     c.subscribe((target, frame) => frames.push({ target, frame }));
     c.sessions = [{ id: "session-a", title: "会话甲", updatedAt: 1, running: false }];
     c.client = new Proxy({}, {

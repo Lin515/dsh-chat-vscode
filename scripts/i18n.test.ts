@@ -514,6 +514,28 @@ console.log("i18n: 未知 @ 文本原样透传 ✓");
 }
 console.log(`i18n: hostText 与 l10n 逐条对齐（${VSCODE_FACING_MARKERS.length} 条 VS Code 面向的标记）✓`);
 
+// ---------- 6b. 会话删除的 VS Code 原生通知：vscode.l10n.t 的英文源串必须有中文译文 ----------
+//
+// 这些串不走 hostText 的 @key 登记，而是宿主直接 `vscode.l10n.t(...)`。
+// 漏了 bundle 里的中文译文时，中文界面会静默显示英文原文。
+{
+  const bundle = l10nZh as Record<string, string>;
+  const sessionDeleteNotices = [
+    "This connection cannot delete sessions.",
+    "The session is still in use and cannot be deleted. Try again later.",
+    "This DSH server does not support deleting sessions.",
+  ];
+  const missing = sessionDeleteNotices.filter((source) => !(source in bundle));
+  assert.deepStrictEqual(
+    missing,
+    [],
+    "l10n/bundle.l10n.zh-cn.json 缺会话删除原生通知的英文源串：\n" + missing.map((line) => `  ${line}`).join("\n"),
+  );
+  const untranslated = sessionDeleteNotices.filter((source) => bundle[source] === source);
+  assert.deepStrictEqual(untranslated, [], `会话删除原生通知漏翻：${untranslated.join("、")}`);
+}
+console.log("i18n: 会话删除原生通知双语对齐 ✓");
+
 // ---------- 7. VS Code 原生 UI 的文案（package.nls*）与 package.json 对齐 ----------
 //
 // 三类漂移都会让用户**直接看到 `%config.xxx%`** 或者留下一条永远不显示的条目：
