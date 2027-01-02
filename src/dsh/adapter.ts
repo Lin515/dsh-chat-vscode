@@ -536,7 +536,9 @@ function summarizeTool(
     const names = presentFileNames(argsRaw);
     return { detail: names, command: names, input: argsRaw };
   }
-  const args = parseToolArgs(argsRaw) ?? {};
+  const args = parseToolArgs(argsRaw);
+  // 搜图参数可能含会话图片标识或只读路径；名称还没到的占位行也不能回退到半截原文。
+  if (!args && (name === "web_search" || name === "tool")) return { input: argsRaw };
   // 摘要口径完全交给 `shared/toolCard.deriveToolSummary`（官方 `deriveSummary` 的
   // 逐条对齐）：queries 数组拼接 → 变体字段表 → 参数里第一个非空字符串 → 原始首行。
   // `command` 只表示「展开区要显示的完整原文」，它非空时界面**不把 detail 当文件路径**
@@ -559,7 +561,7 @@ function summarizeTool(
     const path =
       argumentPathOf(name, argsRaw) ??
       summaryKeys(variant)
-        .map((key) => args[key])
+        .map((key) => args?.[key])
         .find((value): value is string => typeof value === "string" && value.trim() !== "");
     return {
       detail,
@@ -3123,6 +3125,11 @@ export class SessionAdapter {
             // 读取器只扫新增字符，已闭合字段后续帧直接查询。
             const reader = this.toolArgsReaderOf(tool);
             reader.update(argsRaw);
+            // queries 数组和 image 对象不是顶层字符串。仅在对象闭合时重算，忽略尾随空白。
+            if (name === "web_search" && reader.complete && chunk.argumentsDelta.trim()) {
+              this.upsertToolCall(Date.now(), callId, name, argsRaw, target.id, tool.parentCallId);
+              break;
+            }
             // `present` 在参数完整前按原文展示（presentFileNames 的既有口径），完整后
             // 一次解析成文件名；其它工具暂时没有新的完整字段时保留已有摘要，不用半截
             // 原始 JSON 覆盖（read_image 也走这一条）。
@@ -3648,7 +3655,7 @@ export class SessionAdapter {
       parentCallId,
       skillName: summary.skillName,
       card: runningCard,
-      ...(searchesByConversationImage(name, argsRaw) ? { searchByImage: true as const } : {}),
+      searchByImage: searchesByConversationImage(name, argsRaw) ? true : undefined,
       extra,
       startedAt: ts,
     };

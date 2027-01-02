@@ -865,6 +865,40 @@ console.log("thinkingStream: tool-call-delta 刷新 cua 动作与 Office 摘要/
 }
 console.log("thinkingStream: tool-call-delta 刷新 present/read_image 摘要与迟到名称 ✓");
 
+// web_search 的图片来源和查询都是嵌套参数，必须在 durable 调用前完成行头更新。
+{
+  const digest = "ab".repeat(32);
+  const image = { source: `sha256:${digest}` };
+  for (const [args, summary, byImage, lateName] of [
+    [{ image }, "", true],
+    [{ image: { source: `/attachments/${digest}.webp` } }, "", true, true],
+    [{ image, queries: ["at night"] }, "at night", undefined],
+    [{ image: { source: "https://images.example.com/a.jpg" } }, "images.example.com", undefined],
+    [{ queries: ["red", "blue"], type: "image" }, "red, blue", undefined],
+  ] as const) {
+    const { adapter, messages } = harness();
+    adapter.applyEvent({ type: "turn/start", seq: 1, time: 1, data: { turn: 1 } });
+    adapter.applyAssistantStream({ type: "start", attemptId: "search", revision: 1, turn: 1, step: 0 });
+    const tool = () => toolSegments(messages)[0]!.tool;
+    const raw = JSON.stringify(args);
+    streamToolDelta(adapter, "search", 0, "s", lateName ? undefined : "web_search", raw.slice(0, -2), 2);
+    assert.ok(!tool().detail && !tool().command, "首帧不能把半截搜图参数当作摘要");
+    streamToolDelta(adapter, "search", 1, "s", lateName ? "web_search" : undefined, raw.slice(-2, -1), 3);
+    assert.ok(!tool().detail && !tool().command, "嵌套字段闭合仍须等待完整参数");
+    streamToolDelta(adapter, "search", 2, "s", undefined, raw.slice(-1), 4);
+    assert.strictEqual(tool().input, raw);
+    assert.strictEqual(tool().detail, summary);
+    assert.strictEqual(tool().command, summary);
+    assert.strictEqual(tool().searchByImage, byImage);
+    adapter.applyEvent({ type: "tool/call", seq: 2, time: 5, data: {
+      name: "web_search", callId: "s", arguments: JSON.stringify({ queries: ["replacement"] }),
+    } });
+    assert.strictEqual(tool().detail, "replacement");
+    assert.strictEqual(tool().searchByImage, undefined, "整体替换参数时清除旧纯图标记");
+  }
+}
+console.log("thinkingStream: 分片搜图不显示原始参数，参数闭合即更新摘要 ✓");
+
 {
   // 长输入（write）的标题摘要按已闭合字段提前更新，但不逐帧重算 diff 等重派生字段，
   // 也不换节点身份。
