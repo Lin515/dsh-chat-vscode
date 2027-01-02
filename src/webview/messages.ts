@@ -733,10 +733,6 @@ export const MESSAGES = {
     zh: "当前执行主机不支持添加文件引用",
     en: "File references cannot be added on the current execution host",
   },
-  remoteReferenceHostMismatch: {
-    zh: "这个只读副本属于另一个执行主机，不能在当前会话中引用",
-    en: "This read-only copy belongs to a different execution host and cannot be referenced in this session",
-  },
   /** 无法编辑时回退只读；Host 明确报缺失另走 `fileNotFound`。 */
   realFileUnavailable: {
     zh: "无法编辑此文件，已改为打开只读副本。",

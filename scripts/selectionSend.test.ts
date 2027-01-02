@@ -1507,7 +1507,6 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
     sessionId: scope.sessionId,
     connectionId: access.connectionId,
     path: join(tmpdir(), "dsh-chat-host-selection", "a.ts"),
-    hostId: host.id,
   };
   c.setSelectionFacts({ remoteFile, lines: FACTS.lines, preview: FACTS.preview });
   settleSelection();
@@ -1606,19 +1605,17 @@ console.log("selectionSend: 空壳认领期间保留新草稿、附件，改绑�
   );
   assert.equal(client.fileStats.length, beforeClassify, "不为芯片查询文件");
 
-  // 回到本机：远端只读副本不能折成本机引用；本地文件入口恢复。
+  // 回到本机：Host 只读副本恢复可引用；本地文件入口恢复。
   c.applyWorkingDirectoryHostProjection(scope, undefined, false, "snapshot");
   const chipCountLocal = chipsFor(frames, "v1").length;
   c.setSelectionFacts({ remoteFile, lines: FACTS.lines, preview: FACTS.preview });
   settleSelection();
-  assert.equal(chipsFor(frames, "v1").length, chipCountLocal, "回到本机后远端只读副本不能冒充本机选区");
-  const mismatchNotices = noticeCount("remoteReferenceHostMismatch");
+  assert.equal(chipsFor(frames, "v1").length, chipCountLocal + 1, "回到本机后 Host 只读副本恢复可投递");
   const insertedLocal = insertions();
   controller.addRemoteFileContext(remoteFile, FACTS.lines);
-  assert.equal(noticeCount("remoteReferenceHostMismatch"), mismatchNotices + 1, "旧主机副本在本地副本路径上被拒绝");
-  assert.equal(insertions(), insertedLocal, "旧主机副本不插入本地引用");
+  assert.equal(insertions(), insertedLocal + 1, "回到本机后 Host 只读副本可正常添加引用");
 }
-console.log("selectionSend: 执行主机世代、旧只读副本与本地动作隔离 ✓");
+console.log("selectionSend: 执行主机世代、只读副本与本地动作隔离 ✓");
 
 mock.timers.reset();
 console.log("\nselectionSend: all assertions passed");

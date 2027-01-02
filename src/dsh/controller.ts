@@ -16984,20 +16984,8 @@ export class ChatController implements vscode.Disposable {
   addRemoteFileContext(address: RemoteFileAddress, lines?: SelectionFacts["lines"]): void {
     const viewId = this.activeViewId();
     if (!viewId) return;
-    const scope = this.scopeOfView(viewId);
-    if (!this.remoteReferenceScope(viewId, address)) {
-      if (scope?.sessionId === address.sessionId && scope.workingDirectoryHost) {
-        this.log(`[mention] 只读副本属于另一个执行主机，不能在当前会话中添加引用`);
-        this.notify({
-          sessionId: scope.sessionId,
-          level: "warn",
-          kind: "remoteReferenceHostMismatch",
-          text: "@remoteReferenceHostMismatch",
-        });
-      }
-      return;
-    }
     if (this.refuseRemoteLocalReference(viewId)) return;
+    if (!this.remoteReferenceScope(viewId, address)) return;
     const token = remoteFileReference(address.path, this.selectionCwd(viewId), lines);
     if (!token) return;
     this.insertMention(viewId, token);

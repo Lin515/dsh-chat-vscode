@@ -118,7 +118,6 @@ const HOST_MARKERS: string[] = [
   // 另选执行主机的文件操作不受支持（改动对比 / 编辑原件 / 外部程序 / 定位共用）
   "remoteExecutionUnsupported",
   "remoteLocalReferenceUnavailable",
-  "remoteReferenceHostMismatch",
   // 外部程序档无法打开本机原件（只提示，不回退 VS Code）
   "externalFileUnavailable",
   // 拖放
