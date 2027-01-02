@@ -17,6 +17,7 @@
  * 运行：npm test（已登记到 esbuild.scripts.mjs 的 entries）
  */
 import assert from "node:assert";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import {
   DesktopExitedError,
@@ -171,15 +172,33 @@ const HOST_COMMAND =
   ].join("\n"), new Set([8, 9]));
   check("netstat 只认进程树内的本地监听列", netstat.length === 1 && netstat[0].address === "::1" && netstat[0].port === 3080);
 
-  // 真跑一次系统查询：自己开的端口必须查得到，且不把别的进程的端口算进来
   if (process.platform === "win32") {
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as { port: number };
-    const mine = await fetchListenPorts(process.pid);
-    check("Windows 单进程查到自己监听的端口", mine?.length === 1 && mine[0].address === "127.0.0.1" && mine[0].port === port, JSON.stringify(mine));
-    await new Promise((resolve) => server.close(resolve));
-    check("Windows 关掉监听后查不到端口", (await fetchListenPorts(process.pid))?.length === 0);
+    // 保留一个对照端口：PowerShell 回退在没有匹配项时可能查询失败，不能把 undefined 当成空列表。
+    const target = createServer();
+    const control = createServer();
+    const listen = async (server: typeof target) => {
+      await once(server.listen(0, "127.0.0.1"), "listening");
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      return address.port;
+    };
+    const query = async () => {
+      const rows = await fetchListenPorts(process.pid);
+      assert.ok(rows, "Windows 单进程监听端口查询失败");
+      return rows.filter((row) => row.address === "127.0.0.1").map((row) => row.port);
+    };
+    try {
+      const port = await listen(target);
+      const other = await listen(control);
+      const before = await query();
+      check("Windows 单进程能同时查到两个监听端口", before.includes(port) && before.includes(other));
+      await new Promise<void>((resolve) => target.close(() => resolve()));
+      const after = await query();
+      check("Windows 关闭目标端口后仍能查到对照端口", !after.includes(port) && after.includes(other));
+    } finally {
+      if (target.listening) target.close();
+      if (control.listening) control.close();
+    }
   }
 
   const win = parseWindowsListen(JSON.stringify({ LocalAddress: "127.0.0.1", LocalPort: 5674 }));
