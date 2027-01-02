@@ -27,7 +27,7 @@
   "config.section.certificatesTrust": "证书与信任",
   "config.command": "用于启动内部 DSH 后台的命令，原样执行，扩展不追加任何参数。留空表示不使用内部 DSH：不启动、不连接，选路直接跳过它。",
   "config.desktopExecutable": "DSH 桌面端可执行文件或应用包的路径。留空则关闭「接入桌面端内置服务」这条支路；填写后扩展可以启动它，并接上它正在内置运行的那套服务（桌面端与本扩展必须使用同一个 DSH 主目录）。macOS 可填写 `.app` 应用包路径；应用安装在 `/Applications` 或 `~/Applications` 时也可只填写应用名（如 `DeepSeek Harness` 或 `DeepSeek Harness.app`）。",
-  "config.url": "外部 DSH 服务的 HTTP(S) 直连根地址，例如 http://127.0.0.1:3080。只填根地址，不要粘贴登录链接或令牌。",
+  "config.url": "外部 DSH 的 HTTP(S) 根地址，例如 http://127.0.0.1:3080。不要粘贴登录链接或令牌。留空表示不连接外部 DSH。DSH 必须与 VS Code 扩展宿主运行在同一环境，同一路径应指向同一份文件。如需使用远端 DSH，请通过 Remote-SSH、WSL 或 Dev Containers 连接到 DSH 所在环境。",
   "config.internalCaFile": "仅为内部 DSH 额外信任的 PEM CA 证书。填写扩展宿主上的绝对路径，不要填写私钥。留空使用默认信任。配置后，明文 HTTP 连接须经确认。",
   "config.externalCaFile": "仅为外部 DSH 额外信任的 PEM CA 证书。填写扩展宿主上的绝对路径，不要填写私钥。留空使用默认信任。配置后，明文 HTTP 连接须经确认。",
   "config.trustSystemCertificates": "校验 HTTPS/WSS 服务器证书时，同时信任扩展宿主操作系统证书库中安装的 CA 证书。关闭后只使用运行时内置的受信 CA 与对应目标配置的 CA 证书文件。",

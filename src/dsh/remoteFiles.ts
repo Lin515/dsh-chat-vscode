@@ -1,33 +1,31 @@
 /**
- * 执行世界文件访问：**唯一**承接 `workspaceFiles` 与认证 `/api/file` 的宿主模块。
+ * 本环境文件访问：**唯一**承接 `workspaceFiles` 与认证 `/api/file` 的宿主模块。
  *
- * 为什么集中：模型给出的路径属于 DSH 执行世界，可能是本机、WSL、容器或远端；
- * 扩展宿主的 `node:fs` / `vscode.workspace.fs` / `Uri.file` 都不是它的默认替代品。
- * 这里只保留一条读取通道，并把它绑定到**一条连接**：连接换代后旧资源不能再被
+ * 为什么集中：DSH 与 VS Code 扩展宿主处于同一执行环境，同一路径就是同一份文件；
+ * 扩展不提供另选执行主机的文件或图片路由。会话的 `workingDirectoryHost` 仍用于
+ * 识别与隔离，带 `hostId` 的旧输入在入口明确拒绝，绝不剥掉主机坐标后当成本机。
+ * 文件读取绑定到**一条连接**：连接换代后旧资源不能再被
  * 当前连接解释（见 {@link HostFileAccess.close}）。
  *
- * 契约（已核对官方 `packages/api/workspace-files` 的 0.4.0-alpha.2 / rc.1）：
+ * 契约（已核对官方 `packages/api/workspace-files` 的 0.4.1-alpha.2）：
  * - `stat` / `read` / `readBytes` / `changes` 的 scope 是 `workspaceFileScopeId`（session id），
- *   目标位置是 `location: { path, hostId? }`，且 `path` 必须是执行世界绝对路径（POSIX `/...`、
+ *   目标位置是 `location: { path }`，且 `path` 必须是执行世界绝对路径（POSIX `/...`、
  *   Windows 盘符或 UNC）。相对输入由调用方按会话执行目录（缺投影时回退创建目录）先解析
  *   成绝对路径；客户端不做本机 realpath / 目录拼接，读取不受工作区包含性限制。
  *   `HostFileAccess` 在发请求前再校验目标必须是执行世界绝对路径：没有绝对基准的
  *   输入直接按 `unknown` 拒绝，不把相对拼写交给任何版本的 Host 猜默认根。
+ *   `location` 带 `hostId`（旧版跨执行主机调用）按 `unsupported` 明确拒绝，不发请求。
  * - 0.4.0-alpha.1 及更早把 `path` 平铺在参数里，且 Host 允许按会话根解析相对输入。
  *   兼容分支只在 `gateway/arguments-invalid` 上切换形状并记住成功的一侧；新服务端拒绝
  *   平铺形状、旧服务端拒绝 `location`。兼容层的移除期限为 2027-02-27（起算日 2026-12-27，
  *   登记在 docs/dsh-compat.md 的兼容层表）。
- * - `hostId` 只来自已打开会话的 `workingDirectoryHost` 投影；它随每次读写一起发送，
- *   并由 Host 按该会话的当前执行主机授权。省略仅表示调用方确认是本地执行世界；
- *   远端主机请求绝不改发旧平铺形状、剥掉 `hostId` 或改走本机媒体路由。
- * - 远端主机的 `changes` 在目标版本固定返回 `workspace-file/watch-unsupported`；
- *   本模块不发送远端观察，调用方继续用有界 `stat` 兜底并保留最后已知状态。
+ * - 这里只读：`stat` / `read` / `readBytes` / `changes` 与认证 `/api/file`；
+ *   整文件写入与跨执行主机路由不在本模块提供。
  * - `read` 按行分页，`text` 是页内行用 `\n` 连接、末尾不带终结符；页的 `version`
  *   来自读前的 stat。它只承诺「行片段」，**不承诺原始终结符**，所以绝不能拿它
  *   冒充整份文件字节。`readBytes` 是 binary RPC，本扩展不伪造 JSON 字节形状；
- *   需要真实字节（VS Code 只读资源、远端正文图片）时走 `readBytes`。认证
- *   `GET /api/file?path=<stat.absolutePath>` 只由 `readBytesAt` 用于 Host 本机的正文
- *   媒体，不能承载带 `hostId` 的远端目标。
+ *   普通文件与 VS Code 只读资源用 `readBytes`。正文媒体由 `readBytesAt` 走认证
+ *   `/api/file`，并携带 stat 的版本号。
  * - 只有 `workspace-file/not-found` 是「不存在」；权限、离线、未知错误与形状不合规
  *   都是 `unknown`，绝不等于删除。
  *
@@ -35,6 +33,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { fileMediaUrl } from "../vendor/util-workspace-path/file-media-url";
 import {
   isAbsoluteWorkspacePath,
   resolveWorkspacePath,
@@ -126,22 +125,23 @@ export class HostFileError extends Error {
   }
 }
 
-/** 一个执行世界文件的 stat；`absolutePath` 是后续 `/api/file` 的唯一授权坐标。 */
+/** 一个本环境文件的 stat；`absolutePath` 是后续 `/api/file` 的唯一授权坐标。 */
 export interface HostFileStat {
   readonly absolutePath: string;
   readonly version: string;
   readonly bytes?: number;
-  /** 本次读取已被 Host 接受的执行主机；本地结果不带该字段。 */
-  readonly hostId?: string;
 }
 
-/** 目标主机与执行世界路径。省略 `hostId` 仅表示已确认的本地执行世界。 */
+/**
+ * 本环境文件位置。`hostId` 只为旧调用方保留，传入即在入口拒绝；
+ * 它不会进入请求，也不会出现在结果里。
+ */
 export interface HostFileLocation {
   readonly hostId?: string;
   readonly path: string;
 }
 
-/** 字符串只是本地执行世界的 `{ path }` 简写；可能远程的调用必须传显式位置。 */
+/** 字符串是本环境 `{ path }` 的简写；带 `hostId` 的旧位置会被明确拒绝。 */
 export type HostFileTarget = string | HostFileLocation;
 
 /** 一次完整文本读取的结果。 */
@@ -214,16 +214,27 @@ function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** 旧调用方带 `hostId` 的明确拒绝；不剥掉主机坐标当成本机。 */
+function hostRoutingUnavailable(): HostFileError {
+  return new HostFileError(
+    "unsupported",
+    "DSH shares the VS Code extension-host environment; files from another execution host are not accessible",
+    "workspace-file/host-routing-unavailable",
+  );
+}
+
 /**
- * 校验并复制一次文件位置。字符串只表示调用方已确认的本地执行世界；一旦提供
- * `hostId`，空串、NUL 或非字符串都直接失败，不能悄悄降级到本机。
+ * 校验并复制一次文件位置。只接受本环境的 `{ path }`；旧输入只要带有
+ * `hostId` 属性（无论取值）就明确拒绝，不能悄悄降级到本机。
  */
-function checkedLocation(location: HostFileTarget, baseFile?: string): HostFileLocation {
+function checkedLocation(location: HostFileTarget, baseFile?: string): { readonly path: string } {
   const candidate: unknown = typeof location === "string" ? { path: location } : location;
   if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
     throw new HostFileError("unknown", "workspaceFiles location must be a path string or location object", "gateway/bad-request");
   }
-  const { path, hostId } = candidate as { path?: unknown; hostId?: unknown };
+  const record = candidate as { path?: unknown };
+  if ("hostId" in record) throw hostRoutingUnavailable();
+  const { path } = record;
   if (typeof path !== "string" || path.length === 0 || path.includes("\0")) {
     throw new HostFileError("unknown", "workspaceFiles path must be a non-empty string", "gateway/bad-request");
   }
@@ -235,13 +246,7 @@ function checkedLocation(location: HostFileTarget, baseFile?: string): HostFileL
   if (baseFile !== undefined && !isRelativeTargetForBaseFile(path)) {
     throw new HostFileError("unknown", "a baseFile requires a relative target", "client/path-not-relative");
   }
-  if (
-    typeof hostId !== "undefined" &&
-    (typeof hostId !== "string" || hostId.length === 0 || hostId.includes("\0"))
-  ) {
-    throw new HostFileError("unknown", "execution host id must be a non-empty string without NUL", "gateway/bad-request");
-  }
-  return hostId === undefined ? { path } : { path, hostId };
+  return { path };
 }
 
 /**
@@ -340,7 +345,7 @@ function mediaTypeOf(value: string | undefined): string | undefined {
 }
 
 /** 一个页/一份文件的 stat 线格式校验。 */
-function statFromWire(value: unknown, location: HostFileLocation): HostFileStat {
+function statFromWire(value: unknown, location: { readonly path: string }): HostFileStat {
   const { path } = location;
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new HostFileError("unknown", `workspaceFiles.stat returned a non-object for "${path}"`);
@@ -365,14 +370,13 @@ function statFromWire(value: unknown, location: HostFileLocation): HostFileStat 
     absolutePath,
     version,
     ...(bytes === undefined ? {} : { bytes }),
-    ...(location.hostId === undefined ? {} : { hostId: location.hostId }),
   };
 }
 
 /** 一页文本的线格式校验。 */
 function pageFromWire(
   value: unknown,
-  location: HostFileLocation,
+  location: { readonly path: string },
   requestedOffset: number,
 ): HostFileStat & { offset: number; text: string; lines: number; eof: boolean } {
   const { path } = location;
@@ -412,7 +416,7 @@ function pageFromWire(
 }
 
 /** 一条完整字节结果：stat + 0 起算的窗口与原始字节。 */
-function bytesFromWire(value: unknown, location: HostFileLocation): HostFileBytes {
+function bytesFromWire(value: unknown, location: { readonly path: string }): HostFileBytes {
   const { path } = location;
   const stat = statFromWire(value, location);
   const record = value as { offset?: unknown; data?: unknown; eof?: unknown };
@@ -537,7 +541,7 @@ function errorFromTransport(error: unknown): HostFileError {
 }
 
 /**
- * 一条连接上的执行世界文件访问。
+ * 一条连接上的本环境文件访问。
  *
  * 生产路径由 controller 在客户端换代时创建 / 关闭；`connectionId` 是资源 URI
  * 的一部分，关闭后不再解析，绝不把旧 URI 交给新连接。
@@ -546,20 +550,14 @@ export class HostFileAccess {
   /** 资源 URI 的连接身份；与 DSH 客户端对象一一对应。 */
   readonly connectionId = randomUUID();
   private closed = false;
-  private readonly maxTextBytes: number;
   /**
-   * `workspaceFiles/*` 的 args 形状记忆：0.4.0-alpha.2 起是 `location`，旧版是平铺 `path`。
+   * 只读 `workspaceFiles/*` 的 args 形状记忆：0.4.0-alpha.2 起是 `location`，旧版是平铺 `path`。
    * 每个实例各自协商；首次优先新形状，成功（一元请求成功 / 观察流收到首帧）后记住，
    * 只有 `gateway/arguments-invalid` 才尝试另一形状，升级与回滚都能恢复。
    */
   private workspaceFileShape: WorkspaceFileArgumentShape = "location";
 
-  constructor(
-    private readonly transport: HostFileTransport,
-    options: { readonly maxTextBytes?: number } = {},
-  ) {
-    this.maxTextBytes = options.maxTextBytes ?? DEFAULT_MAX_TEXT_BYTES;
-  }
+  constructor(private readonly transport: HostFileTransport) {}
 
   /** 该连接已失效：后续请求全部以 `closed` 失败。 */
   close(): void {
@@ -576,23 +574,16 @@ export class HostFileAccess {
     }
   }
 
-  /** 按形状拼 `workspaceFiles/*` 的 args；旧平铺形状只服务本地旧 Host。 */
+  /** 按形状拼 `workspaceFiles/*` 的 args；只写本环境 `path`，不带任何主机坐标。 */
   private workspaceFileArgs(
     shape: WorkspaceFileArgumentShape,
     sessionId: string,
-    location: HostFileLocation,
+    location: { readonly path: string },
     extra: Record<string, unknown>,
   ): Record<string, unknown> {
-    if (shape === "flat" && location.hostId !== undefined) {
-      throw new HostFileError(
-        "unsupported",
-        "the legacy workspaceFiles shape cannot address an execution host",
-        "workspace-file/host-routing-unavailable",
-      );
-    }
     return {
       workspaceFileScopeId: sessionId,
-      ...(shape === "location" ? { location } : { path: location.path }),
+      ...(shape === "location" ? { location: { path: location.path } } : { path: location.path }),
       ...extra,
     };
   }
@@ -606,12 +597,11 @@ export class HostFileAccess {
   private async requestWorkspaceFile<T>(
     method: string,
     sessionId: string,
-    location: HostFileLocation,
+    location: { readonly path: string },
     extra: Record<string, unknown>,
     timeoutMs: number,
   ): Promise<T> {
-    // 旧形状无法表达执行主机，不可剥掉 hostId 重试。
-    const preferred = location.hostId === undefined ? this.workspaceFileShape : "location";
+    const preferred = this.workspaceFileShape;
     try {
       const value = await this.transport.request<T>(
         method,
@@ -625,7 +615,6 @@ export class HostFileAccess {
       if (this.closed) {
         throw new HostFileError("closed", "the DSH connection that owns this file has closed");
       }
-      if (location.hostId !== undefined) throw error;
       const fallback: WorkspaceFileArgumentShape = preferred === "location" ? "flat" : "location";
       const value = await this.transport.request<T>(
         method,
@@ -642,8 +631,9 @@ export class HostFileAccess {
    *
    * `path` 必须是执行世界绝对路径：调用方先按会话执行目录（缺投影时回退创建目录）解析
    * 相对输入，再交给这里；没有绝对基准的输入在发 RPC 前由
-   * {@link checkedLocation} 按 `unknown` 拒绝。客户端不拼目录、
-   * 不检查包含性；形状协商见 {@link HostFileAccess.requestWorkspaceFile}。
+   * {@link checkedLocation} 按 `unknown` 拒绝；带 `hostId` 的旧位置按 `unsupported`
+   * 拒绝。客户端不拼目录、不检查包含性；形状协商见
+   * {@link HostFileAccess.requestWorkspaceFile}。
    */
   async stat(sessionId: string, location: HostFileTarget): Promise<HostFileStat> {
     this.assertOpen();
@@ -669,21 +659,20 @@ export class HostFileAccess {
    *
    * 每页的 `version` 必须与前页一致；读到一半文件变了就不能把两版拼在一起。
    * 结果是**行片段的拼接**：页的 `text` 不带最后那个终结符，所以这里也不推测
-   * 原文件末尾是否有换行。需要真实字节的消费方（VS Code 资源、图片）走
-   * {@link readBytes}，不拿这份文本反推。
+   * 原文件末尾是否有换行。VS Code 资源走 {@link readBytes}，正文图片走 {@link readBytesAt}，
+   * 都不拿这份文本反推原始字节。
    */
   async readText(sessionId: string, location: HostFileTarget, options: HostTextOptions = {}): Promise<HostFileText> {
     this.assertOpen();
     const target = checkedLocation(location);
     const { path } = target;
-    const maxBytes = options.maxBytes ?? this.maxTextBytes;
+    const maxBytes = options.maxBytes ?? DEFAULT_MAX_TEXT_BYTES;
     try {
       const first = await this.readPage(sessionId, target, 1);
       const stat: HostFileStat = {
         absolutePath: first.absolutePath,
         version: first.version,
         ...(first.bytes === undefined ? {} : { bytes: first.bytes }),
-        ...(target.hostId === undefined ? {} : { hostId: target.hostId }),
       };
       const parts = [first.text];
       let total = Buffer.byteLength(first.text, "utf8");
@@ -789,31 +778,31 @@ export class HostFileAccess {
    * 路径拼它。媒体路由的部署限额（官方图片字节上限）由 Host 裁决，客户端不另造
    * 图片字节门；普通文件不经过这里，走 {@link readBytes} 的二进制 RPC。
    *
-   * 查询串带 `path` 与 `v`（`stat.version`）：Host 的这条路由以版本号标识「哪一份
-   * 字节」，缺版本号时回相对 302。跟随这一跳在 {@link HostFileTransport.getBytes}。
+   * 始终带 `stat.version` 作为 `v`，省掉 Host 的版本化 302；传输只接收 API 相对
+   * 路由，部署前缀与认证由当前连接添加。旧 stat 值若仍带 `hostId`，明确拒绝，
+   * 不把另一个执行主机的绝对路径当成本机坐标。
    */
-  async readBytesAt(stat: HostFileStat, path: string, options: HostBytesOptions = {}): Promise<HostFileBytes> {
+  async readBytesAt(
+    stat: HostFileStat,
+    path: string,
+    options: { readonly maxBytes?: number } = {},
+  ): Promise<HostFileBytes> {
     this.assertOpen();
-    if (stat.hostId !== undefined) {
-      throw new HostFileError(
-        "unsupported",
-        `"${path}" is on execution host "${stat.hostId}"; /api/file can only read the Host filesystem`,
-        "workspace-file/host-media-unsupported",
-      );
-    }
-    if (options.maxBytes !== undefined && stat.bytes !== undefined && stat.bytes > options.maxBytes) {
+    if ("hostId" in stat) throw hostRoutingUnavailable();
+    const { absolutePath } = stat;
+    const { maxBytes } = options;
+    checkedLocation({ path: absolutePath });
+    if (maxBytes !== undefined && stat.bytes !== undefined && stat.bytes > maxBytes) {
       throw new HostFileError("too-large", `"${path}" exceeds the client byte budget`);
     }
-    if (!isExecutionWorldAbsolute(stat.absolutePath)) {
-      throw new HostFileError("unknown", `"${path}" has no execution-world absolute path`);
-    }
-    // `v` 是 Host 的版本号：带上它，媒体路由直接回这一份字节；不带（或版本已变）
-    // 会被相对 302 指到带版本的 URL。客户端跟随这一跳（见 `DshClient.getBytes`），
-    // 但能少一跳就少一跳——正文里可能一次几十张图。
-    const query = new URLSearchParams({ path: stat.absolutePath, v: stat.version });
+    // 传输只接收 API 相对路由，部署前缀与认证由当前连接添加。
+    const base = "https://dsh.invalid";
+    const url = fileMediaUrl(`${base}/`, absolutePath);
+    if (!url) throw new HostFileError("unsupported", `invalid media path for "${path}"`);
+    const route = url.slice(base.length) + `&v=${encodeURIComponent(stat.version)}`;
     let response: HostFileBytesResponse | undefined;
     try {
-      response = await this.transport.getBytes(`/api/file?${query.toString()}`, BYTES_TIMEOUT_MS);
+      response = await this.transport.getBytes(route, BYTES_TIMEOUT_MS);
     } catch (error) {
       throw errorFromTransport(error);
     }
@@ -823,7 +812,7 @@ export class HostFileAccess {
       // 两种都不能声称「已删除」，因此是 unknown。
       throw new HostFileError("unknown", `the Host returned no bytes for "${path}"`, "host/file-missing");
     }
-    if (options.maxBytes !== undefined && response.bytes.byteLength > options.maxBytes) {
+    if (maxBytes !== undefined && response.bytes.byteLength > maxBytes) {
       throw new HostFileError("too-large", `"${path}" exceeds the client byte budget`);
     }
     return {
@@ -850,6 +839,7 @@ export class HostFileAccess {
    * 观察一个文件在 Host 里的变化（有界：只订阅一个 target，dispose 即取消）。
    * 请求目标 `path` 与期望的 `absolutePath` 都必须是执行世界绝对路径；否则在发出
    * 任何流请求之前返回 undefined，不把相对拼写交给 Host 或拿相对坐标做匹配。
+   * 目标位置带 `hostId` 的旧输入按 `unsupported` 明确拒绝，不建立流。
    *
    * 帧形状来自官方 `changes.ts`：`ready` 之后是
    * `{kind:'change', change:{absolutePath, version}}` 或
@@ -871,9 +861,6 @@ export class HostFileAccess {
     const path = typeof location === "string" ? location : location.path;
     if (!isExecutionWorldAbsolute(path) || !isExecutionWorldAbsolute(absolutePath)) return undefined;
     const target = checkedLocation(location);
-    // rc.1 对远端主机固定 `watch-unsupported`；已知契约边界下不发必败 RPC，
-    // 由 RemoteFileSync 的版本轮询负责刷新，状态仍只认显式 stat 结论。
-    if (target.hostId !== undefined) return undefined;
     const transport = this.transport;
     let disposed = false;
     let stream: { cancel(): void } | undefined;
@@ -957,7 +944,7 @@ export class HostFileAccess {
 
   private async readPage(
     sessionId: string,
-    location: HostFileLocation,
+    location: { readonly path: string },
     offset: number,
   ): Promise<HostFileStat & { offset: number; text: string; lines: number; eof: boolean }> {
     const raw = await this.requestWorkspaceFile<unknown>(

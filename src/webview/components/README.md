@@ -5,7 +5,7 @@
 - `Composer.tsx` — 底部输入框：目标条、附件、发送 / 排队及空闲时继续发送队列（队列行被截断时悬停看全文），弹层规则在 `../composerCompletion.tsx`，草稿里引用的蓝字镜像与 Ctrl 悬停手指光标在 `../composerMention.ts`（本组件只渲染镜像层并同步它的几何）；发送按钮的文字 / 停止态与点击手势走 `../composerSend.ts`，本组件只把按住态与事件交给它。编辑器选区芯片悬停显示完整发送引用和原文预览；发送与收起回传投递标识，不改草稿。局部编辑（改目标正文）里的 ESC 用 `../escapeOwner.ts` 的 `consumeEscape` 消费。
 - [ToolbarPreferences.tsx](<ToolbarPreferences.tsx>) — 「特殊配置」双页签对话框：工具栏页签按保留优先级上移 / 下移、隐藏 / 启用并重置，文件打开方式页签见 [FilePreferences.tsx](<FilePreferences.tsx>)。对话框记住上次打开的页签（仅用户切换时写入，首次回落工具栏，输入内容不落盘）；两个页签各自重置，列表只镜像宿主偏好；项目换位或换列表后尽量将焦点留在同一项目，ESC 只关对话框、不停止生成。
 - [FilePreferences.tsx](<FilePreferences.tsx>) — 「文件打开方式」页签：普通单击开关只影响清单外文件。启用类型按扩展名排序，但「无后缀」固定置顶；空白输入添加「无后缀」并参与查重。逐行从宿主的 `available` 过滤出该类型允许的方式；当前环境不支持的合法记忆会提示暂按询问。输入支持不区分大小写的子串筛选、查重和无效输入提示；提交后由宿主回帧滚动并聚焦新行，用户继续输入则取消过时的焦点交接。改动只发动作，不先改本地偏好。
-- [fileOpenOptionDescriptions.tsx](<fileOpenOptionDescriptions.tsx>) — 五种打开方式的唯一描述表：只读副本 / 本机原件 / 系统默认程序 / 其他程序 / 打开所在文件夹。登记设置下拉的短标签、选择对话框的完整说明与图标；两个界面共用此表。
+- [fileOpenOptionDescriptions.tsx](<fileOpenOptionDescriptions.tsx>) — 五种打开方式的唯一描述表：只读副本 / 编辑文件 / 系统默认程序 / 其他程序 / 打开所在文件夹。登记设置下拉的短标签、选择对话框的完整说明与图标；两个界面共用此表。
 - [MoreActions.tsx](<MoreActions.tsx>) — 顶栏更多操作菜单：扩展设置、特殊配置、工作区管理、消息通知、日志、诊断信息、在编辑器中打开（仅侧栏与辅助栏会话显示）及浏览器或桌面端入口。
 - [WorkspacePanel.tsx](<WorkspacePanel.tsx>) — 工作区管理抽屉外壳：连接状态机端口，在列表 / 编辑视图与不支持管理时的空态之间切换。
 - [useWorkspacePanel.ts](<useWorkspacePanel.ts>) — 工作区管理的唯一 React 交互端口：传递用户操作和宿主帧，同步应用编辑状态后发送 IPC，处理菜单、焦点、ESC 和放弃确认。

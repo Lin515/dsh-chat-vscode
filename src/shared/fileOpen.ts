@@ -63,11 +63,11 @@ export type OpenWith = "choose" | "default";
  * 按文件类型记住的打开方式。
  *
  * - `vscode`：VS Code 只读副本（沿用旧值，固定只读）；
- * - `vscodeReal`：VS Code 本机原件；
+ * - `vscodeReal`：VS Code 编辑文件；
  * - `externalDefault` / `externalOther`：系统默认程序 / 其他程序；
  * - `revealFolder`：由 DSH Host 在系统文件管理器中定位，不启动目标文件。
  *
- * 选择与记忆独立于 `real`、普通单击配置及 Alt，不记录本次点击是否请求可编辑原件。
+ * 选择与记忆独立于 `real`、普通单击配置及 Alt，不记录本次点击是否请求编辑文件。
  */
 export type FileOpenChoice = "vscode" | "vscodeReal" | "externalDefault" | "externalOther" | "revealFolder";
 
@@ -110,7 +110,7 @@ export const DEFAULT_FILE_OPEN_CHOICES: Readonly<Partial<Record<string, FileOpen
  *   不支持的方式（例如非 Windows 上的 `externalOther`）：界面保留显示，宿主实际按
  *   未记忆处理，不删除偏好；
  * - `available`：当前环境可用的方式，未按文件类型过滤；
- * - `openRealFileOnClick`：普通单击能直接打开文件的入口是否默认打开本机原件（缺省 false，
+ * - `openRealFileOnClick`：普通单击能直接打开文件的入口是否默认编辑文件（缺省 false，
  *   即只读副本）；只影响 VS Code 档，对清单内的特殊文件类型没有作用。
  */
 export interface FileOpenPreference {
@@ -151,7 +151,7 @@ export const DEFAULT_FILE_OPEN_PREFERENCE: FileOpenPreference = Object.freeze({
  *
  * - `add` / `remove`：把扩展名加入 / 移出启用清单（`remove` 同时清掉该类型的记忆）；
  * - `set`：设置该类型的记忆方式；`"ask"` 覆盖默认值，改为每次询问；
- * - `setOpenRealFileOnClick`：设置普通单击直接打开文件的入口是否默认打开本机原件；
+ * - `setOpenRealFileOnClick`：设置普通单击直接打开文件的入口是否默认编辑文件；
  * - `reset`：恢复默认项和默认方式。
  *
  * 扩展名由宿主经 {@link normalizeFileExtension} 统一规范化；对未启用类型 `set`、对已启用

@@ -6,7 +6,7 @@
  * 构造一份供所有文件链接、直接打开按钮、改动入口与补丁目标共用的端口对象。
  *
  * 缺省值刻意是「单击只读副本」：没有 Provider 的离线渲染（测试、预览夹具）与
- * 配置关闭时行为一致，不会因为漏挂 Provider 就悄悄改成本机原件。
+ * 配置关闭时行为一致，不会因为漏挂 Provider 就悄悄改成编辑文件。
  */
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { DEFAULT_FILE_OPEN_PREFERENCE, type FileOpenPreference } from "../shared/fileOpen";

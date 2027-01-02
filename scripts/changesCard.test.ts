@@ -29,8 +29,8 @@ const SRC = join(process.cwd(), "src");
 for (const alt of ["Alt", "Option"]) {
   const zh = dictionaryFor("zh");
   const en = dictionaryFor("en");
-  assert.strictEqual(zh.openChangesHint(alt), `按住 ${alt} 打开可编辑的本机原件`);
-  assert.strictEqual(en.openChangesHint(alt), `Hold ${alt} to open the editable local original`);
+  assert.strictEqual(zh.openChangesHint(alt), `按住 ${alt} 编辑文件`);
+  assert.strictEqual(en.openChangesHint(alt), `Hold ${alt} to edit the file`);
   assert.strictEqual(zh.openChangesAria("a.ts"), "查看 a.ts 的改动");
   assert.strictEqual(en.openChangesAria("a.ts"), "View changes in a.ts");
 }

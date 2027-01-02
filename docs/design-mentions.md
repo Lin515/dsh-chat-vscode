@@ -75,11 +75,11 @@
 
 官方允许引用绝对路径，但候选搜索以工作目录为根。扩展只扩展候选范围，不改变 `@` 的写法或 RPC。`queryFiles` 仅在以下条件同时满足时使用本机文件系统：
 
-- `isLocalDsh` 判定为本机连接（内部、桌面端或使用回环地址的外部 DSH）。
-- 会话未选择远端执行主机，且有效执行目录是扩展宿主平台的原生绝对路径。
+- 会话未另选执行主机（`workingDirectoryHost` 为空、缺键或坏值）。
+- 有效执行目录是扩展宿主平台的原生绝对路径。
 - 本次不是仅检索会话标题的查询。
 
-不预先探测或缓存同名 cwd。`completeDirectoryListing` 保留服务端行及顺序，按路径去重后追加本机条目；读取失败时原样返回服务端结果。非本机连接或选定远端执行主机时，不补列、不添加根目录的「上一层」，也不按本机文件是否存在抑制候选。手写引用仍可发送，会话引用仍按会话账本判断。
+DSH Host 与扩展宿主同环境，因此不按 URL、回环地址或连接归属判定是否补列，也不预先探测或缓存同名 cwd。`completeDirectoryListing` 保留服务端行及顺序，按路径去重后追加本机条目；读取失败时原样返回服务端结果。另选执行主机时不发 `fileReferences/list`，文件帧返回空列表；不补列、不添加根目录的「上一层」，也不按本机文件是否存在抑制候选。手写引用仍可发送，会话引用仍按会话账本判断。
 
 ### 三种入口
 
@@ -128,7 +128,7 @@
 
 ### 回归入口
 
-- `scripts/fileRefListing.test.ts`：目录补全、绝对路径与相对向上、父目录行、符号链接、盘根、非回环外部连接保留服务端结果。
+- `scripts/fileRefListing.test.ts`：目录补全、绝对路径与相对向上、父目录行、符号链接、盘根、外部 HTTP(S) 连接同等补列。
 - `scripts/localAccess.test.ts` 和 `scripts/mentionResolve.test.ts`：预算、全局并发上限、路径形态、本机文件抑制、远端同名路径不抑制及会话引用判定。
 - `scripts/mentionCandidates.test.ts`、`scripts/mentionNav.test.ts` 和 `scripts/pathDisplay.test.ts`：排序和上限、父目录导航、写回与悬停路径。
 

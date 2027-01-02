@@ -9,7 +9,7 @@
  * 单步取消，错视图 / 错 id /
  * 非法字段 / 清单外选项拒绝与重放防护，提示替换，ready 重载 / 窗口销毁 / 换连接 / 销毁
  * 清理，Host stat 路径伪装，UNC 与盘符冒号，Remote-SSH 窗口，工作区配置覆盖隔离，
- * 非本机连接、本机文件不可用、启动失败与过期，以及仅成功后保存的全局记忆。
+ * 非回环外部连接走同一份本机原件校验、本机文件不可用、启动失败与过期，以及仅成功后保存的全局记忆。
  *
  * 只测本地、离线部分：不启动 DSH、不真的调用 PowerShell / WPS / 浏览器，不写磁盘。
  * 运行：npm test（已在 esbuild.scripts.mjs 的 entries 里登记）
@@ -956,7 +956,6 @@ async function scenario(options: Scenario = {}) {
 for (const bad of [
   { localMissing: true },
   { localDirectory: true },
-  { baseUrl: "https://remote.example" },
 ] as Scenario[]) {
   for (const real of [false, true]) {
     const result = await scenario({ openWith: "choose", real, choice: "vscodeReal", ...bad });
@@ -966,6 +965,16 @@ for (const bad of [
     assert.deepStrictEqual(result.external, []);
     assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["realFileUnavailable"]);
   }
+}
+// 6d-1. 非回环地址不是拒绝理由：同一份本机原件校验通过就打开 file: 原件。
+{
+  const result = await scenario({ openWith: "choose", choice: "vscodeReal", baseUrl: "https://remote.example" });
+  assert.strictEqual(result.prompts.length, 1);
+  assert.strictEqual(result.opened.length, 1);
+  assert.strictEqual(result.opened[0]!.scheme, "file", "非回环外部连接也打开本机原件");
+  assert.strictEqual(result.localStats, 1, "按同一份本机 stat 校验原件");
+  assert.deepStrictEqual(result.external, []);
+  assert.deepStrictEqual(result.notifications, []);
 }
 {
   const readonly = await scenario({ openWith: "choose", real: true, choice: "vscode", localMissing: true });
@@ -1026,7 +1035,7 @@ for (const bad of [
   }
 }
 
-// 6f. 非回环外部 DSH 的 default 不启动系统程序，不探测同名文件。
+// 6f. 非回环外部 DSH 的 default 与回环连接一样校验本机原件并启动系统程序。
 for (const real of [false, true]) {
   const result = await scenario({
     name: "report.pdf",
@@ -1035,10 +1044,10 @@ for (const real of [false, true]) {
     baseUrl: "https://remote.example",
   });
   assert.strictEqual(result.prompts.length, 0, "default 不弹模态框");
-  assert.deepStrictEqual(result.external, []);
+  assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }], "非回环连接也能打开本机原件");
   assert.deepStrictEqual(result.opened, []);
-  assert.strictEqual(result.localStats, 0);
-  assert.deepStrictEqual(result.notifications.map(item => item.kind), ["externalFileUnavailable"]);
+  assert.strictEqual(result.localStats, 1, "按同一份本机 stat 校验原件");
+  assert.deepStrictEqual(result.notifications, []);
 }
 
 // 6g. 清单外 / 无有效意图：沿用原流程（普通请求与 choose）；default 明确要求外部则安全停止提示。
@@ -1274,7 +1283,6 @@ for (const real of [false, true]) {
 for (const bad of [
   { localMissing: true },
   { localDirectory: true },
-  { baseUrl: "https://remote.example" },
 ] as Scenario[]) {
   for (const request of [
     { openWith: "default" },
@@ -1286,15 +1294,25 @@ for (const bad of [
     assert.deepStrictEqual(result.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
     assert.deepStrictEqual(result.settingsUpdates, [], "校验失败不写记忆");
     assert.deepStrictEqual(result.informationMessages, [], "校验失败不弹已记住提示");
-    if (bad.baseUrl) assert.strictEqual(result.localStats, 0);
   }
 }
+// 6l-1. 非回环连接的本机缺失或目录同样拒绝外部程序；本机原件存在时照常启动。
+for (const baseUrl of ["https://remote.example", "https://[::1]:3080"]) {
+  const missing = await scenario({ name: "report.pdf", openWith: "default", baseUrl, localMissing: true });
+  assert.deepStrictEqual(missing.external, [], "本机没有原件时不启动外部程序");
+  assert.deepStrictEqual(missing.opened, [], "外部失败不回退 VS Code");
+  assert.strictEqual(missing.localStats, 1, "非回环连接同样检查本机原件");
+  assert.deepStrictEqual(missing.notifications.map((item) => item.kind), ["externalFileUnavailable"]);
+}
 
-// 6m. 大文件、缺少大小或本机文件大小已变化，都不阻止回环连接启动系统程序。
-for (const options of [{ statBytes: 64 * 1024 * 1024 }, { missingSize: true }, { localSize: 123 }]) {
-  const result = await scenario({ ...options, openWith: "default", baseUrl: "https://[::1]:3080" });
-  assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
-  assert.strictEqual(result.localStats, 1);
+// 6m. 大文件、缺少大小或本机文件大小已变化，都不阻止回环或非回环连接启动系统程序。
+for (const baseUrl of ["https://[::1]:3080", "https://remote.example"]) {
+  for (const options of [{ statBytes: 64 * 1024 * 1024 }, { missingSize: true }, { localSize: 123 }]) {
+    const result = await scenario({ ...options, openWith: "default", baseUrl });
+    assert.deepStrictEqual(result.external, [{ path: result.absolutePath, mode: "default" }]);
+    assert.strictEqual(result.localStats, 1);
+    assert.deepStrictEqual(result.notifications, []);
+  }
 }
 
 // 6n. 外部启动失败：明确提示 openExternalFailed，不静默、不改开 VS Code；选「记住」也不落盘。
@@ -1857,7 +1875,6 @@ console.log("fileOpenChoice: 绑定变化 / ready / unbindView / dispose / adopt
   for (const line of [undefined, 2] as const) {
     for (const [failureLabel, failure] of [
       ["缺文件", { localMissing: true }],
-      ["非回环连接", { baseUrl: "https://remote.example" }],
       ["原件打开失败", { realOpenFails: true }],
     ] as const) {
       const fallback = await scenario({
@@ -2012,9 +2029,22 @@ console.log("fileOpenChoice: 启用清单 / 自定义类型选择器 / 不可用
   const custom = { name: "tool.xyz", addedExtensions: [".xyz"] };
   for (const openWith of ["choose", "default"] as const) {
     const remote = await scenario({ ...custom, openWith, baseUrl: "https://remote.example", settings: { ".xyz": "externalDefault" } });
-    assert.strictEqual(remote.warnings.length + remote.localStats + remote.external.length, 0);
-    assert.deepStrictEqual(remote.notifications.map(item => item.kind), ["externalFileUnavailable"]);
+    assert.strictEqual(remote.warnings.length, 1, "非回环连接同样先做自定义后缀确认");
+    assert.strictEqual(remote.localStats, 0, "确认前不访问本机文件");
+    assert.deepStrictEqual(remote.external, []);
+    assert.deepStrictEqual(remote.notifications, []);
   }
+  const remoteApproved = await scenario({
+    ...custom,
+    openWith: "choose",
+    baseUrl: "https://remote.example",
+    settings: { ".xyz": "externalDefault" },
+    onWarning: (_ctx, call) => call.items[0],
+  });
+  assert.strictEqual(remoteApproved.warnings.length, 1);
+  assert.deepStrictEqual(remoteApproved.external, [{ path: remoteApproved.absolutePath, mode: "default" }], "非回环连接确认后照常启动本机程序");
+  assert.strictEqual(remoteApproved.localStats, 1);
+  assert.deepStrictEqual(remoteApproved.notifications, []);
   // 选择器明选 externalDefault：本次明确动作，不弹原生确认；remember 成功后下次复用需确认。
   const picked = await scenario({ ...custom, openWith: "choose", choice: "externalDefault", remember: true });
   assert.strictEqual(picked.prompts.length, 1);

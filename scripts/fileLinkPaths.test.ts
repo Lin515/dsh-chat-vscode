@@ -255,17 +255,22 @@ console.log("fileLinkPaths: 渲染 href 保真、悬停按执行世界归一 ✓
     "目录引用展开走同一条规则（悬停与动作不能指向两个目录）",
   );
   // 归一只是拼写容忍，不是另开一条读取通道：仍先过 `workspaceFiles.stat`，本机原件
-  // 档还要检查连接与本机文件（见 localPath.test.ts）。
+  // 档还要检查本机文件（见 localPath.test.ts）。
   assert.ok(
     /message\.link === true \? this\.sessionFilePath\(scope, message\.path\) : message\.path/.test(controller),
     "正文链接仍交给 sessionFilePath 解析（帧里的原始拼写不可信）",
   );
   const statTarget = method("async statOpenTarget");
   assert.ok(
-    /const target = await this\.statOpenTarget\(access, sessionId, openPath, [^;]+, hostId\)/.test(controller) &&
-      statTarget.includes("access.stat(sessionId, location(path))") &&
-      statTarget.includes("access.stat(sessionId, location(split.path))"),
-    "归一后的目标与拆行号重试均按会话执行主机 stat，不直接当成本机文件",
+    method("async openFile").includes("this.statOpenTarget(access, sessionId, openPath, line,") &&
+      statTarget.includes("access.stat(sessionId, path)") &&
+      statTarget.includes("access.stat(sessionId, split.path)"),
+    "归一后的目标与拆行号重试均先经过 Host stat，不直接当成本机文件",
+  );
+  assert.ok(
+    method("captureWorldFileRequest").includes("scope?.workingDirectoryHost) return undefined;") &&
+      method("async openFile").includes("if (scope?.workingDirectoryHost) return this.reportRemoteExecutionUnsupported("),
+    "另选执行主机时拒绝文件请求，主动打开要明确提示",
   );
 }
 console.log("fileLinkPaths: 宿主打开 / 展开同一条规则，仍走执行世界读取 ✓");

@@ -310,7 +310,7 @@ console.log("markdown: 中文 / 日文 / 韩文标点收尾的加粗成对 ✓")
     "[文件](D:\\app\\.file) 与 [外链](https://example.com/a?q=1#L2) 与 [锚点](#x) 与 [危险](javascript:alert(1))",
   );
   assert.ok(links.includes('<a href="D:\\app\\.file"'), "文件链接保留目标");
-  assert.match(links, /title="[^"]*按住 Alt 单击打开可编辑的本机原件[^"]*"/, "本地文件悬停带本机原件提示");
+  assert.match(links, /title="[^"]*按住 Alt 单击编辑文件[^"]*"/, "本地文件悬停带编辑文件提示");
   assert.match(links, /<a href="https:\/\/example\.com\/a\?q=1#L2"/, "外链保留完整地址");
   assert.match(links, /<a href="#x"/, "页内锚点放行");
   assert.match(links, /<a>危险<\/a>/, "危险 scheme 不给 href");

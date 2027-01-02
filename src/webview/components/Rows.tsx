@@ -2447,7 +2447,7 @@ export function CommandRow({ command, node }: { command: CommandRunView; node: N
  * 对比时由宿主按执行世界的文件三态决定怎么开，界面不假定本机 Git）；没有坐标时
  * 普通单击直接打开文件。两种情况下真正打开文件的点击（普通直接打开、Shift、Alt、
  * Ctrl/Cmd 及其组合）都执行同一份文件链接分派：特殊类型进入打开方式选择 / 记忆 /
- * 系统默认程序，其余文件按普通单击偏好打开只读副本或本机原件。
+ * 系统默认程序，其余文件按普通单击偏好打开只读副本或编辑文件。
  * 产物和交付使用同一套点击语义，由是否命中本轮改动清单决定。
  */
 export function FileChips({

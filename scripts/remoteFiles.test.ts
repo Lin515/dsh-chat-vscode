@@ -1,9 +1,10 @@
 /**
- * 执行世界文件访问的离线断言：fake transport 扮演 Host，不启动真实 DSH。
+ * 本环境文件访问的离线断言：fake transport 扮演 Host，不启动真实 DSH。
  *
  * 钉的是这条边界的**安全/身份判据**：只有 not-found 是 absent、连接关闭后迟到结果
  * 不复活、分页必须自洽、字节只走 `/api/file` 且预算能拦住 stat 未报大小的响应、
- * 路径形态不按扩展宿主平台猜。
+ * 路径形态不按扩展宿主平台猜；跨执行主机的旧 `hostId` 输入在入口明确拒绝，
+ * 不发 RPC、不改走本机媒体路由。
  */
 import assert from "node:assert";
 import {
@@ -702,85 +703,68 @@ console.log("remote-files: change feed 目标绑定 / 错误不删除 ✓");
 }
 console.log("remote-files: changes 流首帧前协商、首帧后只报 error、dispose 静默 ✓");
 
-// ---------- 8c. 显式 hostId 路由：不改写形状、不在远端 watch、错误不伪装删除 ----------
+// ---------- 8c. 跨执行主机的旧输入：入口明确拒绝，绝不落到本机或 Host ----------
 {
   const transport = new FakeTransport(() => stat("/srv/a.ts", 3));
   const access = new HostFileAccess(transport);
-  const remote = await access.stat("s1", { hostId: "build", path: "/srv/a.ts" });
-  assert.equal(remote.hostId, "build", "Host 接受的显式主机进入 stat 结果");
+  const rejectsLegacyHost = (error: unknown): boolean =>
+    error instanceof HostFileError &&
+    error.reason === "unsupported" &&
+    error.code === "workspace-file/host-routing-unavailable" &&
+    error.existence === "unknown";
+  for (const legacy of [
+    { hostId: "build", path: "/srv/a.ts" },
+    { hostId: "", path: "/srv/a.ts" },
+    { hostId: "bad\0host", path: "/srv/a.ts" },
+    { hostId: undefined, path: "/srv/a.ts" },
+  ]) {
+    await assert.rejects(() => access.stat("s1", legacy), rejectsLegacyHost, "带 hostId 的 stat 入口拒绝");
+    await assert.rejects(() => access.readText("s1", legacy), rejectsLegacyHost, "带 hostId 的 readText 入口拒绝");
+    await assert.rejects(() => access.readBytes("s1", legacy), rejectsLegacyHost, "带 hostId 的 readBytes 入口拒绝");
+    assert.throws(() => access.watch("s1", legacy, "/srv/a.ts", () => {}), rejectsLegacyHost, "watch 不得退回本机流");
+    assert.strictEqual(await access.classify("s1", legacy), "unknown", "拒绝不产生删除线");
+  }
+  assert.strictEqual(transport.calls.length, 0, "被拒的旧输入不发任何 RPC");
+  assert.strictEqual(transport.watchCalls.length, 0, "被拒的旧输入不建立 watch");
+  assert.strictEqual(transport.bytesCalls.length, 0, "被拒的旧输入不读媒体路由");
+
+  // 旧 stat 值仍带 hostId 时，不能拿它的绝对路径走本机 /api/file。
+  const legacyStat = { absolutePath: "/srv/a.png", version: "v1", hostId: "build" };
+  await assert.rejects(() => access.readBytesAt(legacyStat, "/srv/a.png"), rejectsLegacyHost);
+  assert.deepStrictEqual(transport.bytesCalls, [], "带 hostId 的旧 stat 不能落到本机媒体路由");
+
+  // 本环境请求只发 location.path，结果也不携带主机坐标。
+  const local = await access.stat("s1", "/local/a.ts");
+  assert.strictEqual("hostId" in local, false, "stat 结果不再携带 hostId");
   assert.deepStrictEqual(transport.calls[0], {
     method: "workspaceFiles/stat",
-    args: { workspaceFileScopeId: "s1", location: { path: "/srv/a.ts", hostId: "build" } },
+    args: { workspaceFileScopeId: "s1", location: { path: "/local/a.ts" } },
   });
-  const local = await access.stat("s1", "/local/a.ts");
-  assert.equal(local.hostId, undefined);
-  assert.deepStrictEqual(transport.calls[1]?.args, {
+  const viaObject = new FakeTransport(() => stat("/local/a.ts"));
+  await new HostFileAccess(viaObject).stat("s1", { path: "/local/a.ts" });
+  assert.deepStrictEqual(viaObject.calls[0]?.args, {
     workspaceFileScopeId: "s1",
     location: { path: "/local/a.ts" },
-  }, "字符串简写只用于本机，不带 hostId 字段");
-  const beforeInvalid = transport.calls.length;
-  for (const bad of ["", "a\0b"]) {
-    await assert.rejects(
-      () => access.stat("s1", { hostId: bad, path: "/srv/a.ts" }),
-      (error: unknown) => error instanceof HostFileError && error.reason === "unknown" && error.code === "gateway/bad-request",
-    );
-  }
-  assert.equal(transport.calls.length, beforeInvalid, "坏 hostId 在发送前拒绝，绝不落到本机");
-  assert.equal(
-    access.watch("s1", { hostId: "build", path: "/srv/a.ts" }, "/srv/a.ts", () => {}),
-    undefined,
-    "远端主机不发送必然 watch-unsupported 的流",
-  );
-  assert.equal(transport.watchCalls.length, 0);
-}
-{
-  // 先在本机协商成 flat，再调远端：远端仍首选 location，失败也不得重试平铺。
-  const transport = new FakeTransport((_method, args) => {
-    if ("path" in args) return stat("/local/a.ts");
-    throw { code: "gateway/arguments-invalid", message: "bad args" };
-  });
-  const access = new HostFileAccess(transport);
-  await access.stat("s1", "/local/a.ts");
-  assert.equal(transport.calls.length, 2, "本机旧 Host 仍可协商平铺形状");
-  await assert.rejects(
-    () => access.stat("s1", { hostId: "build", path: "/srv/a.ts" }),
-    (error: unknown) => error instanceof HostFileError && error.code === "gateway/arguments-invalid",
-  );
-  assert.equal(transport.calls.length, 3, "远端 arguments-invalid 不再重试旧形状");
-  assert.equal("path" in (transport.calls[2]!.args as object), false);
-  assert.deepStrictEqual(transport.calls[2]!.args, {
-    workspaceFileScopeId: "s1",
-    location: { path: "/srv/a.ts", hostId: "build" },
   });
 }
 {
+  // Host 仍可能对无主机请求回授权/不可用错误：按既有口径未知，不等于删除。
   const denied = new HostFileAccess(new FakeTransport(() => {
     throw { code: "workspace-file/host-not-authorized", message: "not authorized" };
   }));
-  assert.equal(await denied.classify("s1", { hostId: "build", path: "/srv/a.ts" }), "unknown");
   await assert.rejects(
-    () => denied.stat("s1", { hostId: "build", path: "/srv/a.ts" }),
+    () => denied.stat("s1", "/local/a.ts"),
     (error: unknown) => error instanceof HostFileError && error.reason === "denied" && error.existence === "unknown",
   );
+  assert.strictEqual(await denied.classify("s1", "/local/a.ts"), "unknown");
   const unavailable = new HostFileAccess(new FakeTransport(() => {
     throw { code: "workspace-file/host-unavailable", message: "cannot verify host" };
   }));
-  assert.equal(await unavailable.classify("s1", "/local/a.ts"), "unknown", "本机请求的 host-unavailable 也不能判删除");
-  assert.equal(await unavailable.classify("s1", { hostId: "build", path: "/srv/a.ts" }), "unknown");
+  await assert.rejects(() => unavailable.stat("s1", "/local/a.ts"),
+    (error: unknown) => error instanceof HostFileError && error.code === "workspace-file/host-unavailable");
+  assert.strictEqual(await unavailable.classify("s1", "/local/a.ts"), "unknown", "host-unavailable 不能判删除");
 }
-{
-  const transport = new FakeTransport(() => stat("/srv/a.png", 3));
-  transport.bytes = { bytes: new Uint8Array([1]), mediaType: "image/png" };
-  const access = new HostFileAccess(transport);
-  const remote = await access.stat("s1", { hostId: "build", path: "/srv/a.png" });
-  await assert.rejects(
-    () => access.readBytesAt(remote, "/srv/a.png"),
-    (error: unknown) => error instanceof HostFileError && error.reason === "unsupported" &&
-      error.code === "workspace-file/host-media-unsupported",
-  );
-  assert.deepStrictEqual(transport.bytesCalls, [], "带 hostId 的 stat 绝不改走 Host 本机媒体路由");
-}
-console.log("remote-files: hostId 显式路由、失败不回退平铺、授权/不可用不等于删除 ✓");
+console.log("remote-files: 带 hostId 的旧输入入口明确拒绝，授权/不可用不等于删除 ✓");
 
 // ---------- 9. URI 身份 ----------
 {
@@ -798,25 +782,11 @@ console.log("remote-files: hostId 显式路由、失败不回退平铺、授权/
     "会话身份必须进入资源地址",
   );
   assert.strictEqual(decodeRemoteFileAddress("not-base64!?"), undefined);
-  const hosted = { ...a, hostId: "build" };
-  const hostedToken = encodeRemoteFileAddress(hosted);
-  assert.deepStrictEqual(decodeRemoteFileAddress(hostedToken), hosted);
-  assert.notStrictEqual(hostedToken, token, "主机身份必须进入资源地址");
-  assert.notStrictEqual(
-    encodeRemoteFileAddress({ ...hosted, hostId: "other" }),
-    hostedToken,
-    "同连接同会话同路径的另一主机不能共享资源地址",
-  );
-  assert.strictEqual(
-    decodeRemoteFileAddress(Buffer.from(JSON.stringify({ c: "c1", s: "s1", p: "/w/a.ts", h: "" })).toString("base64url")),
-    undefined,
-    "空 hostId 的损坏资源地址不能降级成本机",
-  );
   assert.strictEqual(remoteFileBasename("C:\\w\\a.ts"), "a.ts");
   assert.strictEqual(remoteFileBasename("/w/a.ts"), "a.ts");
   assert.strictEqual(remoteFileBasename("/"), "file");
 }
-console.log("remote-files: 资源地址绑定连接+会话+主机+路径 ✓");
+console.log("remote-files: 资源地址绑定连接+会话+路径 ✓");
 
 assert.throws(
   () => {

@@ -161,8 +161,8 @@ function renderMentionText(
           title={mentionTitle(texts, target, fileOpen, cwd)}
           onClick={(event) => {
             // 已发出的 @文件 / @目录 与正文锚点 / 行内代码共用同一个文件打开端口：
-            // 清单内普通单击进入打开方式选择、Alt 只请求本机原件、Ctrl/Cmd 走系统默认程序；
-            // 清单外普通单击跟随普通单击偏好，Ctrl/Cmd 只读，Alt 只请求本机原件；目录目标
+            // 清单内普通单击进入打开方式选择、Alt 只请求编辑文件、Ctrl/Cmd 走系统默认程序；
+            // 清单外普通单击跟随普通单击偏好，Ctrl/Cmd 只读，Alt 只请求编辑文件；目录目标
             // 由宿主按工作区内外分派，并在带上修饰键时直接打开系统资源管理器。
             const action = target.kind === "file" || target.kind === "directory"
               ? fileOpen.action(event, target.path)
@@ -394,7 +394,7 @@ export const Message = memo(function Message({
   /**
    * 当前会话的技能名 → 服务端 `skills/list` 给出的 `SKILL.md` 路径。
    *
-   * 只用来给 `skill` 工具行挂「Ctrl/Cmd 单击打开本机原件 SKILL.md」：路径缺失（服务端没给、
+   * 只用来给 `skill` 工具行挂「Alt 单击编辑 SKILL.md」：路径缺失（服务端没给、
    * 目录还没到）时该行不给动作与提示，**不按技能名拼本机路径**。
    */
   skillPaths?: ReadonlyMap<string, string>;

@@ -297,7 +297,7 @@ export function unsupportedLocalPathForm(path: string, platform: HostPlatform = 
 }
 
 /**
- * 本机存在性的三态（与 `controller.fileExistence` 同一口径）：只有明确「找不到」才算
+ * 本机存在性的三态：只有明确「找不到」才算
  * `absent`，其余异常（权限、离线共享、非法字符、虚拟文件系统不支持…）一律 `unknown`
  * ——拿不到证据就不动手。
  */
@@ -312,8 +312,7 @@ export function classifyFsFailure(error: unknown): LocalExistence {
 /**
  * 一个路径在本机存不存在（有界；超时与作废按 `unknown` 收）。
  *
- * 与 `controller.fileExistence` 的差别只有两点：走的是**本机** `node:fs`（不是
- * `vscode.workspace.fs`，后者在远端部署里查的是远端世界），以及有界等待。三态语义一致。
+ * 使用扩展宿主环境的 `node:fs`，不按连接类型或地址分流。
  * 调用方（`mentionResolves`）只把 `present` 当作抑制候选的肯定证据。
  */
 export async function probeExistence(

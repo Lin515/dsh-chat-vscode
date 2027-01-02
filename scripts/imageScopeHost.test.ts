@@ -50,9 +50,8 @@ function fakeClient(gate?: {
   error?: string;
 }) {
   let reads = 0;
-  let mediaReads = 0;
+  const mediaPaths: string[] = [];
   const paths: string[] = [];
-  const locations: { method: string; path: string | undefined; hostId: string | undefined }[] = [];
   const pause = async (stage: "stat" | "bytes") => {
     if (gate?.stage !== stage) return;
     gate.entered.resolve();
@@ -61,28 +60,20 @@ function fakeClient(gate?: {
   };
   return {
     get reads() { return reads; },
-    get mediaReads() { return mediaReads; },
+    mediaPaths,
     paths,
-    locations,
     async request(_method: string, params: { location?: { path?: string; hostId?: string }; path?: unknown }) {
       assert.equal("path" in params, false, "0.4.0-alpha.2 起不再发送平铺 path");
       assert.equal(typeof params.location?.path, "string", "路径放在 location.path");
       paths.push(params.location!.path!);
-      locations.push({ method: _method, path: params.location?.path, hostId: params.location?.hostId });
+      assert.equal("hostId" in params.location!, false);
       reads++;
-      if (_method === "workspaceFiles/readBytes") {
-        await pause("bytes");
-        return {
-          absolutePath: "/world/chart.png", version: "v1", bytes: 3, offset: 0,
-          data: new Uint8Array([1, 2, 3]), eof: true,
-        };
-      }
       assert.equal(_method, "workspaceFiles/stat");
       await pause("stat");
       return { absolutePath: "/world/chart.png", version: "v1", bytes: 3 };
     },
-    async getBytes() {
-      mediaReads++;
+    async getBytes(path: string) {
+      mediaPaths.push(path);
       await pause("bytes");
       return { bytes: new Uint8Array([1, 2, 3]), mediaType: "image/png" };
     },
@@ -166,27 +157,23 @@ for (const type of ["resolveImages", "resolveFileLinks"] as const) {
 }
 console.log("image-scope-host: 图片与文件链接按原范围结算入口旧请求，畸形请求不回帧 ✓");
 
-// 远端执行主机：带 hostId 走 workspaceFiles/readBytes，不调用本机 /api/file。
-{
-  const remoteClient = fakeClient();
-  c.adoptClient(remoteClient);
-  const remoteAccess = c.hostFiles!;
-  scope.workingDirectoryHost = { id: "build", cwd: "/execution" };
-  scope.executionHostGeneration += 1;
-  await c.handle({ ...request, requestId: 5, connectionId: remoteAccess.connectionId }, "v1");
-  const response = frames.at(-1) as ImageFrame;
-  assert.equal(response.requestId, 5);
-  assert.equal(response.urls["chart.png"], "data:image/png;base64,AQID", "远端执行主机按主机字节返回图片");
-  const statCall = remoteClient.locations.find((item) => item.method === "workspaceFiles/stat");
-  const bytesCall = remoteClient.locations.find((item) => item.method === "workspaceFiles/readBytes");
-  assert.equal(statCall?.hostId, "build", "远端图片 stat 带显式主机");
-  assert.equal(statCall?.path, "/execution/chart.png");
-  assert.equal(bytesCall?.hostId, "build", "远端图片字节沿用同一主机");
-  assert.equal(bytesCall?.path, "/world/chart.png", "远端图片字节按 stat 的规范绝对路径读取");
-  assert.equal(remoteClient.mediaReads, 0, "远端图片不调用只服务 Host 本机的 /api/file");
-
+// 执行主机不同，即使路径同名也不能读取 Host 文件或改查本地媒体。
+scope.workingDirectoryHost = { id: "build", cwd: "/creation" };
+scope.executionHostGeneration += 1;
+const mediaCount = second.mediaPaths.length;
+for (const type of ["resolveImages", "resolveFileLinks"] as const) {
+  const result = { requestId: 5, connectionId: secondId, sessionId: "s1" };
+  const before = frames.length;
+  await c.handle({ type, ...result, paths: request.paths }, "v1");
+  assert.deepEqual(frames.slice(before), [type === "resolveImages"
+    ? { type: "images/resolved", ...result, urls: {} }
+    : { type: "fileLinks/resolved", ...result, items: unavailable }]);
+  assert.equal(second.reads, reads);
+  assert.equal(second.mediaPaths.length, mediaCount);
 }
-console.log("image-scope-host: 远端 hostId 图片走二进制 RPC ✓");
+scope.workingDirectoryHost = undefined;
+scope.executionHostGeneration += 1;
+console.log("image-scope-host: 另选执行主机时不读取同名文件或媒体 ✓");
 
 const scenarios = [
   { label: "当前范围" },
@@ -231,8 +218,6 @@ for (const type of ["resolveImages", "resolveFileLinks"] as const) {
     }
   }
 }
-scope.workingDirectoryHost = undefined;
-scope.executionHostGeneration += 1;
 console.log("image-scope-host: 图片与文件链接在重绑、重建域、换线、同 cwd 主机 A→B→A 后按原请求结算 ✓");
 
 // 该夹具绕过构造器；补齐 ready 使用的偏好初值和真实结果观察器。

@@ -56,7 +56,7 @@
   `changes` / `list` / `search` 收到相对路径会以 `gateway/bad-request` 拒绝；`readBytes`
   提供 `options.baseFile` 时，基文件须为绝对路径，目标反而必须为相对路径，由服务端按基文件所在目录解析。
   工作区文件范围的旧 `workspaceRoot` 字段改为 `roots`（根绑定列表），由服务端校验主机授权。
-  `hostId` 缺省表示本机，不是自动选择当前执行主机；远端目标必须显式携带主机标识，不能降级为旧平铺形状。
+  `hostId` 缺省表示本机，不是自动选择当前执行主机；远端目标必须显式携带主机标识，不能降级为旧平铺形状。本扩展只寻址 DSH Host 当前环境：文件请求省略 `hostId`，`workingDirectoryHost` 有效时不做文件操作；旧平铺形状兼容只服务这一 Host 目标。
   `workspace-file/host-not-authorized` 表示主机未获授权，`workspace-file/host-unavailable` 表示无法核验或访问主机，均不等于文件不存在。
   **本机访问也须验证会话归属**：已有事件的活会话缺执行目录服务，或冷会话既无完整投影缓存又不能取得可验证的观察结果时，
   即使不传 `hostId` 也可能收到 `workspace-file/host-unavailable`。此时不得切换参数形状或改读本地磁盘。
@@ -200,7 +200,7 @@
 - **工作区有效根与桌面探测**（0.2.3-alpha.1）：会话 header 的创建目录不变；`workingDirectory`
   改由 `workspace-root/change` 折叠，旧 `working-directory/change` 不再改变有效根。
   `workspaceFiles` 自 0.4.0-alpha.2 起要求 `location.path` 为执行世界绝对路径，客户端按执行目录
-  （远端为 `workingDirectoryHost.cwd`，本机为 `workingDirectory`，本机缺失时回退创建目录）先解析相对输入；改动清单另带固定的轮次 `cwd`，
+  （另选执行主机时为 `workingDirectoryHost.cwd`，否则为 `workingDirectory`，缺失时回退创建目录）先解析相对输入；改动清单另带固定的轮次 `cwd`，
   见「改动清单路由」。
   Web Host 的无票 `GET /` 返回 `401 unauthorized`；扩展仍须按[桌面端接入](<design-desktop.md>)的流程验票。
 - **子代理初始委派任务的来源改为 `agent-message`**（0.2.3-alpha.1）：它由子代理的父 Agent
@@ -1237,6 +1237,7 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `workspace/follow` | `{}`（WS 流） | `WorkspaceFollowFrame` |
 | `workspaceFiles/list` | `{workspaceFileScopeId, location}`，`location: {path, hostId?}`（≤ 0.4.0-alpha.1 为平铺 `path`） | 目录列表；`location.path` 须为执行世界绝对路径 |
 | `workspaceFiles/read`/`stat`/`readBytes`/`search`/`changes` | `{workspaceFileScopeId, location, ...}`，`location: {path, hostId?}`（≤ 0.4.0-alpha.1 为平铺 `path`） | 工作区文件读 / 搜索 / 监听 |
+| `workspaceFiles/writeBytes` | `{workspaceFileScopeId, location, data, options}`，`data` 为规范 Base64，`options` 为 `{kind: "replace", baseVersion}` 或 `{kind: "create"}` | 0.4.1-alpha.2 起整文件写入；本扩展不调用，编辑直接打开 Host 原文件 |
 | `subagents/prompt` | `{request:{...}}` | **0.1.5 起 `delivery` 必填** |
 | `subagents/interruptByParent` | `{childSessionId, parentSessionId, mode}` | |
 | `goals/create`/`edit`/`pause`/`resume`/`complete`/`clear`/`get` | `{agentId, ref, request?}` | |
@@ -1259,16 +1260,19 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | 路由 | 方法 | 说明 |
 |---|---|---|
 | `/api/file?path=<绝对路径>&v=<版本>` | GET/HEAD | 读任意绝对路径文件；`mime-types` 推断类型；超过 `maxImageBytes`（通常 20 MiB）→ 413；带对 `v` 的响应是 `private, max-age=31536000, immutable`，并带 `nosniff` 与 sandbox CSP |
-| 同上，缺 `v` 或版本不符 | GET/HEAD | 回**相对 302** 指向带当前 `v` 的同一路径（`private, no-store`）；不跟这一跳就永远拿不到字节 |
+| `/api/file?path=<绝对路径>&sessionId=<会话>&host=<主机>` | GET/HEAD | 按会话授权读取远端媒体，版本跳转保留三个参数；`host` 对应 `location.hostId`，不是主机地址 |
+| 上述两种媒体请求，缺 `v` 或版本不符 | GET/HEAD | 回**相对 302** 指向带当前 `v` 的同一路径（`private, no-store`）；不跟这一跳就永远拿不到字节 |
 | `/api/session.export?...` | GET/HEAD | 会话日志下载（gzip） |
 | `/api/present.host` | GET | 交付物的宿主能力查询（JSON） |
 | `/api/present.open?action=open\|reveal&sessionId=...&seq=...&index=...` | GET/POST | 打开/定位交付物；GET 返回该路径可用的应用列表，POST 执行（`action` 可省，默认 `open`；可带 `application`） |
 
 证据：`⟨P⟩\dsh-api-session-controller\lib\index.js:2369-2375`（`path: "/api/file"`）、`⟨P⟩\dsh-session-log-export\lib\index.js:463`（`SESSION_LOG_EXPORT_PATH = "/api/session.export"`）、`⟨P⟩\dsh-client-ui-deliverables\lib\index.js:4-6`（`PRESENT_OPEN_PATH = "/api/present.open"`、`PRESENT_HOST_PATH = "/api/present.host"`）。
 
+`workspaceFiles/writeBytes` 由 Host 按会话授权并检查文件限额，拒绝目录和符号链接。`replace` 需要原始版本匹配，冲突报 `workspace-file/conflict`；成功返回 `{absolutePath, version, bytes}`。本扩展不调用该端点：编辑只在 VS Code 中打开 DSH Host 环境的原文件；内容读取与只读资源使用 `readBytes` / `stat`，`location` 只寻址 Host、不带 `hostId`。见[编辑文件](<design-paths.md#编辑文件>)。
+
 读取限额由各路由自己的部署配置决定，互不通用：`/api/file` 受附件图片限额 `maxImageBytes`（默认 20 MiB）约束，超限 413；`workspaceFiles/readBytes` 的整份读取受 `maxFileBytes`（默认 32 MiB）约束，超限拒绝而不是截断；`workspace/changes` 的 diff 采集另有 `maxFileBytes`（默认 2 MiB），超过时该文件以 `oversized` 返回。客户端不复制这些常量，按各路由的状态码或结果字段处理。
 
-> `/api/file` 只访问 DSH 服务进程所在的文件系统，不接受 `hostId`。本机执行时，正文图片请求应带上 `workspaceFiles.stat` 给出的 `version` 作为 `v`，或允许一次部署前缀 `/api/` 下的同源 302。显式远端执行主机的图片须改用同一 `hostId` 的 `workspaceFiles/readBytes`，不能用本机同名文件替代。
+> 仅提供 `path` 的 `/api/file` 访问 Host 本机；0.4.1-alpha.2 起可同时传 `sessionId` 与 `host`，由服务端按会话授权读取远端文件。本扩展只使用 Host 目标：正文图片请求带上 `workspaceFiles.stat` 给出的 `version` 作为 `v`，或允许一次部署前缀 `/api/` 下的同源 302；不再使用 `sessionId` / `host` 作用域，也不按能力代际改走 `workspaceFiles/readBytes`，见[正文图片的路径与权限](<design-paths.md#正文图片的路径与权限>)。
 
 ---
 
@@ -2044,7 +2048,7 @@ export interface TokenUsageProjection {
 | `agentPreset` | `string \| null` | 日志记录的预设，未记录不代表 Agent 未组装 |
 | `agentPresetSelectable` | `boolean` | 会话预设是否尚未锁定 |
 | `workingDirectory` | `string \| null` | 当前执行目录 |
-| `workingDirectoryHost` | `{id, cwd} \| null` | 远端执行主机与目录，独立于本地目录 |
+| `workingDirectoryHost` | `{id, cwd} \| null` | 会话另选的执行主机与目录，独立于 Host 执行目录 |
 | `conversationContinuation` | `SessionSeq \| null` | 可续跑的失败位置 |
 | `modelSelection` | `{lastUsed: ModelSelection\|null; next: ModelSelection\|null}` | 模型选择折叠 |
 | `tokenUsage` | `TokenUsageProjection` | 累计 token |
@@ -2121,7 +2125,7 @@ export interface TokenUsageProjection {
 | `fileUploads/upload` 新增（文件先上传取 `receiptId`） | 0.1.2- → 0.1.5 | |
 | 日志格式 v2 → v3：replace 信封 `{op:'replace', start, end}` → `{op:'replace', startSeq, endSeq}` | 存储层 | **只在读旧日志文件时相关；线上永远是 v3 形态** |
 | 历史分页 `session/page` 移除，统一走 `session/events` | 0.3.0-rc.5 → 0.4.0-alpha.1 | 请求与 `records` / `hasMore` 同形，回包多 `cursor`；扩展优先新名，缺路由才回退旧名并记住 |
-| `workspaceFiles` 第二参数 `path` → `location` | 0.4.0-alpha.1 → 0.4.0-alpha.2 | 仅本机执行目标可协商旧形状，见「工作区文件按显式主机与绝对路径寻址」 |
+| `workspaceFiles` 第二参数 `path` → `location` | 0.4.0-alpha.1 → 0.4.0-alpha.2 | 仅 Host 执行目标可协商旧形状，见「工作区文件按显式主机与绝对路径寻址」 |
 
 来源：`⟨W⟩\src\dsh\apiClient.ts:77-89` 的注释（原作者逐条核对过 0.1.2→0.1.5 差异）+ 本次独立核对。
 
@@ -2258,6 +2262,7 @@ export interface TokenUsageProjection {
 | `workspaceFiles/list`/`stat` | `workspaceFileScopeId`, `location` |
 | `workspaceFiles/read` | `workspaceFileScopeId`, `location`, `range` |
 | `workspaceFiles/readBytes` | `workspaceFileScopeId`, `location`, `options` |
+| `workspaceFiles/writeBytes` | `workspaceFileScopeId`, `location`, `data`, `options` |
 | `workspaceFiles/search` | `workspaceFileScopeId`, `location`, `request` |
 | `workspaceFiles/changes` | `workspaceFileScopeId`, `location`（**stream**） |
 | `directoryPicker/list` | `path` |

@@ -115,10 +115,8 @@ const HOST_MARKERS: string[] = [
   "fileAccessUnavailable",
   // Host 原生打开 / reveal 没能完成，或执行世界读不到目标
   "hostOpenUnavailable",
-  "remoteChangesUnavailable",
-  "remoteOriginalUnavailable",
-  "remoteExternalUnavailable",
-  "remoteRevealUnavailable",
+  // 另选执行主机的文件操作不受支持（改动对比 / 编辑原件 / 外部程序 / 定位共用）
+  "remoteExecutionUnsupported",
   "remoteLocalReferenceUnavailable",
   "remoteReferenceHostMismatch",
   // 外部程序档无法打开本机原件（只提示，不回退 VS Code）

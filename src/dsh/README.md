@@ -51,19 +51,19 @@
 - [agentDiffDocuments.ts](<agentDiffDocuments.ts>) — 「Agent 改动」对比窗口的只读虚拟文档。
 - [fileChange.ts](<fileChange.ts>) — 执行世界文件存在性分类（只有 Host not-found 才算已删除）、本机附件 source 的路径解析，以及创建目录「权威账本优先」的纯判据；不查本机 git。
 - [binaryRpc.ts](<binaryRpc.ts>) — Connection 二进制一元 RPC 的 multipart 响应解码（metadata 信封 + 字节附件回填，坏形状整份拒绝）。
-- [remoteFiles.ts](<remoteFiles.ts>) — 执行世界文件访问的唯一边界：`workspaceFiles.stat` / 分页 `read` / 普通文件二进制 `readBytes`、显式 `hostId`（字符串只作本机 `{ path }` 简写；远端不协商旧平铺形状、不剥主机）、仅本机媒体的 `/api/file`、连接身份、错误三态（主机未授权/不可用不等于删除）；远端不发送 change feed。
-- [remoteFileAddress.ts](<remoteFileAddress.ts>) — 资源 URI 的「连接 + 会话 + 执行主机（可选）+ 路径」编码与 basename（纯字符串）。
-- [remoteFileSync.ts](<remoteFileSync.ts>) — 资源观察核心（不依赖 vscode）：版本→稳定递增 mtime、同 URI 引用计数、删除后保留观察并可恢复、单飞轮询与有界表；远端主机没有 watch，沿用有界 stat 轮询。
-- [remoteFileSystem.ts](<remoteFileSystem.ts>) — VS Code 只读虚拟文件系统 provider：按原连接 id 解析、URI 带主机身份、普通文件走二进制 RPC（远端沿用 `hostId`）、本地 change feed + 有界 restat。
-- [externalOpen.ts](<externalOpen.ts>) — 各平台可用的打开方式、目录桌面动作判定与外部程序命令构造。VS Code 只读副本与 `vscodeReal` 本机原件两档在所有平台与远端窗口都提供，外部方式只在非远端按平台提供。仅接受通过校验的本机原件（拒绝 UNC）；Windows 默认程序用固定 PowerShell 文本及子进程环境传递路径，「用其他程序打开」把路径作为独立参数交给 `rundll32.exe shell32.dll,OpenAs_RunDLL`（ShellExecute 的 `OpenAs` 动词只对未关联扩展名存在），macOS `open`、Linux `xdg-open` 用独立参数。
+- [remoteFiles.ts](<remoteFiles.ts>) — 本环境只读文件访问：`stat`、分页 `read`、二进制 `readBytes`、`changes` 与认证媒体 `/api/file`。拒绝旧执行主机坐标，区分缺失与未授权。
+- [remoteFileAddress.ts](<remoteFileAddress.ts>) — 只读 URI 的「连接 + 会话 + 路径」编码、旧地址拒绝与 basename。
+- [remoteFileSync.ts](<remoteFileSync.ts>) — 资源观察核心（不依赖 vscode）：版本→稳定递增 mtime、同 URI 引用计数、删除后保留观察并可恢复、单飞轮询与有界表。
+- [remoteFileSystem.ts](<remoteFileSystem.ts>) — VS Code 只读虚拟文件系统：按原连接读取与观察文件，拒绝写入。
+- [externalOpen.ts](<externalOpen.ts>) — 各平台可用的打开方式、目录桌面动作判定与外部程序命令构造。VS Code 只读副本与 `vscodeReal` 编辑文件两档在所有平台与远端窗口都提供，外部方式只在非远端按平台提供。仅接受通过校验的本机原件（拒绝 UNC）；Windows 默认程序用固定 PowerShell 文本及子进程环境传递路径，「用其他程序打开」把路径作为独立参数交给 `rundll32.exe shell32.dll,OpenAs_RunDLL`（ShellExecute 的 `OpenAs` 动词只对未关联扩展名存在），macOS `open`、Linux `xdg-open` 用独立参数。
 - [preferenceStore.ts](<preferenceStore.ts>) — 特殊偏好的共用持久化：权威内存值、读取信任与串行写入；写入失败保留旧值，下一次成功写入恢复信任。
 - [fileOpenPreferences.ts](<fileOpenPreferences.ts>) — 文件打开偏好（类型增删、打开方式记忆与 `openRealFileOnClick` 单击开关）的存储、规范化与迁移；只读旧用户级 `dshChat.fileOpenChoices` / `dshChat.openRealFileOnClick` 显式值一次，旧存储缺开关字段时也迁移一次。
-- [localImages.ts](<localImages.ts>) — 正文图片经执行世界读取成 data URL；本机走认证 `/api/file`，远端沿同一 `hostId` 走 `readBytes`；全部引用都处理（只限并发），不设创建目录/扩展名/本地字节授权门，UNC 与控制字符在客户端拒绝。
+- [localImages.ts](<localImages.ts>) — 正文图片经执行世界读取成 data URL；由文件访问层通过认证媒体路由读取；全部引用都处理（只限并发），不设创建目录/扩展名/本地字节授权门，UNC 与控制字符在客户端拒绝。
 
 ## 附件、引用与图片
 
 - [references.ts](<references.ts>) — 附件与引用模型，不内联文件正文。
-- [fileRefListing.ts](<fileRefListing.ts>) — 本机连接的 `@` 目录补全：保留服务端顺序，补齐目录条目，支持绝对路径、根目录「上一层」与相对 `..`；逐段拒绝符号链接。
+- [fileRefListing.ts](<fileRefListing.ts>) — 扩展宿主环境的 `@` 目录补全：保留服务端顺序，补齐目录条目，支持绝对路径、根目录「上一层」与相对 `..`；逐段拒绝符号链接。
 - [localAccess.ts](<localAccess.ts>) — 本机路径形态与目录可用性检查、`@` 查询的文件系统等待预算及全局未完成操作上限。
 - [attachments.ts](<attachments.ts>) — 接入分类、限额、去重与内容块；进不了内容块的图片在这里判为「按文件上传」（`notInlined` 记原因），见[附件设计](<../../docs/design-attachments.md>)。接入会话门（没有会话整批拒收）与宿主 `send` 兜底在 `controller.ts`。
 - [attachmentLifecycle.ts](<attachmentLifecycle.ts>) — 附件唯一归属表、上传轮次与提交租约。
@@ -85,7 +85,7 @@
 - [supervisorRunner.ts](<supervisorRunner.ts>) — VS Code Node 的 detached + unref 启动器。
 - [supervisorErrors.ts](<supervisorErrors.ts>) — 互不阻断的文件 / 广播错误上报。
 - [runtimeResolve.ts](<runtimeResolve.ts>) — VS Code 自带 Node 定位，不依赖 PATH。
-- [connectTarget.ts](<connectTarget.ts>) — 激活选路：可达外部优先（外部 TLS 错误选外部且不回退），其后是 DSH TCP 可达的内部、可接入桌面端、仅存活内部守护进程，最后按内部到桌面端启动；目标粘性。`targetForOwnership` 映射连接归属，`caFileForTarget` / `TargetCaFiles` 选择自定义 CA（桌面端无 CA），`isLocalDsh` 按当前目标与外部回环地址判断是否为本机连接。
+- [connectTarget.ts](<connectTarget.ts>) — 激活选路：可达外部优先（外部 TLS 错误选外部且不回退），其后是 DSH TCP 可达的内部、可接入桌面端、仅存活内部守护进程，最后按内部到桌面端启动；目标粘性。`targetForOwnership` 映射连接归属，`caFileForTarget` / `TargetCaFiles` 选择自定义 CA（桌面端无 CA）。
 - [connectionAttempts.ts](<connectionAttempts.ts>) — 轮次、客户端身份、收场意图与创建 seam；`newClient(target, baseUrl, token)` 按目标从 `caFiles` 取 CA，底层仍只用 `DshClientFactory`。
 - [serverLiveness.ts](<serverLiveness.ts>) — 已连接时「服务有没有回应」的记账：连续多拍心跳没有回应才判无响应，只供界面提示，不触发重连或进程操作。
 - [plaintextHttpConsent.ts](<plaintextHttpConsent.ts>) — 明文 HTTP + 自定义 CA 时发送凭据前的确认判据、生命周期内许可缓存与过期应答作废；不 import vscode，不落盘。
@@ -105,7 +105,7 @@
 - [stateLog.ts](<stateLog.ts>) — 状态变化日志去重：同一键的同一结论只写一次，恢复或换代后清空。
 - [hostText.ts](<hostText.ts>) — @key 到原生 UI 文本，跟随 VS Code 语言。
 - [editorReference.ts](<editorReference.ts>) — 识别本机文件或只读副本的原始地址，排除差异视图及快照。
-- [selection.ts](<selection.ts>) — 编辑器选区行号边界、芯片悬停预览（归一换行、去首尾空行、截断，保留缩进）、选区事实快照；本机选区只生成安全的目录内相对引用（`localFileReference`），只读副本按原连接与主机折原始文件路径，并区分可折算目录键与仅比较键；手动添加的文件 / 选区 / 目录按目标会话执行目录折算，目录外退可表示绝对路径（`manualFileReference` / `manualDirectoryReference`）。
+- [selection.ts](<selection.ts>) — 编辑器选区行号边界、芯片悬停预览（归一换行、去首尾空行、截断，保留缩进）、选区事实快照；本机选区只生成安全的目录内相对引用（`localFileReference`），只读副本按原连接和会话折原始文件路径，并区分可折算目录键与仅比较键；手动添加的文件 / 选区 / 目录按目标会话执行目录折算，目录外退可表示绝对路径（`manualFileReference` / `manualDirectoryReference`）。
 - [selectionContext.ts](<selectionContext.ts>) — 自动引用的投递与发送资格：防抖中的待投递内容和已显示占位共用一个目标，窗口恢复与首次补壳只替换投递归属，不修改按下发送时的快照。控制器提供活动窗口、会话、执行主机、目录与连接事实，并负责 IPC 和取消回填；远端主机不投递本机选区，只读副本还须 `hostId` 与当前执行主机一致。
 - [windowState.ts](<windowState.ts>) — workspaceState 会话窗口缓存。
 - [unreadStore.ts](<unreadStore.ts>) — 每会话一个 globalState 键的未读存储。

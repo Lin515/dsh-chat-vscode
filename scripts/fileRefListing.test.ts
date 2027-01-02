@@ -380,9 +380,12 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
     assert.strictEqual(frame?.cwd, root, "files/list 帧要带上这次查询的会话 cwd（悬停完整路径的解析基准）");
   }
 
-  // 4a2. 非回环连接不向服务端清单混入本机文件或「上一层」。
+  // 4a2. 非回环连接同样补列本机目录与「上一层」：连接 URL 不决定目录列举与存在性由哪里回答。
   {
-    const serverItems: FileRefEntry[] = [{ path: "only.ts", kind: "file" }];
+    const serverItems = ROOT_LISTING.slice(0, 3).map((path) => ({
+      path,
+      kind: path.includes(".") ? ("file" as const) : ("directory" as const),
+    }));
     const { c, frames, client } = makeController(root, serverItems);
     Object.assign(c, { target: { kind: "external" } });
     Object.assign(client, { baseUrl: "https://remote.example" });
@@ -391,7 +394,36 @@ console.log("fileRefListing: 目录列举补全（真盘临时目录 + 真控制
     frames.length = 0;
     await c.handle({ type: "queryFiles", query: "" }, "v1");
     const items = lastItems(frames, "v1", "");
-    assert.deepStrictEqual(items, serverItems, "非回环连接原样下发服务器结果");
+    const parentPath = dirname(root).replaceAll("\\", "/");
+    assert.deepStrictEqual(
+      items[0],
+      { path: parentPath, kind: "directory", parent: true },
+      "非回环连接的裸 `@` 同样带「上一层」行",
+    );
+    assert.deepStrictEqual(
+      paths(items.slice(1)),
+      ROOT_LISTING,
+      "非回环连接同样补列被服务器截断的目录清单",
+    );
+    assert.deepStrictEqual(
+      paths(items.slice(1, 1 + serverItems.length)),
+      paths(serverItems),
+      "非回环连接下服务器候选的顺序与位置也不动",
+    );
+    assert.strictEqual(frames.find(({ target, frame }) => target === "v1" && frame.type === "files/list")?.frame.cwd, root);
+    frames.length = 0;
+    await c.handle({ type: "queryFiles", query: outsidePrefix }, "v1");
+    const outsideItems = paths(lastItems(frames, "v1", outsidePrefix));
+    assert.deepStrictEqual(
+      outsideItems.filter((path) => path.startsWith(outsidePrefix)),
+      OUTSIDE_LISTING.map((path) => `${outsidePrefix}${path}`),
+      "非回环连接的越界绝对路径查询同样由本机补列",
+    );
+    assert.deepStrictEqual(
+      outsideItems.slice(0, serverItems.length),
+      paths(serverItems),
+      "越界查询下服务器候选仍排在前、顺序不变",
+    );
   }
 
   // 4b. 服务器回空表 + fragment 非空 → 帧里就是空表（不抛错、不凭空补）

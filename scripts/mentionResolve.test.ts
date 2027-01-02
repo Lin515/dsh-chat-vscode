@@ -31,7 +31,7 @@ import assert from "node:assert";
 import { stat } from "node:fs/promises";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { ChatController } from "../src/dsh/controller";
 import type { FileRefEntry } from "../src/dsh/fileRefListing";
@@ -373,22 +373,49 @@ console.log("mentionResolve: 「已经能引用到内容」的判定（真控制
 }
 console.log("mentionResolve: 编辑后的完整标题只查询会话，不受文件存在性或分隔符影响 ✓");
 
-// ---------- 7. 非回环连接：即使 cwd 和目标文件在本机都存在，也只用服务器候选 ----------
+// ---------- 7. 非回环连接：与回环连接同一套本机抑制、补列与「上一层」 ----------
+// 执行世界由扩展宿主本机代表时不看连接 URL；另选执行主机由下面的执行主机一节覆盖。
 {
   const remote = makeController(root, "https://remote.example");
   remote.c.bindView("v1");
   await remote.c.newSession("v1");
-  const before = statCalls;
-  for (const query of [join(root, "alpha.ts"), "alpha.ts", "", "sub/"]) {
+  const remoteQuery = async (query: string) => {
     remote.frames.length = 0;
+    remote.client.calls.length = 0;
     await remote.c.handle({ type: "queryFiles", query }, "v1");
     const frame = frameOf(remote.frames, query);
-    assert.strictEqual(frame?.resolved, false, "不按本机同名文件抑制");
-    assert.deepStrictEqual(frame?.items, SERVER_ITEMS, "不补列本机目录或上一层");
+    assert.ok(frame, `非回环连接应当回 query="${query}" 的 files/list 帧`);
+    return { frame, methods: remote.client.calls.map((call) => call.method) };
+  };
+  for (const query of [join(root, "alpha.ts"), "alpha.ts", "alpha.ts#L12-L40", "sub"]) {
+    const result = await remoteQuery(query);
+    assert.strictEqual(result.frame.resolved, true, `非回环连接同样按本机文件抑制：${query}`);
+    assert.deepStrictEqual(result.frame.items, [], "抑制时不提供候选");
+    assert.ok(!result.methods.includes("fileReferences/list"), "抑制时同样不查文件候选");
   }
-  assert.strictEqual(statCalls, before, "远端查询不探测本机路径");
+  const missing = await remoteQuery("nope.ts");
+  assert.strictEqual(missing.frame.resolved, false, "非回环连接下本机不存在的路径照旧弹列表");
+  assert.ok(missing.methods.includes("fileReferences/list"), "未抑制时照旧查文件候选");
+  const list = await remoteQuery("");
+  assert.strictEqual(list.frame.resolved, false, "裸 @ 仍是浏览入口");
+  assert.deepStrictEqual(
+    (list.frame.items as FileRefEntry[])[0],
+    { path: dirname(root).replaceAll("\\", "/"), kind: "directory", parent: true },
+    "非回环连接的裸 @ 也带「上一层」行",
+  );
+  assert.ok(
+    (list.frame.items as FileRefEntry[]).some((item) => item.path === "sub" && item.kind === "directory"),
+    "非回环连接同样补列本机目录清单",
+  );
+  assert.equal(list.frame.cwd, root);
+  const sub = await remoteQuery("sub/");
+  assert.ok(
+    (sub.frame.items as FileRefEntry[]).some((item) => item.path === "sub/beta.ts"),
+    "非回环连接的相对 @目录/ 同样补列子目录",
+  );
+  assert.ok(list.methods.includes("fileReferences/list"), "浏览入口照旧问服务器候选");
 }
-console.log("mentionResolve: 非回环连接只用服务器文件候选 ✓");
+console.log("mentionResolve: 非回环连接同样本机抑制与补列 ✓");
 
 // ---------- 8. 盘符裸写（`@D:`）：浏览入口 + 目录查询，不是会话检索 ----------
 //
@@ -498,50 +525,78 @@ console.log("mentionResolve: 执行目录投影、补列、抑制、ABA 迟到�
   assert.ok(remoteList);
   assert.equal(remoteList.cwd, root, "有效执行目录取 host.cwd，不取本地 workingDirectory");
   assert.equal(remoteList.hostId, "build");
-  assert.deepStrictEqual(remoteList.items, SERVER_ITEMS, "远端执行主机不补本机候选或上一层行");
-  assert.ok(remoteClient.calls.some((call) => call.method === "fileReferences/list"), "服务器候选仍是权威来源");
+  assert.equal(remoteList.resolved, false, "另选执行主机不做本机路径抑制");
+  assert.deepStrictEqual(remoteList.items, [], "另选执行主机的文件帧为空，不补本机候选或上一层行");
+  assert.ok(!remoteClient.calls.some((call) => call.method === "fileReferences/list"), "另选执行主机不发 fileReferences/list");
 
   const statBefore = statCalls;
   seen.length = 0;
-  await h.handle({ type: "queryFiles", query: "alpha.ts" }, "v1");
-  const remoteFile = frameOf(seen, "alpha.ts");
+  remoteClient.calls.length = 0;
+  await h.handle({ type: "queryFiles", query: "alpha" }, "v1");
+  const remoteFile = frameOf(seen, "alpha");
   assert.equal(remoteFile?.resolved, false, "远端主机下，同名本机文件不能抑制候选");
   assert.equal(remoteFile?.hostId, "build");
+  assert.equal(remoteFile?.cwd, root);
+  assert.deepStrictEqual(remoteFile?.items, [], "另选执行主机的文件候选帧为空");
   assert.equal(statCalls, statBefore, "远端查询不做本机存在性 stat");
+  assert.ok(!remoteClient.calls.some((call) => call.method === "fileReferences/list"), "另选执行主机不发文件候选查询");
+  assert.ok(remoteClient.calls.some((call) => call.method === "sessionReferenceResolver/candidates"), "会话候选仍按原逻辑查询");
+  const remoteSessions = seen.find(({ frame }) => frame.type === "files/sessions")?.frame;
+  assert.equal(remoteSessions?.hostId, "build", "会话候选帧同样携带 hostId");
+  assert.equal(remoteSessions?.cwd, root);
+
+  // 会话引用 token 仍按会话账本抑制：这与执行主机无关，会话候选那一套规则不变。
+  seen.length = 0;
+  remoteClient.calls.length = 0;
+  await h.handle({ type: "queryFiles", query: sessionToken(sessionId) }, "v1");
+  const remoteToken = frameOf(seen, sessionToken(sessionId));
+  assert.equal(remoteToken?.resolved, true, "另选执行主机下会话引用仍按会话账本抑制");
+  assert.equal(remoteToken?.hostId, "build");
+  assert.deepStrictEqual(remoteToken?.items, []);
+  assert.ok(!remoteClient.calls.some((call) => call.method === "sessionReferenceResolver/candidates"), "会话引用已解析时不再查会话候选");
+  assert.ok(!remoteClient.calls.some((call) => call.method === "fileReferences/list"), "任何情况下都不为另选执行主机查文件候选");
 
   // 同 cwd 换主机：在途查询必须作废，不能把旧主机的结果回给新主机。
   const request = remoteClient.request.bind(remoteClient);
-  let release!: (items: FileRefEntry[]) => void;
+  let release!: (rows: { sessionId: string; label: string }[]) => void;
   let started!: () => void;
   const waiting = new Promise<void>((resolve) => { started = resolve; });
-  const held = new Promise<FileRefEntry[]>((resolve) => { release = resolve; });
+  const held = new Promise<{ sessionId: string; label: string }[]>((resolve) => { release = resolve; });
   remoteClient.request = async (method, params) => {
-    if (method === "fileReferences/list") { started(); return held; }
+    if (method === "sessionReferenceResolver/candidates") { started(); return held as never; }
     return request(method, params);
   };
   seen.length = 0;
-  const pending = h.handle({ type: "queryFiles", query: "" }, "v1");
+  const pending = h.handle({ type: "queryFiles", query: "alpha" }, "v1");
   await waiting;
   inner.applyWorkingDirectoryHostProjection(scope, { id: "other", cwd: root }, true, "snapshot");
-  release([{ path: "stale.txt", kind: "file" }]);
+  release([{ sessionId: "stale-session", label: "stale" }]);
   await pending;
-  assert.ok(!seen.some(({ frame }) => frame.type === "files/list" || frame.type === "files/sessions"),
-    "仅换执行主机（cwd 相同）也作废旧查询的两路迟到结果");
+  assert.ok(!seen.some(({ frame }) => frame.type === "files/sessions"),
+    "仅换执行主机（cwd 相同）也作废在途的会话候选，迟到结果不下发");
   remoteClient.request = request;
   seen.length = 0;
-  await h.handle({ type: "queryFiles", query: "" }, "v1");
-  const switched = frameOf(seen, "");
+  remoteClient.calls.length = 0;
+  await h.handle({ type: "queryFiles", query: "alpha" }, "v1");
+  const switched = frameOf(seen, "alpha");
   assert.equal(switched?.hostId, "other");
   assert.equal(switched?.cwd, root);
-  assert.deepStrictEqual(switched?.items, SERVER_ITEMS);
+  assert.deepStrictEqual(switched?.items, [], "换主机后仍不提供文件候选");
+  const switchedSessions = seen.find(({ frame }) => frame.type === "files/sessions")?.frame;
+  assert.equal(switchedSessions?.hostId, "other", "换主机后的会话候选帧用新 hostId");
+  assert.equal(switchedSessions?.cwd, root);
+  assert.ok(remoteClient.calls.some((call) => call.method === "sessionReferenceResolver/candidates"), "换主机后会话候选照常查询");
+  assert.ok(!remoteClient.calls.some((call) => call.method === "fileReferences/list"), "换主机后仍不查文件候选");
 
   inner.applyWorkingDirectoryHostProjection(scope, undefined, false, "snapshot");
   seen.length = 0;
+  remoteClient.calls.length = 0;
   await h.handle({ type: "queryFiles", query: "" }, "v1");
   const localAgain = frameOf(seen, "");
   assert.equal(localAgain?.hostId, undefined, "清空执行主机后回到本机查询");
   assert.equal(localAgain?.cwd, join(root, "sub"), "回到本机后重新使用本地执行目录");
   assert.ok((localAgain?.items as FileRefEntry[]).some((item) => item.path === "beta.ts"), "回到本机后恢复本地补列");
+  assert.ok(remoteClient.calls.some((call) => call.method === "fileReferences/list"), "回到本机后重新查询文件候选");
 
   // 界面按会话、有效目录与主机身份验回帧；同 cwd 的另一主机同样不新鲜。
   const base = {
@@ -565,7 +620,7 @@ console.log("mentionResolve: 执行目录投影、补列、抑制、ABA 迟到�
   const switchedHost = { ...accepted, workingDirectoryHost: { id: "other", cwd: root } };
   assert.equal(reducer(switchedHost, sessionFrame), switchedHost, "新文件帧到达前已换主机，旧对话候选不能补入");
 }
-console.log("mentionResolve: 远端执行主机查询门、同 cwd 换主机作废与界面 hostId ✓");
+console.log("mentionResolve: 另选执行主机不查文件候选、同 cwd 换主机作废与界面 hostId ✓");
 
 await rm(root, { recursive: true, force: true });
 

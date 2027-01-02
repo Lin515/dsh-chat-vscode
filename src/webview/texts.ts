@@ -320,7 +320,7 @@ export interface Texts {
   toolWritePreview: string;
   toolWritePreviewHint: string;
   toolWritePreviewPartialHint: string;
-  /** 节点悬停的「按住 Alt 单击打开可编辑的本机原件」提示（只挂在真能打开文件的节点上）。 */
+  /** 节点悬停的「按住 Alt 单击编辑文件」提示（只挂在真能打开文件的节点上）。 */
   toolOpenFileHint: (alt: string) => string;
   toolOpenSkillHint: (alt: string) => string;
   /** 可点路径的无障碍/悬停说明（官方把摘要做成 fileLink，点了预览该文件）。 */
@@ -337,7 +337,7 @@ export interface Texts {
   contextRelayFrom: (session: string) => string;
   contextRecallCounts: (retained: number, omitted: number) => string;
   contextRecallTruncated: string;
-  /** 改动入口的悬停说明：默认看改动、按住 Alt 打开可编辑的本机原件。 */
+  /** 改动入口的悬停说明：默认看改动、按住 Alt 编辑文件。 */
   openChangesHint: (alt: string) => string;
   /** 多文件补丁目标：普通单击跳转到下方对应的改动。 */
   patchTargetJumpHint: string;
@@ -694,7 +694,7 @@ export interface Texts {
    */
   mentionOpenSession: string;
   /**
-   * 文件链接的本机原件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
+   * 文件链接的编辑文件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
    * 参数是平台 Alt 标签：macOS `Option`，其余 `Alt`。
    */
   openRealFileHint: (alt: string) => string;
@@ -1168,7 +1168,7 @@ export interface Texts {
   toolbarPreferencesMoveDown: (name: string) => string;
   /** 特殊配置的「文件打开方式」页签。 */
   filePreferencesTitle: string;
-  /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
+  /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认编辑文件。 */
   filePreferencesOpenRealLabel: string;
   filePreferencesOpenRealDescription: string;
   filePreferencesListTitle: string;

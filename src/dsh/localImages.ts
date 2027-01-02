@@ -1,15 +1,15 @@
 /**
- * 正文里引用的**执行世界图片**：经 DSH 的认证读取通道换成 data URL。
+ * 正文里引用的**本环境图片**：经 DSH 的认证读取通道换成 data URL。
  *
- * 路径是模型可控的外部输入，但它属于 DSH 执行世界，不是扩展宿主本机：
- * - 相对路径由调用方按当前执行目录（缺失时用创建目录）解析，再交给执行世界；
- *   两者都缺失时没有绝对目标，`HostFileAccess` 在发 RPC 前拒绝，不回退 VS Code
- *   工作区或 Host 的默认根。
+ * DSH 与 VS Code 扩展宿主处于同一执行环境，同一路径就是同一份文件；不再有另选
+ * 执行主机的图片路由或旧版远端媒体兼容。路径是模型可控的外部输入：
+ * - 相对路径由调用方按当前执行目录（缺失时用创建目录）解析；两者都缺失时没有
+ *   绝对目标，`HostFileAccess` 在发 RPC 前拒绝，不回退 VS Code 工作区或 Host
+ *   的默认根。
  * - 绝对路径不重新拼目录；根外能否读取由 provider 的访问策略裁决，**创建目录
  *   不是媒体白名单**，扩展名也不是授权条件。
  * - 客户端只拒绝 UNC、控制字符与盘符相对这类无法安全/无歧义表达的媒体路径。
- *   本机目标由 Host 的 `/api/file` 部署限额裁决；远端主机沿用同一 `hostId` 走
- *   `workspaceFiles.readBytes`（该媒体路由没有主机参数），客户端都不另造图片字节门。
+ *   正文媒体限额由 DSH 裁决。
  * - 媒体类型同样以 Host 报出的结论为准：报了非 `image/*` 就按非图片失败，只有
  *   Host 没报时才用扩展名兜底，扩展名不能推翻 Host 的判断。
  *
@@ -69,7 +69,6 @@ async function readOne(
   urls: Record<string, string>,
   failures: Record<string, string>,
   resolvePath: (path: string) => string,
-  hostId: string | undefined,
 ): Promise<void> {
   const path = localImagePath(ref);
   if (!path) {
@@ -82,25 +81,9 @@ async function readOne(
     return;
   }
   try {
-    const location = {
-      path: resolvePath(path),
-      ...(hostId === undefined ? {} : { hostId }),
-    };
+    const location = { path: resolvePath(path) };
     const stat = await access.stat(sessionId, location);
-    let data: Uint8Array;
-    let mediaType: string | undefined;
-    if (hostId === undefined) {
-      // 字节预算交给 Host 的媒体路由：这里不按 stat.bytes 预拒绝，也不传客户端
-      // maxBytes —— 那等于把本地常量冒充部署限额。
-      const file = await access.readBytesAt(stat, path);
-      data = file.data;
-      mediaType = file.mediaType;
-    } else {
-      // `/api/file` 没有主机参数，固定读 Host 本机；远端只能沿用刚才授权的同一主机与
-      // 规范化路径走 readBytes。RPC 只返字节、不带媒体类型，因此扩展名仅是展示线索。
-      const file = await access.readBytes(sessionId, { hostId, path: stat.absolutePath });
-      data = file.data;
-    }
+    const { data, mediaType } = await access.readBytesAt(stat, path);
     if (data.byteLength === 0) {
       failures[ref] = "empty file";
       return;
@@ -127,7 +110,6 @@ export async function readHostImages(
   sessionId: string,
   refs: readonly string[],
   resolvePath: (path: string) => string = (path) => path,
-  hostId?: string,
 ): Promise<HostImageResult> {
   const urls: Record<string, string> = {};
   const failures: Record<string, string> = {};
@@ -138,7 +120,7 @@ export async function readHostImages(
       cursor += 1;
       const ref = refs[index];
       if (ref === undefined) return;
-      await readOne(access, sessionId, ref, urls, failures, resolvePath, hostId);
+      await readOne(access, sessionId, ref, urls, failures, resolvePath);
     }
   };
   const workers = Math.min(LOCAL_IMAGE_CONCURRENCY, refs.length);

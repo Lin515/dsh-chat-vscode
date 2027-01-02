@@ -5,8 +5,8 @@
  * 已发出消息里的链接（`components/Message.tsx` 的 `renderMentionText`）与草稿区的
  * Alt / Ctrl/Cmd+单击（`components/Composer.tsx`）共用这一份分派，三档目标各一条帧：
  *
- * - 文件 → 按 `FileOpenIntent` 的两条轴发 `openFile`：`real` 请求 VS Code 打开
- *   可编辑的本机原件，`openWith` 请求清单内文件的打开方式选择或系统默认程序
+ * - 文件 → 按 `FileOpenIntent` 的两条轴发 `openFile`：`real` 请求 VS Code
+ *   编辑文件，`openWith` 请求清单内文件的打开方式选择或系统默认程序
  *   （见 `fileOpenPort.ts`）。草稿引用与正文文件链接共用同一份打开分派；
  * - 目录 → `revealPath`（宿主按 VS Code 工作区内外分派：工作区内普通单击定位到
  *   VS Code 资源管理器，工作区外或带 Ctrl/Cmd、Alt 时直接打开系统资源管理器）；

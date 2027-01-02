@@ -1,10 +1,11 @@
 /**
- * 正文图片：执行世界的 stat + `/api/file` 字节 → data URL。
+ * 本环境正文图片：Host 的 stat + `/api/file` 字节 → data URL。
  *
  * 这里没有本机 fs：fake transport 可以返回「与扩展宿主同形同名的另一份内容」，
  * 断言读到的始终是 Host 的字节；调用方给的解析器负责把相对路径变成执行世界绝对
  * 路径。没有绝对基准的相对输入由 HostFileAccess 在发 RPC 前拒绝，不回退本机或
  * Host 默认根。绝对根外路径不由客户端按目录拒绝；UNC / 控制字符在客户端就拒绝。
+ * 媒体路由只带本环境绝对路径与 stat 版本，不带任何跨执行主机坐标。
  *
  * 张数不截断（全部处理，只限并发），单图大小由 Host 媒体路由裁决：客户端不再有
  * 16 MiB / 24 张这类本地门。
@@ -62,7 +63,7 @@ class Fake implements HostFileTransport {
     try {
       // 让出一拍，制造真正交错的机会（并发窗口才有观测意义）。
       await new Promise((resolve) => setImmediate(resolve));
-      const absolute = decodeURIComponent(new URLSearchParams(path.split("?")[1]).get("path") ?? "");
+      const absolute = new URLSearchParams(path.split("?")[1]).get("path");
       for (const [reference, file] of Object.entries(this.files)) {
         if ((file.absolutePath ?? `/world/${reference}`) === absolute) {
           return { bytes: file.bytes, ...(file.mediaType ? { mediaType: file.mediaType } : {}) };
@@ -90,7 +91,8 @@ class Fake implements HostFileTransport {
     workspaceFileScopeId: "s1",
     location: { path: "/remote/out/chart.png" },
   });
-  assert.ok(transport.bytesCalls[0]?.includes(encodeURIComponent("/remote/out/chart.png")));
+  assert.deepStrictEqual(transport.bytesCalls, ["/api/file?path=%2Fremote%2Fout%2Fchart.png&v=v1"],
+    "本机媒体复用 stat 版本，不附加会话或远端坐标");
 }
 console.log("local-images: 执行世界字节（不是本机同名文件）✓");
 
@@ -216,30 +218,62 @@ console.log("local-images: 单图限额交给 Host 媒体路由 ✓");
 }
 console.log("local-images: Host 报非图片媒体类型时不由扩展名翻案 ✓");
 
-// ---------- 8. 远端主机图片：同 hostId 走 readBytes，绝不调用只读 Host 本机的 /api/file ----------
+// ---------- 8. 媒体路由只带本环境坐标；失败只记原因，不降级到二进制 RPC ----------
 {
+  const absolutePath = "/空格 +%2F&host=no#?.png";
+  const bytes = new Uint8Array([1, 2, 3]);
   const transport = new Fake({
-    "/srv/out/chart.png": { bytes: new Uint8Array([1, 2, 3]), absolutePath: "/srv/out/chart.png" },
+    "/x.png": { bytes, absolutePath, mediaType: "image/webp" },
+    "/bad.png": { bytes, absolutePath: "/bad.png", mediaType: "text/plain" },
+    "/unc.png": { bytes, absolutePath: "//server/share/p.png" },
   });
   const access = new HostFileAccess(transport);
-  const result = await readHostImages(access, "s1", ["out/chart.png"], (path) => `/srv/${path}`, "build");
-  assert.equal(result.urls["out/chart.png"], "data:image/png;base64,AQID", "扩展名只作无 MIME 时的展示线索");
-  assert.deepStrictEqual(result.failures, {});
-  assert.deepStrictEqual(transport.bytesCalls, [], "远端图片绝不调用 /api/file（它只有 Host 本机路径）");
-  assert.deepStrictEqual(transport.calls.map((call) => call.method), [
-    "workspaceFiles/stat",
-    "workspaceFiles/readBytes",
-  ]);
-  assert.deepStrictEqual(transport.calls[0]?.args, {
-    workspaceFileScopeId: "s1",
-    location: { path: "/srv/out/chart.png", hostId: "build" },
-  }, "stat 带显式主机与解析后的执行路径");
-  assert.deepStrictEqual(transport.calls[1]?.args, {
-    workspaceFileScopeId: "s1",
-    location: { path: "/srv/out/chart.png", hostId: "build" },
-    options: {},
-  }, "readBytes 沿用同一主机与 stat 的规范绝对路径");
+  const result = await readHostImages(access, "s/+?&", ["/x.png", "/bad.png", "/unc.png"]);
+  assert.deepStrictEqual(result.urls, { "/x.png": "data:image/webp;base64,AQID" });
+  assert.strictEqual(result.failures["/bad.png"], "no image media type", "Host 报非图片不由扩展名翻案");
+  assert.ok(result.failures["/unc.png"], "stat 回的 UNC 绝对路径不能进入媒体路由");
+  assert.strictEqual(transport.bytesCalls.length, 2, "只有已 stat 且媒体路径合法的引用进入媒体路由");
+  const url = new URL(transport.bytesCalls[0]!, "https://test.invalid/");
+  assert.strictEqual(url.pathname, "/api/file");
+  assert.deepStrictEqual([...url.searchParams], [["path", absolutePath], ["v", "v1"]], "只编码本环境路径与 stat 版本");
+  assert.ok(transport.calls.every(call => call.method === "workspaceFiles/stat"));
+  assert.ok(transport.calls.every(call => !("hostId" in ((call.args.location as object) ?? {}))), "请求不带 hostId");
 }
-console.log("local-images: 远端主机图片走二进制 RPC，不借本机媒体路由 ✓");
+{
+  const transport = new Fake({
+    "/world/a.png": { bytes: new Uint8Array([1]), absolutePath: "/world/a.png", mediaType: "image/png" },
+    "/world/b.png": { bytes: new Uint8Array([2]), absolutePath: "/world/b.png", mediaType: "image/png" },
+    "/world/c.png": { bytes: new Uint8Array([3]), absolutePath: "/world/c.png", mediaType: "image/png" },
+  });
+  const realGetBytes = transport.getBytes.bind(transport);
+  transport.getBytes = async (path) => {
+    const absolute = new URLSearchParams(path.split("?")[1]).get("path") ?? "";
+    if (absolute === "/world/a.png") {
+      transport.bytesCalls.push(path);
+      return undefined; // Host 的 404
+    }
+    if (absolute === "/world/b.png") {
+      transport.bytesCalls.push(path);
+      throw Object.assign(new Error("too large"), { code: "host/file-too-large" }); // Host 的 413
+    }
+    return realGetBytes(path);
+  };
+  const access = new HostFileAccess(transport);
+  const result = await readHostImages(access, "s1", ["/world/a.png", "/world/b.png", "/world/c.png"]);
+  assert.deepStrictEqual(Object.keys(result.urls), ["/world/c.png"], "失败的引用不进入 data URL 表");
+  assert.strictEqual(result.failures["/world/a.png"], "unknown", "媒体路由 404 不是删除");
+  assert.strictEqual(result.failures["/world/b.png"], "unknown", "媒体路由 413 只记失败");
+  assert.strictEqual(result.failures["/world/c.png"], undefined);
+  assert.deepStrictEqual(
+    transport.calls.map(call => call.method),
+    ["workspaceFiles/stat", "workspaceFiles/stat", "workspaceFiles/stat"],
+    "媒体路由失败不改走 workspaceFiles/readBytes",
+  );
+  assert.ok(
+    transport.bytesCalls.every(path => !path.includes("sessionId") && !path.includes("host=")),
+    "媒体路由不携带会话或执行主机坐标",
+  );
+}
+console.log("local-images: 媒体路由只带本环境坐标，服从 MIME，失败不降级 ✓");
 
 console.log("\nlocal-images: all assertions passed");

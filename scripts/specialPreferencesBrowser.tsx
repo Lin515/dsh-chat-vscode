@@ -198,7 +198,7 @@ export async function run(): Promise<{ checks: number }> {
       visiblePanel().querySelector(".toolbar-preferences-body")?.firstElementChild?.classList.contains(
         "file-preferences-opening",
       ) === true,
-      "单击打开本机原件开关位于文件页最上方",
+      "单击编辑文件开关位于文件页最上方",
     );
     check(
       one(".file-preferences-opening-label").textContent === zh.filePreferencesOpenRealLabel,
@@ -210,8 +210,8 @@ export async function run(): Promise<{ checks: number }> {
       "顶部开关标签单行省略时仍以全文作为悬停提示与无障碍文本",
     );
     check(
-      zh.filePreferencesOpenRealLabel === "单击时打开本机原件" &&
-        en.filePreferencesOpenRealLabel === "Open local originals on click",
+      zh.filePreferencesOpenRealLabel === "单击时编辑文件" &&
+        en.filePreferencesOpenRealLabel === "Edit files on click",
       "顶部开关标签中英",
     );
     check(
@@ -221,13 +221,13 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(
       zh.filePreferencesOpenRealDescription ===
-        "开启后，单击文件链接默认在 VS Code 中打开本机原件。连接远端 DSH 或原件不可用时，改为打开只读副本并提示。下方列出的文件类型可单独配置，不受此开关影响。",
-      "顶部开关中文说明包含远端只读回退",
+        "开启后，单击文件链接默认在 VS Code 中编辑文件。无法编辑时提示并打开只读副本。下方列出的文件类型可单独配置，不受此开关影响。",
+      "顶部开关中文说明包含 VS Code 编辑和只读回退",
     );
     check(
       en.filePreferencesOpenRealDescription ===
-        "Click a file link to open the local original in VS Code. If DSH is remote or the original is unavailable, VS Code shows a notice and opens a read-only copy instead. File types listed below use their own settings.",
-      "顶部开关英文说明包含远端只读回退",
+        "Click file links to edit files in VS Code. If editing is unavailable, a notice appears and a read-only copy opens instead. File types listed below use their own settings.",
+      "顶部开关英文说明包含 VS Code 编辑和只读回退",
     );
     check(
       zh.filePreferencesOpenRealDescription.includes("VS Code") &&
@@ -306,9 +306,9 @@ export async function run(): Promise<{ checks: number }> {
     );
     check(
       zh.fileOpenChoiceVsCode === "只读副本" &&
-        zh.fileOpenChoiceVsCodeReal === "本机原件" &&
+        zh.fileOpenChoiceVsCodeReal === "编辑文件" &&
         en.fileOpenChoiceVsCode === "Read-only copy" &&
-        en.fileOpenChoiceVsCodeReal === "Local original",
+        en.fileOpenChoiceVsCodeReal === "Edit file",
       "两种 VS Code 方式的下拉标签简明且中英齐全",
     );
     check(selectOf(".pdf").getAttribute("aria-label") === zh.filePreferencesChoiceFor(".pdf"), "选择器无障碍名");
@@ -358,10 +358,10 @@ export async function run(): Promise<{ checks: number }> {
 
     fileActions = [];
     flushSync(() => { setSelect(selectOf(".md"), "vscodeReal"); });
-    check(json(fileActions) === json([{ type: "set", extension: ".md", choice: "vscodeReal" }]), "切换本机原件发 set");
+    check(json(fileActions) === json([{ type: "set", extension: ".md", choice: "vscodeReal" }]), "切换编辑文件发 set");
     file = { ...file, choices: { ...file.choices, ".md": "vscodeReal" } };
     render();
-    check(selectOf(".md").value === "vscodeReal" && rowStatus(".md") === "saved", "宿主回帧后回显本机原件");
+    check(selectOf(".md").value === "vscodeReal" && rowStatus(".md") === "saved", "宿主回帧后回显编辑文件");
 
     fileActions = [];
     flushSync(() => { setSelect(selectOf(".pdf"), "ask"); });
@@ -924,7 +924,7 @@ export async function run(): Promise<{ checks: number }> {
       check(
         dialogHost.querySelector('[data-choice="vscode"] .file-open-option-icon')?.innerHTML ===
           dialogHost.querySelector('[data-choice="vscodeReal"] .file-open-option-icon')?.innerHTML,
-        "只读副本与本机原件在对话框中共用同一图标",
+        "只读副本与编辑文件在对话框中共用同一图标",
       );
     } finally {
       flushSync(() => dialogRoot.render(null));

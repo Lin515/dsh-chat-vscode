@@ -16,9 +16,8 @@
  * 分派规则：目标在启用清单内时，普通单击（含 Shift）发 `openWith: "choose"` 且不带
  * `real`，由宿主按该类型记忆的方式或询问处理；Alt 只发 `real: true`；Ctrl/Cmd（含与
  * Alt 组合）对允许交给外部应用的类型发 `openWith: "default"`，对受保护类型仍发 `choose`。
- * 清单外普通单击按普通单击偏好请求只读副本或本机
- * 原件（`openWith: "choose"` 由宿主复核后不使用选择器），Alt 只请求本机原件，Ctrl/Cmd
- * 只读，Ctrl/Cmd+Alt 请求本机原件。
+ * 清单外普通单击按偏好请求只读副本或编辑文件（由宿主复核 `openWith: "choose"`），
+ * Alt 只请求编辑文件，Ctrl/Cmd 只读，Ctrl/Cmd+Alt 请求编辑文件。
  *
  * React 调用点经 `fileOpenPolicyContext.ts` 的 `useFileOpenPorts()` 取所需端口，不自行
  * 读取策略、词典或平台标签，也不自行拼装点击提示。
@@ -43,7 +42,7 @@ export interface FileOpenModifiers {
 /**
  * 文件链接这一下点击的意图：两条独立轴，不把组合展开成枚举。
  *
- * - `real`：在 VS Code 中打开可编辑的本机原件（缺省 = 只读虚拟资源）；
+ * - `real`：在 VS Code 中编辑文件（缺省 = 只读虚拟资源）；
  * - `openWith`：向宿主请求打开方式选择（`"choose"`），或直接用系统默认程序打开
  *   （`"default"`）。
  * - `openDirectoryInOS`：目标最终被宿主识别为目录时，直接以系统资源管理器打开
@@ -57,19 +56,19 @@ export interface FileOpenIntent {
 
 /** 只读虚拟资源（正文以外的入口与草稿）。 */
 export const READ_FILE_INTENT: FileOpenIntent = Object.freeze({});
-/** 请求 VS Code 打开可编辑的本机原件。 */
+/** 请求 VS Code 编辑文件。 */
 export const REAL_FILE_INTENT: FileOpenIntent = Object.freeze({ real: true } as const);
 
 /** 入口端口需要的悬停文案；完整词典结构兼容此形状。 */
 export interface FileOpenTexts {
-  /** 按住 Alt 打开可编辑的本机原件（特殊类型与普通文件悬停共用）。 */
+  /** 按住 Alt 编辑文件（特殊类型与普通文件悬停共用）。 */
   readonly openRealFileHint: (alt: string) => string;
   /** 清单内文件：按住 Ctrl/Cmd 用系统默认程序打开本机原件。 */
   readonly openWithDefaultHint: (modifier: string) => string;
   readonly openWithConfiguredHint: (modifier: string) => string;
   /** 按住 Ctrl/Cmd 单击打开只读副本。 */
   readonly readonlyCopyHint: (modifier: string) => string;
-  /** 改动入口：按住 Alt 打开可编辑的本机原件。 */
+  /** 改动入口：按住 Alt 编辑文件。 */
   readonly openChangesHint: (alt: string) => string;
   /** 多文件补丁目标：普通单击跳转到下方对应改动。 */
   readonly patchTargetJumpHint: string;
@@ -102,7 +101,7 @@ export interface MarkdownFileOpenPort {
   modifierHints(path: string, altHint?: string): string;
   /**
    * 只挂修饰键动作的入口（草稿引用）的完整悬停标题：第一行是完整路径，随后是
-   * 两档修饰键提示。文件按目标类型给 Ctrl/Cmd 默认程序或只读提示 + Alt 本机原件
+   * 两档修饰键提示。文件按目标类型给 Ctrl/Cmd 默认程序或只读提示 + Alt 编辑文件
    * 提示，两档始终保留且不随普通单击偏好变化；目录给修饰键直接打开系统资源管理器
    * 的提示。这里只读路径与策略，不查询目标类型，不会触发宿主 stat。
    */
@@ -161,7 +160,7 @@ function plainButtonClick(event: FileOpenModifiers): boolean {
 /**
  * 文件链接的唯一点击分派：所有入口在真正打开文件时都使用这一份规则。
  *
- * Shift 不改变结果；Alt 请求 VS Code 本机原件，Ctrl/Cmd 命中特殊类型时优先处理该类型。
+ * Shift 不改变结果；Alt 请求 VS Code 编辑文件，Ctrl/Cmd 命中特殊类型时优先处理该类型。
  */
 function fileOpenIntent(
   event: FileOpenModifiers,
@@ -176,7 +175,7 @@ function fileOpenIntent(
       ? { openWith: allowsExternalFileApplication(extension) ? "default" : "choose" }
       : event.altKey ? REAL_FILE_INTENT : READ_FILE_INTENT;
   } else if (event.altKey) {
-    // Alt 一律只请求 VS Code 本机原件，不再让宿主按 openWith 走记忆、询问或外部选择。
+    // Alt 一律只请求 VS Code 编辑文件，不再让宿主按 openWith 走记忆、询问或外部选择。
     intent = REAL_FILE_INTENT;
   } else if (extension !== undefined) {
     // 清单内普通单击固定进入打开方式选择（不带 real），不跟随普通单击偏好。

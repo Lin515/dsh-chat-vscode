@@ -16,9 +16,8 @@
  *   流与 timer。
  * - 单飞：slow stat 期间到期的下一次检查只记一个 pending，绝不会并发跑两个 stat。
  * - 轮询只是兜底（watch 不可用 / 流失效 / 删除期间）；`ready` 之后补一次检查，
- *   覆盖「stat 到订阅之间文件又变了」的窗口。远端执行主机在目标版本固定
- *   `watch-unsupported`，本模块不从 `watch` 返回的 undefined 推断状态，只沿用同一
- *   有界 stat 轮询。
+ *   覆盖「stat 到订阅之间文件又变了」的窗口。本模块不从 `watch` 返回的 undefined
+ *   推断状态，只沿用同一有界 stat 轮询。
  */
 
 import type { HostFileWatchEvent } from "./remoteFiles";

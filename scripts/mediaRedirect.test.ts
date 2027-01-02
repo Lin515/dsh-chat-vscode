@@ -7,15 +7,15 @@
  * `redirect: "error"`，于是正文里每一张本地图都以「fetch failed」告终——文件明明
  * 在、`workspaceFiles.stat` 也读得到，界面却显示「图片加载失败」。
  *
- * 钉三件事实：同源 302 会跟到字节、跨源 302 被拒且对方一个请求都收不到、同源但
- * 跳出 `/api/` 的 302 同样被拒。对端用本机 HTTP 服务（行为是事实判据，不靠假的
- * fetch 实现）；两个回环端口天然是两个 origin。
+ * 钉住的事实：同源版本跳转会跟到字节且保留部署前缀，跨源 302 被拒且对方一个请求都收不到，
+ * 同源但跳出 `/api/` 的 302 同样被拒；不再有跨执行主机的媒体坐标。对端用本机 HTTP 服务
+ * （行为是事实判据，不靠假的 fetch 实现）；两个回环端口天然是两个 origin。
  *
  * 运行：npm test（登记在 esbuild.scripts.mjs 的 entries）
  */
 import assert from "node:assert";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { DshClient, DshApiError } from "../src/dsh/client";
+import { DshClient, DshApiError, DshAuthError } from "../src/dsh/client";
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = ""): void {
@@ -124,6 +124,53 @@ await assert.rejects(
 );
 check("被拒的跳转目标没有被请求", sneaky.seen.length === 1, `实际 ${sneaky.seen.length} 次请求`);
 await sneaky.close();
+
+// ---------- 4. 部署前缀：版本跳转仍落在部署前缀的 /api/ 下 ----------
+const prefixPeer = await peer((req, res) => versionedMedia(res, req));
+try {
+  const prefixed = new DshClient(`${prefixPeer.base}/prefix`, undefined, () => undefined);
+  prefixed.useSessionCookie("dsh-auth-test=1");
+  assert.deepEqual((await prefixed.getBytes("/api/file?path=%2Fw%2Fp.png"))?.bytes, new Uint8Array([9, 8, 7]));
+  assert.deepEqual(prefixPeer.seen.map((entry) => entry.url), [
+    "/prefix/api/file?path=%2Fw%2Fp.png",
+    "/prefix/api/file?path=%2Fw%2Fp.png&v=v7",
+  ]);
+  assert.ok(prefixPeer.seen.every((entry) => entry.cookie === "dsh-auth-test=1"));
+} finally {
+  await prefixPeer.close();
+}
+console.log("   ✓ 部署前缀下的版本跳转保留前缀与 cookie");
+
+// ---------- 5. HTTP 错误分类：404 无字节、401/403 认证、413 过大、其余 host/bytes ----------
+for (const status of [401, 403, 404, 413, 503]) {
+  const denied = await peer((_req, res) => { res.writeHead(status).end(); });
+  try {
+    const client = new DshClient(denied.base, undefined, () => undefined);
+    const read = () => client.getBytes("/api/file?path=%2Fw%2Fp.png&v=v7");
+    if (status === 404) assert.equal(await read(), undefined);
+    else if (status === 401 || status === 403) await assert.rejects(read, DshAuthError);
+    else await assert.rejects(read, (error: unknown) => error instanceof DshApiError &&
+      error.code === (status === 413 ? "host/file-too-large" : "host/bytes"));
+    assert.equal(denied.seen.length, 1);
+  } finally {
+    await denied.close();
+  }
+}
+console.log("   ✓ 保留 HTTP 错误分类，不回退本机或其它通道");
+
+// ---------- 6. 302 缺少 Location：明确拒绝，不发第二次请求 ----------
+const noLocation = await peer((_req, res) => { res.writeHead(302).end(); });
+try {
+  const client = new DshClient(noLocation.base, undefined, () => undefined);
+  await assert.rejects(() => client.getBytes("/api/file?path=%2Fw%2Fp.png"),
+    (error: unknown) => error instanceof DshApiError && /重定向缺少 Location/u.test(error.message));
+  assert.equal(noLocation.seen.length, 1);
+} finally {
+  await noLocation.close();
+}
+
+console.log("   ✓ 部署前缀、认证与错误分类保持；仅本环境 /api/file 版本跳转");
+
 
 if (failures > 0) {
   console.error(`\n✗ 媒体跳转：${failures} 项未通过`);

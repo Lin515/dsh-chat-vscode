@@ -397,6 +397,7 @@ export function fireWorkspaceFoldersChanged(): void {
   for (const listener of [...workspaceFolderListeners]) listener();
 }
 export const workspace = {
+  textDocuments: [] as { uri: { toString(): string } }[],
   workspaceFolders: [],
   getConfiguration: () => config,
   fs: { stat: async () => { throw new Error("stub: fs.stat"); } },

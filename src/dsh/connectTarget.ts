@@ -18,21 +18,6 @@ import type { DshTlsErrorReason } from "./transport";
 
 export type DshTarget = "internal" | "external" | "desktop";
 
-/** 仅用于本机文件操作。外部连接只认当前 URL 的回环主机，不查 DNS，也不探测同名路径。 */
-export function isLocalDsh(target: DshTarget | undefined, baseUrl?: string): boolean {
-  if (target === "internal" || target === "desktop") return true;
-  if (target !== "external" || !baseUrl) return false;
-  try {
-    const { protocol, hostname } = new URL(baseUrl);
-    if (protocol !== "http:" && protocol !== "https:") return false;
-    // URL 已规范化 IPv4、IPv6 及 IPv4 映射地址。完整匹配，避免接受 127.0.0.1.example.org。
-    return hostname === "localhost" || hostname === "localhost." || hostname === "[::1]" ||
-      /^127(?:\.\d{1,3}){3}$/u.test(hostname) || /^\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\]$/u.test(hostname);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * 按目标分开的自定义 CA 证书文件（`dshChat.internalCaFile` / `dshChat.externalCaFile`）。
  *

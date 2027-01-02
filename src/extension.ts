@@ -168,11 +168,9 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   // 恢复序列化器必须**同步**注册：重开工作区时面板恢复可能正是扩展被激活的原因。
   controlPanel.registerSerializer();
-  // 执行世界文件资源：只读虚拟 FS，内容与存在性回问产生该资源的 DSH 连接。
-  // 必须与控制器一起持有；连接换代后旧 URI 由 provider 明确报不可用，不回退当前连接。
-  const remoteFiles = new RemoteFileSystemProvider((connectionId) =>
-    controller.resolveHostFileConnection(connectionId),
-  );
+  // 只注册只读虚拟资源：不登记保存权限，换连接后旧地址一起失效。
+  const resolveFile = (connectionId: string) => controller.resolveHostFileConnection(connectionId);
+  const remoteFiles = new RemoteFileSystemProvider(resolveFile);
   context.subscriptions.push(
     vscode.workspace.registerFileSystemProvider(REMOTE_FILE_SCHEME, remoteFiles, {
       isCaseSensitive: true,

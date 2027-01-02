@@ -115,12 +115,12 @@
 - [selection.test.ts](<selection.test.ts>) — 编辑器选区 → 行号区间（「下一行行首结束要少算一行」边界），以及芯片悬停预览的归一 / 截断 / 保留缩进。
 - [selectionContext.test.ts](<selectionContext.test.ts>) — 编辑器选区芯片：按会话执行目录折算、发送拼接、三档开关（含旧布尔迁移）、过期收起帧与中英文渲染（悬停查看完整发送引用和原文预览）。
 - [selectionDelivery.test.ts](<selectionDelivery.test.ts>) — 直接驱动宿主选区模块：首次补壳、占位的发送资格、已取出引用不随绑定或焦点改写，以及只读副本的目录与原连接复核。
-- [selectionSend.test.ts](<selectionSend.test.ts>) — 真控制器：芯片投递、恢复窗口迁移、防抖和收起、命令与引用隔离、发送前目标复核及失效回填、执行主机世代与远端只读 hostId 打开、本机原件/外部程序/改动快照/reveal/引用限制、空壳认领期间的草稿与附件保护及断线重发。
+- [selectionSend.test.ts](<selectionSend.test.ts>) — 真控制器：芯片投递、恢复窗口迁移、防抖和收起、命令与引用隔离、发送前目标复核及失效回填、执行主机世代与旧只读副本隔离、本机原件/外部程序/改动快照/reveal/引用限制、空壳认领期间的草稿与附件保护及断线重发。
 - [imageAttachments.test.ts](<imageAttachments.test.ts>) — 图片链路适配器侧：`attachmentId` → data URL 异步补字节。
 - [imageFiles.test.ts](<imageFiles.test.ts>) — 图片地址 → 字节与保存对话框默认文件名（扩展名按真实媒体类型）。
 - [imageRender.test.ts](<imageRender.test.ts>) — 会话图片渲染断言（服务端渲染出 HTML，覆盖三处来源）。
 - [imagePreview.test.ts](<imagePreview.test.ts>) — 原图浮层的缩放方向 / 上下限 / 光标锚定 / 拖动边界 / 复原端口，以及滚轮、指针、右键菜单与样式的接线。
-- [localImages.test.ts](<localImages.test.ts>) — 正文图片经执行世界 `stat` + 认证 `/api/file` 取字节：同形同名不读本机、根外/缺 cwd 交 Host、UNC/控制字符拒绝、权限未知不伪装删除、全部引用只限并发不截断、单图大小交 Host、远端主机同 `hostId` 走 `readBytes` 不调用 `/api/file`。
+- [localImages.test.ts](<localImages.test.ts>) — 正文图片经执行世界 `stat` + 认证 `/api/file` 取字节：同形同名不读本机、根外/缺 cwd 交 Host、UNC/控制字符拒绝、权限未知不伪装删除、全部引用只限并发不截断、单图大小交 Host、远端媒体坐标编码、MIME、旧版兼容与错误不降级。
 
 ### 视图与界面行为
 
@@ -141,7 +141,7 @@
 - [fileLinkPaths.test.ts](<fileLinkPaths.test.ts>) — 正文链接里 Windows 盘符前多出的 `/`（`/D:/…`）：按执行目录归一、POSIX 与未知执行目录原样，配合解码 / 行号定位的先后关系、悬停展示与宿主接线（结构断言，非行为断言）。
 - [linkHovers.test.ts](<linkHovers.test.ts>) — 文件打开端口与发帧：点击动作、悬停标题、策略、词典、平台标签，覆盖所有入口共用的文件链接分派（特殊类型普通单击固定 choose、Alt 只发 real:true、Ctrl/Cmd 交付 default、恒显示两档提示）、改动与补丁目标的跳转 / 看改动普通单击及修饰键打开、switch 关闭 / 开启下的悬停提示。
 - [patchDiffJump.test.ts](<patchDiffJump.test.ts>) — 多文件补丁目标到 diff hunk 的定位：绝对 / 相对、Windows / POSIX 路径、同一文件多 hunk、移动目标、无对应改动与唯一后缀认领。
-- [localPath.test.ts](<localPath.test.ts>) — 本机原件打开：内部、桌面端与外部回环地址，非回环不探测同名文件，大文件与缺失大小不预读，原连接只读回退。
+- [localPath.test.ts](<localPath.test.ts>) — 本机原件打开：内部、桌面端与任意合法外部地址，大文件与缺失大小不预读，原连接只读回退。
 - [fileOpenChoice.test.ts](<fileOpenChoice.test.ts>) — 正文文件打开的控制器测试：选择与取消、扩展名清单与记忆（只读副本 / 本机原件两档）、旧设置迁移、绑定过期、VS Code 档本机原件 / 只读与回退、外部原件校验与跨平台启动命令。
 - [fileOpenClick.test.ts](<fileOpenClick.test.ts>) / [fileOpenClickBrowser.tsx](<fileOpenClickBrowser.tsx>) — 文件打开端口和单步选择框的 jsdom 点击回归：各入口发帧、悬停、多文件补丁目标的节点内跳转与修饰键、勾选、取消及新请求重置。
 - [autoScroll.test.ts](<autoScroll.test.ts>) — `.chat-scroll` 自动滚动行为断言（真调用纯状态机）；末尾一节把阅读定位端口接到真 `AutoScrollPort` 上验「先放跟随再落位」。
@@ -191,9 +191,9 @@
 - [agentPresetSettings.test.ts](<agentPresetSettings.test.ts>) — 宿主预设目录接线：`ui-agent-preset.chatEnabled` 隐藏内置聊天、关闭开关清理暂存选择、旧服保留 `ui-settings.enabled` 与配置名称折算。
 - [agentPresetChipBrowser.test.ts](<agentPresetChipBrowser.test.ts>) / [agentPresetChipBrowser.tsx](<agentPresetChipBrowser.tsx>) — 预设胶囊的连点行为：回帧前改点回旧档（或连点两档）时末次选择照样发出，在途与生效值去重由宿主负责；独立 jsdom 真实点击生产组件，不连接真实 DSH。
 - [mentionCandidates.test.ts](<mentionCandidates.test.ts>) — `@` 候选两条帧：文件先到先渲染、对话各自结算；判定位 `resolved` 与 `query` 同一批收下、换查询即归零；宿主下发的「上一层」行保持首行且不重复合成；工作区外筛选的五档近似与两道上限的关系。
-- [fileRefListing.test.ts](<fileRefListing.test.ts>) — `@` 目录补全与工作区外发现：服务端顺序与去重、绝对路径与相对 `..`、父目录行、UNC / 符号链接 / 盘根边界，非回环连接只保留服务端结果。
+- [fileRefListing.test.ts](<fileRefListing.test.ts>) — `@` 目录补全与工作区外发现：服务端顺序与去重、绝对路径与相对 `..`、父目录行、UNC / 符号链接 / 盘根边界，外部连接同样补列。
 - [localAccess.test.ts](<localAccess.test.ts>) — 本机 FS 访问：每次查询共用 1500ms 预算、全局未完成操作上限、排队与作废、过期结果丢弃及路径形态判据。
-- [mentionResolve.test.ts](<mentionResolve.test.ts>) — `@` 候选抑制：本机路径、行号区间与会话引用；非回环连接或远端执行主机不按本机同名路径抑制，换主机丢弃旧候选，盘符裸写与不支持的根形态不误判。
+- [mentionResolve.test.ts](<mentionResolve.test.ts>) — `@` 候选抑制：本机路径、行号区间与会话引用；另选执行主机不查询文件候选，换主机丢弃旧候选，盘符裸写与不支持的根形态不误判。
 - [mentionNav.test.ts](<mentionNav.test.ts>) — `@` / `/` 补全规则集、「上一层」导航（工作区内回退、M2 宿主下发行、M3 含 `..` 的段算术与根止步、陈旧帧不掺入其候选）、`@` 块的两层判定（块认得出来 + 抑制门：浏览入口恒弹、判定说能引用就不弹；带引号空格目录解包整块）、刷新期间原地留屏（只换一次内容、留屏期间键位与点击冻结、换块与触发词消失后不复用）、焦点回到输入框算新编辑动作、目录块整段替换与候选行的悬停完整路径；斜杠链接定位草稿或插入命令后复用原生补全，无额外筛选框，官方描述双语；完整命令 / 技能块内（含名字中间与末尾、从参数区移回）不主动弹，半截前缀仍弹，显式请求例外；执行真实请求 effect 验证包装标点命令的定位、聚焦与筛选，真实 hook 与同一 nativeEvent 的 ESC 兜底链覆盖组字放行。
 - [mentionLinks.test.ts](<mentionLinks.test.ts>) — 正文里 `@` 引用的判定：文件 / 目录按形状，会话按「草稿里的原始 token」或「已发出消息的 `sessionRefs` 清单」两种来路。
 - [mentionLinksUi.test.ts](<mentionLinksUi.test.ts>) — 引用与目录确认的斜杠渲染成行内链接，覆盖命令筛选/技能文件打开分派、路径与会话区间排除、官方六项双语及原文回退、包装标点与路径边界、`.mention-link` 行内样式。
@@ -223,9 +223,9 @@
 - [changesDiff.test.ts](<changesDiff.test.ts>) — 本轮快照对比（`/api/changes.diff`）的 hunk 校验、两侧文本拼装与「看改动」接线。
 - [produced.test.ts](<produced.test.ts>) — 「本轮产出文件」推导（`producedPath`，按成功的写类调用）。
 - [fileChange.test.ts](<fileChange.test.ts>) — 执行世界存在性三态、本机附件 source 边界、创建目录账本、悬停与打开共用的目录证据、旧 Host 本机补判；真实主机投影切换立即清表并重分，隔离迟到结果。
-- [remoteFiles.test.ts](<remoteFiles.test.ts>) — 执行世界文件访问：fake transport 驱动 stat / 分页 / 普通文件二进制 `readBytes`（offset/eof/完整性与 range 核对）/ 媒体 `/api/file`、连接关闭、权限不等于 absent、change feed 目标校验、显式 `hostId` 路由（远端不重试平铺、watch 不发、授权/不可用不等于删除）与含主机的资源地址身份。
-- [hostFileRouting.test.ts](<hostFileRouting.test.ts>) — 显式 `hostId` 跨 stat / 分页 read / readBytes / classify / watch 的路由保真：字符串只作本机简写、坏主机不发送、远端不观察也不调用 `/api/file`，主机错误不伪装删除，资源地址区分主机。
-- [mediaRedirect.test.ts](<mediaRedirect.test.ts>) — `DshClient.getBytes` 对 Host 媒体路由的版本化 302：同源跟一次拿到字节、跨源与跳出 `/api/` 的目标整份拒绝且不泄露 cookie（本机 HTTP 对端驱动）。
+- [remoteFiles.test.ts](<remoteFiles.test.ts>) — 执行世界文件访问：fake transport 驱动 stat / 分页 / 普通文件二进制 `readBytes`（offset/eof/完整性与 range 核对）/ 媒体 `/api/file`、连接关闭、权限不等于 absent、change feed 目标校验、拒绝旧跨主机输入且不发送请求。
+- [remoteFileReadonly.test.ts](<remoteFileReadonly.test.ts>) — 只读资源与原件点击分派、连接隔离、观察、写入拒绝及旧编辑和执行主机地址失效。
+- [mediaRedirect.test.ts](<mediaRedirect.test.ts>) — `DshClient.getBytes` 对 Host 媒体路由的版本化 302：同源跟一次拿到字节，部署前缀与 HTTP 失败分类，跨源与跳出 `/api/` 的目标整份拒绝且不泄露 cookie（本机 HTTP 对端驱动）。
 - [binaryRpc.test.ts](<binaryRpc.test.ts>) — Connection 二进制 RPC 的 multipart 解码：附件回填、嵌套路径，以及重复字段 / 重复 part / 原型链路径 / 非 null 占位 / 多余字段整份拒绝。
 - [remoteFileSync.test.ts](<remoteFileSync.test.ts>) — 只读资源观察核心的行为级回归：同版本 mtime 稳定、双 watch 引用计数、删除后 Created 恢复、权限不 Deleted、慢 stat 单飞与事件竞态、ready 补查、版本/timer 有界清理。
 - [diff.test.ts](<diff.test.ts>) — `shared/diff.ts`（`diffLines` / `hunkFromTexts` / `hunksFromMeta`，以及复制载荷 `diffClipboardText` 的前缀与截断口径）。
@@ -289,7 +289,7 @@
 - [sessionSearch.test.ts](<sessionSearch.test.ts>) — `session/searchStream` 线契约的纯回归：查询规范化（trim / 拒 NUL / 500 UTF-16）、严格解码与高亮边界、端点缺失判据；界面搜索控制器的 150ms 去抖、searchId / 查询 / 归档代际隔离、加载更多 / 重试 / 断线重发；本地标题与正文命中的合并去重及摘录安全文本 / 高亮。
 - [historySearch.test.ts](<historySearch.test.ts>) — 宿主搜索管理器的行为级回归（离线假流）：请求形状、按权威范围 / 归档过滤、`seen` 累积续页、首窗全范围外自动续页与无进展上限、`available:false` / 端点缺失 / 网络错误三档降级、取消与迟到回调隔离、范围变化 refresh、索引不完整状态透传。
 - [directoryPathKey.test.ts](<directoryPathKey.test.ts>) — 目录身份键：保留 POSIX `/` 与盘符根 `C:/`、Windows 形态忽略大小写、POSIX 保留大小写且不把反斜杠当分隔符。
-- [imageScopeHost.test.ts](<imageScopeHost.test.ts>) — 宿主按连接、会话和执行主机核对正文图片请求；远端主机图片带同一 `hostId` 走 `readBytes`、不调用 `/api/file`，跨范围及 A→B→A 迟到结果被拒。
+- [imageScopeHost.test.ts](<imageScopeHost.test.ts>) — 正文图片与文件链接按连接和会话隔离，另选执行主机不请求同名文件，跨范围及 A→B→A 迟到结果被拒。
 - [localImageResolve.test.ts](<localImageResolve.test.ts>) — 本地图片 loader 的范围隔离（含同目录换主机、A→B→A 回切的范围世代）/ 回帧 / 去重 / 迟到帧，以及回帧前浏览器失败不触发最终降级；组件 DOM 时序由受控浏览器回放。
 - [trajectoryPre.test.ts](<trajectoryPre.test.ts>) — 轨迹原文呈现的默认不换行、渲染不写偏好以及复制与换行入口。
 - [trajectoryPromptDiff.test.ts](<trajectoryPromptDiff.test.ts>) — 系统提示词和工具目录的行级差分、上下文窗口与相同内容省略规则。

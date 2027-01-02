@@ -103,7 +103,8 @@ console.log("fileChange: 本机附件 stat 的 not-found 判据 ✓");
 
   assert.ok(/workspaceFiles\/stat/u.test(remote), "存在性/绝对路径必须走 workspaceFiles.stat");
   assert.ok(/workspaceFiles\/read/u.test(remote), "文本走 workspaceFiles.read 分页");
-  assert.ok(/\/api\/file\?/u.test(remote), "字节走认证 /api/file");
+  assert.ok(remote.includes("fileMediaUrl(") && remote.includes("this.transport.getBytes("),
+    "正文媒体使用官方地址构造与认证传输，实际 URL 由 localImages 和 mediaRedirect 校验");
   assert.ok(/workspaceFileScopeId/u.test(remote), "scope 绑定 session");
 
   assert.ok(/remoteFileUri\(/u.test(controller), "普通文件打开走执行世界资源 URI");
@@ -316,7 +317,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       visible(sessionId?: string): { text: string; level: string }[];
     };
     openFollow(): void;
-    projectHost(seq: number, hostId: string): void;
+    projectHost(seq: number, hostId: string | null): void;
   }
 
   function pathHarness(options: {
@@ -328,7 +329,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     nonRegular?: "legacy" | "symlink" | "other";
     unavailable?: readonly string[];
     local?: boolean;
-    /** 非回环外部连接：连接本机可达但执行世界不在本机。 */
+    /** 非回环外部连接：URL 不参与目录与文件判断，执行世界同样由扩展宿主本机代表。 */
     external?: boolean;
     /** 在 stat 发起与收到结果之间控制时序。 */
     onStat?: (path: string, hostId: string | undefined) => void | Promise<void>;
@@ -436,7 +437,8 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       notifications,
       openFollow: () => internals.openScopeFollow(scope),
       projectHost: (seq, id) => internals.onControlFrame({
-        type: "projection", sessionId: SESSION, seq, changes: [{ key: "workingDirectoryHost", val: { id, cwd: EXEC } }],
+        type: "projection", sessionId: SESSION, seq,
+        changes: [{ key: "workingDirectoryHost", val: id === null ? null : { id, cwd: EXEC } }],
       }),
     };
   }
@@ -512,60 +514,40 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     assert.strictEqual(lastStatPath(h), absolute, "芯片分类的绝对输入不被改写");
   }
 
-  // 第一项明确缺失并已完成，第二项仍等待 Host。两项属于同一批，不能跨主机世代提交半张表。
+  // 另选执行主机：芯片分类直接返回空表，不发 stat、不标删除线，也不提示。
   {
-    const first = join(EXEC, "early-missing.ts");
-    const second = join(EXEC, "late-missing.ts");
-    let release!: () => void;
-    const pendingStat = new Promise<void>((done) => { release = done; });
-    const missing = [first, second];
-    let hold = true;
     const h = pathHarness({
       workingDirectory: EXEC,
-      missing,
+      creationCwd: CREATE,
+      missing: [CHIP, join(EXEC, "early-missing.ts")],
       headless: true,
-      onStat: (path) => hold && path === second ? pendingStat : undefined,
     });
     h.scope.workingDirectoryHost = { id: "build", cwd: EXEC };
     h.openFollow();
     const adapter = h.scope.adapter;
     assert.ok(adapter);
-    // 直接控制批次的起止，不等待生产环境的防抖定时器。分类、折叠和发布仍走真实实现。
-    adapter.scheduleFileKinds = () => {};
-    const deliver = () => (adapter as unknown as { deliverFileKinds(): Promise<void> }).deliverFileKinds();
-    adapter.applyEvent({
-      type: "deliverables/presented", seq: 1, time: 1, data: { turn: 1, files: [{ path: first }, { path: second }] },
-    });
-    const result = deliver();
-    // 第一项没有闸门；等待本轮微任务串联完成，只有第二项仍在等待。
-    await new Promise<void>((done) => setImmediate(done));
-    assert.deepStrictEqual(h.requests.filter(({ method }) => method === "workspaceFiles/stat").map(({ args }) => args.location), [
-      { hostId: "build", path: first }, { hostId: "build", path: second },
-    ]);
-    h.scope.workingDirectoryHost = { id: "other", cwd: EXEC };
-    h.scope.executionHostGeneration += 1;
-    hold = false;
-    missing.shift();
-    await deliver();
-    assert.deepStrictEqual(adapter.fileKindsState(), { [second]: "deleted" }, "新主机已发布当前结果");
-    release();
-    await result;
-    assert.deepStrictEqual(adapter.fileKindsState(), { [second]: "deleted" },
-      "整批芯片分类过期，既不发布先完成的旧删除结论，也不以空表擦掉新的结论");
-    missing.pop();
-    await deliver();
-    assert.deepStrictEqual(adapter.fileKindsState(), {}, "有效的空分类表仍清除旧记号");
+    const classify = adapter.classifyFiles;
+    assert.ok(classify);
+    assert.deepStrictEqual(
+      await classify([CHIP, join(EXEC, "early-missing.ts")]),
+      {},
+      "另选执行主机的文件不分类，不标删除线",
+    );
+    assert.deepStrictEqual(h.requests.filter(({ method }) => method === "workspaceFiles/stat"), [], "另选执行主机不做文件 stat");
+    assert.deepStrictEqual(adapter.fileKindsState() ?? {}, {}, "另选执行主机不发布删除线");
+    assert.strictEqual(h.notifications.pendingCount(), 0, "后台分类不提示");
   }
 
-  // 从跟随开帧到真实控制流投影：同 cwd 换主机不能保留已经发给窗口的旧删除线。
+
+
+
+
+  // 从跟随开帧到真实控制流投影：本机分类先发布；切到另选执行主机立即清表，之后不再向任何一侧发 stat。
   {
     mock.timers.enable({ apis: ["setTimeout"] });
-    const stale = Promise.withResolvers<void>();
     try {
       const path = join(EXEC, "published-missing.ts");
       const otherPath = join(EXEC, "other-host-missing.ts");
-      let holdOld = false;
-      let missingOnA = true;
       const h = pathHarness({
         followSnapshot: {
           type: "snapshot", cursor: 1, hasMore: false,
@@ -573,17 +555,8 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
           records: [{ type: "event", event: {
             type: "deliverables/presented", seq: 1, time: 1, data: { turn: 1, files: [{ path }, { path: otherPath }] },
           } }],
-          projections: { asOfSeq: 1, values: { workingDirectoryHost: { id: "A", cwd: EXEC } } },
         },
-        onStat: async (targetPath, hostId) => {
-          if (hostId === "B" && targetPath === otherPath) throw { code: "workspace-file/not-found" };
-          if (hostId !== "A" || targetPath !== path) return;
-          if (holdOld) {
-            await stale.promise;
-            throw { code: "workspace-file/not-found" };
-          }
-          if (missingOnA) throw { code: "workspace-file/not-found" };
-        },
+        missing: [path, otherPath],
       });
       const flush = () => new Promise<void>((done) => setImmediate(done));
       const classifyAfterDebounce = async () => {
@@ -600,55 +573,41 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
       const adapter = h.scope.adapter;
       assert.ok(adapter);
       await classifyAfterDebounce();
-      assert.deepStrictEqual(classifications().at(-1), { [path]: "deleted" }, "跟随开帧按 A 发布删除线");
-      const statBatch = (hostId: string) => [{ hostId, path }, { hostId, path: otherPath }];
-      assert.deepStrictEqual(stats(), statBatch("A"));
-      holdOld = true;
-      adapter.scheduleFileKinds();
-      await classifyAfterDebounce();
-      assert.deepStrictEqual(stats(), [...statBatch("A"), ...statBatch("A")], "A 又有一批等待 Host");
+      assert.deepStrictEqual(classifications().at(-1), { [path]: "deleted", [otherPath]: "deleted" }, "本机执行世界按 Host stat 发布删除线");
+      assert.deepStrictEqual(stats(), [{ path }, { path: otherPath }], "本机分类向 Host 查普通文件，不带 hostId");
+      const localStats = stats().length;
 
-      h.projectHost(2, "B");
-      assert.equal(h.scope.workingDirectoryHost?.id, "B", "采用了同 cwd 的新主机投影");
-      assert.deepStrictEqual(adapter.fileKindsState(), {}, "切换主机立即清空已经发布的旧分类表");
-      assert.deepStrictEqual(classifications().at(-1), {}, "切换同步发空表，不等 B 的 stat 或其他事件");
+      // 切到另选执行主机（同 cwd 也算换世界）：立即清表，芯片不再分类，也不再发 stat。
+      h.projectHost(2, "A");
+      assert.equal(h.scope.workingDirectoryHost?.id, "A");
+      assert.deepStrictEqual(adapter.fileKindsState(), {}, "切到另选执行主机立即清空旧分类表");
+      assert.deepStrictEqual(classifications().at(-1), {}, "清表同步发空表，不等后续事件");
       await classifyAfterDebounce();
-      assert.deepStrictEqual(stats().slice(-2), statBatch("B"), "无需新工具事件也会自动按 B 重新分类");
-      assert.deepStrictEqual(classifications().at(-1), { [otherPath]: "deleted" }, "B 发布自己的非空分类表");
+      assert.deepStrictEqual(stats(), [{ path }, { path: otherPath }], "另选执行主机不向 Host 查询文件");
+      assert.deepStrictEqual(adapter.fileKindsState(), {}, "另选执行主机下不产生删除线");
 
-      holdOld = false;
-      missingOnA = false;
-      h.projectHost(3, "A");
-      h.projectHost(2, "B");
+      // 同 cwd 换主机不改变结论；清空主机后恢复本机分类。
+      h.projectHost(3, "B");
       await classifyAfterDebounce();
-      assert.deepStrictEqual(stats().slice(-2), statBatch("A"), "回切仍需重新分类，旧水位不使主机切回 B");
-      const published = classifications();
-      stale.resolve();
-      await flush();
-      assert.deepStrictEqual(adapter.fileKindsState(), {}, "同 cwd 同 ID 的旧 A 不得恢复删除线");
-      assert.deepStrictEqual(classifications(), published, "A→B→A 后丢弃旧 A 整张表，不发迟到 patch");
+      assert.deepStrictEqual(adapter.fileKindsState(), {});
+      assert.strictEqual(stats().length, localStats, "换到另一台主机仍不发 stat");
+      h.projectHost(4, null);
+      assert.equal(h.scope.workingDirectoryHost, undefined, "null 清空执行主机");
+      await classifyAfterDebounce();
+      assert.deepStrictEqual(stats().slice(localStats), [{ path }, { path: otherPath }], "回到本机后重新按 Host stat 分类");
+      assert.deepStrictEqual(classifications().at(-1), { [path]: "deleted", [otherPath]: "deleted" }, "回到本机后恢复删除线");
 
-      const classify = adapter.classifyFiles;
-      assert.ok(classify);
-      missingOnA = true;
-      adapter.classifyFiles = async (paths) => {
-        const kinds = await classify(paths);
-        assert.deepStrictEqual(kinds, { [path]: "deleted" }, "A 的结果已经过控制器复核");
-        h.projectHost(4, "B");
-        adapter.classifyFiles = classify;
-        return kinds;
-      };
-      adapter.scheduleFileKinds();
+      // A→B→A：主机切换期间不启动请求，也就没有旧主机的迟到结果可恢复。
+      h.projectHost(5, "A");
+      h.projectHost(6, "B");
+      h.projectHost(7, "A");
       await classifyAfterDebounce();
-      assert.equal(h.scope.workingDirectoryHost?.id, "B", "在适配器发布前切换了主机");
-      assert.deepStrictEqual(classifications(), published, "控制器结算后、适配器发布前切换也拒发旧表");
-      await classifyAfterDebounce();
-      assert.deepStrictEqual(classifications().at(-1), { [otherPath]: "deleted" });
+      assert.strictEqual(stats().length, localStats * 2, "另选执行主机来回切换都不发 stat");
+      assert.deepStrictEqual(adapter.fileKindsState(), {});
     } finally {
-      stale.resolve();
       mock.timers.reset();
     }
-    console.log("fileChange: 真实主机投影切换立即清表、重分与 ABA 丢弃 ✓");
+    console.log("fileChange: 本机分类发布、切到另选执行主机立即清表且不探测、清除后恢复 ✓");
   }
 
   // (c) openAttachment 的 message.path 回退：同样按会话执行目录解析后再 stat。
@@ -667,6 +626,30 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
     const absolute = join(EXEC, "elsewhere", "att.ts");
     await openAttachment(absolute);
     assert.strictEqual(lastStatPath(h), absolute, "附件回退的绝对输入不被改写");
+  }
+
+  // (c2) 另选执行主机：附件没有账本本地来源、落到路径时同样在最早处拒绝，不发 stat 也不读取 / 写入。
+  {
+    const h = pathHarness({ workingDirectory: EXEC, creationCwd: CREATE });
+    h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
+    await h.controller.handle(
+      { type: "openAttachment", name: "a.ts", kind: "file", path: join("src", "att.ts") } as never,
+      "v1",
+    );
+    assert.deepStrictEqual(h.requests, [], "附件路径不向 Host 或本机发文件请求");
+    assert.strictEqual(h.notifications.pendingCount(), 1);
+    assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteExecutionUnsupported");
+  }
+
+  // (c3) 带清单坐标的打开同样在最早处拒绝：不取本轮清单，不发 stat。
+  {
+    const h = pathHarness({ workingDirectory: EXEC, creationCwd: CREATE });
+    h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
+    await h.controller.handle({ type: "openFile", path: "src/a.ts", changes: { seq: 1, index: 0 } } as never, "v1");
+    assert.deepStrictEqual(h.requests, [], "带坐标的另选主机打开不发文件请求");
+    assert.deepStrictEqual(h.opened, []);
+    assert.strictEqual(h.notifications.pendingCount(), 1);
+    assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteExecutionUnsupported");
   }
 
   // (d) 执行目录与创建目录都缺失：不猜默认根，打开/附件不可用，分类为 unknown（无删除标记）。
@@ -838,7 +821,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         }
       }
 
-      // 旧 Host 缺 kind 与符号链接：仅本机允许补判，悬停、文件链接与目录引用一致。
+      // 旧 Host 缺 kind 与符号链接：连接不看 URL，回环与非回环都在本机执行世界补判，悬停、文件链接与目录引用一致。
       const bundle = join(CREATE, "Example.app");
       const alias = join(EXEC, "alias");
       mkdirSync(bundle);
@@ -864,41 +847,33 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
           const local = pathHarness({ ...folder, nonRegular });
           const remote = pathHarness({ ...external, nonRegular });
           assert.deepStrictEqual(await resolveLinks(local, ["docs"]), { docs: { kind: "directory", inWorkspace: true } });
-          assert.deepStrictEqual(await resolveLinks(remote, ["docs"]), { docs: { kind: "unavailable" } });
-          const before = executedCommands.length;
-          await local.controller.handle(message, "v1");
-          assert.ok(executedCommands.slice(before).includes("revealInExplorer"));
-          assert.deepStrictEqual(local.opened, []);
-          await local.controller.handle({ ...message, openDirectoryInOS: true }, "v1");
-          assert.deepStrictEqual(local.opened.map(({ action }) => action), [nonRegular === "symlink" ? "reveal" : "open"],
-            "明确的目录链接只定位，旧 Host 下的真实普通目录仍可打开");
-          assert.strictEqual(local.notifications.pendingCount(), 0);
-          const after = executedCommands.length;
-          await remote.controller.handle(message, "v1");
-          assert.ok(!executedCommands.slice(after).includes("revealInExplorer"));
-          assert.deepStrictEqual(remote.opened, []);
-          assert.strictEqual(remote.notifications.visible(SESSION).at(-1)?.text,
-            message.type === "revealPath" ? "@chipPathUnresolved" : "@fileAccessUnavailable");
+          assert.deepStrictEqual(await resolveLinks(remote, ["docs"]), { docs: { kind: "directory", inWorkspace: true } },
+            "非回环连接同样在本机补判旧 Host 缺类型的目录");
+          for (const [label, h] of [["回环", local], ["非回环", remote]] as const) {
+            const before = executedCommands.length;
+            await h.controller.handle(message, "v1");
+            assert.ok(executedCommands.slice(before).includes("revealInExplorer"), `${label}连接都归属本机工作区`);
+            assert.deepStrictEqual(h.opened, []);
+            await h.controller.handle({ ...message, openDirectoryInOS: true }, "v1");
+            assert.deepStrictEqual(h.opened.map(({ action }) => action), [nonRegular === "symlink" ? "reveal" : "open"],
+              "明确的目录链接只定位，旧 Host 下的真实普通目录仍可打开");
+            assert.strictEqual(h.notifications.pendingCount(), 0);
+          }
         }
       }
 
-      // 非回环外部连接：只凭 Host 的目录证据交 Host 打开，绝不查本机同名目录。
+      // 非回环外部连接：目录归属本机工作区，与回环连接走同一份分派，不因 URL 交给 Host 桌面打开。
       {
         const h = pathHarness({ ...external, directories: [insideStatPath] });
-        assert.deepStrictEqual(await resolveLinks(h, ["docs"]), { docs: { kind: "directory", inWorkspace: false } });
+        assert.deepStrictEqual(await resolveLinks(h, ["docs"]), { docs: { kind: "directory", inWorkspace: true } });
         const before = executedCommands.length;
         await h.controller.handle({ type: "revealPath", path: "docs" } as never, "v1");
-        assert.strictEqual(h.opened.length, 1, "有 Host 目录证据时交 Host 打开");
-        assert.strictEqual(h.opened[0]!.action, "open");
-        assert.ok(sameExecutionPath(h.opened[0]!.path, insideStatPath));
-        assert.ok(
-          !executedCommands.slice(before).includes("revealInExplorer"),
-          "非本机目录不归属本机工作区",
-        );
+        assert.ok(executedCommands.slice(before).includes("revealInExplorer"), "非回环连接的工作区内目录在 VS Code 资源管理器定位");
+        assert.deepStrictEqual(h.opened, [], "普通单击不直接交 Host 打开");
         assert.strictEqual(h.notifications.pendingCount(), 0);
       }
 
-      // 远端执行主机上的目录：stat 详情确认为目录后仍拒绝本机桌面动作，不猜同名路径。
+      // 另选执行主机上的文件：控制器最早处拒绝，不发 stat、不读本机或 Host，统一提示。
       {
         const h = pathHarness({ workingDirectory: EXEC, directories: [insideStatPath] });
         h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
@@ -906,13 +881,12 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         await h.controller.handle({ type: "openFile", path: "docs", link: true } as never, "v1");
         assert.deepStrictEqual(h.opened, [], "远端目录不交给 Host 桌面的系统资源管理器");
         assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
+        assert.deepStrictEqual(h.requests.filter(({ method }) => method === "workspaceFiles/stat"), [], "不发文件 stat");
         assert.strictEqual(h.notifications.pendingCount(), 1);
-        assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteRevealUnavailable");
-        const stat = h.requests.find((entry) => entry.method === "workspaceFiles/stat");
-        assert.strictEqual((stat?.args.location as { hostId?: string } | undefined)?.hostId, "remote-host");
+        assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteExecutionUnsupported");
       }
 
-      // 显式远端执行主机的 @目录：直接拒绝，不查本机，也不发 stat。
+      // 另选执行主机的 @目录：直接拒绝，不查本机，也不发 stat。
       {
         const h = pathHarness({ ...folder, directories: [insideStatPath] });
         h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
@@ -922,7 +896,7 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         assert.deepStrictEqual(h.opened, []);
         assert.ok(!executedCommands.slice(before).includes("revealInExplorer"));
         assert.strictEqual(h.notifications.pendingCount(), 1);
-        assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteRevealUnavailable");
+        assert.strictEqual(h.notifications.visible(SESSION).at(-1)?.text, "@remoteExecutionUnsupported");
       }
 
       // 悬停目标探测：一次批量 stat 返回文件 / 工作区内外目录 / 缺失，不打开任何目标。
@@ -953,8 +927,11 @@ console.log("fileChange: `@目录` 展开按当前执行目录（缺投影回退
         h.scope.workingDirectoryHost = { id: "remote-host", cwd: EXEC };
         assert.deepStrictEqual(
           await resolveLinks(h, ["docs"]),
-          { docs: { kind: "directory", inWorkspace: false } },
+          { docs: { kind: "unavailable" } },
+          "另选执行主机的悬停目标一律不可用，不按本机或 Host 同名目录判定",
         );
+        assert.deepStrictEqual(h.requests.filter(({ method }) => method === "workspaceFiles/stat"), [], "悬停不发文件 stat");
+        assert.strictEqual(h.notifications.pendingCount(), 0, "悬停探测不提示");
       }
 
       // 目录展开的异步 stat 迟到：期间切走执行主机世代，结果作废，不打开也不提示。

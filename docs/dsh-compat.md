@@ -151,7 +151,7 @@ compaction-image-offload 包里声明，契约快照里那份 `SessionEventMap` 
 
 DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特有的管理面；本基准的官方实现中没有可直接调用的对应接口，核对范围与结论见[控制面板](<design-control-panel.md>)「官方复用核对」。
 
-登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装。子代理目录显示累计耗时，有结束时间时才显示最近一轮结束时刻，见[投影设计](<design-projections.md>)。权限问卷使用[专用授权卡](<design-messages.md#问卷作答与会话切换>)。Host 投影诊断元数据、设备管理和持久终端交接暂未接入。远端执行主机的目录不作为本地路径使用。
+登录换票返回 503 时按原目标重试，不视为令牌失效。预设是否可改由会话投影决定；已有历史但未记录预设时读活 Agent 的实际组装。子代理目录显示累计耗时，有结束时间时才显示最近一轮结束时刻，见[投影设计](<design-projections.md>)。权限问卷使用[专用授权卡](<design-messages.md#问卷作答与会话切换>)。Host 投影诊断元数据、设备管理和持久终端交接暂未接入。DSH Host 与 VS Code 扩展宿主同环境：任何现有合法外部 HTTP(S) 连接地址都按同一路径读同一份文件，不探测是否同机；`workingDirectoryHost` 仅用于识别和隔离另选执行主机，该主机的目录与记录路径不作为 Host 或本机文件路径使用，其文件操作不支持并明确提示。
 
 已选择的执行主机按[执行目录](<design-projections.md#执行目录>)隔离。停止后唤醒已有队列与失败续跑是不同操作，见[队列续发](<design-draft.md#esc-后队列续发>)。提供方响应标识与截断上限见[请求诊断](<design-trajectory.md#请求诊断>)。
 
@@ -171,7 +171,7 @@ DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特�
 ### 暂缓待办：0.4.0-alpha.2 的新增能力（P1）
 
 - 暂不提供 `Config.searchExpandedLimit` 设置。历史对话已接入 `session/searchStream`，续查窗口大小由服务端决定。
-- `workspaceFiles` 的多根绑定 `WorkspaceRootBinding` 与主机目录搜索仍暂缓。文件读取已使用会话选定的执行主机，不提供主机选择或管理入口。
+- `workspaceFiles` 的多根绑定 `WorkspaceRootBinding` 与主机目录搜索仍暂缓。文件读取固定寻址 DSH Host 当前环境；会话另选执行主机只识别与隔离，不提供文件操作，也不提供主机选择或管理入口。
 - `ImageAttachmentRef.coordinateSpace` 可选逻辑坐标字段；未消费。
 
 ### 暂缓待办：0.2.3 系列的新增能力（P1）
@@ -215,9 +215,9 @@ DSH 控制面板、内部服务的启停与配置热更新是 VS Code 扩展特�
 | 自动化任务按目录关联工作区 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts`、`src/dsh/scheduleView.ts`、`src/shared/scheduleProjects.ts`、`src/shared/schedule.ts` | 2026-12-26 | 2027-02-26 | 旧版仅按 `cwd` 关联工作区且静默忽略 `workspaceId`；0.4.0-alpha.1 起工作区必须用 ID，`cwd` 仅表示未分组目录。按当前连接的 `workspace/follow` 判定，不以变更请求试错。停止支持旧版后可移除目录选项回退，仍须保留未分组目录 |
 | 单目录工作区与空壳复用 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts`、`src/dsh/workspaceManager.ts` | 2026-12-26 | 2027-02-26 | 仅当前工作区流提供完整环境基线才展示管理入口。旧版保留根选择、按目录复用及注册回退；新版区分同路径不同 ID，已指定工作区时不可静默改为未分组。见[多根与 DSH 工作区管理](<design-sessions.md#多根与-dsh-工作区管理>) |
 | 停止后按原序重投待发消息 | ≤ 0.3.0-rc.5 | `src/dsh/controller.ts` 的 `stopLegacy` | 2026-12-26 | 2027-02-26 | 旧端缺 `session/resumeQueue`，仅完整旧代工作区基线启用重投。新版及未知代际保留原队列，等服务端确认空闲再唤醒；失败不切换重投，见[队列续发](<design-draft.md#esc-后队列续发>) |
-| `workspaceFiles/*` 的旧参数形状（平铺 `path`） | ≤ 0.4.0-alpha.1 | `src/dsh/remoteFiles.ts` 的 `HostFileAccess`（`requestWorkspaceFile` / `watch`） | 2026-12-27 | 2027-02-27 | 本机执行的请求与 `changes` 流优先 `location`，仅 `gateway/arguments-invalid` 可切换形状并记住成功侧，流仅在首帧前协商。显式远端执行主机只发 `location`，不去掉 `hostId` 重试。见[文件路径](<design-paths.md>) |
+| `workspaceFiles/*` 的旧参数形状（平铺 `path`） | ≤ 0.4.0-alpha.1 | `src/dsh/remoteFiles.ts` 的 `HostFileAccess`（`requestWorkspaceFile` / `watch`） | 2026-12-27 | 2027-02-27 | Host 当前环境的请求与 `changes` 流优先 `location`，仅 `gateway/arguments-invalid` 可切换形状并记住成功侧，流仅在首帧前协商。旧形状只服务 Host，不带主机字段；另选执行主机不发起文件请求。见[文件路径](<design-paths.md>) |
 | 会话全文搜索缺少流端点时保留标题筛选 | ≤ 0.4.0-alpha.1 | `src/dsh/historySearch.ts`、`src/webview/components/History.tsx` | 2026-12-27 | 2027-02-27 | 旧端没有 `session/searchStream`，不回退已移除的一元搜索。停止支持旧版后仍需处理新版未部署全文索引的情况，见[会话列表](<design-sessions.md>) |
-| 旧 Host 的 `workspaceFiles/stat` 非普通文件详情缺少 `details.kind` | 缺 `workspace-file/not-regular-file` 的 `details.kind` 的旧 Host（版本未核实，按能力判定） | `src/dsh/controller.ts` 的 `directoryTargetOf`（悬停 `resolveFileLinks`、`openFile` 与 `revealPath` 共用） | 2026-12-27 | 2027-02-27 | 新 Host 直接以 `kind: "directory"` 证明目录；只有缺详情时在确认的本机连接上用宿主目录检查补判，非回环外部连接只凭 Host 目录证据交 Host，不探测本机同名路径。详情为 `symlink` 时在本机执行世界解析到目录是现行有意行为，不属于这条旧版兼容，到期不应删除 |
+| 旧 Host 的 `workspaceFiles/stat` 非普通文件详情缺少 `details.kind` | 缺 `workspace-file/not-regular-file` 的 `details.kind` 的旧 Host（版本未核实，按能力判定） | `src/dsh/controller.ts` 的 `directoryTargetOf`（悬停 `resolveFileLinks`、`openFile` 与 `revealPath` 共用） | 2026-12-27 | 2027-02-27 | 新 Host 直接以 `kind: "directory"` 证明目录；只有缺详情时在 Host 会话用扩展宿主环境的目录检查补判，另选执行主机不探测，不按 URL 排除。详情为 `symlink` 时在宿主环境解析到目录是现行有意行为，不属于这条旧版兼容，到期不应删除 |
 | 旧版模式目录、可见性与内置文案 | ≤ 0.4.0-rc.2 | `src/dsh/projections.ts` 的 `agentPresetsFromList`、`src/dsh/controller.ts` 的 `applyChatPreference`、`src/webview/presetDisplay.ts` | 2026-12-30 | 2027-02-28 | 旧版缺少传统模式目录字段和 `ui-agent-preset` 设置，仍按 `ui-settings.enabled` 控制选择；保留旧版内置 `cordis` 及改名前文案。新版以 Host 提供的可选项与历史元数据为准 |
 | 旧会话模式配置名 | ≤ 0.4.0-rc.2 保存的配置 | `src/webview/presetDisplay.ts` 的 `presetMatchCandidates`、`src/dsh/controller.ts` 的 `configuredAgentPreset` | 2026-12-30 | 2027-02-28 | 新旧中英显示名均可匹配，避免升级后把旧显示名误作 ID。移除前须确认用户配置迁移；历史 `cordis` 的实际声明和自定义同名优先级仍由 Host 解析 |
 | `COMPAT: legacy-session-delete` 旧版本机会话删除 | ≤ 0.4.1-alpha.1 | `src/dsh/controller.ts` 的 `sessionDeleteMode`、`deleteSessionLegacyLocal` | 2027-01-02 | 2027-03-02 | 能力分流：仅完整基线无 `capabilities` 且连接内部或桌面端时，校验目录后删除本机日志。退役时移除本机删除及其能力分流；保留共用两击确认、运行与查看保护、请求不重发和历史已删记录过滤 |

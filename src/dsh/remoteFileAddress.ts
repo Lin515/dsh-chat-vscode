@@ -1,9 +1,12 @@
 /**
- * 执行世界文件资源的 URI 身份：**连接 + 会话 + 执行主机 + 路径**。
+ * 执行世界只读文件资源的 URI 身份：**连接 + 会话 + 路径**。
  *
- * 不能把远端路径直接变成 `vscode.Uri.file`：那会把另一世界的同名本机文件当成目标。
- * 这里把四元组编码进自定义 scheme 的 authority，让 VS Code 的文档/编辑器容器只承担
+ * 只读副本不能直接用 `vscode.Uri.file`：那会打开原件，且失去原连接与会话的身份约束。
+ * 这里把三元组编码进自定义 scheme 的 query，让 VS Code 的文档/编辑器容器只承担
  * 展示，内容始终回问原连接。行号不是身份的一部分（导航参数另传）。
+ *
+ * `hostId` 只为识别并拒绝旧版执行主机地址而保留：新版只支持扩展宿主与 DSH 共用的
+ * 执行环境，携带旧主机字段的地址解码时直接失效，绝不剥掉主机后按本机路径读取。
  *
  * 纯字符串模块，不 import `vscode`：URI 形态本身可离线断言。
  */
@@ -17,7 +20,7 @@ export interface RemoteFileAddress {
   readonly connectionId: string;
   /** 路径所属会话；资源路径是 `workspaceFiles.stat` 返回的执行世界绝对路径。 */
   readonly sessionId: string;
-  /** 远端执行主机；缺省是本地主机，不能把远端资源改送本机媒体路由。 */
+  /** 旧版执行主机字段，仅用于校验并拒绝旧地址；新地址不得携带。 */
   readonly hostId?: string;
   /**
    * `workspaceFiles.stat` 返回的**执行世界绝对路径**。
@@ -27,20 +30,23 @@ export interface RemoteFileAddress {
   readonly path: string;
 }
 
-/** 把资源身份编码成 URL-safe 的 authority 片段。 */
+/** 把资源身份编码成 URL-safe 的 query 片段。 */
 export function encodeRemoteFileAddress(address: RemoteFileAddress): string {
+  // 旧版带执行主机的输入不签发新地址；历史 token 由解码端按 `h` 字段拒绝。
+  if (address.hostId !== undefined) {
+    throw new Error("remote file addresses cannot include an execution host");
+  }
   return Buffer.from(
     JSON.stringify({
       c: address.connectionId,
       s: address.sessionId,
       p: address.path,
-      ...(address.hostId === undefined ? {} : { h: address.hostId }),
     }),
     "utf8",
   ).toString("base64url");
 }
 
-/** 解码 authority；形状不完整或不是合法 base64url 时返回 undefined。 */
+/** 解码 query；形状不完整或不是合法 base64url 时返回 undefined。 */
 export function decodeRemoteFileAddress(token: string): RemoteFileAddress | undefined {
   if (!/^[A-Za-z0-9_-]+$/u.test(token)) return undefined;
   let parsed: unknown;
@@ -54,8 +60,9 @@ export function decodeRemoteFileAddress(token: string): RemoteFileAddress | unde
   if (typeof c !== "string" || c.length === 0) return undefined;
   if (typeof s !== "string" || s.length === 0) return undefined;
   if (typeof p !== "string" || p.length === 0) return undefined;
-  if (h !== undefined && (typeof h !== "string" || h.length === 0 || h.includes("\0"))) return undefined;
-  return { connectionId: c, sessionId: s, path: p, ...(h === undefined ? {} : { hostId: h }) };
+  // 旧版带执行主机的地址一律失效；空串、坏值或不认识的主机都不得降级成本机地址。
+  if (h !== undefined) return undefined;
+  return { connectionId: c, sessionId: s, path: p };
 }
 
 /**

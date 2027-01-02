@@ -363,11 +363,13 @@ export class DshClient {
     };
     let res = await send(first, "manual");
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel();
       const location = res.headers.get("location");
       if (!location) {
         throw new DshApiError("host/bytes", `GET ${path} 失败：重定向缺少 Location`, undefined);
       }
-      res = await send(this.byteRoute(new URL(location, first).href, base, path), "error");
+      const next = this.byteRoute(new URL(location, first).href, base, path);
+      res = await send(next, "error");
     }
     if (res.status === 404) return undefined;
     if (res.status === 401 || res.status === 403) {

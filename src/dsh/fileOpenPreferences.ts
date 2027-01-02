@@ -3,7 +3,7 @@
  *
  * 新偏好只存在扩展 globalState 的 {@link FILE_OPEN_PREFERENCE_KEY} 里，形状是相对默认
  * 类型的增删差量（`added` / `removed`）、打开方式覆盖值（`choices`）与普通单击
- * 是否默认打开本机原件（`openRealFileOnClick`，默认 false）。
+ * 是否默认编辑文件（`openRealFileOnClick`，默认 false）。
  *
  * 旧 `dshChat.fileOpenChoices` 设置只读 `inspect().globalValue` 迁移有效项，不读工作区
  * 合并值；旧 `dshChat.openRealFileOnClick` 同样只读 `inspect().globalValue`。旧存储对象
@@ -42,7 +42,7 @@ export const LEGACY_OPEN_REAL_FILE_ON_CLICK_KEY = "openRealFileOnClick";
  * - `added`：非默认的自定义扩展名（规范带点小写，按添加顺序）；
  * - `removed`：默认清单里被删除的类型；空串表示无后缀；
  * - `choices`：只含已启用类型对默认方式的覆盖；`ask` 用于覆盖内置默认方式。
- * - `openRealFileOnClick`：普通单击能直接打开文件的入口是否默认打开本机原件；显式 false
+ * - `openRealFileOnClick`：普通单击能直接打开文件的入口是否默认编辑文件；显式 false
  *   同时是「旧设置已迁移」的标记。
  */
 export interface StoredFileOpenPreference {

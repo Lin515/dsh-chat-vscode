@@ -721,21 +721,13 @@ export const MESSAGES = {
   // 这里不替它断言「文件被删除」。
   hostOpenUnavailable: { zh: "Host 无法在桌面端打开此路径", en: "The Host could not open this path on the desktop" },
   fileAccessUnavailable: { zh: "无法访问此文件，请检查权限及连接状态", en: "Cannot access this file. Check permissions and the connection." },
-  remoteChangesUnavailable: {
-    zh: "本轮改动快照只记录在 Host 本机，无法用于当前远端执行主机的文件对比",
-    en: "This turn's change snapshot was recorded on the Host's local filesystem and cannot be used for files on the current remote execution host",
-  },
-  remoteOriginalUnavailable: {
-    zh: "此文件位于远端执行主机，不能在本机打开可编辑原件；已改为打开只读副本。",
-    en: "This file is on a remote execution host, so it cannot be opened as an editable local original. A read-only copy is opened instead.",
-  },
-  remoteExternalUnavailable: {
-    zh: "此文件位于远端执行主机，不能用本机外部程序打开。",
-    en: "This file is on a remote execution host and cannot be opened with a local external app.",
-  },
-  remoteRevealUnavailable: {
-    zh: "此文件位于远端执行主机，无法在 Host 桌面中展开",
-    en: "This file is on a remote execution host and cannot be revealed on the Host desktop",
+  /**
+   * 会话另选了执行主机：该主机的文件操作不受支持。保留主机识别与隔离，
+   * 宿主拒绝改动对比、编辑原件、外部程序与定位等动作时统一发这一条。
+   */
+  remoteExecutionUnsupported: {
+    zh: "当前会话另选了执行主机，无法在此操作该主机上的文件。请通过 Remote-SSH 等扩展打开目标环境，并在那里运行 DSH。",
+    en: "This session uses another execution host. To work with its files, open that environment with Remote-SSH or a similar extension and run DSH there.",
   },
   remoteLocalReferenceUnavailable: {
     zh: "当前执行主机不支持添加文件引用",
@@ -745,10 +737,10 @@ export const MESSAGES = {
     zh: "这个只读副本属于另一个执行主机，不能在当前会话中引用",
     en: "This read-only copy belongs to a different execution host and cannot be referenced in this session",
   },
-  /** 非本机连接或本机原件不可用时回退只读；Host 明确报缺失另走 `fileNotFound`。 */
+  /** 无法编辑时回退只读；Host 明确报缺失另走 `fileNotFound`。 */
   realFileUnavailable: {
-    zh: "无法打开本机原件，改为打开只读副本。",
-    en: "The local original is unavailable. Opening a read-only copy instead.",
+    zh: "无法编辑此文件，已改为打开只读副本。",
+    en: "This file cannot be edited. Opening a read-only copy instead.",
   },
   /**
    * 外部程序档（选择器里的系统默认 / 其他程序，以及清单内 Ctrl/Cmd）失败：目标没有
@@ -762,8 +754,8 @@ export const MESSAGES = {
   openFileAria: { zh: (name: string) => `打开文件 ${name}`, en: (name: string) => `Open file ${name}` },
   openChangesAria: { zh: (name: string) => `查看 ${name} 的改动`, en: (name: string) => `View changes in ${name}` },
   openChangesHint: {
-    zh: (alt: string) => `按住 ${alt} 打开可编辑的本机原件`,
-    en: (alt: string) => `Hold ${alt} to open the editable local original`,
+    zh: (alt: string) => `按住 ${alt} 编辑文件`,
+    en: (alt: string) => `Hold ${alt} to edit the file`,
   },
   /** 多文件补丁目标：普通单击把下方 diff 正文跳到该文件的第一条改动。 */
   patchTargetJumpHint: {
@@ -838,8 +830,8 @@ export const MESSAGES = {
     en: (name: string) =>
       `${name} is too large (over 8 MB) and was not attached; save it as a file and use the attach button, which has no size limit`,
   },
-  // 图片进不了内容块 → **按文件上传**（不是拒收，也不是正文里的 `@` 引用：引用依赖共享
-  // 文件系统，远端部署下是空头支票）。参数形如 `<文件名>:<数字…>`；文件名是 basename
+  // 图片进不了内容块时按文件上传。路径引用不能保留附件快照。
+  // 参数形如 `<文件名>:<数字…>`；文件名是 basename
   // （Windows 文件名不含冒号），所以按冒号切段是安全的。
   //
   // 后半句按原因分两类，照实说模型能不能直接读那份副本：**逐图**超限（内联字节 / 像素 /
@@ -1426,12 +1418,12 @@ export const MESSAGES = {
   },
   mentionOpenSession: { zh: "在新标签页中打开这个会话", en: "Open this session in a new tab" },
   /**
-   * 文件链接的本机原件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
+   * 文件链接的编辑文件提示（正文锚点 / 行内代码 / 已发出的 `@` 引用共用）。
    * 参数是平台 Alt 标签（macOS `Option`，其余 `Alt`）。
    */
   openRealFileHint: {
-    zh: (alt: string) => `按住 ${alt} 单击打开可编辑的本机原件`,
-    en: (alt: string) => `Hold ${alt} and click to open the editable local original`,
+    zh: (alt: string) => `按住 ${alt} 单击编辑文件`,
+    en: (alt: string) => `Hold ${alt} and click to edit the file`,
   },
   /** 清单内文件的正文链接：Ctrl/Cmd 直接用系统默认程序打开本机原件。 */
   openWithDefaultHint: {
@@ -1739,8 +1731,8 @@ export const MESSAGES = {
   },
   controlPanelSettingUrl: { zh: "外部地址", en: "External address" },
   controlPanelSettingUrlDesc: {
-    zh: "外部 DSH 的 HTTP(S) 直连根地址，例如 http://127.0.0.1:3080。只填根地址，不要粘贴登录链接或令牌。留空表示不连接外部 DSH。下次连接外部 DSH 时生效。",
-    en: "HTTP(S) root address of the external DSH service, for example http://127.0.0.1:3080. Enter only the root address, not a sign-in link or token. Leave empty to disable external DSH. Takes effect the next time external DSH is connected.",
+    zh: "外部 DSH 的 HTTP(S) 根地址，例如 http://127.0.0.1:3080。不要粘贴登录链接或令牌。留空表示不连接外部 DSH。DSH 必须与 VS Code 扩展宿主运行在同一环境，同一路径应指向同一份文件。如需使用远端 DSH，请通过 Remote-SSH、WSL 或 Dev Containers 连接到 DSH 所在环境。下次连接外部 DSH 时生效。",
+    en: "HTTP(S) root URL of the external DSH service, e.g. http://127.0.0.1:3080. Do not paste a sign-in link or token. Leave blank to disable external DSH. DSH and the VS Code extension host must run in the same environment, where the same path points to the same file. For remote DSH, connect to its environment using Remote-SSH, WSL, or Dev Containers. Changes apply on the next external DSH connection.",
   },
   controlPanelSettingDesktopExecutable: { zh: "桌面端可执行文件", en: "Desktop app executable" },
   controlPanelSettingDesktopExecutableDesc: {
@@ -2061,11 +2053,11 @@ export const MESSAGES = {
   },
   /** 特殊配置的「文件打开方式」页签。 */
   filePreferencesTitle: { zh: "文件打开方式", en: "File opening" },
-  /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认打开本机原件。 */
-  filePreferencesOpenRealLabel: { zh: "单击时打开本机原件", en: "Open local originals on click" },
+  /** 「文件打开方式」页签顶部的开关：普通单击能直接打开文件的入口是否默认编辑文件。 */
+  filePreferencesOpenRealLabel: { zh: "单击时编辑文件", en: "Edit files on click" },
   filePreferencesOpenRealDescription: {
-    zh: "开启后，单击文件链接默认在 VS Code 中打开本机原件。连接远端 DSH 或原件不可用时，改为打开只读副本并提示。下方列出的文件类型可单独配置，不受此开关影响。",
-    en: "Click a file link to open the local original in VS Code. If DSH is remote or the original is unavailable, VS Code shows a notice and opens a read-only copy instead. File types listed below use their own settings.",
+    zh: "开启后，单击文件链接默认在 VS Code 中编辑文件。无法编辑时提示并打开只读副本。下方列出的文件类型可单独配置，不受此开关影响。",
+    en: "Click file links to edit files in VS Code. If editing is unavailable, a notice appears and a read-only copy opens instead. File types listed below use their own settings.",
   },
   filePreferencesListTitle: { zh: "已配置的文件类型", en: "Configured file types" },
   filePreferencesFilterNoMatch: { zh: "没有匹配的文件类型。", en: "No matching file types." },
@@ -2101,14 +2093,14 @@ export const MESSAGES = {
   },
   filePreferencesReset: { zh: "恢复默认", en: "Reset to defaults" },
   fileOpenChoiceVsCode: { zh: "只读副本", en: "Read-only copy" },
-  fileOpenChoiceVsCodeReal: { zh: "本机原件", en: "Local original" },
+  fileOpenChoiceVsCodeReal: { zh: "编辑文件", en: "Edit file" },
   fileOpenChoiceExternalDefault: { zh: "系统默认程序", en: "Default app" },
   fileOpenChoiceExternalOther: { zh: "其他程序…", en: "Another app…" },
   fileOpenChoiceRevealFolder: { zh: "打开所在文件夹", en: "Open containing folder" },
   fileOpenTitle: { zh: "选择打开方式", en: "Choose how to open" },
   fileOpenVsCodeReal: {
-    zh: "在 VS Code 中打开本机原件",
-    en: "VS Code · Local original",
+    zh: "在 VS Code 中编辑文件",
+    en: "VS Code · Edit file",
   },
   fileOpenVsCodeReadonly: {
     zh: "在 VS Code 中打开只读副本",
@@ -2345,8 +2337,8 @@ export const MESSAGES = {
    * 在前（普通文件见 `readonlyCopyHint`，特殊类型见 `openWithDefaultHint`）。
    */
   toolOpenFileHint: {
-    zh: (alt: string) => `按住 ${alt} 单击打开可编辑的本机原件`,
-    en: (alt: string) => `Hold ${alt} and click to open the editable local original`,
+    zh: (alt: string) => `按住 ${alt} 单击编辑文件`,
+    en: (alt: string) => `Hold ${alt} and click to edit the file`,
   },
   toolOpenSkillHint: {
     zh: (alt: string) => `按住 ${alt} 单击打开可编辑的 SKILL.md`,
