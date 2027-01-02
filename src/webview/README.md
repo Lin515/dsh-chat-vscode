@@ -83,6 +83,7 @@ React / 浏览器环境，不使用 Node API。上层边界见[源码导航](<..
 - [contextMenu.ts](<contextMenu.ts>) — 原生 / 自绘右键判据与会话选区 Ctrl+C / Cmd+C 的宿主复制桥；编辑区快捷键让路，复制成功在触发点闪一条提示，见[右键设计](<../../docs/design-context-menu.md>)。
 - [nodeOpen.ts](<nodeOpen.ts>) — 消息持有的节点展开态。
 - [toolRowDisplay.ts](<toolRowDisplay.ts>) — 工具行与 PTC 子调用共用的图标、节点色、动作标签、专用标题回退与待办摘要；只以会话图片为输入的纯图搜索用当前语言显示「按图片搜索 / Search by image」，不显示图片 id 或只读路径。
+- [toolRowPreview.ts](<toolRowPreview.ts>) — 收起工具行尾部的图片预览素材：`read_image` 结果图、`web_search` 来源图（网络地址经 `shared/webImagePreviews`）与程序全部子调用的汇总去重。
 - [writePreview.ts](<writePreview.ts>) — 仅 write 参数的增量 JSON 语法与原文解码投影；身份／参数替换重置，无效参数安全回退，保留原始输入。
 - [modifierHeld.ts](<modifierHeld.ts>) — 全局 Alt / Ctrl / Cmd 按住状态 → 根元素 `is-modifier-held` 类（可打开文件节点的路径下划线提示）；指针事件补键盘焦点缺席，失焦 / 页面隐藏清理。
 - [turnProcess.ts](<turnProcess.ts>) — 工作步骤展示：过程分组（回复 / 提示之外的相邻段）、活动摘要与实时详情、组标题、轮次收场性质、最终回答 / 折叠集合判定与「下次输入时收起」的最新交互段；纯函数。

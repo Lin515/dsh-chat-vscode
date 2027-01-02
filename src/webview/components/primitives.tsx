@@ -87,6 +87,7 @@ export function Row({
   onToggle,
   tone,
   expandable = true,
+  headerAccessory,
   children,
 }: {
   icon?: ReactNode;
@@ -130,6 +131,11 @@ export function Row({
   tone?: "running" | "ok" | "error" | "stopped";
   /** 是否可开合。不可开合时行头不显示悬停箭头，也不响应开合（官方 `DisclosureRow` 的 `expandable`）。 */
   expandable?: boolean;
+  /**
+   * 行尾的独立附件（官方 `DisclosureRow` 的 `headerAccessory`）：画在切换按钮之外，
+   * 点击 / 键盘激活不会顺手开合行。传入时才把行头包成 `.row-line`，其余行的 DOM 不变。
+   */
+  headerAccessory?: ReactNode;
   children?: ReactNode;
 }) {
   // 路径类 detail 拆成「目录 + 文件名」：目录可压缩（从左裁掉），文件名不吃压缩。
@@ -146,8 +152,7 @@ export function Row({
   const detailTitle = openable
     ? `${detail}\n${modifier.hint}`
     : detailAction?.title ?? detail;
-  return (
-    <div className={`row${open ? " is-open" : ""}`}>
+  const head = (
       <button
         className={`row-head${openable ? " is-file-openable" : ""}${expandable ? "" : " is-static"}`}
         title={modifier?.hint}
@@ -234,6 +239,15 @@ export function Row({
         ) : null}
         {meta ? <span className="row-meta">{meta}</span> : null}
       </button>
+  );
+  return (
+    <div className={`row${open ? " is-open" : ""}`}>
+      {headerAccessory === undefined ? head : (
+        <div className="row-line">
+          {head}
+          <span className="row-accessory">{headerAccessory}</span>
+        </div>
+      )}
       {open && children ? children : null}
     </div>
   );

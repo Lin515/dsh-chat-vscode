@@ -383,3 +383,163 @@
   flex: 0 1 auto;
   overflow: hidden;
 }
+
+/* ===== 收起工具行尾部的图片预览（官方 InlineImages 的落地） =====
+
+   `Row` 传入 `headerAccessory` 时才把头行包成 `.row-line`：切换按钮占满剩余宽度，
+   缩略图附件位于按钮之外，点击打开图片 / 来源不会触发行开合。其余行的 DOM 不变；
+   app.css 里 `.row.is-open > .row-head` 的开合箭头规则在这里为 `.row-line` 补一份。 */
+.row-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.row-line > .row-head {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.row-accessory {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: calc(24 * var(--dp));
+  margin-left: calc(6 * var(--dp));
+}
+
+.row-accessory:empty {
+  display: none;
+}
+
+.row.is-open > .row-line > .row-head:not(.is-static) .row-chevron {
+  opacity: 1;
+  transform: rotate(180deg);
+}
+
+.row.is-open > .row-line > .row-head:not(.is-static) .row-icon {
+  opacity: 0;
+}
+
+.tool-row-preview {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+}
+
+/* 外层只标记位置，不产生盒子，缩略图直接参与行尾的 flex 布局。 */
+.trp-item {
+  display: contents;
+}
+
+.trp-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: calc(28 * var(--dp));
+  height: calc(20 * var(--dp));
+  padding: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--node-body-bg);
+  color: var(--muted);
+  font: inherit;
+  cursor: zoom-in;
+}
+
+.trp-thumb[aria-busy] {
+  cursor: default;
+}
+
+.trp-thumb[data-failed] {
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+  color: var(--error);
+  cursor: pointer;
+}
+
+.trp-thumb[data-remote='link'] {
+  cursor: pointer;
+}
+
+.trp-thumb[data-remote='image'] {
+  cursor: default;
+}
+
+.trp-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.trp-thumb:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: var(--dp);
+}
+
+.trp-more {
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  line-height: calc(18 * var(--dp));
+  font-variant-numeric: tabular-nums;
+}
+
+.trp-more[data-layout='narrow'] {
+  display: none;
+}
+
+/* 容器窄到 460dp 时只保留第一张缩略图，其余并成 +N，让行文字保住宽度；
+   第一张已失败移出时没有可保留的缩略图。 */
+@container (max-width: calc(460em / 13)) {
+  .trp-item[data-rest],
+  .trp-more[data-layout='wide'],
+  .tool-row-preview[data-first-missing] {
+    display: none;
+  }
+
+  .trp-more[data-layout='narrow'] {
+    display: inline;
+  }
+}
+
+/* 放大预览卡片：portal 到 body、固定定位，不被行的 overflow 裁切。 */
+.trp-card {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--dp));
+  box-sizing: border-box;
+  max-width: min(calc(300 * var(--dp)), calc(100vw - 16 * var(--dp)));
+  padding: calc(8 * var(--dp));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--fg);
+  box-shadow: 0 calc(8 * var(--dp)) calc(20 * var(--dp)) rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+.trp-card img {
+  display: block;
+  max-width: min(calc(282 * var(--dp)), 100%);
+  max-height: calc(240 * var(--dp));
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
+.trp-caption {
+  padding: 0 calc(4 * var(--dp));
+  overflow: hidden;
+  color: var(--description);
+  font-size: var(--font-size-2xs);
+  line-height: calc(18 * var(--dp));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}

@@ -1045,4 +1045,336 @@ console.log("toolRowRender: 无 description 的绝对 cwd 一次性 shell / 超�
 }
 console.log("toolRowRender: 程序行头按直接子调用统计，清单保留后代、图标尺寸与标题语义 ✓");
 
+
+// ---------- 收起的工具行尾部缩略图预览 ----------
+{
+  const { toolRowPreviewImages, distinctToolRowPreviews } = await import("../src/webview/toolRowPreview");
+  const closedNode = (tool: ToolCallView) => renderToStaticMarkup(createElement(TextsContext.Provider,
+    { value: dictionaryFor("zh") }, createElement(ToolRow, { tool, node: { ...openNode, open: false } })));
+  const A = "data:image/png;base64,QQ==";
+  const B = "data:image/png;base64,Qg==";
+  const C = "data:image/png;base64,Qw==";
+  const D = "data:image/png;base64,RA==";
+  const imageRow = (images: string[], overrides: Partial<ToolCallView> = {}): ToolCallView => ({
+    id: "call-img", name: "read_image", title: "", detail: "pics/a.png", status: "ok",
+      input: '{"file_path":"pics/a.png"}', output: "image/png image",
+      images,
+      card: { kind: "image", path: "pics/a.png", images: images.map((_, index) => ({ width: 1, height: 1, bytes: 1, name: "pic-" + (index + 1) + ".png" })) },
+      ...overrides,
+    });
+  const webRow = (sources: unknown[], overrides: Partial<ToolCallView> = {}): ToolCallView => ({
+    id: "call-web", name: "web_search", title: "", status: "ok",
+    input: '{"queries":["cats"]}', output: "results",
+    card: { kind: "web_search", sources: sources as never, truncated: false },
+    ...overrides,
+  });
+  const sources = [
+    { url: "https://page.example/a", title: "Page A", snippet: "s", image: { url: "https://img.example/full-a.png", thumbnailUrl: "https://img.example/thumb-a.png", alt: "A" } },
+    { url: "https://page.example/b", title: "Page B", image: { url: "https://img.example/full-b.png", alt: "B" } },
+    { url: "http://page.example/c", title: "Page C", image: { url: "https://img.example/full-c.png" } },
+    { url: "https://page.example/d", title: "Page D" },
+  ];
+  const webPreviews = toolRowPreviewImages(webRow(sources));
+  assert.deepStrictEqual(
+    webPreviews.map((image) => image.src),
+    ["https://img.example/thumb-a.png", "https://img.example/full-b.png", "https://img.example/full-c.png"],
+    "web 预览走 shared/webImagePreviews：优先缩略图、否则原图，无图来源不占位",
+  );
+  assert.strictEqual(webPreviews[0]?.href, "https://page.example/a");
+  assert.strictEqual(webPreviews[2]?.href, "http://page.example/c", "http 来源仍可作为链接");
+
+  const row = imageRow([A, B, A, C, D]);
+  assert.deepStrictEqual(
+    toolRowPreviewImages(row).map((image) => image.src),
+    [A, B, C, D],
+    "同一张图（同地址）只出现一次，保持首次顺序",
+  );
+  assert.strictEqual(toolRowPreviewImages(imageRow([A, "", B])).length, 2, "字节未到的空图不占位");
+  const sameAttachment = imageRow([A, B]);
+  assert.ok(sameAttachment.card?.kind === "image");
+  for (const ref of sameAttachment.card.images) ref.attachmentId = "sha256:same";
+  assert.deepStrictEqual(toolRowPreviewImages(sameAttachment).map(image => [image.key, image.src]),
+    [["sha256:same", A]], "同一附件即使显示地址不同，也只保留第一张");
+  assert.deepStrictEqual(distinctToolRowPreviews([]), []);
+
+  const html = closedNode(row);
+  assert.match(
+    html,
+    /<div class="row-line"><button class="row-head[^"]*"[\s\S]*?<\/button><span class="row-accessory"><span class="tool-row-preview"/,
+    "缩略图挂在切换按钮之外的行尾附件里",
+  );
+  assert.strictEqual((html.match(/class="trp-thumb"/g) ?? []).length, 3, "收起行最多画前三张");
+  assert.ok(html.includes(">+1<") && html.includes(">+3<"), "宽布局 +N 与窄布局 +N 都在");
+  assert.ok(html.includes("loading=\"lazy\"") && html.includes("decoding=\"async\""), "缩略图懒加载");
+  assert.ok(html.includes("查看原图"), "本地缩略图给原图入口的无障碍文案");
+  assert.ok(html.includes("pic-1.png"), "图片名进入 alt");
+  assert.ok(!render(row).includes("tool-row-preview"), "展开后由正文图库接管，行尾不再重复预览");
+  const failedRow: ToolCallView = {
+    id: "call-img-fail", name: "read_image", title: "", detail: "pics/a.png", status: "error",
+    input: '{"file_path":"pics/a.png"}', output: "boom", images: [A],
+  };
+  assert.ok(!closedNode(failedRow).includes("tool-row-preview"), "失败 / 中止行不画收起预览");
+
+  const webHtml = closedNode(webRow(sources));
+  assert.ok(/referrer[Pp]olicy="no-referrer"/.test(webHtml), "网络缩略图不带 Referer");
+  assert.match(
+    webHtml,
+    /<a class="trp-thumb" data-remote="link" href="https:\/\/page\.example\/a" target="_blank" rel="noopener noreferrer"/,
+    "有来源页的网络图是真实外链入口",
+  );
+  const { ToolRowPreview } = await import("../src/webview/components/ToolRowPreview");
+  const bareRemote = renderToStaticMarkup(createElement(TextsContext.Provider, { value: dictionaryFor("zh") },
+    createElement(ToolRowPreview, {
+      images: [{ key: "https://img.example/no-page.png", src: "https://img.example/no-page.png", name: "No page", remote: true }],
+    })));
+  assert.match(
+    bareRemote,
+    /<span class="trp-thumb" data-remote="image" role="img"[^>]*tabindex="0"/,
+    "没有来源页的网络图仍可键盘聚焦预览",
+  );
+  assert.match(bareRemote, /referrer[Pp]olicy="no-referrer"/, "无来源页的网络图也不带 Referer");
+
+  const subImages = imageRow([A, B], { id: "sub-a", name: "read_image" });
+  const subDup = imageRow([B], { id: "sub-b" });
+  const nested = imageRow([C], { id: "sub-c", parentCallId: "sub-a" });
+  const webSub = webRow(
+    [{ url: "https://page.example/e", title: "Page E", image: { url: "https://img.example/full-e.png" } }],
+    { id: "sub-d" },
+  );
+  const programRow = (subCalls: ToolCallView[], overrides: Partial<ToolCallView> = {}): ToolCallView => ({
+    id: "call-program", name: "run_code", title: "", status: "running",
+    input: '{"description":"Work"}', subCalls, ...overrides,
+  });
+  const program = programRow([subImages, subDup, nested, webSub]);
+  assert.deepStrictEqual(
+    toolRowPreviewImages(program).map((image) => image.src),
+    [A, B, C, "https://img.example/full-e.png"],
+    "程序行汇总全部子调用（含嵌套）的 read_image / web_search 图并去重",
+  );
+  const programHtml = closedNode(program);
+  assert.strictEqual((programHtml.match(/class="trp-thumb"/g) ?? []).length, 3);
+  assert.ok(programHtml.includes(">+1<"), "程序行宽布局 +1");
+  assert.ok(!closedNode(programRow([subImages], { status: "error" })).includes("tool-row-preview"), "失败程序行不画预览");
+  assert.ok(!closedNode(programRow([subImages], { status: "stopped" })).includes("tool-row-preview"), "中止程序行不画预览");
+  assert.ok(!render(program).includes("tool-row-preview"), "展开的程序行不画尾部预览");
+
+  const css = readFileSync(join(process.cwd(), "src", "webview", "styles", "toolDetails.css"), "utf8");
+  assert.match(css, /@container \(max-width: calc\(460em \/ 13\)\) \{[\s\S]*?\.trp-item\[data-rest\],\s*\.trp-more\[data-layout='wide'\],\s*\.tool-row-preview\[data-first-missing\]\s*\{\s*display: none;/, "≤460dp 只保留第一张并隐藏宽计数");
+  assert.match(css, /\.trp-more\[data-layout='narrow'\]\s*\{\s*display: inline;/, "≤460dp 显示窄计数");
+  assert.match(css, /\.trp-card\s*\{[\s\S]*?position: fixed;/, "放大预览用固定定位卡片，不被行裁切");
+  console.log("toolRowRender: 收起行缩略图汇总、去重、前三张与 ≤460dp 规则、https / no-referrer 来源 ✓");
+}
+
+
+// ---------- 收起行缩略图的点击 / 键盘 / 悬浮 / 失败 / 懒加载（离线 jsdom） ----------
+{
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require("jsdom") as typeof import("jsdom");
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://preview.test.invalid/" });
+  const globals = globalThis as unknown as Record<string, unknown>;
+  globals.window = dom.window;
+  globals.document = dom.window.document;
+  globals.HTMLElement = dom.window.HTMLElement;
+  globals.Element = dom.window.Element;
+  globals.Node = dom.window.Node;
+  globals.Event = dom.window.Event;
+  globals.MouseEvent = dom.window.MouseEvent;
+  globals.FocusEvent = dom.window.FocusEvent;
+  globals.MutationObserver = dom.window.MutationObserver;
+  globals.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  globals.acquireVsCodeApi = () => ({ postMessage() {}, setState() {} });
+  // jsdom 没有布局：行头裁切检查（Range 量宽）与 ResizeObserver 补最小实现。
+  (dom.window.Range.prototype as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () => new dom.window.DOMRect();
+  globals.ResizeObserver = class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { act } = React;
+  const preview = await import("../src/webview/imagePreview");
+  const texts = dictionaryFor("zh");
+  const A = "data:image/png;base64,QQ==";
+  const B = "data:image/png;base64,Qg==";
+  const C = "data:image/png;base64,Qw==";
+  const D = "data:image/png;base64,RA==";
+  const imageTool = (images: string[]): ToolCallView => ({
+    id: "call-img", name: "read_image", title: "", detail: "pics/a.png", status: "ok",
+    input: '{"file_path":"pics/a.png"}', output: "image/png image", images,
+    card: {
+      kind: "image", path: "pics/a.png",
+      images: images.map((_, index) => ({ width: 1, height: 1, bytes: 1, name: "pic-" + (index + 1) + ".png" })),
+    },
+  });
+  const webSources = [
+    { url: "https://page.example/a", title: "Page A", image: { url: "https://img.example/full-a.png", thumbnailUrl: "https://img.example/thumb-a.png" } },
+    { url: "https://page.example/b", title: "Page B", image: { url: "https://img.example/full-b.png" } },
+  ];
+  const webTool = (): ToolCallView => ({
+    id: "call-web", name: "web_search", title: "", status: "ok",
+    input: '{"queries":["cats"]}', output: "results",
+    card: { kind: "web_search", sources: webSources as never, truncated: false },
+  });
+  const roots: Array<{ container: HTMLElement; root: ReturnType<typeof createRoot> }> = [];
+  const mount = (tool: ToolCallView) => {
+    const container = dom.window.document.createElement("div");
+    dom.window.document.body.appendChild(container);
+    const state = { toggles: 0 };
+    const root = createRoot(container);
+    roots.push({ container, root });
+    act(() => {
+      root.render(React.createElement(TextsContext.Provider, { value: texts }, React.createElement(ToolRow, {
+        tool,
+        node: { open: false, openedWhileActive: false, setOpen: () => { state.toggles += 1; } },
+      })));
+    });
+    return { container, state };
+  };
+  const cleanup = () => {
+    for (const { root, container } of roots.splice(0)) {
+      act(() => { root.unmount(); });
+      container.remove();
+    }
+    act(() => { preview.closeImagePreview(); });
+  };
+  try {
+    {
+      const view = mount(imageTool([A, B, C, D]));
+      const thumbs = [...view.container.querySelectorAll<HTMLButtonElement>("button.trp-thumb")];
+      assert.strictEqual(thumbs.length, 3, "最多三张");
+      assert.ok(thumbs[0] && !thumbs[0].closest(".row-head"), "缩略图不在切换按钮里");
+      act(() => { thumbs[0]!.click(); });
+      assert.strictEqual(view.state.toggles, 0, "点缩略图不开合行");
+      assert.strictEqual(preview.imagePreviewValue()?.src, A, "单击本地图打开原图浮层");
+      act(() => { preview.closeImagePreview(); });
+      const head = view.container.querySelector<HTMLButtonElement>(".row-head");
+      assert.ok(head);
+      act(() => { head!.click(); });
+      assert.strictEqual(view.state.toggles, 1, "点行头仍然开合行");
+      cleanup();
+    }
+    {
+      const view = mount(webTool());
+      const link = view.container.querySelector<HTMLAnchorElement>("a.trp-thumb");
+      assert.ok(link);
+      assert.strictEqual(link!.getAttribute("href"), "https://page.example/a");
+      assert.strictEqual(link!.getAttribute("target"), "_blank");
+      assert.strictEqual(link!.getAttribute("rel"), "noopener noreferrer");
+      assert.ok(!link!.closest(".row-head"), "来源链接不在切换按钮里");
+      assert.strictEqual(link!.querySelector("img")?.getAttribute("referrerpolicy"), "no-referrer");
+      link!.addEventListener("click", (event) => event.preventDefault());
+      act(() => { link!.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+      assert.strictEqual(view.state.toggles, 0, "点来源链接不开合行");
+      act(() => { link!.dispatchEvent(new dom.window.FocusEvent("focusin", { bubbles: true })); });
+      const card = dom.window.document.querySelector<HTMLElement>(".trp-card");
+      assert.ok(card, "键盘聚焦显示放大预览");
+      assert.strictEqual(card!.querySelector("img")?.getAttribute("referrerpolicy"), "no-referrer", "放大预览也不带 Referer");
+      assert.ok(card!.textContent?.includes("Page A"), "预览卡片带图片名");
+      act(() => { link!.dispatchEvent(new dom.window.FocusEvent("focusout", { bubbles: true })); });
+      assert.strictEqual(dom.window.document.querySelector(".trp-card"), null, "失焦关闭预览");
+      cleanup();
+    }
+    {
+      const view = mount(imageTool([A, B]));
+      const thumb = view.container.querySelector<HTMLButtonElement>("button.trp-thumb");
+      assert.ok(thumb);
+      const second = view.container.querySelectorAll<HTMLButtonElement>("button.trp-thumb")[1]!;
+      const focusSecond = () => second.dispatchEvent(new dom.window.FocusEvent("focusin", { bubbles: true }));
+      const blurSecond = () => second.dispatchEvent(new dom.window.FocusEvent("focusout", { bubbles: true }));
+      const onlySecond = () => {
+        assert.strictEqual(dom.window.document.querySelectorAll(".trp-card").length, 1, "指针不动、焦点换图时只允许一张预览");
+        assert.strictEqual(dom.window.document.querySelector(".trp-caption")?.textContent, "pic-2.png");
+      };
+      const scheduled: Array<() => void> = [];
+      const realSetTimeout = globals.setTimeout;
+      const realClearTimeout = globals.clearTimeout;
+      globals.setTimeout = ((fn: () => void) => { scheduled.push(fn); return scheduled.length; }) as unknown as typeof setTimeout;
+      globals.clearTimeout = (() => {}) as typeof clearTimeout;
+      try {
+        act(() => { thumb!.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true })); });
+        assert.strictEqual(dom.window.document.querySelector(".trp-card"), null, "悬停不立刻弹出");
+        assert.strictEqual(scheduled.length, 1, "悬停进入延时");
+        act(() => { focusSecond(); });
+        act(() => { for (const run of scheduled.splice(0)) run(); });
+        onlySecond(); // 即使旧延时已经入队也不会抢回浮层。
+        act(() => { blurSecond(); });
+        act(() => { thumb!.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true })); });
+        act(() => { for (const run of scheduled.splice(0)) run(); });
+      } finally {
+        globals.setTimeout = realSetTimeout;
+        globals.clearTimeout = realClearTimeout;
+      }
+      const card = dom.window.document.querySelector(".trp-card");
+      assert.ok(card, "悬停 200ms 后显示放大预览");
+      assert.ok(card!.textContent?.includes("pic-1.png"));
+      act(() => { focusSecond(); });
+      onlySecond();
+      act(() => { thumb!.dispatchEvent(new dom.window.MouseEvent("pointerout", { bubbles: true })); });
+      onlySecond();
+      act(() => { blurSecond(); });
+      act(() => { thumb!.dispatchEvent(new dom.window.FocusEvent("focusin", { bubbles: true })); });
+      act(() => { thumb!.dispatchEvent(new dom.window.MouseEvent("pointerout", { bubbles: true })); });
+      assert.strictEqual(dom.window.document.querySelector(".trp-card"), null, "移出关闭预览");
+      act(() => { thumb!.dispatchEvent(new dom.window.FocusEvent("focusin", { bubbles: true })); });
+      assert.ok(dom.window.document.querySelector(".trp-card"), "键盘聚焦也显示预览");
+      act(() => { thumb!.dispatchEvent(new dom.window.FocusEvent("focusout", { bubbles: true })); });
+      assert.strictEqual(dom.window.document.querySelector(".trp-card"), null, "失焦关闭预览");
+      cleanup();
+    }
+    {
+      const view = mount(webTool());
+      const first = view.container.querySelector<HTMLAnchorElement>("a.trp-thumb");
+      assert.ok(first);
+      act(() => { first!.querySelector("img")!.dispatchEvent(new dom.window.Event("error")); });
+      assert.strictEqual(view.container.querySelectorAll(".trp-thumb").length, 1, "失败的网图移出组");
+      assert.strictEqual(view.container.querySelector("a.trp-thumb[href='https://page.example/a']"), null, "失败的网图不再保留入口");
+      assert.strictEqual(view.container.querySelector("a.trp-thumb")?.getAttribute("href"), "https://page.example/b");
+      assert.ok(view.container.querySelector(".tool-row-preview")?.hasAttribute("data-first-missing"), "首图失败标记让窄布局不再保留缩略图");
+      cleanup();
+
+      const local = mount(imageTool([A]));
+      const img = local.container.querySelector(".trp-thumb img");
+      assert.ok(img);
+      act(() => { img!.dispatchEvent(new dom.window.Event("error")); });
+      const retry = local.container.querySelector<HTMLButtonElement>("button.trp-thumb[data-failed]");
+      assert.ok(retry, "本地图失败显示重试按钮");
+      assert.strictEqual(retry!.getAttribute("title"), texts.imageLoadFailed);
+      act(() => { retry!.click(); });
+      assert.strictEqual(local.container.querySelector("button.trp-thumb[data-failed]"), null, "重试后回到图片");
+      assert.ok(local.container.querySelector(".trp-thumb img"), "重试重新挂 img");
+      cleanup();
+    }
+    {
+      const observers: Array<{ callback: (entries: Array<{ isIntersecting: boolean }>) => void }> = [];
+      class FakeIntersectionObserver {
+        constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+          observers.push({ callback });
+        }
+        observe(): void {}
+        disconnect(): void {}
+      }
+      globals.IntersectionObserver = FakeIntersectionObserver;
+      try {
+        const view = mount(imageTool([A]));
+        assert.strictEqual(view.container.querySelector(".trp-thumb img"), null, "进入视口前不挂 img");
+        assert.ok(view.container.querySelector(".trp-thumb[aria-busy]"), "占位带忙碌状态");
+        act(() => {
+          for (const observer of observers) observer.callback([{ isIntersecting: true }]);
+        });
+        assert.ok(view.container.querySelector(".trp-thumb img"), "进入视口后才挂 img");
+        cleanup();
+      } finally {
+        delete globals.IntersectionObserver;
+      }
+    }
+  } finally {
+    cleanup();
+    dom.window.close();
+  }
+  console.log("toolRowRender: 收起缩略图点击 / 键盘 / 悬浮 / 失败 / 懒加载（jsdom） ✓");
+}
+
 console.log("\ntoolRowRender: all assertions passed");

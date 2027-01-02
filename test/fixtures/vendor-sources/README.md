@@ -1,11 +1,11 @@
 # 固定上游源码见证
 
-本目录保存来源锁需要的 **38 份官方原文字节**（覆盖 39 份 vendor 副本；完整 `recurrence.ts` 与错误摘录共享同一份原文见证），不保存用户日志、不进扩展发布包，也不是业务实现的第二份副本。
+本目录保存来源锁需要的 **39 份官方原文字节**（覆盖 40 份 vendor 副本；完整 `recurrence.ts` 与错误摘录共享同一份原文见证），不保存用户日志、不进扩展发布包，也不是业务实现的第二份副本。
 
 - `dsh-v0.2.2-rc.1`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db>)）：轨迹、Markdown、KaTeX、语法高亮、终端状态和时间库，共 21 份。
 - `dsh-v0.4.0-rc.1`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc>)）：推理翻译状态机、朗读全量状态机、PCM 播放器、录音波形绘制器和录音提供方判定共 5 份；自动化日期／时钟选择器、浮层与点外关闭共 4 份。
 - `dsh-v0.4.1-alpha.1`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c>)）：认证失败投影、预设展示与模式目录、PTC 子调用活动、PTC 派发边判定共 5 份。
-- `dsh-v0.4.1-alpha.2`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/361c7c02f1cdfd9afb63042cbbdf7f909d127754>)）：网页搜索的图片来源分类、网页卡参数校验与来源投影、`WebBlock` 来源链接和缩略图选择共 3 份。
+- `dsh-v0.4.1-alpha.2`（[固定 commit](<https://github.com/deepseek-ai/deepseek-harness/tree/361c7c02f1cdfd9afb63042cbbdf7f909d127754>)）：网页搜索的图片来源分类、网页卡参数校验与来源投影、`WebBlock` 来源链接和缩略图选择、`InlineImages` 行内预览共 4 份。
 - 子目录以 tag 命名，内部保留官方仓库相对路径。
 - [锁登记](<../../../scripts/vendorSourceLock.json>)逐份登记官方路径、原字节数、原文 SHA-256、规范化摘要及允许适配。
 - [来源校验模块](<../../../scripts/vendorSourceLock.ts>)与[正式回归](<../../../scripts/vendorSourceLock.test.ts>)共同读取这些文件；不会依赖本机上游 checkout 或联网获取。

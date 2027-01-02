@@ -411,15 +411,13 @@
 }
 
 /* 图片来源画成缩略图格（官方 WebBlock 的 tiles）：最小列宽 132dp，窄侧栏折成一列，
-   与来源列表一样在卡内限高滚动。容器 padding 给焦点环留位置，负外边距保持贴边。 */
+   与普通来源共用正文滚动区。容器 padding 给焦点环留位置，负外边距保持贴边。 */
 .row-body.tool-detail > .tool-card.is-web-search .tool-card-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(calc(132 * var(--dp)), 100%), 1fr));
   gap: calc(8 * var(--dp));
-  max-height: calc(320 * var(--dp));
   margin: calc(-2 * var(--dp));
   padding: calc(2 * var(--dp));
-  overflow-y: auto;
   list-style: none;
 }
 

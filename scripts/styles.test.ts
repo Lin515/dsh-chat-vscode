@@ -4159,6 +4159,9 @@ console.log("styles: 界面尺度（设计像素 / 倍率 / 断点 / 工具独�
   assert.match(patchLink, /line-height:\s*1\.5/, "文件目标按钮使用统一行高居中文本");
   assert.match(patchLink, /padding:\s*0 calc\(8 \* var\(--dp\)\)/, "文件目标按钮靠弹性盒居中而不是上下不对称内边距");
   const cards = readFileSync(join(stylesRoot, "toolCards.css"), "utf8");
+  const tiles = /\.is-web-search \.tool-card-tiles\s*\{([^}]*)\}/.exec(cards)?.[1] ?? "";
+  assert.match(tiles, /display:\s*grid/, "搜图来源采用网格布局");
+  assert.doesNotMatch(tiles, /max-height:|overflow(?:-y)?:\s*(?:auto|scroll)/, "搜图网格与卡片正文共用一个滚动区");
   assert.match(
     cards,
     /\.row-body\.tool-detail > \.tool-card:not\(\.is-image\)\s*\{[^}]*gap:\s*0/s,

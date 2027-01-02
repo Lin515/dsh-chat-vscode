@@ -48,6 +48,7 @@
       "version": "0.4.1-alpha.2",
       "sha": "361c7c02f1cdfd9afb63042cbbdf7f909d127754",
       "packages": [
+        "@deepseek-ai/dsh-client-ui-attachment",
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-tool"
       ],
@@ -609,6 +610,21 @@
       "upstreamExtract": "isRecord / optionalString / nonBlank / validSearchArgs、WebSourceImage / WebSource、webSourceImage / webSources（网页卡参数校验与来源投影）",
       "declaredEdits": [
         "摘录纯校验与来源投影；去掉跨包 import 与组件侧包装，就地声明同名类型，函数体逐字相同。"
+      ]
+    },
+    "src/vendor/ui-attachment/inline-images.ts": {
+      "upstream": {
+        "tag": "dsh-v0.4.1-alpha.2",
+        "path": "packages/client/ui-attachment/src/InlineImages.tsx",
+        "bytes": 8991,
+        "sha256": "fde62a646a7024f5719c250c9d18260d181e42c347bdfdbe3e3dfbee3ab8e603"
+      },
+      "upstreamNormalizedSha256": "b887fef5fa991c9bf11f9fa262f29c406e791781fcd4e8db9702e0e9602c440d",
+      "vendorNormalizedSha256": "2998908c88a365a93307312b4e502b58ae19cd1c557d183723a7eb17bd07bfe7",
+      "relation": "excerpt",
+      "upstreamExtract": "VISIBLE_IMAGES、MAGNIFY_DELAY_MS、imageKey、useSeen（行内图片标识、可见性与展示常量）",
+      "declaredEdits": [
+        "仅引入所需 React 钩子和类型，就地声明 MessageImageSpec 所需字段；为常量和 useSeen 补充 export，函数体保留原文。"
       ]
     }
   }

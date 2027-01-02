@@ -259,8 +259,8 @@ for (const name of ["rrule", "instant", "recurrence"]) {
 // ---------- 2. 登记与来源：形式、固定身份、分版本覆盖、已登记差异 ----------
 {
   assert.strictEqual(
-    Object.keys(LOCK.files).length, 39,
-    "锁清单固定登记 39 份官方副本（新增或移除必须同步素材、说明和声明）",
+    Object.keys(LOCK.files).length, 40,
+    "锁清单固定登记 40 份官方副本（新增或移除必须同步素材、说明和声明）",
   );
   assert.strictEqual(
     Object.values(LOCK.files).filter(({ upstream }) => upstream.tag === FIXED_UPSTREAM.tag).length, 22,
@@ -306,7 +306,7 @@ for (const name of ["rrule", "instant", "recurrence"]) {
       [...registered].sort(), `${tag} 的上游原文要与对应登记逐条对上`);
   }
   assert.strictEqual(FIXTURES.length, 21, "22 份副本固定覆盖 21 份独立原文，不允许漏掉共享见证");
-  assert.strictEqual(ALL_FIXTURES.length, 38, "上游原文含新版认证失败投影、会话模式、PTC 子调用活动、PTC 派发边判定与网页搜索图片来源");
+  assert.strictEqual(ALL_FIXTURES.length, 39, "上游原文含新版认证失败投影、会话模式、PTC 子调用活动、PTC 派发边判定、网页搜索图片来源与行内预览");
   for (const local of ["DatePicker.tsx", "ClockPicker.tsx", "PickerPopover.tsx", "useDismissOnOutsidePointer.ts"]) {
     const entry = required(LOCK.files[`src/vendor/ui-schedule/${local}`], local);
     assert.equal(entry.upstream.tag, "dsh-v0.4.0-rc.1", `${local} 固定于自动化界面的基准版本`);

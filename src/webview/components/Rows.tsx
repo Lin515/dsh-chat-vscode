@@ -56,6 +56,8 @@ import { CodeText } from "./HighlightedText";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { ImageGallery } from "./Images";
+import { ToolRowPreview } from "./ToolRowPreview";
+import { toolRowPreviewImages } from "../toolRowPreview";
 import { ToolCardBody } from "./ToolCards";
 import { TodoChanges, todoChangesSummary } from "./TodoChanges";
 import { ImageToolCard, PatchTargets, PresentBody } from "./ToolFileViews";
@@ -409,6 +411,14 @@ function ToolRowContent({
   // 仅 `run_code` 带扁平子调用；无子调用（含旧投影）保持原有行头与展开体。
   const subCalls = tool.subCalls ?? NO_SUB_CALLS;
   const isProgram = subCalls.length > 0;
+  // 收起行尾的图片预览（官方 `imagePreview` / `preview` 与程序行 `programImages`）：
+  // `read_image` 的结果图、`web_search` 来源里的图，以及程序全部子调用汇总去重。
+  // 失败 / 中止的行不画（官方 `stateDetail === null`）；展开后由正文里的图库接管。
+  const previews = useMemo(
+    () => (sectionsOnly || open || tool.status === "error" || tool.status === "stopped" ? [] : toolRowPreviewImages(tool)),
+    [sectionsOnly, open, tool],
+  );
+  const rowPreview = previews.length > 0 ? <ToolRowPreview images={previews} /> : undefined;
   // 每个分区（`.tool-section-body`）自己持有滚动 ref 与贴底规则，见 ToolLayout.tsx。
   // 展开区只显示「解析后的有价值信息」：编辑类给 diff，其余给 IN/OUT 两段
   // （读取出的文本 / 运行输出 / 搜索结果等）。
@@ -786,6 +796,7 @@ function ToolRowContent({
       // 类的 detail 点了会去打开一个不存在的文件。
       detailAction={detailAction}
       meta={meta}
+      headerAccessory={rowPreview}
       open={open}
       expandable={hasBody && !forceOpen}
       onToggle={() => {
