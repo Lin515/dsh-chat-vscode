@@ -21,8 +21,9 @@
   right: 0;
   left: auto;
   z-index: 35;
-  /* min-width 同样钳进视口，保证任何宽度下都不超过 max-width（极窄侧栏不横向溢出）。 */
-  min-width: min(calc(176 * var(--dp)), calc(100vw - calc(16 * var(--dp))));
+  /* 按当前最长菜单项收缩，覆盖共享右键菜单的最小宽度。 */
+  width: max-content;
+  min-width: 0;
   max-width: min(calc(280 * var(--dp)), calc(100vw - calc(16 * var(--dp))));
   /* 短窗口里菜单自己内滚，不让底部条目掉到视口外；底部留出触发按钮所在的一行。 */
   max-height: min(calc(360 * var(--dp)), calc(100vh - calc(48 * var(--dp))));

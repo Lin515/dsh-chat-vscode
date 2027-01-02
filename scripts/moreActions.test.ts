@@ -135,8 +135,8 @@ const main = read("src", "webview", "main.tsx");
     "菜单最大宽度同时受 280dp 与视口减 16dp 约束（窄栏不被裁切）",
   );
   assert.ok(
-    /min-width:\s*min\(calc\(176 \* var\(--dp\)\),\s*calc\(100vw - calc\(16 \* var\(--dp\)\)\)\)/.test(menuRule),
-    "min-width 也必须钳进视口，任何宽度下都不超过 max-width",
+    /(?:^|\s)width:\s*max-content;/.test(menuRule) && /min-width:\s*0;/.test(menuRule),
+    "菜单应按最长可见项确定宽度，不受共享菜单最小宽度限制",
   );
   assert.ok(
     /max-height:\s*min\(calc\(360 \* var\(--dp\)\),\s*calc\(100vh - calc\(48 \* var\(--dp\)\)\)\)/.test(menuRule) &&
