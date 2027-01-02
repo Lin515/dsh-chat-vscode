@@ -1103,6 +1103,15 @@ export class DshClient {
   }
 
   /**
+   * 一次归档一个工作区的全部未归档会话（`workspace/archiveAllSessions`，DSH 0.2.3-alpha.4 起）。
+   * 回包是 `WorkspaceArchiveAllSessionsValue`（完整归档集合与本次新增归档的 id），成功与否由
+   * 调用方按请求结果处理，权威归档集合仍以 `workspace/follow` 的 `archived` 帧为准。
+   */
+  archiveAllSessions(workspaceId: string): Promise<unknown> {
+    return this.request("workspace/archiveAllSessions", { request: { workspaceId } });
+  }
+
+  /**
    * 永久删除一个会话及其子代理、侧边对话（`workspace/deleteSession`，DSH 0.4.1-alpha.2 起）。
    * 回包是 `WorkspaceDeleteSessionValue`（`{deletedSessionIds}`），请求的会话排第一，
    * 其后是本次实际删除的关联会话；形状由调用方逐字段校验。

@@ -541,6 +541,11 @@ export type WebviewToHost =
   | { type: "unwatchTrajectoryResult"; watchId: number }
   /** 归档会话（服务端 workspace/archiveSession：从工作区分组移出，可再找回）。 */
   | { type: "archiveSession"; sessionId: string }
+  /**
+   * 批量归档选中的会话。宿主在选中集恰好覆盖同一工作区的全部未归档会话时走
+   * `workspace/archiveAllSessions`（一次落盘），其余情况逐条 `workspace/archiveSession`。
+   */
+  | { type: "archiveSessions"; sessionIds: string[] }
   /** 恢复归档会话（服务端 workspace/unarchiveSession：移回工作区分组）。 */
   | { type: "unarchiveSession"; sessionId: string }
   /** 用户确认删除；由宿主按当前连接能力决定删除路径。 */

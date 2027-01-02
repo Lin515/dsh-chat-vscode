@@ -299,7 +299,7 @@ export function HistoryPanel({
   };
 
   const archiveSelected = () => {
-    for (const sessionId of visibleSelected) post({ type: "archiveSession", sessionId });
+    post({ type: "archiveSessions", sessionIds: visibleSelected });
     clearSelection();
   };
 

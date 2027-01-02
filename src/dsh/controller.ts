@@ -1815,6 +1815,13 @@ export class ChatController implements vscode.Disposable {
   private subagentTitlesTimer: ReturnType<typeof setTimeout> | undefined;
   /** 标题账本刷新在途：同一时刻只发一次 `session/list`（见 `refreshSubagentTitles`）。 */
   private subagentTitlesInflight: Promise<void> | undefined;
+  /** 归档 / 恢复归档后的列表兜底刷新计时器：同一批只安排一次（见 `scheduleArchiveRefresh`）。 */
+  private archiveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * 当前连接是否确认支持 `workspace/archiveAllSessions`：`undefined` 未知，`true` 已验证，
+   * `false` 是旧服务端缺路由的肯定证据。换客户端 / 重连时回到未知，升级与回滚重新协商。
+   */
+  private archiveAllSessionsAvailable: boolean | undefined;
   /**
    * 本地已删除的会话 id 集合（持久化于 globalState 的 `deletedSessionIds`）。
    *
@@ -5883,6 +5890,8 @@ export class ChatController implements vscode.Disposable {
 
   private async onConnected(): Promise<void> {
     this.invalidateSubagentCatalogs();
+    // 新连接可能换了服务端版本：批量归档端点是否可用在当前连接内重新协商一次。
+    this.archiveAllSessionsAvailable = undefined;
     if (this.client) {
       this.media?.connect(this.client, !vscode.env.remoteName && ["win32", "darwin", "linux"].includes(process.platform));
       this.trajectoryResults.resume(this.client, (viewId) => this.viewSessions.get(viewId));
@@ -6207,6 +6216,9 @@ export class ChatController implements vscode.Disposable {
   private adoptClient(client: DshClient | undefined): void {
     if (this.client === client) return;
     this.media?.close();
+    this.archiveAllSessionsAvailable = undefined;
+    if (this.archiveRefreshTimer !== undefined) clearTimeout(this.archiveRefreshTimer);
+    this.archiveRefreshTimer = undefined;
     this.workspaceGeneration += 1;
     for (const [viewId, choice] of this.viewRootChoices ?? []) {
       if (choice.workspaceId) this.viewRootChoices.set(viewId, { kind: choice.kind, path: choice.path });
@@ -7555,14 +7567,14 @@ export class ChatController implements vscode.Disposable {
     return false;
   }
 
-  /** 记/清一条「生成完毕未读」，有变化才持久化并刷新两个列表。 */
-  private setSessionUnread(sessionId: string, unread: boolean): void {
+  /** 记/清一条「生成完毕未读」，有变化才持久化并刷新两个列表；`silent` 供批量操作合并广播。 */
+  private setSessionUnread(sessionId: string, unread: boolean, silent = false): void {
     if (this.unreadSessionIds.has(sessionId) === unread) return;
     if (unread) this.unreadSessionIds.add(sessionId);
     else this.unreadSessionIds.delete(sessionId);
     // 只写这一条自己的键：整份数组在多窗口下会互相覆写（见 `unreadStore.ts`）
     writeUnreadSession(this.state, sessionId, unread);
-    this.emitSessionLists();
+    if (!silent) this.emitSessionLists();
     // 子代理目录行上也有这一位（已完成 ↔ 可继续 / 一次性）：同一条权威值，两个界面
     this.syncSubagentUnread(sessionId, unread);
   }
@@ -7839,21 +7851,119 @@ export class ChatController implements vscode.Disposable {
     if (!this.client) return;
     try {
       await this.client.archiveSession(sessionId);
-      this.archivedSessionIds.add(sessionId);
-      // 归档＝用户把这条收起来了，不再要求提醒：留着那条未读就是归档列表里一条**永远清不掉
-      // 的蓝**（只有亲手打开它才会清，而归档会话通常不会再打开）。同上，离开标记一起作废。
-      this.setSessionUnread(sessionId, false);
-      this.leftGeneratingSessionIds.delete(sessionId);
-      this.subagentRunning.delete(sessionId);
-      this.forgetSubagentTiming(sessionId);
-      this.clearSubagentOrder(sessionId);
-      this.forgetSubagentIndex(sessionId);
+      this.noteSessionArchived(sessionId);
       this.emitSessionLists();
       this.redeliverSubagentTrees();
-      setTimeout(() => void this.refreshSessions(), 500);
+      this.scheduleArchiveRefresh();
     } catch (error) {
       this.reportError(vscode.l10n.t("Failed to archive the session"), error);
     }
+  }
+
+  /**
+   * 批量归档：选中集恰好是同一个工作区的**全部未归档会话**时走官方
+   * `workspace/archiveAllSessions`（一次落盘）；其余情况仍逐条 `workspace/archiveSession`。
+   *
+   * 历史列表按会话创建目录筛选，不按 DSH 工作区：选中项可能跨多个工作区、含未分组会话，
+   * 或只是某个工作区的一部分（多文件夹环境、搜索、运行中与占用锁都会收窄可见项）。
+   * 工作区记录本身可以包含多个目录资源，会话归属只由注册表的 `sessionIds` 决定。
+   */
+  private async archiveSessions(sessionIds: unknown): Promise<void> {
+    if (!Array.isArray(sessionIds) || !sessionIds.every((id): id is string =>
+      typeof id === "string" && id.trim().length > 0)) {
+      this.log("[sessions] 批量归档请求形状不认识，整条拒绝");
+      return;
+    }
+    const ids = [...new Set(sessionIds)];
+    if (ids.length === 0) return;
+    const client = this.client;
+    if (!client) return;
+    const workspaceId = this.archiveAllWorkspaceFor(ids);
+    if (workspaceId !== undefined && this.archiveAllSessionsAvailable !== false) {
+      const generation = this.connectionGeneration;
+      try {
+        await client.archiveAllSessions(workspaceId);
+        if (client !== this.client || generation !== this.connectionGeneration) {
+          this.log(`[sessions] 迟到的 workspace/archiveAllSessions 回执已丢弃（${workspaceId}）`);
+          return;
+        }
+        this.archiveAllSessionsAvailable = true;
+        this.applyArchivedSessions(ids, true);
+        return;
+      } catch (error) {
+        if (client !== this.client || generation !== this.connectionGeneration) {
+          this.log(`[sessions] 迟到的 workspace/archiveAllSessions 失败已丢弃（${workspaceId}）`);
+          return;
+        }
+        // COMPAT: legacy-archive-all
+        if (endpointRemoved(error)) {
+          // 路由缺失是执行前拒绝的肯定证据：记住当前连接不可用，退回逐条。
+          this.archiveAllSessionsAvailable = false;
+          this.log("[sessions] 当前服务端没有 workspace/archiveAllSessions，退回逐条归档");
+        } else if (error instanceof DshApiError
+          && (error.code === "workspace/sessions-active" || error.code === "workspace/not-found")) {
+          // 这两种拒绝都发生在写入之前：退回逐条，让无活动的选中项照常归档。
+          this.log(`[sessions] 批量归档被服务端拒绝（${error.code}），退回逐条归档`);
+        } else {
+          // 可能已经执行（或结果未知）的写请求不重发，只按失败提示。
+          this.reportError(vscode.l10n.t("Failed to archive the session"), error);
+          return;
+        }
+      }
+    }
+    await Promise.all(ids.map(id => this.archiveSession(id)));
+  }
+
+  /**
+   * 选中集能走 `archiveAllSessions` 的工作区 id；不能一次归档时返回 undefined。
+   *
+   * 服务端按整个工作区的未归档成员归档，因此要求全部选中项都由同一个工作区记账，且
+   * 选中集与它当前所有未归档成员完全相等——否则会归档用户没有选中的会话。
+   */
+  private archiveAllWorkspaceFor(ids: readonly string[]): string | undefined {
+    const first = ids[0];
+    if (first === undefined) return undefined;
+    const owners = this.workspaces.filter(row => row.sessionIds.includes(first));
+    if (owners.length !== 1) return undefined;
+    const owner = owners[0]!;
+    if (!ids.every(id => owner.sessionIds.includes(id))) return undefined;
+    const selected = new Set(ids);
+    const unarchived = owner.sessionIds.filter(id => !this.archivedSessionIds.has(id));
+    if (unarchived.length !== selected.size) return undefined;
+    return unarchived.every(id => selected.has(id)) ? owner.workspaceId : undefined;
+  }
+
+  /** 归档成功后的本地账本同步；`silent` 时由调用方在整批结束后统一重发列表。 */
+  private noteSessionArchived(sessionId: string, silent = false): void {
+    this.archivedSessionIds.add(sessionId);
+    // 归档＝用户把这条收起来了，不再要求提醒：留着那条未读就是归档列表里一条**永远清不掉
+    // 的蓝**（只有亲手打开它才会清，而归档会话通常不会再打开）。同上，离开标记一起作废。
+    this.setSessionUnread(sessionId, false, silent);
+    this.leftGeneratingSessionIds.delete(sessionId);
+    this.subagentRunning.delete(sessionId);
+    this.forgetSubagentTiming(sessionId);
+    this.clearSubagentOrder(sessionId);
+    this.forgetSubagentIndex(sessionId);
+  }
+
+  /** 一次批量归档成功后同步所有选中项的本地状态，并合并列表重发与兜底刷新。 */
+  private applyArchivedSessions(ids: readonly string[], silent: boolean): void {
+    for (const id of ids) this.noteSessionArchived(id, silent);
+    this.emitSessionLists();
+    this.redeliverSubagentTrees();
+    this.scheduleArchiveRefresh();
+  }
+
+  /**
+   * 归档 / 恢复归档后的列表兜底刷新：同一批只发一次 `session/list`。
+   * 权威归档集合由 `workspace/follow` 的 `archived` 帧下发，这里只防增量延迟。
+   */
+  private scheduleArchiveRefresh(): void {
+    if (this.archiveRefreshTimer !== undefined) clearTimeout(this.archiveRefreshTimer);
+    this.archiveRefreshTimer = setTimeout(() => {
+      this.archiveRefreshTimer = undefined;
+      void this.refreshSessions();
+    }, 500);
   }
 
   /**
@@ -7867,7 +7977,7 @@ export class ChatController implements vscode.Disposable {
       await this.client.unarchiveSession(sessionId);
       this.archivedSessionIds.delete(sessionId);
       this.emitSessionLists();
-      setTimeout(() => void this.refreshSessions(), 500);
+      this.scheduleArchiveRefresh();
     } catch (error) {
       this.reportError(vscode.l10n.t("Failed to restore the session"), error);
     }
@@ -10513,6 +10623,8 @@ export class ChatController implements vscode.Disposable {
     for (const sessionId of [...this.followRetryTimers.keys(), ...this.followRetries.keys()]) {
       this.closeFollowRetry(sessionId);
     }
+    if (this.archiveRefreshTimer !== undefined) clearTimeout(this.archiveRefreshTimer);
+    this.archiveRefreshTimer = undefined;
     for (const scope of this.scopes.values()) {
       scope.followHandle?.cancel();
       scope.followHandle = undefined;
@@ -13627,6 +13739,10 @@ export class ChatController implements vscode.Disposable {
 
       case "archiveSession":
         await this.archiveSession(message.sessionId);
+        break;
+
+      case "archiveSessions":
+        await this.archiveSessions(message.sessionIds);
         break;
 
       case "unarchiveSession":
@@ -19075,6 +19191,8 @@ export class ChatController implements vscode.Disposable {
     this.windowState.dispose();
     this.internalActionListeners.clear();
     this.workspaceMembershipListeners?.clear();
+    if (this.archiveRefreshTimer !== undefined) clearTimeout(this.archiveRefreshTimer);
+    this.archiveRefreshTimer = undefined;
   }
 }
 

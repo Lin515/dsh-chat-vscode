@@ -49,6 +49,7 @@
 - **会话永久删除**（0.4.1-alpha.2）：`workspace/follow` 的 `baseline` 和 `replace` 在 `value.capabilities.sessionDelete` 声明当前 Host 是否支持删除。`workspace/deleteSession` 接收 `{request: {sessionId}}`，返回 `{deletedSessionIds}`，目标在前，其后是关联的子代理和侧聊。它与归档不同，不应对失败请求改用本地文件删除。
   `session/delete-unsupported` 表示存储不支持，`workspace/session-delete-busy` 表示会话仍被占用；`workspace/session-delete-failed` 可能只完成部分删除，`details.remainingSessionIds` 是**仍存在**的成员。
   `api-session/removed` 表示该会话已不存在；仅释放 Agent 且历史仍在时，改发 `api-session/added`，摘要中 `agentAvailable`、`running` 均为 `false`。旧版的 `removed` 也可表示释放，不能一概当成永久删除。
+- **整工作区批量归档**（0.2.3-alpha.4）：`workspace/archiveAllSessions` 接收 `{request: {workspaceId}}`，返回 `{archivedSessionIds, newlyArchivedSessionIds}`（前者是完整归档集合，后者是本次新增归档的 id，按工作区成员顺序）；一次写盘归档该工作区全部未归档会话。任一未归档成员仍有活动时以 `workspace/sessions-active` 在写入前整批拒绝，工作区不存在回 `workspace/not-found`；旧版（≤ 0.2.3-alpha.3）没有该端点。工作区可拥有一个含多个目录资源的环境，`sessionIds` 才是会话归属判据，不按创建目录判断。
 - **工作区文件按显式主机与绝对路径寻址**（0.4.0-alpha.2）：六个 `workspaceFiles` RPC
   （`list` / `stat` / `read` / `readBytes` / `search` / `changes`）的第二参数由平铺 `path`
   改为 `location: WorkspaceLocation`（`{path: string; hostId?: string}`）。`location.path`

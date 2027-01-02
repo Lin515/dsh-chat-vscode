@@ -278,6 +278,8 @@ const entries = {
   "build/session-selection.test.mjs": "scripts/sessionSelection.test.ts",
   // 会话永久删除与列表增删事件（真控制器 + offline stub）：必须登记，否则 npm test 静默不跑
   "build/session-delete.test.mjs": "scripts/sessionDelete.test.ts",
+  // 批量归档（整工作区一次归档 / 逐条回退）与归档后列表刷新合并：必须登记
+  "build/session-archive.test.mjs": "scripts/sessionArchive.test.ts",
   "build/process-registry.test.mjs": "scripts/processRegistry.test.ts",
   "build/config-changes.test.mjs": "scripts/configChanges.test.ts",
   "build/footnotes.test.mjs": "scripts/footnotes.test.ts",

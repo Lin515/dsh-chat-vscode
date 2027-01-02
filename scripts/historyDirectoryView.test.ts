@@ -329,7 +329,11 @@ for (const roots of [[], [dir("C:\\client\\app")]]) {
     "不再使用已删除的「当前目录」词典；无证据占位复用中性的「范围」文案",
   );
   const batchLoops = [...history.matchAll(/for \(const sessionId of visibleSelected\)/g)];
-  assert.strictEqual(batchLoops.length, 3, "归档 / 恢复 / 删除都只遍历当帧可见选中项");
+  assert.strictEqual(batchLoops.length, 2, "恢复 / 删除只遍历当帧可见选中项；批量归档整批交给宿主判断能否一次归档");
+  assert.ok(
+    /post\(\{ type: "archiveSessions", sessionIds: visibleSelected \}\)/.test(history),
+    "批量归档只发一条 archiveSessions，由宿主选择 workspace/archiveAllSessions 或逐条归档",
+  );
   assert.ok(
     /const visibleSelected = selectableIds\.filter\(\(sessionId\) => selected\.has\(sessionId\)\)/.test(history) &&
       /const selectedCount = visibleSelected\.length/.test(history),
