@@ -120,8 +120,8 @@ function rowIds(rows: WorkspaceListRow[]): string[] {
 // ---------- 1. 词典：入口与抽屉的中英文文案（不再有范围切换） ----------
 
 const zh = dictionaryFor("zh");
+const en = dictionaryFor("en");
 {
-  const en = dictionaryFor("en");
   assert.strictEqual(zh.workspaceManage, "工作区管理");
   assert.ok(en.workspaceManage.length > 0);
   assert.ok(zh.workspaceManageCurrent.includes("管理当前工作区"));
@@ -798,7 +798,7 @@ interface Mounted {
   unmount(): void;
 }
 
-function mountPanel(props: PanelProps): Mounted {
+function mountPanel(props: PanelProps, texts = zh): Mounted {
   const container = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(container);
   const root = createRoot(container);
@@ -807,7 +807,7 @@ function mountPanel(props: PanelProps): Mounted {
       root.render(
         createElement(
           TextsContext.Provider,
-          { value: dictionaryFor("zh") },
+          { value: texts },
           createElement(WorkspacePanel, next),
         ),
       );
@@ -1507,9 +1507,9 @@ for (const picked of ["/work/picked-vscode", SHARED]) {
     assert.ok(listText.includes("Alpha One") && listText.includes("Alpha Two"));
     assert.ok(!listText.includes("Beta") && !listText.includes("Gamma"), "远端仍只列根目录对应工作区");
     assert.ok(!listText.includes("尚未注册"), "远端不列本机未注册根");
-    assert.ok(listText.includes("远端连接"));
+    assert.ok(listText.includes(zh.workspaceRemoteNote));
     assert.strictEqual(mounted.container.querySelector(".ws-scope"), null);
-    const newButton = buttonByTitle(mounted.container, "远端连接不能选择本机目录，无法新建工作区");
+    const newButton = buttonByTitle(mounted.container, zh.workspaceNewDisabled);
     assert.strictEqual(newButton.disabled, true);
     const search = mounted.container.querySelector<HTMLInputElement>(".drawer-search")!;
     typeInto(search, "beta");
@@ -1524,10 +1524,10 @@ for (const picked of ["/work/picked-vscode", SHARED]) {
       `button[aria-label="${zh.workspaceAddVscodeRoot(SHARED)}"]`,
     );
     assert.ok(remoteQuickAdd);
-    assert.strictEqual(remoteQuickAdd.disabled, true, "远端连接不能快捷加入本机目录");
-    assert.strictEqual(remoteQuickAdd.getAttribute("title"), "远端连接不能选择、定位或导入本机目录");
+    assert.strictEqual(remoteQuickAdd.disabled, true, "本机目录操作不可用时不能快捷加入本机目录");
+    assert.strictEqual(remoteQuickAdd.getAttribute("title"), zh.workspaceLocalDisabled);
     assert.ok(!(mounted.container.textContent ?? "").includes("VS Code 根目录"), "远端不导入本机根");
-    assert.ok((mounted.container.textContent ?? "").includes("远端连接"));
+    assert.ok((mounted.container.textContent ?? "").includes(zh.workspaceRemoteNote));
 
     const sharedMenuButton = mounted.container.querySelector<HTMLButtonElement>(
       `button[aria-label="目录操作：${SHARED}"]`,
@@ -1550,6 +1550,16 @@ for (const picked of ["/work/picked-vscode", SHARED]) {
     assert.strictEqual(closed, 0);
   } finally {
     mounted.unmount();
+  }
+
+  const english = mountPanel(props, en);
+  try {
+    assert.ok(english.container.textContent?.includes(en.workspaceRemoteNote));
+    assert.strictEqual(buttonByTitle(english.container, en.workspaceNewDisabled).disabled, true);
+    assert.match(en.workspaceRemoteNote, /cannot select, reveal, or import folders/);
+    assert.match(zh.workspaceRemoteNote, /无法选择、定位或导入文件夹/);
+  } finally {
+    english.unmount();
   }
 
   // 根外 initialId 在远端也不能直达；已存在的根外 ID 不误报「找不到」。
@@ -1978,13 +1988,13 @@ for (const picked of ["/work/picked-vscode", SHARED]) {
   try {
     const text = mounted.container.textContent ?? "";
     assert.ok(text.includes(textsZh.workspaceCurrentScopeEmpty));
-    assert.ok(text.includes("远端连接"));
+    assert.ok(text.includes(textsZh.workspaceRemoteNote));
     assert.strictEqual(mounted.container.querySelector(".ws-input"), null, "远端未匹配不进入新建草稿");
     assert.strictEqual(mounted.container.querySelector(".ws-edit-body"), null);
     assert.strictEqual(mounted.container.querySelector(".ws-row"), null);
     assert.strictEqual(mounted.container.querySelector(".ws-scope"), null);
     assert.strictEqual(
-      buttonByTitle(mounted.container, "远端连接不能选择本机目录，无法新建工作区").disabled,
+      buttonByTitle(mounted.container, textsZh.workspaceNewDisabled).disabled,
       true,
     );
     assert.strictEqual(requests().length, 0, "远端未匹配不校验本机目录也不保存");

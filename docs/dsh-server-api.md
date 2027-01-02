@@ -1243,7 +1243,9 @@ POST /api/commands/execute  {"args":{"agentId":"01J...","line":"/compact","submi
 | `messageFeedback/list`/`put`/`delete` | `{request:{...}}` | |
 | `sessionFeedback/record` | `{request:{...}}` | |
 | `pluginInventory/list` | `{}` | 插件清单快照 |
-| `directoryPicker/list`/`pick`/`createDirectory` | 位置参数 | 目录选择器 |
+| `directoryPicker/list` | `{}` 或 `{path}` | 缺省从主目录开始；返回 `{path, home, crumbs, entries, truncated}`，祖先（含当前）与子目录项均为 `{name, path, hidden}`；本扩展不调用 |
+| `directoryPicker/pick` | `{}` | 在 DSH 所在机器打开原生选择器，返回绝对路径或 `null`。与浏览能力互斥；`directory-picker/unavailable` 的 `details.capability` 是实际能力；本扩展不调用 |
+| `directoryPicker/createDirectory` | `{path, name}` | 浏览后端创建子目录；本扩展不调用 |
 | `dynamicCordisRunner/*` | 见 §9.2 | 动态 Cordis 插件（一般客户端不需要） |
 
 > `workspace/installation-directory` 用 `details.path` 标明被拒目录。接受标志作用于整次请求，只在核实该路径且用户明确接受风险后重试一次，见[工作区管理](<design-sessions.md>)。

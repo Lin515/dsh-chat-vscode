@@ -1642,11 +1642,9 @@ export interface WorkspaceView {
    */
   roots?: DirectoryOption[];
   /**
-   * 能不能打开系统目录选择器选一个**工作区外**的目录（「选择其他文件夹…」）。
+   * 能不能打开目录选择器选一个**工作区外**的目录（「选择其他文件夹…」）。
    *
-   * 缺省（老宿主）时界面只在 `roots` 缺席且 `locked` 为假时退回 `pickWorkspace`。宿主明确禁用
-   * （例如远端窗口里的系统选择器只能给出**本地**路径，而执行世界不在本机）时设为 false，
-   * 界面只列工作区根，不给这条入口。
+   * VS Code 远程窗口或会话另选执行主机时禁用。
    */
   canPickOther?: boolean;
 }

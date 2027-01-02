@@ -240,7 +240,7 @@ function makeHarness(seed: Row[], options: { folders?: string[]; dir?: string } 
   c.sessionDeleteCapability = "legacy";
   if (options.dir !== undefined) c.newSessionCwd = options.dir;
   const client = fakeClient(seed);
-  Object.assign(c, { client, target: { kind: "internal" } });
+  Object.assign(c, { client, target: { kind: "internal" }, isLocalDirectory: async () => true });
   c.connection = "connected";
   return { c, client, frames, globalState, workspaceState };
 }
@@ -250,43 +250,41 @@ function stubFolders(paths: string[]) {
   workspace.workspaceFolders = paths.map((path) => ({ uri: { fsPath: path } }));
 }
 
-/** 装一次系统目录选择器：`answers` 依次返回；`undefined` = 取消。 */
+/** 模拟 VS Code 文件夹选择器，undefined 表示取消。 */
 function stubDialog(answers: (string | undefined)[]) {
   const dialogs: string[] = [];
   const original = vscode.window.showOpenDialog;
   let at = 0;
-  (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => {
-    const answer = answers[Math.min(at, answers.length - 1)];
-    at += 1;
-    if (answer === undefined) {
-      dialogs.push("cancel");
-      return undefined;
-    }
-    dialogs.push(answer);
-    return [{ fsPath: answer, scheme: "file" }];
+  vscode.window.showOpenDialog = async () => {
+    const answer = answers[Math.min(at++, answers.length - 1)];
+    dialogs.push(answer ?? "cancel");
+    return answer === undefined ? undefined : [vscode.Uri.file(answer)];
   };
   return {
     dialogs,
     restore() {
-      (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = original;
+      vscode.window.showOpenDialog = original;
     },
   };
 }
 
 /** 可手动结算的对话框（晚返回竞态用）。 */
 function deferredDialog() {
-  let resolve!: (value: { fsPath: string; scheme: string }[] | undefined) => void;
-  const promise = new Promise<{ fsPath: string; scheme: string }[] | undefined>((done) => {
+  let resolve!: (value: string | null) => void;
+  const promise = new Promise<string | null>((done) => {
     resolve = done;
   });
   const original = vscode.window.showOpenDialog;
-  (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = () => promise;
+  vscode.window.showOpenDialog = async () => {
+    const path = await promise;
+    return path === null ? undefined : [vscode.Uri.file(path)];
+  };
   return {
     resolve(value?: string) {
-      resolve(value === undefined ? undefined : [{ fsPath: value, scheme: "file" }]);
+      resolve(value === undefined ? null : value);
     },
     restore() {
-      (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = original;
+      vscode.window.showOpenDialog = original;
     },
   };
 }

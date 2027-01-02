@@ -2779,8 +2779,8 @@ export const MESSAGES = {
   workspaceCreateTitle: { zh: "新建工作区", en: "New workspace" },
   workspaceNew: { zh: "新建工作区", en: "New workspace" },
   workspaceNewDisabled: {
-    zh: "远端连接不能选择本机目录，无法新建工作区",
-    en: "Remote connections cannot select local folders, so a new workspace cannot be created",
+    zh: "当前无法选择文件夹，不能新建工作区",
+    en: "Cannot create a workspace because folder selection is unavailable",
   },
   workspaceSearchPlaceholder: { zh: "搜索工作区", en: "Search workspaces" },
   workspaceCurrentTag: { zh: "当前", en: "Current" },
@@ -2841,12 +2841,12 @@ export const MESSAGES = {
   workspaceAddAll: { zh: "全部添加", en: "Add all" },
   workspaceRootsToAdd: { zh: "VS Code 根目录", en: "VS Code roots" },
   workspaceRemoteNote: {
-    zh: "当前为远端连接：不能选择、定位或导入本机目录；仍可修改名称和服务端已有目录。",
-    en: "Remote connection: local folders cannot be picked, revealed, or imported. You can still edit the name and the existing server folders.",
+    zh: "当前无法选择、定位或导入文件夹。仍可修改工作区名称和服务端已有的目录列表。",
+    en: "You cannot select, reveal, or import folders here. You can still edit the workspace name and the list of existing server folders.",
   },
   workspaceLocalDisabled: {
-    zh: "远端连接不能选择、定位或导入本机目录",
-    en: "Remote connections cannot pick, reveal, or import local folders",
+    zh: "当前无法选择、定位或导入文件夹",
+    en: "You cannot select, reveal, or import folders here",
   },
   workspaceEffectNote: {
     zh: "目录的修改对该工作区的全部会话生效，已有会话从下一轮开始使用新的目录。",

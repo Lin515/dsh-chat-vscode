@@ -3,7 +3,7 @@
  *
  * 口径：目录只在「会话还没开始」时有得改。打开着文件夹时把工作区根目录作为新会话
  * 预设列出，并允许（宿主没禁用时）选一个工作区外目录；没有根目录列表的老宿主仍走
- * 原来的系统目录选择器；已有对话不渲染这一行（标题栏那枚目录只是静态说明）。
+ * 目录选择器；已有对话不渲染这一行（标题栏那枚目录只是静态说明）。
  *
  * 运行：npm test
  */
@@ -69,7 +69,7 @@ assert.strictEqual(workspaceDirView(undefined), undefined);
   assert.strictEqual(view.name, "notes");
 }
 
-// 没有根目录列表、没有打开文件夹：沿用原来的系统目录选择器（没选过也是这一档）
+// 没有根目录列表、没有打开文件夹：沿用目录选择器（没选过也是这一档）
 {
   const chosen = workspaceDirView(workspace({ path: "D:\\x\\y", locked: false }));
   assert.ok(chosen);
@@ -89,7 +89,7 @@ assert.strictEqual(workspaceDirView(undefined), undefined);
   assert.strictEqual(view.canPickOther, false);
 }
 
-// 没有根目录列表 + 宿主明确禁用外部目录：静态只读，不能退回系统选择器
+// 没有根目录列表 + 宿主明确禁用外部目录：静态只读，不能退回目录选择器
 {
   const view = workspaceDirView(workspace({ path: "", locked: false, canPickOther: false }));
   assert.ok(view);
@@ -169,7 +169,7 @@ for (const lang of ["zh", "en"] as const) {
   );
 }
 
-// 空态页那行：三种形态的外观（静态 / 系统选择器 / 根目录菜单入口）
+// 空态页那行：三种形态的外观（静态 / 目录选择器 / 根目录菜单入口）
 {
   const locked = renderToStaticMarkup(
     createElement(
@@ -190,8 +190,8 @@ for (const lang of ["zh", "en"] as const) {
       createElement(EmptyMeta, { workspace: workspace({ path: "", locked: false }) }),
     ),
   );
-  assert.ok(pick.includes(esc(dictionaryFor("zh").workspaceChoose)), "没打开文件夹时仍是系统目录选择器");
-  assert.ok(!pick.includes("aria-haspopup"), "系统目录选择器不是菜单");
+  assert.ok(pick.includes(esc(dictionaryFor("zh").workspaceChoose)), "没打开文件夹时仍是目录选择器");
+  assert.ok(!pick.includes("aria-haspopup"), "目录选择器不是菜单");
 
   const disabled = renderToStaticMarkup(
     createElement(
@@ -209,7 +209,7 @@ for (const lang of ["zh", "en"] as const) {
   assert.ok(
     !disabled.includes(esc(dictionaryFor("zh").workspaceChoose)) &&
       !disabled.includes(esc(dictionaryFor("zh").workspaceChange)),
-    "禁用外部目录时不出现系统选择器提示（不能退回 pickWorkspace）",
+    "禁用外部目录时不出现目录选择器提示（不能退回 pickWorkspace）",
   );
 
   // 有根目录时胶囊展开菜单的行为由 `WorkspaceMenu` 的直接渲染与源码接线覆盖；
@@ -219,7 +219,7 @@ for (const lang of ["zh", "en"] as const) {
 // 接线：三种形态对应的三个 IPC 动作，以及已有对话不会出现编辑入口
 {
   const source = readFileSync(join(process.cwd(), "src", "webview", "components", "EmptyMeta.tsx"), "utf8");
-  assert.ok(/post\(\{ type: "pickWorkspace" \}\)/.test(source), "无根目录形态仍走系统目录选择器");
+  assert.ok(/post\(\{ type: "pickWorkspace" \}\)/.test(source), "无根目录形态仍走目录选择器");
   assert.ok(
     /workspaceRootSwitch\(choice\)/.test(source) && /post\(request\)/.test(source),
     "根目录点选经 workspaceRootSwitch 发 switchRoot（同路径多 ID 时带 workspaceId）",

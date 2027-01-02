@@ -319,7 +319,7 @@ export function workspacePanelLanding(
 
 /**
  * 列表行：先列范围内的已注册工作区（主目录匹配根目录；无根时全部 DSH），再列范围内
- * **没有**任何工作区以它为主目录的 VS Code 根目录（仅本机连接，远端不显示本机未注册根）。
+ * **没有**任何工作区以它为主目录的 VS Code 根目录（仅有本机目录管理权限时显示未注册根）。
  * 注册判定看整份快照（不受搜索影响），同一路径的多个 ID 全部保留。
  */
 export function workspaceListRows(

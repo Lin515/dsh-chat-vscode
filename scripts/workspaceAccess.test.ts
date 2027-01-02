@@ -83,6 +83,10 @@ const environment = { environmentId: "env", resources: [root, extra].map(path =>
 const baseline = { type: "baseline", value: { items: [row], environments: [environment], archivedSessionIds: [], pinnedSessionIds: [] } };
 const workspace = () => controller.snapshotFor("a").workspace!;
 const management = () => workspace().management;
+// 绑定了仅含执行主机字段的测试域时，整份快照还需要其它域字段；权限断言直接取窗口的目录视图。
+const workspaceView = (controller as unknown as {
+  workspaceView(viewId?: string): NonNullable<ReturnType<typeof workspace>>;
+}).workspaceView.bind(controller);
 streams[0].onItem({ type: "baseline", value: { items: [] } });
 assert.equal(management(), undefined, "旧代没有管理能力");
 streams[0].onItem(baseline);
@@ -210,61 +214,70 @@ streams[0].onItem(baseline);
 assert.equal(management(), undefined, "旧流不能恢复管理能力");
 state.target = { kind: "external" };
 streams[1].onItem(baseline);
-assert.equal(management()!.local, false);
+assert.equal(management()!.local, true, "外部连接与扩展宿主同环境，管理本机目录不按 URL 区分");
 await openWorkspace("b");
 assert.equal(opens().at(-1)?.target, "b", "旧流失效后释放工作区面板");
 await closeWorkspace("b");
 await openWorkspace("a");
 assert.equal((await action({ kind: "pick" })).error, "stale");
-assert.equal((await action({ kind: "pick" }, "a", management()!.generation)).error, "denied");
-assert.equal((await action({ kind: "check", folders: [other] }, "a", management()!.generation)).error, "denied");
-
-// 目录管理和会话目录选择使用同一条当前连接判据。
 const epoch = management()!.generation;
 const pick = () => action({ kind: "pick" }, "a", epoch);
 const mark = (path: string, pending = true, workspaceId?: string) =>
   action({ kind: "setVscodeRootPending", path, pending, workspaceId }, "a", epoch);
+// 管理本机目录不区分 URL：合法、非法、回环与非回环外部地址都同样打开本机选择器。
+Object.assign(vscode.window, { showOpenDialog: async () => undefined });
 for (const url of [
   "invalid", "ftp://127.0.0.1", "http://localhost.example.org", "http://127.0.0.1.example.org",
   "http://127.0.0.1@example.org", "https://example.org/127.0.0.1",
+  "https://127.0.0.1:3080/dsh", "http://localhost", "http://127.0.0.2", "http://[::1]",
 ]) {
   client.baseUrl = url;
-  assert.equal(management()!.local, false, url);
-  assert.equal(workspace().canPickOther, false, url);
-  assert.equal((await pick()).error, "denied", url);
+  assert.equal(management()!.local, true, `${url}：管理本机目录不按 URL 区分`);
+  assert.equal(workspace().canPickOther, true, `${url}：可选新会话目录`);
+  const cancelledPick = await pick();
+  assert.equal(cancelledPick.error, undefined, `${url}：打开本机目录选择器`);
+  assert.equal(cancelledPick.path, undefined, `${url}：取消不返回路径`);
 }
-for (const url of ["https://127.0.0.1:3080/dsh", "http://localhost", "http://127.0.0.2", "http://[::1]"]) {
-  client.baseUrl = url;
-  assert.equal(management()!.local, true, url);
-  assert.equal(workspace().canPickOther, true, url);
-}
-client.baseUrl = "invalid";
 assert.equal(
-  (await mark(extra, true, "ws")).error,
+  (await action({ kind: "check", folders: [other] }, "a", epoch)).error,
   "denied",
-  "非本机连接不能快捷加入 VS Code",
+  "未由本页选择器选出的目录仍不能写入",
 );
-client.baseUrl = "http://127.0.0.1:3080";
+client.baseUrl = "https://example.org/127.0.0.1";
+const markedExternal = await mark(extra, true, "ws");
+assert.equal(markedExternal.error, undefined, "外部 URL 连接允许快捷加入 VS Code");
+assert.equal(markedExternal.vscodeRoot, true);
+assert.equal((await mark(extra, false, "ws")).error, undefined);
 Object.assign(vscode.workspace, { isTrusted: false });
+assert.equal(management()!.local, false, "未受信任窗口");
+assert.equal(workspace().canPickOther, true, "未受信任窗口的入口由管理权限拒绝");
 assert.equal((await pick()).error, "denied", "未受信任窗口");
 Object.assign(vscode.workspace, { isTrusted: true });
+assert.equal(management()!.local, true, "受信任窗口恢复本机目录管理权限");
 Object.assign(vscode.env, { remoteName: "ssh-remote" });
+assert.equal(management()!.local, false, "VS Code 远程窗口不能管理本机目录");
+assert.equal(workspace().canPickOther, false, "VS Code 远程窗口不开放本机目录入口");
 assert.equal((await pick()).error, "denied", "远程窗口");
 Object.assign(vscode.env, { remoteName: undefined });
+assert.equal(management()!.local, true, "本机窗口恢复本机目录管理权限");
 state.viewSessions.set("a", "session");
 state.scopes.set("session", { workingDirectoryHost: { id: "remote", cwd: root } });
+const hostView = workspaceView("a");
+assert.equal(hostView.management?.local, false, "会话另选执行主机时不能管理本机目录");
+assert.equal(hostView.canPickOther, false, "会话另选执行主机不开放本机目录入口");
 assert.equal((await pick()).error, "denied", "远端执行主机");
 state.scopes.delete("session");
 state.viewSessions.delete("a");
+assert.equal(management()!.local, true, "回到本机执行后恢复本机目录管理权限");
 
 // 单根下，新增目录既不在现有环境内也不是根，必须由该页重新选择。
 Object.assign(vscode.workspace, { workspaceFolders: roots.slice(0, 1) });
-const loopback = workspace();
-assert.equal(loopback.management!.local, true);
+const externalRoot = workspace();
+assert.equal(externalRoot.management!.local, true, "单根外部 URL 连接仍可管理本机目录");
 const initialCheck = await action({ kind: "check", folders: [root, extra] }, "a", epoch);
 assert.deepEqual(initialCheck.unavailable, []);
 const folders = [root, extra, candidate];
-assert.equal((await action({ kind: "check", folders: [other] }, "a", epoch)).error, "denied", "旧连接授权失效");
+assert.equal((await action({ kind: "check", folders: [other] }, "a", epoch)).error, "denied", "重新打开面板后未选出的目录仍需重新选择");
 assert.equal((await action({ kind: "check", folders }, "a", epoch)).error, "denied");
 Object.assign(vscode.window, { showOpenDialog: async () => [vscode.Uri.file(candidate)] });
 setInformationResponder((call) => call.items[0]);
@@ -502,7 +515,7 @@ if (process.argv.includes("--preview")) {
   state.viewSessions.delete("a");
   console.log(JSON.stringify({
     workspace: before, checked, renamed, partial, saved, after, single, multi, empty, allRoots,
-    loopback, initialCheck, picked, rechecked, updated, marked, undone,
+    externalRoot, initialCheck, picked, rechecked, updated, marked, undone,
   }));
 }
 stopMembership.dispose();

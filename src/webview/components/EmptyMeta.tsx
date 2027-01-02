@@ -24,8 +24,8 @@ import { Popover } from "./primitives";
  * 已有历史但尚未锁定预设时，输入区复用同一枚预设胶囊。
  *
  * 工作目录行在空会话页才可改：打开着文件夹时把工作区根目录作为预设列出，
- * 并允许（宿主没禁用时）选一个工作区外目录；没有根目录列表的老宿主仍走原来的
- * 系统目录选择器。已有对话不会再渲染这里——目录是创建时定下的事实，扩展没有
+ * 并允许（宿主没禁用时）选一个工作区外目录；没有根目录列表的老宿主仍走目录
+ * 选择器。已有对话不会再渲染这里——目录是创建时定下的事实，扩展没有
  * 可用的接口改它；悬停会话标题可查看执行目录与主机信息。
  *
  * `workspace` / `agentPresets` 的可见性判据都在宿主侧定死（`ChatState` 的字段注释）：
@@ -80,8 +80,8 @@ function PathText({ path }: { path: string }) {
  * - **打开着文件夹**：胶囊可点，菜单列出全部根目录（当前那个打勾）与「选择其他
  *   文件夹…」（`canPickOther` 明确为 false 时不显示）；点根目录发 `switchRoot`，
  *   点其他文件夹发 `pickOtherRoot`；
- * - **可改**（没打开文件夹、选过或没选过）：沿用空态页原来的系统目录选择器
- *   （`pickWorkspace`），没选过时显示「未选择工作区」；
+ * - **可改**（没打开文件夹、选过或没选过）：沿用目录选择器（`pickWorkspace`），
+ *   没选过时显示「未选择工作区」；
  * - **老宿主 / 跟随 VS Code**：静态文字，悬停说明它跟着 VS Code。
  *
  * 判据由宿主下发（`WorkspaceView.roots` / `locked` / `canPickOther`）而不是界面
@@ -128,7 +128,7 @@ function WorkspaceChip({
   }
 
   if (view.mode === "disabled") {
-    // 宿主明确禁用外部目录：仍显示当前值，但不给任何选择入口（系统选择器也是外部目录）
+    // 宿主明确禁用外部目录：仍显示当前值，但不给任何选择入口
     return (
       <span className="meta-chip is-static" title={texts.workspacePickDisabled}>
         {body}
@@ -179,8 +179,8 @@ function WorkspaceChip({
  * 工作目录菜单：当前值先说清，再列可选项。
  *
  * 根目录用去重短名（`shortDirectoryLabels`），完整路径挂在 `title` 上；当前目录
- * 是工作区外目录时，在根目录上方单独列一条已选中行——用户点过「选择其他文件夹…」
- * 之后要能看出现在落在哪，而不是一列根目录里一个都没勾。
+ * 是工作区外目录时，在根目录上方单独列一条已选中行——
+ * 用户点过「选择其他文件夹…」之后要能看出现在落在哪，而不是一列根目录里一个都没勾。
  */
 export function WorkspaceMenu({
   view,
@@ -196,7 +196,10 @@ export function WorkspaceMenu({
 }) {
   const texts = useTexts();
   const choices = workspaceRootChoices(view, management);
-  const current = currentManagedWorkspace(management, view.path);
+  // 根外会话没有明确归属时，不能把路径恰好相同的工作区当成当前工作区。
+  const current = view.currentInRoots
+    ? currentManagedWorkspace(management, view.path)
+    : explicitManagedWorkspace(management, view.path);
   const canManage = current ? workspaceInScope(current, view.roots) : view.currentInRoots;
   const choose = (choice: (typeof choices)[number]) => {
     onClose();

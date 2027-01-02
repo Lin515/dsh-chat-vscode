@@ -36,7 +36,7 @@ process.on("unhandledRejection", (error) => {
 
 const { ChatController } = await import("../src/dsh/controller");
 // 与 controller 同一个模块实例（同一次 esbuild 打包 + alias），所以下面替换
-// `workspaceFolders` / `showOpenDialog` 能被 controller 看到。
+// `workspaceFolders`、安装 VS Code 选择器应答都能被 controller 看到。
 const vscode = await import("vscode");
 
 const DIR_A = "C:\\work\\alpha";
@@ -240,25 +240,20 @@ function stubFolder(path: string | undefined) {
   };
 }
 
-/** 装一次系统目录选择器（按顺序吐出「用户选择」）。 */
+/** 模拟 VS Code 文件夹选择器，undefined 表示取消。 */
 function stubDialog(answers: (string | undefined)[]) {
   const dialogs: string[] = [];
   const original = vscode.window.showOpenDialog;
   let at = 0;
-  (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => {
-    const answer = answers[Math.min(at, answers.length - 1)];
-    at += 1;
-    if (answer === undefined) {
-      dialogs.push("cancel");
-      return undefined;
-    }
-    dialogs.push(answer);
-    return [{ fsPath: answer }];
+  vscode.window.showOpenDialog = async () => {
+    const answer = answers[Math.min(at++, answers.length - 1)];
+    dialogs.push(answer ?? "cancel");
+    return answer === undefined ? undefined : [vscode.Uri.file(answer)];
   };
   return {
     dialogs,
     restore() {
-      (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = original;
+      vscode.window.showOpenDialog = original;
     },
   };
 }

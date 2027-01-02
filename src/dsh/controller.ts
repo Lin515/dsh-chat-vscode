@@ -3284,8 +3284,7 @@ export class ChatController implements vscode.Disposable {
 
   /** 未连接时允许预选目录；远程窗口的客户端选择器不能代表扩展宿主。 */
   private canPickOtherRoot(viewId?: string): boolean {
-    return !vscode.env.remoteName && !this.scopeOfView(viewId)?.workingDirectoryHost &&
-      (!this.client || this.hasLocalDsh());
+    return !vscode.env.remoteName && !this.scopeOfView(viewId)?.workingDirectoryHost;
   }
 
   private readonly isLocalDirectory = isLocalDirectory;
@@ -3464,8 +3463,6 @@ export class ChatController implements vscode.Disposable {
       ...extra,
       path: path ? upperDriveLetter(path) : "",
       locked: false,
-      // 没有工作区根可列；旧路径 `pickWorkspace` 负责选目录（见 `ipc.ts`）。
-      // 远端窗口同样禁用：系统选择器给的是客户端本机路径，不是执行世界目录。
       canPickOther: this.canPickOtherRoot(viewId),
     };
   }
@@ -9315,8 +9312,41 @@ export class ChatController implements vscode.Disposable {
     return Boolean(vscode.workspace.workspaceFolders?.[0] ?? this.newSessionCwd);
   }
 
+  /** 在 VS Code 选择工作目录；对话框和目录检查返回后复核连接、窗口动作、根与权限。 */
+  private async chooseWorkspacePath(
+    action: { viewId: string; epoch: number | undefined },
+    explicit: boolean,
+  ): Promise<string | undefined> {
+    const client = this.client;
+    const connection = this.connection;
+    const generation = this.workspaceGeneration;
+    const hadRoots = Boolean(vscode.workspace.workspaceFolders?.[0]);
+    if (client && connection !== "connected") return undefined;
+    const current = () => !this.disposed && this.client === client && this.connection === connection &&
+      this.workspaceGeneration === generation && this.viewActionIsCurrent(action) &&
+      this.liveViewIds().includes(action.viewId) && this.canPickOtherRoot(action.viewId) &&
+      (!explicit || this.canChangeRoot(action.viewId)) &&
+      Boolean(vscode.workspace.workspaceFolders?.[0]) === hadRoots;
+    const uris = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      title: vscode.l10n.t("Select the working directory for new sessions"),
+      openLabel: vscode.l10n.t("Use This Folder"),
+    });
+    const uri = uris?.[0];
+    if (!uri || uri.scheme !== "file") return undefined;
+    const picked = uri.fsPath;
+    if (!picked || !current()) return undefined;
+    if (!(await this.isLocalDirectory(picked))) {
+      this.log(`[workspace] 选中的目录不可用，保持原目录：${picked}`);
+      return undefined;
+    }
+    return current() ? picked : undefined;
+  }
+
   /**
-   * 空态页上改工作目录：弹系统目录选择器并记下来，然后把窗口落到**新目录**那条壳上。
+   * 空态页上改工作目录：取一个新目录并记下来，然后把窗口落到**新目录**那条壳上。
    *
    * 用户 2026-10-10 口径：**这个目录必须能反复更改**。所以这一下**每次都弹**选择框
    * （见 `askWorkspaceDir`），与「有没有选过目录」无关；选中的目录由
@@ -9412,7 +9442,8 @@ export class ChatController implements vscode.Disposable {
         : boundRow !== undefined && normalizePath(boundRow.cwd) === normalizePath(chosenPath));
     // 同路径也可以切到另一个工作区：路径相同但身份不同时必须继续，不能提前返回。
     const sameWorkspace = !managed || currentWorkspaceId === chosenWorkspaceId;
-    if (current && normalizePath(current) === normalizePath(chosenPath) && sameWorkspace && boundMatches) return;
+    if (currentChoice?.kind === "root" && current && normalizePath(current) === normalizePath(chosenPath) &&
+        sameWorkspace && boundMatches) return;
     // 一次点击 = 一次窗口动作：紧跟着的第一次发送 / 打开会话 / 再切根都会让这次落壳作废
     const action = this.beginViewAction(viewId);
     // **先同步换根**（界面上那一帧也立刻发）：后面所有 await 都只按新根走，另一个窗口
@@ -9432,61 +9463,31 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 「选择其他文件夹…」：弹系统文件夹选择器，选一个**不一定在工作区里**的目录作为新会话的落脚点。
+   * 「选择其他文件夹…」：通过 VS Code 目录选择器选一个**不一定在工作区里**的目录作为新会话的落脚点。
    *
-   * 选中的恰好是工作区里的某个根 → 等同 `switchRoot`；否则记成**这个窗口**的工作区外目录
+   * 本机选中的恰好是工作区里的某个根 → 等同 `switchRoot`；否则记成**这个窗口**的工作区外目录
    * （只在当前扩展宿主里有效、不注册成工作区）。用户取消 → 什么都不做。只对空白会话 /
-   * 没有会话的窗口有效；对话框返回时窗口若已经被关闭、或又发生了别的动作，这次选择整条作废。
-   *
-   * 远端窗口明确禁用：系统选择器给出的是客户端本机路径，不能当成执行世界的目录
-   * （见 `canPickOtherRoot`）。
+   * 没有会话的窗口有效；选择返回时窗口若已经被关闭、或又发生了别的动作，这次选择整条作废。
    */
   private async pickOtherRoot(viewId: string): Promise<void> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (!folders.length || !this.canChangeRoot(viewId)) return;
     if (!this.canPickOtherRoot(viewId)) return;
-    // 弹框前占号：对话框是异步的，期间发送 / 打开会话 / 关窗都让这次选择作废
+    // 选择前占号：选择是异步的，期间发送 / 打开会话 / 关窗都让这次选择作废
     const action = this.beginViewAction(viewId);
-    const picked = await vscode.window.showOpenDialog({
-      canSelectFiles: false,
-      canSelectFolders: true,
-      canSelectMany: false,
-      title: vscode.l10n.t("Select the working directory for new sessions"),
-      openLabel: vscode.l10n.t("Use This Folder"),
-    });
-    const pickedUri = picked?.[0];
-    const path = pickedUri?.fsPath;
-    if (!path || !this.canPickOtherRoot(viewId)) return;
-    // 选的时候窗口可能已经变了（对话框是异步的）：动作代号 + 存活 + 可换根三道都再核一次
-    if (!this.viewActionIsCurrent(action) || !this.liveViewIds().includes(viewId) || !this.canChangeRoot(viewId)) {
-      this.log(`[workspace] 窗口=${viewId} 在选目录期间又发生了别的动作，这次选择作废`);
-      return;
-    }
-    if (pickedUri?.scheme && pickedUri.scheme !== "file") {
-      this.log(`[workspace] 目录选择器返回了非本地 scheme（${pickedUri.scheme}），拒绝当作新会话根`);
-      return;
-    }
-    // **按对话框返回时的 roots 分流**：等待期间工作区可能已经换了文件夹 / 整个关掉
+    const path = await this.chooseWorkspacePath(action, true);
+    if (!path) return;
+    // 等待期间工作区可能已经换了文件夹 / 整个关掉，窗口动作也可能已经换人。
     const currentFolders = vscode.workspace.workspaceFolders ?? [];
     if (!currentFolders.length) return;
+    if (!this.canPickOtherRoot(viewId) || !this.viewActionIsCurrent(action) ||
+        !this.liveViewIds().includes(viewId) || !this.canChangeRoot(viewId)) return;
     if (currentFolders.some((folder) => normalizePath(folder.uri.fsPath) === normalizePath(path))) {
       await this.switchRoot(viewId, path);
       return;
     }
-    const current = this.rootPath(viewId);
-    if (current && normalizePath(current) === normalizePath(path)) return;
-    if (!(await this.isLocalDirectory(path))) {
-      this.log(`[workspace] 选中的目录不可用，拒绝作为新会话根：${path}`);
-      return;
-    }
-    if (!this.canPickOtherRoot(viewId) || !this.viewActionIsCurrent(action) ||
-        !this.liveViewIds().includes(viewId) || !this.canChangeRoot(viewId)) return;
-    const latestFolders = vscode.workspace.workspaceFolders ?? [];
-    if (!latestFolders.length) return;
-    if (latestFolders.some((folder) => normalizePath(folder.uri.fsPath) === normalizePath(path))) {
-      await this.switchRoot(viewId, path);
-      return;
-    }
+    const choice = this.viewRootChoices.get(viewId);
+    if (choice?.kind === "outside" && normalizePath(choice.path) === normalizePath(path)) return;
     this.viewRootChoices.set(viewId, { kind: "outside", path });
     await this.afterRootChanged(viewId, action);
   }
@@ -9545,7 +9546,7 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
-   * 弹一次系统目录选择器，选中就记下来并推一帧（**只有打开着文件夹时才不弹**）。
+   * 取一次新会话目录，选中就记下来并推一帧（**只有打开着文件夹时才不取**）。
    *
    * 两个入口共用，但**要不要问**由调用方定：
    *
@@ -9567,39 +9568,16 @@ export class ChatController implements vscode.Disposable {
   ): Promise<boolean> {
     if (vscode.workspace.workspaceFolders?.[0]) return !explicit;
     if (!this.canPickOtherRoot(action.viewId)) return false;
-    const picked = await vscode.window.showOpenDialog({
-      canSelectFiles: false,
-      canSelectFolders: true,
-      canSelectMany: false,
-      title: vscode.l10n.t("Select the working directory for new sessions"),
-      openLabel: vscode.l10n.t("Use This Folder"),
-    });
-    // 对话框是异步的：期间用户又发了消息 / 换了根 / 关了窗，这次选择不许再落进状态
-    if (!this.viewActionIsCurrent(action) || !this.liveViewIds().includes(action.viewId) ||
-        (explicit && !this.canChangeRoot(action.viewId))) {
+    const picked = await this.chooseWorkspacePath(action, explicit);
+    if (!picked) return false;
+    // 选址是异步的：期间打开文件夹、换了动作或失去权限都不再落进状态。
+    if (vscode.workspace.workspaceFolders?.[0]) return !explicit;
+    if (!this.canPickOtherRoot(action.viewId) || !this.viewActionIsCurrent(action) ||
+        !this.liveViewIds().includes(action.viewId) || (explicit && !this.canChangeRoot(action.viewId))) {
       this.log(`[workspace] 窗口=${action.viewId} 在选目录期间又发生了别的动作，这次选择作废`);
       return false;
     }
-    if (vscode.workspace.workspaceFolders?.[0]) return !explicit;
-    const pickedUri = picked?.[0];
-    const path = pickedUri?.fsPath;
-    if (!path || !this.canPickOtherRoot(action.viewId)) return false;
-    if (pickedUri?.scheme && pickedUri.scheme !== "file") {
-      this.log(`[workspace] 目录选择器返回了非本地 scheme（${pickedUri.scheme}），拒绝当作工作目录`);
-      return false;
-    }
-    if (!(await this.isLocalDirectory(path))) {
-      this.log(`[workspace] 选中的目录不可用，保持原目录：${path}`);
-      return false;
-    }
-    // 等待目录检查时，连接、窗口动作和工作区都可能改变。
-    if (!this.canPickOtherRoot(action.viewId) || !this.viewActionIsCurrent(action) ||
-        !this.liveViewIds().includes(action.viewId) || (explicit && !this.canChangeRoot(action.viewId))) {
-      this.log(`[workspace] 窗口=${action.viewId} 在目录检查期间发生变化，这次选择作废`);
-      return false;
-    }
-    if (vscode.workspace.workspaceFolders?.[0]) return !explicit;
-    this.newSessionCwd = path;
+    this.newSessionCwd = picked;
     this.selection.refresh();
     if (explicit) this.detachStaleBlank(action.viewId);
     // 目录变了：空态页那行目录与这个窗口的历史列表（没有打开文件夹时按选定目录收窄，

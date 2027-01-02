@@ -77,6 +77,10 @@ export class WorkspaceAccess {
     return taken;
   }
 
+  /**
+   * `local` 由控制器按当前窗口与页面计算（受信任窗口、客户端存在且未另选执行主机），
+   * 不按连接 URL 区分；它只决定本机目录操作资格，目录是否可用由本机路径检查与 DSH 裁决。
+   */
   async run(
     request: WorkspaceRequest,
     manager: WorkspaceManager,
@@ -176,7 +180,8 @@ export class WorkspaceAccess {
         if (!Array.isArray(folders) || !folders.length || folders.some(path => typeof path !== "string" || !path)) {
           return { ...reply, error: "invalid" };
         }
-        // 已有 DSH 目录可在远端保留，但不能借此消费切换执行主机前的本机追加授权。
+        // 非本机环境（VS Code 远程窗口或会话另选执行主机）仍可保留已有 DSH 目录，
+        // 但不能借此消费本机追加授权或加入新的本机目录。
         if (operation.kind === "save" && operation.vscodeRoots !== undefined) {
           const roots = operation.vscodeRoots;
           if (!Array.isArray(roots) || roots.some(path => typeof path !== "string" || !folders.includes(path))) {

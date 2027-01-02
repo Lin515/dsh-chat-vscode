@@ -1008,10 +1008,9 @@ for (const declined of [false, true]) {
   const h = makeHarness({ folders: [], rows: [blank("grouped-blank", picked)], views: ["one"] });
   h.c.target = { kind: "internal" };
   h.c.workspaceStreamFailed = true;
-  const originalDialog = vscode.window.showOpenDialog;
-  (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => [
-    { fsPath: picked, scheme: "file" },
-  ];
+  const window = vscode.window as unknown as { showOpenDialog: unknown };
+  const originalDialog = window.showOpenDialog;
+  window.showOpenDialog = async () => [{ fsPath: picked, scheme: "file" }];
   try {
     const pending = h.c.ensureSession("one", { start: true, askDir: true, target: null });
     await waitFor(() => h.client.workspaceStreams.length === 1, "选目录后没有重开失败的工作区流");
@@ -1032,7 +1031,7 @@ for (const declined of [false, true]) {
     assert.equal(created?.target.cwd, picked);
     assert.equal(created?.target.workspaceId, undefined, "未分组目录不按工作区 ID 创建");
   } finally {
-    (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = originalDialog;
+    window.showOpenDialog = originalDialog;
     rmSync(picked, { recursive: true, force: true });
   }
   console.log("  无根首次发送：选目录后重开失败流并等基线，不按 cwd 复用 ✓");

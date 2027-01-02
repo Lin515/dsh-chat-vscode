@@ -93,11 +93,12 @@ export function workspaceRootChoices(
   management?: WorkspaceManagement,
 ): WorkspaceRootChoice[] {
   const labels = shortDirectoryLabels(view.roots);
+  const currentRootKey = view.current ? directoryPathKey(view.current.path) : undefined;
   const choices: WorkspaceRootChoice[] = [];
   view.roots.forEach((root, index) => {
     const key = directoryPathKey(root.path);
     const rootLabel = labels.get(key) ?? root.name ?? root.path;
-    const pathCurrent = key === directoryPathKey(view.path);
+    const pathCurrent = currentRootKey !== undefined && key === currentRootKey;
     const candidates = managedWorkspacesAtPath(management, root.path);
     if (!management || candidates.length === 0) {
       choices.push({

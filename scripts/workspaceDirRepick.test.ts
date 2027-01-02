@@ -15,13 +15,15 @@
  *    那条壳上——界面上写着新目录，会话的 cwd 却还是旧的。目录是**会话的创建事实**
  *    （服务端没有改 cwd 的 API），所以换目录只能换一条壳（见 `rebindWorkspaceDir`）。
  *
- * 钉住五件事：
+ * 钉住六件事：
  * 1. 没打开文件夹时，点那枚胶囊**每次都弹**选择框（第二次、第三次都弹）；
  * 2. 换目录后窗口落到**新目录**那条空壳上（没有就建），旧壳留在服务端不复用；
  * 3. 之后发消息真的发给新目录那条会话（用户报的「还没有真实创建会话」）；
  * 4. 真·工作区（VS Code 打开着文件夹）仍然是锁定口径：不弹框、界面不可改；
  *    已经说过话的会话不因换目录被改写（cwd 是创建事实）；
  * 5. 选中目录不存在或检查期间动作失效时，保持原目录。
+ * 6. 所有连接（含外部 HTTP(S) URL）都只弹 VS Code 系统目录选择器并检查本机目录
+ *    存在性；尚未连接相同，已有客户端断线重连期间不开选择器。
  *
  * vscode 依赖由 esbuild.scripts.mjs 的 alias 指到 `vscodeTestStub.ts`（离线、无网络、
  * 无 token、亚秒级）。
@@ -184,6 +186,7 @@ interface ControllerInternals {
   connection: string;
   sessions: { id: string; cwd: string; blank?: boolean }[];
   viewSessions: Map<string, string>;
+  viewRootChoices: Map<string, { kind: string; path: string }>;
   newSessionCwd?: string;
   isLocalDirectory(path: string): Promise<boolean>;
   /** 「提交在飞」名额：> 0 时 `canChangeRoot` 为假（见 controller 的 `pendingSends`）。 */
@@ -192,9 +195,12 @@ interface ControllerInternals {
   handle(message: Record<string, unknown>, viewId: string): Promise<void>;
   bindViewToSession(viewId: string, sessionId: string, scope: unknown): void;
   unbindView(viewId: string): void;
+  adoptClient(client: unknown): void;
+  setConnection(state: string, detail?: string, reconnectingSameClient?: boolean): void;
+  ensureConnected(options?: { start?: boolean }): Promise<void>;
 }
 
-function makeHarness(options: { dir?: string } = {}): Harness {
+function makeHarness(options: { dir?: string; remote?: boolean; connected?: boolean } = {}): Harness {
   const controller = new ChatController(
     fakeServer() as never,
     () => undefined,
@@ -217,15 +223,18 @@ function makeHarness(options: { dir?: string } = {}): Harness {
   };
   if (options.dir !== undefined) c.newSessionCwd = options.dir;
   const client = fakeClient();
-  Object.assign(c, { client, target: { kind: "internal" } });
-  c.connection = "connected";
+  if (options.remote) Object.assign(client, { baseUrl: "https://remote.example" });
+  if (options.connected !== false) {
+    Object.assign(c, { client, target: { kind: options.remote ? "external" : "internal" } });
+    c.connection = "connected";
+  }
   return { c, client, frames, binds };
 }
 
-/** 装一次系统目录选择器：按顺序吐出给定的「用户选择」，同时记账弹了几次。 */
+/** 装一次 VS Code 系统目录选择器：按顺序吐出给定的「用户选择」，同时记账调用了几次。 */
 function stubDialog(answers: (string | undefined)[]) {
   const dialogs: string[] = [];
-  const original = vscode.window.showOpenDialog;
+  const original = (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog;
   let at = 0;
   (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => {
     const answer = answers[Math.min(at, answers.length - 1)];
@@ -235,7 +244,7 @@ function stubDialog(answers: (string | undefined)[]) {
       return undefined;
     }
     dialogs.push(answer);
-    return [{ fsPath: answer }];
+    return [{ fsPath: answer, scheme: "file" }];
   };
   return {
     dialogs,
@@ -292,11 +301,19 @@ async function sendMessage(c: ControllerInternals, viewId: string, text: string)
 }
 
 /** 最近一帧 `workspace`（全局 patch 里那一个字段）。 */
-function lastWorkspace(frames: Captured[]): { path?: string; locked?: boolean } | undefined {
+function lastWorkspace(frames: Captured[]): {
+  path?: string;
+  locked?: boolean;
+  canPickOther?: boolean;
+  roots?: { path: string; name: string }[];
+  outside?: boolean;
+} | undefined {
   for (let i = frames.length - 1; i >= 0; i -= 1) {
     const frame = frames[i].frame;
     if (frame.type !== "patch") continue;
-    const workspace = (frame.patch as { workspace?: { path?: string; locked?: boolean } }).workspace;
+    const workspace = (frame.patch as {
+      workspace?: { path?: string; locked?: boolean; canPickOther?: boolean; roots?: { path: string; name: string }[]; outside?: boolean };
+    }).workspace;
     if (workspace) return workspace;
   }
   return undefined;
@@ -636,8 +653,8 @@ console.log("workspaceDirRepick: 空态页的目录胶囊能反复改目录（�
   }
 }
 
-// ---------- 十一、等待目录检查时有新动作或切到非回环连接：这次选择作废 ----------
-for (const change of ["newSession", "remote"]) {
+// ---------- 十一、等待目录检查时有新动作：这次选择作废 ----------
+{
   const dialog = stubDialog([DIR_B]);
   try {
     const { c, client } = makeHarness();
@@ -646,20 +663,188 @@ for (const change of ["newSession", "remote"]) {
     try {
       const picking = clickChip(c, "v1");
       await gate.entered;
-      if (change === "newSession") {
-        await c.handle({ type: "newSession" }, "v1");
-      } else {
-        Object.assign(c, { target: { kind: "external" }, client: { ...client, baseUrl: "https://remote.example" } });
-      }
+      await c.handle({ type: "newSession" }, "v1");
       gate.release(true);
       await picking;
-      assert.strictEqual(c.newSessionCwd, undefined, `${change}：这次选择作废，不记目录`);
+      assert.strictEqual(c.newSessionCwd, undefined, "newSession：这次选择作废，不记目录");
       assert.deepStrictEqual(client.rows, [], "作废的选择不建会话");
     } finally {
       gate.restore();
     }
   } finally {
     dialog.restore();
+  }
+}
+
+// ---------- 十一b、等待本机选择期间换线：迟到的目录不再落地 ----------
+{
+  const window = vscode.window as unknown as { showOpenDialog: unknown };
+  const originalDialog = window.showOpenDialog;
+  let entered!: () => void;
+  const atDialog = new Promise<void>((resolve) => { entered = resolve; });
+  let settle!: (value: unknown) => void;
+  window.showOpenDialog = () => {
+    entered();
+    return new Promise((resolve) => { settle = resolve; });
+  };
+  try {
+    const { c, client } = makeHarness();
+    c.bindView("v1");
+    const picking = clickChip(c, "v1");
+    await atDialog;
+    Object.assign(c, { target: { kind: "external" }, client: { ...client, baseUrl: "https://remote.example" } });
+    settle([{ fsPath: DIR_B, scheme: "file" }]);
+    await picking;
+    assert.strictEqual(c.newSessionCwd, undefined, "换线后迟到的本机路径不记作新会话目录");
+    assert.deepStrictEqual(client.rows, [], "换线后迟到的选择不建会话");
+  } finally {
+    window.showOpenDialog = originalDialog;
+  }
+}
+
+// ---------- 十一c、外部 URL 的无根窗口：同样用系统选择器与本机可达检查 ----------
+{
+  const folder = stubFolder(undefined);
+  const dialog = stubDialog([DIR_A, undefined, DIR_B]);
+  try {
+    const { c, client, frames } = makeHarness({ remote: true });
+    c.bindView("v1");
+    let localChecks = 0;
+    const originalCheck = c.isLocalDirectory;
+    c.isLocalDirectory = async (path) => {
+      localChecks += 1;
+      return originalCheck(path);
+    };
+
+    await clickChip(c, "v1");
+    const first = c.viewSessions.get("v1");
+    assert.strictEqual(c.newSessionCwd, DIR_A, "外部连接选中的本机目录成为无根窗口的新会话目录");
+    assert.strictEqual(cwdOf(client, first), DIR_A, "本机目录沿 session/create 的 cwd 落壳");
+    assert.ok(!client.calls.includes("directoryPicker/pick"), "不再调用 DSH 目录选择器");
+    assert.ok(!client.calls.includes("directoryPicker/list"), "不再调用 DSH 目录浏览");
+    assert.ok(!client.calls.includes("workspace/create"), "无根外选目录不注册成服务端工作区");
+    assert.strictEqual(localChecks, 1, "外部连接也检查目录在本机存在");
+    assert.deepStrictEqual(
+      lastWorkspace(frames),
+      { path: DIR_A, locked: false, canPickOther: true },
+      "无根窗口的目录提示跟随所选目录",
+    );
+
+    const rowsBefore = client.rows.length;
+    await clickChip(c, "v1");
+    assert.strictEqual(c.newSessionCwd, DIR_A, "取消选择保持原目录");
+    assert.strictEqual(client.rows.length, rowsBefore, "取消选择不建新会话");
+
+    await clickChip(c, "v1");
+    assert.strictEqual(c.newSessionCwd, DIR_B, "再次选择可以换到新目录");
+    const third = c.viewSessions.get("v1");
+    assert.notStrictEqual(third, first, "换目录后落到新目录的空壳");
+    assert.strictEqual(cwdOf(client, third), DIR_B, "重新选择的目录落到新壳");
+    assert.strictEqual(dialog.dialogs.length, 3, "每次都弹系统选择器");
+    assert.strictEqual(localChecks, 2, "取消不检查目录；选中后才检查存在性");
+  } finally {
+    dialog.restore();
+    folder.restore();
+  }
+}
+
+// ---------- 十一d、外部 URL 有根：选中已打开的根走 switchRoot，其他目录是工作区外目录 ----------
+{
+  const dirRootB = mkdtempSync(join(tmpdir(), "dsh-chat-root-b-"));
+  const outside = mkdtempSync(join(tmpdir(), "dsh-chat-outside-url-"));
+  const workspace = vscode.workspace as unknown as { workspaceFolders: unknown };
+  const originalFolders = workspace.workspaceFolders;
+  workspace.workspaceFolders = [{ uri: { fsPath: DIR_A } }, { uri: { fsPath: dirRootB } }];
+  const dialog = stubDialog([dirRootB, outside]);
+  try {
+    const { c, client, frames } = makeHarness({ remote: true });
+    c.bindView("v1");
+    let localChecks = 0;
+    const originalCheck = c.isLocalDirectory;
+    c.isLocalDirectory = async (path) => {
+      localChecks += 1;
+      return originalCheck(path);
+    };
+
+    await c.handle({ type: "pickOtherRoot" }, "v1");
+    assert.strictEqual(cwdOf(client, c.viewSessions.get("v1")), dirRootB, "选到已打开的根时按根落壳");
+    assert.deepStrictEqual(c.viewRootChoices.get("v1"), { kind: "root", path: dirRootB }, "选到已打开的根走 switchRoot 而不是工作区外目录");
+    assert.strictEqual(localChecks, 1, "外部连接也检查本机存在性");
+    assert.deepStrictEqual(client.workspaces, [dirRootB], "已打开的根按原口径注册");
+
+    await c.handle({ type: "pickOtherRoot" }, "v1");
+    assert.strictEqual(cwdOf(client, c.viewSessions.get("v1")), outside, "其他本地目录按 cwd 落壳");
+    assert.deepStrictEqual(c.viewRootChoices.get("v1"), { kind: "outside", path: outside }, "根外目录不延续根选择身份");
+    assert.deepStrictEqual(client.workspaces, [dirRootB], "根外目录不注册成工作区");
+    assert.strictEqual((lastWorkspace(frames) as { path?: string }).path, outside);
+    assert.ok(!("outside" in (lastWorkspace(frames) ?? {})), "不同名根外目录不标 outside");
+    assert.strictEqual(localChecks, 2, "两次选择都检查了本机可达性");
+  } finally {
+    dialog.restore();
+    workspace.workspaceFolders = originalFolders;
+    rmSync(dirRootB, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+}
+
+// ---------- 十一e、外部 URL 选中的路径在本机不存在：拒绝，保持原目录 ----------
+{
+  const folder = stubFolder(undefined);
+  const missing = join(tmpdir(), `dsh-chat-missing-external-${process.pid}-${Date.now()}`);
+  const dialog = stubDialog([DIR_A, missing]);
+  try {
+    const { c, client, frames } = makeHarness({ remote: true });
+    c.bindView("v1");
+    await clickChip(c, "v1");
+    const shell = c.viewSessions.get("v1");
+    const rowsBefore = client.rows.length;
+    frames.length = 0;
+    await clickChip(c, "v1");
+    assert.strictEqual(c.newSessionCwd, DIR_A, "外部 URL 选中的本机不存在目录被拒绝，保持原目录");
+    assert.strictEqual(c.viewSessions.get("v1"), shell, "窗口不因被拒绝的目录换壳");
+    assert.strictEqual(client.rows.length, rowsBefore, "被拒绝的目录不建会话");
+    assert.strictEqual(lastWorkspace(frames), undefined, "被拒绝的目录不改工作目录投影");
+    assert.strictEqual(dialog.dialogs.length, 2, "被拒绝的目录也经过系统选择器");
+  } finally {
+    dialog.restore();
+    folder.restore();
+  }
+}
+
+// ---------- 十一h、预选：尚未连接仍用 VS Code 本机选择器；已有客户端断线重连中不开选择器 ----------
+{
+  const folder = stubFolder(undefined);
+  const originalDialog = vscode.window.showOpenDialog;
+  let nativeCalls = 0;
+  (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => {
+    nativeCalls += 1;
+    return [{ fsPath: DIR_A, scheme: "file" }];
+  };
+  try {
+    const { c, client } = makeHarness({ connected: false });
+    c.bindView("v1");
+    let localChecks = 0;
+    c.isLocalDirectory = async () => {
+      localChecks += 1;
+      return true;
+    };
+    c.ensureConnected = async () => undefined;
+    await clickChip(c, "v1");
+    assert.strictEqual(nativeCalls, 1, "尚未连接时保留 VS Code 本机目录选择器");
+    assert.strictEqual(localChecks, 1, "连接前的本机路径仍检查存在性");
+    assert.strictEqual(c.newSessionCwd, DIR_A, "连接前选中的本机目录保留为预选");
+    assert.deepStrictEqual(client.calls, [], "没有连接时不发目录相关 RPC");
+
+    const reconnecting = makeHarness();
+    reconnecting.c.bindView("v1");
+    reconnecting.c.connection = "disconnected";
+    await clickChip(reconnecting.c, "v1");
+    assert.strictEqual(nativeCalls, 1, "已有客户端断线重连中不打开本机选择器");
+    assert.strictEqual(reconnecting.c.newSessionCwd, undefined, "重连中不记本机选择的目录");
+    assert.deepStrictEqual(reconnecting.client.calls, [], "重连中不发目录相关 RPC");
+  } finally {
+    (vscode.window as unknown as { showOpenDialog: unknown }).showOpenDialog = originalDialog;
+    folder.restore();
   }
 }
 

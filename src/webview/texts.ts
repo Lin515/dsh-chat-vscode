@@ -86,9 +86,9 @@ export interface Texts {
 
   emptyHint: string;
 
-  /** 空态页：点目录那一行的 title（可以改，点了弹系统目录选择器）。 */
+  /** 空态页：点目录那一行的 title（可以改，点了打开目录选择器）。 */
   workspaceChange: string;
-  /** 空态页：还没选过目录时的 title（点了弹系统目录选择器）。 */
+  /** 空态页：还没选过目录时的 title（点了打开目录选择器）。 */
   workspaceChoose: string;
   workspaceChooseIdentity: string;
   /** 空态页：没打开文件夹也没选目录时的占位文案。 */

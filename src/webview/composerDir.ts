@@ -7,15 +7,14 @@ import { basenameWorkspacePath, directoryPathKey } from "../shared/workspacePath
  * 目录只在这里改：输入栏不再常驻目录胶囊——已有对话的目录是创建事实，没有可改的入口；
  * 空会话页才是「这条会话将落在哪」真正有用的地方（与 agent 预设同一句理由）。
  *
- * 三种形态：
+ * 四种形态：
  * - `roots`：VS Code 打开着文件夹（`roots` 非空）。列出全部根目录作为新会话的预设；
  *   `canPickOther` 不为 false 时再给「选择其他文件夹…」（工作区外目录）；
- * - `pick`：没有打开文件夹、也没选过目录，或用户选过一个可改目录——沿用原来的
- *   系统目录选择器（`pickWorkspace`）；
+ * - `pick`：没有打开文件夹，直接请求宿主选目录（`pickWorkspace`）；
  * - `locked`：老宿主只给了 `locked` 与 `path`（没有根目录列表）——跟随 VS Code，
  *   静态只读，与旧界面一致；
  * - `disabled`：宿主明确禁用外部目录（`canPickOther === false`）且没有根目录列表。
- *   此时系统选择器同样只能给出工作区外目录，不能退回去发 `pickWorkspace`。
+ *   此时不给目录选择入口，不能退回去发 `pickWorkspace`。
  */
 
 export type WorkspaceDirMode = "roots" | "pick" | "locked" | "disabled";
@@ -78,8 +77,7 @@ export function workspaceDirView(workspace?: WorkspaceView): WorkspaceDirView | 
     roots,
     current: path ? { path, name: name || path } : undefined,
     currentInRoots: false,
-    // 老宿主（没有 `canPickOther`）保持原来的系统选择器；明确 false 时连它也不能用
-    // （宿主禁用外部目录的理由通常同样适用于系统选择器给出的本地路径）。
+    // 老宿主（没有 `canPickOther`）保持原来的目录选择器；明确 false 时不给选择入口。
     mode: workspace.locked ? "locked" : workspace.canPickOther === false ? "disabled" : "pick",
     canPickOther: false,
   };
