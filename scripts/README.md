@@ -128,6 +128,7 @@
 - [mathView.test.ts](<mathView.test.ts>) — MathView / 正文接线的 SSR 与 display 所有权：四定界符、金额、未闭合 / 超长原文回退、math 围栏与 tex / latex 分流、段落 / strong / emphasis / link / 引用 / tight-loose 列表 / 表格 / 脚注的 display 切段与逻辑换行、无 p 包 div 与危险原文；不冒充真实浏览器异步 / 选区验收。
 - [markdownSource.test.ts](<markdownSource.test.ts>) — 代码块源文逐字符：围栏 / 缩进 / 引用与列表前缀 / tab 视觉列 / CRLF / 尾空行 / 未闭合 / NUL 与部分 tab 组合。
 - [highlight.test.ts](<highlight.test.ts>) — 官方高亮适配：完整路径语言表对拍、21 种语言样例、官方逐字符颜色 / 字形对照、CRLF / 空行 / 尾空白 / NUL 保真、有界缓存、并发去重与超限回退。
+- [highlightGrammarFailure.test.ts](<highlightGrammarFailure.test.ts>) — 通过真实分包构建验证语法导入与注册失败时的纯文本回退、并发隔离、重试和缓存，并检查上游源码失配时构建中止。
 - [highlightDom.test.ts](<highlightDom.test.ts>) / [highlightDomBrowser.tsx](<highlightDomBrowser.tsx>) — 官方高亮经正文、read / write / edit / workflow / inspect 工具生产组件落地；异步语法、迟到结果、选区节点保留与受控主题。隔离 jsdom 只补空几何端口，不证明布局；同一入口用于真实 Chromium。
 - [selectionRange.test.ts](<selectionRange.test.ts>) — 选区相交判据：折叠 / 跨边界 / 多 Range / 无 `intersectsNode` 回退 / detach，以及脱树 Range 不导航；不替代真实 DOM 验收。
 - [footnotes.test.ts](<footnotes.test.ts>) — GFM / mdast 脚注：首次与重复引用、缺定义、重复定义 last-wins、代码与转义、嵌套、仅有定义。
@@ -388,7 +389,7 @@
 
 ## 工具脚本（`*.mjs`）
 
-- [highlightWarmup.mjs](<highlightWarmup.mjs>) — 聊天 webview 的 esbuild 插件：在构建时将官方高亮引擎的预热推迟到浏览器空闲时执行；上游预热代码不再唯一匹配时中止构建。
+- [highlightWarmup.mjs](<highlightWarmup.mjs>) — 聊天 webview 的 esbuild 插件：延后高亮预热，为按需加载的语法添加失败通知并允许重试；上游代码不再唯一匹配时中止构建。
 - [runTests.mjs](<runTests.mjs>) — 并行跑全部离线断言（`build/*.test.mjs`），固定顺序缓冲输出（`npm test` 背后）。
 - [typecheck.mjs](<typecheck.mjs>) — 并行检查宿主、webview、夹具工具与轨迹工具四个工程（`--noEmit`）；范围以各 tsconfig 的 `include` 为准，不覆盖全部历史脚本。测试执行登记另见[esbuild.scripts.mjs](<../esbuild.scripts.mjs>)的 `entries`。
 - [package.mjs](<package.mjs>) — 打包 vsix：读 `package.json` 的 version，产出 `Releases/dsh-chat-<version>.vsix`（绕开 npm 在 Windows 上展开 `$npm_package_version` 失败的坑）。
