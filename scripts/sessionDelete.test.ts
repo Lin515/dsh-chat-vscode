@@ -55,6 +55,7 @@ interface Row {
   running?: boolean;
   origin?: string;
   parentSessionId?: string;
+  projections?: { kind: "cached" | "sequenced"; asOfSeq: number; values: Record<string, unknown> };
 }
 
 interface UploadResult {
@@ -196,7 +197,7 @@ interface Internals {
   connectionGeneration: number;
   sessionDeleteCapability: string;
   readonly sessionDeleteMode: "server" | "local" | "none" | undefined;
-  sessions: { id: string; running: boolean; blank?: boolean }[];
+  sessions: { id: string; title?: string; running: boolean; blank?: boolean }[];
   historySessions: { id: string; running: boolean; blank?: boolean }[];
   deletedSessionIds: Set<string>;
   removedSessionIds: Set<string>;
@@ -312,8 +313,9 @@ const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 const fileAttachment = (name: string): Attachment => ({
@@ -688,29 +690,22 @@ for (const capability of ["server", "none"] as const) {
 console.log("  server / none：removed 隐藏与 added 恢复 ✓");
 
 // ---------- 七a、在途列表与 added 竞态：旧快照不得盖掉新建 / 释放摘要 ----------
+/** 只挂起这一次刷新；下一次仍走正常列表，可独立控制多份响应的返回顺序。 */
+function holdRefresh(h: Harness) {
+  const gate = deferred<{ items: Row[] }>();
+  const saved = h.client.listSessions;
+  h.client.listSessions = () => gate.promise;
+  const done = h.c.refreshSessions();
+  h.client.listSessions = saved;
+  return { done, resolve: (items: Row[]) => gate.resolve({ items }), reject: gate.reject };
+}
+
 {
-  type ListView = { id: string; title?: string; running: boolean; blank?: boolean };
-  const viewOf = (h: Harness, id: string) =>
-    (h.c.sessions as unknown as ListView[]).find((item) => item.id === id);
+  const viewOf = (h: Harness, id: string) => h.c.sessions.find(item => item.id === id);
   resetReports();
   const h = await setup([row(ROOT, { running: true })], { capability: "server" });
-  // 先发列表的旧快照：ROOT 仍在运行且带旧标题 / 预设，另有尚未被本窗口见过的 FORK。
-  h.client.rows.splice(
-    0,
-    h.client.rows.length,
-    { ...row(ROOT, { running: true }), projections: { kind: "sequenced", asOfSeq: 10, values: { title: "旧标题", agentPreset: "old-preset" } } },
-    row(FORK),
-  );
-  const stale: { items: Row[]; resolve: (value: { items: Row[] }) => void }[] = [];
-  let issued = 0;
-  const savedList = h.client.listSessions;
-  h.client.listSessions = (() => {
-    const items = h.client.rows.map((item) => ({ ...item }));
-    issued += 1;
-    return new Promise<{ items: Row[] }>((resolve) => stale.push({ items, resolve }));
-  }) as never;
-  const refreshing = h.c.refreshSessions();
-  await tick();
+  const calls = h.client.listCalls;
+  const old = holdRefresh(h);
   await emit(h, "api-session/added", [addedSummary(ADDED, {
     updatedAt: 9,
     projections: { kind: "sequenced", asOfSeq: 3, values: { title: "新会话", agentPreset: "new-preset" } },
@@ -721,10 +716,14 @@ console.log("  server / none：removed 隐藏与 added 恢复 ✓");
     agentAvailable: false,
     projections: { kind: "cached", asOfSeq: 7, values: { title: "释放后标题", agentPreset: "released-preset" } },
   })]);
-  assert.strictEqual(issued, 1, "在途期间不因 added 另发列表请求");
-  const pending = stale.shift()!;
-  pending.resolve({ items: pending.items });
-  await refreshing;
+  await emit(h, "api-session/added", [addedSummary(FORK, { cwd: undefined })]);
+  assert.strictEqual(h.client.listCalls, calls, "在途期间不因 added 另发列表请求");
+  old.resolve([
+    { ...row(ROOT, { running: true, cwd: join(CWD, "stale") }),
+      projections: { kind: "sequenced", asOfSeq: 10, values: { title: "旧标题", agentPreset: "old-preset" } } },
+    row(FORK),
+  ]);
+  await old.done;
   assert.ok(viewOf(h, ADDED), "在途列表返回后，期间新建的会话不消失");
   assert.strictEqual(viewOf(h, ADDED)?.title, "新会话", "新建会话的标题不被旧列表覆盖");
   assert.strictEqual(h.c.sessionPresets.get(ADDED), "new-preset", "新建会话的预设不被旧列表覆盖");
@@ -734,12 +733,10 @@ console.log("  server / none：removed 隐藏与 added 恢复 ✓");
   assert.strictEqual(viewOf(h, ROOT)?.title, "释放后标题", "释放摘要的标题不被旧列表覆盖");
   assert.strictEqual(h.c.sessionPresets.get(ROOT), "released-preset", "释放摘要的预设不被旧列表覆盖");
   assert.strictEqual(h.c.sessionCwds.get(ROOT), CWD, "释放行的 cwd 保持");
-  assert.ok(h.c.sessions.some((item) => item.id === FORK), "同份列表的其他行仍按响应更新，不整份丢弃");
+  assert.ok(viewOf(h, FORK), "缺目录摘要未能新建行时，仍采纳列表里对应的完整行");
   console.log("  在途列表：added 新建 / 释放叠加且其他行照常更新 ✓");
 
   // 后续权威列表仍能收敛：保护只属于那一份在途列表，不留下常驻覆盖。
-  h.client.rows.splice(0, h.client.rows.length, row(ROOT));
-  h.client.listSessions = savedList.bind(h.client);
   await h.c.refreshSessions();
   assert.ok(!viewOf(h, ADDED), "后续权威列表不再列出时，新建会话照常移除");
   assert.ok(!h.c.sessions.some((item) => item.id === FORK), "后续权威列表照常移除缺席行");
@@ -747,18 +744,11 @@ console.log("  server / none：removed 隐藏与 added 恢复 ✓");
 {
   resetReports();
   const h = await setup([row(ROOT)], { capability: "server" });
-  const stale: { items: Row[]; resolve: (value: { items: Row[] }) => void }[] = [];
-  h.client.listSessions = (() => {
-    const items = h.client.rows.map((item) => ({ ...item }));
-    return new Promise<{ items: Row[] }>((resolve) => stale.push({ items, resolve }));
-  }) as never;
-  const refreshing = h.c.refreshSessions();
-  await tick();
-  const pending = stale.shift()!;
-  pending.resolve({ items: pending.items });
+  const old = holdRefresh(h);
+  old.resolve([row(ROOT)]);
   // 列表已经 resolve、但 refreshSessions 的续体还没跑：此刻到达的 added 仍必须受保护。
   queueMicrotask(() => { void emit(h, "api-session/added", [addedSummary(ADDED)]); });
-  await refreshing;
+  await old.done;
   await tick();
   assert.ok(h.c.sessions.some((item) => item.id === ADDED), "resolve 与采纳续体之间到达的 added 不丢");
   console.log("  在途列表：resolve 后、续体前的 added 仍受保护 ✓");
@@ -766,33 +756,13 @@ console.log("  server / none：removed 隐藏与 added 恢复 ✓");
 {
   resetReports();
   const h = await setup([row(ROOT)], { capability: "server" });
-  h.client.rows.splice(
-    0,
-    h.client.rows.length,
-    { ...row(ROOT, { running: true }), projections: { kind: "sequenced", asOfSeq: 10, values: { title: "旧标题", agentPreset: "old-preset" } } },
-    row(FORK),
-  );
-  const stale: { items: Row[]; resolve: (value: { items: Row[] }) => void }[] = [];
-  h.client.listSessions = (() => {
-    const items = h.client.rows.map((item) => ({ ...item }));
-    return new Promise<{ items: Row[] }>((resolve) => stale.push({ items, resolve }));
-  }) as never;
-  // 两份同时在途列表：先发的在第一份 added 之前，后发的在 added 之后且服务端已包含它。
-  const first = h.c.refreshSessions();
-  await tick();
-  await emit(h, "api-session/added", [addedSummary(ADDED, {
-    projections: { kind: "sequenced", asOfSeq: 3, values: { title: "新会话" } },
-  })]);
-  h.client.rows.splice(0, h.client.rows.length, row(ROOT), row(FORK), row(ADDED));
-  const second = h.c.refreshSessions();
-  await tick();
-  assert.strictEqual(stale.length, 2, "两次刷新各发一份列表，不重复请求");
-  const newer = stale[1];
-  newer.resolve({ items: newer.items });
-  await second;
-  const older = stale[0];
-  older.resolve({ items: older.items });
-  await first;
+  const first = holdRefresh(h);
+  await emit(h, "api-session/added", [addedSummary(ADDED)]);
+  const second = holdRefresh(h);
+  second.resolve([row(ROOT), row(FORK), row(ADDED)]);
+  await second.done;
+  first.resolve([row(ROOT)]);
+  await first.done;
   assert.ok(h.c.sessions.some((item) => item.id === FORK), "后发列表已采纳时，先发旧快照整份丢弃");
   assert.ok(h.c.sessions.some((item) => item.id === ADDED), "先发旧快照迟到不删已采纳的新会话");
   assert.strictEqual(h.c.sessions.filter((item) => item.id === ROOT).length, 1, "并发列表不重复生成行");
@@ -801,18 +771,12 @@ console.log("  server / none：removed 隐藏与 added 恢复 ✓");
 {
   resetReports();
   const h = await setup([row(ROOT)], { capability: "server" });
-  const saved = h.client.listSessions;
-  let fail!: (error: unknown) => void;
-  h.client.listSessions = (() => new Promise((_resolve, reject) => { fail = reject; })) as never;
-  const refreshing = h.c.refreshSessions();
-  await tick();
+  const old = holdRefresh(h);
   await emit(h, "api-session/added", [addedSummary(ADDED)]);
-  fail(new Error("list failed"));
-  await refreshing;
+  old.reject(new Error("list failed"));
+  await old.done;
   assert.ok(h.c.sessions.some((item) => item.id === ADDED), "列表失败时在途 added 仍留在实时列表");
   assert.ok(h.c.sessions.some((item) => item.id === ROOT), "列表失败不丢原有行");
-  h.client.listSessions = saved.bind(h.client);
-  h.client.rows.splice(0, h.client.rows.length, row(ROOT));
   await h.c.refreshSessions();
   assert.ok(!h.c.sessions.some((item) => item.id === ADDED), "失败后的权威新列表仍可收敛");
   console.log("  在途列表失败：added 保留且后续列表收敛 ✓");
@@ -820,20 +784,11 @@ console.log("  server / none：removed 隐藏与 added 恢复 ✓");
 {
   resetReports();
   const h = await setup([row(ROOT)], { capability: "server" });
-  h.client.rows.splice(0, h.client.rows.length, row(ROOT), row(ADDED));
-  const stale: { items: Row[]; resolve: (value: { items: Row[] }) => void }[] = [];
-  h.client.listSessions = (() => {
-    const items = h.client.rows.map((item) => ({ ...item }));
-    return new Promise<{ items: Row[] }>((resolve) => stale.push({ items, resolve }));
-  }) as never;
-  // 让旧快照包含 ADDED，验证删除优先于重放里的 added。
-  const refreshing = h.c.refreshSessions();
-  await tick();
+  const old = holdRefresh(h);
   await emit(h, "api-session/added", [addedSummary(ADDED)]);
   await emit(h, "api-session/removed", [ADDED]);
-  const pending = stale.shift()!;
-  pending.resolve({ items: pending.items });
-  await refreshing;
+  old.resolve([row(ROOT), row(ADDED)]);
+  await old.done;
   assert.ok(!h.c.sessions.some((item) => item.id === ADDED), "在途期间删除的会话不被旧快照或 added 叠回复活");
   assert.ok(!h.c.sessionCwds.has(ADDED), "被删会话的 cwd 不被旧快照恢复");
   console.log("  在途列表：删除优先于旧快照 ✓");
@@ -841,20 +796,13 @@ console.log("  server / none：removed 隐藏与 added 恢复 ✓");
 {
   resetReports();
   const h = await setup([row(ROOT)], { capability: "server" });
-  const stale: { items: Row[]; resolve: (value: { items: Row[] }) => void }[] = [];
-  h.client.listSessions = (() => {
-    const items = h.client.rows.map((item) => ({ ...item }));
-    return new Promise<{ items: Row[] }>((resolve) => stale.push({ items, resolve }));
-  }) as never;
-  const before = h.c.refreshSessions();
-  await tick();
+  const old = holdRefresh(h);
   await emit(h, "api-session/added", [addedSummary(ADDED)]);
   const next = fakeClient([row(ROOT), row(FORK)]);
   h.c.adoptClient(next as never);
   await h.c.refreshSessions();
-  const pending = stale.shift()!;
-  pending.resolve({ items: pending.items });
-  await before;
+  old.resolve([row(ROOT)]);
+  await old.done;
   assert.ok(!h.c.sessions.some((item) => item.id === ADDED), "换连接后旧客户端的在途列表不把 added 带进新列表");
   assert.ok(h.c.sessions.some((item) => item.id === FORK), "新连接的权威列表保持");
   console.log("  在途列表：换线后旧响应隔离 ✓");

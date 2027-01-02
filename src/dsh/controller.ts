@@ -6201,7 +6201,7 @@ export class ChatController implements vscode.Disposable {
     // ready 会在历史候选为空时回退到 sessions。两份行和在途响应都不能跨客户端复用。
     const listsChanged = this.sessions?.length > 0 || this.historySessions?.length > 0;
     if (this.client) this.subagentOrderGeneration += 1;
-    this.sessionListAddedIds.clear();
+    this.sessionListAddedIds?.clear();
     this.sessionTitles?.clear();
     this.sessions = [];
     this.historySessions = [];
@@ -7125,23 +7125,16 @@ export class ChatController implements vscode.Disposable {
       const listRows = visibleSessionRows(items);
       const listIds = new Set(listRows.map((item) => item.sessionId));
       for (const item of items) {
-        if (!listIds.has(item.sessionId) && !addedIds.has(item.sessionId)) this.sessionTitles.delete(item.sessionId);
+        if (!listIds.has(item.sessionId)) this.sessionTitles.delete(item.sessionId);
       }
       for (const id of this.sessionTitles.keys()) {
         // 刚打开但还没出现在列表里的会话可保留到域回收。
         if (!listIds.has(id) && !this.scopes.has(id) && !addedIds.has(id)) this.sessionTitles.delete(id);
       }
       const all = listRows.map((item) => this.toSessionView(item, requestSeq));
-      // 在途期间 added 已落好的行（新建 / 释放 / 后续实时更新）原样并入，其余行仍用这份列表。
+      // added 总是先写完整历史镜像；旧快照已排除这些 id，只并回仍存在的实时行。
       if (addedIds.size) {
-        const present = new Set(all.map((item) => item.id));
-        for (const rows of [this.historySessions, this.sessions]) {
-          for (const row of rows) {
-            if (!addedIds.has(row.id) || present.has(row.id)) continue;
-            all.push(row);
-            present.add(row.id);
-          }
-        }
+        for (const row of this.historySessions) if (addedIds.has(row.id)) all.push(row);
       }
       // 本地 blank 位（`engagedSessions`）在这里**收敛**（见它的字段注释）：服务端自己
       // 已经把这条翻成不空、或它已经不在列表里，本地这一位就没有留下的理由——它只负责
@@ -7269,8 +7262,12 @@ export class ChatController implements vscode.Disposable {
     if (this.deletedSessionIds.has(id)) return true;
     this.removedSessionIds.delete(id);
     if (summary.origin === "side") return true;
-    // 在途刷新发出时还没有这条摘要：记下 id，采纳旧列表时保留这里已经落好的实时状态。
-    for (const added of this.sessionListAddedIds) added.add(id);
+    // 主会话只有能落成行才挡旧列表，不能让缺少 cwd 的陌生摘要遮掉可用的列表行。
+    const current = summary.origin === "subagent" ? undefined : this.sessionRow(id);
+    const cwd = current?.cwd ?? summary.cwd;
+    if (cwd || summary.origin === "subagent") {
+      for (const added of this.sessionListAddedIds) added.add(id);
+    }
     const running = summary.agentAvailable && summary.running;
     const preset = summary.projections?.values?.agentPreset;
     if (typeof preset === "string" && preset) this.sessionPresets.set(id, preset);
@@ -7290,8 +7287,6 @@ export class ChatController implements vscode.Disposable {
       this.syncSubagentActivity(id, running);
       return true;
     }
-    const current = this.sessionRow(id);
-    const cwd = current?.cwd ?? summary.cwd;
     if (!cwd) return true;
     const next = this.toSessionView(summary, this.subagentListSeq + 1);
     const row: SessionSummaryView = {
