@@ -1179,4 +1179,205 @@ console.log("  unknown / none / legacy 外部回环：拒绝删除且不碰本�
   console.log("  旧版本机删除：公共终结清理与保留未删会话 / 在飞提交 ✓");
 }
 
+// ---------- 十四、删除引起的成员移除 upsert 不放大为整份 session/list ----------
+function setDeletionWorkspace(h: Harness, sessionIds: string[]): void {
+  h.c.onWorkspaceFrame({
+    type: "baseline",
+    value: {
+      items: [{ workspaceId: "ws-delete", path: CWD, sessionIds }],
+      archivedSessionIds: [],
+      environments: [],
+      capabilities: { sessionDelete: true },
+    },
+  });
+}
+
+// 删除在途：成员移除帧先到，不能抢先触发一次全量列表。
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(FORK)], { capability: "unknown" });
+  setDeletionWorkspace(h, [ROOT, FORK]);
+  await tick();
+  assert.strictEqual(h.c.sessionDeleteMode, "server", "前置：工作区基线建立官方删除能力");
+  const listBefore = h.client.listCalls;
+  const gate = deferred<unknown>();
+  h.client.setDelete(() => gate.promise);
+  const pending = h.c.deleteSession(ROOT);
+  await tick();
+  assert.deepStrictEqual(h.client.deleteCalls, [ROOT], "前置：删除请求已发出");
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [FORK] },
+  });
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore, "删除在途的成员移除 upsert 不触发 session/list");
+  gate.resolve({ deletedSessionIds: [ROOT] });
+  await pending;
+  assert.ok(!h.c.sessions.some((item) => item.id === ROOT), "删除回包仍清理本地列表");
+  assert.strictEqual(h.client.listCalls, listBefore, "删除完成后不为这次成员移除补发 session/list");
+  console.log("  删除在途：成员移除 upsert 不触发全量列表 ✓");
+}
+
+// 回包先到、upsert 后到：已记入本连接删除集合的成员移除同样不重拉。
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(FORK)], { capability: "unknown" });
+  setDeletionWorkspace(h, [ROOT, FORK]);
+  await tick();
+  const listBefore = h.client.listCalls;
+  await h.c.deleteSession(ROOT);
+  assert.ok(h.c.removedSessionIds.has(ROOT), "前置：删除回包已记入本连接临时隐藏");
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [FORK] },
+  });
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore, "回包后的已删成员移除 upsert 不触发 session/list");
+  console.log("  回包后：已删成员移除 upsert 不触发全量列表 ✓");
+}
+
+// 同一批删除 N 条：每个 upsert 只移除各自在途的已删会话，整批零次额外列表。
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(OTHER), row(FORK)], { capability: "unknown" });
+  setDeletionWorkspace(h, [ROOT, OTHER, FORK]);
+  await tick();
+  const listBefore = h.client.listCalls;
+  const gates = new Map<string, (value: unknown) => void>();
+  h.client.setDelete((sessionId) => new Promise((resolve) => { gates.set(sessionId, resolve); }));
+  const first = h.c.deleteSession(ROOT);
+  const second = h.c.deleteSession(OTHER);
+  await tick();
+  assert.deepStrictEqual([...gates.keys()].sort(), [ROOT, OTHER].sort(), "前置：两条删除请求都在途");
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [OTHER, FORK] },
+  });
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [FORK] },
+  });
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore, "批删在途的两条成员移除 upsert 都不触发 session/list");
+  gates.get(ROOT)!({ deletedSessionIds: [ROOT] });
+  gates.get(OTHER)!({ deletedSessionIds: [OTHER] });
+  await Promise.all([first, second]);
+  assert.ok(!h.c.sessions.some((item) => item.id === ROOT || item.id === OTHER), "批删回包清理两条已删会话");
+  assert.ok(h.c.sessions.some((item) => item.id === FORK), "未删除的成员保留");
+  assert.strictEqual(h.client.listCalls, listBefore, "批删 N 条只清理本地，不产生额外 session/list");
+  console.log("  批删 N 条：成员移除 upsert 不触发全量列表 ✓");
+}
+
+// 不是本窗口已知的删除（其他窗口发起 / 注册表自身变化）仍要重算全量列表。
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(FORK)], { capability: "unknown" });
+  setDeletionWorkspace(h, [ROOT, FORK]);
+  await tick();
+  const listBefore = h.client.listCalls;
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [FORK] },
+  });
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "来路不明的成员移除仍拉一次权威列表");
+}
+{
+  resetReports();
+  const h = await setup([row(ROOT)], { capability: "server" });
+  setDeletionWorkspace(h, [ROOT]);
+  await tick();
+  const listBefore = h.client.listCalls;
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [ROOT, FORK] },
+  });
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "成员新增仍重算全量列表");
+}
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(OTHER), row(FORK)], { capability: "unknown" });
+  setDeletionWorkspace(h, [ROOT, OTHER, FORK]);
+  await tick();
+  const listBefore = h.client.listCalls;
+  const gate = deferred<unknown>();
+  h.client.setDelete(() => gate.promise);
+  const pending = h.c.deleteSession(ROOT);
+  await tick();
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [FORK] },
+  });
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "同时移除未在删除中的成员仍要拉权威列表");
+  gate.resolve({ deletedSessionIds: [ROOT] });
+  await pending;
+}
+console.log("  非在途移除 / 成员新增仍触发权威列表 ✓");
+
+// 成员移除帧先被收下，随后删除失败：失败路径仍拉一次权威列表。
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(FORK)], { capability: "unknown" });
+  setDeletionWorkspace(h, [ROOT, FORK]);
+  await tick();
+  const listBefore = h.client.listCalls;
+  const gate = deferred<never>();
+  h.client.setDelete(() => gate.promise);
+  const pending = h.c.deleteSession(ROOT);
+  await tick();
+  h.c.onWorkspaceFrame({
+    type: "upsert",
+    workspace: { workspaceId: "ws-delete", path: CWD, sessionIds: [FORK] },
+  });
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore, "删除在途的成员移除不提前拉列表");
+  gate.reject(new DshApiError("workspace/session-delete-busy", "busy"));
+  await pending;
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "删除失败仍拉一次权威列表");
+  assert.ok(h.c.sessions.some((item) => item.id === ROOT), "失败后会话行保留");
+  console.log("  删除在途成员移除 + 失败：失败路径仍校验权威列表 ✓");
+}
+
+// 并发批删失败：在飞刷新期间的失败共用一趟尾随刷新，不再每个失败各拉一份全量列表。
+{
+  resetReports();
+  const h = await setup([row(ROOT), row(OTHER), row(FORK)], { capability: "server" });
+  await tick();
+  const originalList = h.client.listSessions;
+  let hold = false;
+  const gates: { resolve: (value: { items: Row[] }) => void }[] = [];
+  h.client.listSessions = () => {
+    if (hold) {
+      void originalList();
+      return new Promise((resolve) => { gates.push({ resolve }); });
+    }
+    return originalList();
+  };
+  const rejects: ((error: unknown) => void)[] = [];
+  h.client.setDelete(() => new Promise((_resolve, reject) => { rejects.push(reject); }));
+  const first = h.c.deleteSession(ROOT);
+  const second = h.c.deleteSession(OTHER);
+  const third = h.c.deleteSession(FORK);
+  await tick();
+  assert.strictEqual(h.client.deleteCalls.length, 3, "前置：三条删除请求都在途");
+  const listBefore = h.client.listCalls;
+  hold = true;
+  rejects[0]!(new DshApiError("workspace/session-delete-busy", "busy"));
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "首个失败立即拉权威列表");
+  assert.strictEqual(gates.length, 1, "前置：第一趟刷新被测试闸住");
+  rejects[1]!(new DshApiError("workspace/session-delete-busy", "busy"));
+  rejects[2]!(new DshApiError("workspace/session-delete-busy", "busy"));
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore + 1, "在飞刷新期间的失败不各自重发");
+  hold = false;
+  gates[0]!.resolve({ items: [row(ROOT), row(OTHER), row(FORK)] });
+  await Promise.all([first, second, third]);
+  await tick();
+  assert.strictEqual(h.client.listCalls, listBefore + 2, "三条失败合并为一趟在飞加一趟尾随刷新");
+  console.log("  并发失败：刷新合并为在飞 + 尾随 ✓");
+}
+
 console.log("\nsessionDelete: all assertions passed");

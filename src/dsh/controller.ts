@@ -625,6 +625,15 @@ type WorkspaceBaselineGeneration = "current" | "legacy";
 /** 当前连接对官方永久删除的确认程度：未知 / 官方能力为真 / 明确不支持 / 已确认是旧版。 */
 type SessionDeleteCapability = "unknown" | "server" | "none" | "legacy";
 
+/** 后台 `refreshSessions` 合并队列：在飞期间到达的请求共享同一趟尾随刷新。 */
+interface CoalescedRefreshState {
+  next?: {
+    promise: Promise<void>;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  };
+}
+
 /** 只有完整的旧工作区基线能开启兼容路径。字段残缺或坏帧都撤销先前的删除许可。 */
 function sessionDeleteCapabilityOf(value: WorkspaceFollowFrameWire["value"]): SessionDeleteCapability {
   if (!value || !workspaceBaselineGeneration(value) || !Array.isArray(value.items)) return "unknown";
@@ -1817,6 +1826,8 @@ export class ChatController implements vscode.Disposable {
   private subagentTitlesInflight: Promise<void> | undefined;
   /** 归档 / 恢复归档后的列表兜底刷新计时器：同一批只安排一次（见 `scheduleArchiveRefresh`）。 */
   private archiveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 后台列表刷新合并状态；见 `refreshSessionsCoalesced`。 */
+  private backgroundRefresh: CoalescedRefreshState | undefined;
   /**
    * 当前连接是否确认支持 `workspace/archiveAllSessions`：`undefined` 未知，`true` 已验证，
    * `false` 是旧服务端缺路由的肯定证据。换客户端 / 重连时回到未知，升级与回滚重新协商。
@@ -7967,6 +7978,73 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
+   * 后台触发的列表刷新合并：同一时刻至多一趟在飞 + 一趟尾随。
+   *
+   * 工作区成员帧和批量删除失败可能在短时间内连续到达；每个调用都各发一份 `session/list`
+   * 会按条数放大全量扫描。在飞期间到达的调用共享同一趟尾随刷新；尾随执行期间的新调用
+   * 再登记下一趟，保证请求到达之后的权威状态不会被吞掉。直接 await `refreshSessions`
+   * 的初始化 / 显式命令路径仍走原方法。
+   */
+  private refreshSessionsCoalesced(): Promise<void> {
+    const active = this.backgroundRefresh;
+    if (active) {
+      if (active.next) return active.next.promise;
+      let resolve!: () => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+      active.next = { promise, resolve, reject };
+      return promise;
+    }
+    const state: CoalescedRefreshState = {};
+    this.backgroundRefresh = state;
+    const run = this.refreshSessions();
+    const settle = () => { this.finishCoalescedRefresh(state); };
+    void run.then(settle, settle);
+    return run;
+  }
+
+  private finishCoalescedRefresh(state: CoalescedRefreshState): void {
+    if (this.backgroundRefresh !== state) return;
+    const next = state.next;
+    if (!next) {
+      this.backgroundRefresh = undefined;
+      return;
+    }
+    state.next = undefined;
+    const run = this.refreshSessions();
+    void run.then(
+      () => {
+        next.resolve();
+        this.finishCoalescedRefresh(state);
+      },
+      (error: unknown) => {
+        next.reject(error);
+        this.finishCoalescedRefresh(state);
+      },
+    );
+  }
+
+  /**
+   * 工作区 upsert 是否只是在成员里移除了本窗口已确认要消失的会话。
+   *
+   * DSH 永久删除会为每个被摘除的工作区成员发一条 `upsert`。这类增量不需要再拉一份
+   * `session/list`：删除回包会清理本地行，失败路径会单独校验权威列表。成员新增、
+   * 未知来源的移除（其他窗口发起）或工作区路径变化仍会重算全量列表。
+   */
+  private onlyKnownDeletionMembersRemoved(previous: readonly string[], next: readonly string[]): boolean {
+    const before = new Set(previous);
+    const after = new Set(next);
+    for (const id of after) if (!before.has(id)) return false;
+    let removed = false;
+    for (const id of before) {
+      if (after.has(id)) continue;
+      removed = true;
+      if (!this.deletingSessions.has(id) && !this.isSessionOmitted(id)) return false;
+    }
+    return removed;
+  }
+
+  /**
    * 恢复归档：服务端把会话移回工作区分组（`workspace/unarchiveSession`，与归档同一个
    * `WorkspaceArchiveValue`）。权威状态同样经 workspace/follow 流的 `archived` 增量回来，
    * 列表自动刷新；兜底再拉一次列表（增量延迟时）。
@@ -8060,7 +8138,7 @@ export class ChatController implements vscode.Disposable {
         return;
       }
       // 失败 / 部分失败：`remainingSessionIds` 不是删除列表，不拿它反推；拉权威列表。
-      await this.refreshSessions();
+      await this.refreshSessionsCoalesced();
       if (client !== this.client || generation !== this.connectionGeneration) return;
       const code = error instanceof DshApiError ? error.code : undefined;
       if (code === "workspace/session-delete-busy") {
@@ -10894,6 +10972,8 @@ export class ChatController implements vscode.Disposable {
     // 先消化注册表增量：`upsert` 换一条记录、`remove` 去掉一条、`order` 重排（候选的
     // 先后与官方 Workspace 列表同口径，必须跟上）。`items` 是完整集合，直接替换。
     let workspacesChanged = false;
+    /** 接受的 upsert 只移除了本窗口已知要消失的会话成员（见 `onlyKnownDeletionMembersRemoved`）。 */
+    let deletionOnlyMembersRemoved = false;
     /** 注册表内容 / 顺序变了：要重推创建目录候选（与会话分组刷新分开）。 */
     let registryChanged = false;
     if (appliesFullValue) {
@@ -10937,7 +11017,10 @@ export class ChatController implements vscode.Disposable {
         Date.parse(updatedAt) < Date.parse(installedAt);
       if (row && !stale && !this.workspaceManager.isWorkspaceRemoved(row.workspaceId)) {
         const index = this.workspaces.findIndex((item) => item.workspaceId === row.workspaceId);
-        this.sessionMembership.acceptMembers(row.sessionIds, this.workspaces[index]?.sessionIds);
+        const previous = this.workspaces[index];
+        deletionOnlyMembersRemoved = previous !== undefined && previous.path === row.path &&
+          this.onlyKnownDeletionMembersRemoved(previous.sessionIds, row.sessionIds);
+        this.sessionMembership.acceptMembers(row.sessionIds, previous?.sessionIds);
         if (index >= 0) this.workspaces[index] = row;
         else this.workspaces.push(row);
         // 标题是候选显示用的独立投影：upsert 是整行替换，缺标题就清掉旧值。
@@ -11022,12 +11105,15 @@ export class ChatController implements vscode.Disposable {
     if (!workspacesChanged && !archivedChanged) return;
     // 注册表变了**整份重算**：新会话被记进工作区（或工作区被删）会直接改变
     // 「这条会话该不该出现在这个工作区的历史列表里」，光重发旧列表是不够的。
-    if (workspacesChanged) void this.refreshSessions();
-    else {
-      this.emitSessionLists();
-      // 归档集合变了也要重推树：否则标题清单 / 计数停在归档前的节点上
-      this.redeliverSubagentTrees();
+    if (workspacesChanged && !deletionOnlyMembersRemoved) {
+      if (appliesFullValue) void this.refreshSessions();
+      else void this.refreshSessionsCoalesced();
+      return;
     }
+    if (!archivedChanged) return;
+    this.emitSessionLists();
+    // 归档集合变了也要重推树：否则标题清单 / 计数停在归档前的节点上
+    this.redeliverSubagentTrees();
   }
 
   /**
